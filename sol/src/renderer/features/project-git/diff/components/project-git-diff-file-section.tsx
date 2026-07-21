@@ -3,6 +3,7 @@ import { FileDiff, VirtualizerContext } from '@pierre/diffs/react'
 import type { FileDiffMetadata } from '@pierre/diffs'
 
 import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
+import { buildSolCoreFileViewerPageUrl } from '@shared/internal-pages/urls'
 import { ProjectGitDiffFileHeader } from './project-git-diff-file-header'
 import { DiffFilePlaceholderBody } from './project-git-diff-placeholder'
 import { DIFF_OPTIONS, DIFF_STYLE, type DiffThemeType } from '../lib/project-git-diff-rendering'
@@ -44,6 +45,15 @@ export const DiffFileSection = React.memo(function DiffFileSection({
       app: preferredEditor,
     })
   }, [entry.path, preferredEditor, projectPath])
+  const openFileViewer = React.useCallback(() => {
+    const absoluteFilePath = resolveProjectFilePath(projectPath, entry.path)
+    window.contentViewPage?.postMessage('newtab:open-url-in-tab', {
+      url: buildSolCoreFileViewerPageUrl({
+        filePath: absoluteFilePath,
+        workspacePath: projectPath,
+      }),
+    })
+  }, [entry.path, projectPath])
   const toggleCollapsed = React.useCallback(() => {
     onToggleCollapsed(fileKey)
   }, [fileKey, onToggleCollapsed])
@@ -101,6 +111,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
           filePath={entry.path}
           hasLineStats={entry.hasLineStats}
           onOpenFile={openFile}
+          onOpenFileViewer={openFileViewer}
           onToggleCollapsed={toggleCollapsed}
           status={entry.status}
         />
@@ -119,6 +130,18 @@ export const DiffFileSection = React.memo(function DiffFileSection({
 
 function normalizeDiffFilePath(path: string): string {
   return path.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+}
+
+function resolveProjectFilePath(projectPath: string, filePath: string): string {
+  const normalizedFilePath = filePath.trim().replace(/\\/g, '/')
+  if (
+    normalizedFilePath.startsWith('/') ||
+    /^[A-Za-z]:\//u.test(normalizedFilePath)
+  ) {
+    return normalizedFilePath
+  }
+  const normalizedProjectPath = projectPath.trim().replace(/\\/g, '/').replace(/\/+$/u, '')
+  return normalizedProjectPath ? `${normalizedProjectPath}/${normalizedFilePath.replace(/^\/+/u, '')}` : normalizedFilePath
 }
 
 function getRenderedBodyIdentity(entry: FileEntry, metadata: FileDiffMetadata): string {

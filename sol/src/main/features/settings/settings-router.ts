@@ -11,6 +11,7 @@ import { createMacNativeSettingsBridge } from './native-settings-bridge'
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
+import { cacheHarnessModelCatalog, clearCachedHarnessModelCatalog } from './harness-model-catalog-cache'
 import { writeSolAgentPermissions, writeSolDeclaredChatDefaults } from './sol-settings-toml'
 import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import { isPiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
@@ -46,7 +47,6 @@ import {
   checkForBrowserShellUpdatesManually,
   setBrowserShellUpdateChannel,
 } from '@main/lib/updates/update-controller'
-import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
 import {
   resetAllKeybindings,
   resetKeybinding,
@@ -399,26 +399,6 @@ function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeS
   }
 }
 
-function cacheHarnessModelCatalog(
-  catalog: AgentHarnessRuntimeProviderModelCatalog | undefined,
-): void {
-  if (!catalog) return
-  updateNativeSettingsPreferences({
-    agentHarnessModelCatalogs: {
-      ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
-      [catalog.provider]: catalog,
-    },
-  })
-  broadcastSettingsPreferences()
-}
-
-function clearCachedHarnessModelCatalog(provider: string): void {
-  const catalogs = { ...getNativeSettingsPreferences().agentHarnessModelCatalogs }
-  delete catalogs[provider]
-  updateNativeSettingsPreferences({ agentHarnessModelCatalogs: catalogs })
-  broadcastSettingsPreferences()
-}
-
 function setAgentHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
   if (!harnessId || !setupLaneId) return
   updateNativeSettingsPreferences({
@@ -530,6 +510,14 @@ export function connectNativeSettingsAgent(
   return handled
 }
 
+export function setNativeDefaultChatModel(model: string): void {
+  const trimmed = model.trim()
+  if (!trimmed) return
+  writeSolDeclaredChatDefaults({ model: trimmed })
+  broadcastSettingsPreferences()
+  scheduleMacPresenterRefresh()
+}
+
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
   const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
   const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
@@ -610,9 +598,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       // fans the change back through the settings payload; broadcast now so
       // open surfaces and this native pane update without waiting on the
       // watcher's debounce.
-      writeSolDeclaredChatDefaults({ model: action.model })
-      broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      setNativeDefaultChatModel(action.model)
       return
     case 'set-default-chat-effort':
       // Writes ~/.sol/settings.toml [chat] effort. Same fan-out contract as

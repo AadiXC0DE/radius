@@ -8,10 +8,12 @@
 const path = require('node:path')
 const { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } = require('node:fs')
 
-const STAMP_VERSION = 1
+const STAMP_VERSION = 2
 const STAMP_FILENAME = '.pi-runtime-extension-stamp.json'
 const ENTRY_REL_PATH = 'src/main/lib/pi/runtime-extension/index.ts'
-const SOURCE_DIR_REL_PATH = 'src/main/lib/pi/runtime-extension'
+// The bundle pulls in the harness-agnostic browser-use primitive via relative imports, so
+// the incremental fingerprint must watch both trees or browser-use edits ship stale bundles.
+const SOURCE_DIR_REL_PATHS = ['src/main/lib/pi/runtime-extension', 'src/main/lib/browser-use']
 // Sibling to `out/main/` instead of inside it: `electron-vite dev/build` empties `out/main/`
 // every time it rebuilds the main process, which would wipe our bundle. Keeping the bundle
 // in its own directory means predev artifacts survive electron-vite's outDir cleanup.
@@ -21,7 +23,8 @@ const PROMPT_ASSET_FILENAMES = ['agent-system-prompt.md', 'skills-system-prompt.
 
 const appRoot = path.join(__dirname, '..')
 const entry = path.join(appRoot, ENTRY_REL_PATH)
-const sourceDir = path.join(appRoot, SOURCE_DIR_REL_PATH)
+const sourceDirs = SOURCE_DIR_REL_PATHS.map((rel) => path.join(appRoot, rel))
+const promptAssetDir = sourceDirs[0]
 const outDir = path.join(appRoot, OUT_DIR_REL_PATH)
 const outFile = path.join(outDir, OUT_FILE_NAME)
 const stampFile = path.join(outDir, STAMP_FILENAME)
@@ -58,7 +61,7 @@ function walkSync(rootDir) {
 }
 
 function fingerprint() {
-  const inputs = walkSync(sourceDir)
+  const inputs = sourceDirs.flatMap(walkSync)
   const mtimes = {}
   for (const file of inputs) {
     try {
@@ -87,7 +90,7 @@ function writeStamp(value) {
 function copyPromptAssets() {
   mkdirSync(outDir, { recursive: true })
   for (const fileName of PROMPT_ASSET_FILENAMES) {
-    const source = path.join(sourceDir, fileName)
+    const source = path.join(promptAssetDir, fileName)
     if (!existsSync(source)) continue
     writeFileSync(path.join(outDir, fileName), readFileSync(source, 'utf8'))
   }

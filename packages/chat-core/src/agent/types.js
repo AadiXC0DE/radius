@@ -17,5 +17,10 @@ export const DEFAULT_TOOL_LABELS = {
     browser: 'Browsing',
     search: 'Searching',
     todos: 'Planning',
+    subagent: 'Running subagent',
+    compaction: 'Compacting context',
+    skill: 'Loading skill',
+    plan: 'Planning',
+    question: 'Asking a question',
     unknown: 'Running tool',
 };

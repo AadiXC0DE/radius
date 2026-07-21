@@ -2,10 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  extractClientMessageIdFromPayload,
+  extractDisplayTextFromPayload,
   extractHtmlContentFromPayload,
   extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
+  extractTabAttachmentsFromPayload,
   markUrlHandledOnce,
   shouldSkipDuplicateMessage,
   type DedupeWindowState,
@@ -161,6 +164,24 @@ test('extractHtmlContentFromPayload keeps non-empty TipTap HTML', () => {
   assert.equal(extractHtmlContentFromPayload({ htmlContent: '   ' }), undefined)
   assert.equal(extractHtmlContentFromPayload({ htmlContent: 5 }), undefined)
   assert.equal(extractHtmlContentFromPayload({}), undefined)
+})
+
+test('start-chat optimistic message metadata is validated at ingress', () => {
+  assert.equal(
+    extractClientMessageIdFromPayload({ clientMessageId: ' client-1 ' }),
+    'client-1',
+  )
+  assert.equal(extractClientMessageIdFromPayload({ clientMessageId: 5 }), undefined)
+  assert.equal(extractDisplayTextFromPayload({ displayText: ' hello ' }), 'hello')
+  assert.deepEqual(
+    extractTabAttachmentsFromPayload({
+      tabAttachments: [
+        { kind: 'browser-tab', tabId: 'tab:1', tabIds: ['tab:1'], title: 'One' },
+        { kind: 'invalid', tabIds: [] },
+      ],
+    }),
+    [{ kind: 'browser-tab', tabId: 'tab:1', tabIds: ['tab:1'], title: 'One' }],
+  )
 })
 
 test('extractImageAttachmentsFromPayload keeps valid image attachment descriptors', () => {

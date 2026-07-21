@@ -16,6 +16,7 @@ import * as React from 'react'
 import type { Components } from 'react-markdown'
 
 import type { AgentPermissionDecisionId } from '@inspector/chat-core'
+import type { AssistantMarkdownFileLink } from '../markdown/assistantMarkdownComponents'
 
 import type { McpApprovalMode } from './Mcp'
 
@@ -89,6 +90,12 @@ export interface InspectorToolRenderers {
 export interface ToolHostContextValue {
   /** True while the agent is actively streaming. Drives spinner / shimmer. */
   isGlobalStreaming: boolean
+  /**
+   * Brand mark id for a harness provider (from the harness runtime catalog's
+   * `brand` field) — drives the mark on subagent/question rows. Hosts that
+   * don't wire it fall back to the quarantined legacy name mapping.
+   */
+  brandForProvider?: (provider?: string) => string | undefined
   /** Active MCP tool calls awaiting user approval. */
   pendingMcpToolCalls: ToolHostMcpPendingToolCall[]
   /** User approves a single MCP tool call. */
@@ -114,6 +121,10 @@ export interface ToolHostContextValue {
   openInEditor?: OpenInEditor
   /** Open an image in the host's image preview modal. */
   onPreviewImage?: (image: ToolHostImage) => void
+  /** Host-specific markdown href normalization, e.g. local file links. */
+  normalizeMarkdownHref?: (href: string) => string
+  /** Host-specific markdown file-link detection after href normalization. */
+  fileLinkFromMarkdownHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
   /** Sol-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */
@@ -131,6 +142,8 @@ export interface ToolHostContextValue {
     requestId: string
     decision: AgentPermissionDecisionId
     guidance?: string
+    /** Question-card replies: exact question text → chosen answer. */
+    answers?: Record<string, string>
   }) => void
   /**
    * Reply to a completed native Codex plan. Codex plan mode completes the

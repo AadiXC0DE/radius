@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  buildSolCoreFileViewerPageUrl,
   buildSolCoreProjectGitDiffPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
   CHROME_DOWNLOADS_URL,
@@ -101,6 +102,10 @@ test('Sol Core surface aliases execute as WebUI resource pages and display as so
     mode: 'branch',
     baseBranch: 'release/next',
   })
+  const filesUrl = buildSolCoreFileViewerPageUrl({
+    filePath: '/repo/app/page.jsx',
+    line: 7,
+  })
 
   assert.equal(resolveInternalPageAlias('sol://chat/?id=chat%3Aabc'), chatUrl)
   assert.equal(resolveInternalPageAlias('browser-shell://chat/?id=chat%3Aabc'), chatUrl)
@@ -122,6 +127,19 @@ test('Sol Core surface aliases execute as WebUI resource pages and display as so
   assert.equal(
     toUserFacingInternalPageUrl(diffsUrl),
     'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch&baseBranch=release%2Fnext',
+  )
+
+  assert.equal(
+    resolveInternalPageAlias('sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7'),
+    filesUrl,
+  )
+  assert.equal(
+    resolveInternalPageAlias('chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/repo/app/page.jsx:7'),
+    filesUrl,
+  )
+  assert.equal(
+    toUserFacingInternalPageUrl(filesUrl),
+    'sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7',
   )
 })
 

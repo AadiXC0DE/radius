@@ -2819,6 +2819,7 @@ export class TabManager {
     wc.addEventListener('did-navigate', clearDeferredNewtabOnNavigation)
     wc.addEventListener('did-navigate', refreshChromeWebStoreBranding)
     wc.addEventListener('did-navigate', refreshExtensionPageFavicon)
+    wc.addEventListener('did-navigate-in-page', emit)
     wc.addEventListener('did-navigate-in-page', clearDeferredNewtabOnNavigation)
     wc.addEventListener('did-navigate-in-page', refreshChromeWebStoreBranding)
     wc.addEventListener('did-fail-load', emit)
@@ -2841,6 +2842,7 @@ export class TabManager {
       () => wc.removeEventListener('did-navigate', clearDeferredNewtabOnNavigation),
       () => wc.removeEventListener('did-navigate', refreshChromeWebStoreBranding),
       () => wc.removeEventListener('did-navigate', refreshExtensionPageFavicon),
+      () => wc.removeEventListener('did-navigate-in-page', emit),
       () => wc.removeEventListener('did-navigate-in-page', clearDeferredNewtabOnNavigation),
       () => wc.removeEventListener('did-navigate-in-page', refreshChromeWebStoreBranding),
       () => wc.removeEventListener('did-fail-load', emit),

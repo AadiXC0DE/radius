@@ -88,6 +88,15 @@ function notify(message: AgentHarnessProcessNotification): void {
   send(message)
 }
 
+function logHarnessTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  process.stderr.write(`${JSON.stringify({
+    tag: 'browser-shell:chat-title-debug',
+    stage,
+    atMs: Date.now(),
+    ...detail,
+  })}\n`)
+}
+
 function applyScopedEnv<T>(
   env: Record<string, string | undefined> | undefined,
   run: () => Promise<T>,
@@ -178,6 +187,7 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
       request: params.request,
       runId: params.runId,
       browserHarnessControlLease: params.browserHarnessControlLease,
+      browserHarnessRpc: params.browserHarnessRpc,
       sink: {
         emitEvent: (event, modelId) => {
           notify({
@@ -198,6 +208,24 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
               requestId: params.requestId,
               modelId,
               events,
+            },
+          })
+        },
+        updateConversationTitle: (update) => {
+          logHarnessTitleDebug('worker:title-notification-sent', {
+            requestId: params.requestId,
+            chatId: params.chatId,
+            source: update.source ?? null,
+            replacePolicy: update.replacePolicy ?? null,
+            titleLength: update.title.length,
+            titlePreview: update.title.slice(0, 80),
+          })
+          notify({
+            jsonrpc: '2.0',
+            method: 'conversation/title',
+            params: {
+              requestId: params.requestId,
+              ...update,
             },
           })
         },
@@ -240,7 +268,13 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
 }
 
 async function handleSteer(params: AgentHarnessProcessTurnSteerParams): Promise<void> {
-  await extension.turn.steer?.(params)
+  // Resolving without a steer implementation would report the message as
+  // delivered and lose it. Reject so the chat turn service re-delivers the
+  // message as the next turn.
+  if (!extension.turn.steer) {
+    throw new Error('Harness does not support steering the active turn.')
+  }
+  await extension.turn.steer(params)
 }
 
 async function handleAbort(params: AgentHarnessProcessTurnAbortParams): Promise<void> {

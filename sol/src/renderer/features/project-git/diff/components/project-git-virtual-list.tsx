@@ -26,7 +26,7 @@ export type VirtualListMeasurementSnapshot = {
 }
 
 export type VirtualListHandle = {
-  scrollToIndex: (index: number) => void
+  scrollToIndex: (index: number, options?: { align?: 'start' | 'center' }) => void
   scrollToTop: () => void
 }
 
@@ -157,6 +157,7 @@ export const VirtualList = React.forwardRef(function VirtualList(
   const scrollTopRef = React.useRef(0)
   const [scrollTop, setScrollTop] = React.useState(0)
   const [viewportHeight, setViewportHeight] = React.useState(0)
+  const viewportHeightRef = React.useRef(0)
   const [, setMeasurementVersion] = React.useState(0)
 
   // Content transitions invalidate measurements during render, before heights
@@ -254,10 +255,14 @@ export const VirtualList = React.forwardRef(function VirtualList(
   React.useLayoutEffect(() => {
     const container = containerRef.current
     if (!container) return undefined
-    setViewportHeight(container.clientHeight)
+    const updateViewportHeight = () => {
+      viewportHeightRef.current = container.clientHeight
+      setViewportHeight(container.clientHeight)
+    }
+    updateViewportHeight()
     if (typeof ResizeObserver === 'undefined') return undefined
     const viewportObserver = new ResizeObserver(() => {
-      setViewportHeight(container.clientHeight)
+      updateViewportHeight()
     })
     viewportObserver.observe(container)
     return () => viewportObserver.disconnect()
@@ -286,10 +291,15 @@ export const VirtualList = React.forwardRef(function VirtualList(
   const offsetsRef = React.useRef(offsets)
   offsetsRef.current = offsets
   React.useImperativeHandle(handleRef, () => ({
-    scrollToIndex: (index: number) => {
+    scrollToIndex: (index: number, options: { align?: 'start' | 'center' } = {}) => {
       const currentOffsets = offsetsRef.current
       const clamped = Math.max(0, Math.min(index, currentOffsets.length - 2))
-      applyScrollTop(currentOffsets[clamped] ?? 0)
+      const rowTop = currentOffsets[clamped] ?? 0
+      const rowBottom = currentOffsets[clamped + 1] ?? rowTop
+      const target = options.align === 'center'
+        ? rowTop - Math.max(0, (viewportHeightRef.current - (rowBottom - rowTop)) / 2)
+        : rowTop
+      applyScrollTop(target)
     },
     scrollToTop: () => applyScrollTop(0),
   }), [applyScrollTop])

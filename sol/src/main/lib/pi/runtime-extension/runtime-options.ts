@@ -43,9 +43,3 @@ export function runtimeAddCoAuthorTrailer(): boolean {
   const options = readRuntimeOptions()
   return options?.addCoAuthorTrailer !== false
 }
-
-export function runtimeMemoryInstructions(): string | undefined {
-  const options = readRuntimeOptions()
-  const instructions = options?.memoryInstructions
-  return typeof instructions === 'string' && instructions.trim() ? instructions : undefined
-}

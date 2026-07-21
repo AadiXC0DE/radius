@@ -5,6 +5,9 @@ import {
   useBrowserShellChatHost,
   type BrowserShellRuntimeProvider,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
+import { enqueuePageChatMessage } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
+import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
+import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { isRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
@@ -15,7 +18,11 @@ import type {
   BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
 import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
-import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 import {
   parsePiCodexIntelligenceLevel,
   parsePiCodexSpeed,
@@ -89,6 +96,15 @@ export interface OpenChatInCurrentTabOptions {
   navigationMode?: BrowserTabNavigationMode
   transitionInPlace?: boolean
   runtime?: ChatTabRuntimeRequest
+  initialMessage?: {
+    clientMessageId: string
+    text: string
+    displayText: string
+    htmlContent?: string
+    mentionContexts?: MentionContextDescriptor[]
+    imageAttachments?: ChatAttachment[]
+    tabAttachments?: BrowserTabAttachmentDescriptor[]
+  }
 }
 
 export interface OpenChatInNewTabOptions {
@@ -117,11 +133,14 @@ export function useChatTabRouting(
   const {
     createConversation,
     getBrowserTabExtras,
+    markConversationMessageActivity,
     openDocked,
     openConversationForSurface,
+    resolveChatContext,
     selectConversationForTab,
     setPendingSeedForBrowserTab,
     setRuntimeSelection,
+    updateConversationLabel,
   } = useBrowserShellChatHost()
 
   const openChatSplit = React.useCallback(
@@ -238,7 +257,7 @@ export function useChatTabRouting(
         if (runtimeSelection) {
           setRuntimeSelection(identity.conversation.id, runtimeSelection)
         }
-        if (normalizedSeed) {
+        if (normalizedSeed && !options.initialMessage) {
           setPendingSeedForBrowserTab(
             browserTabId,
             normalizedSeed,
@@ -246,15 +265,15 @@ export function useChatTabRouting(
             options.seedHtmlContent,
             options.seedImageAttachments,
           )
+        } else if (options.initialMessage) {
+          setPendingSeedForBrowserTab(browserTabId, null)
         }
       }
 
-      // Same-document Sol Core chat navigation dispatches
-      // `browser-shell:chat-route-replaced` immediately inside the mounted
-      // page. Flush the host-side conversation + pending seed state first so
-      // the page's follow-up `ready` command can resolve the new conversation
-      // and drain the seed in the same turn, including restored blank tabs that
-      // have no project attachment to cause a later host render.
+      // Same-document Sol Core chat navigation dispatches route replacement
+      // inside the mounted page. Commit the binding/runtime first; modern start
+      // messages are then enqueued before navigation, while legacy callers keep
+      // the pending-seed path.
       if (options.transitionInPlace) {
         flushSync(commitConversationSelection)
       } else {
@@ -262,6 +281,44 @@ export function useChatTabRouting(
       }
 
       if (!identity) return null
+      const initialMessage = options.initialMessage
+      if (initialMessage) {
+        const context = resolveChatContext(identity)
+        // resolveChatContext is total for a non-null identity. Do not downgrade
+        // modern starts to the legacy seed path: that representation cannot
+        // preserve the stable client ID, display text, or tab attachments.
+        if (!context) {
+          throw new Error('Chat context invariant failed for initial message')
+        }
+        // The host-owned queue drains idle conversations immediately. Publish
+        // context before enqueue so the transport can resolve this brand-new
+        // session without waiting for the routed page's ready handshake.
+        setBrowserShellChatContext(
+          context.identity.scopeId,
+          context.identity.sessionId,
+          context,
+        )
+        markConversationMessageActivity(identity.scopeId, identity.conversation.id)
+        enqueuePageChatMessage(context, initialMessage)
+        void maybeGenerateConversationTitle({
+          conversationId: identity.conversation.id,
+          currentLabel: identity.conversation.label,
+          context,
+          userMessage: initialMessage.text,
+          onTitle: (title) => {
+            updateConversationLabel(identity.scopeId, identity.conversation.id, title, {
+              source: 'sol-generated',
+              replacePolicy: 'if-generic',
+            })
+          },
+        })
+        logChatSendDebug('chat-routing:initial-message-enqueued', {
+          browserTabId,
+          chatId: identity.conversation.id,
+          clientMessageId: initialMessage.clientMessageId,
+          textLength: initialMessage.text.length,
+        })
+      }
       const chatUrl = buildSolCoreChatPageUrl(identity.conversation.id)
       logChatSendDebug('chat-routing:conversation-selected', {
         browserTabId,
@@ -295,12 +352,24 @@ export function useChatTabRouting(
       createConversation,
       currentProfile?.id,
       getBrowserTabExtras,
+      markConversationMessageActivity,
       openConversationForSurface,
+      resolveChatContext,
       runtime,
       selectConversationForTab,
       setPendingSeedForBrowserTab,
       setRuntimeSelection,
+      updateConversationLabel,
     ],
+  )
+
+  const startChatInCurrentTab = React.useCallback(
+    (options: OpenChatInCurrentTabOptions) => openChatInCurrentTab({
+      ...options,
+      forceNewConversation: true,
+      transitionInPlace: true,
+    }),
+    [openChatInCurrentTab],
   )
 
   const openChatInNewTab = React.useCallback(
@@ -431,6 +500,7 @@ export function useChatTabRouting(
   return {
     openChatSplit,
     openChatInCurrentTab,
+    startChatInCurrentTab,
     openChatInNewTab,
     openOrFocusChatTab,
     openChatPanelForActiveTab,

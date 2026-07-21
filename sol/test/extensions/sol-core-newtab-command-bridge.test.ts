@@ -126,16 +126,35 @@ test('newtab start-chat accepts Sol Core extension internal-page envelopes', () 
     channel: 'newtab:start-chat',
     args: {
       prompt: 'make the send chat button green',
+      clientMessageId: 'client-start-1',
+      displayText: 'make the send chat button green',
       runtime: {
         provider: 'pi',
         model: 'openai-codex/gpt-5.5',
       },
+      tabAttachments: [{
+        kind: 'browser-tab',
+        tabId: 'tab:42',
+        tabIds: ['tab:42'],
+        title: 'Current tab',
+      }],
+    },
+  }])
+
+  handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'make the send chat button green',
+      clientMessageId: 'client-start-1',
     },
   }])
 
   assert.equal(handled, true)
   assert.deepEqual(started, [{
     prompt: 'make the send chat button green',
+    clientMessageId: 'client-start-1',
+    displayText: 'make the send chat button green',
     browserTabId: 42,
     navigationMode: 'replace',
     runtime: {
@@ -145,6 +164,12 @@ test('newtab start-chat accepts Sol Core extension internal-page envelopes', () 
     mentionContexts: undefined,
     htmlContent: undefined,
     imageAttachments: undefined,
+    tabAttachments: [{
+      kind: 'browser-tab',
+      tabId: 'tab:42',
+      tabIds: ['tab:42'],
+      title: 'Current tab',
+    }],
   }])
 })
 

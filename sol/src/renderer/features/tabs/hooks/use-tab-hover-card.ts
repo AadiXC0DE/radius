@@ -142,6 +142,7 @@ export interface TabHoverCardPayload {
   tabId: number
   title: string
   url: string
+  displayHost?: string | null
   favicon?: string | null
   items?: TabHoverCardPreviewItem[]
   pinned?: boolean
@@ -323,7 +324,7 @@ export function useTabHoverCard(): TabHoverCardController {
         ])
         if (pendingTabIdRef.current !== tabIdAtSchedule) return
 
-        const host = getHostFromUrl(payload.url || '')
+        const host = payload.displayHost?.trim() || getHostFromUrl(payload.url || '')
         const items = normalizeTabHoverCardPreviewItemsForNative(payload.items, {
           title: payload.title || 'New Tab',
           url: payload.url || '',

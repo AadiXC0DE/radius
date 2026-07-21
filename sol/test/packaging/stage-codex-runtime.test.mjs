@@ -20,7 +20,7 @@ const solRoot = path.resolve(testDir, '../..')
 const repoRoot = path.resolve(solRoot, '..')
 const scriptPath = path.join(solRoot, 'scripts', 'stage-codex-runtime.mjs')
 const manifestPath = path.join(solRoot, 'resources', 'agent-binaries.yaml')
-const codexVersion = '0.142.0'
+const codexVersion = '0.144.0'
 
 test('agent binary manifest pins Codex consistently with package and lock files', () => {
   const manifest = YAML.parse(readFileSync(manifestPath, 'utf8'))
@@ -66,7 +66,7 @@ test('stages the pinned native Codex binary for the target architecture', () => 
     'aarch64-apple-darwin',
   )
   const stagedBinary = path.join(stagedVendorRoot, 'bin', 'codex')
-  assert.match(output, /Staged @openai\/codex 0\.142\.0 for darwin-arm64/)
+  assert.match(output, new RegExp(`Staged @openai/codex ${codexVersion.replaceAll('.', '\\.')} for darwin-arm64`))
   assert.equal(readFileSync(stagedBinary, 'utf8'), fakeBinaryBody())
   assert.notEqual(statSync(stagedBinary).mode & 0o111, 0)
   assert.equal(readFileSync(path.join(stagedVendorRoot, 'codex-path', 'rg'), 'utf8'), fakeBinaryBody())

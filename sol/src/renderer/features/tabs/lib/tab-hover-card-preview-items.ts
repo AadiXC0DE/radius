@@ -19,6 +19,10 @@ type TabHoverCardPreviewTab = BrowserTabChromeTitleLike & {
   url?: string | null
 }
 
+type TabHoverCardDisplayHostTab = BrowserTabChromeTitleLike & {
+  hoverPreviewText?: string | null
+}
+
 type DiffStats = NonNullable<TabHoverCardPreviewTab['diffStats']>
 
 function sumChangedLines(files: readonly ProjectGitDiffTurnFileMessage[] | null | undefined): {
@@ -69,10 +73,17 @@ function buildChatPreviewItem(tab: TabHoverCardPreviewTab | null | undefined): T
 }
 
 function buildDefaultPreviewItem(tab: TabHoverCardPreviewTab | null | undefined): TabHoverCardPreviewItem {
+  const displayHost = getTabHoverCardDisplayHost(tab)
   return {
     title: getBrowserTabChromeTitle(tab),
     url: tab?.url || '',
+    ...(displayHost ? { host: displayHost } : {}),
   }
+}
+
+export function getTabHoverCardDisplayHost(tab: TabHoverCardDisplayHostTab | null | undefined): string | undefined {
+  if (tab?.displayTitleSource !== 'file') return undefined
+  return tab.hoverPreviewText?.trim() || undefined
 }
 
 export function buildTabHoverCardPreviewItems(

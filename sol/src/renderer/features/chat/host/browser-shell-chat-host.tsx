@@ -13,6 +13,7 @@ import {
 import type { BrowserTabContext, ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type {
   BrowserShellBrowserViewContext,
+  BrowserShellChatConversationTitleUpdatedPayload,
   BrowserShellPermissionMode,
   BrowserShellRuntimeProvider as SharedBrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection as SharedBrowserShellRuntimeSelection,
@@ -31,8 +32,9 @@ import {
   credentialSourceForRuntimeModel,
   defaultModelForProvider,
   normalizeBrowserShellRuntimeProvider,
-  resolveBrowserShellRuntimeSelection,
+  resolveRuntimeSelectionForConversation,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
@@ -63,6 +65,7 @@ import {
   splitOpenAndHistory,
   type ActiveConversationIdentity,
   type BrowserShellChatConversation,
+  type BrowserShellChatConversationLabelUpdateOptions,
   type BrowserShellChatTabExtras,
   type ChatConversationsState,
   type EnsureConversationRequest,
@@ -124,6 +127,56 @@ export interface BrowserShellHostBrowserTab {
   url: string
   favicon?: string
   active: boolean
+}
+
+function normalizeConversationLabel(label: string): string {
+  return label.replace(/\s+/g, ' ').trim()
+}
+
+function logChatTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  console.info('[browser-shell:chat-title-debug]', JSON.stringify({
+    stage,
+    atMs: Date.now(),
+    ...detail,
+  }))
+}
+
+function isGenericConversationLabel(label: string): boolean {
+  const normalized = normalizeConversationLabel(label).toLowerCase()
+  return !normalized ||
+    normalized === DEFAULT_CHAT_CHROME_TITLE.toLowerCase() ||
+    normalized === 'new chat' ||
+    normalized === 'chat' ||
+    /^chat \d+$/.test(normalized)
+}
+
+function shouldApplyConversationLabelUpdate(
+  conversation: BrowserShellChatConversation,
+  label: string,
+  options: BrowserShellChatConversationLabelUpdateOptions,
+): boolean {
+  const source = options.source ?? 'user'
+  const replacePolicy = options.replacePolicy ?? 'always'
+  const currentLabel = normalizeConversationLabel(conversation.label)
+  const nextLabel = normalizeConversationLabel(label)
+  if (!nextLabel) return false
+  if (source !== 'user' && conversation.labelSource === 'user') return false
+  if (currentLabel === nextLabel && conversation.labelSource === source) return false
+  if (replacePolicy === 'if-generic') {
+    return isGenericConversationLabel(currentLabel) || conversation.labelSource === 'default'
+  }
+  return true
+}
+
+function patchConversationLabel(
+  conversation: BrowserShellChatConversation,
+  label: string,
+  options: BrowserShellChatConversationLabelUpdateOptions,
+): BrowserShellChatConversation {
+  const nextLabel = normalizeConversationLabel(label)
+  const nextSource = options.source ?? 'user'
+  if (!shouldApplyConversationLabelUpdate(conversation, nextLabel, options)) return conversation
+  return { ...conversation, label: nextLabel, labelSource: nextSource }
 }
 
 function tabExtrasSyncFieldsEqual(
@@ -387,7 +440,12 @@ export interface ChatHostActions {
   removeConversation: (scopeId: string, browserTabId: number, conversationId: string) => void
   openConversationFromHistory: (scopeId: string, browserTabId: number, conversationId: string) => void
   removeConversationFromHistory: (scopeId: string, conversationId: string) => void
-  updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  updateConversationLabel: (
+    scopeId: string,
+    conversationId: string,
+    label: string,
+    options?: BrowserShellChatConversationLabelUpdateOptions,
+  ) => void
   markConversationMessageActivity: (scopeId: string, conversationId: string, timestamp?: number) => void
   updateConversationInputState: (
     scopeId: string,
@@ -652,10 +710,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     })
   }, [conversationIndexEntries, conversationIndexSignature])
 
+  // Declared new-chat defaults (~/.sol/settings.toml [chat] / [agents.*]).
+  // Depending on the snapshot keeps runtime resolution live: a TOML edit
+  // re-renders every open surface whose conversation has no explicit pick.
+  const declaredChatDefaults = useSettingsPreferencesSnapshot().declaredChatDefaults
+
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
-    return resolveBrowserShellRuntimeSelection({ patch })
-  }, [])
+    return resolveRuntimeSelectionForConversation(patch, declaredChatDefaults)
+  }, [declaredChatDefaults])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string, browserTabId?: number | null) => {
     dispatch({ kind: 'dismissCurrentTab', conversationId, browserTabId })
@@ -778,9 +841,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           (existingConversationForRequest
             ? undefined
             : scratchPersistenceRootForRequest(request.conversationId, request, existingExtras))
+      const requestLabel = normalizeConversationLabel(request.label ?? '')
       const baseConversation: BrowserShellChatConversation = {
         id: request.conversationId,
-        label: request.label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
+        label: requestLabel || DEFAULT_CHAT_CHROME_TITLE,
+        labelSource: requestLabel ? 'seed' : 'default',
         createdAt: now,
         lastUsedAt: now,
       }
@@ -821,7 +886,13 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           prevConversations.find((candidate) => candidate.id === nextConversation.id) ??
           prevHistory.find((candidate) => candidate.id === nextConversation.id)
         const mergedConversation = existingConversation
-          ? { ...existingConversation, ...nextConversation, createdAt: existingConversation.createdAt }
+          ? {
+              ...existingConversation,
+              ...nextConversation,
+              label: requestLabel ? nextConversation.label : existingConversation.label,
+              labelSource: requestLabel ? nextConversation.labelSource : existingConversation.labelSource,
+              createdAt: existingConversation.createdAt,
+            }
           : nextConversation
         const project = requestProject ? projectsById[requestProject.id] : null
         const mergedScratchRootPath = project
@@ -981,9 +1052,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             stateRef.current.projectsById[rawScopeProject.id],
           )
         : null
+      const requestLabel = normalizeConversationLabel(label ?? '')
       const baseConversation: BrowserShellChatConversation = {
         id: generateConversationId(browserTabId),
-        label: label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
+        label: requestLabel || DEFAULT_CHAT_CHROME_TITLE,
+        labelSource: requestLabel ? 'seed' : 'default',
         createdAt: now,
         lastUsedAt: now,
       }
@@ -1689,23 +1762,120 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     })
   }, [])
 
-  const updateConversationLabel = React.useCallback((scopeId: string, conversationId: string, label: string) => {
+  const updateConversationLabel = React.useCallback((
+    scopeId: string,
+    conversationId: string,
+    label: string,
+    options: BrowserShellChatConversationLabelUpdateOptions = {},
+  ) => {
+    const normalizedLabel = normalizeConversationLabel(label)
+    if (!normalizedLabel) return
     setState((prev) => ({
       ...prev,
       conversationsByScopeId: {
         ...prev.conversationsByScopeId,
         [scopeId]: (prev.conversationsByScopeId[scopeId] ?? []).map((conversation) =>
-          conversation.id === conversationId ? { ...conversation, label } : conversation,
+          conversation.id === conversationId
+            ? patchConversationLabel(conversation, normalizedLabel, options)
+            : conversation,
         ),
       },
       conversationHistoryByScopeId: {
         ...prev.conversationHistoryByScopeId,
         [scopeId]: (prev.conversationHistoryByScopeId[scopeId] ?? []).map((conversation) =>
-          conversation.id === conversationId ? { ...conversation, label } : conversation,
+          conversation.id === conversationId
+            ? patchConversationLabel(conversation, normalizedLabel, options)
+            : conversation,
         ),
       },
     }))
   }, [])
+
+  const applyConversationTitleUpdated = React.useCallback((
+    payload: BrowserShellChatConversationTitleUpdatedPayload,
+  ) => {
+    const conversationId = payload.conversationId.trim()
+    const normalizedLabel = normalizeConversationLabel(payload.title)
+    if (!conversationId || !normalizedLabel) return
+    logChatTitleDebug('renderer:title-event-received', {
+      requestId: payload.requestId,
+      conversationId,
+      provider: payload.provider,
+      harnessId: payload.harnessId,
+      source: payload.source,
+      replacePolicy: payload.replacePolicy,
+      titleLength: normalizedLabel.length,
+      titlePreview: normalizedLabel.slice(0, 80),
+    })
+    const options: BrowserShellChatConversationLabelUpdateOptions = {
+      source: 'harness',
+      replacePolicy: payload.replacePolicy,
+    }
+    setState((prev) => {
+      let changed = false
+      const patchConversationList = (
+        scopeId: string,
+        list: BrowserShellChatConversation[],
+      ): BrowserShellChatConversation[] => {
+        let listChanged = false
+        const nextList = list.map((conversation) => {
+          if (conversation.id !== conversationId) return conversation
+          const nextConversation = patchConversationLabel(conversation, normalizedLabel, options)
+          if (nextConversation !== conversation) {
+            listChanged = true
+            logChatTitleDebug('renderer:title-label-applied', {
+              requestId: payload.requestId,
+              conversationId,
+              scopeId,
+              previousLabel: conversation.label,
+              previousLabelSource: conversation.labelSource ?? null,
+              nextLabel: nextConversation.label,
+              nextLabelSource: nextConversation.labelSource ?? null,
+              replacePolicy: payload.replacePolicy,
+            })
+          } else {
+            logChatTitleDebug('renderer:title-label-skipped', {
+              requestId: payload.requestId,
+              conversationId,
+              scopeId,
+              currentLabel: conversation.label,
+              currentLabelSource: conversation.labelSource ?? null,
+              incomingTitle: normalizedLabel,
+              replacePolicy: payload.replacePolicy,
+              reason: conversation.labelSource === 'user'
+                ? 'user-label-protected'
+                : 'policy-or-duplicate',
+            })
+          }
+          return nextConversation
+        })
+        if (listChanged) changed = true
+        return listChanged ? nextList : list
+      }
+      const conversationsByScopeId = Object.fromEntries(
+        Object.entries(prev.conversationsByScopeId).map(([scopeId, conversations]) => [
+          scopeId,
+          patchConversationList(scopeId, conversations),
+        ]),
+      )
+      const conversationHistoryByScopeId = Object.fromEntries(
+        Object.entries(prev.conversationHistoryByScopeId).map(([scopeId, conversations]) => [
+          scopeId,
+          patchConversationList(scopeId, conversations),
+        ]),
+      )
+      if (!changed) return prev
+      return {
+        ...prev,
+        conversationsByScopeId,
+        conversationHistoryByScopeId,
+      }
+    })
+  }, [])
+
+  React.useEffect(() => {
+    return window.browserShell.onChatConversationTitleUpdated(applyConversationTitleUpdated)
+  }, [applyConversationTitleUpdated])
 
   const markConversationMessageActivity = React.useCallback((
     scopeId: string,

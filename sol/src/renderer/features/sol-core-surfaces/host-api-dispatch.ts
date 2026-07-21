@@ -30,6 +30,7 @@ const profilesReadMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('prof
 const profilesMutateMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('profilesMutate'))
 const commandsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('commands'))
 const workspaceMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('workspace'))
+const fsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('fs'))
 const agentMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('agent'))
 const projectGitMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('projectGit'))
 const debugLogMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('debugLog'))
@@ -66,9 +67,13 @@ const chatConversationScopedPaths = new Set<string>([
   'chat.hydrateConversation',
   'chat.activeTurnForConversation',
   'chat.resumeTurn',
+  'chat.resumeAdvice',
+  'chat.stopBackgroundTask',
   'agent.hydrateConversation',
   'agent.activeTurnForConversation',
   'agent.resumeTurn',
+  'agent.resumeAdvice',
+  'agent.stopBackgroundTask',
 ])
 
 const currentWindowGroupKeys = new Map<string, number>()
@@ -652,6 +657,21 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: SolCoreSur
       scopedArgs[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
     )
   }
+  if (path === 'agent.resumeAdvice') {
+    return await browserShell.chatTurnResumeAdvice(
+      scopedArgs[0] as Parameters<typeof browserShell.chatTurnResumeAdvice>[0],
+    )
+  }
+  if (path === 'agent.dismissResumeWarning') {
+    return await browserShell.chatResumeWarningDismiss(
+      scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
+    )
+  }
+  if (path === 'agent.stopBackgroundTask') {
+    return await browserShell.chatBackgroundTaskStop(
+      scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
+    )
+  }
   if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)
   if (path === 'agent.send') return await browserShell.chatTurnContinue(args[0] as never)
   if (path === 'agent.steer') return await browserShell.chatTurnSteer(args[0] as never)
@@ -716,6 +736,11 @@ export async function invokeSolCoreBrowserShellPath(
   if (profilesReadMethodPaths.has(path) || profilesMutateMethodPaths.has(path)) return await invokeProfilesPath(path, args)
   if (commandsMethodPaths.has(path)) return await invokeCommandsPath(path, args)
   if (workspaceMethodPaths.has(path)) return await invokeWorkspacePath(path, args)
+  if (fsMethodPaths.has(path)) {
+    if (path === 'fs.read') return await browserShell.readTextFile(firstArg(args))
+    if (path === 'fs.list') return await browserShell.listWorkspaceFiles(firstArg(args))
+    throw new Error(`Corona fs method unavailable: ${path}`)
+  }
   if (agentMethodPaths.has(path)) return await invokeAgentPath(path, args, scope)
   if (path === 'projectGit.reportHeightTrace') {
     browserShell.projectGit.reportHeightTrace?.(toRecord(args[0]))
@@ -760,6 +785,21 @@ export async function invokeSolCoreBrowserShellPath(
     if (path === 'chat.hydrateConversation') {
       return await browserShell.chatTurnHydrate(
         scopedArgs[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
+      )
+    }
+    if (path === 'chat.resumeAdvice') {
+      return await browserShell.chatTurnResumeAdvice(
+        scopedArgs[0] as Parameters<typeof browserShell.chatTurnResumeAdvice>[0],
+      )
+    }
+    if (path === 'chat.dismissResumeWarning') {
+      return await browserShell.chatResumeWarningDismiss(
+        scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
+      )
+    }
+    if (path === 'chat.stopBackgroundTask') {
+      return await browserShell.chatBackgroundTaskStop(
+        scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
       )
     }
   }

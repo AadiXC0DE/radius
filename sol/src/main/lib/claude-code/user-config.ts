@@ -125,6 +125,11 @@ async function readSolApiKey(env: NodeJS.ProcessEnv = process.env): Promise<stri
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
+/** Whether the Sol-owned API-key side file holds a key (cheap file read). */
+export async function hasUserClaudeCodeSavedApiKey(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  return (await readSolApiKey(env)) !== null
+}
+
 interface ClaudeCliAuthStatus {
   loggedIn: boolean
   authMethod?: string

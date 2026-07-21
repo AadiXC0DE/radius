@@ -20,7 +20,7 @@ import {
   type ChatInputQueuedMessage,
   type ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
-import { PermissionApprovalCard, PlanReplyCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 
 import {
   useChatConversations,
@@ -36,13 +36,19 @@ import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-age
 import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat-auth-fallback'
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
+import {
+  useStaleResumeGate,
+  type StaleResumeGate,
+} from '@renderer/features/chat/hooks/use-stale-resume-gate'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
+import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
 import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use-ensure-runtime-provider'
 import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hooks/use-favicon-streaming-transition'
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
 import { useUserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
@@ -55,10 +61,13 @@ import {
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
+  modelGroupsWithProviderConnectionStatus,
+  modelOptionsWithProviderConnectionStatus,
   modelsForRuntimeModel,
   providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
+  useRuntimeProviderCatalogsVersion,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
   ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
@@ -101,7 +110,10 @@ import {
   getPiRuntimeModelOption,
 } from '@shared/pi/codex-models'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
-import { permissionModeForProviderSwitch } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  permissionModeForProviderSwitch,
+  resolveInitialRuntimeSelection,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import type {
@@ -195,15 +207,6 @@ function joinEditorHtmlFragments(...fragments: string[]): string {
   return fragments.map((fragment) => fragment.trim()).filter(Boolean).join('')
 }
 
-type QueuedComposerMessage = {
-  id: string
-  text: string
-  inputText: string
-  html: string
-  queuedAtMs: number
-  prepared: PreparedChatSend
-}
-
 function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment[] {
   return prepared.body.attachments
     ?? prepared.metadata?.attachments
@@ -295,7 +298,7 @@ function queuedMessageReferencesCurrentTab(
   )
 }
 
-import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS, permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 
 export { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS }
 
@@ -568,19 +571,26 @@ function ShellChatSurfaceControllerHost({
   }
   const runtime = chatContext.runtime
   const capabilities = chatContext.capabilities
+  // These memos read the module-level catalog registry, which settings
+  // preference pushes mutate after first render — the version dep is what
+  // recomputes them when host catalogs arrive without runtime.model changing.
+  const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
   const modelOptions = modelsForRuntimeModel(runtime.model)
   const modelGroups = React.useMemo(
     () => modelGroupsForRuntimeModel(runtime.model, runtime.provider),
-    [runtime.model, runtime.provider],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtime.provider, runtimeCatalogsVersion],
   )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const speedOptions = React.useMemo(
     () => speedOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const currentProfile = useCurrentProfile()
@@ -607,6 +617,17 @@ function ShellChatSurfaceControllerHost({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
+  const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }) => {
+    try {
+      const response = await window.browserShell.chatBackgroundTaskStop({
+        conversationId: activeConversationId,
+        taskId: task.taskId,
+      })
+      return response?.status ?? ('unreachable' as const)
+    } catch {
+      return 'unreachable' as const
+    }
+  }, [activeConversationId])
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
   const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
@@ -757,6 +778,14 @@ function ShellChatSurfaceControllerHost({
     () => buildProviderConnectionStatus(agentAuthStatuses),
     [agentAuthStatuses],
   )
+  const gatedModelGroups = React.useMemo(
+    () => modelGroupsWithProviderConnectionStatus(modelGroups, providerConnectionStatus),
+    [modelGroups, providerConnectionStatus],
+  )
+  const gatedModelOptions = React.useMemo(
+    () => modelOptionsWithProviderConnectionStatus(modelOptions, runtime.provider, providerConnectionStatus),
+    [modelOptions, providerConnectionStatus, runtime.provider],
+  )
 
   const userMessageEntryRecordsRef = React.useRef<readonly UserMessageEntryRecord[]>([])
   const userMessageEntries = React.useMemo(() => {
@@ -830,7 +859,7 @@ function ShellChatSurfaceControllerHost({
         entry={entry}
         args={args}
         runtime={runtime}
-        modelOptions={modelOptions}
+        modelOptions={gatedModelOptions}
         providerConnectionStatus={providerConnectionStatus}
         refreshConnectionStatus={refreshAgentAuthStatuses}
         workspacePath={chatContext.identity.cwdPath}
@@ -839,7 +868,7 @@ function ShellChatSurfaceControllerHost({
     ),
     [
       chatContext.identity.cwdPath,
-      modelOptions,
+      gatedModelOptions,
       providerConnectionStatus,
       refreshAgentAuthStatuses,
       runtime,
@@ -1157,6 +1186,7 @@ function ShellChatSurfaceControllerHost({
         visualStyle={visualStyle}
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
+        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount={isDocumentVisible && scrollToBottomOnMount}
@@ -1213,16 +1243,25 @@ function ShellChatSurfaceControllerHost({
         compactInputGap: Boolean(activePlanReply),
         messagesContent,
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
-          ? (
-              <PermissionApprovalCard
-                // Remount on a new prompt so local card state
-                // (selected option, guidance text, submitting flag)
-                // resets without a prop-into-state useEffect inside
-                // the card.
-                key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                item={pendingPermissionSurface.pendingPermissionItem}
-              />
-            )
+          ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
+            ? (
+                <QuestionPromptCard
+                  // Remount on a new prompt so local card state resets
+                  // without a prop-into-state useEffect inside the card.
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
+            : (
+                <PermissionApprovalCard
+                  // Remount on a new prompt so local card state
+                  // (selected option, guidance text, submitting flag)
+                  // resets without a prop-into-state useEffect inside
+                  // the card.
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
           : null,
         authFallbackBanner: (
           <AuthFallbackBanner
@@ -1271,8 +1310,8 @@ function ShellChatSurfaceControllerHost({
                 editorRef={editorRef}
                 fileInputRef={fileInputRef}
                 intelligenceOptions={intelligenceOptions}
-                modelGroups={modelGroups}
-                modelOptions={modelOptions}
+                modelGroups={gatedModelGroups}
+                modelOptions={gatedModelOptions}
                 onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
@@ -1341,6 +1380,7 @@ export interface ChatComposerController {
   contextUsage: ChatInputProps['contextUsage']
   attachments: ChatInputProps['attachments']
   queue: ChatInputProps['queue']
+  preSendNotice?: ChatInputProps['preSendNotice']
   shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
@@ -1382,8 +1422,15 @@ function ShellChatComposerControllerHost({
   // The composer only invokes chat-host actions; subscribing to the action
   // bag avoids unnecessary re-renders when unrelated chat-host state churns.
   const hostActions = useChatHostActions()
-  const declaredAgentPermissions =
-    useSettingsPreferencesSnapshot().declaredChatDefaults?.agentPermissions
+  const settingsPreferencesSnapshot = useSettingsPreferencesSnapshot()
+  const declaredChatDefaults = settingsPreferencesSnapshot.declaredChatDefaults
+  const declaredAgentPermissions = declaredChatDefaults?.agentPermissions
+  const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
+  const defaultChatModel = React.useMemo(
+    () => resolveInitialRuntimeSelection(declaredChatDefaults).model,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [declaredChatDefaults, runtimeCatalogsVersion],
+  )
   const {
     createConversationInScope,
     clearPendingSeedForBrowserTab,
@@ -1404,7 +1451,6 @@ function ShellChatComposerControllerHost({
     commitInputContent,
     flushInput,
   } = useDraftInput(activeConversation, updateConversationInputState, surfaceId)
-  const showPermissionSelector = !surfaceId.startsWith('sidechat:')
   const {
     attachments: imageAttachments,
     clearAttachments,
@@ -1412,16 +1458,32 @@ function ShellChatComposerControllerHost({
   } = attachments
   const isStreaming = session.isStreaming
   const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
-  const queuedMessageIdRef = React.useRef(0)
-  const drainingQueuedMessageRef = React.useRef<string | null>(null)
+  const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
   const prewarmRef = React.useRef<{ key: string; requestedAtMs: number } | null>(null)
-  const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
+  // Queued messages live in a module store keyed per conversation: they
+  // survive tab/conversation switches and unmounts, and the store's
+  // background drainer keeps sending them while no composer is mounted for
+  // their conversation.
+  const getQueuedMessagesSnapshot = React.useCallback(
+    () => browserShellQueuedMessagesStore.getQueue(
+      activeConversation.scopeId,
+      activeConversation.conversation.id,
+    ),
+    [activeConversation.conversation.id, activeConversation.scopeId],
+  )
+  const queuedMessages = React.useSyncExternalStore(
+    browserShellQueuedMessagesStore.subscribe,
+    getQueuedMessagesSnapshot,
+  )
 
+  // Register presence while mounted: the store owns all draining; a returning
+  // composer only lifts retry suspensions so stuck messages try again.
   React.useEffect(() => {
-    queuedMessageIdRef.current = 0
-    drainingQueuedMessageRef.current = null
-    setQueuedMessages([])
-  }, [activeConversation.conversation.id])
+    return browserShellQueuedMessagesStore.registerComposer(
+      activeConversation.scopeId,
+      activeConversation.conversation.id,
+    )
+  }, [activeConversation.conversation.id, activeConversation.scopeId])
 
   const handleModelChange = React.useCallback(
     (nextModel: string, selection?: ChatInputModelSelection) => {
@@ -1474,6 +1536,14 @@ function ShellChatComposerControllerHost({
       runtime.speed,
     ],
   )
+
+  const handleDefaultModelChange = React.useCallback((nextModel: string) => {
+    const trimmedModel = nextModel.trim()
+    if (!trimmedModel) return
+    void window.browserShell.setDefaultChatModel(trimmedModel).catch((error) => {
+      console.warn('[chat-surface] failed to set default chat model', error)
+    })
+  }, [])
 
   const handleIntelligenceChange = React.useCallback(
     (nextLevel: string) => {
@@ -1614,14 +1684,26 @@ function ShellChatComposerControllerHost({
     hostActions.restoreCurrentTabAttachment(activeConversation.conversation.id)
   }, [activeConversation.conversation.id, hostActions])
   const restorePageAttachmentRef = useLatestRef(restoreActiveConversationPageAttachment)
+  // Model-id-wins, matching the send path: the model prefix names the harness
+  // this send will actually reach; runtime.provider can lag it.
+  const runtimeProviderRef = useLatestRef(providerForRuntimeModel(runtime.model) ?? runtime.provider)
+  const isStreamingRef = useLatestRef(isStreaming)
+  // Assigned below once the send hook exists (the extensions memo only closes
+  // over the ref); dispatches a provider slash command as its own turn.
+  const runSlashCommandRef = React.useRef<(text: string) => void>(() => {})
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
       onMentionTabPreviewChange: setPopoverPreviewTabId,
+      slashCommandOptions: {
+        getProvider: () => runtimeProviderRef.current,
+        getIsStreaming: () => isStreamingRef.current,
+        onRunSlashCommand: (text) => runSlashCommandRef.current(text),
+      },
     }),
-    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef, setPopoverPreviewTabId],
+    [activeBrowserViewTabIdsRef, isStreamingRef, mentionTabsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
   )
 
   // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +
@@ -1705,6 +1787,7 @@ function ShellChatComposerControllerHost({
   )
 
   const {
+    prepareSendText,
     prepareSendWithContent,
     handleSendWithContent,
     handleSendPrepared,
@@ -1726,38 +1809,144 @@ function ShellChatComposerControllerHost({
     markConversationMessageActivity,
     editorRef,
     clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
+    preSendGate: (prepared) => {
+      const gate = staleResumeGateRef.current
+      if (!gate) return Promise.resolve(false)
+      const provider = (prepared.runtime ?? chatContext.runtime).provider
+      return gate.gate(prepared, activeConversation.conversation.id, provider)
+    },
   })
+
+  // Latest-value assignment (same idiom as useLatestRef): the composer
+  // extensions memo above closes over this ref, but the send hook is only in
+  // scope here. A provider slash command (/compact) sends immediately as its
+  // own turn, bypassing the stale-resume gate — compaction IS the gate's
+  // mitigation, re-prompting would loop.
+  runSlashCommandRef.current = (text: string) => {
+    void (async () => {
+      const prepared = await prepareSendText(text, [])
+      if (prepared) await handleSendPrepared(prepared)
+    })().catch(() => undefined)
+  }
 
   const handleQueueWithContent = React.useCallback(
     async (content: { text: string; html: string }) => {
       const prepared = await prepareSendWithContent(content)
       if (!prepared) return
 
-      const id = `queued-${Date.now()}-${++queuedMessageIdRef.current}`
-      setQueuedMessages((current) => [
-        ...current,
-        {
-          id,
-          text: prepared.displayText,
-          inputText: content.text,
-          html: content.html,
-          queuedAtMs: Date.now(),
-          prepared,
+      // Interactive extras run at ENQUEUE time — the store's drain is uniform
+      // and headless, so anything needing this surface's context happens now.
+      markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
+      void maybeGenerateConversationTitle({
+        conversationId: activeConversation.conversation.id,
+        currentLabel: activeConversation.conversation.label,
+        context: chatContext,
+        pendingSeed,
+        userMessage: prepared.text,
+        onTitle: (title) => {
+          updateConversationLabel(
+            activeConversation.scopeId,
+            activeConversation.conversation.id,
+            title,
+          )
         },
-      ])
+      })
+      browserShellQueuedMessagesStore.enqueue({
+        scopeId: activeConversation.scopeId,
+        sessionId: chatContext.identity.sessionId,
+        conversationId: activeConversation.conversation.id,
+        origin: 'composer',
+        text: prepared.displayText,
+        inputText: content.text,
+        html: content.html,
+        prepared,
+        // Snapshot the send context so the store's drain can deliver this
+        // with the same runtime/body stamping whether or not we stay mounted.
+        chatContext,
+      })
       commitInput('')
       clearSubmittedComposerEditorContent(editorRef)
       clearAttachments()
       clearCurrentTabPageAttachments()
     },
     [
+      activeConversation.conversation.id,
+      activeConversation.conversation.label,
+      activeConversation.scopeId,
+      chatContext,
       clearAttachments,
       clearCurrentTabPageAttachments,
       commitInput,
       editorRef,
+      markConversationMessageActivity,
+      pendingSeed,
       prepareSendWithContent,
+      updateConversationLabel,
     ],
   )
+
+  const clearComposerAfterHeldSend = React.useCallback(() => {
+    commitInput('')
+    clearSubmittedComposerEditorContent(editorRef)
+    clearAttachments()
+    clearCurrentTabPageAttachments()
+  }, [clearAttachments, clearCurrentTabPageAttachments, commitInput, editorRef])
+  const proceedHeldStaleSend = React.useCallback((held: PreparedChatSend) => {
+    clearComposerAfterHeldSend()
+    void handleSendPrepared(held).catch(() => undefined)
+  }, [clearComposerAfterHeldSend, handleSendPrepared])
+  const summarizeThenSendHeldSend = React.useCallback((held: PreparedChatSend, summarizeCommand: string) => {
+    // Sequencing rides the host-owned queue: the compact command is enqueued
+    // ahead of the held message and the store drains in order, waiting for
+    // the compact turn to settle before delivering the message. If preparing
+    // the compact send fails, the held message just drains as a plain send.
+    clearComposerAfterHeldSend()
+    void (async () => {
+      const enqueue = (prepared: PreparedChatSend, inputText: string) => {
+        browserShellQueuedMessagesStore.enqueue({
+          scopeId: activeConversation.scopeId,
+          sessionId: chatContext.identity.sessionId,
+          conversationId: activeConversation.conversation.id,
+          origin: 'composer',
+          text: prepared.displayText,
+          inputText,
+          html: '',
+          prepared,
+          chatContext,
+        })
+      }
+      try {
+        const compact = await prepareSendText(summarizeCommand, [])
+        if (compact) enqueue(compact, summarizeCommand)
+      } catch {
+        // Fall through: the held message still drains as a plain send.
+      }
+      enqueue(held, held.text)
+    })()
+  }, [
+    activeConversation.conversation.id,
+    activeConversation.scopeId,
+    chatContext,
+    clearComposerAfterHeldSend,
+    prepareSendText,
+  ])
+  const requestStaleResumeAdvice = React.useCallback(
+    (request: Parameters<typeof window.browserShell.chatTurnResumeAdvice>[0]) =>
+      window.browserShell.chatTurnResumeAdvice(request),
+    [],
+  )
+  const dismissStaleResumeWarning = React.useCallback(
+    (request: Parameters<typeof window.browserShell.chatResumeWarningDismiss>[0]) =>
+      window.browserShell.chatResumeWarningDismiss(request),
+    [],
+  )
+  const staleResumeGate = useStaleResumeGate<PreparedChatSend>({
+    requestAdvice: requestStaleResumeAdvice,
+    dismissWarning: dismissStaleResumeWarning,
+    onProceed: proceedHeldStaleSend,
+    onSummarizeFirst: summarizeThenSendHeldSend,
+  })
+  staleResumeGateRef.current = staleResumeGate
 
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
@@ -1767,7 +1956,16 @@ function ShellChatComposerControllerHost({
         await handleQueueWithContent(content)
         return false
       }
-      return handleSteerWithContent(content)
+      const steered = await handleSteerWithContent(content)
+      if (!steered) {
+        // Not delivered, per the turn.steer contract: the harness refused the
+        // message (turn ended mid-flight, or the provider can't steer at
+        // all). Queue it so it drains as the next turn — this composer is the
+        // recovery point that makes steer-or-queue uniform across providers.
+        await handleQueueWithContent(content)
+        return false
+      }
+      return true
     },
     [
       canSteerActiveTurn,
@@ -1777,43 +1975,28 @@ function ShellChatComposerControllerHost({
     ],
   )
 
-  React.useEffect(() => {
-    if (isStreaming || queuedMessages.length === 0) return
-
-    const nextQueuedMessage = queuedMessages[0]
-    if (!nextQueuedMessage || drainingQueuedMessageRef.current) return
-
-    drainingQueuedMessageRef.current = nextQueuedMessage.id
-    setQueuedMessages((current) =>
-      current[0]?.id === nextQueuedMessage.id ? current.slice(1) : current,
-    )
-    void handleSendPrepared(nextQueuedMessage.prepared)
-      .then((sent) => {
-        if (sent) return
-        setQueuedMessages((current) => [nextQueuedMessage, ...current])
-      })
-      .catch(() => {
-        setQueuedMessages((current) => [nextQueuedMessage, ...current])
-      })
-      .finally(() => {
-        if (drainingQueuedMessageRef.current === nextQueuedMessage.id) {
-          drainingQueuedMessageRef.current = null
-        }
-      })
-  }, [activeConversation.conversation.id, handleSendPrepared, isStreaming, queuedMessages, surfaceId])
+  // No drain effect here: the queued-messages store owns the single drain
+  // loop for every surface (it watches the streaming session and sends
+  // headlessly). This composer only renders chips and edits the queue.
 
   const handleQueuedDelete = React.useCallback((id: string) => {
-    setQueuedMessages((current) => current.filter((message) => message.id !== id))
-  }, [])
+    browserShellQueuedMessagesStore.remove(
+      activeConversation.scopeId,
+      activeConversation.conversation.id,
+      id,
+    )
+  }, [activeConversation.conversation.id, activeConversation.scopeId])
 
   const handleQueuedEdit = React.useCallback(
     (id: string) => {
       const queuedMessage = queuedMessages.find((message) => message.id === id)
       if (!queuedMessage) return
 
-      setQueuedMessages((current) => {
-        return current.filter((message) => message.id !== id)
-      })
+      browserShellQueuedMessagesStore.remove(
+        activeConversation.scopeId,
+        activeConversation.conversation.id,
+        id,
+      )
 
       const queuedInput = queuedMessage.inputText || queuedMessage.text
       const nextInput = [queuedInput, input]
@@ -1857,6 +2040,7 @@ function ShellChatComposerControllerHost({
     [
       activeConversation.browserTabId,
       activeConversation.conversation.id,
+      activeConversation.scopeId,
       commitInputContent,
       editorRef,
       hostActions,
@@ -1876,15 +2060,17 @@ function ShellChatComposerControllerHost({
         // Turn is settling — leave the message queued to drain as the next turn.
         return
       }
-      setQueuedMessages((current) => current.filter((message) => message.id !== id))
+      const scopeId = activeConversation.scopeId
+      const conversationId = activeConversation.conversation.id
+      browserShellQueuedMessagesStore.remove(scopeId, conversationId, id)
       if (isStreaming) {
         void handleSteerPrepared(queuedMessage.prepared)
           .then((steered) => {
             if (steered) return
-            setQueuedMessages((current) => [queuedMessage, ...current])
+            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
           })
           .catch(() => {
-            setQueuedMessages((current) => [queuedMessage, ...current])
+            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
           })
         return
       }
@@ -1892,13 +2078,15 @@ function ShellChatComposerControllerHost({
       void handleSendPrepared(queuedMessage.prepared)
         .then((sent) => {
           if (sent) return
-          setQueuedMessages((current) => [queuedMessage, ...current])
+          browserShellQueuedMessagesStore.requeueFront(queuedMessage)
         })
         .catch(() => {
-          setQueuedMessages((current) => [queuedMessage, ...current])
+          browserShellQueuedMessagesStore.requeueFront(queuedMessage)
         })
     },
     [
+      activeConversation.conversation.id,
+      activeConversation.scopeId,
       canSteerActiveTurn,
       handleSendPrepared,
       handleSteerPrepared,
@@ -1916,9 +2104,19 @@ function ShellChatComposerControllerHost({
       onDelete: handleQueuedDelete,
       onEdit: handleQueuedEdit,
       onSteer: handleQueuedSteer,
-      onTurnOffQueueing: () => setQueuedMessages([]),
+      onTurnOffQueueing: () => browserShellQueuedMessagesStore.clearConversation(
+        activeConversation.scopeId,
+        activeConversation.conversation.id,
+      ),
     }),
-    [handleQueuedDelete, handleQueuedEdit, handleQueuedSteer, queuedMessages],
+    [
+      activeConversation.conversation.id,
+      activeConversation.scopeId,
+      handleQueuedDelete,
+      handleQueuedEdit,
+      handleQueuedSteer,
+      queuedMessages,
+    ],
   )
 
   usePendingSeedDispatch({
@@ -2031,14 +2229,15 @@ function ShellChatComposerControllerHost({
   const permissionsFeature = React.useMemo(
     () => ({
       value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
+      options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
     }),
-    [handlePermissionModeChange, runtime.permissionMode],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion],
   )
   const chatModeOptions = React.useMemo(
     () => chatModeOptionsForProvider(runtime.provider),
@@ -2062,9 +2261,11 @@ function ShellChatComposerControllerHost({
   const modelsFeature = React.useMemo(
     () => ({
       value: runtime.model,
+      defaultModel: defaultChatModel,
       options: modelOptions,
       groups: modelGroups,
       onChange: handleModelChange,
+      onDefaultModelChange: handleDefaultModelChange,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
@@ -2072,7 +2273,7 @@ function ShellChatComposerControllerHost({
         ? '[data-browser-shell-chat-panel]'
         : undefined,
     }),
-    [handleModelChange, modelGroups, modelOptions, runtime.model, surfaceId],
+    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, surfaceId],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({
@@ -2165,7 +2366,7 @@ function ShellChatComposerControllerHost({
       onStop: session.stop,
       sendDisabled: false,
       projectContext: projectContextFeature,
-      permissions: showPermissionSelector ? permissionsFeature : false,
+      permissions: permissionsFeature,
       providers: modesFeature,
       models: modelsFeature,
       intelligence: intelligenceFeature,
@@ -2173,6 +2374,7 @@ function ShellChatComposerControllerHost({
       contextUsage: false,
       attachments: attachmentFeature,
       queue: queueFeature,
+      preSendNotice: staleResumeGate.notice,
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
@@ -2194,10 +2396,10 @@ function ShellChatComposerControllerHost({
       queueFeature,
       session.stop,
       setInput,
-      showPermissionSelector,
       shortcutsFeature,
       showBranchDropdown,
       speedFeature,
+      staleResumeGate.notice,
     ],
   )
 
@@ -2231,6 +2433,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         contextUsage={controller.contextUsage}
         attachments={controller.attachments}
         queue={controller.queue}
+        preSendNotice={controller.preSendNotice}
         shellClassName={controller.shellClassName}
         editor={controller.editor}
         shortcuts={controller.shortcuts}

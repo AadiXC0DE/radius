@@ -10,6 +10,7 @@
     "sol.chat",
     "sol.terminal",
     "sol.diffs",
+    "sol.files",
     "sol.workspace"
   ],
   "surfaces": [
@@ -60,6 +61,15 @@
       "webUiResource": {
         "patterns": ["/diffs"]
       }
+    },
+    {
+      "name": "files",
+      "sourcePage": "files",
+      "path": "pages/files/index.html",
+      "title": "Files",
+      "placements": ["tab", "dock"],
+      "restore": "restorable",
+      "requiredPermissions": ["sol.files", "sol.workspace"]
     }
   ]
 }

@@ -1,16 +1,16 @@
 import * as React from 'react'
 
 import { SubagentToolPresentation } from './Presentation'
-import type { ToolItem } from '@inspector/chat-core'
+import { resolveHarnessBrand, type ToolItem } from '@inspector/chat-core'
 import { useToolHostContext } from '../ToolHostContext'
 
 /**
- * Claude Code subagent (`Agent` tool) row. Unlike the legacy Task card this is
- * a single collapsed line — the label carries the live activity summary and
- * the row completes when the subagent's task_notification lands.
+ * Subagent row (any harness — routed by `tool.kind === 'subagent'`). Unlike
+ * the legacy Task card this is a single collapsed line — the label carries
+ * the live activity summary and the row completes when the subagent finishes.
  */
 export const SubagentTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, payload }) => {
-  const { isGlobalStreaming, shimmerStyle } = useToolHostContext()
+  const { isGlobalStreaming, shimmerStyle, brandForProvider } = useToolHostContext()
   const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming
   // A row stuck at started/streaming after the turn ended never got its
   // completion (stop/crash before the task_notification): render it stopped,
@@ -19,6 +19,9 @@ export const SubagentTool: React.FC<{ item: ToolItem; payload: any }> = ({ item,
     ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming)
   const result = payload && typeof payload === 'object' ? payload.result : undefined
   const hasError = Boolean(result && typeof result === 'object' && 'error' in result)
+  // Provenance-declared brand resolves through the catalog only (a no-brand
+  // provider stays generic); the legacy name map serves provider-less rows.
+  const brand = resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider)
 
   return (
     <SubagentToolPresentation
@@ -27,6 +30,7 @@ export const SubagentTool: React.FC<{ item: ToolItem; payload: any }> = ({ item,
       hasError={hasError}
       wasCancelled={wasCancelled}
       shimmerStyle={shimmerStyle}
+      brand={brand}
     />
   )
 }

@@ -116,7 +116,7 @@ function createDefaultComponents(variant: MarkdownMessageVariant): Components {
       return (
         <a
           href={href}
-          className="text-blue-600 dark:text-blue-400 underline hover:text-blue-800 dark:hover:text-blue-300"
+          className="break-words text-blue-600 dark:text-blue-400 underline hover:text-blue-800 dark:hover:text-blue-300"
           target="_blank"
           rel="noopener noreferrer"
           {...rest}
@@ -165,6 +165,9 @@ export function MarkdownMessage({
     <div
       data-streaming={isStreaming ? 'streaming' : 'settled'}
       className={cn(
+        // Break long unbreakable tokens (e.g. bare URLs) so they wrap
+        // instead of overflowing the transcript horizontally.
+        'break-words',
         variant === 'thinking'
           ? 'text-sm leading-relaxed text-(--chat-message-text)'
           : variant === 'compact'

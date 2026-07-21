@@ -2634,6 +2634,7 @@ export function useContentViewRuntime(options: {
     lastInternalPageMessage: null,
     handledCommandUrls: new Set(),
     handledDefaultBrowserRequestIds: new Set(),
+    handledStartChatClientMessageIds: new Set(),
   })
   const defaultBrowserStatusCacheRef = React.useRef<{
     expiresAtMs: number
@@ -2658,6 +2659,7 @@ export function useContentViewRuntime(options: {
   const openUrlInSplitRef = React.useRef<(
     (url: string, options?: { anchorTabId?: number | null }) => Promise<number | null>
   ) | null>(null)
+  const openUrlInTabRef = React.useRef<((url: string) => Promise<number | null>) | null>(null)
   const didAttemptRestoreRef = React.useRef(false)
   const didNormalizeRestoredSplitBlockOrderRef = React.useRef(false)
   const restoreInFlightRef = React.useRef(false)
@@ -5500,6 +5502,9 @@ export function useContentViewRuntime(options: {
         activeWebContents,
         state: newtabCommandStateRef.current,
         onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
+        onOpenUrlInTab: (url) => {
+          void openUrlInTabRef.current?.(url)
+        },
         onOpenUrlInSplit: (url) => {
           void openUrlInSplitRef.current?.(url, { anchorTabId: activeWebContents.id })
         },
@@ -7540,6 +7545,7 @@ export function useContentViewRuntime(options: {
       webContentsReady,
     ],
   )
+  openUrlInTabRef.current = (url: string) => createTab(url, true)
 
   const createActiveTab = React.useCallback(
     async (

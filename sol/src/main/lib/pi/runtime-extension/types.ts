@@ -2,56 +2,23 @@
 // loads this bundle as a CommonJS module and calls the default export with a host object that
 // exposes `registerTool`, `setActiveTools`, and `on(event, handler)`. None of those types ship
 // from the Pi package, so we describe the bare surface the extension actually touches.
+//
+// The tool contract itself (ToolDefinition and friends) is the harness-agnostic browser-use
+// primitive; it lives in `lib/browser-use/types.ts` and is re-exported here because pi is one
+// of its consumers. Relative import (not `@main/...`): this file is bundled standalone by
+// `scripts/build-pi-runtime-extension.cjs`, which resolves no path aliases.
 
-export type JsonValue =
-  | null
-  | string
-  | number
-  | boolean
-  | JsonValue[]
-  | { [key: string]: JsonValue }
+import type { ToolDefinition } from '../../browser-use/types.ts'
 
-export type JsonSchema = Record<string, unknown>
-
-export interface ToolContext {
-  model?: {
-    provider?: string
-    id?: string
-    baseUrl?: string
-  } & Record<string, unknown>
-}
-
-export type ToolUpdate = (value: unknown) => void
-
-export interface ToolResultContent {
-  type: 'text' | 'image'
-  text?: string
-  data?: string
-  mimeType?: string
-}
-
-export interface ToolResult {
-  content: ToolResultContent[]
-  details?: unknown
-  isError?: boolean
-}
-
-export interface ToolDefinition {
-  name: string
-  label: string
-  description: string
-  promptSnippet?: string
-  promptGuidelines?: string[]
-  parameters: JsonSchema
-  prepareArguments(input: unknown): Record<string, unknown>
-  execute(
-    toolCallId: string,
-    params: Record<string, unknown>,
-    signal?: AbortSignal,
-    onUpdate?: ToolUpdate,
-    ctx?: ToolContext,
-  ): Promise<ToolResult>
-}
+export type {
+  JsonValue,
+  JsonSchema,
+  ToolContext,
+  ToolUpdate,
+  ToolResultContent,
+  ToolResult,
+  ToolDefinition,
+} from '../../browser-use/types.ts'
 
 export interface PiToolCallEvent {
   toolName?: string
@@ -130,11 +97,6 @@ export interface PiRuntimeOptions {
     runtimeModelId?: string
     supportsPrioritySpeed?: boolean
   }
-  purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
-  memoryRoot?: string
-  // Rendered memory-summary developer instructions. The extension injects these
-  // once into the conversation as a persistent custom message (see
-  // injectMemorySummaryIfAbsent) instead of repeating them on every turn.
-  memoryInstructions?: string
+  purpose?: 'chat' | 'title-generation'
   browserHarness?: Record<string, unknown> | null
 }

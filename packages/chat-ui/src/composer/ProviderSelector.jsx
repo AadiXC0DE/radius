@@ -89,7 +89,9 @@ export function ProviderSelector({ value, options, connectionStatus, onBeforeOpe
                         ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
                         : 'text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] active:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'}`}>
                   <span className="inline-flex min-w-0 items-center gap-2">
-                    {option.icon}
+                    {option.icon ? (<span className={`inline-flex items-center justify-center ${isDisabled ? 'opacity-40' : ''}`}>
+                        {option.icon}
+                      </span>) : null}
                     <span className="truncate">{option.label}</span>
                   </span>
                   {isSelected && !isDisabled ? (<Check className="size-3 text-neutral-500 dark:text-neutral-400"/>) : null}

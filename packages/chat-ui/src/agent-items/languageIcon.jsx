@@ -9,9 +9,9 @@ const SetiZipIcon = createSetiIcon('\uE0A9', 1.5);
 const SetiWordIcon = createSetiIcon('\uE0A3', 1.5);
 const SetiExcelIcon = createSetiIcon('\uE0A4', 1.5);
 const SetiPdfIcon = createSetiIcon('\uE06D', 1.5);
-const SetiMarkdownIcon = createSetiIcon('\uE060', 1.5);
+const SetiMarkdownIcon = createSetiIcon('\uE04D', 1.5);
 // Wrapper for lucide icons to match devicon interface
-const JsonIcon = ({ className, size }) => (<FileJson className={className} size={size}/>);
+const JsonIcon = ({ className, color, size }) => (<FileJson className={className} color={color} size={size}/>);
 // Import devicon components dynamically
 import JavascriptOriginalIcon from '@devicon/react/javascript/original';
 import TypescriptOriginalIcon from '@devicon/react/typescript/original';

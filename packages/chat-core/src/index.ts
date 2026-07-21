@@ -194,6 +194,12 @@ export { SolAgentEventReducer } from './agent/sol-event-reducer'
 export { collectAgentEvents } from './agent/collect-events'
 export { reconcileText } from './agent/reconcile-text'
 export {
+  createPatchFromDisplayDiff,
+  filePatchFromPayload,
+  filePatchesFromToolCompletion,
+} from './agent/canonical-sol-events'
+export type { FilePatchToolCompletionInput, NormalizedFilePatch } from './agent/canonical-sol-events'
+export {
   TOOL_TYPE_PATTERNS,
   BASH_EXPLORE_PATTERNS,
   INTERLEAVED_ADAPTER_IDS,
@@ -216,6 +222,22 @@ export {
   resolveMcpToolIdentity,
   type ParseMcpToolIdentityOptions,
 } from './agent/mcp'
+export {
+  LEGACY_TOOL_NAME_TO_KIND,
+  legacyToolKindForName,
+  upgradeLegacyToolMetadata,
+  legacyInterleavedModeForSource,
+  legacySubagentBrandForToolName,
+  resolveHarnessBrand,
+  type InterleavedToolGrouping,
+} from './agent/legacy-harness-compat'
+export {
+  isSubagentItem,
+  isCompactionItem,
+  isSkillItem,
+  isPlanItem,
+  isQuestionItem,
+} from './agent/tool-semantics'
 export type { ToolProtocol, ToolMetadata, McpToolInfo } from './agent/types'
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry'
 export { groupInterleavedBatches, type GroupInterleavedOptions } from './agent/group-interleaved'

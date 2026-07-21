@@ -21,9 +21,10 @@ import clsx from 'clsx';
 import { ContextCompactionDivider } from './ContextCompactionDivider';
 import { PlanningView } from './PlanningView';
 import { AgentStreamingContext } from '../contexts/AgentStreamingContext';
+import { PendingCompactionDivider } from '../tools/Compaction';
 const TRANSITION_MS = 150;
 export const PlanningTransition = ({ children, hasContent, isAwaitingMore = false, planningShellClassName, planningShellStyle, }) => {
-    const { isStreaming, isCompacting, planningStatusOverride } = React.useContext(AgentStreamingContext);
+    const { isStreaming, isCompacting, isAwaitingCompaction, planningStatusOverride } = React.useContext(AgentStreamingContext);
     // Derived: the planning block is visible at rest whenever we have nothing
     // concrete to show yet, or we're back in a gap waiting for the next step.
     const planningVisibleAtRest = !hasContent || isAwaitingMore;
@@ -104,7 +105,7 @@ export const PlanningTransition = ({ children, hasContent, isAwaitingMore = fals
         </div>)}
 
       {showPlanning && (<div data-streaming-style-part="planning-view" className={clsx(planningShellClassName ?? 'px-2 pb-2', exiting && 'planning-fade-out', entering && 'agent-item-fade-in')} style={planningShellStyle}>
-          {isCompacting ? (<ContextCompactionDivider state="active"/>) : (<PlanningView isStreaming={isStreaming} statusText={planningStatusOverride}/>)}
+          {isCompacting ? (<ContextCompactionDivider state="active"/>) : isAwaitingCompaction ? (<PendingCompactionDivider />) : (<PlanningView isStreaming={isStreaming} statusText={planningStatusOverride}/>)}
         </div>)}
     </div>);
 };

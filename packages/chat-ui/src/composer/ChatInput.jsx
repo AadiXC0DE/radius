@@ -12,6 +12,7 @@ import { ModelSelector } from './ModelSelector';
 import { PermissionSelector } from './PermissionSelector';
 import { PlanModeToggle } from './PlanModeToggle';
 import { ProviderSelector } from './ProviderSelector';
+import { PreSendNoticePanel } from './PreSendNoticePanel';
 import { QueuedMessagesPanel } from './QueuedMessagesPanel';
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
 import { TipTapEditor } from './TipTapEditor';
@@ -285,7 +286,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
+export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const lastEditorMutationAtRef = React.useRef(0);
@@ -300,6 +301,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const projectContextFeature = projectContext || undefined;
     const reviewFeature = review || undefined;
     const queueFeature = queue || undefined;
+    const preSendNoticeFeature = (preSendNotice && preSendNotice.visible) ? preSendNotice : undefined;
     const hasModelFeature = Boolean(modelFeature);
     const modelFeatureValue = modelFeature
         ? modelFeature.value ?? modelFeature.defaultValue ?? modelFeature.options[0]?.id ?? ''
@@ -677,14 +679,14 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     };
     const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature}/> : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
-    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator);
+    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
         : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150';
     const runtimeControls = (<>
       {modelFeature && modelFeature.options.length >= 1 ? (<div className="min-w-0 shrink-0">
-          <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} intelligence={intelligenceFeature && !groupedModelPicker
+          <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} defaultModel={modelFeature.defaultModel} intelligence={intelligenceFeature && !groupedModelPicker
                 ? {
                     value: intelligenceValue,
                     options: intelligenceFeature.options,
@@ -696,7 +698,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                     options: speedFeature.options,
                     onChange: handleSpeedChange,
                 }
-                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
+                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onDefaultModelChange={modelFeature.onDefaultModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
         </div>) : null}
       {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed}/>) : null}
       {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon bars={thinkingLevelBarCount(intelligenceValue, intelligenceFeature.options)}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}
@@ -706,6 +708,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
       {hasComposerOverlay ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
           <div className="flex flex-col">
             {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}
+            {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature}/> : null}
             {queuedMessagesPanel}
             {showGeneratingIndicator ? (<GeneratingIndicator isStreaming={isStreaming} onStop={onStop}/>) : null}
           </div>

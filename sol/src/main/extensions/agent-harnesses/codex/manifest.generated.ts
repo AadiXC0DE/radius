@@ -18,6 +18,8 @@ runtime:
   rawAdapter: codex
   label: Codex Harness
   harness: codex app-server
+  transcript:
+    interleavedTools: all
 capabilities:
   - chat.turn.start
   - chat.turn.steer

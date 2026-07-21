@@ -11,6 +11,7 @@ export function ProjectGitDiffFileHeader({
   filePath,
   hasLineStats,
   onOpenFile,
+  onOpenFileViewer,
   onToggleCollapsed,
   status,
 }: {
@@ -20,6 +21,7 @@ export function ProjectGitDiffFileHeader({
   filePath: string
   hasLineStats: boolean
   onOpenFile: () => void | Promise<void>
+  onOpenFileViewer: () => void | Promise<void>
   onToggleCollapsed: () => void
   status: 'added' | 'modified' | 'deleted'
 }) {
@@ -34,22 +36,21 @@ export function ProjectGitDiffFileHeader({
           filePath={filePath}
           onToggleCollapsed={onToggleCollapsed}
         />
-        <button
-          type="button"
-          data-project-git-diff-header-toggle=""
-          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? `Expand ${filePath} diff` : `Collapse ${filePath} diff`}
-          title={collapsed ? 'Expand diff' : 'Collapse diff'}
-          onClick={onToggleCollapsed}
-        >
+        <div className="flex h-full min-w-0 flex-1 items-center gap-2 text-left">
           <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span
-              className="min-w-0 shrink truncate text-left text-sm leading-5 text-neutral-900 [direction:rtl] dark:text-neutral-100"
-              title={filePath}
+            <button
+              type="button"
+              className="min-w-0 shrink truncate rounded-sm text-left text-sm leading-5 text-neutral-900 [direction:rtl] hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 dark:text-neutral-100"
+              aria-label={`Open ${filePath} in file viewer`}
+              title={`Open ${filePath} in file viewer`}
+              onClick={(event) => {
+                event.stopPropagation()
+                void onOpenFileViewer()
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
             >
               {filePath}
-            </span>
+            </button>
             {status === 'deleted' ? (
               <span className="size-1 shrink-0 rounded-full bg-red-500 dark:bg-red-400" aria-hidden="true" />
             ) : null}
@@ -60,7 +61,7 @@ export function ProjectGitDiffFileHeader({
               <span className="text-red-500 dark:text-red-400">-{deletions}</span>
             </span>
           ) : null}
-        </button>
+        </div>
         <div className="flex shrink-0 items-center gap-0.5">
           <OpenInEditorButton
             filePath={filePath}

@@ -34,27 +34,78 @@ type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
 
 const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
 
+// Every ServerNotification method in the pinned app-server protocol snapshot
+// (test/codex-bridge/protocol-snapshot/) must be either handled explicitly or
+// listed here; test/codex-bridge/protocol-coverage.test.ts enforces this, so
+// a codex bump that adds a notification method fails loudly instead of being
+// silently dropped. item/* entries listed here still flow through the generic
+// item branch first — listing them records that they have no dedicated
+// handling, not that they are filtered out.
 const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
+  'account/login/completed',
   'account/rateLimits/updated',
+  'account/updated',
+  'app/list/updated',
   'approval/granted',
   'approval/requested',
+  'command/exec/outputDelta',
+  'configWarning',
+  'deprecationNotice',
+  'externalAgentConfig/import/completed',
+  'externalAgentConfig/import/progress',
+  'fs/changed',
+  'fuzzyFileSearch/sessionCompleted',
+  'fuzzyFileSearch/sessionUpdated',
+  'guardianWarning',
+  'hook/completed',
+  'hook/started',
+  'item/autoApprovalReview/completed',
+  'item/autoApprovalReview/started',
+  'item/commandExecution/terminalInteraction',
   'item/delta',
+  'item/fileChange/patchUpdated',
   'item/reasoning/completed',
   'item/reasoning/contentPartDone',
   'item/reasoning/summaryPartDone',
+  'mcpServer/oauthLogin/completed',
   'mcpServer/startupStatus/updated',
+  'model/rerouted',
+  'model/safetyBuffering/updated',
+  'model/verification',
+  'process/exited',
+  'process/outputDelta',
   'remoteControl/status/changed',
+  'serverRequest/resolved',
   'skills/changed',
+  'thread/archived',
+  'thread/closed',
+  'thread/compacted',
   'thread/created',
+  'thread/deleted',
   'thread/goal/cleared',
+  'thread/goal/updated',
+  'thread/name/updated',
+  'thread/realtime/closed',
+  'thread/realtime/error',
+  'thread/realtime/itemAdded',
+  'thread/realtime/outputAudio/delta',
+  'thread/realtime/sdp',
+  'thread/realtime/started',
+  'thread/realtime/transcript/delta',
+  'thread/realtime/transcript/done',
   'thread/settings/updated',
   'thread/started',
   'thread/status/changed',
   'thread/tokenUsage/updated',
+  'thread/unarchived',
   'thread/updated',
   'turn/diff/updated',
   'turn/failed',
+  'turn/moderationMetadata',
   'turn/progress',
+  'warning',
+  'windows/worldWritableWarning',
+  'windowsSandbox/setupCompleted',
 ])
 
 function stringField(value: unknown): string {
@@ -265,9 +316,19 @@ function patchToolMetadata(): ToolMetadata {
   }
 }
 
+/** Todo-list plan updates (turn/plan/updated, todo items). */
 function planToolMetadata(): ToolMetadata {
   return {
     kind: 'todos',
+    protocol: 'codex_wrapper',
+    isExploreLike: false,
+  }
+}
+
+/** Authored markdown plan documents (item/plan) — a `plan` row, not a todo list. */
+function planDocumentToolMetadata(): ToolMetadata {
+  return {
+    kind: 'plan',
     protocol: 'codex_wrapper',
     isExploreLike: false,
   }
@@ -344,6 +405,13 @@ function errorMessageFromItem(item: CodexItem): string {
 
 export class CodexCanonicalEventNormalizer {
   private readonly planDeltaTextByCallId = new Map<string, string>()
+  /**
+   * Shell command per command-execution item, learned from item/started.
+   * Output deltas don't carry the command, and their `tool` metadata
+   * overwrites the item's — without this, a `read`/`ls`/`grep`-classified
+   * command flips to plain `terminal` the moment output streams.
+   */
+  private readonly commandByToolId = new Map<string, string>()
   private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
 
   constructor(private readonly runId: string) {}
@@ -410,14 +478,15 @@ export class CodexCanonicalEventNormalizer {
       const text = stringField(params.delta)
       if (!text) return []
       const toolId = stringField(params.itemId) || `codex-command-${Date.now()}`
+      const command = this.commandByToolId.get(toolId)
       return [toolEvent({
         kind: 'tool.output.delta',
         status: 'running',
         toolId,
         toolName: 'CodexCommandExec',
-        label: 'Running command',
+        label: command ? commandLabel(command, false) : 'Running command',
         text,
-        tool: commandToolMetadata(undefined),
+        tool: commandToolMetadata(command),
         raw,
       })]
     }
@@ -472,7 +541,7 @@ export class CodexCanonicalEventNormalizer {
         label: 'Plan',
         args: {},
         result: { success: { markdown: nextText } },
-        tool: planToolMetadata(),
+        tool: planDocumentToolMetadata(),
         raw,
       })]
     }
@@ -619,7 +688,7 @@ export class CodexCanonicalEventNormalizer {
           label: 'Plan',
           args: {},
           result: { success: { markdown: text } },
-          tool: planToolMetadata(),
+          tool: planDocumentToolMetadata(),
           raw,
         })]
       }
@@ -641,6 +710,9 @@ export class CodexCanonicalEventNormalizer {
       case 'tool_call':
       case 'function_call':
         return this.normalizeGenericToolItem(item, method, raw)
+      case 'dynamicToolCall':
+      case 'dynamic_tool_call':
+        return this.normalizeDynamicToolItem(item, method, raw)
       case 'error':
         return [this.turnError(raw, errorMessageFromItem(item))]
       default:
@@ -655,14 +727,23 @@ export class CodexCanonicalEventNormalizer {
   ): RuntimeAgentCanonicalEventInput[] {
     const isCompleted = method === 'item/completed' || item.status === 'completed'
     const isFailed = item.status === 'failed' || item.status === 'error'
-    if (!isCompleted && !isFailed) return []
+    if (!isCompleted && !isFailed) {
+      // No started row is emitted (matches existing behavior), but remember
+      // the command so output-delta metadata keeps the declared kind.
+      if (item.id && typeof item.command === 'string' && item.command.trim()) {
+        this.commandByToolId.set(item.id, item.command)
+      }
+      return []
+    }
     const toolId = item.id ?? `codex-command-${Date.now()}`
     const result = recordField(item.result)
     const exitCode = typeof result?.exitCode === 'number'
       ? result.exitCode
       : typeof item.exit_code === 'number'
         ? item.exit_code
-        : 0
+        : typeof (item as { exitCode?: unknown }).exitCode === 'number'
+          ? (item as { exitCode: number }).exitCode
+          : 0
     const status = isFailed || exitCode !== 0 ? 'failed' : 'completed'
     return [toolEvent({
       kind: 'tool.completed',
@@ -674,8 +755,17 @@ export class CodexCanonicalEventNormalizer {
       result: {
         success: {
           command: item.command,
-          stdout: stringField(result?.stdout) || stringField(item.aggregated_output),
-          stderr: stringField(result?.stderr),
+          // The app-server sends output as top-level item fields (stdout /
+          // aggregated_output / formatted_output, casing varies by protocol
+          // revision); only reading result.stdout rendered real output as
+          // "No output" in the chat UI.
+          stdout: stringField(result?.stdout)
+            || stringField((item as { stdout?: unknown }).stdout)
+            || stringField(item.aggregated_output)
+            || stringField((item as { aggregatedOutput?: unknown }).aggregatedOutput)
+            || stringField((item as { formatted_output?: unknown }).formatted_output)
+            || stringField((item as { formattedOutput?: unknown }).formattedOutput),
+          stderr: stringField(result?.stderr) || stringField((item as { stderr?: unknown }).stderr),
           exitCode,
         },
       },
@@ -840,6 +930,49 @@ export class CodexCanonicalEventNormalizer {
       label: toolName,
       args: rawItem.arguments ?? {},
       result: isCompleted ? normalizeMcpToolResult(item.result) : undefined,
+      tool: genericCodexToolMetadata(toolName),
+      raw,
+    })]
+  }
+
+  // Sol-registered dynamic tools (the browser-use surface) stream as dedicated
+  // dynamicToolCall items: in_progress on item/started, completed or failed with
+  // content_items once Sol answers the item/tool/call request. Without this case
+  // those items fall through the switch and browser tool activity never reaches
+  // the chat UI.
+  private normalizeDynamicToolItem(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const rawItem = item as CodexItem & {
+      tool?: unknown
+      arguments?: unknown
+      content_items?: unknown
+      contentItems?: unknown
+    }
+    const toolName = stringField(rawItem.tool) || 'CodexTool'
+    const isFailed = item.status === 'failed' || item.status === 'error'
+    const isCompleted = isFailed || method === 'item/completed' || item.status === 'completed'
+    const contentItems = Array.isArray(rawItem.content_items)
+      ? rawItem.content_items
+      : Array.isArray(rawItem.contentItems)
+        ? rawItem.contentItems
+        : []
+    const outputText = contentItems
+      .map((entry) => stringField(recordField(entry)?.text))
+      .filter(Boolean)
+      .join('\n')
+    return [toolEvent({
+      kind: isCompleted ? 'tool.completed' : 'tool.started',
+      status: isFailed ? 'failed' : isCompleted ? 'completed' : 'running',
+      toolId: item.id ?? `codex-dynamic-tool-${Date.now()}`,
+      toolName,
+      label: toolName,
+      args: recordField(rawItem.arguments) ?? {},
+      result: isCompleted
+        ? (isFailed ? { error: outputText || 'Tool call failed.' } : { success: { output: outputText } })
+        : undefined,
       tool: genericCodexToolMetadata(toolName),
       raw,
     })]

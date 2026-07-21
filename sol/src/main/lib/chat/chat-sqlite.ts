@@ -4,7 +4,6 @@ import {
   type StatementLike,
 } from '../persistence/sqlite-database.ts'
 import { solBrowserStatePath } from '../persistence/sol-browser-state.ts'
-import { ensureSolMemorySchema } from '../memory/memory-sqlite.ts'
 
 export type AgentChatDatabase = SqliteDatabaseLike
 export type { StatementLike }
@@ -167,5 +166,9 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
   if (!hasColumn(db, 'turns', 'active_turn_index')) {
     db.exec('ALTER TABLE turns ADD COLUMN active_turn_index INTEGER')
   }
-  ensureSolMemorySchema(db)
+  // Databases created before memory_mode joined the base DDL got the column
+  // from the (since-removed) memory pipeline's migration.
+  if (!hasColumn(db, 'chat_sessions', 'memory_mode')) {
+    db.exec("ALTER TABLE chat_sessions ADD COLUMN memory_mode TEXT NOT NULL DEFAULT 'enabled'")
+  }
 }

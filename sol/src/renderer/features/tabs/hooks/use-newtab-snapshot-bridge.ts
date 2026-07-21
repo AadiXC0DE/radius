@@ -36,6 +36,7 @@ import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-ex
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-agent-auth-statuses'
 import {
   postGlobalSnapshotToNewtabPage,
   postTabSnapshotToNewtabPage,
@@ -149,6 +150,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
     recentProjectsStore.getSnapshot,
   )
   const settingsPreferences = useSettingsPreferencesSnapshot()
+  const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
 
   return React.useMemo<NewtabGlobalSnapshot | null>(
     () => active
@@ -174,10 +176,12 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
           piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
           agentHarnessRuntimeCatalogs: settingsPreferences.agentHarnessRuntimeCatalogs,
           agentHarnessModelCatalogs: settingsPreferences.agentHarnessModelCatalogs,
+          ...(agentAuthStatuses ? { agentAuthStatuses } : {}),
         }
       : null,
     [
       active,
+      agentAuthStatuses,
       recentProjects,
       settingsPreferences.agentHarnessRuntimeCatalogs,
       settingsPreferences.agentHarnessModelCatalogs,

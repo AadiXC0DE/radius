@@ -6,12 +6,14 @@ import type {
 } from '@shared/chat/contracts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import type {
   AgentHarnessModelCatalogListInput,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
+import type { AgentHarnessSlashCommand } from '@shared/agent-runtime/harness-slash-commands'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -27,9 +29,28 @@ export type RuntimeAgentCanonicalEventInput = Omit<
   source?: CanonicalSolEventInput['source']
 }
 
+export type RuntimeAgentConversationTitleSource =
+  | 'harness-native'
+  | 'harness-generated'
+  | 'harness-preview'
+  | (string & {})
+
+export type RuntimeAgentConversationTitleReplacePolicy =
+  | 'if-generic'
+  | 'if-not-user'
+  | 'always'
+
+export interface RuntimeAgentConversationTitleUpdate {
+  title: string
+  source?: RuntimeAgentConversationTitleSource
+  replacePolicy?: RuntimeAgentConversationTitleReplacePolicy
+  raw?: unknown
+}
+
 export interface RuntimeAgentTurnSink {
   emitEvent(event: AgentEvent, modelId: string): void
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
+  updateConversationTitle?(update: RuntimeAgentConversationTitleUpdate): void
   end(payload: BrowserShellChatEndPayload): void
   authFallback(message: string): void
 }
@@ -42,6 +63,7 @@ export interface RuntimeAgentTurnStartInput {
   runId?: string
   sink: RuntimeAgentTurnSink
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
 }
 
 export interface RuntimeAgentTurnSteerInput {
@@ -117,6 +139,33 @@ export interface RuntimeAgentSettingsController {
   execute?(input: RuntimeAgentSettingsExecuteInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
 }
 
+/**
+ * Opt-in stale-resume advice for a harness. When declared, Sol warns before a
+ * send that would resume a long-idle, large conversation whose re-ingestion is
+ * billed against subscription usage limits (mirrors the Claude Code CLI's
+ * stale-session warning). Harnesses without the block never warn.
+ */
+export interface RuntimeAgentResumeCapability {
+  policy: {
+    /** Warn only when the conversation has been idle at least this long. */
+    staleAfterMinutes: number
+    /** Warn only when the estimated transcript is at least this many tokens. */
+    minEstimatedTokens: number
+  }
+  /**
+   * Whether a resume would actually bill against subscription usage limits
+   * (e.g. Claude subscription OAuth vs. an API key). Must be cheap — this runs
+   * on the send path, so no CLI probes or network calls.
+   */
+  billsAgainstUsageLimits(): Promise<boolean> | boolean
+  /**
+   * Slash command that compacts the session before resuming (e.g. '/compact').
+   * Omit when the harness has no summarize-first affordance; the warning then
+   * offers only proceed/cancel.
+   */
+  summarizeCommand?: string
+}
+
 export interface RuntimeManagedAgentExtension {
   id: RuntimeManagedAgentExtensionId
   provider: BrowserShellRuntimeProvider
@@ -125,13 +174,43 @@ export interface RuntimeManagedAgentExtension {
     label?: string
     harness?: string
   }
+  resume?: RuntimeAgentResumeCapability
   models?: {
     list(input?: AgentHarnessModelCatalogListInput): AgentHarnessRuntimeProviderModelCatalog
+    /**
+     * Fetch the live per-account catalog using the harness's own resolved
+     * credentials. Rejects when no credential is configured or the upstream
+     * request fails; the host decides when to call and caches the result.
+     */
+    fetch?(): Promise<AgentHarnessRuntimeProviderModelCatalog>
+  }
+  /**
+   * Slash commands the harness elevates into the composer `/` popup. When
+   * present, the registry stamps the result onto the provider's runtime
+   * catalog (overriding any `commands` the catalog factory or manifest
+   * declared), so the renderer sees one merged list per provider. Return only
+   * curated commands — never TUI-only CLI commands Sol can't deliver.
+   * Harnesses whose commands are static can skip this facet and declare them
+   * directly on their runtime catalog / manifest `runtimeCatalog.commands`.
+   */
+  commands?: {
+    list(input?: AgentHarnessModelCatalogListInput): readonly AgentHarnessSlashCommand[]
   }
   settings?: RuntimeAgentSettingsController
   auth?: RuntimeAgentAuthController
   turn: {
     start(input: RuntimeAgentTurnStartInput): Promise<void>
+    /**
+     * Deliver a user message into the in-flight turn.
+     *
+     * Contract: resolve only once the harness has actually accepted the
+     * message into the live turn's context; throw when it cannot (turn
+     * already ended, harness rejected it, no session). Omit entirely when
+     * the provider cannot steer. Never resolve without delivering, drop the
+     * message, or substitute a notice — the chat turn service treats a
+     * rejection as "not delivered" and re-delivers the message as the next
+     * turn, so faking success here is the only way to lose user input.
+     */
     steer?(input: RuntimeAgentTurnSteerInput): Promise<void> | void
     abort(input: RuntimeAgentTurnAbortInput): Promise<void> | void
   }

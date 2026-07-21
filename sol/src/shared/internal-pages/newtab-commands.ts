@@ -1,4 +1,8 @@
-import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.ts'
 import { parseSolCoreSurfaceUrl } from '../sol-core-surfaces'
@@ -64,17 +68,24 @@ export interface NewtabStartChatRuntime {
   chatMode?: BrowserShellChatMode
 }
 
+export interface NewtabStartChatPayload {
+  prompt: string
+  runtime?: NewtabStartChatRuntime
+  mentionContexts?: MentionContextDescriptor[]
+  htmlContent?: string
+  imageAttachments?: ChatAttachment[]
+  /** Stable idempotency key and optimistic-transcript reconciliation id. */
+  clientMessageId?: string
+  /** Plain-text bubble label before attachment transport notes are appended. */
+  displayText?: string
+  tabAttachments?: BrowserTabAttachmentDescriptor[]
+}
+
 type NewtabOpenUrlPost = (channel: 'newtab:open-url', payload: { url: string; fullscreen?: boolean }) => void
 type NewtabOpenUrlInSplitPost = (channel: 'newtab:open-url-in-split', payload: { url: string }) => void
 type NewtabStartChatPost = (
   channel: 'newtab:start-chat',
-  payload: {
-    prompt: string
-    runtime?: NewtabStartChatRuntime
-    mentionContexts?: MentionContextDescriptor[]
-    htmlContent?: string
-    imageAttachments?: ChatAttachment[]
-  },
+  payload: NewtabStartChatPayload,
 ) => void
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
 type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: { requestId: string }) => void

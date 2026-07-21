@@ -2,8 +2,8 @@ import {
   createSolBrowserToolDefinitions,
   imageUrlFromToolContent,
   textFromToolResult,
-} from '@main/lib/agent-runtime/browser-dynamic-tools.ts'
-import type { ToolDefinition, ToolResult } from '@main/lib/pi/runtime-extension/types.ts'
+} from '@main/lib/browser-use/definitions.ts'
+import type { ToolDefinition, ToolResult } from '@main/lib/browser-use/types.ts'
 
 export interface CodexDynamicToolSpec {
   type: 'function'

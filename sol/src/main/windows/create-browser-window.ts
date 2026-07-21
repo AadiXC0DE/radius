@@ -10,6 +10,10 @@ import {
   type BrowserWindowChromeStyle,
   keepTrafficLightsVisibleInFullscreen,
 } from '@main/windows/browser-window-options'
+import {
+  initialWindowBoundsOverride,
+  showWindowRespectingActivationMode,
+} from '@main/windows/agent-window-mode'
 import { resolveInitialBrowserWindowState } from '@main/windows/window-session-state'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import {
@@ -387,10 +391,13 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   })
   const persistedWindowState = browserTabSessionWindow?.window
     ?? readTabSessionWindowState(profileId ?? null, tabSessionWindowId)
-  const initialWindowState = resolveInitialBrowserWindowState(
-    bounds,
-    bounds ? null : persistedWindowState,
-  )
+  const agentBoundsOverride = initialWindowBoundsOverride()
+  const initialWindowState = agentBoundsOverride
+    ? { bounds: agentBoundsOverride, maximize: false, fullscreen: false }
+    : resolveInitialBrowserWindowState(
+        bounds,
+        bounds ? null : persistedWindowState,
+      )
   const initialTabSession = browserTabSessionWindow ?? (tabSessionWindowId
     ? readTabSessionSnapshot(profileId ?? null, tabSessionWindowId)
     : null)
@@ -461,7 +468,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
       requestedShow,
       currentUrl: webContents.getURL(),
     })
-    window.show()
+    showWindowRespectingActivationMode(window)
   }
   startupDebug('browser-window:constructed', {
     traceId,

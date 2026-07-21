@@ -13,7 +13,7 @@ import type {
   SetProfileColorInput,
 } from '@shared/profiles/contracts'
 
-import { discoverBrowserImports } from '@main/features/profiles/import/browser-import-discovery'
+import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { runBrowserImport } from '@main/features/profiles/import/browser-import-orchestrator'
 import {
   consumePendingImportedTabs,
@@ -75,8 +75,8 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
     return profile
   })
 
-  ipcMain.handle(PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL, (): DiscoverBrowserImportsResult => {
-    return discoverBrowserImports()
+  ipcMain.handle(PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL, (): Promise<DiscoverBrowserImportsResult> => {
+    return discoverBrowserImportsInBackground()
   })
 
   ipcMain.handle(PROFILE_IMPORT_BROWSER_CHANNEL, async (_event, input: ImportBrowserProfileInput): Promise<BrowserShellProfileRecord> => {

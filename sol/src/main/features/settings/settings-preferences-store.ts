@@ -35,12 +35,20 @@ export type NativeSettingsPreferences = {
   shareChatTelemetry: boolean
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   agentHarnessActiveSetupLanes: Record<string, string>
+  /** Providers whose stale-resume warning the user dismissed with "Don't ask again". */
+  staleResumeWarningDismissedProviders: string[]
   hideReasoningEvents: boolean
   disableExtensionNewtabOverrides: boolean
   bookmarkBarVisibility: BookmarkBarVisibilityPreference
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
   shareContentData: boolean
+  /**
+   * Feature gate for the focus-mode native tabs sidebar overlay.
+   * `null` means "no explicit choice" so the launch-time default
+   * (dev on, packaged off) keeps applying; see feature-gates.ts.
+   */
+  focusModeTabsOverlay: boolean | null
 }
 
 type NativeSettingsPreferencesInput = Partial<NativeSettingsPreferences> & {
@@ -103,12 +111,14 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   shareChatTelemetry: true,
   agentHarnessModelCatalogs: {},
   agentHarnessActiveSetupLanes: {},
+  staleResumeWarningDismissedProviders: [],
   hideReasoningEvents: true,
   disableExtensionNewtabOverrides: true,
   bookmarkBarVisibility: 'newtab',
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
   shareContentData: true,
+  focusModeTabsOverlay: null,
 }
 
 function getPreferencesPath(): string {
@@ -141,6 +151,11 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     agentHarnessModelCatalogs: normalizeAgentHarnessModelCatalogs(next.agentHarnessModelCatalogs),
     agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
+    staleResumeWarningDismissedProviders: Array.isArray(next.staleResumeWarningDismissedProviders)
+      ? [...new Set(next.staleResumeWarningDismissedProviders.filter(
+          (value): value is string => typeof value === 'string' && value.length > 0,
+        ))]
+      : [],
     hideReasoningEvents: typeof input?.hideReasoningEvents === 'boolean'
       ? input.hideReasoningEvents
       : legacyHideReasoningEvents ?? Boolean(next.hideReasoningEvents),
@@ -151,6 +166,8 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     arrowKeysMoveElement: Boolean(next.arrowKeysMoveElement),
     updateChannel: parseUpdateChannel(next.updateChannel),
     shareContentData: Boolean(next.shareContentData),
+    focusModeTabsOverlay:
+      typeof next.focusModeTabsOverlay === 'boolean' ? next.focusModeTabsOverlay : null,
   }
 }
 
