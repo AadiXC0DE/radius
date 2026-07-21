@@ -33,7 +33,7 @@ export function syncNativeHighlightedTab(
   const applyHighlight = (handle: WebContentsHandle, shouldHighlight: boolean) => {
     const typed = handle as HighlightableWebContentsHandle
     if (typeof typed.setHighlighted !== 'function') return
-    const observedHighlighted = getObservedState(handle)?.highlighted
+    const observedHighlighted = getObservedState(handle)?.highlighted ?? typed.highlighted
     if (observedHighlighted === shouldHighlight) {
       lastRequestedHighlightState.set(handle, { value: shouldHighlight, atMs: nowMs })
       return
@@ -41,6 +41,7 @@ export function syncNativeHighlightedTab(
 
     const lastRequested = lastRequestedHighlightState.get(handle)
     if (
+      observedHighlighted === undefined &&
       lastRequested?.value === shouldHighlight &&
       nowMs - lastRequested.atMs < HIGHLIGHT_REQUEST_ECHO_GRACE_MS
     ) {

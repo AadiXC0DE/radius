@@ -787,7 +787,7 @@ test('successful fast-close calls publish one authoritative event while blocked 
     rendererStateDispatch,
     [
       'const states = currentWindowDispatchStates(state, anchor, cause, revision);',
-      'activeTabIdFromCurrentWindowDispatchStates(states)',
+      'activeTabIdFromNativeCurrentWindowState(state)',
     ],
     'renderer current-window state dispatch',
   )
@@ -1905,7 +1905,9 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     [
       'tab_strip_model->ActivateTabAt(target_index);',
       'GetTabStripSelectionSnapshotForEmbedder(embedder)',
-      'ApplyTabStripModelSelectionSideEffects(selected)',
+      'const bool selected =',
+      'ApplyTabStripModelSelectionSideEffects(',
+      'selected, selection_snapshot->active_wc_id == candidate_wc_id',
     ],
     'model-first tab activation',
   )
@@ -1935,7 +1937,9 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     [
       'tab_strip_model->SetSelectionFromModel(selection_model);',
       'GetTabStripSelectionSnapshotForEmbedder(embedder)',
-      'ApplyTabStripModelSelectionSideEffects(selected)',
+      'const bool selected =',
+      'ApplyTabStripModelSelectionSideEffects(',
+      'selected, selection_snapshot->active_wc_id == candidate_wc_id',
     ],
     'model-first tab selection',
   )

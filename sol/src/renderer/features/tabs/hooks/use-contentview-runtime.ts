@@ -100,7 +100,6 @@ import { syncSplitViewportRectsForLayout } from '@renderer/features/tabs/lib/spl
 import {
   evaluateNativeTabLayoutEvent,
   getNativeTabLayoutSnapshot as readNativeTabLayoutSnapshot,
-  setNativeTabLayoutSnapshot as writeNativeTabLayoutSnapshot,
   type NativeTabLayoutSnapshot,
 } from '@renderer/features/tabs/lib/native-tab-layout'
 import {
@@ -783,6 +782,9 @@ function activeTabIdFromNativeSnapshot(
   snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
   focusedSlotTabId: number | null = null,
 ): number | null {
+  if (snapshot.activeTabId !== null && snapshot.ids.includes(snapshot.activeTabId)) {
+    return snapshot.activeTabId
+  }
   const highlightedStates = snapshot.states.filter((state) => state.highlighted === true)
   if (
     highlightedStates.length > 1 &&
@@ -2566,13 +2568,6 @@ function getNativeTabLayoutSnapshot(
   anchor?: BrowserShellElectronWebContentsRef | null,
 ): NativeTabLayoutSnapshot {
   return readNativeTabLayoutSnapshot(getWebContentsNamespace(), anchor)
-}
-
-function setNativeTabLayoutSnapshot(
-  layout: TabSlotsState,
-  anchor?: BrowserShellElectronWebContentsRef | null,
-): NativeTabLayoutSnapshot {
-  return writeNativeTabLayoutSnapshot(getWebContentsNamespace(), layout, anchor)
 }
 
 function siteDetailsSettingsUrlFor(currentUrl: string | undefined): string {
@@ -6583,6 +6578,7 @@ export function useContentViewRuntime(options: {
       recordBenchmarkEvent('nativeWindowSnapshot.event', {
         acceptedLayoutRevision,
         acceptedTabRevision,
+        activeTabId: snapshot.activeTabId,
         causeLabel: snapshot.cause?.label ?? null,
         causeSource: snapshot.cause?.source ?? null,
         coalesced,
@@ -6630,7 +6626,10 @@ export function useContentViewRuntime(options: {
       const currentTabsById = new Map(
         browserDebugRef.current.tabs.map((tab) => [tab.tabId, tab]),
       )
-      const snapshotActiveTabId = snapshot.states.find((state) => state.highlighted === true)?.id ?? null
+      const snapshotActiveTabId = activeTabIdFromNativeSnapshot(
+        snapshot,
+        getFocusedLeaf(snapshot.layout as TabSlotsState)?.tabId ?? null,
+      )
       const projectedLayout = snapshotActiveTabId === null
         ? snapshot.layout as TabSlotsState
         : setActiveTabSlot(snapshot.layout as TabSlotsState, snapshotActiveTabId)
@@ -6791,7 +6790,16 @@ export function useContentViewRuntime(options: {
           revision: snapshot?.revision ?? null,
           visualRows: captureSidebarVisualDebugState(),
         })
-        reconcileNativeWindowHandles(ids ?? undefined, snapshot ?? undefined)
+        reconcileNativeWindowHandles(
+          ids ?? undefined,
+          snapshot ?? undefined,
+          snapshot
+            ? activeTabIdFromNativeSnapshot(
+                snapshot,
+                getFocusedLeaf(snapshot.layout as TabSlotsState)?.tabId ?? null,
+              )
+            : undefined,
+        )
         logSidebarDragDebugAlways('native-window-snapshot:reconcile-returned', {
           causeLabel: snapshot?.cause?.label ?? null,
           causeOperationId: snapshot?.cause?.operationId ?? null,
@@ -9637,7 +9645,11 @@ export function useContentViewRuntime(options: {
     ],
   )
 
-  const addSplitPairToExistingGroup = React.useCallback((anchorTabId: number, splitTabId: number): void => {
+  const addSplitPairToExistingGroup = React.useCallback((
+    anchorTabId: number,
+    splitTabId: number,
+    nativeSnapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  ): void => {
     if (anchorTabId === splitTabId) return
     const liveTabIds = new Set(manager.list().map((handle) => handle.id))
     const splitPairTabIds = [anchorTabId, splitTabId].filter((tabId) => liveTabIds.has(tabId))
@@ -9666,31 +9678,35 @@ export function useContentViewRuntime(options: {
       return
     }
 
+    const missingNativeGroupTabIds = missingGroupTabIds.filter((tabId) =>
+      nativeSnapshot?.states.find((state) => state.id === tabId)?.groupId !== nativeGroupId)
     try {
       const nextGroupTabIds = [...targetGroup.tabIds]
       missingGroupTabIds.forEach((tabId, offset) => {
         nextGroupTabIds.splice(insertionIndex + offset, 0, tabId)
       })
+      const operations: BrowserShellElectronWebContentsTabTransactionOperation[] = []
+      if (missingNativeGroupTabIds.length > 0) {
+        operations.push({
+          type: 'groupTabs',
+          tabs: missingNativeGroupTabIds,
+          options: {
+            groupId: nativeGroupId,
+            index: insertionIndex,
+          },
+        })
+      }
+      operations.push({
+        type: 'updateTabGroup',
+        groupId: nativeGroupId,
+        properties: nativeTabGroupTitleProperties(nativeTabGroupModelWithoutEmptyOrder(
+          { ...targetGroup, nativeGroupId },
+          nextGroupTabIds,
+        )),
+      })
       const result = applyNativeTabTransaction({
         label: 'runtime.add-split-pair-to-existing-group',
-        operations: [
-          {
-            type: 'groupTabs',
-            tabs: missingGroupTabIds,
-            options: {
-              groupId: nativeGroupId,
-              index: insertionIndex,
-            },
-          },
-          {
-            type: 'updateTabGroup',
-            groupId: nativeGroupId,
-            properties: nativeTabGroupTitleProperties(nativeTabGroupModelWithoutEmptyOrder(
-              { ...targetGroup, nativeGroupId },
-              nextGroupTabIds,
-            )),
-          },
-        ],
+        operations,
       })
       manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
     } catch (error) {
@@ -9715,6 +9731,7 @@ export function useContentViewRuntime(options: {
       handlesAfterGroup: summarizeTabHandlesForGroupDebug(manager, splitPairTabIds),
       insertionIndex,
       missingGroupTabIds,
+      missingNativeGroupTabIds,
       nativeGroupId,
       splitPairTabIds,
       splitTabId,
@@ -9881,7 +9898,7 @@ export function useContentViewRuntime(options: {
           }],
         })
         commitSplitResult(splitTabId, result)
-        addSplitPairToExistingGroup(splitDropAnchorTabId, splitTabId)
+        addSplitPairToExistingGroup(splitDropAnchorTabId, splitTabId, result.snapshot)
         syncTabs({}, splitTabId)
         return
       }
@@ -9909,7 +9926,7 @@ export function useContentViewRuntime(options: {
         }],
       })
       commitSplitResult(tabId, result)
-      addSplitPairToExistingGroup(anchorTabId, tabId)
+      addSplitPairToExistingGroup(anchorTabId, tabId, result.snapshot)
       syncTabs({}, tabId)
     },
     [activeContentViewRegistry, addSplitPairToExistingGroup, createInactiveTabForSplit, manager, markSplitLayoutMutationQuietWindow, setTabSlots, syncTabs],
@@ -9952,7 +9969,7 @@ export function useContentViewRuntime(options: {
         setTabSlots(nextLayout)
         setActiveTabId(tabId)
       })
-      addSplitPairToExistingGroup(anchorTabId, tabId)
+      addSplitPairToExistingGroup(anchorTabId, tabId, result.snapshot)
       syncTabs({}, tabId)
       return tabId
     },
@@ -10001,7 +10018,7 @@ export function useContentViewRuntime(options: {
           setTabSlots(nextLayout)
           setActiveTabId(tabId)
         })
-        addSplitPairToExistingGroup(anchorTabId, tabId)
+        addSplitPairToExistingGroup(anchorTabId, tabId, result.snapshot ?? undefined)
       } else {
         activeTabIdRef.current = tabId
         flushSync(() => {
@@ -10098,12 +10115,6 @@ export function useContentViewRuntime(options: {
       const focusStartedAtMs = window.performance.now()
       const handles = manager.list()
       const currentLayout = tabSlotsRef.current
-      recordBenchmarkEvent('[CV][H1][H3] focusSplitCell.entry', {
-        activeTabId: activeTabIdRef.current,
-        cellId,
-        focusedCellId: currentLayout.focusedCellId,
-        tabCount: handles.length,
-      })
       const targetSlot = findSlotContainingCell(currentLayout, cellId)
       if (!targetSlot) {
         recordBenchmarkDuration('focusSplitCell.staleCell', focusStartedAtMs, {
@@ -10160,53 +10171,71 @@ export function useContentViewRuntime(options: {
         tabCount: handles.length,
         tabId: targetTabId,
       })
-      tabSlotsRef.current = nextLayout
-      const projectedActiveTab = targetHandle
-        ? tabFromWebContents(
-            targetHandle,
-            targetTabId,
-            manager.observedState(targetHandle),
-            pinnedTabIdSetRef.current.has(targetTabId),
-            tabDisplayMetadataRef.current[targetTabId],
-          )
-        : null
-      unstable_batchedUpdates(() => {
-        setTabSlots(nextLayout)
-        if (activeTabIdRef.current !== targetTabId) {
-          activeTabIdRef.current = targetTabId
-          benchmarkTime('focusSplitCell.setActiveTabId', () => {
-            setActiveTabId(targetTabId)
-          }, {
-            cellId,
-            tabCount: handles.length,
-            tabId: targetTabId,
-          })
-        }
-        if (projectedActiveTab) {
-          setBrowser((prev) => browserStateWithProjectedActiveTab(prev, projectedActiveTab))
-        }
+      if (!targetHandle) {
+        recordBenchmarkDuration('focusSplitCell.missingTargetHandle', focusStartedAtMs, {
+          cellId,
+          tabCount: handles.length,
+          tabId: targetTabId,
+        })
+        return
+      }
+      const activationStartedAtMs = window.performance.now()
+      const activation = getWebContentsNamespace().activateTab(targetHandle, {
+        cause: { source: 'sol', label: 'runtime.focus-split-cell' },
       })
-      const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, targetTabId ?? undefined)
-      recordBenchmarkEvent('[CV][H1][H3] focusSplitCell.nativeSnapshot', {
+      recordBenchmarkDuration('focusSplitCell.nativeActivation', activationStartedAtMs, {
+        activeTabId: activation.activeTabId,
+        acceptedRevision: activation.acceptedRevision,
         cellId,
-        focusedCellId: nextLayout.focusedCellId,
-        revision: nativeSnapshot.revision,
+        success: activation.success,
         tabId: targetTabId,
       })
-      acceptedNativeLayoutRevisionRef.current = Math.max(
-        acceptedNativeLayoutRevisionRef.current,
-        nativeSnapshot.revision,
+      if (!activation.success || activation.activeTabId !== targetTabId) {
+        recordBenchmarkDuration('focusSplitCell.nativeActivationRejected', focusStartedAtMs, {
+          acknowledgedTabId: activation.activeTabId,
+          cellId,
+          success: activation.success,
+          tabId: targetTabId,
+        })
+        return
+      }
+      pendingNativeActivationAckRef.current = {
+        activeTabId: activation.activeTabId,
+        revision: activation.acceptedRevision,
+      }
+      manager.foldNativeActivationAck(activation.activeTabId)
+      tabSlotsRef.current = nextLayout
+      activeTabIdRef.current = targetTabId
+      const projectedActiveTab = tabFromWebContents(
+        targetHandle,
+        targetTabId,
+        manager.observedState(targetHandle),
+        pinnedTabIdSetRef.current.has(targetTabId),
+        tabDisplayMetadataRef.current[targetTabId],
       )
+      const projectedBrowserState = browserStateWithProjectedActiveTab(
+        browserDebugRef.current,
+        projectedActiveTab,
+      )
+      browserDebugRef.current = projectedBrowserState
+      unstable_batchedUpdates(() => {
+        activeContentViewRegistry.setActiveCellId(nextLayout.focusedCellId, {
+          deferNotificationUntilBound: true,
+        })
+        setTabSlots(nextLayout)
+        benchmarkTime('focusSplitCell.setActiveTabId', () => {
+          setActiveTabId(targetTabId)
+        }, {
+          cellId,
+          tabCount: handles.length,
+          tabId: targetTabId,
+        })
+        setBrowser(projectedBrowserState)
+      })
       scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
         reason: 'focus-split-cell-quiet-window',
         syncNativeHighlight: false,
       })
-      // Native highlight must never be stale after a user switch — closes and
-      // events resolve against it. activeTabIdRef was committed in the batched
-      // update above, so push the highlight synchronously; the idle sync below
-      // stays as a dedupe-backed safety net.
-      runNativeHighlightSync('focus-split-cell-immediate')
-      schedulePostInteractionNativeHighlightSync('focus-split-cell-native-highlight-idle')
       recordBenchmarkDuration('focusSplitCell.total', focusStartedAtMs, {
         cellId,
         tabCount: handles.length,
@@ -10216,9 +10245,7 @@ export function useContentViewRuntime(options: {
     [
       activeContentViewRegistry,
       manager,
-      runNativeHighlightSync,
       scheduleDeferredSyncTabs,
-      schedulePostInteractionNativeHighlightSync,
       setTabSlots,
     ],
   )
@@ -10257,18 +10284,19 @@ export function useContentViewRuntime(options: {
 
   const setSplitSizes = React.useCallback(
     (splitId: string, sizes: readonly number[]) => {
+      const focusedLeaf = getFocusedLeaf(tabSlotsRef.current)
       const result = applyNativeTabTransactionAndSync({
         label: 'runtime.set-split-sizes',
         operations: [{
           type: 'setSplitSizes',
           splitId,
           sizes,
-          anchor: getFocusedLeaf(tabSlots)?.tabId ?? undefined,
+          anchor: focusedLeaf?.tabId ?? undefined,
         }],
       })
       setTabSlots(cloneTabSlotsState(result.snapshot.layout as TabSlotsState))
     },
-    [applyNativeTabTransactionAndSync, setTabSlots, tabSlots],
+    [applyNativeTabTransactionAndSync, setTabSlots],
   )
 
   React.useEffect(() => {

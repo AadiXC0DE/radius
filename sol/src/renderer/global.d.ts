@@ -1106,6 +1106,7 @@ declare global {
     revision: number
     cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
     ids: number[]
+    activeTabId: number | null
     handles: ElectronWebContents[]
     states: Array<ElectronWebContentsObservedState & { id: number }>
     groups: BrowserShellElectronWebContentsTabGroup[]
@@ -1120,7 +1121,7 @@ declare global {
     layoutRevision: number
     cause: BrowserShellElectronWebContentsCurrentWindowOperationCause
     states?: Array<Partial<ElectronWebContentsObservedState> & { id: number }>
-    /** Natively highlighted tab when this state was captured; null = unknown. */
+    /** Native active/focus-owner tab when captured; null = unknown. */
     activeTabId?: number | null
   }
 

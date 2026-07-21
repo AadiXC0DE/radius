@@ -112,6 +112,21 @@ test('group-collapse adoption keeps split partners adjacent to their grouped anc
   assert.doesNotMatch(toggle, /tabs: missingSplitTabIds,/)
 })
 
+test('post-split group sync trusts the native inherited group before issuing a JOIN', () => {
+  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const sync = sliceBetween(
+    source,
+    'const addSplitPairToExistingGroup',
+    'React.useEffect(() =>',
+  )
+
+  assert.match(sync, /nativeSnapshot\?: BrowserShellElectronWebContentsCurrentWindowSnapshot/)
+  assert.match(sync, /missingNativeGroupTabIds = missingGroupTabIds\.filter/)
+  assert.match(sync, /nativeSnapshot\?\.states\.find/)
+  assert.match(sync, /tabs: missingNativeGroupTabIds/)
+  assert.doesNotMatch(sync, /tabs: missingGroupTabIds/)
+})
+
 test('session restore normalizes legacy non-contiguous splits once per window', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 

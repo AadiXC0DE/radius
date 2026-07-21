@@ -4030,8 +4030,6 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
       : undefined,
     [groupDragPreviewFloating],
   )
-  const sidebarLayoutDebugVisible = isSidebarDragDebugAlwaysEnabled()
-
   return (
     <aside
         ref={sidebarCaptureElementRef}
@@ -4044,7 +4042,6 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
         data-normal-rows-virtualized={normalRowsForRender.spacers ? 'true' : 'false'}
         data-normal-tabs-scrolled={normalTabsScrolledUnderPinned ? 'true' : 'false'}
         data-normal-tabs-scrolled-under-footer={normalTabsScrolledUnderFooter ? 'true' : 'false'}
-        data-layout-debug={sidebarLayoutDebugVisible ? 'true' : undefined}
         data-resizing={isResizingSidebar ? 'true' : 'false'}
         data-tab-ghost-landing={sidebarDragGhostLandingActive ? 'true' : 'false'}
       data-tab-dragging={sidebarMotionSuppressed ? 'true' : 'false'}
@@ -4160,18 +4157,6 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
         dragGhost={rendererDragGhost}
         tabById={tabById}
       />
-
-      {sidebarLayoutDebugVisible ? (
-        <div className="tabs-sidebar__layout-debug-legend" aria-hidden="true">
-          <span data-box="sidebar">sidebar</span>
-          <span data-box="list">list L8/R2</span>
-          <span data-box="source">source tab</span>
-          <span data-box="ghost">ghost</span>
-          <span data-box="leading">leading</span>
-          <span data-box="title">title</span>
-          <span data-box="trailing">trailing</span>
-        </div>
-      ) : null}
 
       <TabsSidebarResizeHandle
         collapsed={collapsed}
