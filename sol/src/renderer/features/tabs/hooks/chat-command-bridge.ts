@@ -147,6 +147,13 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       filePaths: command.files.map((file) => file.path).slice(0, 25),
     }
   }
+  if (command.type === 'set-default-chat-model') {
+    return {
+      parsed: true,
+      type: command.type,
+      model: command.model,
+    }
+  }
   if ('chatId' in command) {
     return {
       parsed: true,
@@ -398,6 +405,11 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       return { type, chatId: message.chatId, userMessage }
     }
     return { type, chatId: message.chatId }
+  }
+  if (type === 'set-default-chat-model') {
+    const model = typeof message.model === 'string' ? message.model.trim() : ''
+    if (!model) return null
+    return { type, model }
   }
   if (type === 'open-review-diff' && typeof message.chatId === 'string') {
     return {
@@ -1974,6 +1986,15 @@ export function installChatCommandBridge(
     },
     'open-settings': (command) => {
       void window.browserShell.openSettings({ section: command.section ?? 'chat' })
+      return { handled: true }
+    },
+    'set-default-chat-model': (command) => {
+      void window.browserShell.setDefaultChatModel(command.model).catch((error) => {
+        warnChatSendDebug('chat-bridge:set-default-chat-model-failed', {
+          model: command.model,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
       return { handled: true }
     },
   }

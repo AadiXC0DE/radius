@@ -510,6 +510,14 @@ export function connectNativeSettingsAgent(
   return handled
 }
 
+export function setNativeDefaultChatModel(model: string): void {
+  const trimmed = model.trim()
+  if (!trimmed) return
+  writeSolDeclaredChatDefaults({ model: trimmed })
+  broadcastSettingsPreferences()
+  scheduleMacPresenterRefresh()
+}
+
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
   const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
   const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
@@ -590,9 +598,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       // fans the change back through the settings payload; broadcast now so
       // open surfaces and this native pane update without waiting on the
       // watcher's debounce.
-      writeSolDeclaredChatDefaults({ model: action.model })
-      broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      setNativeDefaultChatModel(action.model)
       return
     case 'set-default-chat-effort':
       // Writes ~/.sol/settings.toml [chat] effort. Same fan-out contract as

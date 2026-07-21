@@ -1466,6 +1466,7 @@ declare global {
       getSettingsPreferences: () => Promise<Record<string, unknown>>
       getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
+      setDefaultChatModel: (model: string) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (

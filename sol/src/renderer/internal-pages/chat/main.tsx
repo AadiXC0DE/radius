@@ -333,6 +333,12 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
       filePaths: command.files.map((file) => file.path).slice(0, 25),
     }
   }
+  if (command.type === 'set-default-chat-model') {
+    return {
+      type: command.type,
+      model: command.model,
+    }
+  }
   if ('chatId' in command) {
     return {
       type: command.type,
@@ -2377,6 +2383,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     runtime.speed,
   ])
 
+  const handleDefaultModelChange = React.useCallback((nextModel: string) => {
+    const trimmedModel = nextModel.trim()
+    if (!trimmedModel) return
+    postChatCommand({ type: 'set-default-chat-model', model: trimmedModel })
+  }, [postChatCommand])
+
   const handleIntelligenceChange = React.useCallback((nextLevel: string) => {
     if (!isPiCodexIntelligenceLevel(nextLevel)) return
     const runtimePatch = {
@@ -2491,14 +2503,24 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const modelsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
       value: runtime.model,
+      defaultModel: newtabGlobalSnapshot.defaultRuntimeSelection.model,
       options: gatedModelOptions,
       groups: gatedModelGroups,
       onChange: handleModelChange,
+      onDefaultModelChange: handleDefaultModelChange,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }) : false,
-    [handleModelChange, gatedModelGroups, gatedModelOptions, runtime.model, runtimeIdentityReady],
+    [
+      gatedModelGroups,
+      gatedModelOptions,
+      handleDefaultModelChange,
+      handleModelChange,
+      newtabGlobalSnapshot.defaultRuntimeSelection.model,
+      runtime.model,
+      runtimeIdentityReady,
+    ],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence && runtimeIdentityReady ? ({

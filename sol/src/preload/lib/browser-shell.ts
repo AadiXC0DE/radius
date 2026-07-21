@@ -1271,6 +1271,9 @@ export const browserShell = {
   updateSettingsPreferences: (updates: Record<string, unknown>) => {
     return ipcRenderer.invoke('browser-shell:settings:update-preferences', updates) as Promise<Record<string, unknown>>
   },
+  setDefaultChatModel: (model: string) => {
+    return ipcRenderer.invoke('browser-shell:settings:set-default-chat-model', model) as Promise<Record<string, unknown>>
+  },
   setTrafficLightsVisible: (visible: boolean) => {
     return ipcRenderer.invoke(
       WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,

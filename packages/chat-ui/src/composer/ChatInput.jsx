@@ -686,7 +686,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150';
     const runtimeControls = (<>
       {modelFeature && modelFeature.options.length >= 1 ? (<div className="min-w-0 shrink-0">
-          <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} intelligence={intelligenceFeature && !groupedModelPicker
+          <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} defaultModel={modelFeature.defaultModel} intelligence={intelligenceFeature && !groupedModelPicker
                 ? {
                     value: intelligenceValue,
                     options: intelligenceFeature.options,
@@ -698,7 +698,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                     options: speedFeature.options,
                     onChange: handleSpeedChange,
                 }
-                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
+                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onDefaultModelChange={modelFeature.onDefaultModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
         </div>) : null}
       {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed}/>) : null}
       {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon bars={thinkingLevelBarCount(intelligenceValue, intelligenceFeature.options)}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}

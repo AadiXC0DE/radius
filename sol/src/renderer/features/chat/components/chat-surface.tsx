@@ -110,7 +110,10 @@ import {
   getPiRuntimeModelOption,
 } from '@shared/pi/codex-models'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
-import { permissionModeForProviderSwitch } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  permissionModeForProviderSwitch,
+  resolveInitialRuntimeSelection,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import {
@@ -1409,8 +1412,15 @@ function ShellChatComposerControllerHost({
   // The composer only invokes chat-host actions; subscribing to the action
   // bag avoids unnecessary re-renders when unrelated chat-host state churns.
   const hostActions = useChatHostActions()
-  const declaredAgentPermissions =
-    useSettingsPreferencesSnapshot().declaredChatDefaults?.agentPermissions
+  const settingsPreferencesSnapshot = useSettingsPreferencesSnapshot()
+  const declaredChatDefaults = settingsPreferencesSnapshot.declaredChatDefaults
+  const declaredAgentPermissions = declaredChatDefaults?.agentPermissions
+  const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
+  const defaultChatModel = React.useMemo(
+    () => resolveInitialRuntimeSelection(declaredChatDefaults).model,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [declaredChatDefaults, runtimeCatalogsVersion],
+  )
   const {
     createConversationInScope,
     clearPendingSeedForBrowserTab,
@@ -1516,6 +1526,14 @@ function ShellChatComposerControllerHost({
       runtime.speed,
     ],
   )
+
+  const handleDefaultModelChange = React.useCallback((nextModel: string) => {
+    const trimmedModel = nextModel.trim()
+    if (!trimmedModel) return
+    void window.browserShell.setDefaultChatModel(trimmedModel).catch((error) => {
+      console.warn('[chat-surface] failed to set default chat model', error)
+    })
+  }, [])
 
   const handleIntelligenceChange = React.useCallback(
     (nextLevel: string) => {
@@ -2233,9 +2251,11 @@ function ShellChatComposerControllerHost({
   const modelsFeature = React.useMemo(
     () => ({
       value: runtime.model,
+      defaultModel: defaultChatModel,
       options: modelOptions,
       groups: modelGroups,
       onChange: handleModelChange,
+      onDefaultModelChange: handleDefaultModelChange,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
@@ -2243,7 +2263,7 @@ function ShellChatComposerControllerHost({
         ? '[data-browser-shell-chat-panel]'
         : undefined,
     }),
-    [handleModelChange, modelGroups, modelOptions, runtime.model, surfaceId],
+    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, surfaceId],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({

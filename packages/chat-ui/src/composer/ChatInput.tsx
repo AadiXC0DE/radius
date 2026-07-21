@@ -1110,6 +1110,7 @@ export function ChatInput({
             value={modelValue}
             options={modelFeature.options}
             groups={modelFeature.groups}
+            defaultModel={modelFeature.defaultModel}
             intelligence={
               intelligenceFeature && !groupedModelPicker
                 ? {
@@ -1137,6 +1138,7 @@ export function ChatInput({
             enableShortcut={modelFeature.enableShortcut ?? isEditorFocused}
             compact={compactRuntimeControls}
             onChange={handleModelChange}
+            onDefaultModelChange={modelFeature.onDefaultModelChange}
             onModelSelected={() => editorRef.current?.commands.focus()}
           />
         </div>

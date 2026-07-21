@@ -152,9 +152,11 @@ export type ChatInputPermissionsFeature = {
 export type ChatInputModelsFeature = {
   value?: string
   defaultValue?: string
+  defaultModel?: string
   options: ReadonlyArray<ChatInputModelOption>
   groups?: ReadonlyArray<ChatInputModelGroup>
   onChange?: (model: string, selection?: ChatInputModelSelection) => void
+  onDefaultModelChange?: (model: string, selection?: ChatInputModelSelection) => void
   onOpenSettings?: () => void
   settingsLabel?: string
   openDirection?: 'up' | 'down'

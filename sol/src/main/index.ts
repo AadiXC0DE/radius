@@ -814,6 +814,7 @@ import {
   connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
+  setNativeDefaultChatModel,
   shutdownSettingsRouter,
 } from '@main/features/settings/settings-router'
 import {
@@ -3432,6 +3433,12 @@ function registerSettingsHandlers(): void {
       }
     }
     return payload
+  })
+
+  ipcMain.handle('browser-shell:settings:set-default-chat-model', (_event, model) => {
+    if (typeof model !== 'string') return getSettingsPreferencesPayload()
+    setNativeDefaultChatModel(model)
+    return getSettingsPreferencesPayload()
   })
 
   ipcMain.handle(BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL, () => {

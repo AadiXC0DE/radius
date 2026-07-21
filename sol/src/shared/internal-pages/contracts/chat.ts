@@ -270,6 +270,7 @@ export type ChatPageCommand =
   | { type: 'preview-tab'; tabId: number | null }
   | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
+  | { type: 'set-default-chat-model'; model: string }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
   | {
