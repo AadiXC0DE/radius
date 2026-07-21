@@ -35,7 +35,10 @@ test('blank chat newtabs stay idle until the user submits', () => {
     /if \(!resolvedChatId\) \{[\s\S]*post\('newtab:start-chat'/,
     'the blank chat surface should create a conversation only when the user sends',
   )
-  assert.match(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments,/)
+  assert.match(
+    chatPageSource,
+    /sendDisabled: attachments\.hasPendingAttachments \|\| \(!resolvedChatId && isStartSubmitPending\)/,
+  )
   assert.doesNotMatch(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments \|\| !resolvedChatId/)
 
   assert.match(topBarSource, /const bookmarksBarItems = bookmarkBarItems \?\? \[\]/)

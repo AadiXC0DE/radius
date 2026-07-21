@@ -46,7 +46,10 @@ import type { ActiveConversationIdentity } from '@renderer/features/chat/context
 import { resolvePendingReplacementIndex } from '@renderer/features/chat/components/chat-surface.helpers'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
-import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
+import {
+  browserShellQueuedMessagesStore,
+  enqueuePageChatMessage,
+} from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
 import {
   hydrateBrowserShellChatTurnJournal,
@@ -1783,39 +1786,21 @@ export function installChatCommandBridge(
     const trimmed = command.text.trim()
     if (!trimmed) return { handled: false, reason: 'queue: empty text' }
     const inputText = (command.inputText ?? command.text).trim()
-    const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
     getDeps().markConversationMessageActivity(
       session.identity.scopeId,
       session.identity.conversation.id,
     )
-    browserShellQueuedMessagesStore.enqueue({
-      scopeId: session.context.identity.scopeId,
-      sessionId: session.context.identity.sessionId,
-      conversationId: session.identity.conversation.id,
-      origin: 'page',
-      text: inputText || 'Attachment',
+    enqueuePageChatMessage(session.context, {
+      clientMessageId: command.clientMessageId,
+      text: trimmed,
+      displayText: inputText || 'Attachment',
       inputText,
-      html: command.htmlContent ?? '',
-      prepared: {
-        text: trimmed,
-        displayText: inputText || 'Attachment',
-        // The page sends `runtime` only for an explicit per-message model
-        // pick; session.context.runtime already resolved that patch. Stamping
-        // it here lets the snapshot projection distinguish "picked a model
-        // for this message" (edit restores it, steer re-stamps it).
-        ...(command.runtime ? { runtime: session.context.runtime } : {}),
-        metadata: {
-          ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
-          ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
-          ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
-        },
-        body: {
-          ...(command.mentionContexts?.length ? { mentionContexts: command.mentionContexts } : {}),
-          ...(command.imageAttachments?.length ? { imageAttachments: command.imageAttachments } : {}),
-          ...(command.tabAttachments?.length ? { tabAttachments: command.tabAttachments } : {}),
-        },
-      },
-      chatContext: session.context,
+      htmlContent: command.htmlContent,
+      mentionContexts: command.mentionContexts,
+      imageAttachments: command.imageAttachments,
+      tabAttachments: command.tabAttachments,
+      // Presence marks an explicit per-message pick for edit/steer restore.
+      ...(command.runtime ? { runtime: session.context.runtime } : {}),
     })
     logChatSendDebug('chat-bridge:queue-command-enqueued', {
       chatId: command.chatId,

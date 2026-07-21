@@ -26,7 +26,7 @@ import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
-  type NewtabStartChatRuntime,
+  type NewtabStartChatPayload,
 } from '../newtab-commands'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
@@ -315,13 +315,7 @@ export const CHAT_PAGE = defineInternalPage({
     'terminal:command-running-changed': channel<{ running: boolean }>(),
     'terminal:display-changed': channel<{ title: string | null; cliAppId: string | null }>(),
     'terminal:close-browser-tab': channel<Record<string, never>>(),
-    'newtab:start-chat': channel<{
-      prompt: string
-      runtime?: NewtabStartChatRuntime
-      mentionContexts?: MentionContextDescriptor[]
-      htmlContent?: string
-      imageAttachments?: ChatAttachment[]
-    }>(),
+    'newtab:start-chat': channel<NewtabStartChatPayload>(),
     'newtab:attach-files': channel<Record<string, never>>(),
     'newtab:attach-project': channel<{ requestId: string }>(),
     'newtab:remove-project': channel<Record<string, never>>(),

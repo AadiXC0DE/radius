@@ -2033,6 +2033,7 @@ export function useContentViewRuntime(options: {
     lastInternalPageMessage: null,
     handledCommandUrls: new Set(),
     handledDefaultBrowserRequestIds: new Set(),
+    handledStartChatClientMessageIds: new Set(),
   })
   const closeBrowserTabFromInternalPageRef = React.useRef<((tabId: number) => void) | null>(null)
   const readyNewtabIdsRef = React.useRef<Set<number>>(new Set())

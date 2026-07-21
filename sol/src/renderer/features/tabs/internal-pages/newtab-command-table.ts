@@ -12,7 +12,11 @@ import {
   parseNewtabStartChatRuntime,
   type NewtabStartChatRuntime,
 } from '../../../../shared/internal-pages/newtab-commands.ts'
-import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 
 export interface DedupeWindowState {
   lastInternalPageMessage: { key: string; at: number } | null
@@ -106,6 +110,40 @@ export function extractHtmlContentFromPayload(payload: unknown): string | undefi
   if (typeof htmlContent !== 'string') return undefined
   const trimmed = htmlContent.trim()
   return trimmed.length > 0 ? trimmed : undefined
+}
+
+export function extractClientMessageIdFromPayload(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const clientMessageId = (payload as { clientMessageId?: unknown }).clientMessageId
+  if (typeof clientMessageId !== 'string') return undefined
+  const trimmed = clientMessageId.trim()
+  return trimmed || undefined
+}
+
+export function extractDisplayTextFromPayload(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const displayText = (payload as { displayText?: unknown }).displayText
+  if (typeof displayText !== 'string') return undefined
+  const trimmed = displayText.trim()
+  return trimmed || undefined
+}
+
+export function extractTabAttachmentsFromPayload(
+  payload: unknown,
+): BrowserTabAttachmentDescriptor[] | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const tabAttachments = (payload as { tabAttachments?: unknown }).tabAttachments
+  if (!Array.isArray(tabAttachments)) return undefined
+  const valid = tabAttachments.filter((item): item is BrowserTabAttachmentDescriptor => {
+    if (!item || typeof item !== 'object') return false
+    const candidate = item as Partial<BrowserTabAttachmentDescriptor>
+    return (
+      (candidate.kind === 'browser-tab' || candidate.kind === 'tab-group' || candidate.kind === 'all-tabs')
+      && Array.isArray(candidate.tabIds)
+      && candidate.tabIds.every((tabId) => typeof tabId === 'string' && tabId.length > 0)
+    )
+  })
+  return valid.length > 0 ? valid : undefined
 }
 
 /**

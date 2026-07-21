@@ -1011,6 +1011,7 @@ export function TabsContextProvider({
   const {
     openChatSplit,
     openChatInCurrentTab,
+    startChatInCurrentTab,
     openChatInNewTab,
     openOrFocusChatTab,
     openChatPanelForActiveTab,
@@ -1412,7 +1413,7 @@ export function TabsContextProvider({
     activeTabId,
     getWebContentsById: runtimeGetWebContentsById,
   })
-  useNewtabStartChatSubscription(openChatInCurrentTab)
+  useNewtabStartChatSubscription(startChatInCurrentTab)
   useNewtabAttachProjectSubscription(
     attachProjectToBrowserTabAndGroup,
     detachProjectFromBrowserTabAndGroup,

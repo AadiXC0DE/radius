@@ -97,11 +97,15 @@ test('host composers enqueue with interactive extras and render chips from the s
 })
 
 test('chat pages queue through the bridge and render chips from the snapshot projection', async () => {
-  const [bridgeSource, pageSource, contractsSource, handlingSource] = await Promise.all([
+  const [bridgeSource, pageSource, contractsSource, handlingSource, storeSource] = await Promise.all([
     readFile(join(repoRoot, 'sol/src/renderer/features/tabs/hooks/chat-command-bridge.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/shared/internal-pages/contracts/chat.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/shared/internal-pages/chat-command-handling.ts'), 'utf8'),
+    readFile(
+      join(repoRoot, 'sol/src/renderer/features/chat/host/browser-shell-queued-messages-store.ts'),
+      'utf8',
+    ),
   ])
 
   // Protocol: queue commands + host projection on the composer snapshot.
@@ -122,7 +126,10 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   // Bridge: queue commands land in the host store (origin 'page') with the
   // session context snapshot; the snapshot projects the queue back, and store
   // changes trigger a snapshot resend.
-  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'page',[\s\S]*?chatContext: session\.context,\s*\}\)/)
+  assert.match(bridgeSource, /enqueuePageChatMessage\(session\.context, \{/)
+  assert.match(storeSource, /export function enqueuePageChatMessage/)
+  assert.match(storeSource, /origin: 'page'/)
+  assert.match(storeSource, /chatContext: context/)
   assert.match(bridgeSource, /queuedMessages: browserShellQueuedMessagesStore\s*\.getQueue\(context\.identity\.scopeId, selected\.conversation\.id\)/)
   assert.match(bridgeSource, /browserShellQueuedMessagesStore\.subscribe\(\(\) => \{\s*scheduleActiveTabSnapshotRefresh\(\)/)
 

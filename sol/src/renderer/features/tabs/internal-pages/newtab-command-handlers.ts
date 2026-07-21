@@ -30,9 +30,12 @@ import { normalizeTerminalCliAppId, type TerminalCliAppId } from '@shared/termin
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
+  extractClientMessageIdFromPayload,
+  extractDisplayTextFromPayload,
   extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
+  extractTabAttachmentsFromPayload,
   markUrlHandledOnce,
   shouldSkipDuplicateMessage as shouldSkipDuplicateMessageImpl,
   type DedupeWindowState,
@@ -44,6 +47,7 @@ export interface NewtabCommandHandlerState
   extends DedupeWindowState,
     HandledUrlsState {
   handledDefaultBrowserRequestIds?: Set<string>
+  handledStartChatClientMessageIds?: Set<string>
 }
 
 interface NewtabCommandCallbacks {
@@ -329,6 +333,21 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const mentionContexts = extractMentionContextsFromPayload(rawPagePayload)
       const htmlContent = extractHtmlContentFromPayload(rawPagePayload)
       const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
+      const clientMessageId = extractClientMessageIdFromPayload(rawPagePayload)
+      const displayText = extractDisplayTextFromPayload(rawPagePayload)
+      const tabAttachments = extractTabAttachmentsFromPayload(rawPagePayload)
+      if (clientMessageId) {
+        const handledIds = state.handledStartChatClientMessageIds ?? new Set<string>()
+        state.handledStartChatClientMessageIds = handledIds
+        if (handledIds.has(clientMessageId)) {
+          logChatSendDebug('newtab-command:typed-start-chat-deduped-by-client-id', {
+            browserTabId: activeWebContents.id,
+            clientMessageId,
+          })
+          return
+        }
+        handledIds.add(clientMessageId)
+      }
       // Dedupe on everything except imageAttachments — their data URLs are
       // too large to stringify into the key.
       const payload = {
@@ -361,6 +380,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         mentionContexts,
         htmlContent,
         imageAttachments,
+        ...(clientMessageId ? { clientMessageId } : {}),
+        ...(displayText ? { displayText } : {}),
+        ...(tabAttachments?.length ? { tabAttachments } : {}),
       })
     }
   }

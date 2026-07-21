@@ -1,31 +1,19 @@
 import * as React from 'react'
 import {
   subscribeToNewtabStartChat,
-  type NewtabNavigationMode,
-  type NewtabRuntimeSelectionRequest,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
-import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
+import type { OpenChatInCurrentTabOptions } from './use-chat-tab-routing'
 
 export function useNewtabStartChatSubscription(
-  openChatInCurrentTab: (options: {
-    browserTabId: number
-    seedPrompt: string
-    seedMentionContexts?: MentionContextDescriptor[]
-    seedHtmlContent?: string
-    seedImageAttachments?: ChatAttachment[]
-    forceNewConversation?: boolean
-    navigationMode?: NewtabNavigationMode
-    transitionInPlace?: boolean
-    runtime?: NewtabRuntimeSelectionRequest
-  }) => Promise<number | null>,
+  startChatInCurrentTab: (options: OpenChatInCurrentTabOptions) => Promise<number | null>,
 ) {
   // Latest-ref so the window listener stays attached across the parent
   // provider's frequent re-renders. Without this, the effect tears down +
   // re-registers on every render, and a synchronous dispatch from observeState
   // can fall into the gap (see browser-shell debug log r3 H9).
-  const handlerRef = useLatestRef(openChatInCurrentTab)
+  const handlerRef = useLatestRef(startChatInCurrentTab)
 
   React.useEffect(() => {
     return subscribeToNewtabStartChat(({
@@ -36,6 +24,9 @@ export function useNewtabStartChatSubscription(
       mentionContexts,
       htmlContent,
       imageAttachments,
+      clientMessageId,
+      displayText,
+      tabAttachments,
     }) => {
       debugChatSend('newtab-subscription:open-chat-in-current-tab', {
         browserTabId,
@@ -45,17 +36,30 @@ export function useNewtabStartChatSubscription(
         mentionContextCount: mentionContexts?.length ?? 0,
         imageAttachmentCount: imageAttachments?.length ?? 0,
         hasHtmlContent: Boolean(htmlContent),
+        clientMessageId: clientMessageId ?? null,
       })
       void handlerRef.current({
         browserTabId,
-        seedPrompt: prompt,
-        seedMentionContexts: mentionContexts,
-        seedHtmlContent: htmlContent,
-        seedImageAttachments: imageAttachments,
-        forceNewConversation: true,
         navigationMode,
-        transitionInPlace: true,
         runtime,
+        ...(clientMessageId
+          ? {
+              initialMessage: {
+                clientMessageId,
+                text: prompt,
+                displayText: displayText?.trim() || prompt,
+                htmlContent,
+                mentionContexts,
+                imageAttachments,
+                tabAttachments,
+              },
+            }
+          : {
+              seedPrompt: prompt,
+              seedMentionContexts: mentionContexts,
+              seedHtmlContent: htmlContent,
+              seedImageAttachments: imageAttachments,
+            }),
       })
     })
   }, [handlerRef])

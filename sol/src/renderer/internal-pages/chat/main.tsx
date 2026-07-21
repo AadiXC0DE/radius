@@ -533,6 +533,13 @@ function buildTabAttachments(mentionContexts: readonly MentionContextDescriptor[
     .filter((attachment): attachment is BrowserTabAttachmentDescriptor => attachment !== null)
 }
 
+/**
+ * The start transition normally ends when the first-message lift animation
+ * lands (animationend); this timer is only the safety net for a transition
+ * where that animation never runs.
+ */
+const START_TRANSITION_FALLBACK_MS = 1500
+
 function tabIdToMentionNumber(tabId: string, fallback: number): number {
   const normalized = tabId.startsWith('tab:') ? tabId.slice('tab:'.length) : tabId
   const parsed = Number.parseInt(normalized, 10)
@@ -605,12 +612,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('visible')
   const [isStartTransitioning, setIsStartTransitioning] = React.useState(false)
+  const [isStartSubmitPending, setIsStartSubmitPending] = React.useState(false)
   const [hostVisibilityState, setHostVisibilityState] =
     React.useState<ChatPageVisibilityStatePayload | null>(null)
   const dispatchedSeedRef = React.useRef<string | null>(null)
+  const startSubmitPendingRef = React.useRef(false)
   const draftHydratedRef = React.useRef(false)
   const didAutoFocusComposerRef = React.useRef(false)
-  const startTransitionTimerRef = React.useRef<number | null>(null)
+  const startTransitionCleanupRef = React.useRef<(() => void) | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
@@ -965,6 +974,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   React.useEffect(() => {
     const previousChatId = previousChatIdRef.current
     previousChatIdRef.current = chatId
+    if (chatId) {
+      startSubmitPendingRef.current = false
+      setIsStartSubmitPending(false)
+    }
     const isInitialResolvedChat = previousChatId === null && chatId !== null
     if (isInitialResolvedChat) {
       setShowMissingChat(false)
@@ -985,6 +998,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!chatApi) return undefined
     return chatApi.onSnapshot((payload) => {
       if (chatId && payload.route.chatId !== chatId) return
+      if (payload.route.chatId) {
+        startSubmitPendingRef.current = false
+        setIsStartSubmitPending(false)
+      }
       setSnapshot(payload)
       if (!draftHydratedRef.current && typeof payload.composer?.draft === 'string') {
         draftHydratedRef.current = true
@@ -994,9 +1011,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [chatId])
 
   React.useEffect(() => () => {
-    if (startTransitionTimerRef.current !== null) {
-      window.clearTimeout(startTransitionTimerRef.current)
-    }
+    startTransitionCleanupRef.current?.()
+    startTransitionCleanupRef.current = null
     document.documentElement.removeAttribute('data-internal-chat-start-transition')
     document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
   }, [])
@@ -1544,15 +1560,61 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     document.documentElement.style.setProperty('--internal-chat-first-message-offset-y', `${firstMessageOffsetY}px`)
     setIsStartTransitioning(true)
 
-    if (startTransitionTimerRef.current !== null) {
-      window.clearTimeout(startTransitionTimerRef.current)
-    }
-    startTransitionTimerRef.current = window.setTimeout(() => {
-      startTransitionTimerRef.current = null
+    // Disarm any prior end triggers without ending the transition just begun.
+    startTransitionCleanupRef.current?.()
+
+    const end = () => {
+      startTransitionCleanupRef.current?.()
+      startTransitionCleanupRef.current = null
       setIsStartTransitioning(false)
       document.documentElement.removeAttribute('data-internal-chat-start-transition')
       document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
-    }, 700)
+    }
+    let cancelled = false
+    const finish = () => {
+      if (!cancelled) end()
+    }
+    // Resolve the transition from the actual first-bubble CSS animation. Give
+    // the browser one additional frame to register the animation after React
+    // commits the optimistic bubble; reduced-motion mode finishes immediately.
+    let frameId: number | null = null
+    const resolveFromLiftAnimation = (retry: boolean) => {
+      if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        finish()
+        return
+      }
+      const lifts = document.getAnimations().filter((animation) => (
+        (animation as CSSAnimation).animationName === 'internalChatFirstUserMessageLift'
+      ))
+      if (lifts.length > 0) {
+        void Promise.all(lifts.map((lift) => lift.finished.then(
+          () => true,
+          () => false,
+        ))).then((completionStates) => {
+          if (cancelled) return
+          if (completionStates.some(Boolean)) {
+            finish()
+            return
+          }
+          // Reconciliation can replace the optimistic bubble, cancelling its
+          // animation while a keyed host-owned bubble starts the same lift.
+          frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(true))
+        })
+        return
+      }
+      if (retry) {
+        finish()
+        return
+      }
+      frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(true))
+    }
+    frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(false))
+    const fallbackTimerId = window.setTimeout(end, START_TRANSITION_FALLBACK_MS)
+    startTransitionCleanupRef.current = () => {
+      cancelled = true
+      if (frameId !== null) window.cancelAnimationFrame(frameId)
+      window.clearTimeout(fallbackTimerId)
+    }
   }, [])
 
   const runtimeForModelSelection = React.useCallback((
@@ -1616,6 +1678,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
       return false
     }
+    if (!resolvedChatId && startSubmitPendingRef.current) {
+      return false
+    }
 
     // Pre-submit stale-resume gate: hold the send (composer untouched) when
     // resuming this conversation would be expensive. Runs before any composer
@@ -1667,6 +1732,24 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (isStartSurface) {
         beginStartTransition()
       }
+      // Local echo: render the first bubble immediately. The start-chat command
+      // carries the same clientMessageId into the host-owned queue, so routing
+      // and delivery no longer boomerang through a page-drained pending seed.
+      const clientMessageId = createClientMessageId()
+      startSubmitPendingRef.current = true
+      setIsStartSubmitPending(true)
+      setPendingUserMessages((current) => [
+        ...current,
+        {
+          clientMessageId,
+          displayText,
+          htmlContent,
+          createdAt: Date.now(),
+          imageAttachments: imageAttachmentMetadata,
+          providerId: sendRuntime.provider,
+          modelId: sendRuntime.model,
+        },
+      ])
       if (options.clearComposerOnSend !== false) {
         updateDraft('')
         clearEditorContent(editorRef.current)
@@ -1684,6 +1767,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
       post('newtab:start-chat', {
         prompt: combinedMessage,
+        clientMessageId,
+        displayText,
         runtime: {
           provider: sendRuntime.provider,
           model: sendRuntime.model,
@@ -1696,6 +1781,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(tabAttachments.length ? { tabAttachments } : {}),
       })
       return true
     }
@@ -2657,7 +2743,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments,
+    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending),
     projectContext: projectContextFeature,
     permissions: permissionsFeature,
     providers: modesFeature,
@@ -2686,6 +2772,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     editorFeature,
     intelligenceFeature,
     isStreaming,
+    isStartSubmitPending,
     modelsFeature,
     modesFeature,
     permissionsFeature,
