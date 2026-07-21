@@ -17,7 +17,11 @@ import type {
 } from '@shared/profiles/contracts'
 
 import { getChromiumCookiePathForProfile } from './browser-import-discovery'
-import { importBrowserProfile, waitForImportedStartupTabs } from './create-or-import-profile'
+import {
+  importBrowserProfile,
+  prepareProfileBuiltIns,
+  waitForImportedStartupTabs,
+} from './create-or-import-profile'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import {
@@ -362,6 +366,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
       importOptions: electronImportOptions,
     })
     await waitForImportedStartupTabs(profile.id)
+    await prepareProfileBuiltIns(profile)
     const mergedSummary = mergeElectronImportSummary(summary, profile)
 
     if (input.sourceBrowser === 'safari') {

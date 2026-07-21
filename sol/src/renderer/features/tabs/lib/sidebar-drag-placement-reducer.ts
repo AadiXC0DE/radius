@@ -23,6 +23,7 @@ export type SidebarDragPlacementReducerInput = {
   direction: SidebarDragDirection
   draggedTabIds: readonly number[]
   geometry: SidebarDragGeometry
+  holdPendingMembershipBoundary?: boolean
   leadingEdgePlacementSlot: PreparedSidebarDragPlacementSlot
   lookup?: SidebarDragPreparedLookup
   memory: SidebarDragMemory
@@ -145,6 +146,42 @@ export function resolveSidebarDragPlacementDecision(
 ): SidebarDragPlacementDecision {
   const rawDropTarget = input.rawPlacementSlot.dropTarget
   const leadingEdgeDropTarget = input.leadingEdgePlacementSlot.dropTarget
+  if (input.holdPendingMembershipBoundary && input.pendingMembership) {
+    const pendingDropTarget: SidebarDropTarget = {
+      orderIndex: input.pendingMembership.targetOrderIndex,
+      targetGroup: input.pendingMembership.targetGroupId
+        ? {
+            groupId: input.pendingMembership.targetGroupId,
+            tabIndex: input.pendingMembership.targetGroupTabIndex ?? undefined,
+          }
+        : null,
+    }
+    const placementSlot = placementSlotForDropTarget({
+      dropTarget: pendingDropTarget,
+      leadingEdgePlacementSlot: input.leadingEdgePlacementSlot,
+      rawPlacementSlot: input.rawPlacementSlot,
+    })
+    const placement = placementSlot?.placement ?? sidebarDragPlacementFromDropTarget({
+      dropTarget: pendingDropTarget,
+    })
+    const region = placementSlot?.region ?? (
+      placement.kind === 'group' || placement.kind === 'pinned-group'
+        ? {
+            groupId: placement.groupId,
+            kind: 'inside-group-index' as const,
+            tabIndex: placement.tabIndex,
+          }
+        : { kind: 'outside' as const }
+    )
+    return {
+      dropTarget: pendingDropTarget,
+      memory: { ...input.memory },
+      neutralReason: null,
+      placement,
+      placementSlot,
+      region,
+    }
+  }
   const rawDropTargetGroupId = rawDropTarget.targetGroup?.groupId ?? null
   const hasNoActivePendingGroup =
     input.pendingMembership === null ||
@@ -200,16 +237,24 @@ export function resolveSidebarDragPlacementDecision(
     leadingEdgeDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId
       ? leadingEdgeDropTarget.targetGroup
       : null
+  const shouldUseRawExternalGroupPosition =
+    input.sourceGroupId === null &&
+    input.pendingMembership?.sourceGroupId === null &&
+    input.pendingMembership.targetGroupId !== null &&
+    rawDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId &&
+    leadingEdgeDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId
   const effectiveRawDropTarget = reconcileGroupDropTargetWithOrderIndex(input, {
     ...rawDropTarget,
-    orderIndex: isCrossGroupHandoff || shouldUseRawAfterCrossGroupExit
+    orderIndex: isCrossGroupHandoff || shouldUseRawAfterCrossGroupExit || shouldUseRawExternalGroupPosition
       ? rawDropTarget.orderIndex
       : leadingEdgeDropTarget.orderIndex,
-    targetGroup: leadingEdgeGroupTarget ??
-      pendingLeadingEdgeGroupTarget ??
-      (isCrossGroupHandoff
-        ? null
-        : rawDropTarget.targetGroup),
+    targetGroup: shouldUseRawExternalGroupPosition
+      ? rawDropTarget.targetGroup
+      : leadingEdgeGroupTarget ??
+        pendingLeadingEdgeGroupTarget ??
+        (isCrossGroupHandoff
+          ? null
+          : rawDropTarget.targetGroup),
   })
 
   const rawTargetGroupId = effectiveRawDropTarget.targetGroup?.groupId ?? null
@@ -217,6 +262,9 @@ export function resolveSidebarDragPlacementDecision(
   const boundaryGroup = groupById(input.tabGroups, boundaryGroupId, input.lookup)
   const pendingMembership = input.pendingMembership
   const targetGroupBoundary = boundaryGroupId ? input.geometry.groupBoundaries.get(boundaryGroupId) ?? null : null
+  const sourceGroupBoundary = input.sourceGroupId
+    ? input.geometry.groupBoundaries.get(input.sourceGroupId) ?? null
+    : null
   const boundaryGroupBottomInsertionIndex = resolveGroupBottomInsertionIndex({
     draggedTabIds: input.draggedTabIds,
     group: boundaryGroup,
@@ -406,18 +454,41 @@ export function resolveSidebarDragPlacementDecision(
     input.pendingMembership.targetGroupTabIndex !== null &&
     effectiveRawDropTarget.orderIndex === input.pendingMembership.targetOrderIndex &&
     (pendingBottomBoundaryLine === null || input.geometry.projectedDraggedTabCenter <= pendingBottomBoundaryLine)
+  const sourceGroupTopExitLine = sourceGroupBoundary?.top !== null && sourceGroupBoundary?.top !== undefined
+    ? sourceGroupBoundary.top + input.policy.topExitCenterInsetPx
+    : null
+  const sourceGroupTopReentryLine = sourceGroupBoundary?.top !== null && sourceGroupBoundary?.top !== undefined
+    ? sourceGroupBoundary.top + input.policy.topReentryCenterInsetPx
+    : null
   const shouldRespectTopExitBand =
     input.direction === 'up' ||
     input.memory.lastExitedGroupId === effectiveRawDropTarget.targetGroup?.groupId
   const shouldExitSameGroupTopMembership =
     input.sourceGroupId !== null &&
     activePreviewOrigin === 'source' &&
-    shouldRespectTopExitBand &&
-    effectiveRawDropTarget.targetGroup?.groupId === input.sourceGroupId &&
-    effectiveRawDropTarget.targetGroup.tabIndex === 0 &&
-    targetGroupBoundary?.top !== null &&
-    targetGroupBoundary?.top !== undefined &&
-    input.geometry.projectedDraggedTabCenter < targetGroupBoundary.top + input.policy.topExitCenterInsetPx
+    sourceGroupTopExitLine !== null &&
+    input.geometry.projectedDraggedTabCenter < sourceGroupTopExitLine &&
+    (
+      input.direction === 'up' ||
+      effectiveRawDropTarget.targetGroup === null ||
+      input.memory.lastExitedGroupId === input.sourceGroupId
+    ) &&
+    (
+      effectiveRawDropTarget.targetGroup === null ||
+      (
+        effectiveRawDropTarget.targetGroup.groupId === input.sourceGroupId &&
+        effectiveRawDropTarget.targetGroup.tabIndex === 0
+      )
+    )
+  const shouldHoldExitedSourceGroupTop =
+    input.sourceGroupId !== null &&
+    input.memory.lastExitedGroupId === input.sourceGroupId &&
+    sourceGroupTopReentryLine !== null &&
+    input.geometry.projectedDraggedTabCenter < sourceGroupTopReentryLine &&
+    (
+      effectiveRawDropTarget.targetGroup === null ||
+      effectiveRawDropTarget.targetGroup.groupId === input.sourceGroupId
+    )
   const shouldExitSameGroupBottomMembership =
     input.sourceGroupId !== null &&
     input.direction === 'down' &&
@@ -464,6 +535,7 @@ export function resolveSidebarDragPlacementDecision(
     shouldGateSameGroupBottomEntry ||
     shouldExitBottomMembership ||
     shouldExitSameGroupTopMembership ||
+    shouldHoldExitedSourceGroupTop ||
     shouldExitSameGroupBottomMembership ||
     shouldExitTopPassThroughMembership
   ) {
@@ -529,7 +601,10 @@ export function resolveSidebarDragPlacementDecision(
   const memory = { ...input.memory }
   if (exitedGroupId) {
     memory.lastExitedGroupId = exitedGroupId
-    memory.lastExitedGroupDirection = input.direction
+    memory.lastExitedGroupDirection =
+      shouldExitSameGroupTopMembership || shouldExitTopPassThroughMembership
+        ? 'up'
+        : input.direction
   } else if (dropTarget.targetGroup || hasClearedExitedGroupInDirection) {
     memory.lastExitedGroupId = null
     memory.lastExitedGroupDirection = null

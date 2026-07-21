@@ -1,11 +1,14 @@
 import type { CSSProperties, Ref } from 'react'
 
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
+  SidebarTerminalCommandIndicator,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
+import { TabsSidebarTabChromeLayout } from '@renderer/features/tabs/components/tabs-sidebar-tab-chrome-layout'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
   getBrowserTabChromeDiffStats,
@@ -61,6 +64,7 @@ export function TabsSidebarDragGhost({
       ref={dragGhostElementRef}
       className="tabs-sidebar__drag-ghost"
       data-shape={dragGhost.shape}
+      data-tab-id={dragGhost.tabId}
       aria-hidden="true"
       style={{
         '--tabs-sidebar-drag-x': `${dragGhost.left}px`,
@@ -72,6 +76,7 @@ export function TabsSidebarDragGhost({
       <div
         className="tabs-sidebar__tab"
         data-active={ghostIsActive ? 'true' : 'false'}
+        data-drag-preview="true"
         data-hovered="false"
         data-in-group={dragGhost.shape === 'grouped' && !ghostIsPinned ? 'true' : 'false'}
       >
@@ -87,19 +92,32 @@ export function TabsSidebarDragGhost({
             tabById={tabById}
           />
         ) : (
-          <>
-            <SidebarFavicon src={ghostFavicon} />
-            <BrowserChromeTitleText
-              animateFromNewChat={shouldAnimateBrowserTabChromeTitle(ghostTab)}
-              animationIdentity={getBrowserTabChromeTitleAnimationIdentity(ghostTab)}
-              className="tabs-sidebar__title"
-              diffStats={getBrowserTabChromeDiffStats(ghostTab)}
-              title={ghostTitle}
-            />
-            <span className="tabs-sidebar__close">
-              <SidebarCloseIcon />
-            </span>
-          </>
+          <TabsSidebarTabChromeLayout
+            leading={(
+              <>
+                <SidebarFavicon src={ghostFavicon} />
+                <SidebarAudioIndicator
+                  audible={ghostTab.audible === true}
+                  muted={ghostTab.muted === true}
+                />
+                <SidebarTerminalCommandIndicator tabId={ghostTab.tabId} />
+              </>
+            )}
+            title={(
+              <BrowserChromeTitleText
+                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(ghostTab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(ghostTab)}
+                className="tabs-sidebar__title"
+                diffStats={getBrowserTabChromeDiffStats(ghostTab)}
+                title={ghostTitle}
+              />
+            )}
+            trailing={(
+              <span className="tabs-sidebar__close">
+                <SidebarCloseIcon />
+              </span>
+            )}
+          />
         )}
       </div>
     </div>

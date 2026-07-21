@@ -18,8 +18,31 @@ export interface ParsedSolCoreExtensionSurfaceUrl {
   url: URL
 }
 
+export interface ParsedSolCoreSurfaceUrl {
+  kind: 'extension' | 'webui'
+  extensionId: string
+  surfaceName: SolCoreSurfaceName
+  url: URL
+}
+
 function normalizeSurfacePath(path: string): string {
   return path.replace(/^\/+/u, '')
+}
+
+function applySurfaceUrlOptions(url: URL, options: BuildSolExtensionSurfaceUrlOptions): void {
+  if (options.query instanceof URLSearchParams) {
+    options.query.forEach((value, key) => url.searchParams.set(key, value))
+  } else if (options.query) {
+    for (const [key, value] of Object.entries(options.query)) {
+      if (value === null || value === undefined) continue
+      url.searchParams.set(key, String(value))
+    }
+  }
+
+  const hash = options.hash?.trim()
+  if (hash) {
+    url.hash = hash.startsWith('#') ? hash : `#${hash}`
+  }
 }
 
 export function buildSolExtensionSurfaceUrl(
@@ -37,20 +60,7 @@ export function buildSolExtensionSurfaceUrl(
     `chrome-extension://${normalizedExtensionId}/`,
   )
 
-  if (options.query instanceof URLSearchParams) {
-    options.query.forEach((value, key) => url.searchParams.set(key, value))
-  } else if (options.query) {
-    for (const [key, value] of Object.entries(options.query)) {
-      if (value === null || value === undefined) continue
-      url.searchParams.set(key, String(value))
-    }
-  }
-
-  const hash = options.hash?.trim()
-  if (hash) {
-    url.hash = hash.startsWith('#') ? hash : `#${hash}`
-  }
-
+  applySurfaceUrlOptions(url, options)
   return url.toString()
 }
 
@@ -89,6 +99,39 @@ export function parseSolCoreExtensionSurfaceUrl(
   return null
 }
 
+function parseSolCoreWebUiSurfaceUrl(rawUrl: string | undefined | null): ParsedSolCoreSurfaceUrl | null {
+  if (!rawUrl) return null
+
+  try {
+    const url = new URL(rawUrl)
+    if (url.protocol !== 'sol:' && url.protocol !== 'browser-shell:') return null
+    if (!isSolCoreSurfaceName(url.hostname)) return null
+    if (url.pathname !== '/' && url.pathname !== '') return null
+    return {
+      kind: 'webui',
+      extensionId: SOL_CORE_EXTENSION_ID,
+      surfaceName: url.hostname,
+      url,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function parseSolCoreSurfaceUrl(
+  rawUrl: string | undefined | null,
+  extensionId = SOL_CORE_EXTENSION_ID,
+): ParsedSolCoreSurfaceUrl | null {
+  const extensionSurface = parseSolCoreExtensionSurfaceUrl(rawUrl, extensionId)
+  if (extensionSurface) {
+    return {
+      kind: 'extension',
+      ...extensionSurface,
+    }
+  }
+  return parseSolCoreWebUiSurfaceUrl(rawUrl)
+}
+
 export function isSolCoreExtensionSurfaceUrl(
   rawUrl: string | undefined | null,
   surfaceName?: SolCoreSurfaceName,
@@ -96,6 +139,25 @@ export function isSolCoreExtensionSurfaceUrl(
   const parsed = parseSolCoreExtensionSurfaceUrl(rawUrl)
   if (!parsed) return false
   return surfaceName ? parsed.surfaceName === surfaceName : true
+}
+
+export function isSolCoreSurfaceUrl(
+  rawUrl: string | undefined | null,
+  surfaceName?: SolCoreSurfaceName,
+): boolean {
+  const parsed = parseSolCoreSurfaceUrl(rawUrl)
+  if (!parsed) return false
+  return surfaceName ? parsed.surfaceName === surfaceName : true
+}
+
+export function buildSolCoreSurfaceUrl(
+  surfaceName: string,
+  options: BuildSolExtensionSurfaceUrlOptions = {},
+): string | null {
+  if (!isSolCoreSurfaceName(surfaceName)) return null
+  const url = new URL(`sol://${surfaceName}/`)
+  applySurfaceUrlOptions(url, options)
+  return url.toString()
 }
 
 export function buildSolCoreExtensionSurfaceUrl(

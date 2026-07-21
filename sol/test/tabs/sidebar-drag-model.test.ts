@@ -17,6 +17,8 @@ import {
   createSidebarCanonicalDragTarget,
   decideSidebarTabDrag,
   projectSidebarTabGroupsForPreview,
+  resolvePinnedSourceNormalDropTarget,
+  resolvePinnedSourceNormalHitTestY,
   resolveSidebarDragIntentDirection,
   resolveSidebarDragLeadingEdgeY,
   resolveSidebarGroupAcceptedTargetReorder,
@@ -26,6 +28,7 @@ import {
   resolveSidebarGroupTargetBandReverseDirection,
   resolveSidebarSlotMovementDirection,
   resolveSidebarSourceGroupPlaceholderSide,
+  shouldHoldSidebarMembershipBoundaryTransition,
   shouldHoldSidebarNormalPendingReorder,
   type SidebarDragDirection,
   type SidebarDragMemory,
@@ -46,6 +49,7 @@ const policy: SidebarDragPolicy = {
   topEntryCenterInsetPx: -18,
   topExitCenterInsetPx: 17,
   topPassThroughExitCenterInsetPx: 17,
+  topReentryCenterInsetPx: 29,
 }
 
 test('normal list drags use the movement leading edge', () => {
@@ -104,31 +108,42 @@ test('pinned-area drags use the top edge when entering the normal list', () => {
   )
 })
 
-test('pinned-source drags use normal row edges after a normal preview exists', () => {
-  const direction = resolveSidebarDragIntentDirection({
-    currentInsertIndex: 1,
-    pendingMembership: {
-      sourceGroupId: null,
-      tabId: 7,
-      targetGroupId: null,
-      targetGroupTabIndex: null,
-      targetOrderIndex: 1,
-    },
-    pointerDirection: 'down',
-    sourceInsertIndex: null,
-    targetOrderIndex: 1,
-  })
-
-  assert.equal(direction, 'down')
+test('pinned-source drags keep one center-based normal hit-test across preview frames', () => {
   assert.equal(
-    resolveSidebarDragLeadingEdgeY({
-      direction,
-      projectedDraggedTabBottom: 134,
+    resolvePinnedSourceNormalHitTestY({
+      projectedDraggedTabHeight: 34,
       projectedDraggedTabTop: 100,
-      reorderAdvancePx: 6,
-      sourceArea: 'normal',
     }),
-    140,
+    117,
+  )
+  assert.equal(
+    resolvePinnedSourceNormalHitTestY({
+      projectedDraggedTabHeight: 34,
+      projectedDraggedTabTop: 100,
+    }),
+    117,
+  )
+})
+
+test('pinned-source normal drops snap around groups instead of joining them', () => {
+  const tabGroups: TabGroup[] = [
+    { id: 'g', name: 'Group', tabIds: [2, 3, 4], collapsed: false, createdAt: 1 },
+  ]
+  assert.deepEqual(
+    resolvePinnedSourceNormalDropTarget({
+      dropTarget: { orderIndex: 2, targetGroup: { groupId: 'g', tabIndex: 1 } },
+      tabGroups,
+      tabOrder: [1, 2, 3, 4, 5],
+    }),
+    { orderIndex: 1, targetGroup: null },
+  )
+  assert.deepEqual(
+    resolvePinnedSourceNormalDropTarget({
+      dropTarget: { orderIndex: 3, targetGroup: { groupId: 'g', tabIndex: 2 } },
+      tabGroups,
+      tabOrder: [1, 2, 3, 4, 5],
+    }),
+    { orderIndex: 4, targetGroup: null },
   )
 })
 
@@ -360,6 +375,68 @@ test('normal pending preview does not hold after meaningful reverse travel', () 
       pointerClientY: 122.84,
       reverseHysteresisPx: 12,
       sourceOrderIndex: 5,
+    }),
+    false,
+  )
+})
+
+test('group membership boundary holds same-index group-to-normal jitter', () => {
+  const pendingTarget = {
+    orderIndex: 2,
+    targetGroup: { groupId: 'g', tabIndex: 2 },
+  }
+
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 694.96,
+      candidateTarget: { orderIndex: 2, targetGroup: null },
+      pendingTarget,
+      pointerClientY: 694.34,
+      reverseHysteresisPx: 12,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 694.96,
+      candidateTarget: { orderIndex: 2, targetGroup: null },
+      pendingTarget,
+      pointerClientY: 707.1,
+      reverseHysteresisPx: 12,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 683.31,
+      candidateTarget: { orderIndex: 2, targetGroup: { groupId: 'g', tabIndex: 2 } },
+      pendingTarget: { orderIndex: 2, targetGroup: null },
+      pointerClientY: 679.94,
+      reverseHysteresisPx: 12,
+    }),
+    true,
+    'the reverse normal-to-group crossing uses the same latch',
+  )
+})
+
+test('group membership boundary does not hold ordinary reorder or group-index changes', () => {
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 100,
+      candidateTarget: { orderIndex: 3, targetGroup: null },
+      pendingTarget: { orderIndex: 2, targetGroup: null },
+      pointerClientY: 101,
+      reverseHysteresisPx: 12,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 100,
+      candidateTarget: { orderIndex: 2, targetGroup: { groupId: 'g', tabIndex: 2 } },
+      pendingTarget: { orderIndex: 2, targetGroup: { groupId: 'g', tabIndex: 1 } },
+      pointerClientY: 101,
+      reverseHysteresisPx: 12,
     }),
     false,
   )

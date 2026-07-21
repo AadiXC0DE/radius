@@ -17,6 +17,10 @@ export interface SolCoreSurfaceDefinition {
   placements: SolSurfacePlacement[]
   restore: SolSurfaceRestoreBehavior
   requiredPermissions: string[]
+  webUiResource?: {
+    enabled?: boolean
+    patterns?: string[]
+  }
 }
 
 export interface SolExtensionSurfaceDeclaration {

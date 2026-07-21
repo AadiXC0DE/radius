@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   _resetSlotIdCounterForTests,
+  cloneTabSlotsState,
   detachTabsPreservingSplitSlots,
   expandTabIdsToContainingSplitSlots,
   flattenLeaves,
@@ -90,6 +91,44 @@ test('reconciling identical split tab ids preserves slot state identity', () => 
   state = splitFocusedCellWithTab(state, 2, 'right')
 
   assert.equal(tabSlotsFromTabIds([1, 2], 2, state), state)
+})
+
+test('cloning tab slots preserves serializable layout metadata without sharing references', () => {
+  const state = {
+    slots: [
+      {
+        id: 'slot-a',
+        metadata: { slot: { label: 'primary' } },
+        root: {
+          kind: 'split' as const,
+          id: 'split-a',
+          axis: 'horizontal' as const,
+          metadata: { split: { ratioSource: 'native' } },
+          children: [
+            {
+              kind: 'leaf' as const,
+              id: 'cell-a',
+              tabId: 1,
+              metadata: { leaf: { surface: 'browser' } },
+            },
+          ],
+        },
+      },
+    ],
+    activeSlotId: 'slot-a',
+    focusedCellId: 'cell-a',
+  }
+
+  const cloned = cloneTabSlotsState(state)
+
+  assert.deepEqual(cloned, state)
+  assert.notEqual(cloned.slots[0].metadata, state.slots[0].metadata)
+  assert.equal(cloned.slots[0].root.kind, 'split')
+  assert.equal(state.slots[0].root.kind, 'split')
+  if (cloned.slots[0].root.kind === 'split' && state.slots[0].root.kind === 'split') {
+    assert.notEqual(cloned.slots[0].root.metadata, state.slots[0].root.metadata)
+    assert.notEqual(cloned.slots[0].root.children[0], state.slots[0].root.children[0])
+  }
 })
 
 test('removing split leaves collapses single-child parents', () => {

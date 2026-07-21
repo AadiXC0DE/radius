@@ -7,12 +7,26 @@ type FocusedTerminalShortcutScope = {
 
 let focusedScope: FocusedTerminalShortcutScope | null = null
 
+function setBrowserTabShortcutTerminalFocus(focused: boolean): void {
+  try {
+    window.browserShell?.setBrowserTabShortcutFocus?.({
+      source: 'local-terminal',
+      terminal: focused,
+    })
+  } catch {
+    // Shortcut focus is an optimization for main-process arbitration.
+  }
+}
+
 export function setFocusedTerminalShortcutScope(scope: FocusedTerminalShortcutScope): void {
   focusedScope = scope
+  setBrowserTabShortcutTerminalFocus(true)
 }
 
 export function clearFocusedTerminalShortcutScope(id: string): void {
-  if (focusedScope?.id === id) focusedScope = null
+  if (focusedScope?.id !== id) return
+  focusedScope = null
+  setBrowserTabShortcutTerminalFocus(false)
 }
 
 export function runFocusedTerminalShortcut(action: TerminalShortcutAction): boolean {

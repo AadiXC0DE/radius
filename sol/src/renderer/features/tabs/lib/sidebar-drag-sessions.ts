@@ -35,6 +35,7 @@ export type SidebarTabDragSession = {
   latestClientY: number
   latestScreenPoint: ScreenPoint
   normalDropAcceptedClientY: number | null
+  normalDropAcceptedTargetResolveDirection: 'down' | 'up' | null
   normalDropOrderIndex: number | null
   normalSourceOrderIndex: number | null
   normalSnapshotDataUrl?: string
@@ -108,7 +109,7 @@ export type SidebarTabDragGroupReentryMemory = Pick<
 
 export type SidebarTabDragPinnedPreviewState = Pick<
   SidebarTabDragSession,
-  'normalDropAcceptedClientY' | 'normalDropOrderIndex' | 'pinnedDropIndex' | 'sourceOrderRestoredForPinnedPreview'
+  'normalDropAcceptedClientY' | 'normalDropAcceptedTargetResolveDirection' | 'normalDropOrderIndex' | 'pinnedDropIndex' | 'sourceOrderRestoredForPinnedPreview'
 >
 
 export function resetSidebarTabDragGroupReentryMemory(
@@ -126,6 +127,7 @@ export function resetSidebarTabDragPinnedPreviewState(
 ) {
   if (session.sourceOrderRestoredForPinnedPreview) {
     session.normalDropAcceptedClientY = null
+    session.normalDropAcceptedTargetResolveDirection = null
     session.normalDropOrderIndex = null
   }
   session.pinnedDropIndex = null
@@ -176,6 +178,7 @@ export function createPressedSidebarTabDragSession({
     latestClientY: startY,
     latestScreenPoint,
     normalDropAcceptedClientY: null,
+    normalDropAcceptedTargetResolveDirection: null,
     normalDropOrderIndex: null,
     normalSourceOrderIndex: null,
     pinnedDropIndex: null,

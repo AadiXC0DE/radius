@@ -374,7 +374,7 @@ function SidebarOverlayHotZoneInner() {
     addTab,
     restoreRecentlyClosedEntry,
     removeTab,
-    reorderTab,
+    reorderTabEntryBlock,
     splitTabWithTab,
     beginTabTearOutPreview,
     beginTabTearOutLift,
@@ -632,7 +632,10 @@ function SidebarOverlayHotZoneInner() {
         typeof event.tabId === 'number' &&
         typeof event.targetIndex === 'number'
       ) {
-        reorderTab(event.tabId, event.targetIndex)
+        // Overlay indexes are entry-aligned (a split row is one item);
+        // move the whole block via the entry-index consumer so index
+        // bases cannot skew against the live tab strip.
+        reorderTabEntryBlock(event.tabId, event.targetIndex)
         return
       }
       if (
@@ -790,7 +793,7 @@ function SidebarOverlayHotZoneInner() {
     openProfileWindow,
     primeTabTearOutPreview,
     removeTab,
-    reorderTab,
+    reorderTabEntryBlock,
     returnTabTearOutToDockedReplica,
     restoreRecentlyClosedEntry,
     setActiveTab,

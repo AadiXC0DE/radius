@@ -26,7 +26,10 @@ export interface ActiveContentViewRegistry {
    * surfaced via `getActive()`. Triggers the active-change listener
    * when the resolved element changes.
    */
-  setActiveCellId: (cellId: string | null) => void
+  setActiveCellId: (
+    cellId: string | null,
+    options?: { deferNotificationUntilBound?: boolean },
+  ) => void
   /** Resolve the element bound to a specific cell without making it active. */
   getCell: (cellId: string | null | undefined) => ContentViewElement | null
   /** Resolve the bound cell whose contentview contains a client-space point. */
@@ -48,6 +51,7 @@ export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
   const listeners = new Set<ActiveContentViewListener>()
   let activeCellId: string | null = null
   let lastEmitted: ContentViewElement | null = null
+  let deferredNotificationCellId: string | null = null
 
   function resolveActive(): ContentViewElement | null {
     return activeCellId ? elements.get(activeCellId) ?? null : null
@@ -70,11 +74,25 @@ export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
     bind(cellId, element) {
       if (element) elements.set(cellId, element)
       else elements.delete(cellId)
-      if (cellId === activeCellId) emitIfChanged()
+      if (cellId === activeCellId) {
+        if (element && deferredNotificationCellId === cellId) {
+          deferredNotificationCellId = null
+        }
+        if (deferredNotificationCellId !== cellId) emitIfChanged()
+      }
     },
-    setActiveCellId(cellId) {
+    setActiveCellId(cellId, options = {}) {
       if (cellId === activeCellId) return
       activeCellId = cellId
+      if (
+        options.deferNotificationUntilBound === true &&
+        cellId !== null &&
+        !elements.has(cellId)
+      ) {
+        deferredNotificationCellId = cellId
+        return
+      }
+      deferredNotificationCellId = null
       emitIfChanged()
     },
     getCell: (cellId) => (cellId ? elements.get(cellId) ?? null : null),

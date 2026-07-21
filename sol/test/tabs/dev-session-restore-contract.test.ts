@@ -54,22 +54,83 @@ test('empty project folder groups use the native tab-session writer', () => {
   )
   assert.match(
     storeSource,
-    /return mergePreservedEmptyGroupsIntoProfileSnapshot\(nativeSnapshot, fileRead\?\.snapshot\)/,
+    /mergePreservedEmptyGroupsIntoProfileSnapshot\(nativeRead\.snapshot, legacySnapshot\)/,
     'profile restore should keep file-backed preserved empty groups when native omits them',
   )
   assert.match(
     storeSource,
-    /return mergePreservedEmptyGroupsIntoStartupWindows\(nativeWindows, profileSnapshot\)/,
-    'startup restore should keep file-backed preserved empty groups when native omits them',
+    /const selection = selectTabSessionRead\(/,
+    'startup restore should pass the merged profile snapshots through the route-8 equivalence gate',
   )
   assert.doesNotMatch(
     storeSource,
     /windowHasEmptySolProjectFolderGroups|read-profile-using-file-empty-sol-project-groups|startup-windows-using-profile-empty-sol-project-groups/,
     'Sol should not keep the pre-fork fallback that bypassed native restore for empty project folders',
   )
+  const windowWriter = storeSource.slice(
+    storeSource.indexOf('function writeProfileWindowSnapshot('),
+    storeSource.indexOf('function readProfileSnapshot(', storeSource.indexOf('function writeProfileWindowSnapshot(')),
+  )
+  assert.match(windowWriter, /browserSession\.setBrowserTabSessionWindow\(/)
+  assert.match(
+    windowWriter,
+    /writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)[\s\S]*browserSession\.setBrowserTabSessionWindow\(/,
+    'reversible cutover writes the last-known-good legacy snapshot before mirroring to native persistence',
+  )
+})
+
+test('route-8 read cutover cannot conceal divergence or fallback', () => {
+  const storeSource = readSolSource('src/main/features/tabs/tab-session-store.ts')
+  const equivalenceSource = readSolSource('src/main/features/tabs/tab-session-equivalence.ts')
+
+  assert.match(equivalenceSource, /return 'bridge'/, 'the Electron-backed bridge should be the default')
+  assert.match(equivalenceSource, /trigger: 'snapshot-divergence'/)
+  assert.match(equivalenceSource, /source: 'legacy',[\s\S]*fallback: true/)
+  assert.match(storeSource, /status: 'failed'/)
+  assert.match(storeSource, /selectedRecoveryPath/)
+  assert.match(storeSource, /nativeRevision/)
+  assert.match(storeSource, /legacyRevision/)
+  assert.match(storeSource, /divergences: selection\.comparison\?\.divergences \?\? \[\]/)
+  assert.match(storeSource, /\.route8-diagnostics\.json/)
+  assert.match(storeSource, /const keepLegacyWriter = readMode !== 'bridge'/)
+  assert.match(storeSource, /if \(!keepLegacyWriter\) removeLegacySnapshotFiles\(profileId\)/)
+  assert.match(storeSource, /native-migration-readback-diverged/)
   assert.match(
     storeSource,
-    /browserSession\.setBrowserTabSessionWindow\(windowSnapshot,[\s\S]*writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)/,
-    'successful native writes should still refresh the file snapshot for migration and fallback reads',
+    /compareTabSessionSnapshots\(migratedSnapshot, legacySnapshot\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
+    'legacy files may be retired only after native readback is equivalent',
+  )
+})
+
+test('renderer startup and restored-tab bootstrap cannot strand the static splash', () => {
+  const rendererMainSource = readSolSource('src/renderer/main.tsx')
+  const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+
+  assert.match(rendererMainSource, /const RENDERER_IMPORT_STALL_MS = 8_000/)
+  assert.match(
+    rendererMainSource,
+    /startupDebug\('renderer:module-start'\)[\s\S]*startupDebug\('renderer:imports:start'\)/,
+    'host renderer should emit startup logs before loading the heavy app graph',
+  )
+  assert.match(rendererMainSource, /startupDebug\('renderer:imports:still-pending'/)
+  assert.match(rendererMainSource, /function importStartupModule<T>\(label: string,/)
+  assert.match(rendererMainSource, /startupDebug\('renderer:import:failed'/)
+  assert.match(rendererMainSource, /renderBootstrapFailure\(error\)/)
+
+  assert.match(runtimeSource, /const RESTORE_BOOTSTRAP_FALLBACK_MS = 8_000/)
+  assert.match(runtimeSource, /function tabSlotsForRestoredNativeOrder\(/)
+  assert.match(runtimeSource, /const completeRestoreBootstrapFallback = \(reason: string, error\?: unknown\): boolean =>/)
+  assert.match(runtimeSource, /const restoreFallbackTimer = window\.setTimeout/)
+  assert.match(runtimeSource, /completeRestoreBootstrapFallback\('timeout'\)/)
+  assert.match(runtimeSource, /completeRestoreBootstrapFallback\('error', error\)/)
+  assert.match(
+    runtimeSource,
+    /tabSlotsForRestoredNativeOrder\(\s*nativeWindowSnapshot\.layout as TabSlotsState,/,
+    'adopted native handles should repair empty native layouts from handle order',
+  )
+  assert.match(
+    runtimeSource,
+    /tabSlotsForRestoredNativeOrder\(\s*restored\.snapshot\.layout as TabSlotsState,/,
+    'restored session handles should repair empty native layouts from handle order',
   )
 })

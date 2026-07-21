@@ -25,6 +25,12 @@ import type { TabsSidebarEditingTabTitle } from '@renderer/features/tabs/compone
 type TabsSidebarSplitSegmentsProps = {
   activeCellId: string | null
   activeTabId: number | null
+  /**
+   * Leaf tab ids carried by the active drag. Segments whose leaf is being
+   * dragged hide (the drag ghost owns their visual) while residual segments
+   * stay visible at origin during a partial-leaf drag.
+   */
+  draggedLeafTabIds?: ReadonlySet<number> | null
   editingTabTitle?: TabsSidebarEditingTabTitle | null
   interactive?: boolean
   leaves: TabSlotEntry['leaves']
@@ -50,6 +56,7 @@ type TabsSidebarSplitSegmentsProps = {
 export function TabsSidebarSplitSegments({
   activeCellId,
   activeTabId,
+  draggedLeafTabIds,
   editingTabTitle,
   interactive = true,
   leaves,
@@ -92,6 +99,7 @@ export function TabsSidebarSplitSegments({
             ref={(element) => onSplitTabElementRef?.(leaf.tabId, element)}
             className="tabs-sidebar__split-segment"
             data-active={childActive ? 'true' : 'false'}
+            data-dragging={draggedLeafTabIds?.has(leaf.tabId) ? 'true' : undefined}
             onContextMenu={(event) => onShowSplitTabContextMenu?.(leaf.tabId, event)}
           >
             {interactive ? (

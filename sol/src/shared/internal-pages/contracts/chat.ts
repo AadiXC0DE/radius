@@ -337,6 +337,10 @@ export const CHAT_PAGE = defineInternalPage({
       workspaceId?: string
       sourceProjectPath?: string
     }>(),
+    // Warm newtab adoption handshake: the page confirms it reset its
+    // composer/conversation state for the given adopt attempt and is safe
+    // to present (see @shared/tabs/warm-newtab-surface).
+    'newtab:adopt-ack': channel<{ adoptId: string }>(),
   },
   hostMessages: {
     'chat:snapshot': channel<ChatPageSnapshot>(),
@@ -372,6 +376,12 @@ export const CHAT_PAGE = defineInternalPage({
       text: string
       error?: string
     }>(),
+    // Warm newtab adoption handshake (see @shared/tabs/warm-newtab-surface):
+    // 'newtab:adopt' asks the hidden warm surface to reset synchronously and
+    // ack; 'newtab:adopt-commit' lands after the tab is active so the page
+    // re-announces chat:command {type:'ready'} and takes editor focus.
+    'newtab:adopt': channel<{ adoptId: string }>(),
+    'newtab:adopt-commit': channel<{ adoptId: string; browserTabId: number }>(),
   },
 })
 

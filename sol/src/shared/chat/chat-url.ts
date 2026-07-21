@@ -1,6 +1,6 @@
 import {
-  buildSolCoreExtensionSurfaceUrl,
-  parseSolCoreExtensionSurfaceUrl,
+  buildSolCoreSurfaceUrl,
+  parseSolCoreSurfaceUrl,
 } from '../sol-core-surfaces'
 
 const CHAT_URL_PREFIX = 'sol://chat/'
@@ -18,7 +18,7 @@ export function buildChatPageUrl(chatId: string): string {
 
 export function buildSolCoreChatPageUrl(chatId: string): string {
   const id = chatId.trim()
-  return buildSolCoreExtensionSurfaceUrl('chat', {
+  return buildSolCoreSurfaceUrl('chat', {
     query: id ? { id } : {},
   }) ?? buildChatPageUrl(chatId)
 }
@@ -26,7 +26,7 @@ export function buildSolCoreChatPageUrl(chatId: string): string {
 export function parseChatPageUrl(rawUrl: string | undefined | null): string | null {
   if (!rawUrl) return null
   try {
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const solCoreSurface = parseSolCoreSurfaceUrl(rawUrl)
     if (solCoreSurface?.surfaceName === 'chat') {
       const id = solCoreSurface.url.searchParams.get('id')?.trim()
       return id || null
@@ -43,7 +43,7 @@ export function parseChatPageUrl(rawUrl: string | undefined | null): string | nu
 export function isChatPageUrl(rawUrl: string | undefined | null): boolean {
   if (!rawUrl) return false
   try {
-    if (parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName === 'chat') return true
+    if (parseSolCoreSurfaceUrl(rawUrl)?.surfaceName === 'chat') return true
     const url = new URL(rawUrl)
     return isChatPageProtocol(url) && url.hostname === 'chat'
   } catch {

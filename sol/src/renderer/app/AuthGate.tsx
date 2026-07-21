@@ -16,6 +16,7 @@ const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
   sessionId: null,
   pendingEmailVerification: null,
 }
+const AUTH_SESSION_BOOTSTRAP_TIMEOUT_MS = 8_000
 
 type PendingAction = 'password' | 'google' | 'github' | 'signup' | 'verify-email' | null
 type AuthMode = 'signin' | 'signup'
@@ -516,9 +517,24 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     let mounted = true
+    let settled = false
+    let timedOut = false
     const startedAt = performance.now()
+    const timeout = window.setTimeout(() => {
+      if (!mounted || settled) return
+      timedOut = true
+      startupDebug('auth-gate:get-session:timeout', {
+        elapsedMs: Math.round(performance.now() - startedAt),
+        timeoutMs: AUTH_SESSION_BOOTSTRAP_TIMEOUT_MS,
+      })
+      commitSession(EMPTY_SESSION, { initial: true })
+      setError(null)
+      setChecking(false)
+    }, AUTH_SESSION_BOOTSTRAP_TIMEOUT_MS)
+
     startupDebug('auth-gate:get-session:start')
-    void window.browserShell.auth.getSession()
+    void Promise.resolve()
+      .then(() => window.browserShell.auth.getSession())
       .then((nextSession) => {
         startupDebug('auth-gate:get-session:resolved', {
           elapsedMs: Math.round(performance.now() - startedAt),
@@ -527,6 +543,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           hasSessionId: Boolean(nextSession.sessionId),
           expiresAt: nextSession.expiresAt,
           mounted,
+          timedOut,
         })
         if (mounted) commitSession(nextSession, { initial: true })
       })
@@ -537,13 +554,17 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             ? { name: caught.name, message: caught.message, stack: caught.stack }
             : { message: String(caught) },
           mounted,
+          timedOut,
         })
-        if (mounted) setError(caught instanceof Error ? caught.message : String(caught))
+        if (mounted && !timedOut) setError(caught instanceof Error ? caught.message : String(caught))
       })
       .finally(() => {
+        settled = true
+        window.clearTimeout(timeout)
         startupDebug('auth-gate:get-session:finally', {
           elapsedMs: Math.round(performance.now() - startedAt),
           mounted,
+          timedOut,
         })
         if (mounted) setChecking(false)
       })
@@ -563,6 +584,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return () => {
       startupDebug('auth-gate:cleanup')
       mounted = false
+      window.clearTimeout(timeout)
       unsubscribe()
     }
   }, [commitSession])

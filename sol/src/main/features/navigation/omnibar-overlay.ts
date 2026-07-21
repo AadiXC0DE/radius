@@ -23,7 +23,7 @@ import {
   type OmnibarOverlayShowResponse,
 } from '@shared/omnibar-overlay/contracts'
 
-const MAX_OMNIBAR_SUGGESTION_ROWS = 6
+const MAX_OMNIBAR_SUGGESTION_ROWS = 8
 
 function sanitizeScope(rawScope: unknown): OmnibarOverlayScope | null {
   if (!rawScope || typeof rawScope !== 'object') return null
@@ -98,6 +98,7 @@ function summarizeSuggestionForDebug(
     keywordHint: suggestion.keywordHint,
     keywordPlaceholder: suggestion.keywordPlaceholder,
     fillIntoEdit: suggestion.fillIntoEdit,
+    inlineAutocompletion: suggestion.inlineAutocompletion,
     allowedToBeDefaultMatch: suggestion.allowedToBeDefaultMatch,
     nativeLineIndex: suggestion.nativeLineIndex,
   }
@@ -221,6 +222,7 @@ export function registerOmnibarOverlayHandlers(): void {
     const scope = sanitizeScope(request?.scope)
     const selection = sanitizeSelection(request?.selection)
     const defaultIndex = sanitizeDefaultIndex(request?.defaultIndex)
+    const defaultMatchChanged = request?.defaultMatchChanged !== false
     console.log('[browser-shell:omnibar] update', JSON.stringify({
       promptId,
       scope: scope?.keyword ?? null,
@@ -228,6 +230,7 @@ export function registerOmnibarOverlayHandlers(): void {
       suggestions: suggestions.length,
       selection: selection?.line ?? null,
       defaultIndex,
+      defaultMatchChanged,
       titles: suggestions.map((suggestion) => suggestion.title),
       rows: suggestions.map((suggestion, index) =>
         summarizeSuggestionForDebug(suggestion, index)),
@@ -238,6 +241,7 @@ export function registerOmnibarOverlayHandlers(): void {
       scope,
       selection,
       defaultIndex,
+      defaultMatchChanged,
     })
   })
 

@@ -21,7 +21,15 @@ export type MoveSidebarPendingGroupDrop = (
   tabIds: number[],
   targetOrderIndex: number,
   targetGroup: SidebarPendingGroupDropMoveTarget,
-) => void
+  options?: {
+    operationId?: string
+    onBeforeAuthoritativeSnapshotFold?: () => void
+  },
+) => SidebarPendingGroupDropCommitResult | null | Promise<SidebarPendingGroupDropCommitResult | null>
+
+export type SidebarPendingGroupDropCommitResult = {
+  acceptedRevision: number
+}
 
 export function resolveSidebarPendingGroupDropCommit(input: {
   pendingGroupDrop: SidebarPendingGroupDropCommitSource | null
@@ -43,21 +51,26 @@ export function resolveSidebarPendingGroupDropCommit(input: {
   }
 }
 
-export function commitSidebarPendingGroupDrop(input: {
+export async function commitSidebarPendingGroupDrop(input: {
   moveTabToSidebarSlot: MoveSidebarPendingGroupDrop
+  onBeforeAuthoritativeSnapshotFold?: () => void
+  operationId?: string
   pendingGroupDrop: SidebarPendingGroupDropCommitSource | null
   tabId: number
-}): boolean {
+}): Promise<SidebarPendingGroupDropCommitResult | null> {
   const commit = resolveSidebarPendingGroupDropCommit({
     pendingGroupDrop: input.pendingGroupDrop,
     tabId: input.tabId,
   })
-  if (!commit) return false
+  if (!commit) return null
 
-  input.moveTabToSidebarSlot(
+  return await input.moveTabToSidebarSlot(
     commit.tabIds,
     commit.targetOrderIndex,
     commit.targetGroup,
+    {
+      operationId: input.operationId,
+      onBeforeAuthoritativeSnapshotFold: input.onBeforeAuthoritativeSnapshotFold,
+    },
   )
-  return true
 }

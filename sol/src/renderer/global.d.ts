@@ -65,10 +65,6 @@ import type {
   BrowserShellPagePopupCompletedEvent,
 } from '@shared/tabs/page-popup'
 import type {
-  SplitContentViewClickThroughRequest,
-  SplitContentViewClickThroughResponse,
-} from '@shared/tabs/split-contentview-input'
-import type {
   DeepPartial,
   TabTearOutDebugConfig,
   TabTearOutDebugExportFormat,
@@ -86,6 +82,7 @@ import type {
   BrowserShortcutConflictPolicy,
   BrowserShortcutId,
   BrowserShortcutTriggerEvent,
+  BrowserTabShortcutFocusState,
 } from '@shared/shortcuts/contracts'
 import type {
   FindInPageHideRequest,
@@ -440,6 +437,7 @@ import type {
 } from '@shared/tabs/recently-closed'
 import type {
   BrowserShellSavedTabGroup,
+  BrowserShellSavedTabGroupEnsureRequest,
   BrowserShellSavedTabGroupOpenRequest,
   BrowserShellSavedTabGroupOpenResponse,
   BrowserShellSavedTabGroupRemoveRequest,
@@ -457,6 +455,7 @@ import type * as React from 'react'
 export {}
 
 type ContentViewInputMode = 'browse' | 'edit' | 'none'
+type ContentViewFirstMouseBehavior = 'legacy' | 'focus-and-forward'
 
 type ContentViewIntrinsicProps = Omit<
   React.DetailedHTMLProps<React.HTMLAttributes<ContentViewElement>, ContentViewElement>,
@@ -468,6 +467,7 @@ type ContentViewIntrinsicProps = Omit<
   preload?: string
   useragent?: string
   inputMode?: ContentViewInputMode
+  firstmousebehavior?: ContentViewFirstMouseBehavior
   'webcontents-only'?: string | boolean
   'auto-close-window-on-empty'?: string | boolean
   allowchromewebui?: string | boolean
@@ -503,6 +503,7 @@ declare global {
 
   interface ImportMetaEnv {
     readonly DEV?: boolean
+    readonly VITE_DEFAULT_BROWSER_PROMPT_DEBUG_LOGS?: string
     readonly VITE_INSPECTOR_CHAT_DEBUG?: string
     readonly VITE_INSPECTOR_CHAT_SEND_DEBUG?: string
     readonly VITE_INSPECTOR_CHAT_REVIEW_DIFF_DEBUG?: string
@@ -511,6 +512,7 @@ declare global {
     readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
     readonly VITE_SIDEBAR_DRAG_DEBUG?: string
+    readonly VITE_SIDEBAR_DRAG_DEBUG_ALWAYS?: string
     readonly VITE_SOL_TAB_CLOSE_GROUP_DEBUG?: string
     readonly VITE_SOL_TAB_CLOSE_GROUP_DEBUG_URL?: string
     readonly VITE_SOL_TAB_FLICKER_DEBUG?: string
@@ -544,12 +546,19 @@ declare global {
     activeUrl: string
     backgroundUrls?: string[]
     timeoutMs?: number
+    forceNewActive?: boolean
+    permissionPolicy?: 'default' | 'block'
   }
 
   type BrowserShellBenchmarkOpenTabSetResponse = {
     activeTabId: number | null
     backgroundTabIds: number[]
     loadResults: BrowserShellBenchmarkTabLoadResult[]
+    permissionPolicy: {
+      policy: 'default' | 'block'
+      appliedTypes: string[]
+      verifiedTypes: string[]
+    }
     snapshot: BrowserShellBenchmarkTabSnapshot[]
   }
 
@@ -744,8 +753,15 @@ declare global {
     events: BrowserShellBenchmarkDiagnosticEvent[]
   }
 
+  type BrowserShellBenchmarkInteractionTrace = {
+    traceId: string
+    label: string
+    startedAtMs: number
+  }
+
   type BrowserShellBenchmarkDiagnosticsStore = {
     events: BrowserShellBenchmarkDiagnosticEvent[]
+    activeInteraction?: BrowserShellBenchmarkInteractionTrace
   }
 
   interface BrowserShellBenchmarkBridge {
@@ -753,10 +769,13 @@ declare global {
     openTabSet: (
       request: BrowserShellBenchmarkOpenTabSetRequest,
     ) => Promise<BrowserShellBenchmarkOpenTabSetResponse>
+    openBlankTabs: (count: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    runShortcut: (id: BrowserShortcutId, count?: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     focusTab: (tabId: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     splitActiveWithTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkSplitResponse>
     focusSplitCell: (cellId: string) => Promise<BrowserShellBenchmarkSplitResponse>
     closeTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    closeActiveTabs: (count: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     lifecycleSnapshot: () => BrowserShellBenchmarkLifecycleSnapshot[]
     collectPageDiagnostics: (
       request: BrowserShellBenchmarkPageDiagnosticsRequest,
@@ -764,6 +783,15 @@ declare global {
     setBackgroundTabsFrozen: (
       frozen: boolean,
     ) => Promise<BrowserShellBenchmarkFreezeBackgroundResult>
+    beginInteractionTrace: (
+      label?: string,
+      detail?: BrowserShellBenchmarkDiagnosticDetail,
+    ) => string
+    endInteractionTrace: (
+      traceId: string,
+      detail?: BrowserShellBenchmarkDiagnosticDetail,
+    ) => BrowserShellBenchmarkDiagnosticsSnapshot
+    setProfilerEnabled: (enabled: boolean) => boolean
     clearDiagnostics: () => void
     diagnostics: () => BrowserShellBenchmarkDiagnosticsSnapshot
   }
@@ -771,7 +799,13 @@ declare global {
   interface Window {
     __browserShellBenchmark?: BrowserShellBenchmarkBridge
     __browserShellBenchmarkDiagnostics?: BrowserShellBenchmarkDiagnosticsStore
+    __browserShellBenchmarkDiagnosticsEnabled?: boolean
+    __browserShellBenchmarkDebugLogEnabled?: boolean
+    __browserShellBenchmarkDebugLogRunId?: string
     __browserShellBenchmarkProfilerEnabled?: boolean
+    __browserShellSidebarDragFrameBenchmarkEnabled?: boolean
+    __browserShellSidebarDragFrameBenchmarkIteration?: number
+    __browserShellSidebarDragFrameBenchmarkPinnedCount?: number
     __browserShellSplitDebugLogEnabled?: boolean
     __browserShellSplitDebugLogRunId?: string
   }
@@ -799,6 +833,69 @@ declare global {
   interface ElectronWebContentsCloseResult {
     closed: boolean
     reason?: string
+  }
+
+  interface BrowserShellElectronWebContentsCloseTabsOptions extends ElectronWebContentsCloseOptions {
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+    chromePhase?: 'wait-for-close' | 'fast-if-no-beforeunload'
+    snapshotMode?: 'full' | 'deferred'
+    deferredSnapshotDelayMs?: number
+    /** Tab to highlight after the close, committed atomically with it. */
+    nextActiveTab?: BrowserShellElectronWebContentsRef | null
+  }
+
+  interface BrowserShellElectronWebContentsCloseActiveTabOptions
+    extends BrowserShellElectronWebContentsCloseTabsOptions {
+    activeTab?: BrowserShellElectronWebContentsRef
+  }
+
+  interface BrowserShellElectronWebContentsCreateActiveTabOptions
+    extends Omit<BrowserShellElectronWebContentsCreateTabOptions, 'active'> {
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+    snapshotMode?: 'full' | 'deferred'
+    deferredSnapshotDelayMs?: number
+  }
+
+  interface BrowserShellElectronWebContentsCreateActiveTabResult {
+    tab: ElectronWebContents
+    tabId: number
+    acceptedRevision: number
+    acceptedLayoutRevision: number
+    snapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    snapshotDeferred?: boolean
+    ids?: number[]
+    index?: number
+    timing?: {
+      requestedAtMs: number
+      startedAtMs: number
+      queueWaitMs: number
+      nativeCreateMs: number
+      commitMs?: number
+      snapshotMs?: number
+      scheduleDeferredSnapshotMs?: number
+      totalMs: number
+    }
+  }
+
+  interface BrowserShellElectronWebContentsCloseTabsResult {
+    acceptedRevision: number
+    acceptedLayoutRevision: number
+    snapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    snapshotDeferred?: boolean
+    ids?: number[]
+    activeTabId?: number | null
+    closedTabIds: number[]
+    blockedTabIds: number[]
+    results: Record<number, ElectronWebContentsCloseResult>
+    timing?: {
+      requestedAtMs?: number
+      startedAtMs?: number
+      queueWaitMs?: number
+      beforeUnloadPrecheckMs?: number
+      chromeCommitMs?: number
+      snapshotMs?: number
+      totalMs?: number
+    }
   }
 
   interface ElectronWebContents extends EventTarget {
@@ -858,6 +955,17 @@ declare global {
     setAudioMuted?(muted: boolean): void
     close?(options?: ElectronWebContentsCloseOptions): Promise<ElectronWebContentsCloseResult>
     destroy(): void
+    /**
+     * Adopt-after-create rebind for the per-tab holder event pipe
+     * (did-navigate / page-title-updated / browser-tab-state-changed /
+     * omnibox session results). Browser-created tabs (main-process Cmd+T
+     * burst, session restore, restored holder tabs) can start with no pipe in
+     * this renderer; calling this converts a dead per-tab event stream into a
+     * live one. Idempotent; returns whether the pipe is live.
+     */
+    ensureEventClientBinding?(): boolean
+    /** True when this renderer holds the live per-tab event pipe. */
+    hasLiveEventClientBinding?(): boolean
     observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
     getFaviconImage?(size?: number): Promise<ElectronWebContentsFaviconImageResult>
     getFaviconImageForPageUrl?(
@@ -868,17 +976,48 @@ declare global {
     whenReady?: () => Promise<void>
     favicons?: ReadonlyArray<string>
     readonly metadata?: unknown
+    contentSettings?: {
+      setDefault(type: string, value: string): Promise<void>
+      getDefault(type: string): Promise<unknown>
+    }
   }
 
   type BrowserShellElectronWebContentsRef = number | ElectronWebContents
   type BrowserShellElectronWebContentsTabLayoutAxis = 'horizontal' | 'vertical'
   type BrowserShellElectronWebContentsTabSplitDirection = 'left' | 'right' | 'up' | 'down'
   type BrowserShellElectronWebContentsSplitTabMoveDirection = 'left' | 'right'
+  type BrowserShellElectronWebContentsCurrentWindowOperationSource =
+    | 'sol'
+    | 'user'
+    | 'restore'
+    | 'extension'
+    | 'native'
+
+  interface BrowserShellElectronWebContentsCurrentWindowOperationCause {
+    source: BrowserShellElectronWebContentsCurrentWindowOperationSource
+    operationId?: string
+    label?: string
+    activeWebContentsId?: number
+    activeTabId?: number
+  }
+
+  type BrowserShellElectronWebContentsCurrentWindowOperationCauseInput =
+    | BrowserShellElectronWebContentsCurrentWindowOperationCause
+    | {
+        source?: BrowserShellElectronWebContentsCurrentWindowOperationSource | string
+        operationId?: string
+        label?: string
+        activeWebContentsId?: number
+        activeTabId?: number
+      }
+    | null
+    | undefined
 
   interface BrowserShellElectronWebContentsTabLayoutLeaf {
     kind: 'leaf'
     id: string
     tabId: number
+    metadata?: unknown
   }
 
   interface BrowserShellElectronWebContentsTabLayoutSplit {
@@ -887,6 +1026,7 @@ declare global {
     axis: BrowserShellElectronWebContentsTabLayoutAxis
     children: BrowserShellElectronWebContentsTabLayoutNode[]
     sizes?: number[]
+    metadata?: unknown
   }
 
   type BrowserShellElectronWebContentsTabLayoutNode =
@@ -896,6 +1036,7 @@ declare global {
   interface BrowserShellElectronWebContentsTabLayoutSlot {
     id: string
     root: BrowserShellElectronWebContentsTabLayoutNode
+    metadata?: unknown
   }
 
   interface BrowserShellElectronWebContentsTabLayoutState {
@@ -921,6 +1062,18 @@ declare global {
     issues: BrowserShellElectronWebContentsTabModelValidationIssue[]
   }
 
+  /**
+   * JOIN-style placement target: place the moving tabs inside group `id` at
+   * group-relative offset `index` (clamped to the member count; omitted means
+   * "after the last member") and tag them with the group in the same
+   * operation. Mirrors `ElectronWebContentsPlacementGroupTarget` in the fork
+   * npm d.ts.
+   */
+  interface BrowserShellElectronWebContentsPlacementGroupTarget {
+    id: number
+    index?: number
+  }
+
   type BrowserShellElectronWebContentsPlacement =
     | number
     | 'start'
@@ -928,6 +1081,17 @@ declare global {
     | { index: number }
     | { before: BrowserShellElectronWebContentsRef }
     | { after: BrowserShellElectronWebContentsRef }
+    | { group: BrowserShellElectronWebContentsPlacementGroupTarget }
+
+  /**
+   * How a plain (numeric/'start'/'end'/{index}/{before}/{after}) placement
+   * interacts with contiguous group blocks in the strip:
+   * - 'outside' (default): INSERT semantics; the resolved index snaps to the
+   *   nearest group-block boundary so a plain placement can never land
+   *   strictly inside a group the moving tabs do not belong to.
+   * - 'inside': legacy behavior; the resolved index is not group-snapped.
+   */
+  type BrowserShellElectronWebContentsPlacementGroupIntent = 'outside' | 'inside'
 
   interface BrowserShellElectronWebContentsTabGroupOptions {
     groupId?: number
@@ -953,13 +1117,25 @@ declare global {
 
   interface BrowserShellElectronWebContentsCurrentWindowSnapshot {
     revision: number
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
     ids: number[]
+    activeTabId: number | null
     handles: ElectronWebContents[]
     states: Array<ElectronWebContentsObservedState & { id: number }>
     groups: BrowserShellElectronWebContentsTabGroup[]
     layout: BrowserShellElectronWebContentsTabLayoutState
     layoutRevision: number
     validation: BrowserShellElectronWebContentsTabModelValidationResult
+  }
+
+  interface BrowserShellElectronWebContentsCurrentWindowChangedDetails {
+    ids: number[]
+    revision: number
+    layoutRevision: number
+    cause: BrowserShellElectronWebContentsCurrentWindowOperationCause
+    states?: Array<Partial<ElectronWebContentsObservedState> & { id: number }>
+    /** Native active/focus-owner tab when captured; null = unknown. */
+    activeTabId?: number | null
   }
 
   interface BrowserShellElectronWebContentsSetTabPinnedOptions {
@@ -970,62 +1146,132 @@ declare global {
     order?: ReadonlyArray<BrowserShellElectronWebContentsRef>
   }
 
+  type BrowserShellElectronWebContentsTabTransactionRef =
+    | BrowserShellElectronWebContentsRef
+    | { ref: string }
+
   type BrowserShellElectronWebContentsTabTransactionOperation =
     | {
+        type: 'createTab'
+        options?: BrowserShellElectronWebContentsCreateTabOptions
+        ref?: string
+      }
+    | {
+        type: 'duplicateTab'
+        source: BrowserShellElectronWebContentsTabTransactionRef
+        options?: BrowserShellElectronWebContentsDuplicateTabOptions
+        ref?: string
+      }
+    | {
+        type: 'setTabMetadata'
+        tab: BrowserShellElectronWebContentsTabTransactionRef
+        metadata: unknown
+      }
+    | {
+        type: 'setGroupMetadata'
+        groupId: number
+        metadata: unknown
+        anchor?: BrowserShellElectronWebContentsTabTransactionRef
+      }
+    | {
         type: 'moveTabs'
-        tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>
+        tabs: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionRef>
         placement: BrowserShellElectronWebContentsPlacement
+        /**
+         * Group-block interaction for plain placements. Defaults to
+         * 'outside'. Ignored for `{ group: ... }` placements, which are
+         * always JOIN operations. When the moving tabs all share one group,
+         * that group is exempt from snapping so intra-group reorders keep
+         * working.
+         */
+        groupIntent?: BrowserShellElectronWebContentsPlacementGroupIntent
       }
     | {
         type: 'setPinned'
-        tab: BrowserShellElectronWebContentsRef
+        tab: BrowserShellElectronWebContentsTabTransactionRef
         pinned: boolean
         options?: BrowserShellElectronWebContentsSetTabPinnedOptions
       }
     | {
-        type: 'groupTabs'
-        tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>
-        options?: BrowserShellElectronWebContentsTabGroupOptions
+        type: 'activateTab'
+        tab: BrowserShellElectronWebContentsTabTransactionRef
       }
-    | { type: 'ungroupTabs'; tabs: ReadonlyArray<BrowserShellElectronWebContentsRef> }
+    | {
+        type: 'groupTabs'
+        tabs: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionRef>
+        options?: BrowserShellElectronWebContentsTabGroupOptions
+        ref?: string
+      }
+    | { type: 'ungroupTabs'; tabs: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionRef> }
     | {
         type: 'updateTabGroup'
         groupId: number
         properties: { collapsed?: boolean; color?: string; title?: string; metadata?: unknown }
-        anchor?: BrowserShellElectronWebContentsRef
+        anchor?: BrowserShellElectronWebContentsTabTransactionRef
       }
-    | { type: 'moveTabGroup'; groupId: number; index: number; anchor?: BrowserShellElectronWebContentsRef }
+    | { type: 'moveTabGroup'; groupId: number; index: number; anchor?: BrowserShellElectronWebContentsTabTransactionRef }
     | {
         type: 'setLayout'
         layout: BrowserShellElectronWebContentsTabLayoutState
-        anchor?: BrowserShellElectronWebContentsRef
+        anchor?: BrowserShellElectronWebContentsTabTransactionRef
       }
     | {
         type: 'splitTabs'
-        anchorTab: BrowserShellElectronWebContentsRef
-        targetTab: BrowserShellElectronWebContentsRef
+        anchorTab: BrowserShellElectronWebContentsTabTransactionRef
+        targetTab: BrowserShellElectronWebContentsTabTransactionRef
         options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection }
       }
     | {
         type: 'moveSplitTab'
-        tab: BrowserShellElectronWebContentsRef
+        tab: BrowserShellElectronWebContentsTabTransactionRef
         options?: { direction?: BrowserShellElectronWebContentsSplitTabMoveDirection }
       }
     | {
         type: 'unsplitTab'
-        tab: BrowserShellElectronWebContentsRef
+        tab: BrowserShellElectronWebContentsTabTransactionRef
         options?: { closeEmptyWindow?: boolean }
       }
     | {
         type: 'setSplitSizes'
         splitId: string
         sizes: readonly number[]
-        anchor?: BrowserShellElectronWebContentsRef
+        anchor?: BrowserShellElectronWebContentsTabTransactionRef
       }
 
   interface BrowserShellElectronWebContentsTabTransaction {
+    expectedRevision?: number
     label?: string
+    operationId?: string
+    source?: BrowserShellElectronWebContentsCurrentWindowOperationSource
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
     operations: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionOperation>
+  }
+
+  interface BrowserShellElectronWebContentsTabTransactionResult {
+    acceptedRevision: number
+    acceptedLayoutRevision: number
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    createdTabs: Record<string, ElectronWebContents>
+    createdTabIds: Record<string, number>
+    groupIds: Record<string, number>
+  }
+
+  interface BrowserShellElectronWebContentsMaterializeTabResult {
+    success: boolean
+    error?: string
+    handle: ElectronWebContents | null
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    acceptedRevision: number
+    acceptedLayoutRevision: number
+  }
+
+  interface BrowserShellElectronWebContentsActivateTabResult {
+    success: boolean
+    error?: string
+    handle: ElectronWebContents | null
+    activeTabId: number | null
+    acceptedRevision: number
+    acceptedLayoutRevision: number
   }
 
   interface BrowserShellElectronWebContentsSplitTabWithNewTabResult {
@@ -1068,11 +1314,39 @@ declare global {
     initialObservedState?: Partial<ElectronWebContentsObservedState>
     initialHydration?: 'full' | 'identity' | 'none'
     metadata?: unknown
+    deferredLoadUrl?: string
+    deferredLoadDelayMs?: number
+    deferredLoadOnlyIfHighlighted?: boolean
   }
 
   interface BrowserShellElectronWebContentsMoveTabsResult {
     handles: ElectronWebContents[]
     order: number[]
+  }
+
+  interface BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowOptions {
+    index?: number
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+  }
+
+  interface BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowResult {
+    handles: ElectronWebContents[]
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    acceptedRevision: number
+    acceptedLayoutRevision: number
+  }
+
+  interface BrowserShellElectronWebContentsMoveTabGroupToCurrentWindowOptions {
+    anchor?: BrowserShellElectronWebContentsRef
+    index?: number
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+  }
+
+  interface BrowserShellElectronWebContentsMoveTabGroupToCurrentWindowResult {
+    group: BrowserShellElectronWebContentsTabGroup
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    acceptedRevision: number
+    acceptedLayoutRevision: number
   }
 
   interface BrowserShellElectronWebContentsDuplicateTabOptions
@@ -1099,11 +1373,50 @@ declare global {
       webPreferences?: string
       preload?: string
       preloadPath?: string
+      deferredLoadUrl?: string
+      deferredLoadDelayMs?: number
+      deferredLoadOnlyIfHighlighted?: boolean
+      detached?: boolean
+      initiallyHidden?: boolean
+      muted?: boolean
+      audioSuppressedUntilPresented?: boolean
+      metadata?: unknown
+      initialHydration?: 'full' | 'identity' | 'none'
+      initialObservedState?: Partial<ElectronWebContentsObservedState>
     }): ElectronWebContents
+    prewarmBlankTabs(
+      options?: BrowserShellElectronWebContentsCreateTabOptions,
+      targetCount?: number,
+    ): void
+    promoteDetachedTab?(
+      source: BrowserShellElectronWebContentsRef,
+      options?: {
+        index?: number
+        pinned?: boolean
+        active?: boolean
+        metadata?: unknown
+        cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      },
+    ): {
+      tab: ElectronWebContents
+      state: {
+        ids: number[]
+        revision?: number | string
+        layoutJson?: string
+        layoutRevision?: number | string
+        tabStatesJson?: string
+      }
+    }
     createTab(options?: BrowserShellElectronWebContentsCreateTabOptions): ElectronWebContents
+    createActiveTab(
+      options?: BrowserShellElectronWebContentsCreateActiveTabOptions,
+    ): Promise<BrowserShellElectronWebContentsCreateActiveTabResult>
     moveTabs(
       tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
-      options: { placement: BrowserShellElectronWebContentsPlacement },
+      options: {
+        placement: BrowserShellElectronWebContentsPlacement
+        groupIntent?: BrowserShellElectronWebContentsPlacementGroupIntent
+      },
     ): BrowserShellElectronWebContentsMoveTabsResult
     duplicateTab(
       source: BrowserShellElectronWebContentsRef,
@@ -1111,8 +1424,27 @@ declare global {
     ): ElectronWebContents
     fromId(
       id: number,
-      options?: { adopt?: boolean; index?: number },
+      options?: {
+        adopt?: boolean
+        assumeInCurrentWindow?: boolean
+        hydrate?: boolean
+        index?: number
+        initialHydration?: 'full' | 'identity' | 'none'
+        initialObservedState?: Partial<ElectronWebContentsObservedState>
+      },
     ): ElectronWebContents | null
+    fromIds(
+      ids: ReadonlyArray<number>,
+      options?: {
+        adopt?: boolean
+        assumeInCurrentWindow?: boolean
+        hydrate?: boolean
+        initialHydration?: 'full' | 'identity' | 'none'
+        initialObservedStates?:
+          | ReadonlyMap<number, Partial<ElectronWebContentsObservedState>>
+          | Record<number, Partial<ElectronWebContentsObservedState> | undefined>
+      },
+    ): ElectronWebContents[]
     getFaviconImageForWebContents?(
       webContentsId: number,
       size?: number,
@@ -1123,6 +1455,21 @@ declare global {
       size?: number,
     ): Promise<ElectronWebContentsFaviconImageResult>
     getAll(options?: { adopt?: boolean }): ElectronWebContents[]
+    closeTabs(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options?: BrowserShellElectronWebContentsCloseTabsOptions,
+    ): Promise<BrowserShellElectronWebContentsCloseTabsResult>
+    closeActiveTab(
+      options?: BrowserShellElectronWebContentsCloseActiveTabOptions,
+    ): Promise<BrowserShellElectronWebContentsCloseTabsResult>
+    adoptTabsIntoCurrentWindow(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options?: BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowOptions,
+    ): BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowResult
+    moveTabsToWindow(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options?: BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowOptions,
+    ): BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowResult
     restoreWindowSession(
       session: BrowserShellTabSessionSnapshot,
       options?: {
@@ -1157,20 +1504,46 @@ declare global {
       snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
       errors: string[]
     }
-    onCurrentWindowChanged(callback: (webContentsIds: number[]) => void): () => void
+    onCurrentWindowChanged(
+      callback: (
+        webContentsIds: number[],
+        details: BrowserShellElectronWebContentsCurrentWindowChangedDetails,
+      ) => void,
+    ): () => void
+    /** Chrome-tuple store (ids/active/pinned); useSyncExternalStore contract. */
+    readonly tabStripStore: {
+      subscribe(listener: () => void): () => void
+      getSnapshot(): {
+        revision: number
+        layoutRevision: number
+        ids: readonly number[]
+        activeTabId: number | null
+        pinnedTabIds: readonly number[]
+      }
+    }
     getCurrentWindowSnapshot(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsCurrentWindowSnapshot
     onCurrentWindowSnapshotChanged(
       callback: (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => void,
     ): () => void
+    activateTab(
+      tab: BrowserShellElectronWebContentsRef,
+      options?: { cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput },
+    ): BrowserShellElectronWebContentsActivateTabResult
+    materializeTab(
+      webContentsId: number,
+    ): BrowserShellElectronWebContentsMaterializeTabResult
     validateCurrentWindowTabModel(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabModelValidationResult
     performTabTransaction<T>(operation: () => T): T
     applyTabTransaction(
       transaction: BrowserShellElectronWebContentsTabTransaction,
-    ): BrowserShellElectronWebContentsCurrentWindowSnapshot
+    ): BrowserShellElectronWebContentsTabTransactionResult
+    applyTabTransactionAsync(
+      transaction: BrowserShellElectronWebContentsTabTransaction,
+    ): Promise<BrowserShellElectronWebContentsTabTransactionResult>
     getTabLayoutSnapshot(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabLayoutSnapshot
@@ -1178,6 +1551,15 @@ declare global {
       layout: BrowserShellElectronWebContentsTabLayoutState,
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabLayoutSnapshot
+    /**
+     * Non-blocking layout write; resolves with the normalized layout and the
+     * authoritative layout revision. Optional: older fork binaries only
+     * expose the sync `setTabLayoutSnapshot`.
+     */
+    setTabLayoutSnapshotAsync?(
+      layout: BrowserShellElectronWebContentsTabLayoutState,
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): Promise<BrowserShellElectronWebContentsTabLayoutSnapshot>
     onCurrentWindowLayoutChanged(
       callback: (layout: BrowserShellElectronWebContentsTabLayoutState, revision: number) => void,
     ): () => void
@@ -1255,6 +1637,14 @@ declare global {
       shared: boolean
       metadata?: unknown
     }
+    moveTabGroupToCurrentWindow(
+      groupId: number,
+      options?: BrowserShellElectronWebContentsMoveTabGroupToCurrentWindowOptions,
+    ): BrowserShellElectronWebContentsMoveTabGroupToCurrentWindowResult
+    moveTabGroupToWindow(
+      groupId: number,
+      options?: BrowserShellElectronWebContentsMoveTabGroupToCurrentWindowOptions,
+    ): BrowserShellElectronWebContentsMoveTabGroupToCurrentWindowResult
     deleteTabGroup(
       groupId: number,
       anchor?: BrowserShellElectronWebContentsRef,
@@ -1278,6 +1668,8 @@ declare global {
      * resize, such as split-pane reordering.
      */
     syncViewportRect?(): boolean
+    setFirstMouseBehavior?(mode: ContentViewFirstMouseBehavior): ContentViewFirstMouseBehavior
+    getFirstMouseBehavior?(): ContentViewFirstMouseBehavior
     send?(channel: string, payload?: unknown): void
     getBoundWebContentsId?(): number | undefined
     focusGuest?(): boolean
@@ -1350,6 +1742,9 @@ declare global {
         message: string
         data: Record<string, unknown>
       }) => Promise<boolean>
+      onSidebarDragDebugMarker: (
+        callback: (event: import('@shared/tabs/sidebar-drag-debug').SidebarDragDebugMarkerEvent) => void,
+      ) => () => void
       /**
        * Resolve a dropped/picked File to its absolute filesystem path via
        * webUtils.getPathForFile. Optional: absent when the page runs against
@@ -1365,9 +1760,6 @@ declare global {
       openPagePopupWindow: (
         request: BrowserShellOpenPagePopupWindowRequest,
       ) => Promise<BrowserShellOpenPagePopupWindowResponse>
-      dispatchSplitContentViewClickThrough: (
-        request: SplitContentViewClickThroughRequest,
-      ) => Promise<SplitContentViewClickThroughResponse>
       onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => () => void
       hasPendingTabTearOut: () => boolean
       cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
@@ -1418,6 +1810,10 @@ declare global {
       onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => () => void
 
       onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => () => void
+      runBrowserShortcut: (
+        id: BrowserShortcutId,
+        options?: { source?: 'keyboard' | 'menu' },
+      ) => Promise<boolean>
       onRestoreRecentlyClosedEntry: (
         callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void,
       ) => () => void
@@ -1431,7 +1827,16 @@ declare global {
       ) => Promise<BrowserKeybindingsSnapshot>
       onKeybindingsUpdated: (callback: (snapshot: BrowserKeybindingsSnapshot) => void) => () => void
       getContentViewKeybindingsPreloadPath: () => string
+      warmNewtabSurface?: {
+        isDisabled?: () => boolean
+        notifyAvailability?: (ready: boolean) => void
+        notifyAdoptResult?: (payload: { requestId: string; outcome: 'adopted' | 'fallback' }) => void
+        onAdoptRequest?: (
+          callback: (payload: { requestId: string }) => void,
+        ) => () => void
+      }
       setChatPanelEscapeShortcutActive: (active: boolean) => void
+      setBrowserTabShortcutFocus?: (state: BrowserTabShortcutFocusState) => void
       focusBrowserShellHost: () => Promise<boolean>
       showFindInPage: (request: FindInPageShowRequest) => Promise<boolean>
       updateFindInPage: (request: FindInPageUpdateRequest) => Promise<boolean>
@@ -1665,6 +2070,9 @@ declare global {
       listSavedTabGroups: (
         request?: BrowserShellSavedTabGroupsListRequest,
       ) => Promise<BrowserShellSavedTabGroup[]>
+      ensureSavedTabGroup: (
+        request: BrowserShellSavedTabGroupEnsureRequest,
+      ) => Promise<BrowserShellSavedTabGroup | null>
       saveTabGroup: (
         request: BrowserShellSavedTabGroupSaveRequest,
       ) => Promise<BrowserShellSavedTabGroup | null>
@@ -1927,6 +2335,7 @@ declare global {
   interface ElectronWebContentsObservedState {
     url?: string
     title?: string
+    materialized?: boolean
     loading?: boolean
     loadProgress?: number
     canGoBack?: boolean

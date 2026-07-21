@@ -37,6 +37,9 @@ import {
   useSettingsPreferencesSnapshot,
   type SettingsPreferencesSnapshot,
 } from '@renderer/features/settings/state/settings-preferences-store'
+import { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'
+
+export { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'
 
 type NewtabRuntimeGlobalSnapshot = Pick<
   NewtabGlobalSnapshot,
@@ -141,7 +144,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   const applyTabSnapshot = React.useCallback((detail: NewtabTabSnapshot | null | undefined) => {
     if (!detail) return
     hasHostSnapshotRef.current = true
-    setTabState(detail)
+    setTabState((current) => applyBoundNewtabTabSnapshot(current, detail))
   }, [])
 
   React.useEffect(() => {

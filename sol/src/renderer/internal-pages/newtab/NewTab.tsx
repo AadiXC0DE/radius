@@ -17,7 +17,6 @@ import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/componen
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
-
 import {
   CHAT_PAGE,
   NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
@@ -103,6 +102,18 @@ import { useNewtabMenuState } from './use-newtab-menu-state'
 import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
 import { useNewtabSnapshot } from './use-newtab-snapshot'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
+
+const DEFAULT_BROWSER_PROMPT_DEBUG_LOGS =
+  import.meta.env.VITE_DEFAULT_BROWSER_PROMPT_DEBUG_LOGS === '1'
+
+function logDefaultBrowserPromptDebug(message: string, detail?: unknown): void {
+  if (!DEFAULT_BROWSER_PROMPT_DEBUG_LOGS) return
+  if (detail === undefined) {
+    console.info(message)
+    return
+  }
+  console.info(message, detail)
+}
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const NEWTAB_INPUT_PLACEHOLDER = 'Ask anything. / for skills, @ for plugins or files'
@@ -298,7 +309,7 @@ export default function NewTab() {
       handleProjectBranchesUpdated(payload)
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
-      console.info('[newtab:default-browser] status', { isDefault, canPrompt })
+      logDefaultBrowserPromptDebug('[newtab:default-browser] status', { isDefault, canPrompt })
       setDefaultBrowserPromptState((current) => {
         if (isDefault || !canPrompt) return 'dismissed'
         if (current === 'pending') return 'visible'
@@ -510,7 +521,7 @@ export default function NewTab() {
 
   React.useEffect(() => {
     post('newtab:ready', { url: info?.url ?? null })
-    console.info('[newtab:default-browser] request-status', {
+    logDefaultBrowserPromptDebug('[newtab:default-browser] request-status', {
       url: info?.url ?? null,
     })
     sendNewtabDefaultBrowserStatusRequest(post)
@@ -697,7 +708,7 @@ export default function NewTab() {
   }, [post])
 
   const handleSetDefaultBrowserClick = React.useCallback(() => {
-    console.info('[newtab:default-browser] set-default-click', {
+    logDefaultBrowserPromptDebug('[newtab:default-browser] set-default-click', {
       bridgeReady: Boolean(info),
       internalPageUrl: info?.url ?? null,
       promptState: defaultBrowserPromptState,

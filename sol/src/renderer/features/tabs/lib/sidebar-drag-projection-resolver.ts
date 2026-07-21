@@ -142,6 +142,7 @@ export function resolveSidebarTabDragProjection(input: {
     projectedDraggedTabCenter: number
     projectedDraggedTabTop: number
   }
+  holdPendingMembershipBoundary?: boolean
   isPinnedGroupId?: (groupId: string) => boolean
   leadingEdgeDropTarget: SidebarDropTarget
   leadingEdgePlacementSlot?: PreparedSidebarDragPlacementSlot | null
@@ -172,6 +173,7 @@ export function resolveSidebarTabDragProjection(input: {
     direction: input.direction,
     draggedTabIds: input.draggedTabIds,
     geometry: input.geometry,
+    holdPendingMembershipBoundary: input.holdPendingMembershipBoundary,
     leadingEdgePlacementSlot,
     lookup: input.lookup,
     memory: input.memory,

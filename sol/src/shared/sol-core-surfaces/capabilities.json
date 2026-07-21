@@ -46,7 +46,8 @@
       "newtab:project-branch-checkout",
       "newtab:project-branch-create-checkout",
       "newtab:project-branch-commit-checkout",
-      "newtab:select-recent-project"
+      "newtab:select-recent-project",
+      "newtab:adopt-ack"
     ],
     "chatHost": [
       "chat:snapshot",
@@ -64,7 +65,9 @@
       "terminal:new-tab",
       "terminal:close-tab",
       "terminal:interrupt-command",
-      "newtab:clipboard-read-response"
+      "newtab:clipboard-read-response",
+      "newtab:adopt",
+      "newtab:adopt-commit"
     ],
     "terminalPage": [
       "newtab:open-url",
@@ -279,6 +282,48 @@
   },
   "surfaces": {
     "chat": {
+      "pageChannelGroups": [
+        "chatPage",
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "chatHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "views",
+        "tabsRead",
+        "tabsMutate",
+        "credentials",
+        "windowsRead",
+        "windowsMutate",
+        "profilesRead",
+        "profilesMutate",
+        "commands",
+        "workspace",
+        "agent",
+        "chat",
+        "terminal",
+        "skills"
+      ],
+      "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "tabs",
+        "windows",
+        "profiles",
+        "commands",
+        "workspace",
+        "agent",
+        "chat",
+        "terminal",
+        "skills"
+      ]
+    },
+    "newtab": {
       "pageChannelGroups": [
         "chatPage",
         "solCoreApiPage"

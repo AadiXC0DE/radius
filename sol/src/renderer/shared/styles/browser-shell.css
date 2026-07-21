@@ -666,9 +666,7 @@
   min-width: 0;
   min-height: 100vh;
   overflow: hidden;
-  background:
-    linear-gradient(90deg, rgb(255 255 255 / 0.2), transparent 18%),
-    url('../../../../../packages/brand/src/assets/imagery/ocean_waves_auth.png') center / cover no-repeat;
+  background: linear-gradient(135deg, #eef4ff 0%, #f7f9fc 42%, #e9eff7 100%);
 }
 
 .sol-auth-gate__image-pane::before {
@@ -676,7 +674,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: url('../../../../../packages/brand/src/assets/materials/cardboard_paper_texture.png') center / cover repeat;
+  background: none;
   mix-blend-mode: soft-light;
   opacity: 0.42;
   pointer-events: none;
@@ -690,7 +688,7 @@
   z-index: 1;
   width: clamp(112px, 13vw, 180px);
   aspect-ratio: 1;
-  background: url('../../../../../packages/brand/src/assets/logos/round-logo-on-white.png') center / contain no-repeat;
+  background: none;
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
@@ -2742,6 +2740,15 @@ html, body, #app {
     var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
+/* Settled still frame: the boot shell and the app's boot-shell hydration
+   mount render the start screen with no entrance motion — the page must look
+   identical from its very first paint through hydration. Genuine in-app
+   returns to the start surface keep the enter animation. */
+.internal-chat-start-screen--settled .internal-chat-start-logo,
+.internal-chat-start-screen--settled.internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo {
+  animation: none;
+}
+
 .internal-chat-start-screen--exiting .internal-chat-start-logo {
   animation:
     internalChatStartLogoExit var(--internal-chat-start-motion-duration, 325ms)
@@ -3738,9 +3745,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__header,
-.tabs-sidebar__pinned-section,
-.tabs-sidebar__scroll-area,
-.tabs-sidebar__footer {
+.tabs-sidebar__pinned-section {
   box-sizing: border-box;
   width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
@@ -3825,14 +3830,17 @@ html, body, #app {
 
 .tabs-sidebar__scroll-area {
   -webkit-app-region: no-drag;
+  box-sizing: border-box;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   position: relative;
   scrollbar-width: none;
   transition: opacity 120ms ease;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   -webkit-overflow-scrolling: touch;
 }
 
@@ -4083,6 +4091,10 @@ html, body, #app {
     padding 160ms var(--sidebar-motion-ease);
 }
 
+.tabs-sidebar__pinned-section[data-sidebar-pinned-runtime-section='true'] {
+  transition: opacity 120ms ease;
+}
+
 .tabs-sidebar__pinned-section:not([data-empty='true']) {
   margin-bottom: var(--tabs-sidebar-pinned-anchor-margin, -6px);
 }
@@ -4158,7 +4170,6 @@ html, body, #app {
     background-color var(--sidebar-motion-fast-duration) ease,
     border-color var(--sidebar-motion-fast-duration) ease,
     box-shadow 140ms ease,
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     transform 140ms var(--sidebar-motion-ease);
 }
 
@@ -4195,7 +4206,6 @@ html, body, #app {
   transition:
     border-color var(--sidebar-motion-fast-duration) ease,
     box-shadow 140ms ease,
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     transform 140ms var(--sidebar-motion-ease);
 }
 
@@ -4289,12 +4299,18 @@ html, body, #app {
 }
 
 .tabs-sidebar__pinned-groups-section {
+  --tabs-sidebar-pinned-groups-model-height: 0px;
+
   box-sizing: border-box;
   display: flex;
   position: relative;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
+  height: var(
+    --tabs-sidebar-pinned-groups-runtime-height,
+    var(--tabs-sidebar-pinned-groups-model-height)
+  );
   min-height: 0;
   margin: 8px 0 0;
   padding: 0 var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
@@ -4522,7 +4538,10 @@ html, body, #app {
 .tabs-sidebar__section-boundary {
   --tabs-sidebar-section-boundary-color: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
   position: absolute;
-  top: var(--tabs-sidebar-section-boundary-y, 0);
+  top: var(
+    --tabs-sidebar-section-boundary-runtime-y,
+    var(--tabs-sidebar-section-boundary-y, 0)
+  );
   right: 0;
   left: 0;
   height: 0;
@@ -4573,6 +4592,13 @@ html, body, #app {
     height var(--sidebar-motion-collapse-duration) var(--sidebar-motion-ease),
     margin var(--sidebar-motion-collapse-duration) var(--sidebar-motion-ease),
     opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease);
+}
+
+.tabs-sidebar__virtual-spacer {
+  flex: 0 0 auto;
+  list-style: none;
+  margin: 0;
+  pointer-events: none;
 }
 
 .tabs-sidebar__item[data-row-kind='phantom'] {
@@ -4640,7 +4666,6 @@ html, body, #app {
     box-shadow 160ms var(--sidebar-motion-ease),
     color var(--sidebar-motion-fast-duration) ease,
     height 180ms var(--sidebar-motion-ease),
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     padding 180ms var(--sidebar-motion-ease);
 }
 
@@ -4797,7 +4822,6 @@ html, body, #app {
     box-shadow 160ms var(--sidebar-motion-ease),
     color var(--sidebar-motion-fast-duration) ease,
     height 180ms var(--sidebar-motion-ease),
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     padding 180ms var(--sidebar-motion-ease);
 }
 
@@ -4863,7 +4887,7 @@ html, body, #app {
   height: var(--tabs-sidebar-drag-height, var(--sidebar-row-height));
   z-index: 1000;
   pointer-events: none;
-  contain: layout paint style;
+  contain: layout style;
   transform: translate3d(var(--tabs-sidebar-drag-x, 0px), var(--tabs-sidebar-drag-y, 0px), 0);
   will-change: transform, width, height;
   transition:
@@ -4872,7 +4896,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__drag-ghost > .tabs-sidebar__tab {
-  border: 1px solid transparent;
+  border: 0;
   box-shadow:
     0 1px 1px rgba(15, 23, 42, 0.06),
     0 2px 5px rgba(15, 23, 42, 0.05);
@@ -4889,7 +4913,7 @@ html, body, #app {
 .tabs-sidebar__drag-ghost[data-shape='pinned'] > .tabs-sidebar__tab {
   justify-content: center;
   padding: 0;
-  border-color: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
   border-radius: var(--tabs-sidebar-pinned-radius, 11px);
   background:
     color-mix(in srgb, var(--window-c-tab-hover-bg) 76%, rgba(15, 23, 42, 0.04));
@@ -4932,7 +4956,6 @@ html, body, #app {
     width 120ms var(--sidebar-motion-ease);
 }
 
-.tabs-sidebar__drag-ghost .tabs-sidebar__close,
 .tabs-sidebar__drag-ghost .tabs-sidebar__split-close {
   opacity: 0.7;
 }
@@ -5263,6 +5286,7 @@ html, body, #app {
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__close,
 .tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__close,
 .tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__close,
+.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__close,
 .tabs-sidebar__tab:focus-within .tabs-sidebar__close {
   background: var(--tabs-sidebar-close-visible-bg, var(--tabs-sidebar-close-bg, transparent));
   opacity: 1;
@@ -5273,9 +5297,14 @@ html, body, #app {
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__trailing-status::before,
 .tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__trailing-status::before,
 .tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__trailing-status::before,
+.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__trailing-status::before,
 .tabs-sidebar__tab:focus-within .tabs-sidebar__trailing-status::before {
   opacity: 1;
   visibility: visible;
+}
+
+.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__close {
+  pointer-events: none;
 }
 
 .tabs-sidebar__close:hover,
@@ -5507,7 +5536,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-toggle {
-  cursor: pointer;
+  cursor: default;
 }
 
 .tabs-sidebar__group-menu {
@@ -5842,6 +5871,13 @@ html, body, #app {
   overflow: hidden;
 }
 
+/* A partial-leaf drag hides only the dragged segment at origin: the drag
+   ghost owns that leaf's visual while the residual segment stays in place. */
+.tabs-sidebar__split-segment[data-dragging='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .tabs-sidebar__split-focus {
   --tab-audio-inline-gap: 4px;
   display: flex;
@@ -5964,10 +6000,13 @@ html, body, #app {
 }
 
 .tabs-sidebar__footer {
+  box-sizing: border-box;
   position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   /* Match the tab list's horizontal inset so the New Tab row lines up
    * with the tab rows above it. The component renders this row inline
    * while the list bottom is visible, then as a bottom section once

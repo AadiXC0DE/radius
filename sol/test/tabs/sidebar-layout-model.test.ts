@@ -1074,7 +1074,7 @@ test('prepared sidebar drag transaction covers same-group reorder without moving
   )
 })
 
-test('prepared sidebar drag transaction excludes pinned-only targets from fast commands', () => {
+test('prepared sidebar drag transaction projects pinned-target source vacancy but rejects structural targets', () => {
   const entries = [entry(1), entry(2), entry(3)]
   const pinnedGroup = { ...group('pinned', [2]), pinned: true }
   const collapsedGroup = { ...group('collapsed', [3]), collapsed: true }
@@ -1097,7 +1097,7 @@ test('prepared sidebar drag transaction excludes pinned-only targets from fast c
     tabGroups: [pinnedGroup, collapsedGroup],
   })
 
-  assert.equal(resolvePreparedSidebarDragTargetCommand(transaction, {
+  const pinnedSourceCommand = resolvePreparedSidebarDragTargetCommand(transaction, {
     kind: 'pending-drop',
     pendingGroupDrop: {
       previewState: {
@@ -1115,7 +1115,13 @@ test('prepared sidebar drag transaction excludes pinned-only targets from fast c
       targetGroupTabIndex: 0,
       targetOrderIndex: 0,
     },
-  }), null)
+  })
+  assert.ok(pinnedSourceCommand)
+  assert.equal(pinnedSourceCommand.runtimeCommand.targetLayout, null)
+  assert.equal(
+    pinnedSourceCommand.runtimeCommand.transforms.get(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
+    'translate3d(0, -38px, 0)',
+  )
   assert.equal(resolvePreparedSidebarDragTargetCommand(transaction, {
     kind: 'pending-drop',
     pendingGroupDrop: {

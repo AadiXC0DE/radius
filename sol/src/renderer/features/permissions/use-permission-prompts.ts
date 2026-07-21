@@ -44,6 +44,10 @@ import {
   permissionSiteTrace,
   summarizePromptPayload,
 } from '../../shared/permission-site-trace'
+import {
+  recordBenchmarkDuration,
+  recordBenchmarkEvent,
+} from '@renderer/features/tabs/lib/benchmark-diagnostics'
 
 type PermissionDecision = 'grant' | 'deny' | 'ask-again-later'
 
@@ -431,6 +435,9 @@ export function usePermissionPrompts(
   const activeAnchorRef = React.useRef<DOMRect | null>(null)
   const activePromptInFlightRef = React.useRef(false)
   const activePromptIdRef = React.useRef<string | null>(null)
+  const activePromptKindRef = React.useRef<PermissionPopoverKind | null>(null)
+  const activePromptOriginRef = React.useRef<string>('')
+  const activePromptStartedAtMsRef = React.useRef<number | null>(null)
 
   const dismissActivePopover = React.useCallback(() => {
     permissionSiteTrace('sol.renderer.permission-hook', 'hide permission popover requested', {
@@ -452,6 +459,16 @@ export function usePermissionPrompts(
   ) => {
     if (promptId && activePromptIdRef.current !== promptId) return
     const respond = activeRespondRef.current
+    const promptStartedAtMs = activePromptStartedAtMsRef.current
+    if (promptStartedAtMs !== null) {
+      recordBenchmarkDuration('permissionPrompt.resolved', promptStartedAtMs, {
+        decision: response.decision,
+        kind: activePromptKindRef.current,
+        origin: activePromptOriginRef.current,
+        persist: response.persist === true,
+        promptId: promptId ?? activePromptIdRef.current,
+      })
+    }
     permissionSiteTrace('sol.renderer.permission-hook', 'finish prompt', {
       promptId: promptId ?? activePromptIdRef.current,
       response,
@@ -461,6 +478,9 @@ export function usePermissionPrompts(
     activeAnchorRef.current = null
     activePromptInFlightRef.current = false
     activePromptIdRef.current = null
+    activePromptKindRef.current = null
+    activePromptOriginRef.current = ''
+    activePromptStartedAtMsRef.current = null
     setPending(null)
     if (respond) {
       console.debug(`${LOG_PREFIX} respond:`, response)
@@ -488,6 +508,14 @@ export function usePermissionPrompts(
     activePromptInFlightRef.current = true
     const anchorRect = activeAnchorRef.current
     const promptHost = cvRef.current
+    const promptStartedAtMs = activePromptStartedAtMsRef.current
+    if (promptStartedAtMs !== null) {
+      recordBenchmarkDuration('permissionPrompt.requestToPopover', promptStartedAtMs, {
+        kind: pendingPrompt.kind,
+        origin: pendingPrompt.requestingOrigin,
+        promptId: pendingPrompt.id,
+      })
+    }
     const payload = {
       host: pendingPrompt.host,
       kind: pendingPrompt.kind,
@@ -568,6 +596,7 @@ export function usePermissionPrompts(
     })
 
     const handler = (event: PromptRequestEvent) => {
+      const observedAtMs = window.performance.now()
       const rawKind = String(event?.kind || '')
       if (!rawKind.startsWith('permission-')) return
       const kind = extractKind(rawKind)
@@ -642,6 +671,16 @@ export function usePermissionPrompts(
           kind,
         ),
       }
+      activePromptKindRef.current = kind
+      activePromptOriginRef.current = prompt.requestingOrigin
+      activePromptStartedAtMsRef.current = observedAtMs
+      recordBenchmarkEvent('permissionPrompt.requested', {
+        defaultAction: event.defaultAction,
+        kind,
+        origin: prompt.requestingOrigin,
+        promptId: prompt.id,
+        timeoutMs: event.timeoutMs,
+      })
 
       if (kind === 'display-capture') {
         // The screen/window/tab picker is the user-consent surface for
@@ -678,6 +717,11 @@ export function usePermissionPrompts(
           requestingOrigin: prompt.requestingOrigin,
           host: prompt.host,
           browserSurface: prompt.browserSurface,
+        })
+        recordBenchmarkDuration('permissionPrompt.requestToPending', observedAtMs, {
+          kind,
+          origin: prompt.requestingOrigin,
+          promptId: prompt.id,
         })
         setPending(prompt)
       })()
