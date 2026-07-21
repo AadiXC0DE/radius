@@ -55,6 +55,12 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
     /setBrowserShellChatContext\([\s\S]*enqueuePageChatMessage\(context, initialMessage\)[\s\S]*const chatUrl = buildSolCoreChatPageUrl/,
     'the initial message must enter the host queue before the in-place route transition',
   )
+  assert.match(
+    routingSource,
+    /const context = resolveChatContext\(identity\)[\s\S]*if \(!context\) \{[\s\S]*throw new Error\('Chat context invariant failed for initial message'\)/,
+    'modern starts must fail the context invariant instead of losing envelope fields in a legacy seed',
+  )
+  assert.doesNotMatch(routingSource, /Defensive fallback/)
   assert.match(routingSource, /setPendingSeedForBrowserTab\(browserTabId, null\)/)
 })
 

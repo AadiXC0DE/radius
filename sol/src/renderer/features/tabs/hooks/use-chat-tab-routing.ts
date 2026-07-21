@@ -284,46 +284,40 @@ export function useChatTabRouting(
       const initialMessage = options.initialMessage
       if (initialMessage) {
         const context = resolveChatContext(identity)
-        if (context) {
-          // The host-owned queue drains idle conversations immediately. Publish
-          // context before enqueue so the transport can resolve this brand-new
-          // session without waiting for the routed page's ready handshake.
-          setBrowserShellChatContext(
-            context.identity.scopeId,
-            context.identity.sessionId,
-            context,
-          )
-          markConversationMessageActivity(identity.scopeId, identity.conversation.id)
-          enqueuePageChatMessage(context, initialMessage)
-          void maybeGenerateConversationTitle({
-            conversationId: identity.conversation.id,
-            currentLabel: identity.conversation.label,
-            context,
-            userMessage: initialMessage.text,
-            onTitle: (title) => {
-              updateConversationLabel(identity.scopeId, identity.conversation.id, title, {
-                source: 'sol-generated',
-                replacePolicy: 'if-generic',
-              })
-            },
-          })
-          logChatSendDebug('chat-routing:initial-message-enqueued', {
-            browserTabId,
-            chatId: identity.conversation.id,
-            clientMessageId: initialMessage.clientMessageId,
-            textLength: initialMessage.text.length,
-          })
-        } else {
-          // Defensive fallback: the identity should always resolve immediately
-          // after flushSync, but preserve legacy seed delivery if it does not.
-          setPendingSeedForBrowserTab(
-            browserTabId,
-            initialMessage.text,
-            initialMessage.mentionContexts,
-            initialMessage.htmlContent,
-            initialMessage.imageAttachments,
-          )
+        // resolveChatContext is total for a non-null identity. Do not downgrade
+        // modern starts to the legacy seed path: that representation cannot
+        // preserve the stable client ID, display text, or tab attachments.
+        if (!context) {
+          throw new Error('Chat context invariant failed for initial message')
         }
+        // The host-owned queue drains idle conversations immediately. Publish
+        // context before enqueue so the transport can resolve this brand-new
+        // session without waiting for the routed page's ready handshake.
+        setBrowserShellChatContext(
+          context.identity.scopeId,
+          context.identity.sessionId,
+          context,
+        )
+        markConversationMessageActivity(identity.scopeId, identity.conversation.id)
+        enqueuePageChatMessage(context, initialMessage)
+        void maybeGenerateConversationTitle({
+          conversationId: identity.conversation.id,
+          currentLabel: identity.conversation.label,
+          context,
+          userMessage: initialMessage.text,
+          onTitle: (title) => {
+            updateConversationLabel(identity.scopeId, identity.conversation.id, title, {
+              source: 'sol-generated',
+              replacePolicy: 'if-generic',
+            })
+          },
+        })
+        logChatSendDebug('chat-routing:initial-message-enqueued', {
+          browserTabId,
+          chatId: identity.conversation.id,
+          clientMessageId: initialMessage.clientMessageId,
+          textLength: initialMessage.text.length,
+        })
       }
       const chatUrl = buildSolCoreChatPageUrl(identity.conversation.id)
       logChatSendDebug('chat-routing:conversation-selected', {
