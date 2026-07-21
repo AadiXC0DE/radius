@@ -57,6 +57,7 @@
     if (channel === 'newtab:start-chat') {
       return {
         promptLength: typeof payload.prompt === 'string' ? payload.prompt.length : 0,
+        clientMessageId: typeof payload.clientMessageId === 'string' ? payload.clientMessageId : null,
         hasRuntime: Boolean(payload.runtime),
         mentionContextCount: Array.isArray(payload.mentionContexts) ? payload.mentionContexts.length : 0,
         imageAttachmentCount: Array.isArray(payload.imageAttachments) ? payload.imageAttachments.length : 0

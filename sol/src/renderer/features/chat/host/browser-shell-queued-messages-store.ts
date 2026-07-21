@@ -18,10 +18,19 @@
  * mounted composer's registration only lifts retry suspensions.
  */
 
-import type { ChatMessageMetadata } from '@inspector/contracts'
-import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  ChatMessageMetadata,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
+import type {
+  BrowserShellChatContextPayload,
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
 
 import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 
 import { BrowserShellStreamingSessionService } from './browser-shell-streaming-session'
 import type { PreparedChatSend } from './hooks/use-chat-send'
@@ -61,6 +70,19 @@ export type QueuedConversationMessage = {
   backgroundSendAttempts: number
   /** Set once drain retries are exhausted; cleared when a composer returns. */
   suspended?: boolean
+}
+
+export interface PageChatMessageEnvelope {
+  clientMessageId?: string
+  text: string
+  displayText: string
+  inputText?: string
+  htmlContent?: string
+  mentionContexts?: MentionContextDescriptor[]
+  imageAttachments?: ChatAttachment[]
+  tabAttachments?: BrowserTabAttachmentDescriptor[]
+  /** Present only when this message carries an explicit per-message pick. */
+  runtime?: BrowserShellRuntimeSelection
 }
 
 const EMPTY_QUEUE: readonly QueuedConversationMessage[] = Object.freeze([])
@@ -306,3 +328,41 @@ export class BrowserShellQueuedMessagesStore {
 }
 
 export const browserShellQueuedMessagesStore = new BrowserShellQueuedMessagesStore()
+
+/**
+ * Shared page-message ingress used by ordinary queue commands and the
+ * pre-conversation start operation. It is the only place that translates a
+ * serializable page envelope into the host queue's prepared-send shape.
+ */
+export function enqueuePageChatMessage(
+  context: BrowserShellChatContextPayload,
+  message: PageChatMessageEnvelope,
+): QueuedConversationMessage {
+  const imageAttachments = message.imageAttachments ?? []
+  const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
+  return browserShellQueuedMessagesStore.enqueue({
+    scopeId: context.identity.scopeId,
+    sessionId: context.identity.sessionId,
+    conversationId: context.identity.conversationId,
+    origin: 'page',
+    text: message.displayText,
+    inputText: message.inputText ?? message.displayText,
+    html: message.htmlContent ?? '',
+    prepared: {
+      text: message.text,
+      displayText: message.displayText,
+      ...(message.runtime ? { runtime: message.runtime } : {}),
+      metadata: {
+        ...(message.clientMessageId ? { clientMessageId: message.clientMessageId } : {}),
+        ...(message.htmlContent ? { htmlContent: message.htmlContent } : {}),
+        ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+      },
+      body: {
+        ...(message.mentionContexts?.length ? { mentionContexts: message.mentionContexts } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(message.tabAttachments?.length ? { tabAttachments: message.tabAttachments } : {}),
+      },
+    },
+    chatContext: context,
+  })
+}

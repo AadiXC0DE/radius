@@ -874,7 +874,7 @@ test('newtab start-chat opens the current tab chat route', async () => {
 
   assert.match(
     source,
-    /useNewtabStartChatSubscription\(openChatInCurrentTab\)/,
+    /useNewtabStartChatSubscription\(startChatInCurrentTab\)/,
     'newtab suggestions should route to the current-tab full chat surface',
   )
 })

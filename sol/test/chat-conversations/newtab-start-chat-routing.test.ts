@@ -16,8 +16,11 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   const routingSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
   const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
-  assert.match(subscriptionSource, /forceNewConversation:\s*true/)
-  assert.match(subscriptionSource, /transitionInPlace:\s*true/)
+  assert.match(subscriptionSource, /initialMessage:/)
+  assert.match(subscriptionSource, /clientMessageId,/)
+  assert.match(routingSource, /const startChatInCurrentTab = React\.useCallback/)
+  assert.match(routingSource, /forceNewConversation: true/)
+  assert.match(routingSource, /transitionInPlace: true/)
   assert.match(routingSource, /forceNewConversation\?:\s*boolean/)
   assert.match(routingSource, /transitionInPlace\?:\s*boolean/)
   assert.match(routingSource, /import \{ flushSync \} from 'react-dom'/)
@@ -45,8 +48,41 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   assert.match(
     routingSource,
     /if \(options\.transitionInPlace\) \{[\s\S]*flushSync\(commitConversationSelection\)[\s\S]*\} else \{[\s\S]*commitConversationSelection\(\)[\s\S]*\}/,
-    'same-document start-chat must commit the conversation and pending seed before firing the page route-replaced event',
+    'same-document start-chat must commit the conversation before firing the page route-replaced event',
   )
+  assert.match(
+    routingSource,
+    /setBrowserShellChatContext\([\s\S]*enqueuePageChatMessage\(context, initialMessage\)[\s\S]*const chatUrl = buildSolCoreChatPageUrl/,
+    'the initial message must enter the host queue before the in-place route transition',
+  )
+  assert.match(routingSource, /setPendingSeedForBrowserTab\(browserTabId, null\)/)
+})
+
+test('fullscreen start submit is optimistic while delivery stays host-owned', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const queueSource = readSolSource(
+    'src/renderer/features/chat/host/browser-shell-queued-messages-store.ts',
+  )
+
+  assert.match(chatPageSource, /clientMessageId,\s*\n\s*displayText,\s*\n\s*runtime:/)
+  assert.match(chatPageSource, /setPendingUserMessages/)
+  assert.doesNotMatch(chatPageSource, /PendingStartSend/)
+  assert.doesNotMatch(chatPageSource, /pendingStartSendsRef/)
+  assert.match(queueSource, /export function enqueuePageChatMessage/)
+  assert.match(queueSource, /clientMessageId: message\.clientMessageId/)
+  assert.match(queueSource, /origin: 'page'/)
+})
+
+test('fullscreen start transition respects reduced motion', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+
+  assert.match(chatPageSource, /matchMedia\?\.\('\(prefers-reduced-motion: reduce\)'\)\.matches/)
+  assert.match(chatPageSource, /requestAnimationFrame\(\(\) => \{/)
+  assert.match(chatPageSource, /document\.getAnimations\(\)\.filter/)
+  assert.match(chatPageSource, /Promise\.all\(lifts\.map/)
+  assert.match(chatPageSource, /completionStates\.some\(Boolean\)/)
+  assert.match(chatPageSource, /requestAnimationFrame\(\(\) => resolveFromLiftAnimation\(true\)\)/)
+  assert.match(chatPageSource, /lift\.finished\.then\(/)
 })
 
 test('blank Sol Core chat start surface keeps a fallback terminal dock identity', () => {
