@@ -130,8 +130,12 @@ export function useNewtabSnapshot(
   const [settingsApplied, setSettingsApplied] = React.useState(
     () => settingsPreferences.hydrated || Boolean(presentationSeed),
   )
+  const [authoritativeSettingsApplied, setAuthoritativeSettingsApplied] = React.useState(
+    () => settingsPreferences.hydrated,
+  )
   const [hostGlobalApplied, setHostGlobalApplied] = React.useState(false)
   const runtimeDefaultsReady = settingsApplied || hostGlobalApplied
+  const runtimeDefaultsAuthoritative = authoritativeSettingsApplied || hostGlobalApplied
   const [tab, setTabState] = React.useState<NewtabTabSnapshot>(() => initialTabSnapshot(info))
   // Once the host pushes its authoritative tab snapshot, the URL query is no
   // longer a source of truth for projectAttachment. This flag lets the
@@ -165,6 +169,7 @@ export function useNewtabSnapshot(
       return next
     })
     setSettingsApplied(true)
+    setAuthoritativeSettingsApplied(true)
   }, [settingsPreferences.hydrated, settingsRuntimeSnapshot])
 
   /**
@@ -229,6 +234,7 @@ export function useNewtabSnapshot(
     global,
     tab,
     runtimeDefaultsReady,
+    runtimeDefaultsAuthoritative,
     setProjectAttachment,
     suggestionLoader,
     applyGlobalSnapshot,

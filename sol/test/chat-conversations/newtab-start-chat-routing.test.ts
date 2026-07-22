@@ -79,6 +79,28 @@ test('fullscreen start submit is optimistic while delivery stays host-owned', ()
   assert.match(queueSource, /origin: 'page'/)
 })
 
+test('presentation seed cannot authorize a chat turn before Sol runtime state arrives', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const snapshotSource = readSolSource('src/renderer/internal-pages/newtab/use-newtab-snapshot.ts')
+
+  assert.match(
+    snapshotSource,
+    /const runtimeDefaultsAuthoritative = authoritativeSettingsApplied \|\| hostGlobalApplied/,
+  )
+  assert.match(
+    chatPageSource,
+    /const runtimeSelectionAuthoritative = runtimeDefaultsAuthoritative \|\| Boolean\(snapshot\?\.runtime\)/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!runtimeSelectionAuthoritative\) \{\s*return false\s*\}/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!info \|\| !runtimeSelectionAuthoritative\) return[\s\S]*setPrelaunchSubmit\(null\)/,
+  )
+})
+
 test('fullscreen start transition respects reduced motion', () => {
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
 

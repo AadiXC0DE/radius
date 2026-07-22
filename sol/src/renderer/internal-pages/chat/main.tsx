@@ -1018,11 +1018,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     global: newtabGlobalSnapshot,
     tab: newtabTabSnapshot,
     runtimeDefaultsReady,
+    runtimeDefaultsAuthoritative,
     setProjectAttachment,
     applyGlobalSnapshot,
     applyTabSnapshot,
   } = useNewtabSnapshot(info, BOOTSTRAP_PRESENTATION_SEED)
   newtabSnapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
+  const runtimeSelectionAuthoritative = runtimeDefaultsAuthoritative || Boolean(snapshot?.runtime)
 
   const postChatCommand = React.useCallback((command: ChatPageCommand) => {
     const chatApi = getSolCoreChatApi()
@@ -1847,6 +1849,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
       return false
     }
+    // The URL/local-storage seed is a first-paint transport, not an execution
+    // authority. Wait for profile/settings or conversation state before a send
+    // can carry provider credentials or permission mode into the host.
+    if (!runtimeSelectionAuthoritative) {
+      return false
+    }
     if (!resolvedChatId && startSubmitPendingRef.current) {
       return false
     }
@@ -2029,6 +2037,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     requestChatTitle,
     resolvedChatId,
     runtimeForModelSelection,
+    runtimeSelectionAuthoritative,
     updateDraft,
   ])
 
@@ -2511,12 +2520,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   React.useEffect(() => {
     if (!prelaunchSubmit) return
-    // Wait for the content-view bridge before replaying the buffered Enter —
-    // the same ordering a fast manual Enter relies on today.
-    if (!info) return
+    // Wait for both the bridge and authoritative runtime state. The boot seed
+    // keeps the first frame stable but must never authorize a turn.
+    if (!info || !runtimeSelectionAuthoritative) return
     setPrelaunchSubmit(null)
     void submitContent({ text: prelaunchSubmit.text, html: prelaunchSubmit.html }).catch(() => {})
-  }, [info, prelaunchSubmit, submitContent])
+  }, [info, prelaunchSubmit, runtimeSelectionAuthoritative, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
