@@ -1019,6 +1019,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   BOOL _usesTailLayout;
   CGFloat _tailTextX;
   BOOL _darkMode;
+  NSDictionary* _lastRenderedSuggestion;
+  NSString* _lastRenderedTypedPrefix;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode {
@@ -1258,6 +1260,14 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 }
 
 - (void)setSuggestion:(NSDictionary*)suggestion typedPrefix:(NSString*)typedPrefix {
+  NSString* normalizedTypedPrefix = typedPrefix ?: @"";
+  if (_lastRenderedSuggestion &&
+      [_lastRenderedSuggestion isEqualToDictionary:suggestion] &&
+      [_lastRenderedTypedPrefix isEqualToString:normalizedTypedPrefix]) {
+    return;
+  }
+  _lastRenderedSuggestion = [suggestion copy];
+  _lastRenderedTypedPrefix = [normalizedTypedPrefix copy];
   NSString* title = [suggestion[@"title"] isKindOfClass:[NSString class]]
       ? suggestion[@"title"]
       : @"";
@@ -1332,7 +1342,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     }
   }
   if (title.length == 0) title = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
-  NSString* prefix = [typedPrefix ?: @"" stringByTrimmingCharactersInSet:
+  NSString* prefix = [normalizedTypedPrefix stringByTrimmingCharactersInSet:
       NSCharacterSet.whitespaceAndNewlineCharacterSet];
   NSFont* titleRegularFont = [NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular];
   NSFont* titleMatchFont = titleRegularFont;
@@ -1785,6 +1795,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
                   backing:NSBackingStoreBuffered
                     defer:NO];
   self.panel.delegate = self;
+  self.panel.title = @"Sol Omnibar";
   self.panel.opaque = NO;
   self.panel.backgroundColor = NSColor.clearColor;
   self.panel.hasShadow = NO;
@@ -1888,6 +1899,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   [content addSubview:self.scopeSeparator];
 
   self.textField = [[BSOmnibarTextField alloc] initWithFrame:NSMakeRect(cardX + 46, 20, cardWidth - 60, 26)];
+  self.textField.accessibilityIdentifier = @"sol.omnibar.input";
+  self.textField.accessibilityLabel = @"Address bar";
   self.textField.autoresizingMask = NSViewWidthSizable;
   self.textField.stringValue = initialValue;
   self.textField.placeholderString = placeholder;

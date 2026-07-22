@@ -58,6 +58,7 @@ import {
   buildSidebarSlotsWithPlaceholder,
   coalesceRepeatedSidebarSectionSlots,
   SIDEBAR_LAYOUT_METRICS,
+  resolveSidebarTabHorizontalGeometry,
   type SidebarBlockReorderPreviewState,
   type SidebarSourceGroupPlaceholder,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
@@ -1765,6 +1766,7 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     readGroupClientRect,
     readSidebarListClientRect,
     readNormalSidebarSlotScreenRect,
+    readPreparedSidebarDragGeometrySnapshot,
     readStableGroupBottomClientY,
     readStableGroupTopClientY,
     refreshSidebarDragGeometry,
@@ -2142,11 +2144,14 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
       pinnedSectionElementRef.current,
     )
     setPinnedGroupsRuntimeGeometry(null)
+    const placementGeometry = readPreparedSidebarDragGeometrySnapshot()
     sidebarDragSceneRef.current = prepareSidebarDragScene(
       prepareSidebarRuntimeDragTransaction(options),
+      placementGeometry,
     )
     sidebarPinnedGroupDragSceneRef.current = prepareSidebarDragScene(
       prepareSidebarPinnedGroupRuntimeDragTransaction(options),
+      placementGeometry,
     )
     sidebarRuntimeProjectionSurfaceRef.current = null
   }, [
@@ -2154,6 +2159,7 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     clearSidebarDragGhostLanding,
     prepareSidebarPinnedGroupRuntimeDragTransaction,
     prepareSidebarRuntimeDragTransaction,
+    readPreparedSidebarDragGeometrySnapshot,
     setPinnedGroupsRuntimeGeometry,
     sidebarItemElementRefs,
     sidebarRowElementRefs,
@@ -3436,20 +3442,20 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
         preparedSidebarRenderRows.insertionTopByIndex[clampedInsertionIndex] ??
         SIDEBAR_TAB_GEOMETRY.listPaddingTop
       const grouped = shape === 'grouped'
-      const leftInset = grouped
-        ? SIDEBAR_TAB_GEOMETRY.groupedLeftInset
-        : SIDEBAR_TAB_GEOMETRY.normalLeftInset
-      const rightInset = grouped
-        ? SIDEBAR_TAB_GEOMETRY.groupedRightInset
-        : SIDEBAR_TAB_GEOMETRY.normalRightInset
+      const horizontalGeometry = resolveSidebarTabHorizontalGeometry({
+        base: 'section',
+        baseWidth: listRect.width,
+        baseX: listRect.left,
+        shape: grouped ? 'grouped' : 'normal',
+      })
       const height = grouped
         ? SIDEBAR_TAB_GEOMETRY.groupedHeight
         : SIDEBAR_TAB_GEOMETRY.normalHeight
 
       return getScreenRect(new DOMRect(
-        listRect.left + leftInset,
+        horizontalGeometry.x,
         listRect.top + localTop,
-        Math.max(1, listRect.width - leftInset - rightInset),
+        horizontalGeometry.width,
         height,
       ))
     },
@@ -3484,17 +3490,17 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
       if (!listRect) return null
 
       const grouped = shape === 'grouped'
-      const leftInset = grouped
-        ? SIDEBAR_TAB_GEOMETRY.groupedLeftInset
-        : SIDEBAR_TAB_GEOMETRY.normalLeftInset
-      const rightInset = grouped
-        ? SIDEBAR_TAB_GEOMETRY.groupedRightInset
-        : SIDEBAR_TAB_GEOMETRY.normalRightInset
+      const horizontalGeometry = resolveSidebarTabHorizontalGeometry({
+        base: 'section',
+        baseWidth: listRect.width,
+        baseX: listRect.left,
+        shape: grouped ? 'grouped' : 'normal',
+      })
 
       return getScreenRect(new DOMRect(
-        listRect.left + leftInset,
+        horizontalGeometry.x,
         listRect.top + targetLayout.top,
-        Math.max(1, listRect.width - leftInset - rightInset),
+        horizontalGeometry.width,
         targetLayout.height,
       ))
     },

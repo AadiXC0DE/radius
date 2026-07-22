@@ -1,5 +1,6 @@
 import type { TabGroup } from '../groups/tab-groups.ts'
 import {
+  resolveSidebarExitedGroupMemoryState,
   type SidebarDragDirection,
   type SidebarDragGeometry,
   type SidebarDragMemory,
@@ -183,6 +184,7 @@ export function resolveSidebarDragPlacementDecision(
     }
   }
   const rawDropTargetGroupId = rawDropTarget.targetGroup?.groupId ?? null
+  const leadingEdgeDropTargetGroupId = leadingEdgeDropTarget.targetGroup?.groupId ?? null
   const hasNoActivePendingGroup =
     input.pendingMembership === null ||
     input.pendingMembership.targetGroupId === null
@@ -195,29 +197,23 @@ export function resolveSidebarDragPlacementDecision(
     : activePreviewGroupId
       ? 'target'
       : 'outside'
-  const exitedGroupBoundary = input.memory.lastExitedGroupId
-    ? input.geometry.groupBoundaries.get(input.memory.lastExitedGroupId) ?? null
-    : null
-  const hasClearedExitedGroupInDirection =
-    input.memory.lastExitedGroupId !== null &&
-    input.memory.lastExitedGroupDirection === input.direction &&
-    (
-      input.direction === 'up'
-        ? exitedGroupBoundary?.top !== null &&
-          exitedGroupBoundary?.top !== undefined &&
-          input.geometry.projectedDraggedTabBottom <= exitedGroupBoundary.top
-        : exitedGroupBoundary?.bottom !== null &&
-          exitedGroupBoundary?.bottom !== undefined &&
-          input.geometry.projectedDraggedTabTop >= exitedGroupBoundary.bottom
-    )
-  const hasActiveExitedGroupMemory =
-    input.memory.lastExitedGroupId !== null &&
-    !hasClearedExitedGroupInDirection
+  const {
+    hasActiveExitedGroupMemory,
+    hasClearedExitedGroupInDirection,
+    hasReenteredExitedGroup,
+  } = resolveSidebarExitedGroupMemoryState({
+    direction: input.direction,
+    geometry: input.geometry,
+    memory: input.memory,
+    policy: input.policy,
+  })
+  const pendingTargetGroupId = input.pendingMembership?.targetGroupId ?? null
   const isCrossGroupHandoff =
-    input.pendingMembership?.targetGroupId !== null &&
-    input.pendingMembership?.targetGroupId !== undefined &&
-    rawDropTargetGroupId !== null &&
-    rawDropTargetGroupId !== input.pendingMembership.targetGroupId
+    pendingTargetGroupId !== null &&
+    (
+      (rawDropTargetGroupId !== null && rawDropTargetGroupId !== pendingTargetGroupId) ||
+      (leadingEdgeDropTargetGroupId !== null && leadingEdgeDropTargetGroupId !== pendingTargetGroupId)
+    )
   const shouldUseRawAfterCrossGroupExit =
     hasActiveExitedGroupMemory &&
     hasNoActivePendingGroup &&
@@ -239,13 +235,21 @@ export function resolveSidebarDragPlacementDecision(
       : null
   const shouldUseRawExternalGroupPosition =
     input.sourceGroupId === null &&
-    input.pendingMembership?.sourceGroupId === null &&
-    input.pendingMembership.targetGroupId !== null &&
-    rawDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId &&
-    leadingEdgeDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId
+    (input.pendingMembership === null || input.pendingMembership.sourceGroupId === null) &&
+    rawDropTarget.targetGroup !== null
+  const candidateGroupsDisagree =
+    rawDropTargetGroupId !== null &&
+    leadingEdgeDropTargetGroupId !== null &&
+    rawDropTargetGroupId !== leadingEdgeDropTargetGroupId
   const effectiveRawDropTarget = reconcileGroupDropTargetWithOrderIndex(input, {
     ...rawDropTarget,
-    orderIndex: isCrossGroupHandoff || shouldUseRawAfterCrossGroupExit || shouldUseRawExternalGroupPosition
+    // A placement slot is atomic: its order index and group identity describe
+    // the same location. Never pair one group's identity with the adjacent
+    // group's leading-edge order during a boundary handoff.
+    orderIndex: isCrossGroupHandoff ||
+      shouldUseRawAfterCrossGroupExit ||
+      shouldUseRawExternalGroupPosition ||
+      candidateGroupsDisagree
       ? rawDropTarget.orderIndex
       : leadingEdgeDropTarget.orderIndex,
     targetGroup: shouldUseRawExternalGroupPosition
@@ -344,12 +348,12 @@ export function resolveSidebarDragPlacementDecision(
     : topBoundaryLine
   const shouldHoldCrossGroupNeutral =
     hasActiveExitedGroupMemory &&
-    input.memory.lastExitedGroupDirection === input.direction &&
+    input.memory.lastExitedGroupDirection !== null &&
     hasNoActivePendingGroup &&
     effectiveRawDropTarget.targetGroup &&
     effectiveRawDropTarget.targetGroup.groupId !== input.memory.lastExitedGroupId &&
     (
-      input.direction === 'up'
+      input.memory.lastExitedGroupDirection === 'up'
         ? targetGroupBoundary?.bottom !== null &&
           targetGroupBoundary?.bottom !== undefined &&
           input.geometry.projectedDraggedTabBottom > targetGroupBoundary.bottom
@@ -359,7 +363,7 @@ export function resolveSidebarDragPlacementDecision(
     )
   const shouldHoldExitedGroupNeutral =
     hasActiveExitedGroupMemory &&
-    input.memory.lastExitedGroupDirection === input.direction &&
+    !hasReenteredExitedGroup &&
     hasNoActivePendingGroup &&
     effectiveRawDropTarget.targetGroup?.groupId === input.memory.lastExitedGroupId
   const isPendingInEffectiveRawTarget =

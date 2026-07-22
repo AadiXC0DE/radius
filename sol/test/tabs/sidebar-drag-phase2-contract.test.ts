@@ -26,6 +26,9 @@ const sidebarComponentSource = readSource('src/renderer/features/tabs/components
 const sidebarDebugLogSource = readSource('src/renderer/features/tabs/lib/sidebar-drag-debug-log.ts')
 const browserShortcutsSource = readSource('src/main/lib/browser-shortcuts.ts')
 const preloadSource = readSource('src/preload/lib/browser-shell.ts')
+const correlatedReproSource = readSource(
+  '../.agents/skills/macos-tab-sidebar-correlated-capture/scripts/run-sol-transaction-repro.mjs',
+)
 
 test('the narrowed tabs-bar context exposes the native sidebar slot command', () => {
   const contextTypeSource = sliceBetween(
@@ -379,6 +382,8 @@ test('sidebar drag logs classify hypotheses and retain boundary and overlap evid
   assert.match(sidebarDebugLogSource, /runtimeProjectionTransform/)
   const pointerFlowSource = readSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
   assert.match(pointerFlowSource, /move:boundary-transition/)
+  assert.match(pointerFlowSource, /move:placement-candidate-coherence/)
+  assert.match(pointerFlowSource, /resultingOrderIndexSource/)
   assert.match(pointerFlowSource, /move:placeholder-transition/)
   assert.match(pointerFlowSource, /move:visual-overlap-detected/)
 })
@@ -394,6 +399,51 @@ test('starting a new gesture synchronously clears an interrupted settle frame', 
   assert.match(prepareSource, /clearSidebarRuntimeTransformCommandFrame\(/)
   assert.match(prepareSource, /clearSidebarPinnedRuntimeTransformCommandFrame\(/)
   assert.match(prepareSource, /prepareSidebarDragScene\(/)
+})
+
+test('sidebar drag hit testing stays on the gesture geometry while previews reflow', () => {
+  const geometrySource = readSource('src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
+  const sceneSource = readSource('src/renderer/features/tabs/lib/sidebar-drag-scene.ts')
+  const sidebarSource = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
+
+  assert.match(sceneSource, /placementGeometry: PreparedSidebarDragGeometry/)
+  assert.match(sceneSource, /return scene\?\.placementGeometry \?\? liveGeometry/)
+  assert.match(sceneSource, /return clientY - readPreparedSidebarDragScenePlacementOffsetY/)
+  assert.match(sceneSource, /return capturedClientY \+ readPreparedSidebarDragScenePlacementOffsetY/)
+  assert.match(
+    geometrySource,
+    /const readSidebarDragHitTestGeometry = useCallback[\s\S]*?readPreparedSidebarDragScenePlacementGeometry/,
+  )
+  assert.match(
+    geometrySource,
+    /const readPreparedSidebarPlacementSlotTable = useCallback[\s\S]*?const preparedGeometry = readSidebarDragHitTestGeometry\(\)/,
+  )
+  assert.match(
+    geometrySource,
+    /const placementPointerClientY = readSidebarDragPlacementClientY\('normal', pointerClientY\)/,
+  )
+  assert.match(
+    geometrySource,
+    /const readSidebarListClientRect = useCallback[\s\S]*?preparedSidebarDragGeometryRef\.current\.listRect/,
+  )
+  assert.match(
+    sidebarSource,
+    /const placementGeometry = readPreparedSidebarDragGeometrySnapshot\(\)[\s\S]*?prepareSidebarDragScene\([\s\S]*?placementGeometry/,
+  )
+})
+
+test('correlated sidebar repros cover normal, pinned-tab, and real-project boundaries', () => {
+  assert.match(correlatedReproSource, /'adjacent-group-boundary'/)
+  assert.match(correlatedReproSource, /move:placement-candidate-coherence/)
+  assert.match(correlatedReproSource, /'group-exit-reentry'/)
+  assert.match(correlatedReproSource, /'pinned-tab-boundary'/)
+  assert.match(correlatedReproSource, /'pinned-project-boundary'/)
+  assert.match(correlatedReproSource, /https:\/\/example\.com\//)
+  assert.match(correlatedReproSource, /https:\/\/www\.wikipedia\.org\//)
+  assert.match(correlatedReproSource, /attachProjectToNewtab/)
+  assert.match(correlatedReproSource, /projectAttached: '1'/)
+  assert.match(correlatedReproSource, /primaryProjectPath/)
+  assert.match(correlatedReproSource, /secondaryProjectPath/)
 })
 
 test('an older async release cannot tear down a newer sidebar gesture', () => {

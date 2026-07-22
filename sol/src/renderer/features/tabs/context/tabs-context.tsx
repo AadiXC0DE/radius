@@ -93,6 +93,7 @@ import {
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import { isSolCoreSurfaceUrl } from '@shared/sol-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import { focusContentViewGuest } from '@renderer/features/tabs/lib/active-guest-focus'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
@@ -392,9 +393,23 @@ async function waitForBenchmarkTabLoad(
   }
 }
 
-function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
+function useBrowserShellBenchmarkBridge(
+  runtime: ContentViewRuntime,
+  attachProjectToBrowserTabAndGroup: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void,
+): void {
   const runtimeRef = React.useRef(runtime)
+  const attachProjectToBrowserTabAndGroupRef = React.useRef(attachProjectToBrowserTabAndGroup)
   runtimeRef.current = runtime
+  attachProjectToBrowserTabAndGroupRef.current = attachProjectToBrowserTabAndGroup
 
   React.useEffect(() => {
     if (!window.browserShell.isTestBridgeEnabled) return undefined
@@ -498,6 +513,22 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
 
       focusTab: async (tabId) => {
         await runtimeRef.current.switchTab(tabId)
+        await benchmarkSleep(40)
+        return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
+      attachProjectToNewtab: async (request) => {
+        await runtimeRef.current.switchTab(request.browserTabId)
+        attachProjectToBrowserTabAndGroupRef.current(
+          request.browserTabId,
+          request.projectPath,
+          request.projectLabel,
+          {
+            workspaceKind: request.workspaceKind,
+            workspaceId: request.workspaceId,
+            sourceProjectPath: request.sourceProjectPath,
+          },
+        )
         await benchmarkSleep(40)
         return benchmarkTabSnapshots(runtimeRef.current)
       },
@@ -1672,7 +1703,7 @@ export function TabsContextProvider({
   })
 
   useAgentTabsBridge(runtime)
-  useBrowserShellBenchmarkBridge(runtime)
+  useBrowserShellBenchmarkBridge(runtime, attachProjectToBrowserTabAndGroup)
 
   // Browser-action shortcuts are dispatched from the main process via
   // `globalShortcut` (see `main/lib/browser-shortcuts.ts`) rather than a

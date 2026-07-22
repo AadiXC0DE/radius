@@ -1535,6 +1535,9 @@ function AddressBar({
       selection?: OmnibarOverlaySelection | null
       defaultIndex?: number | null
       defaultMatchChanged?: boolean
+      resultSeq?: number
+      sessionId?: string
+      done?: boolean
     } = {},
   ): Promise<boolean> => {
     if ('selection' in metadata) {
@@ -1574,6 +1577,9 @@ function AddressBar({
       selection,
       defaultIndex,
       defaultMatchChanged,
+      resultSeq: metadata.resultSeq,
+      sessionId: metadata.sessionId,
+      done: metadata.done,
     }).then((updated) => {
       recordBenchmarkDuration('addressBar.nativeOmnibar.updateOverlay.result', updateStartedAtMs, {
         promptId,
@@ -2380,6 +2386,9 @@ function AddressBar({
               selection: overlaySelectionFromSessionResult(event.result.selection, next),
               defaultIndex: defaultIndexFromSessionResult(event.result.defaultIndex),
               defaultMatchChanged: event.result.defaultMatchChanged !== false,
+              resultSeq: resultSeq ?? undefined,
+              sessionId,
+              done: event.result.done === true,
             })
             recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.processed', resultStartedAtMs, {
               done: event.result.done,

@@ -1,3 +1,6 @@
+// Deterministic test for the exact native inline-autocomplete stickiness
+// decision used by omnibar_overlay_bridge.mm.
+
 #import <Foundation/Foundation.h>
 
 #import "../src/omnibar_inline_stickiness.h"
@@ -24,6 +27,8 @@ int main() {
     Expect(!BSShouldPreserveInlineAutocompletion(NO, NO, @"re",
              @"release-kit.dev"),
       "inactive completion is not preserved");
+    Expect(!BSShouldPreserveInlineAutocompletion(NO, YES, @"", @""),
+      "empty typed input is not preserved");
     Expect(!BSShouldPreserveInlineAutocompletion(NO, YES, @"xy",
              @"release-kit.dev"),
       "non-prefix typed input rejects stale completion");
@@ -32,6 +37,8 @@ int main() {
       "equal values contain no completion tail");
     Expect(!BSShouldPreserveInlineAutocompletion(NO, YES, nil, @"release"),
       "nil typed input is safe");
+    Expect(!BSShouldPreserveInlineAutocompletion(NO, YES, @"re", nil),
+      "nil inline display is safe");
     Expect(BSOmnibarScopeStateMatches(@"", @"", @"", @"", @"", @""),
       "repeated empty scope metadata is unchanged");
     Expect(BSOmnibarScopeStateMatches(@"@history", @"History", @"Search history",
@@ -44,5 +51,7 @@ int main() {
              @"@history", @"History", @"Updated placeholder"),
       "scope metadata changes require input relayout");
   }
+  if (failures == 0)
+    fprintf(stdout, "omnibar-inline-stickiness: ALL PASSED\n");
   return failures == 0 ? 0 : 1;
 }

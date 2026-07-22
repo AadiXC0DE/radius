@@ -80,14 +80,40 @@ test('drag ghosts use the same trailing close presentation as hovered tabs', () 
 test('normal drag preview geometry preserves the asymmetric real-list insets', () => {
   assert.match(styles, /--tabs-sidebar-row-left-inset: 8px;/)
   assert.match(styles, /--tabs-sidebar-row-right-inset: 2px;/)
+  assert.match(styles, /--tabs-sidebar-group-tab-right-inset: 6px;/)
   assert.match(layoutModel, /normalLeftInset: 8,/)
   assert.match(layoutModel, /normalRightInset: 2,/)
+  assert.match(layoutModel, /groupedLeftInset: 40,/)
+  assert.match(layoutModel, /groupedRightInset: 8,/)
+  assert.match(layoutModel, /groupedRowLeftInset: 32,/)
+  assert.match(layoutModel, /groupedRowRightInset: 6,/)
 
+  assert.match(pointerFlow, /normalLeftInset/)
+  assert.match(pointerFlow, /normalRightInset/)
+  for (const source of [sidebar, dragGeometry]) {
+    assert.match(source, /resolveSidebarTabHorizontalGeometry/)
+  }
   for (const source of [sidebar, pointerFlow, dragGeometry]) {
-    assert.match(source, /normalLeftInset/)
-    assert.match(source, /normalRightInset/)
     assert.doesNotMatch(source, /groupListPaddingX/)
   }
+})
+
+test('drag ghost keeps source geometry only for lift, then follows canonical placement geometry', () => {
+  assert.match(
+    pointerFlow,
+    /const initialGhost = \{[\s\S]*?height: Math\.round\(current\.tabRect\.height\),[\s\S]*?shape: initialPreviewShape,[\s\S]*?width: Math\.round\(current\.tabRect\.width\),/,
+    'the threshold-crossing lift frame should start from the real source row geometry',
+  )
+  assert.match(
+    pointerFlow,
+    /const draggedSlotRect = readDragPreviewTargetScreenRect\(current\.tabId\)[\s\S]{0,500}?const clientRect = draggedSlotRect \? screenRectToClientRect\(draggedSlotRect\) : null[\s\S]{0,500}?shape: targetPreviewShape,[\s\S]{0,180}?width: clientRect\.width,/,
+    'live reorder frames should resize and reposition the ghost from the canonical target slot',
+  )
+  assert.doesNotMatch(
+    pointerFlow,
+    /resolveSidebarDragGhostPresentation(?:Rect|Shape)/,
+    'live reorder presentation must not replace target geometry with the lifted source shape',
+  )
 })
 
 test('drag layout debugging logs geometry without rendering visual overlays', () => {

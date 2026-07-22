@@ -1707,6 +1707,36 @@ export function handleSidebarTabPointerMove(
         debugState.transition = nextBoundaryTransition
       }
     }
+    if (dragDebugEnabled && boundaryTransitionChanged) {
+      const rawCandidateGroupId = rawDropTarget.targetGroup?.groupId ?? null
+      const leadingCandidateGroupId = leadingEdgeDropTarget.targetGroup?.groupId ?? null
+      const pendingCandidateGroupId = pendingMembership?.targetGroupId ?? null
+      const candidateGroupIds = new Set([
+        rawCandidateGroupId,
+        leadingCandidateGroupId,
+        pendingCandidateGroupId,
+      ].filter((groupId): groupId is string => groupId !== null))
+      if (candidateGroupIds.size > 1) {
+        const resultingOrderIndexSource = dropTarget.orderIndex === rawDropTarget.orderIndex
+          ? 'raw-center'
+          : dropTarget.orderIndex === leadingEdgeDropTarget.orderIndex
+            ? 'leading-edge'
+            : 'derived'
+        logSidebarDragDebug('move:placement-candidate-coherence', {
+          effectiveLeadingEdgeDropTarget: summarizeSidebarDropTarget(effectiveLeadingEdgeDropTarget),
+          effectiveRawDropTarget: summarizeSidebarDropTarget(effectiveRawDropTarget),
+          leadingEdgePlacementSlot: summarizeSidebarPlacementSlot(leadingEdgePlacementSlot),
+          pendingCandidateGroupId,
+          pendingMembership: summarizeSidebarPendingDrop(pendingMembership),
+          pointer: { x: roundDebugPx(event.clientX), y: roundDebugPx(event.clientY) },
+          rawPlacementSlot: summarizeSidebarPlacementSlot(rawPlacementSlot),
+          resultingDropTarget: summarizeSidebarDropTarget(dropTarget),
+          resultingOrderIndexSource,
+          slotMovementDirection,
+          tabId: current.tabId,
+        })
+      }
+    }
     if (dragDebugEnabled) {
       logSidebarDragDebug('move:normal-hysteresis-decision', {
         decision: {

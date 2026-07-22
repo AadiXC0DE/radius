@@ -64,6 +64,7 @@ export type SidebarDragMemory = {
 export type SidebarDragPolicy = {
   bottomEntryCenterInsetPx: number
   bottomExitCenterOffsetPx: number
+  bottomReentryCenterInsetPx: number
   topEntryCenterInsetPx: number
   topExitCenterInsetPx: number
   topPassThroughExitCenterInsetPx: number
@@ -80,6 +81,63 @@ export type SidebarDragGeometry = {
   projectedDraggedTabCenter: number
   projectedDraggedTabTop: number
   groupBoundaries: ReadonlyMap<string, SidebarGroupBoundary>
+}
+
+export function resolveSidebarExitedGroupMemoryState(input: {
+  direction: SidebarDragDirection
+  geometry: SidebarDragGeometry
+  memory: SidebarDragMemory
+  policy: SidebarDragPolicy
+}): {
+  hasActiveExitedGroupMemory: boolean
+  hasClearedExitedGroupInDirection: boolean
+  hasReenteredExitedGroup: boolean
+} {
+  const exitedGroupBoundary = input.memory.lastExitedGroupId
+    ? input.geometry.groupBoundaries.get(input.memory.lastExitedGroupId) ?? null
+    : null
+  const exitedGroupDirection = input.memory.lastExitedGroupDirection
+  const hasClearedExitedGroupInDirection =
+    input.memory.lastExitedGroupId !== null &&
+    exitedGroupDirection === input.direction &&
+    (
+      input.direction === 'up'
+        ? exitedGroupBoundary?.top !== null &&
+          exitedGroupBoundary?.top !== undefined &&
+          input.geometry.projectedDraggedTabBottom <= exitedGroupBoundary.top
+        : exitedGroupBoundary?.bottom !== null &&
+          exitedGroupBoundary?.bottom !== undefined &&
+          input.geometry.projectedDraggedTabTop >= exitedGroupBoundary.bottom
+    )
+  const hasReenteredExitedGroup =
+    input.memory.lastExitedGroupId !== null &&
+    (
+      exitedGroupDirection === 'up'
+        ? exitedGroupBoundary?.top !== null &&
+          exitedGroupBoundary?.top !== undefined &&
+          exitedGroupBoundary?.bottom !== null &&
+          exitedGroupBoundary?.bottom !== undefined &&
+          input.geometry.projectedDraggedTabCenter >=
+            exitedGroupBoundary.top + input.policy.topReentryCenterInsetPx &&
+          input.geometry.projectedDraggedTabCenter <= exitedGroupBoundary.bottom
+        : exitedGroupDirection === 'down'
+          ? exitedGroupBoundary?.bottom !== null &&
+            exitedGroupBoundary?.bottom !== undefined &&
+            exitedGroupBoundary?.top !== null &&
+            exitedGroupBoundary?.top !== undefined &&
+            input.geometry.projectedDraggedTabCenter <=
+              exitedGroupBoundary.bottom - input.policy.bottomReentryCenterInsetPx &&
+            input.geometry.projectedDraggedTabCenter >= exitedGroupBoundary.top
+          : false
+    )
+
+  return {
+    hasActiveExitedGroupMemory:
+      input.memory.lastExitedGroupId !== null &&
+      !hasClearedExitedGroupInDirection,
+    hasClearedExitedGroupInDirection,
+    hasReenteredExitedGroup,
+  }
 }
 
 export type SidebarDragPreparedLookup = {
@@ -897,24 +955,16 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     : activePreviewGroupId
       ? 'target'
       : 'outside'
-  const exitedGroupBoundary = input.memory.lastExitedGroupId
-    ? input.geometry.groupBoundaries.get(input.memory.lastExitedGroupId) ?? null
-    : null
-  const hasClearedExitedGroupInDirection =
-    input.memory.lastExitedGroupId !== null &&
-    input.memory.lastExitedGroupDirection === input.direction &&
-    (
-      input.direction === 'up'
-        ? exitedGroupBoundary?.top !== null &&
-          exitedGroupBoundary?.top !== undefined &&
-          input.geometry.projectedDraggedTabBottom <= exitedGroupBoundary.top
-        : exitedGroupBoundary?.bottom !== null &&
-          exitedGroupBoundary?.bottom !== undefined &&
-          input.geometry.projectedDraggedTabTop >= exitedGroupBoundary.bottom
-    )
-  const hasActiveExitedGroupMemory =
-    input.memory.lastExitedGroupId !== null &&
-    !hasClearedExitedGroupInDirection
+  const {
+    hasActiveExitedGroupMemory,
+    hasClearedExitedGroupInDirection,
+    hasReenteredExitedGroup,
+  } = resolveSidebarExitedGroupMemoryState({
+    direction: input.direction,
+    geometry: input.geometry,
+    memory: input.memory,
+    policy: input.policy,
+  })
   const isCrossGroupHandoff =
     input.pendingMembership?.targetGroupId !== null &&
     input.pendingMembership?.targetGroupId !== undefined &&
@@ -1038,12 +1088,12 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     : topBoundaryLine
   const shouldHoldCrossGroupNeutral =
     hasActiveExitedGroupMemory &&
-    input.memory.lastExitedGroupDirection === input.direction &&
+    input.memory.lastExitedGroupDirection !== null &&
     hasNoActivePendingGroup &&
     effectiveRawDropTarget.targetGroup &&
     effectiveRawDropTarget.targetGroup.groupId !== input.memory.lastExitedGroupId &&
     (
-      input.direction === 'up'
+      input.memory.lastExitedGroupDirection === 'up'
         ? targetGroupBoundary?.bottom !== null &&
           targetGroupBoundary?.bottom !== undefined &&
           input.geometry.projectedDraggedTabBottom > targetGroupBoundary.bottom
@@ -1053,7 +1103,7 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     )
   const shouldHoldExitedGroupNeutral =
     hasActiveExitedGroupMemory &&
-    input.memory.lastExitedGroupDirection === input.direction &&
+    !hasReenteredExitedGroup &&
     hasNoActivePendingGroup &&
     effectiveRawDropTarget.targetGroup?.groupId === input.memory.lastExitedGroupId
   const isPendingInEffectiveRawTarget =

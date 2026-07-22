@@ -438,10 +438,9 @@ function updateRegistration(): void {
   }
   if (!extensionCommandShortcutProvider || !actualFocusedBrowserShellWindow) return
   for (const shortcut of extensionCommandShortcutProvider.list()) {
-    if (!shortcut.accelerator || globalShortcut.isRegistered(shortcut.accelerator)) {
-      continue
-    }
+    if (!shortcut.accelerator) continue
     try {
+      if (globalShortcut.isRegistered(shortcut.accelerator)) continue
       const registered = globalShortcut.register(shortcut.accelerator, () => {
         extensionCommandShortcutProvider?.execute(shortcut)
       })

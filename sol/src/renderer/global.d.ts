@@ -2,6 +2,7 @@ import type {
   NativeAutocompletePopupEvent,
   NativeAutocompletePopupOptions,
 } from '@shared/contracts/native-autocomplete'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -766,6 +767,14 @@ declare global {
 
   interface BrowserShellBenchmarkBridge {
     snapshot: () => BrowserShellBenchmarkTabSnapshot[]
+    attachProjectToNewtab: (request: {
+      browserTabId: number
+      projectPath: string
+      projectLabel?: string
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    }) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     openTabSet: (
       request: BrowserShellBenchmarkOpenTabSetRequest,
     ) => Promise<BrowserShellBenchmarkOpenTabSetResponse>
