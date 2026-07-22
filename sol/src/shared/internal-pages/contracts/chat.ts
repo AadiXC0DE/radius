@@ -222,7 +222,11 @@ export interface ChatPageSnapshot {
 }
 
 export type ChatPageCommand =
-  | { type: 'ready'; chatId: string | null }
+  | {
+      type: 'ready'
+      chatId: string | null
+      presentationGeneration?: string | null
+    }
   | { type: 'open-side-panel'; chatId: string }
   | {
       type: 'send'

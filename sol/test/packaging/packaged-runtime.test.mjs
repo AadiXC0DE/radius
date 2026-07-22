@@ -87,6 +87,38 @@ test('packaged runtime verifier rejects an app missing the Sol Core extension', 
   assert.match(result.stderr, /Sol Core extension.*missing/)
 })
 
+test('packaged runtime verifier rejects a Sol WebUI page with a missing referenced script', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
+  const appPath = createFixture(fixtureRoot, 'arm64')
+  rmSync(
+    path.join(
+      appPath,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked',
+      'out',
+      'sol-webui-resources',
+      'pages',
+      'chat',
+      'assets',
+      'index.js',
+    ),
+  )
+
+  const result = spawnSync(process.execPath, [
+    scriptPath,
+    appPath,
+    '--arch',
+    'arm64',
+    '--skip-execute',
+  ], {
+    encoding: 'utf8',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Sol WebUI chat page referenced asset.*index\.js.*missing/)
+})
+
 test('packaged runtime verifier rejects an app missing bundled Codex', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')

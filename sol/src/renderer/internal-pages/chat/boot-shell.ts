@@ -34,6 +34,7 @@ import {
   registerPrelaunchComposerTextarea,
   setPrelaunchComposerComposing,
 } from './prelaunch-composer'
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 
 const BOOT_SHELL_ELEMENT_ID = 'sol-chat-boot-shell'
 
@@ -59,7 +60,6 @@ const COMPOSER_FOCUS_HINT = '⌘E to focus'
 const MODEL_SELECTOR_LABEL = 'Opus'
 const EFFORT_LEVEL_LABEL = 'Extra High'
 const EFFORT_TOTAL_BARS = 4
-const EFFORT_FILLED_BARS = 4
 
 // Mirrors BASE_HEIGHT_PX in packages/chat-ui/src/composer/TipTapEditor.tsx.
 const COMPOSER_BASE_HEIGHT_PX = 32
@@ -139,10 +139,19 @@ const SOL_LOGO_MARK_SVG =
 
 // Static replica of ThinkingLevelIndicatorIcon (ChatInput.tsx): 4 bars,
 // heights 5/8/11/14px, filled bars use the accent send background.
-function effortIndicatorIconMarkup(): string {
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;')
+}
+
+function effortIndicatorIconMarkup(filledBars: number): string {
   let bars = ''
   for (let index = 0; index < EFFORT_TOTAL_BARS; index += 1) {
-    const filled = index < EFFORT_FILLED_BARS
+    const filled = index < Math.max(0, Math.min(EFFORT_TOTAL_BARS, filledBars))
     bars +=
       `<span class="w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out ${
         filled ? 'bg-[var(--chat-input-send-bg)] opacity-100' : 'bg-[var(--chat-toolbar-icon)] opacity-25'
@@ -153,12 +162,13 @@ function effortIndicatorIconMarkup(): string {
 
 // Static replica of the closed ModelSelector trigger (ModelSelector.tsx,
 // grouped-picker presentation: plain model label + chevron).
-function modelSelectorMarkup(): string {
+function modelSelectorMarkup(label: string): string {
+  const safeLabel = escapeHtml(label)
   return (
     `<div class="min-w-0 shrink-0"><div class="group relative min-w-0">`
     + `<button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Select model" `
     + `class="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800">`
-    + `<span class="truncate text-neutral-800 dark:text-neutral-100">${MODEL_SELECTOR_LABEL}</span>`
+    + `<span class="truncate text-neutral-800 dark:text-neutral-100">${safeLabel}</span>`
     + CHEVRON_DOWN_SMALL_ICON
     + `</button></div></div>`
   )
@@ -168,21 +178,26 @@ function modelSelectorMarkup(): string {
 // (presentation="indicator" interaction="cycle" in ChatInput.tsx). The label
 // renders plainly (no `-enter` animation class): the boot shell is a settled
 // still frame.
-function effortIndicatorMarkup(): string {
+function effortIndicatorMarkup(label: string, bars: number): string {
+  const safeLabel = escapeHtml(label)
   return (
     `<div class="group relative shrink-0">`
-    + `<button type="button" aria-label="Adjust thinking level: ${EFFORT_LEVEL_LABEL}" style="background-color:transparent" `
+    + `<button type="button" aria-label="Adjust thinking level: ${safeLabel}" style="background-color:transparent" `
     + `class="inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent">`
     + `<span class="inline-flex min-w-0 items-center gap-2">`
-    + `<span class="flex shrink-0 items-center justify-center h-4 w-[22px] text-current opacity-75">${effortIndicatorIconMarkup()}</span>`
+    + `<span class="flex shrink-0 items-center justify-center h-4 w-[22px] text-current opacity-75">${effortIndicatorIconMarkup(bars)}</span>`
     + `<span class="chat-input-thinking-level-label-slot">`
-    + `<span class="chat-input-thinking-level-label-sizer" aria-hidden="true">${EFFORT_LEVEL_LABEL}</span>`
-    + `<span>${EFFORT_LEVEL_LABEL}</span>`
+    + `<span class="chat-input-thinking-level-label-sizer" aria-hidden="true">${safeLabel}</span>`
+    + `<span>${safeLabel}</span>`
     + `</span></span></button></div>`
   )
 }
 
-function composerCardMarkup(): string {
+function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): string {
+  const modelLabel = presentationSeed?.runtime.modelLabel ?? MODEL_SELECTOR_LABEL
+  const intelligenceLabel = presentationSeed?.runtime.intelligenceLabel ?? EFFORT_LEVEL_LABEL
+  const intelligenceBars = presentationSeed?.runtime.intelligenceBars ?? EFFORT_TOTAL_BARS
+  const showIntelligence = presentationSeed?.runtime.showIntelligence !== false
   return (
     `<div class="pointer-events-auto relative mx-auto w-full max-w-3xl">`
     + `<div data-chat-input-drop-zone="" class="rounded-2xl transition-colors">`
@@ -203,8 +218,8 @@ function composerCardMarkup(): string {
     + `<button type="button" aria-label="Add context" title="Add context" `
     + `class="inline-flex items-center justify-center size-8 rounded-full text-[var(--chat-toolbar-icon)] transition-colors">${PLUS_ICON}</button>`
     + `</div>`
-    + modelSelectorMarkup()
-    + effortIndicatorMarkup()
+    + modelSelectorMarkup(modelLabel)
+    + (showIntelligence ? effortIndicatorMarkup(intelligenceLabel, intelligenceBars) : '')
     + `</div>`
     + `<div class="flex shrink-0 items-center justify-end gap-1">`
     + `<button type="button" disabled data-sol-boot-composer-send="" aria-label="Send message" `
@@ -240,7 +255,10 @@ function startScreenMarkup(): string {
   )
 }
 
-function bootShellMarkup(startSurface: boolean): string {
+function bootShellMarkup(
+  startSurface: boolean,
+  presentationSeed?: NewtabPresentationSeed | null,
+): string {
   const surfaceClass = startSurface
     ? 'internal-chat-surface internal-chat-surface--start'
     : 'internal-chat-surface'
@@ -259,7 +277,7 @@ function bootShellMarkup(startSurface: boolean): string {
     + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup() : ''}</div>`
     + `<div data-chat-input-frame="" class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 pt-4" style="bottom:0px">`
     + `<div aria-hidden="true" data-chat-input-frame-underlay="" class="pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#000000] top-[24px]"></div>`
-    + composerCardMarkup()
+    + composerCardMarkup(presentationSeed)
     + (startSurface ? startProjectControlsMarkup() : '')
     + `</div>`
     + `</div>`
@@ -380,7 +398,10 @@ function syncBootShellInputFrameGeometry(container: HTMLElement): void {
  * `#app`). Removed via `dismissPrelaunchBootShell()` once the app's composer
  * has adopted the buffered input.
  */
-export function mountChatBootShell(options: { startSurface: boolean }): void {
+export function mountChatBootShell(options: {
+  startSurface: boolean
+  presentationSeed?: NewtabPresentationSeed | null
+}): void {
   if (document.getElementById(BOOT_SHELL_ELEMENT_ID)) return
 
   const container = document.createElement('div')
@@ -388,10 +409,11 @@ export function mountChatBootShell(options: { startSurface: boolean }): void {
   container.style.position = 'fixed'
   container.style.inset = '0'
   container.style.zIndex = '9999'
-  for (const [name, value] of accentStyleVars(DEFAULT_INTERNAL_CHAT_ACCENT)) {
+  const accent = options.presentationSeed?.profile.colorHex ?? DEFAULT_INTERNAL_CHAT_ACCENT
+  for (const [name, value] of accentStyleVars(accent)) {
     container.style.setProperty(name, value)
   }
-  container.innerHTML = bootShellMarkup(options.startSurface)
+  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed)
 
   const handleResize = () => syncBootShellInputFrameGeometry(container)
 

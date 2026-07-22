@@ -54,6 +54,8 @@ Thumbs.db
 !.agents/skills/sol-chat-surface-bindings/**
 !.agents/skills/sol-newtab-presentation-prewarm-resolver/
 !.agents/skills/sol-newtab-presentation-prewarm-resolver/**
+!.agents/skills/sol-packaged-chat-newtab-resolver/
+!.agents/skills/sol-packaged-chat-newtab-resolver/**
 !.agents/skills/sol-agent-harnesses/
 !.agents/skills/sol-agent-harnesses/**
 !.agents/skills/macos-isolated-drag-capture/

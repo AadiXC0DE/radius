@@ -1273,8 +1273,8 @@ export class TabManager {
    * accounting and write no history (chrome-extension URLs are not
    * recordable either way).
    */
-  createDetachedWarmNewtabSurface(): WebContentsHandle {
-    const targetUrl = this.resolveLoadTarget(this.defaultUrl)
+  createDetachedWarmNewtabSurface(url = this.defaultUrl): WebContentsHandle {
+    const targetUrl = this.resolveLoadTarget(url)
     const nativeMetadata = metadataWithSolCoreSurfaceInstance(undefined, targetUrl)
     return getWebContentsNamespace().create({
       url: targetUrl,

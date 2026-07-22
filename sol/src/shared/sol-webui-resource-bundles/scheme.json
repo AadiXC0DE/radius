@@ -1,0 +1,10 @@
+{
+  "scheme": "sol",
+  "privileges": {
+    "standard": true,
+    "secure": true,
+    "supportFetchAPI": true,
+    "corsEnabled": true,
+    "codeCache": true
+  }
+}

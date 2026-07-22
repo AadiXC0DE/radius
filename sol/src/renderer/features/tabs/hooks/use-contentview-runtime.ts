@@ -16,6 +16,10 @@ import {
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
 import {
+  withNewtabPresentationSeed,
+  type NewtabPresentationSeed,
+} from '@shared/internal-pages/newtab-presentation-seed'
+import {
   parseSolCoreSurfaceUrl,
 } from '@shared/sol-core-surfaces'
 import { isChatPageUrl } from '@shared/chat/chat-url'
@@ -2007,11 +2011,15 @@ function toUserFacingNavigationHistory(
 
 function resolveNavigationHistoryLoadUrls(
   navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+  presentationSeed?: NewtabPresentationSeed | null,
 ): BrowserShellPersistedNavigationHistory | undefined {
   if (!navigationHistory) return undefined
   let changed = false
   const entries = navigationHistory.entries.map((entry) => {
-    const url = resolveInternalPageAlias(entry.url)
+    const resolvedUrl = resolveInternalPageAlias(entry.url)
+    const url = isChatPageUrl(resolvedUrl)
+      ? withNewtabPresentationSeed(resolvedUrl, presentationSeed)
+      : resolvedUrl
     if (url === entry.url) return entry
     changed = true
     return { ...entry, url }
@@ -2019,13 +2027,22 @@ function resolveNavigationHistoryLoadUrls(
   return changed ? { ...navigationHistory, entries } : navigationHistory
 }
 
+function withCurrentNewtabPresentation(
+  url: string,
+  presentationSeed?: NewtabPresentationSeed | null,
+): string {
+  return isChatPageUrl(url) ? withNewtabPresentationSeed(url, presentationSeed) : url
+}
+
 function resolvePersistedSnapshotLoadUrls(
   snapshot: PersistedTabGroupsSnapshot,
+  presentationSeed?: NewtabPresentationSeed | null,
 ): PersistedTabGroupsSnapshot {
   let changed = false
   const tabs = snapshot.tabs.map((tab) => {
-    const url = resolveInternalPageAlias(tab.url)
-    const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
+    const resolvedUrl = resolveInternalPageAlias(tab.url)
+    const url = withCurrentNewtabPresentation(resolvedUrl, presentationSeed)
+    const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory, presentationSeed)
     const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(tab.metadata, url)
     const tabChanged = url !== tab.url ||
       navigationHistory !== tab.navigationHistory ||
@@ -2597,6 +2614,7 @@ export function useContentViewRuntime(options: {
   onRestoreSnapshotConsumed?: () => void
   getTabChatRestoreMetadata?: (tab: BrowserTab) => PersistedTabChatRestoreMetadata | null | undefined
   onRestoredTabSnapshotEntries?: (entries: RestoredTabSnapshotEntry[]) => void
+  newtabPresentationSeed?: NewtabPresentationSeed | null
 }) {
   const {
     initialUrl,
@@ -2611,7 +2629,14 @@ export function useContentViewRuntime(options: {
     onRestoreSnapshotConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries,
+    newtabPresentationSeed = null,
   } = options
+  const initialLoadUrl = React.useMemo(() => {
+    const resolved = resolveInternalPageAlias(initialUrl)
+    return isChatPageUrl(resolved)
+      ? withNewtabPresentationSeed(resolved, newtabPresentationSeed)
+      : resolved
+  }, [initialUrl, newtabPresentationSeed])
   const managerRef = React.useRef<TabManager | null>(null)
   const devToolsModePreference = useDevToolsModePreference()
   const managerConfigRef = React.useRef<{
@@ -3028,14 +3053,14 @@ export function useContentViewRuntime(options: {
     managerConfigRef.current.allowChromeSettings !== managerConfig.allowChromeSettings ||
     managerConfigRef.current.allowChromeWebUI !== managerConfig.allowChromeWebUI
   ) {
-    managerRef.current = new TabManager({ defaultUrl: initialUrl, ...managerConfig })
+    managerRef.current = new TabManager({ defaultUrl: initialLoadUrl, ...managerConfig })
     managerConfigRef.current = managerConfig
   }
 
   const manager = managerRef.current
   React.useLayoutEffect(() => {
-    manager.setDefaultUrl(initialUrl)
-  }, [initialUrl, manager])
+    manager.setDefaultUrl(initialLoadUrl)
+  }, [initialLoadUrl, manager])
 
   const managerSnapshot = useTabManagerSnapshot(manager)
   const hasManagedAnyTabRef = React.useRef(false)
@@ -4932,7 +4957,7 @@ export function useContentViewRuntime(options: {
       const initialSnapshot = consumeInitialTabSessionSnapshot()
       const rawExplicitSnapshot = initialSnapshot ?? parsePersistedSnapshotValue(restoreSnapshot)
       const explicitSnapshot = rawExplicitSnapshot
-        ? resolvePersistedSnapshotLoadUrls(rawExplicitSnapshot)
+        ? resolvePersistedSnapshotLoadUrls(rawExplicitSnapshot, newtabPresentationSeed)
         : null
       const explicitActiveIndex = explicitSnapshot?.tabs.findIndex((tab) => tab.id === explicitSnapshot.activeTabId) ?? 0
       const normalizedExplicitActiveIndex = explicitActiveIndex >= 0 ? explicitActiveIndex : 0
@@ -5146,7 +5171,7 @@ export function useContentViewRuntime(options: {
           return true
         }
 
-        const wc = manager.open(initialUrl)
+        const wc = manager.open(initialLoadUrl)
         const nextLayout = tabSlotsFromTabIds([wc.id], wc.id, tabSlotsRef.current)
         activeTabIdRef.current = wc.id
         setActiveTabId(wc.id)
@@ -5180,7 +5205,7 @@ export function useContentViewRuntime(options: {
             : []
           if (snapshot?.groups.length) {
             try {
-              const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
+              const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot, newtabPresentationSeed), {
                 partition: manager.partition,
                 allowPopups: true,
                 allowChromeHistory,
@@ -5211,13 +5236,13 @@ export function useContentViewRuntime(options: {
               return areTabGroupsEqual(prev, nextGroups) ? prev : nextGroups
             })
           }
-          const wc = manager.open(initialUrl)
+          const wc = manager.open(initialLoadUrl)
           activeTabIdRef.current = wc.id
           setActiveTabId(wc.id)
           syncTabs({}, wc.id)
           return
         }
-        const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
+        const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot, newtabPresentationSeed), {
           partition: manager.partition,
           allowPopups: true,
           allowChromeHistory,
@@ -5348,11 +5373,11 @@ export function useContentViewRuntime(options: {
         restoreInFlightRef.current = false
       }
     }
-    const wc = manager.open(initialUrl)
+    const wc = manager.open(initialLoadUrl)
     setActiveTabId(wc.id)
     syncTabs({}, wc.id)
     return undefined
-  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialUrl, manager, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, setTabSlots, syncTabs, webContentsReady])
+  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, setTabSlots, syncTabs, webContentsReady])
 
   const promoteTabToFullscreenSlot = React.useCallback((tabId: number) => {
     const orderedTabIds = manager.list().map((handle) => handle.id)
@@ -7251,7 +7276,10 @@ export function useContentViewRuntime(options: {
 
       const target = resolveTargetUrl(rawValue, initialUrl)
       if (!target) return null
-      const loadTarget = resolveInternalPageAlias(target)
+      const loadTarget = withCurrentNewtabPresentation(
+        resolveInternalPageAlias(target),
+        newtabPresentationSeed,
+      )
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       clearAutoLastTabReplacement('tab-address-load', wc.id)
 
@@ -7287,6 +7315,7 @@ export function useContentViewRuntime(options: {
       clearDeferredNewtabForNavigation,
       getTargetWebContents,
       initialUrl,
+      newtabPresentationSeed,
       scheduleActiveContentViewFocus,
     ],
   )
@@ -7298,7 +7327,10 @@ export function useContentViewRuntime(options: {
 
       const target = resolveTargetUrl(rawValue, initialUrl)
       if (!target) return null
-      const loadTarget = resolveInternalPageAlias(target)
+      const loadTarget = withCurrentNewtabPresentation(
+        resolveInternalPageAlias(target),
+        newtabPresentationSeed,
+      )
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       clearAutoLastTabReplacement('tab-address-replace', wc.id)
       const typed = wc as BrowserWebContentsHandle
@@ -7363,7 +7395,7 @@ export function useContentViewRuntime(options: {
       })
       return isChatRouteTransition ? toUserFacingInternalPageUrl(wc.url) : displayTarget
     },
-    [activeTabId, clearAutoLastTabReplacement, getTargetWebContents, initialUrl, loadAddress, scheduleActiveContentViewFocus, syncTabs],
+    [activeTabId, clearAutoLastTabReplacement, getTargetWebContents, initialUrl, loadAddress, newtabPresentationSeed, scheduleActiveContentViewFocus, syncTabs],
   )
 
   const reload = React.useCallback((opts?: { bypassCache?: boolean } & BrowserTabActionOptions) => {
@@ -7477,7 +7509,10 @@ export function useContentViewRuntime(options: {
       const isBlankTabCreation = trimmedRawValue.length === 0
       const target = resolveTargetUrl(trimmedRawValue, initialUrl)
       if (!target) return null
-      const loadTarget = resolveInternalPageAlias(target)
+      const loadTarget = withCurrentNewtabPresentation(
+        resolveInternalPageAlias(target),
+        newtabPresentationSeed,
+      )
       // Active newtab creates use the same native model as Cmd+T: the tab is
       // born at the resolved newtab URL with its surface metadata already
       // stamped. Do not route active tabs through the blank prewarm/deferred
@@ -7539,6 +7574,7 @@ export function useContentViewRuntime(options: {
       initialUrl,
       logTabSelectionDebug,
       manager,
+      newtabPresentationSeed,
       scheduleActiveContentViewFocus,
       scheduleBlankTabAddressBarFocus,
       syncTabs,
@@ -7561,7 +7597,10 @@ export function useContentViewRuntime(options: {
       const isBlankTabCreation = trimmedRawValue.length === 0
       const target = resolveTargetUrl(trimmedRawValue, initialUrl)
       if (!target) return null
-      const loadTarget = resolveInternalPageAlias(target)
+      const loadTarget = withCurrentNewtabPresentation(
+        resolveInternalPageAlias(target),
+        newtabPresentationSeed,
+      )
       // Active newtab creates use the same native model as Cmd+T: the tab is
       // born at the resolved newtab URL with its surface metadata already
       // stamped. Do not route active tabs through the blank prewarm/deferred
@@ -7788,6 +7827,7 @@ export function useContentViewRuntime(options: {
       initialUrl,
       logTabSelectionDebug,
       manager,
+      newtabPresentationSeed,
       scheduleActiveContentViewFocus,
       scheduleBlankTabAddressBarFocus,
       scheduleDeferredSyncTabs,
@@ -7852,23 +7892,35 @@ export function useContentViewRuntime(options: {
   const warmNewtabDepsRef = React.useRef({ adoptWarmNewtabSurfaceNow, createOrAdoptActiveTab })
   warmNewtabDepsRef.current = { adoptWarmNewtabSurfaceNow, createOrAdoptActiveTab }
   React.useEffect(() => {
-    if (!enabled || !webContentsReady) return
+    if (!enabled || !webContentsReady || !newtabPresentationSeed) return
     const warmSurfaceApi = window.browserShell?.warmNewtabSurface
-    if (!warmSurfaceApi || warmSurfaceApi.isDisabled?.()) return
+    if (!warmSurfaceApi) return
+    warmSurfaceApi.notifyAvailability?.({
+      ready: false,
+      presentationSeed: newtabPresentationSeed,
+    })
+    if (warmSurfaceApi.isDisabled?.()) return
     if (typeof window.webContents?.promoteDetachedTab !== 'function') return
     // Only the sol-core chat surface participates: the handshake resets a
     // stateful chat app, so shells whose newtab target is anything else
     // keep the cold path.
-    const newtabTarget = resolveInternalPageAlias(initialUrl || '')
+    const newtabTarget = withCurrentNewtabPresentation(
+      resolveInternalPageAlias(initialUrl || ''),
+      newtabPresentationSeed,
+    )
     if (parseSolCoreSurfaceUrl(newtabTarget)?.surfaceName !== 'chat') return
 
     const keeper = new WarmNewtabSurfaceKeeper<WarmNewtabRuntimeHandle>({
-      createSurface: () => manager.createDetachedWarmNewtabSurface() as WarmNewtabRuntimeHandle,
+      createSurface: () => manager.createDetachedWarmNewtabSurface(newtabTarget) as WarmNewtabRuntimeHandle,
       adoptSurface: (handle) => warmNewtabDepsRef.current.adoptWarmNewtabSurfaceNow(handle),
       installHostBridge: (handle) => installSolCoreSurfaceHostApiBridge(
         handle as Parameters<typeof installSolCoreSurfaceHostApiBridge>[0],
       ),
-      onAvailabilityChanged: (ready) => warmSurfaceApi.notifyAvailability?.(ready),
+      presentationGeneration: newtabPresentationSeed.generation,
+      onAvailabilityChanged: (ready) => warmSurfaceApi.notifyAvailability?.({
+        ready,
+        presentationSeed: newtabPresentationSeed,
+      }),
     })
     warmNewtabKeeperRef.current = keeper
     keeper.ensureWarmSurface()
@@ -7901,8 +7953,12 @@ export function useContentViewRuntime(options: {
         warmNewtabKeeperRef.current = null
       }
       keeper.dispose()
+      warmSurfaceApi.notifyAvailability?.({
+        ready: false,
+        presentationSeed: newtabPresentationSeed,
+      })
     }
-  }, [enabled, initialUrl, manager, webContentsReady])
+  }, [enabled, initialUrl, manager, newtabPresentationSeed, webContentsReady])
 
   const createBlankTabs = React.useCallback(
     async (count: number): Promise<number[]> => {
@@ -7910,7 +7966,10 @@ export function useContentViewRuntime(options: {
       if (!webContentsReady || requestedCount <= 0) return []
       const target = resolveTargetUrl('', initialUrl)
       if (!target) return []
-      const loadTarget = resolveInternalPageAlias(target)
+      const loadTarget = withCurrentNewtabPresentation(
+        resolveInternalPageAlias(target),
+        newtabPresentationSeed,
+      )
       const nativeLoadTarget = DEFERRED_NEWTAB_PLACEHOLDER_URL
       // Every burst tab carries its native deferred target. Chromium keeps
       // background tabs at about:blank and consumes that target on first
@@ -8113,6 +8172,7 @@ export function useContentViewRuntime(options: {
       clearAutoLastTabReplacement,
       initialUrl,
       manager,
+      newtabPresentationSeed,
       scheduleBlankTabAddressBarFocus,
       scheduleDeferredSyncTabs,
       setTabSlots,
@@ -8129,12 +8189,15 @@ export function useContentViewRuntime(options: {
       if (!target) {
         return null
       }
-      const loadTarget = resolveInternalPageAlias(target)
+      const loadTarget = withCurrentNewtabPresentation(
+        resolveInternalPageAlias(target),
+        newtabPresentationSeed,
+      )
       clearAutoLastTabReplacement('split-tab-created')
       const wc = manager.open(loadTarget, { active: false })
       return wc
     },
-    [clearAutoLastTabReplacement, initialUrl, manager, webContentsReady],
+    [clearAutoLastTabReplacement, initialUrl, manager, newtabPresentationSeed, webContentsReady],
   )
 
   const markSplitLayoutMutationQuietWindow = React.useCallback(() => {
@@ -8457,7 +8520,7 @@ export function useContentViewRuntime(options: {
         let restoredGroups = restoreTabGroupsFromSnapshot(snapshot, [])
         if (snapshot.groups.length > 0) {
           try {
-            const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
+            const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot, newtabPresentationSeed), {
               partition: manager.partition,
               allowPopups: true,
               allowChromeHistory,
@@ -8485,7 +8548,7 @@ export function useContentViewRuntime(options: {
         return []
       }
 
-      const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
+      const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot, newtabPresentationSeed), {
         partition: manager.partition,
         allowPopups: true,
         allowChromeHistory,
@@ -8568,7 +8631,7 @@ export function useContentViewRuntime(options: {
       syncTabs({}, restoredActiveId)
       return restoredIds
     },
-    [allowChromeHistory, allowChromeSettings, allowChromeWebUI, manager, setTabSlots, syncTabs],
+    [allowChromeHistory, allowChromeSettings, allowChromeWebUI, manager, newtabPresentationSeed, setTabSlots, syncTabs],
   )
 
   const restoreRecentlyClosedEntry = React.useCallback(

@@ -20,6 +20,9 @@ import { promisify } from 'node:util'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import { registerSolWebUiSchemeBeforeReady } from '@main/features/sol-webui-resource-bundles/register-scheme'
+
+registerSolWebUiSchemeBeforeReady()
 
 const execFileAsync = promisify(execFile)
 
@@ -516,6 +519,11 @@ import {
   metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   resolveInternalPageAlias,
 } from '@shared/internal-pages/urls'
+import {
+  parseNewtabPresentationSeed,
+  withNewtabPresentationSeed,
+  type NewtabPresentationSeed,
+} from '@shared/internal-pages/newtab-presentation-seed'
 import { SOL_CORE_EXTENSION_ID } from '@shared/sol-core-surfaces'
 import {
   EXTENSION_CONFIRM_INSTALL_CHANNEL,
@@ -736,7 +744,6 @@ import {
   loadSolCoreExtensionForProfile,
   loadSolCoreExtensionForProfiles,
 } from '@main/features/sol-core-surfaces/loader'
-import { scheduleChatSurfaceCodeCacheWarmup } from '@main/features/sol-core-surfaces/chat-surface-code-cache-warmup'
 import {
   registerSolWebUiResourceBundlesForProfile,
   registerSolWebUiResourceBundlesForProfiles,
@@ -1206,32 +1213,40 @@ function focusedBrowserShellWindowForShortcut(options: { targetWindow?: BrowserW
 // falls back to the unchanged native immediate-load create.
 // Protocol: @shared/tabs/warm-newtab-surface.
 
-const warmNewtabReadyByShellWebContentsId = new Map<number, boolean>()
+type WarmNewtabRendererState = {
+  ready: boolean
+  presentationSeed: NewtabPresentationSeed | null
+}
+
+const warmNewtabStateByShellWebContentsId = new Map<number, WarmNewtabRendererState>()
 const warmNewtabCleanupInstalledShellWebContentsIds = new Set<number>()
 const pendingWarmNewtabAdoptRequests = new Map<string, NodeJS.Timeout>()
 
 function registerWarmNewtabSurfaceHandlers(): void {
   ipcMain.on(WARM_NEWTAB_AVAILABILITY_CHANNEL, (event, payload: WarmNewtabAvailabilityPayload) => {
     const sender = event.sender
-    if (payload?.ready === true) {
-      warmNewtabReadyByShellWebContentsId.set(sender.id, true)
-      if (!warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) {
-        warmNewtabCleanupInstalledShellWebContentsIds.add(sender.id)
-        const clear = (): void => {
-          warmNewtabReadyByShellWebContentsId.delete(sender.id)
-        }
-        // A destroyed or reloading shell has no keeper listening anymore; a
-        // stale 'ready' would swallow a Cmd+T until the safety timer fires.
-        sender.once('destroyed', () => {
-          warmNewtabCleanupInstalledShellWebContentsIds.delete(sender.id)
-          clear()
-        })
-        sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-          if (isMainFrame && !isInPlace) clear()
-        })
+    const existing = warmNewtabStateByShellWebContentsId.get(sender.id)
+    const presentationSeed = parseNewtabPresentationSeed(payload?.presentationSeed)
+      ?? existing?.presentationSeed
+      ?? null
+    warmNewtabStateByShellWebContentsId.set(sender.id, {
+      ready: payload?.ready === true,
+      presentationSeed,
+    })
+    if (!warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) {
+      warmNewtabCleanupInstalledShellWebContentsIds.add(sender.id)
+      const clear = (): void => {
+        warmNewtabStateByShellWebContentsId.delete(sender.id)
       }
-    } else {
-      warmNewtabReadyByShellWebContentsId.delete(sender.id)
+      // A destroyed or reloading shell has no keeper listening anymore; a
+      // stale 'ready' would swallow a Cmd+T until the safety timer fires.
+      sender.once('destroyed', () => {
+        warmNewtabCleanupInstalledShellWebContentsIds.delete(sender.id)
+        clear()
+      })
+      sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace) clear()
+      })
     }
   })
   ipcMain.on(WARM_NEWTAB_ADOPT_RESULT_CHANNEL, (_event, payload: WarmNewtabAdoptResultPayload) => {
@@ -1256,10 +1271,14 @@ function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): boolean {
   if (isWarmNewtabSurfaceDisabled()) return false
   if (window.isDestroyed()) return false
   const shellWebContents = window.webContents
-  if (warmNewtabReadyByShellWebContentsId.get(shellWebContents.id) !== true) return false
+  const state = warmNewtabStateByShellWebContentsId.get(shellWebContents.id)
+  if (state?.ready !== true) return false
   // Consume optimistically: the keeper re-reports availability after the
   // adopt/refill, so a burst's later presses use the native path.
-  warmNewtabReadyByShellWebContentsId.delete(shellWebContents.id)
+  warmNewtabStateByShellWebContentsId.set(shellWebContents.id, {
+    ...state,
+    ready: false,
+  })
   warmNewtabAdoptRequestSequence += 1
   const requestId = `warm-newtab:${window.id}:${warmNewtabAdoptRequestSequence}:${Date.now()}`
   const timer = setTimeout(() => {
@@ -1290,6 +1309,10 @@ function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): boolean {
   return true
 }
 
+function newtabPresentationSeedForWindow(window: BrowserWindow): NewtabPresentationSeed | null {
+  return warmNewtabStateByShellWebContentsId.get(window.webContents.id)?.presentationSeed ?? null
+}
+
 function createNativeBlankBrowserTab(
   window: BrowserWindow,
   options: { active?: boolean } = {},
@@ -1303,7 +1326,10 @@ function createNativeBlankBrowserTab(
     throw new Error('This Electron build does not expose BrowserWindow.createBrowserTab().')
   }
 
-  const targetUrl = resolveInternalPageAlias(NEWTAB_URL)
+  const targetUrl = withNewtabPresentationSeed(
+    resolveInternalPageAlias(NEWTAB_URL),
+    newtabPresentationSeedForWindow(window),
+  )
   const active = options.active !== false
   const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(undefined, targetUrl)
   const cause = newTabShortcutCause('main.shortcut.tabs.new')
@@ -1341,7 +1367,10 @@ function createNativeBlankBrowserTabs(window: BrowserWindow, count: number): boo
     throw new Error('This Electron build does not expose BrowserWindow.createBrowserTabs().')
   }
 
-  const targetUrl = resolveInternalPageAlias(NEWTAB_URL)
+  const targetUrl = withNewtabPresentationSeed(
+    resolveInternalPageAlias(NEWTAB_URL),
+    newtabPresentationSeedForWindow(window),
+  )
   const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(undefined, targetUrl)
   const cause = newTabShortcutCause('main.shortcut.tabs.new-burst', normalizedCount)
   // Every burst tab is created at its real newtab URL. The ACTIVE tab loads
@@ -2738,11 +2767,6 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     })
   }
   refreshApplicationMenu()
-  // Pre-produce the V8 code cache for the chat/newtab surface in this
-  // profile's partition so even the session's first Cmd+T skips the JS
-  // parse/compile cost. One-shot per partition; starts after a delay so it
-  // never competes with window startup or session restore.
-  scheduleChatSurfaceCodeCacheWarmup(profileRegistry.getProfile(profileId))
   startupDebug('main:create-and-register-window:end', {
     profileId,
     windowId: window.id,

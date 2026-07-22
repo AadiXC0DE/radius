@@ -3,6 +3,7 @@ import type {
   NativeAutocompletePopupOptions,
 } from '@shared/contracts/native-autocomplete'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -1838,7 +1839,10 @@ declare global {
       getContentViewKeybindingsPreloadPath: () => string
       warmNewtabSurface?: {
         isDisabled?: () => boolean
-        notifyAvailability?: (ready: boolean) => void
+        notifyAvailability?: (payload: {
+          ready: boolean
+          presentationSeed?: NewtabPresentationSeed
+        }) => void
         notifyAdoptResult?: (payload: { requestId: string; outcome: 'adopted' | 'fallback' }) => void
         onAdoptRequest?: (
           callback: (payload: { requestId: string }) => void,

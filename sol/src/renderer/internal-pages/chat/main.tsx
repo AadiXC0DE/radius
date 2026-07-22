@@ -27,6 +27,7 @@ import {
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
@@ -238,7 +239,10 @@ function logDefaultBrowserPromptDebug(message: string, detail?: unknown): void {
 }
 
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
-const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
+const BOOTSTRAP_PRESENTATION_SEED = (
+  window as Window & { __solNewtabPresentationSeed?: NewtabPresentationSeed }
+).__solNewtabPresentationSeed ?? null
+const DEFAULT_INTERNAL_CHAT_ACCENT = BOOTSTRAP_PRESENTATION_SEED?.profile.colorHex ?? '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 // Long enough for slow turn starts (model spin-up, permission prompts); a
 // wedge only resolves this way when a drained send truly went nowhere.
@@ -1017,7 +1021,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     setProjectAttachment,
     applyGlobalSnapshot,
     applyTabSnapshot,
-  } = useNewtabSnapshot(info)
+  } = useNewtabSnapshot(info, BOOTSTRAP_PRESENTATION_SEED)
   newtabSnapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
 
   const postChatCommand = React.useCallback((command: ChatPageCommand) => {
@@ -1103,14 +1107,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const handleWarmNewtabAdoptCommit = React.useCallback(
     (_payload: { adoptId: string; browserTabId: number }) => {
       clearWarmAdoptReadyRetries()
-      postChatCommand({ type: 'ready', chatId })
+      postChatCommand({
+        type: 'ready',
+        chatId,
+        presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+      })
       focusChatInput()
       // Bounded re-announce in case the bridge install races the commit; a
       // delivered snapshot stops the retries.
       for (const delayMs of [150, 450, 1050]) {
         const timer = window.setTimeout(() => {
           if (snapshotForWarmAdoptRef.current) return
-          postChatCommand({ type: 'ready', chatId })
+          postChatCommand({
+            type: 'ready',
+            chatId,
+            presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+          })
         }, delayMs)
         warmAdoptReadyRetryTimersRef.current.push(timer)
       }
@@ -1171,7 +1183,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [])
 
   React.useEffect(() => {
-    postChatCommand({ type: 'ready', chatId })
+    postChatCommand({
+      type: 'ready',
+      chatId,
+      presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+    })
   }, [chatId, postChatCommand])
 
   React.useEffect(() => {

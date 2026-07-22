@@ -49,8 +49,8 @@ export const WARM_NEWTAB_PAGE_ADOPT_ACK_CHANNEL = 'newtab:adopt-ack'
 export const WARM_NEWTAB_PAGE_ADOPT_COMMIT_CHANNEL = 'newtab:adopt-commit'
 
 /**
- * Opt-out mirroring SOL_DISABLE_CHAT_SURFACE_WARMUP: set to '1' to disable
- * the warm surface keeper and the main-process adopt handoff entirely
+ * Set to '1' to disable the warm surface keeper and the main-process adopt
+ * handoff entirely
  * (Cmd+T then always uses the immediate-load + boot-shell path).
  */
 export const WARM_NEWTAB_SURFACE_DISABLE_ENV = 'SOL_DISABLE_WARM_NEWTAB_SURFACE'
@@ -60,6 +60,7 @@ export const WARM_NEWTAB_ADOPT_ACK_TIMEOUT_MS = 100
 
 export interface WarmNewtabAvailabilityPayload {
   ready: boolean
+  presentationSeed?: NewtabPresentationSeed
 }
 
 export interface WarmNewtabAdoptRequestPayload {
@@ -90,3 +91,4 @@ export function isWarmNewtabSurfaceDisabled(
   const resolved = env ?? (typeof process !== 'undefined' ? process.env : undefined)
   return resolved?.[WARM_NEWTAB_SURFACE_DISABLE_ENV] === '1'
 }
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'

@@ -38,6 +38,7 @@
     "lint:native:fix": "node ./scripts/lint-native-sources.mjs --changed --fix",
     "lint:release-packaging": "node ./scripts/lint-release-packaging.mjs",
     "verify:packaged-runtime": "node ./scripts/verify-packaged-runtime.mjs",
+    "verify:packaged-chat-newtab": "node ./scripts/verify-packaged-chat-newtab.mjs",
     "native:clangd": "node ./scripts/write-native-compile-flags.mjs",
     "test": "pnpm test:content-blocking && pnpm test:passwords && pnpm test:pip && pnpm test:profiles && pnpm test:replay && pnpm test:observability && pnpm test:settings && pnpm test:updates && pnpm test:project-git && pnpm test:worktrees && pnpm test:browser-harness && pnpm test:browser-surfaces && pnpm test:tab-layout && pnpm test:chat-streaming && pnpm test:chat-blobs && pnpm test:windows && pnpm test:extensions && pnpm test:release-packaging",
     "test:content-blocking": "tsx --test test/content-blocking/*.test.ts",
