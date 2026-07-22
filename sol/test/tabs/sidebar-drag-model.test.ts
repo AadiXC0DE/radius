@@ -21,6 +21,7 @@ import {
   resolvePinnedSourceNormalHitTestY,
   resolveSidebarDragIntentDirection,
   resolveSidebarDragLeadingEdgeY,
+  resolveSidebarExitedGroupMemoryState,
   resolveSidebarGroupAcceptedTargetReorder,
   resolveSidebarGroupBlockTargetResolveDirection,
   resolveSidebarGroupSourceBandCrossing,
@@ -46,11 +47,43 @@ const GROUP_LAST_ROW_MARGIN = 8
 const policy: SidebarDragPolicy = {
   bottomEntryCenterInsetPx: -14,
   bottomExitCenterOffsetPx: -12,
+  bottomReentryCenterInsetPx: 24,
   topEntryCenterInsetPx: -18,
   topExitCenterInsetPx: 17,
   topPassThroughExitCenterInsetPx: 17,
   topReentryCenterInsetPx: 29,
 }
+
+test('exited-group memory requires a distinct inward crossing before reentry', () => {
+  const groupBoundaries = new Map([['g', { bottom: 605, top: 457 }]])
+  const outside = resolveSidebarExitedGroupMemoryState({
+    direction: 'up',
+    geometry: {
+      groupBoundaries,
+      projectedDraggedTabBottom: 631.00390625,
+      projectedDraggedTabCenter: 614.00390625,
+      projectedDraggedTabTop: 597.00390625,
+    },
+    memory: { lastExitedGroupDirection: 'down', lastExitedGroupId: 'g' },
+    policy,
+  })
+  const reentered = resolveSidebarExitedGroupMemoryState({
+    direction: 'up',
+    geometry: {
+      groupBoundaries,
+      projectedDraggedTabBottom: 597,
+      projectedDraggedTabCenter: 580,
+      projectedDraggedTabTop: 563,
+    },
+    memory: { lastExitedGroupDirection: 'down', lastExitedGroupId: 'g' },
+    policy,
+  })
+
+  assert.equal(outside.hasActiveExitedGroupMemory, true)
+  assert.equal(outside.hasReenteredExitedGroup, false)
+  assert.equal(reentered.hasActiveExitedGroupMemory, true)
+  assert.equal(reentered.hasReenteredExitedGroup, true)
+})
 
 test('normal list drags use the movement leading edge', () => {
   assert.equal(
@@ -3209,7 +3242,7 @@ test('same-group top drag keeps the first in-group slot when leading edge reache
   })
 })
 
-test('simulation: source-group bottom exit and re-entry share one live layout line', () => {
+test('simulation: source-group bottom exit and re-entry use distinct live layout lines', () => {
   type LiveEntry = {
     leaves: { tabId: number }[]
     slotId: string
@@ -3391,7 +3424,12 @@ test('simulation: source-group bottom exit and re-entry share one live layout li
   assert.deepEqual(step(state, bottomExitLine, 'down').targetGroup, { groupId: 'G1', tabIndex: 1 })
   assert.equal(step(state, bottomExitLine + 1, 'down').targetGroup, null)
   assert.equal(step(state, bottomExitLine + 1, 'up').targetGroup, null)
-  assert.deepEqual(step(state, bottomExitLine, 'up').targetGroup, { groupId: 'G1', tabIndex: 1 })
+  assert.equal(step(state, bottomExitLine, 'up').targetGroup, null)
+  const reentryFrame = buildLiveFrame(state)
+  const reentryBoundary = groupBoundariesForFrame(reentryFrame, state.groups).get('G1')
+  assert.ok(reentryBoundary?.bottom !== null && reentryBoundary?.bottom !== undefined)
+  const bottomReentryLine = reentryBoundary.bottom - policy.bottomReentryCenterInsetPx
+  assert.deepEqual(step(state, bottomReentryLine, 'up').targetGroup, { groupId: 'G1', tabIndex: 0 })
 })
 
 test('simulation: empty last-tab placeholder only re-enters while held over the header', () => {

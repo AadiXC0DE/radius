@@ -93,13 +93,35 @@ test('route-8 read cutover cannot conceal divergence or fallback', () => {
   assert.match(storeSource, /divergences: selection\.comparison\?\.divergences \?\? \[\]/)
   assert.match(storeSource, /\.route8-diagnostics\.json/)
   assert.match(storeSource, /const keepLegacyWriter = readMode !== 'bridge'/)
-  assert.match(storeSource, /if \(!keepLegacyWriter\) removeLegacySnapshotFiles\(profileId\)/)
+  assert.match(storeSource, /if \(!verification\.trigger\) \{\s*removeLegacySnapshotFiles\(profileId\)/)
   assert.match(storeSource, /native-migration-readback-diverged/)
   assert.match(
     storeSource,
     /compareTabSessionSnapshots\(migratedSnapshot, legacySnapshot\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
     'legacy files may be retired only after native readback is equivalent',
   )
+
+  const profileWriter = storeSource.slice(
+    storeSource.indexOf('function writeProfileSnapshot('),
+    storeSource.indexOf('function clearProfileSnapshot('),
+  )
+  assert.match(
+    profileWriter,
+    /writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], normalized\)[\s\S]*browserSession\.setBrowserTabSession\([\s\S]*verifyNativeProfileSnapshotWrite\(browserSession, normalized\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
+    'bridge writes must keep the current legacy snapshot until native readback is equivalent',
+  )
+
+  const windowWriter = storeSource.slice(
+    storeSource.indexOf('function writeProfileWindowSnapshot('),
+    storeSource.indexOf('function readProfileSnapshot(', storeSource.indexOf('function writeProfileWindowSnapshot(')),
+  )
+  assert.match(
+    windowWriter,
+    /writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)[\s\S]*browserSession\.setBrowserTabSessionWindow\([\s\S]*verifyNativeProfileSnapshotWrite\(browserSession, profileSnapshotForFile\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
+    'window writes must keep the current legacy snapshot until native readback is equivalent',
+  )
+  assert.match(storeSource, /native-profile-\$\{verification\.trigger\}/)
+  assert.match(storeSource, /native-window-\$\{verification\.trigger\}/)
 })
 
 test('renderer startup and restored-tab bootstrap cannot strand the static splash', () => {

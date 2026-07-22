@@ -71,3 +71,21 @@ test('extension command shortcuts stay routed while an owned popup has focus', (
   assert.match(actionsSource, /const ownerWindow = getFocusedBrowserShellWindow\(\)/)
   assert.match(actionsSource, /const ownerWindow = focused\?\.ownerWindow \?\? findHostBrowserShellWindow\(\)/)
 })
+
+test('malformed extension accelerators cannot escape the registration guard', () => {
+  const shortcutsSource = source('src/main/lib/browser-shortcuts.ts')
+  const extensionLoop = shortcutsSource.slice(
+    shortcutsSource.indexOf('for (const shortcut of extensionCommandShortcutProvider.list())'),
+    shortcutsSource.indexOf('\n  }\n}', shortcutsSource.indexOf('for (const shortcut of extensionCommandShortcutProvider.list())')),
+  )
+
+  const tryIndex = extensionLoop.indexOf('try {')
+  const lookupIndex = extensionLoop.indexOf('globalShortcut.isRegistered(shortcut.accelerator)')
+  const registerIndex = extensionLoop.indexOf('globalShortcut.register(shortcut.accelerator')
+  const catchIndex = extensionLoop.indexOf('} catch (error) {')
+
+  assert.ok(tryIndex >= 0, 'extension accelerator handling should be guarded')
+  assert.ok(lookupIndex > tryIndex, 'accelerator parsing during isRegistered must be guarded')
+  assert.ok(registerIndex > lookupIndex, 'registration should follow the guarded availability check')
+  assert.ok(catchIndex > registerIndex, 'one catch should contain both native accelerator calls')
+})

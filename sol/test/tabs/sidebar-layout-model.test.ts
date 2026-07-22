@@ -25,6 +25,8 @@ import {
   resolvePreparedSidebarBlockDragComparison,
   resolvePreparedSidebarBlockTargetIndex,
   resolvePreparedSidebarSlotDropTarget,
+  resolveSidebarTabHorizontalGeometry,
+  SIDEBAR_LAYOUT_METRICS,
   sidebarSlotKey,
   sidebarSlotTabIds,
   type PreparedSidebarBlockItem,
@@ -118,6 +120,56 @@ function layout(
     slots,
   })
 }
+
+test('grouped ghost geometry matches the settled tab from either layout base', () => {
+  const sectionGeometry = resolveSidebarTabHorizontalGeometry({
+    base: 'section',
+    baseWidth: 220,
+    baseX: 0,
+    shape: 'grouped',
+  })
+  const groupRowGeometry = resolveSidebarTabHorizontalGeometry({
+    base: 'group-row',
+    baseWidth: 210,
+    baseX: 8,
+    shape: 'grouped',
+  })
+
+  assert.deepEqual(sectionGeometry, {
+    leftInset: 40,
+    rightInset: 8,
+    width: 172,
+    x: 40,
+  })
+  assert.deepEqual(groupRowGeometry, {
+    leftInset: 32,
+    rightInset: 6,
+    width: 172,
+    x: 40,
+  })
+  assert.equal(
+    SIDEBAR_LAYOUT_METRICS.groupedLeftInset,
+    SIDEBAR_LAYOUT_METRICS.normalLeftInset + SIDEBAR_LAYOUT_METRICS.groupedRowLeftInset,
+  )
+  assert.equal(
+    SIDEBAR_LAYOUT_METRICS.groupedRightInset,
+    SIDEBAR_LAYOUT_METRICS.normalRightInset + SIDEBAR_LAYOUT_METRICS.groupedRowRightInset,
+  )
+})
+
+test('normal ghost geometry remains the full regular tab border box', () => {
+  assert.deepEqual(resolveSidebarTabHorizontalGeometry({
+    base: 'section',
+    baseWidth: 220,
+    baseX: 0,
+    shape: 'normal',
+  }), {
+    leftInset: 8,
+    rightInset: 2,
+    width: 210,
+    x: 8,
+  })
+})
 
 function fakeTransformElement() {
   const removedProperties: string[] = []

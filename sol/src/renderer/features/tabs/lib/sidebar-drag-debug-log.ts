@@ -49,6 +49,7 @@ function sidebarDragDebugHypothesisId(event: string): SidebarDragDebugHypothesis
   }
   if (
     event.includes('boundary') ||
+    event.includes('candidate-coherence') ||
     event.includes('group-decision') ||
     event.includes('pin-state') ||
     event.includes('surface-change') ||

@@ -104,6 +104,41 @@ test('session equivalence identifies order, history, group, split, pin, and acti
   assert.ok(comparison.divergences.some((entry) => entry.path.includes('layout')))
 })
 
+test('session equivalence rejects native snapshots that drop chat restore metadata', () => {
+  const legacy = snapshot({
+    windows: [{
+      ...snapshot().windows[0],
+      tabs: snapshot().windows[0].tabs.map((tab, index) => index === 1
+        ? {
+            ...tab,
+            url: 'sol://chat/?id=chat%3Arestore-regression',
+            metadata: {
+              sol: {
+                chat: {
+                  conversationId: 'chat:restore-regression',
+                  profileId: 'default',
+                },
+              },
+            },
+          }
+        : tab),
+    }],
+  })
+  const native = snapshot({
+    windows: [{
+      ...legacy.windows[0],
+      tabs: legacy.windows[0].tabs.map((tab) => {
+        const { metadata: _metadata, ...withoutMetadata } = tab
+        return withoutMetadata
+      }),
+    }],
+  })
+
+  const comparison = compareTabSessionSnapshots(native, legacy)
+  assert.equal(comparison.equivalent, false)
+  assert.ok(comparison.divergences.some((entry) => entry.path.includes('metadata')))
+})
+
 test('bridge reads require equivalence and fall back to the legacy snapshot on divergence', () => {
   const legacy = snapshot()
   const native = snapshot({ lastActiveWindowId: null })

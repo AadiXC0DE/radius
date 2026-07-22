@@ -240,6 +240,27 @@ async function seedLegacyTabSession(userDataDir, targetCount) {
   return filePath
 }
 
+async function seedNativeFrozenBlankChatSession(userDataDir) {
+  const filePath = join(userDataDir, 'Partitions', 'profile-default', 'BrowserTabSession.json')
+  await mkdir(dirname(filePath), { recursive: true })
+  await writeFile(filePath, `${JSON.stringify({
+    version: 1,
+    windows: [{
+      id: 'window-native-frozen-chat',
+      updatedAt: Date.now(),
+      tabs: [{
+        url: 'sol://chat/',
+        title: 'Chat',
+        frozen: true,
+      }],
+      groups: [],
+      activeTabIndex: 0,
+    }],
+    lastActiveWindowId: 'window-native-frozen-chat',
+  })}\n`, 'utf8')
+  return filePath
+}
+
 function discoverPnpmCommand() {
   const candidates = [
     process.env.PNPM,
@@ -282,7 +303,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
     BROWSER_SHELL_USER_DATA_DIR: userDataDir,
     BROWSER_SHELL_SKIP_STARTUP_NUX: '1',
     BSHELL_TEST_BRIDGE: '1',
-    SOL_ELECTRON_EXEC_PATH: electronPath,
+    ...(electronPath ? { SOL_ELECTRON_EXEC_PATH: electronPath } : {}),
     REMOTE_DEBUGGING_PORT: String(cdpPort),
     ELECTRON_ENABLE_LOGGING: '1',
     ELECTRON_CLI_ARGS: JSON.stringify([
@@ -310,12 +331,23 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_OVERRIDE_DIST_PATH
 
-  const child = spawn(discoverPnpmCommand(), ['dev'], {
-    cwd: solRoot,
-    env,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  const packagedAppExecPath = process.env.SOL_PACKAGED_APP_EXEC_PATH
+  const child = packagedAppExecPath
+    ? spawn(resolve(packagedAppExecPath), [
+        `--remote-debugging-port=${cdpPort}`,
+        '--disable-features=CalculateNativeWinOcclusion',
+      ], {
+        cwd: dirname(resolve(packagedAppExecPath)),
+        env,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    : spawn(discoverPnpmCommand(), ['dev'], {
+        cwd: solRoot,
+        env,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', (chunk) => { stdout += chunk.toString() })
@@ -408,6 +440,7 @@ function snapshotSummaryScript() {
       ids: [...snapshot.ids],
       revision: snapshot.revision,
       urls: snapshot.states.map((state) => state.url ?? null),
+      metadata: snapshot.states.map((state) => state.metadata ?? null),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
       openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
@@ -500,6 +533,27 @@ function seedSessionScript(scenario) {
       }
       snapshot = ns.getCurrentWindowSnapshot()
     }
+    if (options.chatConversation) {
+      const conversation = options.chatConversation
+      window.localStorage.setItem('browser-shell.chat.host.v2', JSON.stringify({
+        projectsById: {},
+        conversationsByScopeId: {
+          'e2e:restored-chat': [{
+            id: conversation.id,
+            label: conversation.label,
+            labelSource: 'user',
+            createdAt: conversation.createdAt,
+            lastUsedAt: conversation.createdAt,
+          }],
+        },
+        conversationHistoryByScopeId: {},
+        activeConversationIdByBrowserTabId: {},
+        tabExtrasById: {},
+        runtimeByConversationId: {},
+        dismissedCurrentTabByConversationId: {},
+        displayedCurrentTabByConversationId: {},
+      }))
+    }
     const histories = snapshot.handles.map((handle) => ({
       id: handle.id,
       activeIndex: handle.navigationHistory.getActiveIndex(),
@@ -509,6 +563,7 @@ function seedSessionScript(scenario) {
       created,
       ids: [...snapshot.ids],
       urls: snapshot.states.map((state) => state.url ?? null),
+      metadata: snapshot.states.map((state) => state.metadata ?? null),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
       openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
@@ -519,6 +574,55 @@ function seedSessionScript(scenario) {
       validation: snapshot.validation,
     }
   }})(${JSON.stringify(scenario)})`
+}
+
+function probeChatSurfacesScript(options) {
+  return `(${async (probeOptions) => {
+    const ns = window.webContents
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    const probeHandle = async (handle) => {
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.activate-chat-probe',
+        operations: [{ type: 'activateTab', tab: handle.id }],
+      })
+      for (let poll = 0; poll < 200; poll += 1) {
+        const snapshot = ns.getCurrentWindowSnapshot()
+        const state = snapshot.states.find((candidate) => candidate.id === handle.id)
+        if (state?.ready === true && state.loading !== true) break
+        await sleep(50)
+      }
+      let result = null
+      for (let poll = 0; poll < 200; poll += 1) {
+        result = await handle.executeJavaScript("(() => ({ href: window.location.href, bodyText: document.body?.innerText?.slice(0, 500) ?? '', hasStartScreen: Boolean(document.querySelector('.internal-chat-start-screen')), hasChatSurface: Boolean(document.querySelector('.internal-chat-surface')), hasComposer: Boolean(document.querySelector('[contenteditable=\\\"true\\\"], textarea')) }))()")
+        if (result?.hasChatSurface && result?.hasComposer) break
+        if (String(result?.bodyText ?? '').includes('Chat not found')) break
+        await sleep(50)
+      }
+      return { id: handle.id, ...result }
+    }
+
+    const initialSnapshot = ns.getCurrentWindowSnapshot()
+    const initial = []
+    for (const handle of initialSnapshot.handles) {
+      const state = initialSnapshot.states.find((candidate) => candidate.id === handle.id)
+      if (String(state?.url ?? handle.url ?? '').startsWith('sol://chat/')) {
+        initial.push(await probeHandle(handle))
+      }
+    }
+
+    const created = ns.applyTabTransaction({
+      label: 'restored-session-population-e2e.create-fresh-chat-probe',
+      operations: [{
+        type: 'createTab',
+        ref: 'fresh-chat',
+        options: { url: 'sol://chat/', active: true, reusePrewarmed: false },
+      }],
+    })
+    const freshId = created?.createdTabIds?.['fresh-chat'] ?? created?.snapshot?.activeTabId
+    const freshHandle = ns.getCurrentWindowSnapshot().handles.find((handle) => handle.id === freshId)
+    const fresh = freshHandle ? await probeHandle(freshHandle) : null
+    return { initial, fresh, expectedConversationId: probeOptions.conversationId }
+  }})(${JSON.stringify(options)})`
 }
 
 function findSessionFiles(userDataDir) {
@@ -667,9 +771,12 @@ async function waitForPersistedCount(userDataDir, minimumCount) {
 }
 
 async function runRestoreScenario(scenario) {
-  const electronPath = discoverElectronPath()
+  const electronPath = process.env.SOL_PACKAGED_APP_EXEC_PATH ? null : discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), `sol-restored-session-e2e-${scenario.name}-`))
   await seedAuthenticatedSolProfile(userDataDir, `restored_session_${scenario.name}`)
+  if (scenario.preseedNativeFrozenBlankChat === true) {
+    await seedNativeFrozenBlankChatSession(userDataDir)
+  }
   const seededLegacyFile = scenario.preseedLegacy === true
     ? await seedLegacyTabSession(userDataDir, scenario.targetCount)
     : null
@@ -691,6 +798,30 @@ async function runRestoreScenario(scenario) {
   }
 
   try {
+    if (scenario.preseedNativeFrozenBlankChat === true) {
+      await launchAndConnect()
+      const restored = await hostClient.evaluate(snapshotSummaryScript())
+      const probe = await hostClient.evaluate(probeChatSurfacesScript({ conversationId: null }), {
+        awaitPromise: true,
+      })
+      const bare = probe.initial.find((entry) => !String(entry.href).includes('id='))
+      const context = (message) => [
+        `[${scenario.name}] ${message}`,
+        `snapshot: ${JSON.stringify(restored)}`,
+        `probe: ${JSON.stringify(probe)}`,
+        'restore markers:',
+        ...extractRestoreMarkers(app.output()),
+      ].join('\n')
+      assert.equal(restored.ids.length, 1, context('native frozen fixture should restore one tab'))
+      assert.ok(bare, context('native frozen fixture should restore the bare chat route'))
+      assert.equal(bare.hasStartScreen, true, context('restored frozen chat should render the new-chat start screen'))
+      assert.equal(bare.hasChatSurface, true, context('restored frozen chat should render the chat surface'))
+      assert.equal(bare.hasComposer, true, context('restored frozen chat should render the composer'))
+      assert.ok(probe.fresh, context('fresh chat tab should be created after native frozen restore'))
+      assert.equal(probe.fresh.hasStartScreen, true, context('fresh chat tab should render the new-chat start screen'))
+      return
+    }
+
     // Seed run: build the session shape, wait for it to persist, quit.
     await launchAndConnect()
     const seeded = await hostClient.evaluate(seedSessionScript(scenario), { awaitPromise: true })
@@ -802,6 +933,39 @@ async function runRestoreScenario(scenario) {
         context('route-8 bridge must not record divergence or automatic fallback'),
       )
 
+      if (scenario.verifyChatSurfaces === true) {
+        const probe = await hostClient.evaluate(probeChatSurfacesScript({
+          conversationId: scenario.chatConversation.id,
+        }), { awaitPromise: true })
+        const bare = probe.initial.find((entry) => !String(entry.href).includes('id='))
+        const restoredConversation = probe.initial.find((entry) => (
+          decodeURIComponent(String(entry.href)).includes(scenario.chatConversation.id)
+        ))
+        const restoredConversationMetadata = restored.metadata.find((metadata) => (
+          metadata?.sol?.chat?.conversationId === scenario.chatConversation.id
+        ))
+
+        assert.ok(bare, context(`restored session should contain a bare chat start page: ${JSON.stringify(probe)}`))
+        assert.equal(bare.hasStartScreen, true, context(`restored bare chat should render the new-chat start screen: ${JSON.stringify(probe)}`))
+        assert.equal(bare.hasChatSurface, true, context(`restored bare chat should render the chat surface: ${JSON.stringify(probe)}`))
+        assert.equal(bare.hasComposer, true, context(`restored bare chat should render the composer: ${JSON.stringify(probe)}`))
+
+        assert.ok(restoredConversation, context(`restored conversation route should keep its chat id: ${JSON.stringify(probe)}`))
+        assert.equal(
+          String(restoredConversation.bodyText).includes('Chat not found'),
+          false,
+          context(`restored conversation should resolve from durable chat state: ${JSON.stringify(probe)}`),
+        )
+        assert.equal(restoredConversation.hasChatSurface, true, context(`restored conversation should render the chat surface: ${JSON.stringify(probe)}`))
+        assert.equal(restoredConversation.hasComposer, true, context(`restored conversation should render the composer: ${JSON.stringify(probe)}`))
+        assert.ok(restoredConversationMetadata, context(`native session metadata should retain the restored conversation id: ${JSON.stringify(restored.metadata)}`))
+
+        assert.ok(probe.fresh, context(`creating a fresh chat tab should return a live handle: ${JSON.stringify(probe)}`))
+        assert.equal(probe.fresh.hasStartScreen, true, context(`fresh chat tab should render the new-chat start screen: ${JSON.stringify(probe)}`))
+        assert.equal(probe.fresh.hasChatSurface, true, context(`fresh chat tab should render the chat surface: ${JSON.stringify(probe)}`))
+        assert.equal(probe.fresh.hasComposer, true, context(`fresh chat tab should render the composer: ${JSON.stringify(probe)}`))
+      }
+
       if (cycle < scenario.cycles) {
         // Let the restored session re-persist before the next cycle so a
         // restore -> save round trip that drops tabs is caught.
@@ -873,6 +1037,31 @@ const SCENARIOS = [
     groupCount: 0,
     activateMiddle: true,
     cycles: 1,
+  },
+  {
+    name: 'chat-surface-recovery',
+    targetCount: 2,
+    urls: ['sol://chat/?id=chat%3Ae2e-restored'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: true,
+    cycles: 1,
+    verifyChatSurfaces: true,
+    chatConversation: {
+      id: 'chat:e2e-restored',
+      label: 'Restored E2E chat',
+      createdAt: 1_750_000_000_000,
+    },
+  },
+  {
+    name: 'native-frozen-blank-chat',
+    targetCount: 1,
+    urls: ['sol://chat/'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 0,
+    preseedNativeFrozenBlankChat: true,
   },
   {
     name: 'double-cycle',
