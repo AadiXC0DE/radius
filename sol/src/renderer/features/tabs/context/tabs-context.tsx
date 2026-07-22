@@ -23,6 +23,8 @@ import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
 import { applyBenchmarkPermissionPolicy } from '@renderer/features/tabs/lib/benchmark-permission-policy'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import { buildNewtabPresentationSeed } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
   browserHostTabFromBrowserTab,
   useActiveTabHostSync,
@@ -1130,6 +1132,13 @@ export function TabsContextProvider({
   initialUrl?: string
 }) {
   const currentProfile = useCurrentProfile()
+  const settingsPreferences = useSettingsPreferencesSnapshot()
+  const newtabPresentationSeed = React.useMemo(
+    () => currentProfile
+      ? buildNewtabPresentationSeed(currentProfile, settingsPreferences)
+      : null,
+    [currentProfile, settingsPreferences],
+  )
   const importedRestoreSnapshot = React.useMemo(
     () => importedTabsSnapshotToTabSessionSnapshot(currentProfile?.pendingImportedTabsSnapshot),
     [currentProfile?.pendingImportedTabsSnapshot],
@@ -1176,6 +1185,7 @@ export function TabsContextProvider({
     onRestoreSnapshotConsumed: handleImportedTabsConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries: handleRestoredTabSnapshotEntries,
+    newtabPresentationSeed,
   })
   const runtimeTabs = runtime.browser.tabs
   const switchRuntimeTab = runtime.switchTab

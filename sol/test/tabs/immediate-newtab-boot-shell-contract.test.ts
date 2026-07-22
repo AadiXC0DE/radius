@@ -184,6 +184,7 @@ test('Electron fork honors backgroundColor from the holder webPreferences featur
 
 test('boot shell renders the settled composer replica: model pill, effort indicator, focus hint', () => {
   const bootShell = readRepoFile('src/renderer/internal-pages/chat/boot-shell.ts')
+  const boot = readRepoFile('src/renderer/internal-pages/chat/boot.ts')
 
   assert.match(bootShell, /const COMPOSER_FOCUS_HINT = '⌘E to focus'/)
   assert.match(bootShell, /data-sol-boot-composer-focus-hint/)
@@ -191,6 +192,12 @@ test('boot shell renders the settled composer replica: model pill, effort indica
   assert.match(bootShell, /aria-label="Select model"/)
   assert.match(bootShell, /chat-input-thinking-level-label-slot/)
   assert.match(bootShell, /function effortIndicatorIconMarkup/)
+  assert.match(bootShell, /presentationSeed\?\.runtime\.modelLabel/)
+  assert.match(bootShell, /presentationSeed\?\.runtime\.intelligenceLabel/)
+  assert.match(bootShell, /presentationSeed\?\.profile\.colorHex/)
+  assert.match(boot, /readNewtabPresentationSeedFromUrl/)
+  assert.match(boot, /readCachedNewtabPresentationSeed/)
+  assert.match(boot, /stripNewtabPresentationSeedFromUrl/)
   // Geometry mirrors useInputFrameHeightVar so the composer/logo land on the
   // app's measured positions, not the CSS fallback constants.
   assert.match(bootShell, /function syncBootShellInputFrameGeometry/)

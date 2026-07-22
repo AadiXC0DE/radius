@@ -12,6 +12,7 @@ import {
 } from '../../src/shared/tabs/warm-newtab-surface.ts'
 
 type Listener = (payload: unknown) => void
+const PRESENTATION_GENERATION = 'presentation:test'
 
 class FakeSurfaceHandle implements WarmNewtabSurfaceHandle {
   readonly id: number
@@ -123,6 +124,7 @@ function createHarness(options: { ackTimeoutMs?: number; adoptSurfaceError?: Err
         harness.hostBridgeCleanups.push(handle)
       }
     },
+    presentationGeneration: PRESENTATION_GENERATION,
     onAvailabilityChanged: (ready) => {
       harness.availability.push(ready)
     },
@@ -144,7 +146,11 @@ function createHarness(options: { ackTimeoutMs?: number; adoptSurfaceError?: Err
 }
 
 function hydrate(handle: FakeSurfaceHandle): void {
-  handle.emit('chat:command', { type: 'ready', chatId: null })
+  handle.emit('chat:command', {
+    type: 'ready',
+    chatId: null,
+    presentationGeneration: PRESENTATION_GENERATION,
+  })
 }
 
 test('spawns off the interaction path and reports availability only after page hydration', () => {
@@ -160,6 +166,26 @@ test('spawns off the interaction path and reports availability only after page h
   assert.deepEqual(harness.availability, [])
 
   hydrate(harness.handles[0])
+  assert.equal(harness.keeper.isReady(), true)
+  assert.deepEqual(harness.availability, [true])
+})
+
+test('does not expose a hydrated surface carrying a stale presentation generation', () => {
+  const harness = createHarness()
+  harness.keeper.ensureWarmSurface()
+  harness.runIdle()
+  const surface = harness.handles[0]
+
+  surface.emit('chat:command', {
+    type: 'ready',
+    chatId: null,
+    presentationGeneration: 'presentation:stale',
+  })
+
+  assert.equal(harness.keeper.isReady(), false)
+  assert.deepEqual(harness.availability, [])
+
+  hydrate(surface)
   assert.equal(harness.keeper.isReady(), true)
   assert.deepEqual(harness.availability, [true])
 })

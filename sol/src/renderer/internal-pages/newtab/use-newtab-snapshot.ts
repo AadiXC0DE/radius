@@ -26,6 +26,7 @@ import {
   type NewtabGlobalSnapshot,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
 import {
   skillToCommandSuggestion,
@@ -101,7 +102,10 @@ function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {
   }
 }
 
-export function useNewtabSnapshot(info: ProjectAttachmentSource) {
+export function useNewtabSnapshot(
+  info: ProjectAttachmentSource,
+  presentationSeed?: NewtabPresentationSeed | null,
+) {
   const settingsPreferences = useSettingsPreferencesSnapshot()
   const settingsRuntimeSnapshot = React.useMemo(
     () => runtimeGlobalSnapshotFromSettings(settingsPreferences),
@@ -109,6 +113,9 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   )
   const [global, setGlobalState] = React.useState<NewtabGlobalSnapshot>(() => ({
     ...EMPTY_GLOBAL,
+    ...(presentationSeed
+      ? { defaultRuntimeSelection: presentationSeed.runtime.selection }
+      : {}),
     ...(settingsPreferences.hydrated ? settingsRuntimeSnapshot : {}),
   }))
   // True once a real source's values are actually IN `global`. Until then it
@@ -121,10 +128,14 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   // setGlobalState so there is no commit where the gate is open but the
   // values are still the fallbacks.
   const [settingsApplied, setSettingsApplied] = React.useState(
+    () => settingsPreferences.hydrated || Boolean(presentationSeed),
+  )
+  const [authoritativeSettingsApplied, setAuthoritativeSettingsApplied] = React.useState(
     () => settingsPreferences.hydrated,
   )
   const [hostGlobalApplied, setHostGlobalApplied] = React.useState(false)
   const runtimeDefaultsReady = settingsApplied || hostGlobalApplied
+  const runtimeDefaultsAuthoritative = authoritativeSettingsApplied || hostGlobalApplied
   const [tab, setTabState] = React.useState<NewtabTabSnapshot>(() => initialTabSnapshot(info))
   // Once the host pushes its authoritative tab snapshot, the URL query is no
   // longer a source of truth for projectAttachment. This flag lets the
@@ -158,6 +169,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
       return next
     })
     setSettingsApplied(true)
+    setAuthoritativeSettingsApplied(true)
   }, [settingsPreferences.hydrated, settingsRuntimeSnapshot])
 
   /**
@@ -222,6 +234,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
     global,
     tab,
     runtimeDefaultsReady,
+    runtimeDefaultsAuthoritative,
     setProjectAttachment,
     suggestionLoader,
     applyGlobalSnapshot,

@@ -52,6 +52,8 @@ export interface WarmNewtabSurfaceKeeperOptions<H extends WarmNewtabSurfaceHandl
    * adoptSurface — tab-manager attach installs the tab-lifetime bridge.
    */
   installHostBridge?: (handle: H) => () => void
+  /** Presentation generation the hidden page must prove before adoption. */
+  presentationGeneration: string
   /** Reports READY transitions so main can gate the Cmd+T handoff. */
   onAvailabilityChanged?: (ready: boolean) => void
   /**
@@ -86,11 +88,12 @@ function payloadAdoptId(payload: unknown): string | null {
   return typeof adoptId === 'string' && adoptId ? adoptId : null
 }
 
-function isReadyChatCommand(payload: unknown): boolean {
+function isReadyChatCommand(payload: unknown, expectedGeneration: string): boolean {
   return (
     payload !== null &&
     typeof payload === 'object' &&
-    (payload as { type?: unknown }).type === 'ready'
+    (payload as { type?: unknown }).type === 'ready' &&
+    (payload as { presentationGeneration?: unknown }).presentationGeneration === expectedGeneration
   )
 }
 
@@ -180,9 +183,10 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
       log.warn('[warm-newtab] failed to install host bridge on warm surface', error)
     }
     // The page announces hydration via chat:command {type:'ready'} once the
-    // app chunk mounted the real editor — that is the "warm" condition.
+    // app chunk mounted the real editor and consumed this surface's complete
+    // presentation seed — that is the "warm" condition.
     const unsubscribeReady = handle.internalPages?.onMessage?.('chat:command', (payload) => {
-      if (!isReadyChatCommand(payload)) return
+      if (!isReadyChatCommand(payload, this.options.presentationGeneration)) return
       if (this.record !== record || record.handle.isDestroyed) return
       record.hydrated = true
       this.reportAvailability(true)

@@ -99,6 +99,7 @@ import {
   isWarmNewtabSurfaceDisabled,
   type WarmNewtabAdoptRequestPayload,
   type WarmNewtabAdoptResultPayload,
+  type WarmNewtabAvailabilityPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
@@ -1585,8 +1586,8 @@ export const browserShell = {
   // @shared/tabs/warm-newtab-surface for the protocol.
   warmNewtabSurface: {
     isDisabled: () => isWarmNewtabSurfaceDisabled(process.env),
-    notifyAvailability: (ready: boolean) => {
-      ipcRenderer.send(WARM_NEWTAB_AVAILABILITY_CHANNEL, { ready })
+    notifyAvailability: (payload: WarmNewtabAvailabilityPayload) => {
+      ipcRenderer.send(WARM_NEWTAB_AVAILABILITY_CHANNEL, payload)
     },
     notifyAdoptResult: (payload: WarmNewtabAdoptResultPayload) => {
       ipcRenderer.send(WARM_NEWTAB_ADOPT_RESULT_CHANNEL, payload)

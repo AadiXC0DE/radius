@@ -20,6 +20,13 @@
 import '@renderer/shared/styles/browser-shell.css'
 
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import {
+  cacheNewtabPresentationSeed,
+  readCachedNewtabPresentationSeed,
+  readNewtabPresentationSeedFromUrl,
+  stripNewtabPresentationSeedFromUrl,
+  type NewtabPresentationSeed,
+} from '@shared/internal-pages/newtab-presentation-seed'
 
 import { mountChatBootShell } from './boot-shell'
 import { dismissPrelaunchBootShell, isPrelaunchBootShellDismissed } from './prelaunch-composer'
@@ -68,6 +75,33 @@ window.addEventListener('unhandledrejection', (event) => {
 // this again; both are idempotent).
 document.documentElement.dataset.page = 'chat'
 
+let presentationSeedStorage: Storage | null = null
+try {
+  presentationSeedStorage = window.localStorage
+} catch {
+  presentationSeedStorage = null
+}
+
+const urlPresentationSeed = readNewtabPresentationSeedFromUrl(window.location.href)
+if (urlPresentationSeed) {
+  cacheNewtabPresentationSeed(presentationSeedStorage, urlPresentationSeed)
+}
+const presentationSeed = urlPresentationSeed
+  ?? readCachedNewtabPresentationSeed(presentationSeedStorage)
+;(window as Window & { __solNewtabPresentationSeed?: NewtabPresentationSeed })
+  .__solNewtabPresentationSeed = presentationSeed ?? undefined
+
+if (urlPresentationSeed) {
+  const cleanUrl = stripNewtabPresentationSeedFromUrl(window.location.href)
+  if (cleanUrl !== window.location.href) {
+    try {
+      window.history.replaceState(window.history.state, '', cleanUrl)
+    } catch {
+      // The presentation seed is already cached; URL cleanup is cosmetic.
+    }
+  }
+}
+
 // Mirrors isChatRenderBenchmarkMode in ./chat-render-benchmark.tsx without
 // importing it (that module drags the transcript/render graph into the
 // critical chunk). The benchmark page has no composer, so no shell.
@@ -89,7 +123,10 @@ if (isChatRenderBenchmarkUrl()) {
   // A URL without a chat id is the pristine newtab start surface (centered
   // logo + composer); with a chat id the composer sits at the bottom while
   // the transcript resolves — matching the app's own first frame.
-  mountChatBootShell({ startSurface: parseChatPageUrl(window.location.href) === null })
+  mountChatBootShell({
+    startSurface: parseChatPageUrl(window.location.href) === null,
+    presentationSeed,
+  })
 }
 
 // Start fetching/parsing the app immediately behind first paint. The build

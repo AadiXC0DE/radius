@@ -79,6 +79,28 @@ test('fullscreen start submit is optimistic while delivery stays host-owned', ()
   assert.match(queueSource, /origin: 'page'/)
 })
 
+test('presentation seed cannot authorize a chat turn before Sol runtime state arrives', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const snapshotSource = readSolSource('src/renderer/internal-pages/newtab/use-newtab-snapshot.ts')
+
+  assert.match(
+    snapshotSource,
+    /const runtimeDefaultsAuthoritative = authoritativeSettingsApplied \|\| hostGlobalApplied/,
+  )
+  assert.match(
+    chatPageSource,
+    /const runtimeSelectionAuthoritative = runtimeDefaultsAuthoritative \|\| Boolean\(snapshot\?\.runtime\)/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!runtimeSelectionAuthoritative\) \{\s*return false\s*\}/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!info \|\| !runtimeSelectionAuthoritative\) return[\s\S]*setPrelaunchSubmit\(null\)/,
+  )
+})
+
 test('fullscreen start transition respects reduced motion', () => {
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
 
@@ -138,7 +160,7 @@ test('Sol Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatPageSource, /<ChatSurfaceCore/)
   assert.match(chatPageSource, /<ChatScrollableTranscript/)
   assert.match(chatPageSource, /<ChatComposerCore/)
-  assert.match(chatPageSource, /useNewtabSnapshot\(info\)/)
+  assert.match(chatPageSource, /useNewtabSnapshot\(info, BOOTSTRAP_PRESENTATION_SEED\)/)
   assert.match(chatPageSource, /NEWTAB_GLOBAL_SNAPSHOT_CHANNEL/)
   assert.match(chatPageSource, /NEWTAB_TAB_SNAPSHOT_CHANNEL/)
   assert.match(chatPageSource, /ProjectDropdown/)
@@ -430,7 +452,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /'chat:snapshot': channel<ChatPageSnapshot>/)
   assert.match(chatPageSource, /installSolCoreSurfaceBrowserShellShim\(\)/)
   assert.match(chatPageSource, /function getSolCoreChatApi/)
-  assert.match(chatPageSource, /postChatCommand\(\{ type: 'ready', chatId \}\)/)
+  assert.match(chatPageSource, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
   assert.match(chatPageSource, /chatApi\.onSnapshot/)
   assert.match(chatPageSource, /post\('chat:command', command\)/)
   assert.match(chatPageSource, /pendingUserMessages/)

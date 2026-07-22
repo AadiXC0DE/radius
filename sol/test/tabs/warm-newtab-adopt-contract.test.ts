@@ -59,9 +59,10 @@ test('main warm handoff is env-gated, availability-gated, and can never swallow 
   )
 
   assert.match(handoff, /if \(isWarmNewtabSurfaceDisabled\(\)\) return false/)
-  assert.match(handoff, /warmNewtabReadyByShellWebContentsId\.get\(shellWebContents\.id\) !== true/)
+  assert.match(handoff, /warmNewtabStateByShellWebContentsId\.get\(shellWebContents\.id\)/)
+  assert.match(handoff, /state\?\.ready !== true/)
   // Availability is consumed optimistically so a burst's later presses go native.
-  assert.match(handoff, /warmNewtabReadyByShellWebContentsId\.delete\(shellWebContents\.id\)/)
+  assert.match(handoff, /warmNewtabStateByShellWebContentsId\.set\(shellWebContents\.id,[\s\S]*ready: false/)
   // Safety net: no renderer confirmation within the budget -> native create.
   assert.match(handoff, /WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS/)
   assert.match(handoff, /createNativeBlankBrowserTabs\(window, 1\)/)
@@ -76,6 +77,7 @@ test('main warm handoff is env-gated, availability-gated, and can never swallow 
   )
   assert.match(handlers, /WARM_NEWTAB_AVAILABILITY_CHANNEL/)
   assert.match(handlers, /WARM_NEWTAB_ADOPT_RESULT_CHANNEL/)
+  assert.match(handlers, /parseNewtabPresentationSeed\(payload\?\.presentationSeed\)/)
   // A reloading/destroyed shell drops its stale readiness.
   assert.match(handlers, /sender\.once\('destroyed'/)
   assert.match(handlers, /did-start-navigation/)
@@ -98,6 +100,9 @@ test('runtime installs the singleton keeper gated on fork API + chat newtab targ
   assert.match(effect, /typeof window\.webContents\?\.promoteDetachedTab !== 'function'/)
   assert.match(effect, /parseSolCoreSurfaceUrl\(newtabTarget\)\?\.surfaceName !== 'chat'/)
   assert.match(effect, /new WarmNewtabSurfaceKeeper/)
+  assert.match(effect, /presentationGeneration: newtabPresentationSeed\.generation/)
+  assert.match(effect, /createDetachedWarmNewtabSurface\(newtabTarget\)/)
+  assert.match(effect, /presentationSeed: newtabPresentationSeed/)
   assert.match(effect, /keeper\.ensureWarmSurface\(\)/)
   // Warm unavailable/timeout -> the centralized create-or-adopt command uses
   // the unchanged immediate-load newtab create.
@@ -105,6 +110,7 @@ test('runtime installs the singleton keeper gated on fork API + chat newtab targ
   // The renderer always confirms so main's safety timer stands down.
   assert.match(effect, /notifyAdoptResult/)
   assert.match(effect, /keeper\.dispose\(\)/)
+  assert.match(effect, /\[enabled, initialUrl, manager, newtabPresentationSeed, webContentsReady\]/)
 })
 
 test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T', () => {
@@ -162,7 +168,7 @@ test('warm surface is created detached+hidden at the REAL newtab URL with tab pa
   const source = readRepoFile('src/renderer/features/tabs/runtime/tab-manager.ts')
   const create = sliceBetween(
     source,
-    'createDetachedWarmNewtabSurface(): WebContentsHandle {',
+    'createDetachedWarmNewtabSurface(url = this.defaultUrl): WebContentsHandle {',
     'adoptWarmNewtabSurface(',
   )
   assert.match(create, /detached: true/)
@@ -314,7 +320,7 @@ test('chat page resets synchronously and acks before the shell presents it', () 
   )
   // Post-activation: re-announce ready so the freshly installed chat bridge
   // delivers identity + start snapshot, and take real editor focus.
-  assert.match(commit, /postChatCommand\(\{ type: 'ready', chatId \}\)/)
+  assert.match(commit, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
   assert.match(commit, /focusChatInput\(\)/)
   // Bounded retry stops once a snapshot arrived.
   assert.match(commit, /snapshotForWarmAdoptRef\.current/)
@@ -375,11 +381,12 @@ test('fork promoteDetachedTab promotes via native binding and re-arms the event 
 // 7. Preload bridge + opt-out parity with the chat-surface warmup.
 // ---------------------------------------------------------------------------
 
-test('preload exposes the warm-surface bridge and the env opt-out mirrors the warmup', () => {
+test('preload exposes the generation-aware warm-surface bridge and env opt-out', () => {
   const preload = readRepoFile('src/preload/lib/browser-shell.ts')
   assert.match(preload, /warmNewtabSurface: \{/)
   assert.match(preload, /isDisabled: \(\) => isWarmNewtabSurfaceDisabled\(process\.env\)/)
   assert.match(preload, /notifyAvailability/)
+  assert.match(preload, /WarmNewtabAvailabilityPayload/)
   assert.match(preload, /notifyAdoptResult/)
   assert.match(preload, /onAdoptRequest/)
 
