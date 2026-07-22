@@ -30,6 +30,10 @@ test('main process forwards defaultMatchChanged to the native bridge', () => {
   assert.match(main, /bridge\.updateOmnibarOverlay\([\s\S]*?defaultMatchChanged,/)
   assert.match(main, /createOmnibarPresentationController/)
   assert.match(main, /presentationController\.submit\(/)
+  assert.match(
+    main,
+    /finally \{\s*presentationController\.cancel\(request\.promptId\)[\s\S]*leaveNativeBrowserSurface/,
+  )
 })
 
 test('renderer uses the out-of-order batch gate and forwards the signal', () => {

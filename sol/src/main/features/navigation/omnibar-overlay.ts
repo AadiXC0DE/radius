@@ -221,6 +221,7 @@ export function registerOmnibarOverlayHandlers(): void {
         )
         return response
       } finally {
+        presentationController.cancel(request.promptId)
         leaveNativeBrowserSurface(sourceWindowId, 'omnibar', surfaceToken, 'completed')
       }
     },
