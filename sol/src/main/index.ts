@@ -705,11 +705,15 @@ import {
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
+  CHAT_BACKGROUND_TASKS_GET_CHANNEL,
   CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   type BrowserShellChatConversationCancelRequest,
+  type BrowserShellChatBackgroundTasksGetRequest,
+  type BrowserShellChatBackgroundTasksGetResponse,
   type BrowserShellChatBackgroundTaskStopRequest,
   type BrowserShellChatBackgroundTaskStopResponse,
   type BrowserShellChatResumeAdviceRequest,
@@ -4797,6 +4801,28 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.handle(
+    CHAT_BACKGROUND_TASKS_GET_CHANNEL,
+    async (_event, request: BrowserShellChatBackgroundTasksGetRequest): Promise<BrowserShellChatBackgroundTasksGetResponse> => {
+      try {
+        const conversationId = request?.conversationId?.trim() ?? ''
+        if (!conversationId) return { ok: false, conversationId: '', tasks: [], error: 'Missing conversation id.' }
+        const { claudeCodeSessionManager } = await import('./lib/claude-code/session-manager.ts')
+        return {
+          ok: true,
+          conversationId,
+          tasks: claudeCodeSessionManager.getBackgroundTasks(conversationId),
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          conversationId: request?.conversationId ?? '',
+          tasks: [],
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+  )
+  ipcMain.handle(
     CHAT_BACKGROUND_TASK_STOP_CHANNEL,
     async (_event, request: BrowserShellChatBackgroundTaskStopRequest): Promise<BrowserShellChatBackgroundTaskStopResponse> => {
       try {
@@ -4813,6 +4839,17 @@ app.whenReady().then(async () => {
       }
     },
   )
+  void import('./lib/claude-code/session-manager.ts').then(({ claudeCodeSessionManager }) => {
+    claudeCodeSessionManager.subscribeBackgroundTasks((snapshot) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+          window.webContents.send(CHAT_BACKGROUND_TASKS_CHANGED_EVENT, snapshot)
+        }
+      }
+    })
+  }).catch((error) => {
+    console.warn('[claude-code] failed to subscribe to background task changes:', error)
+  })
   ipcMain.handle(
     CHAT_BLOB_GET_CHANNEL,
     (_event, request: BrowserShellChatBlobGetRequest): BrowserShellChatBlobGetResponse => {

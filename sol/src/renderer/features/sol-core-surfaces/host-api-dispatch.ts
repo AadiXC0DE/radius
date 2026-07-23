@@ -73,6 +73,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.activeTurnForConversation',
   'agent.resumeTurn',
   'agent.resumeAdvice',
+  'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
 ])
 
@@ -667,6 +668,11 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: SolCoreSur
       scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
     )
   }
+  if (path === 'agent.getBackgroundTasks') {
+    return await browserShell.chatBackgroundTasksGet(
+      scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTasksGet>[0],
+    )
+  }
   if (path === 'agent.stopBackgroundTask') {
     return await browserShell.chatBackgroundTaskStop(
       scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
@@ -841,6 +847,12 @@ export function subscribeSolCoreBrowserShellPath(
   }
   if (agentSubscriptionPaths.has(path) || chatSubscriptionPaths.has(path)) {
     if (path === 'agent.onChanged') return () => {}
+    if (path === 'agent.backgroundTasksChanged') {
+      const conversationId = requireChatConversationId(path, scope)
+      return window.browserShell.onChatBackgroundTasksChanged((payload) => {
+        if (payload.conversationId === conversationId) emit(payload)
+      })
+    }
     // Conversation-scoped (no turn id): fires when main starts a turn the
     // renderer didn't request, e.g. a background-task follow-up.
     if (path === 'agent.turnStarted' || path === 'chat.turnStarted') {

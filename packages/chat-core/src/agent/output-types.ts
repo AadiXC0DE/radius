@@ -235,6 +235,8 @@ export type AgentRunEntry = {
   turnIndex: number
   runId: string
   turnId?: string
+  origin?: 'user' | 'agent'
+  parentTurnIndex?: number
   items: AgentEventItem[]
 }
 

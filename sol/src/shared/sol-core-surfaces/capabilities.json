@@ -184,6 +184,7 @@
         "agent.hydrateConversation",
         "agent.resumeAdvice",
         "agent.dismissResumeWarning",
+        "agent.getBackgroundTasks",
         "agent.stopBackgroundTask"
       ],
       "projectGit": [
@@ -258,6 +259,7 @@
         "agent.turnEvents",
         "agent.turnEnd",
         "agent.turnStarted",
+        "agent.backgroundTasksChanged",
         "agent.onChanged"
       ],
       "projectGit": [

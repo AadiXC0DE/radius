@@ -713,6 +713,7 @@ export class ChatTurnService {
       provider: args.source,
       origin: 'agent',
       reason: args.reason,
+      parentTurnIndex: baseIndex,
       ...(transcript ? { transcript } : {}),
     })
     this.appendServiceEvent(active, 'system.notice', {

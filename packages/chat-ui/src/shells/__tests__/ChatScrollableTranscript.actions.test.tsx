@@ -617,6 +617,51 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(latestTime?.className).toContain('group-hover:max-w-[5rem]')
   })
 
+  it('renders an agent-initiated continuation under its parent user turn', async () => {
+    const continuationRun: AgentRunEntry = {
+      ...assistantRun('background-completion', 2),
+      origin: 'agent',
+      parentTurnIndex: 0,
+      items: [
+        {
+          kind: 'assistant',
+          key: 'background-completion-assistant',
+          runId: 'background-completion',
+          segmentId: 'background-completion-segment',
+          text: 'Background task finished: demo',
+          isFinal: true,
+        },
+      ],
+    }
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+            continuationRun,
+          ]}
+          renderUserMessage={(entry) => <div data-user-entry={entry.key}>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const turnGroups = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-chat-turn-group="true"]'),
+    )
+    expect(turnGroups).toHaveLength(2)
+    expect(turnGroups[0].textContent).toContain('Background task finished: demo')
+    expect(turnGroups[1].textContent).not.toContain('Background task finished: demo')
+  })
+
   it('hides the latest copy button while the agent run is streaming', async () => {
     await act(async () => {
       root.render(

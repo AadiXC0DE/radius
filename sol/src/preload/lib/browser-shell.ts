@@ -328,6 +328,8 @@ import {
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
+  CHAT_BACKGROUND_TASKS_GET_CHANNEL,
   CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
   CHAT_CONVERSATION_TITLE_UPDATED_EVENT,
@@ -356,6 +358,9 @@ import {
   type BrowserShellChatTurnHydrateResponse,
   type BrowserShellChatResumeAdviceRequest,
   type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatBackgroundTasksGetRequest,
+  type BrowserShellChatBackgroundTasksGetResponse,
+  type BrowserShellChatBackgroundTasksSnapshot,
   type BrowserShellChatBackgroundTaskStopRequest,
   type BrowserShellChatBackgroundTaskStopResponse,
   type BrowserShellChatResumeWarningDismissRequest,
@@ -2637,6 +2642,9 @@ export const browserShell = {
   chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL, request) as Promise<BrowserShellChatResumeWarningDismissResponse>
   },
+  chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => {
+    return ipcRenderer.invoke(CHAT_BACKGROUND_TASKS_GET_CHANNEL, request) as Promise<BrowserShellChatBackgroundTasksGetResponse>
+  },
   chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => {
     return ipcRenderer.invoke(CHAT_BACKGROUND_TASK_STOP_CHANNEL, request) as Promise<BrowserShellChatBackgroundTaskStopResponse>
   },
@@ -2938,6 +2946,17 @@ export const browserShell = {
     ipcRenderer.on(CHAT_CONVERSATION_TITLE_UPDATED_EVENT, handler)
     return () => {
       ipcRenderer.removeListener(CHAT_CONVERSATION_TITLE_UPDATED_EVENT, handler)
+    }
+  },
+  onChatBackgroundTasksChanged: (
+    callback: (payload: BrowserShellChatBackgroundTasksSnapshot) => void,
+  ) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatBackgroundTasksSnapshot) => {
+      callback(payload)
+    }
+    ipcRenderer.on(CHAT_BACKGROUND_TASKS_CHANGED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(CHAT_BACKGROUND_TASKS_CHANGED_EVENT, handler)
     }
   },
 

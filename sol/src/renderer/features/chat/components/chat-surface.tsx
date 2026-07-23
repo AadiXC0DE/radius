@@ -21,6 +21,11 @@ import {
   type ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import {
+  BackgroundTasksStrip,
+  type BackgroundTaskStripEntry,
+} from '@inspector/chat-ui/agent-items'
+import type { BrowserShellChatBackgroundTask } from '@shared/chat/contracts'
 
 import {
   useChatConversations,
@@ -479,6 +484,44 @@ interface ShellChatSurfaceController {
   surfaceId?: string
 }
 
+function useClaudeBackgroundTasks(
+  conversationId: string,
+): BrowserShellChatBackgroundTask[] {
+  const [snapshot, setSnapshot] = React.useState<{
+    conversationId: string
+    tasks: BrowserShellChatBackgroundTask[]
+  }>(() => ({ conversationId, tasks: [] }))
+
+  React.useEffect(() => {
+    let disposed = false
+    let receivedChange = false
+    const unsubscribe = window.browserShell.onChatBackgroundTasksChanged((snapshot) => {
+      if (!disposed && snapshot.conversationId === conversationId) {
+        receivedChange = true
+        setSnapshot(snapshot)
+      }
+    })
+    void window.browserShell.chatBackgroundTasksGet({ conversationId }).then((response) => {
+      if (
+        !disposed
+        && !receivedChange
+        && response.ok
+        && response.conversationId === conversationId
+      ) {
+        setSnapshot({ conversationId, tasks: response.tasks })
+      }
+    }).catch(() => {
+      if (!disposed && !receivedChange) setSnapshot({ conversationId, tasks: [] })
+    })
+    return () => {
+      disposed = true
+      unsubscribe()
+    }
+  }, [conversationId])
+
+  return snapshot.conversationId === conversationId ? snapshot.tasks : []
+}
+
 export function ChatSurfaceCore({
   controller,
 }: {
@@ -687,6 +730,7 @@ function ShellChatSurfaceControllerHost({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
+  const backgroundTasks = useClaudeBackgroundTasks(activeConversationId)
   const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }) => {
     try {
       const response = await window.browserShell.chatBackgroundTaskStop({
@@ -698,6 +742,24 @@ function ShellChatSurfaceControllerHost({
       return 'unreachable' as const
     }
   }, [activeConversationId])
+  const backgroundTaskEntries = React.useMemo<BackgroundTaskStripEntry[]>(
+    () => backgroundTasks.map((task) => ({
+      key: task.taskId,
+      taskId: task.taskId,
+      label: task.description,
+      detail: task.lastActivity ?? task.kind,
+      isSubagent: task.isSubagent,
+    })),
+    [backgroundTasks],
+  )
+  const backgroundTasksContent = backgroundTaskEntries.length > 0 ? (
+    <div className="px-2 pb-1">
+      <BackgroundTasksStrip
+        tasks={backgroundTaskEntries}
+        onStopTask={handleStopBackgroundTask}
+      />
+    </div>
+  ) : null
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
   const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
@@ -1286,7 +1348,6 @@ function ShellChatSurfaceControllerHost({
         visualStyle={visualStyle}
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
-        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount={isDocumentVisible && scrollToBottomOnMount}
@@ -1408,6 +1469,7 @@ function ShellChatSurfaceControllerHost({
           : (
               <ShellChatComposerControllerHost
                 activeConversation={activeConversation}
+                activityContent={backgroundTasksContent}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}
@@ -1450,6 +1512,7 @@ type ChatInputProps = React.ComponentProps<typeof ChatInput>
 
 interface ShellChatComposerControllerHostProps {
   activeConversation: ActiveConversationIdentity
+  activityContent?: React.ReactNode
   attachments: ReturnType<typeof useBrowserShellImageAttachments>
   capabilities: BrowserShellChatSession['chatContext']['capabilities']
   chatContext: BrowserShellChatSession['chatContext']
@@ -1477,6 +1540,7 @@ interface ShellChatComposerControllerHostProps {
 }
 
 export interface ChatComposerController {
+  activityContent?: React.ReactNode
   input: string
   setInput: ChatInputProps['onChange']
   placeholder?: string
@@ -1510,6 +1574,7 @@ export interface ChatComposerCoreProps {
 
 function ShellChatComposerControllerHost({
   activeConversation,
+  activityContent,
   attachments,
   capabilities,
   chatContext,
@@ -2519,6 +2584,7 @@ function ShellChatComposerControllerHost({
   )
   const composerController = React.useMemo<ChatComposerController>(
     () => ({
+      activityContent,
       input,
       setInput,
       isStreaming,
@@ -2542,6 +2608,7 @@ function ShellChatComposerControllerHost({
     }),
     [
       activeConversation.browserTabId,
+      activityContent,
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
@@ -2576,6 +2643,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className={composerStackClassName}>
+      {controller.activityContent}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
