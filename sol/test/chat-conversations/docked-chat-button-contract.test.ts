@@ -50,6 +50,8 @@ test('selected internal-chat text asks in a separate sidechat surface', () => {
     /const handleAskInSideChat = [\s\S]*?(?=\n {2}const ensureCommandSession)/,
   )?.[0]
   assert.ok(askHandlerSource)
+  assert.match(askHandlerSource, /const activeTab = getTab\(\)/)
+  assert.doesNotMatch(askHandlerSource, /getActiveTab/)
   assert.doesNotMatch(askHandlerSource, /sendMessage|handleSend|pendingSeed/)
   assert.doesNotMatch(commandBridgeSource, /setActiveConversation[\s\S]*handleAskInSideChat/)
 })

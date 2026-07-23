@@ -1321,7 +1321,7 @@ export function installChatCommandBridge(
   }
 
   const handleAskInSideChat = (chatId: string, text: string): CommandOutcome => {
-    const activeTab = getActiveTab()
+    const activeTab = getTab()
     if (!activeTab) return { handled: false, reason: 'ask-in-side-chat: no active tab' }
     const selected = getDeps().selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
     if (!selected) return { handled: false, reason: 'ask-in-side-chat: no selected conversation' }
