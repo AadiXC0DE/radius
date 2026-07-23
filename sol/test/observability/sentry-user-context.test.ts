@@ -30,11 +30,7 @@ function workOSSession(
 test('Sentry user context prefers authenticated WorkOS identity', () => {
   assert.deepEqual(
     buildSolSentryUserContext(workOSSession({}), 'install_123'),
-    {
-      id: 'user_123',
-      email: 'ada@example.com',
-      username: 'Ada Lovelace',
-    },
+    { id: 'user_123' },
   )
 })
 
@@ -54,11 +50,7 @@ test('Sentry user context falls back to install id when signed out', () => {
 test('Sentry user context keeps an anonymous fallback id for malformed sessions', () => {
   assert.deepEqual(
     buildSolSentryUserContext(workOSSession({ id: '  ', firstName: '', lastName: '', email: 'User@Example.com' }), 'install_123'),
-    {
-      id: 'install_123',
-      email: 'user@example.com',
-      username: 'User@Example.com',
-    },
+    { id: 'install_123' },
   )
 })
 

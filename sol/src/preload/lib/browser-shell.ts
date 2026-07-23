@@ -116,6 +116,10 @@ import {
 } from '@shared/find-in-page/contracts'
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 import {
+  PRODUCT_ANALYTICS_CAPTURE_CHANNEL,
+  type ProductAnalyticsCaptureRequest,
+} from '@shared/product-analytics/contracts'
+import {
   PERMISSIONS_HIDE_PROMPT_CHANNEL,
   PERMISSIONS_SHOW_PROMPT_CHANNEL,
   type PermissionPopoverDecision,
@@ -1334,6 +1338,11 @@ export const browserShell = {
     macOSMajorVersion: process.platform === 'darwin'
       ? parseMacOSMajorVersion(systemVersion)
       : null,
+  },
+  productAnalytics: {
+    capture: (request: ProductAnalyticsCaptureRequest) => {
+      ipcRenderer.send(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, request)
+    },
   },
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>

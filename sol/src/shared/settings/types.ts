@@ -345,6 +345,7 @@ export type NativeSettingsAction =
         | 'defaultCloneDirectory'
         | 'devServerPort'
         | 'agentCompletionSound'
+        | 'shareProductAnalytics'
         | 'shareChatTelemetry'
         | 'hideReasoningEvents'
         | 'disableExtensionNewtabOverrides'

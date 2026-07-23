@@ -1,4 +1,8 @@
-import type { ChatTelemetry } from '@inspector/contracts'
+import { isSolAgentWebSearchTool, type ChatTelemetry } from '@inspector/contracts'
+import {
+  captureAgentSearchExecuted,
+  captureMessageSent,
+} from '@renderer/lib/product-analytics'
 
 import { withSentryRenderer } from './sentry-runtime'
 
@@ -52,6 +56,11 @@ const captureError = (
 
 export const browserShellChatTelemetry: ChatTelemetry = {
   onMessageSent(payload) {
+    captureMessageSent({
+      provider: payload.provider,
+      hasAttachments: payload.hasAttachments,
+      hasMentions: payload.hasMentions,
+    })
     counter('chat.message_sent', {
       hasAttachments: payload.hasAttachments,
       hasMentions: payload.hasMentions,
@@ -79,6 +88,9 @@ export const browserShellChatTelemetry: ChatTelemetry = {
     breadcrumb('chat.tool', 'tool-call-started', payload)
   },
   onToolCallCompleted(payload) {
+    if (isSolAgentWebSearchTool(payload.toolName)) {
+      captureAgentSearchExecuted()
+    }
     counter('chat.tool_call_completed', { toolName: payload.toolName })
   },
   onTokenUsage(payload) {

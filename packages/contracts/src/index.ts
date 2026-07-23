@@ -1,5 +1,19 @@
 export type ChatRole = 'system' | 'user' | 'assistant'
 
+export {
+  SOL_PRODUCT_ANALYTICS_EVENT_NAMES,
+  isSolAgentWebSearchTool,
+  normalizeSolAnalyticsProvider,
+  normalizeSolProductAnalyticsBatchEvent,
+  normalizeSolProductAnalyticsCapture,
+  normalizeSolSearchProvider,
+  type SolAnalyticsProviderCategory,
+  type SolProductAnalyticsBatchEvent,
+  type SolProductAnalyticsCapture,
+  type SolProductAnalyticsEventName,
+  type SolSearchProviderCategory,
+} from './product-analytics'
+
 export type {
   WorkOSAuthCredentialResponse,
   WorkOSAuthEmailVerificationRequiredResponse,

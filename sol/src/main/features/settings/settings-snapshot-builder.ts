@@ -1474,6 +1474,15 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('privacy-data-header', 'Data'),
+            infoRow('share-product-analytics', 'Share pseudonymous usage analytics', {
+              description: 'Share message and search counts plus focused active time. Never sends chat text, search queries, URLs, or page content.',
+              checkboxValue: preferences.shareProductAnalytics,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'shareProductAnalytics',
+                value: !preferences.shareProductAnalytics,
+              },
+            }),
             infoRow('share-content-data', 'Share content data to help improve Sol', {
               description: 'This data will not be tied to your profile',
               checkboxValue: preferences.shareContentData,
@@ -1646,8 +1655,8 @@ export async function buildNativeSettingsSnapshot(
                 value: !preferences.addCoAuthorTrailer,
               },
             }),
-            infoRow('share-chat-telemetry', 'Use my chats to improve Sol', {
-              description: 'Share agent chat telemetry to help us improve Sol.',
+            infoRow('share-chat-telemetry', 'Share chat content to improve Sol', {
+              description: 'Share agent prompts, responses, and tool traces. This is separate from pseudonymous usage analytics.',
               checkboxValue: preferences.shareChatTelemetry,
               actionPayload: {
                 type: 'update-preference',

@@ -39,11 +39,13 @@ import type {
   OmnibarOverlaySuggestion,
 } from '@shared/omnibar-overlay/contracts'
 import {
+  classifyNavigationInput,
   extractSearchTermsFromUrl,
   getBuiltInSearchProviderForSearchUrl,
   resolveProfileSearchProvider,
   type SearchProvider,
 } from '@shared/navigation/intent'
+import { captureBrowserSearchExecuted } from '@renderer/lib/product-analytics'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { SplitWithTabMenuCommand } from '@shared/split-with-tab/contracts'
@@ -3182,6 +3184,25 @@ function AddressBar({
           }
           return true
         }
+        const selectedBrowserSearch = Boolean(
+          selectedSuggestion &&
+          selectedSuggestion.type !== 'page-search' &&
+          isSearchSubmitSuggestion(selectedSuggestion),
+        )
+        const typedNavigationReason = selectedSuggestion
+          ? null
+          : classifyNavigationInput(trimmed, { searchProvider }).reason
+        const typedBrowserSearch =
+          typedNavigationReason === 'search' || typedNavigationReason === 'unsafe-chrome-command'
+        let browserSearchTracked = false
+        const trackBrowserSearchCommit = () => {
+          if (browserSearchTracked || (!selectedBrowserSearch && !typedBrowserSearch)) return
+          browserSearchTracked = true
+          captureBrowserSearchExecuted({
+            entryPoint: selectedBrowserSearch ? 'suggestion' : 'typed',
+            providerId: searchProvider.id,
+          })
+        }
         const localTabFallback = localSubmissionScope?.kind === 'tabs'
           ? nativeSuggestionsRef.current.find((suggestion) => isOpenTabSuggestion(suggestion))
           : undefined
@@ -3293,6 +3314,7 @@ function AddressBar({
         ) {
           const openResult = await omnibox.openSelection(selectionPayload)
           if (openResult.handled) {
+            trackBrowserSearchCommit()
             if (openResult.command) {
               await handleNativeOmniboxActionCommand(openResult.command)
             }
@@ -3329,6 +3351,7 @@ function AddressBar({
             ? selectedSuggestionAliasTarget
             : selectedSuggestion.url
           : ''
+        trackBrowserSearchCommit()
         const submitTarget = nativeTarget || normalizeAddressBarInput(
           trimmed,
           isValidAddressBarUrl,

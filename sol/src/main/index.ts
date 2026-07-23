@@ -887,6 +887,12 @@ import {
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import {
+  clearQueuedProductAnalytics,
+  registerProductAnalyticsHandlers,
+  shutdownProductAnalytics,
+  startProductAnalyticsActivityTracking,
+} from '@main/lib/product-analytics'
 import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
@@ -1604,6 +1610,9 @@ function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPref
   }
   if ('addCoAuthorTrailer' in updates) {
     resetIdlePiSessions()
+  }
+  if (updates.shareProductAnalytics === false) {
+    clearQueuedProductAnalytics()
   }
 }
 
@@ -4363,6 +4372,8 @@ app.whenReady().then(async () => {
     },
   })
   registerSettingsHandlers()
+  registerProductAnalyticsHandlers()
+  startProductAnalyticsActivityTracking()
   registerBrowserShellDebugLogHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
@@ -4932,6 +4943,7 @@ app.on('window-all-closed', () => {
 async function runAppQuitCleanup(): Promise<void> {
   const cleanup = Promise.allSettled([
     shutdownSettingsRouter(),
+    shutdownProductAnalytics(),
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.
     browserSessions.disposeAll('quit'),
