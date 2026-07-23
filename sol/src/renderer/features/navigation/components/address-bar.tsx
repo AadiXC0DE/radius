@@ -45,7 +45,6 @@ import {
   resolveProfileSearchProvider,
   type SearchProvider,
 } from '@shared/navigation/intent'
-import { captureBrowserSearchExecuted } from '@renderer/lib/product-analytics'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { SplitWithTabMenuCommand } from '@shared/split-with-tab/contracts'
@@ -3194,15 +3193,7 @@ function AddressBar({
           : classifyNavigationInput(trimmed, { searchProvider }).reason
         const typedBrowserSearch =
           typedNavigationReason === 'search' || typedNavigationReason === 'unsafe-chrome-command'
-        let browserSearchTracked = false
-        const trackBrowserSearchCommit = () => {
-          if (browserSearchTracked || (!selectedBrowserSearch && !typedBrowserSearch)) return
-          browserSearchTracked = true
-          captureBrowserSearchExecuted({
-            entryPoint: selectedBrowserSearch ? 'suggestion' : 'typed',
-            providerId: searchProvider.id,
-          })
-        }
+        const isOmniboxSearch = selectedBrowserSearch || typedBrowserSearch
         const localTabFallback = localSubmissionScope?.kind === 'tabs'
           ? nativeSuggestionsRef.current.find((suggestion) => isOpenTabSuggestion(suggestion))
           : undefined
@@ -3314,7 +3305,9 @@ function AddressBar({
         ) {
           const openResult = await omnibox.openSelection(selectionPayload)
           if (openResult.handled) {
-            trackBrowserSearchCommit()
+            if (isOmniboxSearch) {
+              window.browserShell.productAnalytics?.capture('sol_omnibox_search')
+            }
             if (openResult.command) {
               await handleNativeOmniboxActionCommand(openResult.command)
             }
@@ -3351,7 +3344,9 @@ function AddressBar({
             ? selectedSuggestionAliasTarget
             : selectedSuggestion.url
           : ''
-        trackBrowserSearchCommit()
+        if (isOmniboxSearch) {
+          window.browserShell.productAnalytics?.capture('sol_omnibox_search')
+        }
         const submitTarget = nativeTarget || normalizeAddressBarInput(
           trimmed,
           isValidAddressBarUrl,

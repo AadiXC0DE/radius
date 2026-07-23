@@ -117,7 +117,7 @@ import {
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 import {
   PRODUCT_ANALYTICS_CAPTURE_CHANNEL,
-  type ProductAnalyticsCaptureRequest,
+  type ProductAnalyticsEvent,
 } from '@shared/product-analytics/contracts'
 import {
   PERMISSIONS_HIDE_PROMPT_CHANNEL,
@@ -1340,8 +1340,8 @@ export const browserShell = {
       : null,
   },
   productAnalytics: {
-    capture: (request: ProductAnalyticsCaptureRequest) => {
-      ipcRenderer.send(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, request)
+    capture: (event: ProductAnalyticsEvent) => {
+      ipcRenderer.send(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, event)
     },
   },
   debugLog: (payload: BrowserShellDebugLogPayload) => {

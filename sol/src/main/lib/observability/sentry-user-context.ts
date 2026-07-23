@@ -1,4 +1,5 @@
 import type { BrowserShellWorkOSAuthSession } from '../../../shared/workos-auth/contracts'
+import { getWorkOSAuthUserDisplayName } from '../../../shared/workos-auth/user'
 
 export type SolSentryUserContext = {
   id: string
@@ -21,5 +22,12 @@ export function buildSolSentryUserContext(
   }
 
   const userId = compactSentryString(session.user.id) ?? fallbackId
-  return { id: userId }
+  const email = compactSentryString(session.user.email)?.toLowerCase()
+  const username = compactSentryString(getWorkOSAuthUserDisplayName(session.user))
+
+  return {
+    id: userId,
+    email,
+    username,
+  }
 }

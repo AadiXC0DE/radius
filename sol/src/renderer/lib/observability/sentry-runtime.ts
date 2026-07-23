@@ -43,7 +43,7 @@ export function initSentryRenderer(): void {
         release: buildSolBrowserSentryRelease(__SOL_BROWSER_VERSION__),
         tracesSampleRate: 0.3,
         enableLogs: true,
-        sendDefaultPii: false,
+        sendDefaultPii: true,
         integrations: [Sentry.browserTracingIntegration()],
         replaysSessionSampleRate: 0,
         replaysOnErrorSampleRate: 0,

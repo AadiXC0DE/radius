@@ -32,7 +32,6 @@ export type NativeSettingsPreferences = {
   defaultCloneDirectory: string
   devServerPort: number | null
   agentCompletionSound: boolean
-  shareProductAnalytics: boolean
   shareChatTelemetry: boolean
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   agentHarnessActiveSetupLanes: Record<string, string>
@@ -109,8 +108,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   defaultCloneDirectory: '',
   devServerPort: null,
   agentCompletionSound: false,
-  shareProductAnalytics: true,
-  shareChatTelemetry: false,
+  shareChatTelemetry: true,
   agentHarnessModelCatalogs: {},
   agentHarnessActiveSetupLanes: {},
   staleResumeWarningDismissedProviders: [],
@@ -119,7 +117,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   bookmarkBarVisibility: 'newtab',
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
-  shareContentData: false,
+  shareContentData: true,
   focusModeTabsOverlay: null,
 }
 
@@ -150,7 +148,6 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     devServerPort:
       typeof next.devServerPort === 'number' && Number.isFinite(next.devServerPort) ? next.devServerPort : null,
     agentCompletionSound: Boolean(next.agentCompletionSound),
-    shareProductAnalytics: Boolean(next.shareProductAnalytics),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     agentHarnessModelCatalogs: normalizeAgentHarnessModelCatalogs(next.agentHarnessModelCatalogs),
     agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
