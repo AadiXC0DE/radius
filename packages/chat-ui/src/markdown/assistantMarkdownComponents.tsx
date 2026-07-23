@@ -224,11 +224,13 @@ function AssistantFileLink({
   children,
   fileLink,
   href,
+  onOpenHref,
   rest,
 }: {
   children: React.ReactNode
   fileLink: AssistantMarkdownFileLink
   href: string | undefined
+  onOpenHref?: (href: string) => boolean
   rest: Record<string, unknown>
 }) {
   const { component: Icon } = getSetiIconData(fileLink.filePath)
@@ -243,6 +245,10 @@ function AssistantFileLink({
       rel="noopener noreferrer"
       data-chat-file-link=""
       {...rest}
+      onClick={(event) => {
+        if (!href || !onOpenHref?.(href)) return
+        event.preventDefault()
+      }}
     >
       <span
         className="mr-1.5 inline-flex size-[1.1em] items-center justify-center align-middle text-current"
@@ -261,6 +267,7 @@ export function createAssistantMarkdownComponents(options?: {
   inlineCodeRenderer?: (props: any) => React.ReactNode
   normalizeHref?: (href: string) => string
   fileLinkFromHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
+  openFileHref?: (href: string) => boolean
 }): Partial<Components> {
   return {
     p({ node, children, ...props }: any) {
@@ -340,6 +347,7 @@ export function createAssistantMarkdownComponents(options?: {
           <AssistantFileLink
             href={normalizedHref}
             fileLink={fileLink}
+            onOpenHref={options?.openFileHref}
             rest={rest}
           >
             {children}

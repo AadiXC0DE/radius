@@ -668,23 +668,7 @@ const FileViewerMedia = React.memo(function FileViewerMedia({
   response: BrowserShellMediaFileResponse
 }) {
   const [loadFailed, setLoadFailed] = React.useState(false)
-  const [fileUrl, setFileUrl] = React.useState<string | null>(null)
   const fileName = getFileName(response.path)
-
-  React.useEffect(() => {
-    let nextFileUrl: string | null = null
-    try {
-      const blob = new Blob(response.chunks as BlobPart[], { type: response.mimeType })
-      if (blob.size !== response.sizeBytes) throw new Error('Media preview byte count did not match.')
-      nextFileUrl = URL.createObjectURL(blob)
-      setFileUrl(nextFileUrl)
-    } catch {
-      setLoadFailed(true)
-    }
-    return () => {
-      if (nextFileUrl) URL.revokeObjectURL(nextFileUrl)
-    }
-  }, [response.chunks, response.mimeType, response.sizeBytes])
 
   if (loadFailed) {
     return (
@@ -695,10 +679,6 @@ const FileViewerMedia = React.memo(function FileViewerMedia({
     )
   }
 
-  if (!fileUrl) {
-    return <FileViewerStatusMessage title="Loading preview" subtitle={fileName} />
-  }
-
   return (
     <div
       className="flex h-full min-h-0 w-full min-w-0 items-center justify-center overflow-auto bg-neutral-50 p-6 dark:bg-black"
@@ -707,7 +687,7 @@ const FileViewerMedia = React.memo(function FileViewerMedia({
     >
       {response.previewKind === 'image' ? (
         <img
-          src={fileUrl}
+          src={response.previewUrl}
           alt={fileName}
           className="block max-h-full max-w-full object-contain"
           decoding="async"
@@ -716,7 +696,7 @@ const FileViewerMedia = React.memo(function FileViewerMedia({
         />
       ) : response.previewKind === 'video' ? (
         <video
-          src={fileUrl}
+          src={response.previewUrl}
           aria-label={fileName}
           className="block max-h-full max-w-full bg-black object-contain shadow-sm"
           controls
@@ -725,11 +705,10 @@ const FileViewerMedia = React.memo(function FileViewerMedia({
           onError={() => setLoadFailed(true)}
         />
       ) : (
-        // Chromium's built-in PDF viewer needs the blob URL's creator origin.
-        // An empty iframe sandbox replaces it with an unusable opaque origin,
-        // leaving the plugin blank (content/browser/site_info).
+        // The tokenized preview URL streams from the profile session without
+        // copying the file through the host/page message bridge.
         <iframe
-          src={fileUrl}
+          src={response.previewUrl}
           title={fileName}
           className="block h-full min-h-[480px] w-full border-0 bg-white"
           onError={() => setLoadFailed(true)}

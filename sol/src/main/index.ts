@@ -20,6 +20,10 @@ import { promisify } from 'node:util'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import {
+  registerFilePreviewProtocolForProfile,
+  registerFilePreviewProtocolForProfiles,
+} from '@main/features/files/file-preview-protocol'
 import { registerSolWebUiSchemeBeforeReady } from '@main/features/sol-webui-resource-bundles/register-scheme'
 
 registerSolWebUiSchemeBeforeReady()
@@ -186,33 +190,18 @@ async function readBrowserShellTextFile(
       }
     }
 
-    let previewFile: BoundedFileReadResult
-    try {
-      previewFile = await readFileInBoundedChunks(filePath, BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES)
-    } catch (error) {
-      if (error instanceof FileReadLimitExceededError) {
-        return {
-          success: false,
-          path: filePath,
-          error: 'File is too large to preview (64 MB maximum).',
-          binary: true,
-        }
-      }
-      return {
-        success: false,
-        path: filePath,
-        error: readFileErrorMessage(error),
-      }
-    }
-
     return {
       success: true,
       previewKind: previewMedia.kind,
       path: filePath,
-      chunks: previewFile.chunks,
+      previewUrl: createBrowserShellFilePreviewUrl({
+        filePath,
+        mimeType: previewMedia.mimeType,
+        maxBytes: BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES,
+      }),
       mimeType: previewMedia.mimeType,
-      sizeBytes: previewFile.byteLength,
-      mtimeMs: previewFile.mtimeMs,
+      sizeBytes: stats.size,
+      mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
     }
   }
 
@@ -769,11 +758,7 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
-import {
-  FileReadLimitExceededError,
-  readFileInBoundedChunks,
-  type BoundedFileReadResult,
-} from '@main/lib/files/bounded-file-read'
+import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { savePiProviderApiKey } from '@main/lib/pi/pi-auth'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { getPiInferenceProviderDefinition, type PiInferenceProviderId } from '@shared/pi/inference-providers'
@@ -3351,6 +3336,7 @@ async function openPrivateBrowsingWindow(
     const incognitoOptInExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
     const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow(incognitoOptInExtensionIds)
     const profile = createPrivateBrowsingProfile({ privateAllowedExtensionIds })
+    await registerFilePreviewProtocolForProfile(profile)
     await registerSolWebUiResourceBundlesForProfile(profile)
     await loadSolCoreExtensionForProfile(profile)
     await loadIncognitoOptInExtensionsForPrivateProfile(
@@ -4351,6 +4337,8 @@ app.whenReady().then(async () => {
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
+  await registerFilePreviewProtocolForProfiles(profileRegistry.listProfiles())
+  startupDebug('main:file-preview-protocol-registered')
   await registerSolWebUiResourceBundlesForProfiles(profileRegistry.listProfiles())
   startupDebug('main:sol-webui-resources-registered')
   await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())

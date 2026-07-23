@@ -1,6 +1,10 @@
+// @vitest-environment jsdom
+
 import * as React from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { act } from 'react'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   createAssistantMarkdownComponents,
@@ -8,6 +12,9 @@ import {
   formatShellCommandSnippet,
   isShellCodeLanguage,
 } from '../assistantMarkdownComponents'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true
 
 describe('assistant markdown shell blocks', () => {
   it('recognizes shell language aliases', () => {
@@ -130,5 +137,29 @@ describe('assistant markdown shell blocks', () => {
     )
     expect(markdownRendered).toContain('\uE04D')
     expect(markdownRendered).not.toContain('\uE060')
+  })
+
+  it('routes local file clicks through the host instead of native window.open', async () => {
+    const openFileHref = vi.fn(() => true)
+    const components = createAssistantMarkdownComponents({
+      normalizeHref: () => 'sol://files/?path=%2Frepo%2Fsample.png',
+      fileLinkFromHref: () => ({ filePath: '/repo/sample.png' }),
+      openFileHref,
+    })
+    const Anchor = components.a
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(<>{Anchor?.({ href: '/repo/sample.png', children: 'sample.png' })}</>)
+    })
+
+    const link = container.querySelector('a')
+    expect(link).not.toBeNull()
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    await act(async () => link?.dispatchEvent(click))
+
+    expect(openFileHref).toHaveBeenCalledWith('sol://files/?path=%2Frepo%2Fsample.png')
+    expect(click.defaultPrevented).toBe(true)
+    await act(async () => root.unmount())
   })
 })

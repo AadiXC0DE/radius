@@ -99,7 +99,7 @@ export type BrowserShellReadTextFileResponse =
     success: true
     previewKind: BrowserShellFilePreviewMediaKind
     path: string
-    chunks: Uint8Array[]
+    previewUrl: string
     mimeType: string
     sizeBytes: number
     mtimeMs: number | null
