@@ -1231,7 +1231,33 @@ test('codex runtime extension includes prepared attachment roots', () => {
   assert.deepEqual(config.turn.runtimeWorkspaceRoots, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
 })
 
-test('codex turn input materializes pasted text attachments into readable scoped mentions', async () => {
+test('codex turn input encodes file mentions as readable text, not app-server mention inputs', async () => {
+  const request = {
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+      mentionContexts: [
+        { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+        { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+        { kind: 'skill', path: '/skills/review/SKILL.md', label: 'review' },
+      ],
+    },
+  } as unknown as BrowserShellChatStartRequest
+
+  const prepared = await buildCodexTurnInput({ request })
+
+  assert.deepEqual(prepared.input, [
+    { type: 'text', text: 'Inspect this.', text_elements: [] },
+    { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+    {
+      type: 'text',
+      text: 'Referenced files:\n- /workspace/src/send.ts (send.ts)',
+      text_elements: [],
+    },
+  ])
+  assert.equal(prepared.input.some((item) => item.type === 'mention'), false)
+})
+
+test('codex turn input materializes pasted text attachments into readable scoped references', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sol-codex-pasted-text-'))
   const pastedText = [
     'out/main/chunks/browser-shell.js',
@@ -1289,12 +1315,13 @@ test('codex turn input materializes pasted text attachments into readable scoped
   let materializedDir: string | null = null
   try {
     const prepared = await buildCodexTurnInput({ request })
-    const mention = prepared.input.find((item) =>
-      item.type === 'mention' && item.name === 'pasted-text.txt',
-    ) as { path?: string } | undefined
-    assert.ok(mention?.path)
-    materializedDir = dirname(mention.path)
-    assert.equal(await readFile(mention.path, 'utf8'), pastedText)
+    const references = prepared.input.find((item) =>
+      item.type === 'text' && typeof item.text === 'string' && item.text.startsWith('Referenced files:'),
+    ) as { text?: string } | undefined
+    const referencedPath = /^- (.+) \(pasted-text\.txt\)$/m.exec(references?.text ?? '')?.[1]
+    assert.ok(referencedPath)
+    materializedDir = dirname(referencedPath)
+    assert.equal(await readFile(referencedPath, 'utf8'), pastedText)
     assert.deepEqual(prepared.extraWorkspaceRoots, [materializedDir])
 
     const preview = prepared.input.find((item) =>
@@ -1641,7 +1668,11 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
 
     assert.deepEqual(turnStart.input, [
       { type: 'text', text: 'Fix the send button', text_elements: [] },
-      { type: 'mention', name: 'notes.txt', path: fileAttachmentPath },
+      {
+        type: 'text',
+        text: `Referenced files:\n- ${fileAttachmentPath} (notes.txt)`,
+        text_elements: [],
+      },
       { type: 'image', url: 'data:image/png;base64,QUJD' },
     ])
     assert.equal(JSON.stringify(turnStart.input).includes('PI SYSTEM SHOULD NOT BE SENT'), false)

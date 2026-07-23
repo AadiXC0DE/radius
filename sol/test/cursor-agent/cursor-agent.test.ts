@@ -808,6 +808,22 @@ test('cursor harness runner is safe to import in the external worker process', a
   assert.match(source, /SOL_USER_DATA_PATH/)
 })
 
+test('cursor user messages include file mentions and exclude browser context paths', async () => {
+  const { buildCursorUserMessage } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  const message = await buildCursorUserMessage({
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+      mentionContexts: [
+        { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+        { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+      ],
+    },
+  } as unknown as import('../../src/shared/chat/contracts.ts').BrowserShellChatStartRequest)
+
+  assert.match(message.text, /- File: send\.ts \(\/workspace\/src\/send\.ts\)/)
+  assert.doesNotMatch(message.text, /browser-tab/)
+})
+
 test('cursor auto-review follows the session permission mode', async () => {
   // autoReview: true selects the SDK's classifier-backed allowlist approval
   // mode, which rejects unclassified shell commands — under auto-approve or

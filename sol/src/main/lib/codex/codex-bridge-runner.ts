@@ -309,7 +309,7 @@ function mentionName(label: string | undefined, path: string): string {
 function addMentionInput(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
-  type: 'mention' | 'skill',
+  type: 'skill',
   name: string,
   path: string | null,
 ): void {
@@ -318,6 +318,19 @@ function addMentionInput(
   if (seen.has(key)) return
   seen.add(key)
   input.push({ type, name, path })
+}
+
+function addFileReference(
+  references: string[],
+  seen: Set<string>,
+  name: string,
+  path: string | null,
+): void {
+  if (!path) return
+  const key = `file\0${path}`
+  if (seen.has(key)) return
+  seen.add(key)
+  references.push(`- ${path} (${name})`)
 }
 
 function addWorkspaceRoot(roots: string[], filePath: string): void {
@@ -329,6 +342,7 @@ function addWorkspaceRoot(roots: string[], filePath: string): void {
 function appendMentionContextInputs(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
+  fileReferences: string[],
   mentionContexts: readonly MentionContextDescriptor[] | undefined,
 ): void {
   for (const mention of mentionContexts ?? []) {
@@ -339,7 +353,7 @@ function appendMentionContextInputs(
       continue
     }
     if (kind === 'file') {
-      addMentionInput(input, seen, 'mention', mentionName(mention.label, path ?? mention.label ?? 'file'), path)
+      addFileReference(fileReferences, seen, mentionName(mention.label, path ?? mention.label ?? 'file'), path)
     }
   }
 }
@@ -347,6 +361,7 @@ function appendMentionContextInputs(
 async function appendAttachmentInputs(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
+  fileReferences: string[],
   request: BrowserShellChatStartRequest,
 ): Promise<string[]> {
   const attachments = collectCurrentTurnAttachments(request)
@@ -381,10 +396,9 @@ async function appendAttachmentInputs(
   for (const file of preparedFiles.files) {
     if (!file.filePath) continue
     addWorkspaceRoot(extraWorkspaceRoots, file.filePath)
-    addMentionInput(
-      input,
+    addFileReference(
+      fileReferences,
       seen,
-      'mention',
       mentionName(file.attachment.originalName, file.filePath),
       file.filePath,
     )
@@ -405,8 +419,19 @@ export async function buildCodexTurnInput(args: {
 }): Promise<PreparedCodexTurnInput> {
   const input = userInputFromTextAndImages(extractCurrentUserText(args.request))
   const seenMentions = new Set<string>()
-  appendMentionContextInputs(input, seenMentions, args.request.request.mentionContexts)
-  const extraWorkspaceRoots = await appendAttachmentInputs(input, seenMentions, args.request)
+  const fileReferences: string[] = []
+  appendMentionContextInputs(input, seenMentions, fileReferences, args.request.request.mentionContexts)
+  const extraWorkspaceRoots = await appendAttachmentInputs(input, seenMentions, fileReferences, args.request)
+  if (fileReferences.length > 0) {
+    const referenceInput = {
+      type: 'text',
+      text: `Referenced files:\n${fileReferences.join('\n')}`,
+      text_elements: [],
+    }
+    const firstImageIndex = input.findIndex((item) => item.type === 'image')
+    if (firstImageIndex >= 0) input.splice(firstImageIndex, 0, referenceInput)
+    else input.push(referenceInput)
+  }
   return { input, extraWorkspaceRoots }
 }
 

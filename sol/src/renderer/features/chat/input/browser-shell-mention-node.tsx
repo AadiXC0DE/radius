@@ -1,7 +1,8 @@
 import * as React from 'react'
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react'
-import { Cuboid, FileText, Layers, LayoutGrid, X } from 'lucide-react'
+import { Cuboid, Layers, LayoutGrid, X } from 'lucide-react'
 
+import { BrowserShellFileIcon } from './browser-shell-file-icon'
 import { BrowserShellTabFavicon } from './browser-shell-tab-favicon'
 import { BROWSER_SHELL_MENTION_PATHS } from './browser-shell-mention-paths.ts'
 
@@ -23,24 +24,37 @@ type MentionPresentation = {
 
 const baseClassName = 'mention inline-flex items-center gap-1 px-1.5 py-0.5 my-0.25 rounded-md text-sm'
 const inlineMentionClassName =
-  'mention browser-shell-inline-mention inline-flex items-center gap-1 my-0.25 bg-transparent p-0 text-sm leading-5'
+  'mention browser-shell-inline-mention inline-flex items-baseline gap-1 bg-transparent p-0 text-sm leading-5'
 const mutedHoverBg =
   'hover:bg-[color-mix(in_srgb,var(--chat-browser-accent)_14%,var(--chat-surface-muted))]'
 const mutedClassName = `${baseClassName} bg-[var(--chat-surface-muted)] ${mutedHoverBg} text-[var(--chat-message-text)]`
-const skillClassName = `${baseClassName} browser-shell-skill-mention text-[var(--chat-browser-link)]`
-const browserTabClassName = `${inlineMentionClassName} browser-shell-tab-mention text-[var(--chat-toolbar-icon)] max-w-[220px]`
+const skillClassName = `${inlineMentionClassName} browser-shell-skill-mention text-[var(--chat-browser-link)] max-w-[220px]`
+const browserTabClassName = `${inlineMentionClassName} browser-shell-tab-mention text-[var(--chat-browser-link)] max-w-[220px]`
 const fileMentionClassName = `${inlineMentionClassName} browser-shell-file-mention text-[var(--chat-browser-link)] max-w-[220px]`
-const truncatedMutedClassName = `${mutedClassName} max-w-[220px]`
+const groupedMentionClassName = `${baseClassName} bg-[var(--chat-surface-muted)] ${mutedHoverBg} text-[var(--chat-browser-link)] max-w-[220px]`
 
-function truncatedText(label: string, options: { shimmer?: boolean } = {}): React.ReactNode {
+function BrowserShellMentionText({
+  label,
+  shimmer = false,
+}: {
+  label: string
+  shimmer?: boolean
+}) {
+  const [isShimmering, setIsShimmering] = React.useState(shimmer)
+
   return (
     <span
-      className={`browser-shell-mention-text${options.shimmer ? ' browser-shell-mention-text-shimmer' : ''}`}
+      className={`browser-shell-mention-text${isShimmering ? ' browser-shell-mention-text-shimmer' : ''}`}
       title={label}
+      onAnimationEnd={isShimmering ? () => setIsShimmering(false) : undefined}
     >
       {label}
     </span>
   )
+}
+
+function truncatedText(label: string, options: { shimmer?: boolean } = {}): React.ReactNode {
+  return <BrowserShellMentionText label={label} shimmer={options.shimmer} />
 }
 
 function skillLabel(attrs: MentionAttrs): string {
@@ -56,7 +70,7 @@ const MENTION_PRESENTATION_BY_PATH: Record<string, (attrs: MentionAttrs) => Ment
   [BROWSER_SHELL_MENTION_PATHS.skill]: (attrs) => ({
     icon: <Cuboid className="size-3.5" />,
     className: skillClassName,
-    text: skillLabel(attrs),
+    text: truncatedText(skillLabel(attrs)),
     removable: false,
   }),
   [BROWSER_SHELL_MENTION_PATHS.browserTab]: (attrs) => {
@@ -76,13 +90,13 @@ const MENTION_PRESENTATION_BY_PATH: Record<string, (attrs: MentionAttrs) => Ment
   },
   [BROWSER_SHELL_MENTION_PATHS.tabGroup]: (attrs) => ({
     icon: <Layers className="size-3.5" />,
-    className: truncatedMutedClassName,
+    className: groupedMentionClassName,
     text: truncatedText(attrs.label ?? 'Tab group'),
     removable: true,
   }),
   [BROWSER_SHELL_MENTION_PATHS.allTabs]: (attrs) => ({
     icon: <LayoutGrid className="size-3.5" />,
-    className: truncatedMutedClassName,
+    className: groupedMentionClassName,
     text: truncatedText(attrs.label ?? 'All open tabs'),
     removable: true,
   }),
@@ -136,7 +150,9 @@ function BrowserShellMentionChip({
           ) : null}
         </button>
       ) : null}
-      <span className="min-w-0">{presentation.text ?? attrs.label ?? attrs.id}</span>
+      <span className="browser-shell-mention-label min-w-0">
+        {presentation.text ?? attrs.label ?? attrs.id}
+      </span>
     </NodeViewWrapper>
   )
 }
@@ -152,7 +168,7 @@ export const BrowserShellMentionNode: React.FC<ReactNodeViewProps> = (props) => 
         deleteNode={props.deleteNode}
         node={props.node}
         presentation={{
-          icon: <FileText className="size-3.5" />,
+          icon: <BrowserShellFileIcon path={attrs.path ?? attrs.id ?? label} />,
           className: fileMentionClassName,
           text: truncatedText(label, { shimmer: true }),
           removable: true,

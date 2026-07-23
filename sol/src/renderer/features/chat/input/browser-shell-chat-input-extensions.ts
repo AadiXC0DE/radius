@@ -4,10 +4,11 @@ import { BrowserShellMentionNode } from './browser-shell-mention-node'
 import { type BrowserShellMentionTab } from './browser-shell-mention-tabs'
 import {
   createBrowserShellSlashCommandSuggestion,
-  slashCommandSuggestion,
+  slashCommandSuggestion as defaultSlashCommandSuggestion,
   type BrowserShellSlashCommandOptions,
 } from './browser-shell-skill-suggestion'
 import { createBrowserTabMentionSuggestion } from './browser-shell-tab-mention-suggestion'
+import type { BrowserShellMentionWorkspaceRoot } from './workspace-file-mention-search'
 
 export const DEFAULT_BROWSER_SHELL_CHAT_PLACEHOLDER = 'Plan, @ for context, / for skills, ...'
 
@@ -16,6 +17,8 @@ export type CreateBrowserShellChatInputExtensionsOptions = {
   enableSlashCommands?: boolean
   enableBrowserTabMentions?: boolean
   getMentionTabs?: () => readonly BrowserShellMentionTab[]
+  /** Workspace roots searched by the shared file-mention provider. */
+  getMentionWorkspaceRoots?: () => readonly BrowserShellMentionWorkspaceRoot[]
   /** Tab ids in the active split; surfaces the "This split (N)" synthetic mention. */
   getSplitTabIds?: () => readonly number[]
   /**
@@ -34,6 +37,8 @@ export type CreateBrowserShellChatInputExtensionsOptions = {
    * /compact): current provider, streaming gate, and the immediate dispatcher.
    */
   slashCommandOptions?: BrowserShellSlashCommandOptions
+  /** Surface-specific slash menu; used by new-tab's host-backed skill loader. */
+  slashCommandSuggestion?: unknown
 }
 
 export function createBrowserShellChatInputExtensions(
@@ -44,25 +49,28 @@ export function createBrowserShellChatInputExtensions(
     enableSlashCommands = true,
     enableBrowserTabMentions = true,
     getMentionTabs,
+    getMentionWorkspaceRoots,
     getSplitTabIds,
     onActiveTabMentioned,
     onMentionTabPreviewChange,
     slashCommandOptions,
+    slashCommandSuggestion,
   } = options
 
   return createChatInputExtensions({
     placeholder,
     slashCommandSuggestion: enableSlashCommands
-      ? slashCommandOptions
+      ? slashCommandSuggestion ?? (slashCommandOptions
         ? createBrowserShellSlashCommandSuggestion(slashCommandOptions)
-        : slashCommandSuggestion
+        : defaultSlashCommandSuggestion)
       : undefined,
-    mentionSuggestion: enableBrowserTabMentions
+    mentionSuggestion: enableBrowserTabMentions || getMentionWorkspaceRoots
       ? createBrowserTabMentionSuggestion(
           getMentionTabs,
           getSplitTabIds,
           onActiveTabMentioned,
           onMentionTabPreviewChange,
+          getMentionWorkspaceRoots,
         )
       : undefined,
     mentionNodeView: BrowserShellMentionNode,

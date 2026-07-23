@@ -322,6 +322,7 @@ function mentionPathsFromContexts(
 ): string[] {
   const paths: string[] = []
   for (const mention of mentionContexts ?? []) {
+    if ((mention.kind ?? 'file') !== 'file') continue
     const path = typeof mention.path === 'string' && mention.path.trim() ? mention.path.trim() : null
     if (path) paths.push(path)
   }
