@@ -35,6 +35,17 @@ interface QuestionDraft {
 }
 
 const EMPTY_DRAFT: QuestionDraft = { chosen: [], other: '' }
+const OTHER_ANSWER_MIN_HEIGHT_PX = 24
+const OTHER_ANSWER_MAX_HEIGHT_PX = 144
+
+/** Keep multiline free-text answers visible, then scroll after six lines. */
+function resizeOtherAnswerTextarea(element: HTMLTextAreaElement): void {
+  element.style.height = 'auto'
+  const contentHeight = Math.max(element.scrollHeight, OTHER_ANSWER_MIN_HEIGHT_PX)
+  const height = Math.min(contentHeight, OTHER_ANSWER_MAX_HEIGHT_PX)
+  element.style.height = `${height}px`
+  element.style.overflowY = contentHeight > OTHER_ANSWER_MAX_HEIGHT_PX ? 'auto' : 'hidden'
+}
 
 /** The answer string for one question, or null when unanswered. */
 function draftAnswer(question: AgentQuestion, draft: QuestionDraft): string | null {
@@ -119,9 +130,15 @@ function QuestionPanel({
   onOtherTextChange,
   registerOtherTextarea,
 }: QuestionPanelProps) {
+  const otherTextareaRef = React.useRef<HTMLTextAreaElement | null>(null)
   const otherRow = question.options.length
   const otherHasText = Boolean(draft.other.trim())
   const otherLit = (active && highlight === otherRow) || otherHasText
+
+  React.useLayoutEffect(() => {
+    const textarea = otherTextareaRef.current
+    if (textarea) resizeOtherAnswerTextarea(textarea)
+  }, [draft.other])
 
   return (
     <div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
@@ -167,7 +184,10 @@ function QuestionPanel({
         >
           <RowMarker lit={otherLit} chosen={otherHasText} number={otherRow + 1} />
           <textarea
-            ref={registerOtherTextarea}
+            ref={(element) => {
+              otherTextareaRef.current = element
+              registerOtherTextarea(element)
+            }}
             aria-label="Other answer"
             value={draft.other}
             onFocus={() => onHighlightRow(otherRow)}
@@ -179,7 +199,7 @@ function QuestionPanel({
             rows={1}
             placeholder="Other…"
             data-permission-guidance-input=""
-            className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
+            className="min-h-6 max-h-36 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
           />
         </label>
       </div>
