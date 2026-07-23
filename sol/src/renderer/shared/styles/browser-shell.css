@@ -178,7 +178,7 @@
   --chat-browser-accent-foreground: var(--theme-accent-foreground);
   --chat-browser-accent-soft: var(--theme-accent-soft);
   --chat-browser-accent-border: rgba(67, 101, 245, 0.28);
-  --chat-browser-link: var(--chat-browser-accent-strong);
+  --chat-browser-link: #339CFF;
   --chat-canvas: var(--pane-bg-solid);
   --chat-canvas-scrim: color-mix(in srgb, var(--pane-bg-solid) 88%, transparent);
   /* User-message bubble surface — mirrors desktop `window.css` so the shared
@@ -828,7 +828,7 @@
   --chat-browser-accent-foreground: var(--theme-accent-foreground);
   --chat-browser-accent-soft: var(--theme-accent-soft);
   --chat-browser-accent-border: rgba(127, 150, 255, 0.32);
-  --chat-browser-link: var(--chat-browser-accent);
+  --chat-browser-link: #339CFF;
   --chat-canvas: var(--pane-bg-solid);
   --chat-canvas-scrim: color-mix(in srgb, var(--pane-bg-solid) 84%, transparent);
   /* User-message bubble surface — dark-mode counterpart of the light-mode
@@ -993,7 +993,7 @@
   --chat-browser-accent-foreground: #111019;
   --chat-browser-accent-soft: var(--private-accent-soft);
   --chat-browser-accent-border: rgba(185, 167, 255, 0.36);
-  --chat-browser-link: #D5CCFF;
+  --chat-browser-link: #339CFF;
   --chat-canvas: var(--pane-bg-solid);
   --chat-canvas-scrim: color-mix(in srgb, var(--pane-bg-solid) 86%, transparent);
   --chat-message-bg: rgba(38, 35, 54, 0.96);
@@ -8914,25 +8914,12 @@ button.tab-audio-indicator {
 }
 
 .ProseMirror .mention.browser-shell-skill-mention {
-  display: inline;
-  gap: 0;
-  padding: 0;
-  border-radius: 0;
-  border: 0;
-  outline: 0;
-  box-shadow: none;
-  background: transparent;
   color: var(--chat-browser-link);
-  font-size: inherit;
-  font-weight: 500;
-  line-height: inherit;
-  vertical-align: baseline;
-  transform: none;
 }
 
 .ProseMirror .mention.browser-shell-inline-mention {
   display: inline-flex !important;
-  align-items: center;
+  align-items: baseline;
   gap: 0.25rem;
   max-width: 220px;
   min-width: 0;
@@ -8945,17 +8932,19 @@ button.tab-audio-indicator {
   box-shadow: none !important;
   background: transparent !important;
   font-size: inherit !important;
+  font-weight: inherit !important;
   line-height: inherit !important;
-  vertical-align: -0.08em;
+  vertical-align: baseline;
   white-space: nowrap;
   transform: none;
 }
 
 .ProseMirror .mention.browser-shell-inline-mention > button {
   display: inline-flex !important;
-  flex: 0 0 1rem;
+  align-self: center;
+  flex: 0 0 0.875rem;
   margin-right: 0;
-  transform: translateY(2px);
+  transform: none;
   vertical-align: baseline;
 }
 
@@ -8972,7 +8961,7 @@ button.tab-audio-indicator {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  transform: translateY(2px);
+  transform: none;
   white-space: nowrap;
   line-height: inherit;
 }
@@ -9030,49 +9019,10 @@ button.tab-audio-indicator {
   animation: browser-shell-mention-text-shimmer-once 0.85s ease-out 1 both;
 }
 
-.ProseMirror .mention.browser-shell-skill-mention:hover {
-  background: transparent;
-}
-
-.ProseMirror .mention.browser-shell-skill-mention button {
-  display: inline-flex;
-  width: 1em;
-  height: 1em;
-  margin-right: 3px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  vertical-align: -0.125em;
-}
-
-.ProseMirror .mention.browser-shell-skill-mention svg {
-  display: block;
-  width: 0.92em;
-  height: 0.92em;
-  color: inherit;
-}
-
 :root.dark .ProseMirror .mention.browser-shell-skill-mention,
 :root[data-theme='dark'] .ProseMirror .mention.browser-shell-skill-mention,
 .dark .ProseMirror .mention.browser-shell-skill-mention {
-  background: transparent;
   color: var(--chat-browser-link);
-}
-
-:root.dark .ProseMirror .mention.browser-shell-skill-mention:hover,
-:root[data-theme='dark'] .ProseMirror .mention.browser-shell-skill-mention:hover,
-.dark .ProseMirror .mention.browser-shell-skill-mention:hover {
-  background: transparent;
-}
-
-:root.dark .ProseMirror .mention.browser-shell-skill-mention button,
-:root[data-theme='dark'] .ProseMirror .mention.browser-shell-skill-mention button,
-.dark .ProseMirror .mention.browser-shell-skill-mention button,
-:root.dark .ProseMirror .mention.browser-shell-skill-mention svg,
-:root[data-theme='dark'] .ProseMirror .mention.browser-shell-skill-mention svg,
-.dark .ProseMirror .mention.browser-shell-skill-mention svg {
-  color: inherit;
 }
 
 .browser-shell-skill-menu {

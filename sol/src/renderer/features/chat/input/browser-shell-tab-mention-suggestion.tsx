@@ -1,10 +1,11 @@
 import * as React from 'react'
-import { FileText, Layers } from 'lucide-react'
+import { Layers } from 'lucide-react'
 import { ReactRenderer } from '@tiptap/react'
 import type { Editor } from '@tiptap/react'
 import { PluginKey } from '@tiptap/pm/state'
 
 import { BrowserShellTabFavicon } from './browser-shell-tab-favicon'
+import { BrowserShellFileIcon } from './browser-shell-file-icon'
 import {
   buildBrowserTabMentionContent,
   buildTabGroupMentionContent,
@@ -184,7 +185,7 @@ export function createBrowserTabMentionSuggestion(
           id: `file:${file.absolutePath}`,
           label,
           meta: showRootLabel ? `${file.rootLabel} · ${file.path}` : file.path,
-          icon: <FileText className="h-3.5 w-3.5" />,
+          icon: <BrowserShellFileIcon path={file.path} />,
           kind: 'file',
           file,
         }
