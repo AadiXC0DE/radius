@@ -39,6 +39,7 @@ test('one store, one drain loop, for every conversation and surface', async () =
   assert.match(storeSource, /scopeId: string\s*\n\s*sessionId: string\s*\n\s*conversationId: string/)
   assert.match(storeSource, /origin: 'composer' \| 'page'/)
   assert.match(storeSource, /chatContext: BrowserShellChatContextPayload/)
+  assert.match(storeSource, /quoteAttachments: BrowserShellChatQuoteAttachment\[\]/)
 
   // The drain is unconditional — no surface owns it, so it must not defer to
   // composer registration (registration only lifts retry suspensions).
@@ -92,6 +93,8 @@ test('host composers enqueue with interactive extras and render chips from the s
   // Interactive extras run at enqueue time; the drain itself is store-owned
   // and headless, so the composer must NOT run its own drain loop.
   assert.match(surfaceSource, /markConversationMessageActivity\([\s\S]*?maybeGenerateConversationTitle\(\{[\s\S]*?browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'composer',[\s\S]*?chatContext,\s*\}\)/)
+  assert.match(surfaceSource, /quoteAttachments: \[\.\.\.quoteAttachments\]/)
+  assert.match(surfaceSource, /onRestoreQuoteAttachments\(queuedMessage\.quoteAttachments\)/)
   assert.doesNotMatch(surfaceSource, /browserShellQueuedMessagesStore\.beginDrain/)
   assert.match(surfaceSource, /browserShellQueuedMessagesStore\.registerComposer\(/)
 })
@@ -113,6 +116,8 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(contractsSource, /type: 'queue-remove'; chatId: string; queuedMessageId: string/)
   assert.match(contractsSource, /type: 'queue-clear'; chatId: string/)
   assert.match(contractsSource, /queuedMessages\?: ChatPageQueuedMessageSnapshot\[\]/)
+  assert.match(contractsSource, /quoteAttachments: BrowserShellChatQuoteAttachment\[\]/)
+  assert.match(contractsSource, /type: 'queue'[\s\S]*?quoteAttachments\?: BrowserShellChatQuoteAttachment\[\]/)
   assert.match(handlingSource, /queue: true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
 
   // Bridge INGRESS: toChatPageCommand is a whitelist parser — a command type
@@ -127,6 +132,9 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   // session context snapshot; the snapshot projects the queue back, and store
   // changes trigger a snapshot resend.
   assert.match(bridgeSource, /enqueuePageChatMessage\(session\.context, \{/)
+  assert.match(bridgeSource, /const quoteAttachments = toQuoteAttachments\(message\.quoteAttachments\)/)
+  assert.match(bridgeSource, /quoteAttachments: command\.quoteAttachments/)
+  assert.match(bridgeSource, /quoteAttachments: entry\.quoteAttachments/)
   assert.match(storeSource, /export function enqueuePageChatMessage/)
   assert.match(storeSource, /origin: 'page'/)
   assert.match(storeSource, /chatContext: context/)
@@ -141,6 +149,9 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(pageSource, /type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id/)
   assert.match(pageSource, /type: 'queue-clear', chatId: resolvedChatId/)
   assert.match(pageSource, /if \(hostOwnsQueue\) return/)
+  assert.match(pageSource, /quoteAttachments: queued\.quoteAttachments/)
+  assert.match(pageSource, /setQuoteAttachments\(\(current\) => \[\.\.\.current, \.\.\.queued\.quoteAttachments\]\)/)
+  assert.match(pageSource, /const quoteContext = buildChatQuoteContext\(queued\.quoteAttachments\)/)
 
   // An explicit per-message model pick survives leaving the queue: the queue
   // command carries `runtime` only for explicit picks, the bridge stamps it

@@ -2251,6 +2251,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
       ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
       ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+      ...(queued.quoteAttachments.length ? { quoteAttachments: queued.quoteAttachments } : {}),
       ...(tabAttachments.length ? { tabAttachments } : {}),
     })
     return true
@@ -2940,8 +2941,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const queueFeature = React.useMemo(() => {
     if (hostOwnsQueue) {
       // Host-owned queue: chips project the host store; every mutation is a
-      // command. Edits restore text/html into the composer (attachments and
-      // model picks stay host-side and deliver with the queued send).
+      // command. Edits restore text/html and selected-text attachments into
+      // the composer. Other attachments stay host-side and deliver with the
+      // queued send.
       return {
         messages: (hostQueuedMessages ?? []).map((message) => ({
           id: message.id,
@@ -2956,6 +2958,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           if (!queued || !resolvedChatId) return
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
           updateDraft(queued.inputText)
+          setQuoteAttachments((current) => [...current, ...queued.quoteAttachments])
           if (queued.runtime) {
             // The message was queued with an explicit model pick — restore it
             // to the picker so the edited resend keeps the chosen model.
@@ -2982,29 +2985,38 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           }
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
           if (!isStreaming) {
-            void submitContent({
-              text: queued.inputText,
-              html: queued.html,
-              ...(queued.runtime
-                ? {
-                    modelSelection: {
-                      model: queued.runtime.model,
-                      provider: queued.runtime.provider,
-                      ...(queued.runtime.credentialSource
-                        ? { credentialSource: queued.runtime.credentialSource }
-                        : {}),
-                    },
-                  }
-                : {}),
-            }).catch(() => {})
+            void submitContent(
+              {
+                text: queued.inputText,
+                html: queued.html,
+                ...(queued.runtime
+                  ? {
+                      modelSelection: {
+                        model: queued.runtime.model,
+                        provider: queued.runtime.provider,
+                        ...(queued.runtime.credentialSource
+                          ? { credentialSource: queued.runtime.credentialSource }
+                          : {}),
+                      },
+                    }
+                  : {}),
+              },
+              {
+                quoteAttachments: queued.quoteAttachments,
+                includeComposerAttachments: false,
+                skipStaleResumeGate: true,
+              },
+            ).catch(() => {})
             return
           }
+          const quoteContext = buildChatQuoteContext(queued.quoteAttachments)
+          const combinedMessage = [queued.inputText, quoteContext].filter(Boolean).join('\n\n')
           postChatCommand({
             type: 'steer',
             chatId: resolvedChatId,
             clientMessageId: createClientMessageId(),
             ...(queued.runtime ? { runtime: runtimeCommandSnapshot(queued.runtime) } : {}),
-            text: queued.inputText,
+            text: combinedMessage,
             ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           })
         },

@@ -2,14 +2,12 @@ import type {
   ChatInputAttachmentItem,
   ChatInputAttachmentsFeature,
 } from '@inspector/chat-ui'
+import type { BrowserShellChatQuoteAttachment } from '@shared/chat/contracts'
 
 const MAX_QUOTE_TEXT_LENGTH = 20_000
 const MAX_PENDING_QUOTES_PER_SURFACE = 10
 
-export interface ChatSurfaceQuoteAttachment {
-  id: string
-  text: string
-}
+export type ChatSurfaceQuoteAttachment = BrowserShellChatQuoteAttachment
 
 type QuoteAttachmentListener = (attachment: ChatSurfaceQuoteAttachment) => void
 

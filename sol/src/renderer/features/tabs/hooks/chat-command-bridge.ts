@@ -27,6 +27,7 @@ import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
   BrowserShellBrowserViewContext,
   BrowserShellChatContextPayload,
+  BrowserShellChatQuoteAttachment,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -228,6 +229,17 @@ function toChatAttachments(value: unknown): ChatAttachment[] | undefined {
   return attachments.length > 0 ? attachments : undefined
 }
 
+function toQuoteAttachments(value: unknown): BrowserShellChatQuoteAttachment[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const attachments = value.flatMap((item) => {
+    const record = toMessagePayload(item)
+    const id = typeof record.id === 'string' ? record.id.trim() : ''
+    const text = typeof record.text === 'string' ? record.text.trim().slice(0, 20_000) : ''
+    return id && text ? [{ id, text }] : []
+  }).slice(0, 10)
+  return attachments.length > 0 ? attachments : undefined
+}
+
 function toReviewDiffFiles(value: unknown): ChatPageReviewDiffFile[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => {
@@ -373,6 +385,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     const text = typeof message.text === 'string' ? message.text : ''
     if (!text.trim()) return null
     const runtime = toRuntimeSelectionPatch(message.runtime)
+    const quoteAttachments = toQuoteAttachments(message.quoteAttachments)
     return {
       type,
       chatId: message.chatId,
@@ -387,6 +400,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       ...(toChatAttachments(message.imageAttachments)
         ? { imageAttachments: toChatAttachments(message.imageAttachments) }
         : {}),
+      ...(quoteAttachments ? { quoteAttachments } : {}),
       ...(toTabAttachments(message.tabAttachments)
         ? { tabAttachments: toTabAttachments(message.tabAttachments) }
         : {}),
@@ -817,6 +831,7 @@ export function installChatCommandBridge(
                         text: entry.text,
                         inputText: entry.inputText,
                         html: entry.html,
+                        quoteAttachments: entry.quoteAttachments,
                         // Present only for an explicit per-message model pick.
                         ...(entry.prepared.runtime ? { runtime: entry.prepared.runtime } : {}),
                       })),
@@ -1849,6 +1864,7 @@ export function installChatCommandBridge(
       htmlContent: command.htmlContent,
       mentionContexts: command.mentionContexts,
       imageAttachments: command.imageAttachments,
+      quoteAttachments: command.quoteAttachments,
       tabAttachments: command.tabAttachments,
       // Presence marks an explicit per-message pick for edit/steer restore.
       ...(command.runtime ? { runtime: session.context.runtime } : {}),
@@ -1858,6 +1874,7 @@ export function installChatCommandBridge(
       clientMessageId: command.clientMessageId ?? null,
       textLength: trimmed.length,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
+      quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
     })
     return { handled: true }
   }

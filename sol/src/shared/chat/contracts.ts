@@ -94,6 +94,11 @@ export type BrowserShellRuntimeProvider =
   | typeof CURSOR_RUNTIME_PROVIDER_ID
   | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
+
+export interface BrowserShellChatQuoteAttachment {
+  id: string
+  text: string
+}
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
 /**

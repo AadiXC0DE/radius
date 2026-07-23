@@ -664,6 +664,13 @@ function ShellChatSurfaceControllerHost({
     }))
   }, [resolvedSurfaceId])
 
+  const restoreQuoteAttachments = React.useCallback((attachments: readonly ChatSurfaceQuoteAttachment[]) => {
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), ...attachments],
+    }))
+  }, [resolvedSurfaceId])
+
   const addQuoteAttachment = React.useCallback((text: string) => {
     const attachment = createChatSurfaceQuoteAttachment(text)
     if (!attachment) return
@@ -1417,6 +1424,7 @@ function ShellChatSurfaceControllerHost({
                 quoteAttachments={quoteAttachments}
                 onClearQuoteAttachments={clearQuoteAttachments}
                 onRemoveQuoteAttachment={removeQuoteAttachment}
+                onRestoreQuoteAttachments={restoreQuoteAttachments}
                 runtime={runtime}
                 session={session}
                 showBranchDropdown={showBranchControls && presentation === 'fullscreen'}
@@ -1458,6 +1466,7 @@ interface ShellChatComposerControllerHostProps {
   quoteAttachments: readonly ChatSurfaceQuoteAttachment[]
   onClearQuoteAttachments: () => void
   onRemoveQuoteAttachment: (id: string) => void
+  onRestoreQuoteAttachments: (attachments: readonly ChatSurfaceQuoteAttachment[]) => void
   runtime: BrowserShellChatSession['chatContext']['runtime']
   session: BrowserShellChatSession
   showBranchDropdown: boolean
@@ -1517,6 +1526,7 @@ function ShellChatComposerControllerHost({
   quoteAttachments,
   onClearQuoteAttachments,
   onRemoveQuoteAttachment,
+  onRestoreQuoteAttachments,
   runtime,
   session,
   showBranchDropdown,
@@ -1967,6 +1977,7 @@ function ShellChatComposerControllerHost({
         text: prepared.displayText,
         inputText: content.text,
         html: content.html,
+        quoteAttachments: [...quoteAttachments],
         prepared,
         // Snapshot the send context so the store's drain can deliver this
         // with the same runtime/body stamping whether or not we stay mounted.
@@ -1991,6 +2002,7 @@ function ShellChatComposerControllerHost({
       onClearQuoteAttachments,
       pendingSeed,
       prepareSendWithContent,
+      quoteAttachments,
       updateConversationLabel,
     ],
   )
@@ -2017,9 +2029,14 @@ function ShellChatComposerControllerHost({
     // ahead of the held message and the store drains in order, waiting for
     // the compact turn to settle before delivering the message. If preparing
     // the compact send fails, the held message just drains as a plain send.
+    const heldQuoteAttachments = [...quoteAttachments]
     clearComposerAfterHeldSend()
     void (async () => {
-      const enqueue = (prepared: PreparedChatSend, inputText: string) => {
+      const enqueue = (
+        prepared: PreparedChatSend,
+        inputText: string,
+        queuedQuoteAttachments: readonly ChatSurfaceQuoteAttachment[],
+      ) => {
         browserShellQueuedMessagesStore.enqueue({
           scopeId: activeConversation.scopeId,
           sessionId: chatContext.identity.sessionId,
@@ -2028,17 +2045,18 @@ function ShellChatComposerControllerHost({
           text: prepared.displayText,
           inputText,
           html: '',
+          quoteAttachments: [...queuedQuoteAttachments],
           prepared,
           chatContext,
         })
       }
       try {
         const compact = await prepareSendText(summarizeCommand, [])
-        if (compact) enqueue(compact, summarizeCommand)
+        if (compact) enqueue(compact, summarizeCommand, [])
       } catch {
         // Fall through: the held message still drains as a plain send.
       }
-      enqueue(held, held.text)
+      enqueue(held, held.text, heldQuoteAttachments)
     })()
   }, [
     activeConversation.conversation.id,
@@ -2046,6 +2064,7 @@ function ShellChatComposerControllerHost({
     chatContext,
     clearComposerAfterHeldSend,
     prepareSendText,
+    quoteAttachments,
   ])
   const requestStaleResumeAdvice = React.useCallback(
     (request: Parameters<typeof window.browserShell.chatTurnResumeAdvice>[0]) =>
@@ -2132,6 +2151,7 @@ function ShellChatComposerControllerHost({
       if (queuedImageAttachments.length > 0) {
         void restoreAttachments(queuedImageAttachments)
       }
+      onRestoreQuoteAttachments(queuedMessage.quoteAttachments)
       if (
         queuedMessageReferencesCurrentTab(
           queuedMessage.prepared,
@@ -2163,6 +2183,7 @@ function ShellChatComposerControllerHost({
       hostActions,
       input,
       inputHtmlValue,
+      onRestoreQuoteAttachments,
       queuedMessages,
       restoreAttachments,
     ],
