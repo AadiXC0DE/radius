@@ -3124,6 +3124,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               currentBranch={composerBranchName ?? ''}
               pendingBranchName={pendingBranchName}
               menuId="branch"
+              placement="above"
               portalOwnerId={portalOwnerId}
               onSelect={selectBranch}
               onCreateBranch={openCreateBranch}

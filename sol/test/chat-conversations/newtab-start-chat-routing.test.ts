@@ -202,7 +202,7 @@ test('Sol Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatPageSource, /window\.getSelection\(\)\?\.removeAllRanges\(\)/)
   assert.match(chatPageSource, /onClose=\{closeTerminalAndFocusChatInput\}/)
   assert.match(chatPageSource, /closeMenu\(\)[\s\S]*setIsTerminalOpen/)
-  assert.match(chatPageSource, /<ProjectGitBranchMenuPortal[\s\S]*triggerRef=\{branchTriggerRef\}[\s\S]*classPrefix="newtab-branch"[\s\S]*portalOwnerId=\{portalOwnerId\}/)
+  assert.match(chatPageSource, /<ProjectGitBranchMenuPortal[\s\S]*triggerRef=\{branchTriggerRef\}[\s\S]*classPrefix="newtab-branch"[\s\S]*placement="above"[\s\S]*portalOwnerId=\{portalOwnerId\}/)
   assert.match(chatContractSource, /export interface ChatPageSurfaceSnapshot/)
   assert.match(chatContractSource, /surface\?: ChatPageSurfaceSnapshot/)
   assert.match(chatBridgeSource, /installChatCommandBridge/)
