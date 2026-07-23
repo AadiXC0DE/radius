@@ -260,7 +260,7 @@ export function useSidebarRowActions({
         tabHoverCardActions.getActionPayload(tab).onActionButton?.({
           action: 'click',
           anchorRect: actionAnchorRect,
-          anchorCoordinateSpace: 'screen',
+          anchorCoordinateSpace: 'view',
           buttonId,
           splitMenuPlacement: 'left',
           tabId,

@@ -6,6 +6,10 @@ const source = readFileSync(
   new URL('../../src/main/features/tabs/tab-context-menu.ts', import.meta.url),
   'utf8',
 )
+const sidebarActionsSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/hooks/use-sidebar-row-actions.ts', import.meta.url),
+  'utf8',
+)
 
 function assertLabelsAppearInOrder(labels: readonly string[]): void {
   let previousIndex = -1
@@ -58,4 +62,11 @@ test('sidebar background menu uses the requested four labels', () => {
     'New group',
     'Enter focus mode',
   ])
+})
+
+test('sidebar tab actions identify DOM anchor rectangles as view-relative', () => {
+  assert.match(
+    sidebarActionsSource,
+    /anchorRect: actionAnchorRect,[\s\S]*?anchorCoordinateSpace: 'view'/,
+  )
 })
