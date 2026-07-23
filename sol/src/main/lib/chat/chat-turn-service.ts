@@ -716,11 +716,6 @@ export class ChatTurnService {
       parentTurnIndex: baseIndex,
       ...(transcript ? { transcript } : {}),
     })
-    this.appendServiceEvent(active, 'system.notice', {
-      level: 'info',
-      message: 'A background task finished — following up.',
-      display: 'notice',
-    })
     this.broadcastConversationTurnStarted(active, args.reason, activeTurnIndex)
 
     return { requestId, turnId, runId, sink: this.buildRuntimeExtensionSink(active, args.source) }

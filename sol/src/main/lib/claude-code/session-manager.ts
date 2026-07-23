@@ -1185,25 +1185,6 @@ export class ClaudeCodeSessionManager {
     // Normalize exactly once per message (the normalizer carries cross-turn tool
     // state); emit only when a turn is attached to receive the events.
     const events = session.normalizer.normalize(message)
-    if (openedAgentTurnForTask && task?.subtype === 'task_notification') {
-      const entry = session.backgroundTasks.get(task.taskId ?? '')
-      const description = entry?.description ?? task.description ?? 'background task'
-      const summary = task.summary?.trim()
-      const status = task.status === 'failed' ? 'failed' : 'finished'
-      const detail = summary && summary !== description ? `\n${summary}` : ''
-      const itemId = `claude-task-notice-${task.taskId ?? randomUUID()}`
-      events.push({
-        kind: 'message.completed',
-        source: 'claude-code',
-        parentId: itemId,
-        payload: {
-          itemId,
-          role: 'assistant',
-          text: `Background task ${status}: ${description}${detail}`,
-        },
-        raw: message,
-      })
-    }
     const turn = session.currentTurn
     if (turn && events.length > 0) {
       emitCanonicalEvents(turn.sink, events, turn.modelId)
@@ -1211,9 +1192,9 @@ export class ClaudeCodeSessionManager {
 
     // A visible task may complete on a terminal frame marked
     // skip_transcript=true. Claude emits no synthetic assistant/result after
-    // that frame, so the agent-initiated turn we just opened is a finite
-    // notification turn: end it after publishing the completion notice rather
-    // than leaving an invisible running turn until app restart.
+    // that frame, so the agent-initiated turn we just opened is a finite tool
+    // notification turn: end it after publishing the canonical completion row
+    // rather than leaving an invisible running turn until app restart.
     if (
       openedAgentTurnForTask
       && task?.subtype === 'task_notification'

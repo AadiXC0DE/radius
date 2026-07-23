@@ -714,7 +714,7 @@ test('a leaked hold releases after the grace window when no follow-up ever arriv
   await manager.closeAll()
 })
 
-test('a background command never holds the turn: the result ends it and the completion mints a follow-up', async () => {
+test('a background command never holds the turn: notification-only completion mints a tool-style follow-up', async () => {
   const agentTurns: SinkRecorder[] = []
   const { manager, clients } = managerWithFakes({
     startAgentTurn: () => {
@@ -746,12 +746,64 @@ test('a background command never holds the turn: the result ends it and the comp
   clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-convcap', tool_use_id: 'bash-convcap', status: 'completed', summary: 'done', skip_transcript: true })
   await waitUntil(() => agentTurns.length === 1)
   assert.ok(agentTurns[0].events.some((event) =>
-    event.kind === 'message.completed'
-    && String(event.payload?.text).includes('Background task finished: sleep then report')
-    && String(event.payload?.text).includes('done')),
-  'the reactivated turn gets a fresh completion notice')
+    event.kind === 'tool.completed'
+    && String(event.payload?.label).includes('Finished in background: sleep then report')),
+  'the reactivated turn gets a canonical tool completion row')
+  assert.equal(
+    agentTurns[0].events.some((event) =>
+      event.kind === 'message.completed'
+      && String(event.payload?.text).includes('Background task finished:')),
+    false,
+    'the tool completion is not duplicated as synthetic assistant prose',
+  )
   await waitUntil(() => agentTurns[0].ends.length === 1)
   assert.deepEqual(agentTurns[0].ends, [{ ok: true, reason: undefined }])
+  await manager.closeAll()
+})
+
+test('a background command with a Claude follow-up renders one tool completion plus provider text', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return { requestId: 'agent-req-cmd-follow', runId: 'agent-run-cmd-follow', sink: recorder.sink }
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-cmd-follow' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'convcapfollow')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload?.label).includes('Running in background')))
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+
+  clients[0].push({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: 'task-convcapfollow',
+    tool_use_id: 'bash-convcapfollow',
+    status: 'completed',
+    summary: 'done',
+  })
+  await waitUntil(() => agentTurns.length === 1)
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-follow-command', content: [{ type: 'text', text: 'LIVE60_REACTIVATED: LIVE60_DONE' }] },
+    parent_tool_use_id: null,
+  })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } })
+  await waitUntil(() => agentTurns[0].ends.length === 1)
+
+  assert.ok(agentTurns[0].events.some((event) =>
+    event.kind === 'tool.completed'
+    && String(event.payload?.label).includes('Finished in background: sleep then report')))
+  const assistantMessages = agentTurns[0].events.filter((event) => event.kind === 'message.completed')
+  assert.equal(assistantMessages.length, 1, 'only Claude\'s real follow-up renders as assistant prose')
+  assert.equal(assistantMessages[0]?.payload?.text, 'LIVE60_REACTIVATED: LIVE60_DONE')
   await manager.closeAll()
 })
 
