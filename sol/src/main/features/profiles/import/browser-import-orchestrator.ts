@@ -30,6 +30,11 @@ import {
 } from './browser-secret-import'
 import { importBrowserExtensionsToProfile } from './browser-extension-import'
 import { importSafariArchiveToProfile } from './safari-archive-import'
+import {
+  captureBrowserImportFailure,
+  captureBrowserImportStage,
+  type BrowserImportTelemetryStage,
+} from '@main/lib/observability/browser-import-sentry-adapter'
 
 const IMPORT_PROFILE_STAGE_YIELD_MS = 16
 
@@ -297,23 +302,38 @@ async function importSafariArchive(
 ): Promise<void> {
   if (input.sourceBrowser !== 'safari') return
 
-  const result = await importSafariArchiveToProfile({
-    archivePath: input.sourceProfilePath,
-    profile,
-    stores: {
-      ...(summary.stores ?? {}),
-      // Safari archive passwords are already converted from Passwords.csv here.
-      // Avoid the native Safari profile-data password path, which can report all
-      // exported rows as skipped without writing them to Sol's password store.
-      passwords: summary.stores?.passwords === true,
-    },
-  })
+  const stores = {
+    ...(summary.stores ?? {}),
+    // Safari archive passwords are already converted from Passwords.csv here.
+    // Avoid the native Safari profile-data password path, which can report all
+    // exported rows as skipped without writing them to Sol's password store.
+    passwords: summary.stores?.passwords === true,
+  }
+
+  captureBrowserImportStage(input.sourceBrowser, 'archive-import', stores)
+  let result: Awaited<ReturnType<typeof importSafariArchiveToProfile>>
+  try {
+    result = await importSafariArchiveToProfile({
+      archivePath: input.sourceProfilePath,
+      profile,
+      stores,
+    })
+  } catch (error) {
+    captureBrowserImportFailure(input.sourceBrowser, 'archive-import', stores, error)
+    throw error
+  }
 
   summary.imported = [...new Set([...summary.imported, ...result.imported])]
   summary.counts = { ...summary.counts, ...result.counts }
   summary.warnings.push(...result.warnings)
 
-  await importCookies(input, profile, summary)
+  captureBrowserImportStage(input.sourceBrowser, 'cookies-import', stores)
+  try {
+    await importCookies(input, profile, summary)
+  } catch (error) {
+    captureBrowserImportFailure(input.sourceBrowser, 'cookies-import', stores, error)
+    throw error
+  }
 }
 
 async function importBrowserExtensions(
@@ -349,6 +369,7 @@ async function importBrowserExtensions(
 export async function runSingleBrowserImport(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
   const options = defaultImportOptions(input)
   const summary = buildInitialSummary(input, options)
+  let importStage: BrowserImportTelemetryStage = 'profile-create'
 
   const electronImportOptions: BrowserShellProfileImportStores = {
     ...options,
@@ -361,18 +382,35 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
   }
 
   try {
+    captureBrowserImportStage(input.sourceBrowser, importStage, options)
     const profile = importBrowserProfile({
       ...input,
       importOptions: electronImportOptions,
     })
+    importStage = 'startup-tabs'
+    captureBrowserImportStage(input.sourceBrowser, importStage, options)
     await waitForImportedStartupTabs(profile.id)
+    importStage = 'profile-built-ins'
+    captureBrowserImportStage(input.sourceBrowser, importStage, options)
     await prepareProfileBuiltIns(profile)
     const mergedSummary = mergeElectronImportSummary(summary, profile)
 
     if (input.sourceBrowser === 'safari') {
+      importStage = 'archive-import'
       await importSafariArchive(input, profile, mergedSummary)
     } else {
+      const importsSecrets = mergedSummary.stores?.cookies === true ||
+        mergedSummary.stores?.passwords === true ||
+        mergedSummary.stores?.creditCards === true
+      if (importsSecrets) {
+        importStage = 'secrets-import'
+        captureBrowserImportStage(input.sourceBrowser, importStage, options)
+      }
       await importBrowserSecrets(input, profile, mergedSummary)
+    }
+    if (mergedSummary.stores?.extensions === true && isChromiumSource(input.sourceBrowser)) {
+      importStage = 'extensions-import'
+      captureBrowserImportStage(input.sourceBrowser, importStage, options)
     }
     await importBrowserExtensions(input, profile, mergedSummary)
 
@@ -411,11 +449,17 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     }
     mergedSummary.imported = [...new Set([...mergedSummary.imported, ...importedSurfaces])]
     mergedSummary.success = true
+    importStage = 'profile-persist'
+    captureBrowserImportStage(input.sourceBrowser, importStage, options)
     const persistedProfile = getProfileRegistry().upsertProfile({
       ...profile,
       importSummary: mergedSummary,
     })
     registerDownloadsForSession(session.fromPartition(persistedProfile.partition), persistedProfile)
+    captureBrowserImportStage(input.sourceBrowser, 'complete', options, {
+      importedSurfaces: mergedSummary.imported.slice().sort().join(',') || 'none',
+      warningCount: mergedSummary.warnings.length,
+    })
 
     return {
       sourceBrowser: input.sourceBrowser,
@@ -424,6 +468,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
       summary: mergedSummary,
     }
   } catch (error) {
+    captureBrowserImportFailure(input.sourceBrowser, importStage, options, error)
     summary.warnings.push(error instanceof Error ? error.message : String(error))
     return {
       sourceBrowser: input.sourceBrowser,

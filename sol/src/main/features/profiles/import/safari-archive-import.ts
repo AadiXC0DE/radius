@@ -15,6 +15,11 @@ import {
   importPasswordEntriesToProfile,
   type ImportedPasswordEntry,
 } from './browser-secret-import'
+import {
+  captureBrowserImportFailure,
+  captureBrowserImportStage,
+  type BrowserImportTelemetryStage,
+} from '@main/lib/observability/browser-import-sentry-adapter'
 
 type SafariBookmarkFolder = {
   type: 'folder'
@@ -440,9 +445,12 @@ async function importSessionStores(options: {
     return { imported, counts, warnings }
   }
 
+  let stage: BrowserImportTelemetryStage = hasBookmarks ? 'bookmarks-import' : 'history-import'
   try {
     const browserSession = session.fromPartition(options.profile.partition) as SafariImportSession
     if (hasBookmarks) {
+      stage = 'bookmarks-import'
+      captureBrowserImportStage('safari', stage, options.stores, { itemCount: countBookmarkLinks(options.bookmarks) })
       const result = await importBookmarksWithSession(browserSession, options.bookmarks)
       counts.bookmarks = result.imported
       if (result.imported > 0) imported.push('bookmarks')
@@ -450,14 +458,19 @@ async function importSessionStores(options: {
       warnings.push(...result.warnings)
     }
     if (hasHistory) {
+      stage = 'history-import'
+      captureBrowserImportStage('safari', stage, options.stores, { itemCount: options.history.length })
       const result = await importHistoryWithSession(browserSession, options.history)
       counts.history = result.imported
       if (result.imported > 0) imported.push('history')
       if (result.skipped > 0) warnings.push(`${result.skipped} Safari history entries were skipped.`)
       warnings.push(...result.warnings)
     }
+    stage = 'profile-stores-flush'
+    captureBrowserImportStage('safari', stage, options.stores)
     await flushProfileStores(options.profile)
   } catch (error) {
+    captureBrowserImportFailure('safari', stage, options.stores, error)
     if (wantsBookmarks) counts.bookmarks = 0
     if (wantsHistory) counts.history = 0
     warnings.push(error instanceof Error ? error.message : String(error))
@@ -471,7 +484,14 @@ export async function importSafariArchiveToProfile(options: {
   profile: BrowserShellProfileRecord
   stores: BrowserShellProfileImportStores
 }): Promise<SafariArchiveImportResult> {
-  const archive = readSafariArchive(options.archivePath)
+  captureBrowserImportStage('safari', 'archive-read', options.stores)
+  let archive: SafariArchiveData
+  try {
+    archive = readSafariArchive(options.archivePath)
+  } catch (error) {
+    captureBrowserImportFailure('safari', 'archive-read', options.stores, error)
+    throw error
+  }
   const imported: BrowserImportSurface[] = []
   const counts: Partial<Record<BrowserImportSurface, number>> = {}
   const warnings = [...archive.warnings]
@@ -487,12 +507,14 @@ export async function importSafariArchiveToProfile(options: {
   warnings.push(...sessionStoreResult.warnings)
 
   if (options.stores.passwords === true) {
+    captureBrowserImportStage('safari', 'passwords-import', options.stores, { itemCount: archive.passwords.length })
     try {
       const result = await importPasswordEntriesToProfile(options.profile, archive.passwords)
       counts.passwords = result.importedCount
       if (result.importedCount > 0) imported.push('passwords')
       warnings.push(...result.warnings)
     } catch (error) {
+      captureBrowserImportFailure('safari', 'passwords-import', options.stores, error)
       counts.passwords = 0
       warnings.push(error instanceof Error ? error.message : String(error))
     }
