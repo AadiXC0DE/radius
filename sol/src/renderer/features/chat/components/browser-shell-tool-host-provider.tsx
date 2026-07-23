@@ -131,6 +131,12 @@ export function BrowserShellToolHostProvider({
     }
   }, [])
 
+  const openMarkdownFileHref = React.useCallback<NonNullable<ToolHostContextValue['openMarkdownFileHref']>>((href) => {
+    if (!window.contentViewPage) return false
+    window.contentViewPage.postMessage('newtab:open-url-in-tab', { url: href })
+    return true
+  }, [])
+
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
       isGlobalStreaming: isStreaming,
@@ -143,6 +149,7 @@ export function BrowserShellToolHostProvider({
       renderOpenInEditor,
       normalizeMarkdownHref,
       fileLinkFromMarkdownHref,
+      openMarkdownFileHref,
       onPermissionReply,
       onPlanReply,
       onPlanDismiss,
@@ -151,6 +158,7 @@ export function BrowserShellToolHostProvider({
     [
       isStreaming,
       fileLinkFromMarkdownHref,
+      openMarkdownFileHref,
       onPermissionReply,
       normalizeMarkdownHref,
       onPlanDismiss,

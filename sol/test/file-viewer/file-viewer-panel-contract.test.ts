@@ -7,6 +7,19 @@ const FILE_VIEWER_PANEL_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/file-viewer/components/file-viewer-panel.tsx'),
   'utf8',
 )
+const MAIN_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+const FILE_PREVIEW_STREAM_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/lib/files/file-preview-stream.ts'),
+  'utf8',
+)
+const FILE_PREVIEW_PROTOCOL_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/features/files/file-preview-protocol.ts'),
+  'utf8',
+)
+const REGISTER_SCHEME_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/features/sol-webui-resource-bundles/register-scheme.ts'),
+  'utf8',
+)
 
 test('file viewer opens and scrolls the file tree for workspace file links', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /function shouldOpenFileTreeForPayload/)
@@ -74,4 +87,44 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\.\.\.\(app \? \{ app \} : \{\}\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /Open in folder/)
   assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Refresh file"/)
+})
+
+test('file viewer sends supported rich files through bounded tokenized streams', () => {
+  assert.match(MAIN_SOURCE, /getBrowserShellFilePreviewMedia\(filePath\)/)
+  assert.match(MAIN_SOURCE, /BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES/)
+  assert.match(MAIN_SOURCE, /createBrowserShellFilePreviewUrl\(\{/)
+  assert.match(MAIN_SOURCE, /previewUrl: createBrowserShellFilePreviewUrl/)
+  assert.doesNotMatch(MAIN_SOURCE, /toString\('base64'\)/)
+  assert.doesNotMatch(MAIN_SOURCE, /fileUrl: `data:/)
+  assert.doesNotMatch(MAIN_SOURCE, /pathToFileURL\(filePath\)/)
+  assert.match(FILE_PREVIEW_STREAM_SOURCE, /stats\.size > entry\.maxBytes/)
+  assert.match(FILE_PREVIEW_STREAM_SOURCE, /handle\.createReadStream/)
+  assert.match(FILE_PREVIEW_STREAM_SOURCE, /Content-Range/)
+  assert.match(MAIN_SOURCE, /previewKind: previewMedia\.kind/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /const FileViewerMedia = React\.memo/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /new Blob\(/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /URL\.createObjectURL/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /data-file-viewer-media-kind=\{response\.previewKind\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /response\.previewKind === 'image'/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<img[\s\S]*?src=\{response\.previewUrl\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<video[\s\S]*?src=\{response\.previewUrl\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /controls[\s\S]*?preload="metadata"/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<iframe[\s\S]*?src=\{response\.previewUrl\}/)
+  assert.doesNotMatch(
+    FILE_VIEWER_PANEL_SOURCE,
+    /<iframe[\s\S]*?sandbox=/,
+    'sandboxed blob URLs have an opaque origin that leaves Chromium PDF previews blank',
+  )
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /isTextFileResponse\(response\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /\{textResponse \? \([\s\S]*?Copy file contents/)
+})
+
+test('file preview scheme receives all privileges in the shared pre-ready registration', () => {
+  assert.match(REGISTER_SCHEME_SOURCE, /protocol\.registerSchemesAsPrivileged\(\[/)
+  assert.match(REGISTER_SCHEME_SOURCE, /BROWSER_SHELL_FILE_PREVIEW_SCHEME/)
+  assert.match(REGISTER_SCHEME_SOURCE, /supportFetchAPI: true/)
+  assert.match(REGISTER_SCHEME_SOURCE, /corsEnabled: true/)
+  assert.match(REGISTER_SCHEME_SOURCE, /stream: true/)
+  assert.doesNotMatch(FILE_PREVIEW_PROTOCOL_SOURCE, /registerSchemesAsPrivileged/)
+  assert.match(FILE_PREVIEW_PROTOCOL_SOURCE, /browserSession\.protocol\.handle/)
 })

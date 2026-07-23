@@ -119,6 +119,13 @@ function parsePathLineColumnSuffix(value: string): FileViewerPageUrlPayload | nu
   }
 }
 
+function parseEncodedPathLineColumnSuffix(value: string): FileViewerPageUrlPayload | null {
+  // Parse routing suffixes before decoding so an encoded filename delimiter
+  // such as `%3A123` remains part of the path instead of becoming `:line`.
+  const payload = parsePathLineColumnSuffix(value)
+  return payload ? { ...payload, filePath: decodeUrlPathname(payload.filePath) } : null
+}
+
 export function parseLocalFileReferenceUrl(
   rawUrl: string | undefined | null,
   extensionId = SOL_CORE_EXTENSION_ID,
@@ -126,13 +133,16 @@ export function parseLocalFileReferenceUrl(
   const input = rawUrl?.trim() ?? ''
   if (!input) return null
 
-  const directPath = parsePathLineColumnSuffix(input)
+  // Markdown parsers serialize spaces and other path characters before this
+  // hook sees an absolute local href. Decode only the parsed path so encoded
+  // filename colons cannot be mistaken for line/column routing suffixes.
+  const directPath = parseEncodedPathLineColumnSuffix(input)
   if (directPath) return directPath
 
   try {
     const url = new URL(input)
     if (url.protocol === 'file:') {
-      const pathPayload = parsePathLineColumnSuffix(decodeUrlPathname(url.pathname))
+      const pathPayload = parseEncodedPathLineColumnSuffix(url.pathname)
       if (!pathPayload) return null
       return {
         ...pathPayload,
@@ -143,7 +153,7 @@ export function parseLocalFileReferenceUrl(
     if (url.protocol !== 'chrome-extension:' || url.hostname !== extensionId) return null
     const decodedPathname = decodeUrlPathname(url.pathname)
     if (decodedPathname === '/pages' || decodedPathname.startsWith('/pages/')) return null
-    const pathPayload = parsePathLineColumnSuffix(decodedPathname)
+    const pathPayload = parseEncodedPathLineColumnSuffix(url.pathname)
     if (!pathPayload) return null
     return {
       ...pathPayload,

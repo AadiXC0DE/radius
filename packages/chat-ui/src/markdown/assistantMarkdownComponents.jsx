@@ -176,11 +176,15 @@ function textFromReactNode(node) {
     }
     return '';
 }
-function AssistantFileLink({ children, fileLink, href, rest, }) {
+function AssistantFileLink({ children, fileLink, href, onOpenHref, rest, }) {
     const { component: Icon } = getSetiIconData(fileLink.filePath);
     const childText = textFromReactNode(children);
     const shouldAppendLine = Boolean(fileLink.line && !/\(\s*line\s+\d+\s*\)/iu.test(childText));
-    return (<a href={href} className="inline break-words text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted" target="_blank" rel="noopener noreferrer" data-chat-file-link="" {...rest}>
+    return (<a href={href} className="inline break-words text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted" target="_blank" rel="noopener noreferrer" data-chat-file-link="" {...rest} onClick={(event) => {
+            if (!href || !onOpenHref?.(href))
+                return;
+            event.preventDefault();
+        }}>
       <span className="mr-1.5 inline-flex size-[1.1em] items-center justify-center align-middle text-current" data-chat-file-link-icon="" aria-hidden="true">
         <Icon className="size-[1.1em]" color="currentColor" fontSize="1.45em"/>
       </span>
@@ -249,7 +253,7 @@ export function createAssistantMarkdownComponents(options) {
                 ? options?.fileLinkFromHref?.(href, normalizedHref) ?? null
                 : null;
             if (fileLink) {
-                return (<AssistantFileLink href={normalizedHref} fileLink={fileLink} rest={rest}>
+                return (<AssistantFileLink href={normalizedHref} fileLink={fileLink} onOpenHref={options?.openFileHref} rest={rest}>
             {children}
           </AssistantFileLink>);
             }

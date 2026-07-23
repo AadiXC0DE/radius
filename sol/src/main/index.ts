@@ -20,6 +20,10 @@ import { promisify } from 'node:util'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import {
+  registerFilePreviewProtocolForProfile,
+  registerFilePreviewProtocolForProfiles,
+} from '@main/features/files/file-preview-protocol'
 import { registerSolWebUiSchemeBeforeReady } from '@main/features/sol-webui-resource-bundles/register-scheme'
 
 registerSolWebUiSchemeBeforeReady()
@@ -175,6 +179,32 @@ async function readBrowserShellTextFile(
     }
   }
 
+  const previewMedia = getBrowserShellFilePreviewMedia(filePath)
+  if (previewMedia) {
+    if (stats.size > BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES) {
+      return {
+        success: false,
+        path: filePath,
+        error: 'File is too large to preview (64 MB maximum).',
+        binary: true,
+      }
+    }
+
+    return {
+      success: true,
+      previewKind: previewMedia.kind,
+      path: filePath,
+      previewUrl: createBrowserShellFilePreviewUrl({
+        filePath,
+        mimeType: previewMedia.mimeType,
+        maxBytes: BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES,
+      }),
+      mimeType: previewMedia.mimeType,
+      sizeBytes: stats.size,
+      mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+    }
+  }
+
   const maxBytes = normalizeReadTextFileMaxBytes(request?.maxBytes)
   const readBytes = Math.min(stats.size, maxBytes)
   let buffer = Buffer.alloc(0)
@@ -209,6 +239,7 @@ async function readBrowserShellTextFile(
 
   return {
     success: true,
+    previewKind: 'text',
     path: filePath,
     content,
     sizeBytes: stats.size,
@@ -709,10 +740,12 @@ import {
   type BrowserShellChatTurnSteerResponse,
 } from '@shared/chat/contracts'
 import {
+  BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES,
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
+  getBrowserShellFilePreviewMedia,
   type BrowserShellListWorkspaceFilesRequest,
   type BrowserShellListWorkspaceFilesResponse,
   type BrowserShellWorkspaceFileEntry,
@@ -725,6 +758,7 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { savePiProviderApiKey } from '@main/lib/pi/pi-auth'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { getPiInferenceProviderDefinition, type PiInferenceProviderId } from '@shared/pi/inference-providers'
@@ -3302,6 +3336,7 @@ async function openPrivateBrowsingWindow(
     const incognitoOptInExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
     const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow(incognitoOptInExtensionIds)
     const profile = createPrivateBrowsingProfile({ privateAllowedExtensionIds })
+    await registerFilePreviewProtocolForProfile(profile)
     await registerSolWebUiResourceBundlesForProfile(profile)
     await loadSolCoreExtensionForProfile(profile)
     await loadIncognitoOptInExtensionsForPrivateProfile(
@@ -4302,6 +4337,8 @@ app.whenReady().then(async () => {
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
+  await registerFilePreviewProtocolForProfiles(profileRegistry.listProfiles())
+  startupDebug('main:file-preview-protocol-registered')
   await registerSolWebUiResourceBundlesForProfiles(profileRegistry.listProfiles())
   startupDebug('main:sol-webui-resources-registered')
   await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())

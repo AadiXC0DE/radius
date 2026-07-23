@@ -59,6 +59,28 @@ interface FileViewerPanelProps {
   payload: FileViewerPageUrlPayload
 }
 
+type BrowserShellTextFileResponse = Extract<
+  BrowserShellReadTextFileResponse,
+  { success: true; previewKind: 'text' }
+>
+
+type BrowserShellMediaFileResponse = Extract<
+  BrowserShellReadTextFileResponse,
+  { success: true; previewKind: 'image' | 'pdf' | 'video' }
+>
+
+function isTextFileResponse(
+  response: BrowserShellReadTextFileResponse | null,
+): response is BrowserShellTextFileResponse {
+  return response?.success === true && response.previewKind === 'text'
+}
+
+function isMediaFileResponse(
+  response: BrowserShellReadTextFileResponse | null,
+): response is BrowserShellMediaFileResponse {
+  return response?.success === true && response.previewKind !== 'text'
+}
+
 const FILE_VIEWER_SCROLLER_STYLE = {
   scrollbarColor: 'rgba(115, 115, 115, 0.35) transparent',
 } as React.CSSProperties
@@ -640,6 +662,62 @@ const FileViewerCode = React.memo(function FileViewerCode({
   )
 })
 
+const FileViewerMedia = React.memo(function FileViewerMedia({
+  response,
+}: {
+  response: BrowserShellMediaFileResponse
+}) {
+  const [loadFailed, setLoadFailed] = React.useState(false)
+  const fileName = getFileName(response.path)
+
+  if (loadFailed) {
+    return (
+      <FileViewerStatusMessage
+        title="Unable to preview file"
+        subtitle={`Sol could not decode ${fileName} as ${response.mimeType}.`}
+      />
+    )
+  }
+
+  return (
+    <div
+      className="flex h-full min-h-0 w-full min-w-0 items-center justify-center overflow-auto bg-neutral-50 p-6 dark:bg-black"
+      data-file-viewer-media-kind={response.previewKind}
+      data-file-viewer-media-type={response.mimeType}
+    >
+      {response.previewKind === 'image' ? (
+        <img
+          src={response.previewUrl}
+          alt={fileName}
+          className="block max-h-full max-w-full object-contain"
+          decoding="async"
+          draggable={false}
+          onError={() => setLoadFailed(true)}
+        />
+      ) : response.previewKind === 'video' ? (
+        <video
+          src={response.previewUrl}
+          aria-label={fileName}
+          className="block max-h-full max-w-full bg-black object-contain shadow-sm"
+          controls
+          playsInline
+          preload="metadata"
+          onError={() => setLoadFailed(true)}
+        />
+      ) : (
+        // The tokenized preview URL streams from the profile session without
+        // copying the file through the host/page message bridge.
+        <iframe
+          src={response.previewUrl}
+          title={fileName}
+          className="block h-full min-h-[480px] w-full border-0 bg-white"
+          onError={() => setLoadFailed(true)}
+        />
+      )}
+    </div>
+  )
+})
+
 export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [activePayload, setActivePayload] = React.useState(payload)
   const filePath = activePayload.filePath
@@ -840,8 +918,11 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
 
   // The worker pool caches highlighted files by this key; mtime and size
   // capture content identity without hashing the content itself.
-  const fileCacheKey = response?.success
-    ? `file-viewer:${response.path}:${response.mtimeMs ?? 'unknown'}:${response.readBytes}`
+  const responseBelongsToActiveFile = loadedFilePathRef.current === filePath
+  const textResponse = responseBelongsToActiveFile && isTextFileResponse(response) ? response : null
+  const mediaResponse = responseBelongsToActiveFile && isMediaFileResponse(response) ? response : null
+  const fileCacheKey = textResponse
+    ? `file-viewer:${textResponse.path}:${textResponse.mtimeMs ?? 'unknown'}:${textResponse.readBytes}`
     : null
 
   // Virtualized target lines may not exist in the DOM, so the scroll offset
@@ -878,12 +959,12 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
 
   React.useLayoutEffect(() => {
     if (loadedFilePathRef.current !== filePath) return
-    if (!response?.success) {
+    if (!textResponse) {
       scrolledPayloadKeyRef.current = null
       return
     }
     maybeAutoScrollToTargetLine()
-  }, [filePath, maybeAutoScrollToTargetLine, response])
+  }, [filePath, maybeAutoScrollToTargetLine, textResponse])
 
   const toggleFileTree = React.useCallback(() => {
     if (!canOpenFileTree) return
@@ -936,12 +1017,12 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
 
   const copyFileContents = React.useCallback(() => {
     void (async () => {
-      if (loadedFilePathRef.current === filePath && response?.success) {
+      if (loadedFilePathRef.current === filePath && isTextFileResponse(response)) {
         await navigator.clipboard.writeText(response.content)
         return
       }
       const nextResponse = await readTextFile(filePath)
-      if (nextResponse.success) await navigator.clipboard.writeText(nextResponse.content)
+      if (isTextFileResponse(nextResponse)) await navigator.clipboard.writeText(nextResponse.content)
     })()
   }, [filePath, response])
 
@@ -997,24 +1078,28 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                   >
                     Copy path
                   </FileViewerMenuItem>
-                  <FileViewerMenuItem
-                    icon={<FileText className="size-4" strokeWidth={1.8} />}
-                    onSelect={() => {
-                      copyFileContents()
-                      setMoreMenuOpen(false)
-                    }}
-                  >
-                    Copy file contents
-                  </FileViewerMenuItem>
-                  <FileViewerMenuItem
-                    icon={<WrapText className="size-4" strokeWidth={1.8} />}
-                    onSelect={() => {
-                      setWordWrapEnabled((current) => !current)
-                      setMoreMenuOpen(false)
-                    }}
-                  >
-                    {wordWrapEnabled ? 'Disable word wrap' : 'Enable word wrap'}
-                  </FileViewerMenuItem>
+                  {textResponse ? (
+                    <>
+                      <FileViewerMenuItem
+                        icon={<FileText className="size-4" strokeWidth={1.8} />}
+                        onSelect={() => {
+                          copyFileContents()
+                          setMoreMenuOpen(false)
+                        }}
+                      >
+                        Copy file contents
+                      </FileViewerMenuItem>
+                      <FileViewerMenuItem
+                        icon={<WrapText className="size-4" strokeWidth={1.8} />}
+                        onSelect={() => {
+                          setWordWrapEnabled((current) => !current)
+                          setMoreMenuOpen(false)
+                        }}
+                      >
+                        {wordWrapEnabled ? 'Disable word wrap' : 'Enable word wrap'}
+                      </FileViewerMenuItem>
+                    </>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -1107,11 +1192,16 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
           style={fileViewerContentGridStyle}
         >
           <div className="relative h-full min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950">
-            {loading && !response ? (
+            {loading && !responseBelongsToActiveFile ? (
               <FileViewerStatusMessage title="Loading file" subtitle={filePath} />
             ) : error ? (
               <FileViewerStatusMessage title="Unable to open file" subtitle={error} />
-            ) : response?.success && fileCacheKey ? (
+            ) : mediaResponse ? (
+              <FileViewerMedia
+                key={`${mediaResponse.path}:${mediaResponse.mtimeMs ?? 'unknown'}:${mediaResponse.sizeBytes}`}
+                response={mediaResponse}
+              />
+            ) : textResponse && fileCacheKey ? (
               <div ref={scrollerCallbackRef} className={FILE_VIEWER_SCROLLER_CLASS_NAME} style={FILE_VIEWER_SCROLLER_STYLE}>
                 <WorkerPoolContextProvider
                   poolOptions={FILE_VIEWER_WORKER_POOL_OPTIONS}
@@ -1127,8 +1217,8 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                     <FileViewerCode
                       key={fileCacheKey}
                       cacheKey={fileCacheKey}
-                      content={response.content}
-                      filePath={response.path || filePath}
+                      content={textResponse.content}
+                      filePath={textResponse.path || filePath}
                       targetLine={targetLine}
                       wordWrap={wordWrapEnabled}
                       onRendered={maybeAutoScrollToTargetLine}

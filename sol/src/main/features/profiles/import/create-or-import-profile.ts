@@ -22,6 +22,7 @@ import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation
 import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { buildProfilePartition } from '@main/features/profiles/registry/partition'
 import { registerDownloadsForSession } from '@main/features/downloads/session'
+import { registerFilePreviewProtocolForProfile } from '@main/features/files/file-preview-protocol'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
 import { loadSolCoreExtensionForProfile } from '@main/features/sol-core-surfaces/loader'
 import { registerSolWebUiResourceBundlesForProfile } from '@main/features/sol-webui-resource-bundles/loader'
@@ -96,6 +97,7 @@ const BROWSER_IMPORT_SOURCE_LABELS: Record<BrowserImportSource, string> = {
 export async function prepareProfileBuiltIns(
   profile: BrowserShellProfileRecord,
 ): Promise<void> {
+  await registerFilePreviewProtocolForProfile(profile)
   await registerSolWebUiResourceBundlesForProfile(profile)
   await loadSolCoreExtensionForProfile(profile)
 }
