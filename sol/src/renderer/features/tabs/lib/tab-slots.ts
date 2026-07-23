@@ -276,6 +276,20 @@ export function tabSlotsFromTabIds(
   return tabSlotsStateEqual(previous, next) ? previous : next
 }
 
+/** Append browser-owned tabs without rebuilding every existing split slot. */
+export function appendTabsToSlots(
+  state: TabSlotsState,
+  tabIds: readonly number[],
+  activeTabId: number | null,
+): TabSlotsState {
+  const existing = new Set(state.slots.flatMap((slot) => visibleTabIds(slot.root)))
+  const appended = tabIds.filter((tabId) => !existing.has(tabId))
+  const next = appended.length > 0
+    ? { ...state, slots: [...state.slots, ...appended.map(makeSingleTabSlot)] }
+    : state
+  return activeTabId === null ? next : setActiveTab(next, activeTabId)
+}
+
 export function splitFocusedCellWithTab(
   state: TabSlotsState,
   tabId: number,

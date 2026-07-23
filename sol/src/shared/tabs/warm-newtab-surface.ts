@@ -36,6 +36,12 @@ export const WARM_NEWTAB_ADOPT_REQUEST_CHANNEL = 'browser-shell:warm-newtab:adop
  */
 export const WARM_NEWTAB_ADOPT_RESULT_CHANNEL = 'browser-shell:warm-newtab:adopt-result'
 
+/** Main -> shell renderer: a Cmd+T burst now owns the interaction window. */
+export const WARM_NEWTAB_BURST_STARTED_CHANNEL = 'browser-shell:warm-newtab:burst-started'
+
+/** Main -> shell renderer: the native repeat-tab burst no longer owns the UI thread. */
+export const WARM_NEWTAB_BURST_SETTLED_CHANNEL = 'browser-shell:warm-newtab:burst-settled'
+
 /** Main-side safety net for a handed-off press (adopt ack budget + margin). */
 export const WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS = 450
 
@@ -69,7 +75,15 @@ export interface WarmNewtabAdoptRequestPayload {
 
 export interface WarmNewtabAdoptResultPayload {
   requestId: string
-  outcome: 'adopted' | 'fallback'
+  outcome: 'accepted' | 'adopted' | 'fallback'
+}
+
+export interface WarmNewtabBurstStartedPayload {
+  requestId: string
+}
+
+export interface WarmNewtabBurstSettledPayload {
+  requestId: string
 }
 
 export interface WarmNewtabPageAdoptPayload {

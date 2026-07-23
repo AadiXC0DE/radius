@@ -58,9 +58,11 @@ export interface WarmNewtabSurfaceKeeperOptions<H extends WarmNewtabSurfaceHandl
   onAvailabilityChanged?: (ready: boolean) => void
   /**
    * Defer work off the interaction path. Returns a cancel function.
-   * Defaults to requestIdleCallback (setTimeout fallback).
+   * Used for replacement surfaces and never forced through an idle timeout.
    */
   scheduleIdle?: (callback: () => void) => () => void
+  /** Startup-only scheduler; may use a bounded idle deadline before input. */
+  scheduleInitialIdle?: (callback: () => void) => () => void
   ackTimeoutMs?: number
   log?: Pick<Console, 'info' | 'warn'>
 }
@@ -71,15 +73,59 @@ interface WarmSurfaceRecord<H extends WarmNewtabSurfaceHandle> {
   cleanups: Array<() => void>
 }
 
-const IDLE_REFILL_TIMEOUT_MS = 2_000
+const IDLE_REFILL_QUIET_MS = 2_000
+const INITIAL_PREWARM_DELAY_MS = 250
+const INITIAL_PREWARM_IDLE_TIMEOUT_MS = 1_500
+
+function defaultScheduleInitialIdle(callback: () => void): () => void {
+  let cancelled = false
+  let idleId: number | null = null
+  const startupTimer = setTimeout(() => {
+    if (cancelled) return
+    if (typeof requestIdleCallback === 'function' && typeof cancelIdleCallback === 'function') {
+      idleId = requestIdleCallback(() => {
+        idleId = null
+        if (!cancelled) callback()
+      }, { timeout: INITIAL_PREWARM_IDLE_TIMEOUT_MS })
+      return
+    }
+    callback()
+  }, INITIAL_PREWARM_DELAY_MS)
+  return () => {
+    cancelled = true
+    clearTimeout(startupTimer)
+    if (idleId !== null && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(idleId)
+    }
+  }
+}
 
 function defaultScheduleIdle(callback: () => void): () => void {
-  if (typeof requestIdleCallback === 'function' && typeof cancelIdleCallback === 'function') {
-    const idleId = requestIdleCallback(() => callback(), { timeout: IDLE_REFILL_TIMEOUT_MS })
-    return () => cancelIdleCallback(idleId)
+  let cancelled = false
+  let idleId: number | null = null
+  // Surface creation is intentionally expensive and synchronous today. Give
+  // the completed mutation a real quiet window first, then require a genuine
+  // renderer idle slot. A requestIdleCallback timeout would force this work
+  // back into the interaction window under load—the exact opposite of
+  // prewarming.
+  const quietTimer = setTimeout(() => {
+    if (cancelled) return
+    if (typeof requestIdleCallback === 'function' && typeof cancelIdleCallback === 'function') {
+      idleId = requestIdleCallback(() => {
+        idleId = null
+        if (!cancelled) callback()
+      })
+      return
+    }
+    callback()
+  }, IDLE_REFILL_QUIET_MS)
+  return () => {
+    cancelled = true
+    clearTimeout(quietTimer)
+    if (idleId !== null && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(idleId)
+    }
   }
-  const timer = setTimeout(callback, 250)
-  return () => clearTimeout(timer)
 }
 
 function payloadAdoptId(payload: unknown): string | null {
@@ -100,8 +146,10 @@ function isReadyChatCommand(payload: unknown, expectedGeneration: string): boole
 export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
   private record: WarmSurfaceRecord<H> | null = null
   private cancelScheduledSpawn: (() => void) | null = null
+  private readonly refillHoldIds = new Set<string>()
   private lastReportedAvailability = false
   private adoptSequence = 0
+  private initialSpawnScheduled = false
   private disposed = false
 
   constructor(private readonly options: WarmNewtabSurfaceKeeperOptions<H>) {}
@@ -113,13 +161,32 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
 
   /** Schedule the (re)creation of the singleton surface off the hot path. */
   ensureWarmSurface(): void {
-    if (this.disposed || this.cancelScheduledSpawn) return
+    if (this.disposed || this.cancelScheduledSpawn || this.refillHoldIds.size > 0) return
     if (this.record && !this.record.handle.isDestroyed) return
-    const scheduleIdle = this.options.scheduleIdle ?? defaultScheduleIdle
+    const isInitialSpawn = !this.initialSpawnScheduled
+    this.initialSpawnScheduled = true
+    const scheduleIdle = isInitialSpawn
+      ? this.options.scheduleInitialIdle ?? this.options.scheduleIdle ?? defaultScheduleInitialIdle
+      : this.options.scheduleIdle ?? defaultScheduleIdle
     this.cancelScheduledSpawn = scheduleIdle(() => {
       this.cancelScheduledSpawn = null
       this.spawn()
     })
+  }
+
+  /** Prevent replacement prewarm from competing with a native Cmd+T burst. */
+  holdRefill(requestId: string): void {
+    if (this.disposed || !requestId) return
+    this.refillHoldIds.add(requestId)
+    this.cancelScheduledSpawn?.()
+    this.cancelScheduledSpawn = null
+  }
+
+  /** Resume replacement prewarm after main reports the native burst settled. */
+  releaseRefill(requestId: string): void {
+    if (!requestId) return
+    this.refillHoldIds.delete(requestId)
+    if (this.refillHoldIds.size === 0) this.ensureWarmSurface()
   }
 
   /**
@@ -127,7 +194,7 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
    * page was presented; false means the caller must run the cold path.
    * Fast-fails (no timers) when no hydrated surface is available.
    */
-  async adopt(): Promise<boolean> {
+  async adopt(options: { onReserved?: () => void } = {}): Promise<boolean> {
     const record = this.record
     if (this.disposed || !record || !record.hydrated || record.handle.isDestroyed) {
       // Correct any stale readiness (e.g. the hidden renderer died between
@@ -144,6 +211,11 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
     // race the same surface.
     this.record = null
     this.reportAvailability(false)
+    try {
+      options.onReserved?.()
+    } catch (error) {
+      ;(this.options.log ?? console).warn('[warm-newtab] reservation callback failed', error)
+    }
 
     const adopted = await this.runAdoptHandshake(record)
     if (!adopted) {
@@ -157,6 +229,7 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
     this.disposed = true
     this.cancelScheduledSpawn?.()
     this.cancelScheduledSpawn = null
+    this.refillHoldIds.clear()
     if (this.record) {
       this.teardownRecord(this.record)
       this.record = null

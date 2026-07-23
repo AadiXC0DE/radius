@@ -158,8 +158,13 @@ type DraggingGroupVisual = { groupId: string; offsetY: number }
 type PinnedGroupReorderPreview = { groupId: string; targetGroupIndex: number }
 type SidebarRenderRows = ReturnType<typeof useSidebarLayoutState>['renderRows']
 const SIDEBAR_SCROLL_AFFORDANCE_EPSILON_PX = 0.5
-const SIDEBAR_VIRTUALIZATION_THRESHOLD_ROWS = 80
-const SIDEBAR_VIRTUALIZATION_OVERSCAN_PX = 720
+// Keep the steady-state DOM bounded before the tab-command stress range.
+// Drag/edit flows explicitly disable virtualization below, so they still get
+// the complete row set while ordinary Cmd+T/Cmd+W mutations only mount the
+// visible neighborhood. A two-to-four-row cushion is enough for wheel/trackpad
+// scroll without paying to mount another viewport of hidden tab chrome.
+const SIDEBAR_VIRTUALIZATION_THRESHOLD_ROWS = 24
+const SIDEBAR_VIRTUALIZATION_OVERSCAN_PX = 160
 // Mirrors browser-shell.css: `.tabs-sidebar__list` spacing. Keep this tied to
 // the layout model so virtual spacers and row layout drift together.
 const SIDEBAR_VIRTUALIZATION_LIST_PADDING_TOP_PX = SIDEBAR_LAYOUT_METRICS.listPaddingTop

@@ -49,6 +49,7 @@
     "test:browser-harness": "tsx --tsconfig tsconfig.test.json --test test/browser-harness/*.test.ts",
     "test:browser-surfaces": "tsx --tsconfig tsconfig.test.json --test test/browser-surfaces/*.test.ts",
     "test:tab-layout": "tsx --tsconfig tsconfig.test.json --test test/newtab/tab-snapshot-identity.test.ts test/tabs/*.test.ts",
+    "test:e2e:tab-mutation-performance": "node scripts/run-tab-mutation-performance-regression.mjs",
     "test:restored-session-population-e2e": "node --test test/tabs/restored-session-population-sol-e2e.test.mjs",
     "test:pinned-tab-reorder-e2e": "node --test test/tabs/pinned-reorder-sol-e2e.test.mjs",
     "test:extensions": "tsx --tsconfig tsconfig.test.json --test test/extensions/*.test.ts",

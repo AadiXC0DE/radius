@@ -11,6 +11,7 @@ import {
   type NativeAppearance,
 } from '@main/lib/native-appearance'
 import {
+  OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL,
   OMNIBAR_OVERLAY_HIDE_CHANNEL,
   OMNIBAR_OVERLAY_INPUT_EVENT,
   OMNIBAR_OVERLAY_SHOW_CHANNEL,
@@ -166,6 +167,7 @@ export function registerOmnibarOverlayHandlers(): void {
       done: request.done,
     })
   })
+  ipcMain.handle(OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL, () => bridge.isAvailable())
   ipcMain.handle(
     OMNIBAR_OVERLAY_SHOW_CHANNEL,
     async (event, rawRequest: OmnibarOverlayShowRequest): Promise<OmnibarOverlayShowResponse> => {

@@ -1,4 +1,5 @@
 export const OMNIBAR_OVERLAY_SHOW_CHANNEL = 'browser-shell:omnibar-overlay:show'
+export const OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL = 'browser-shell:omnibar-overlay:availability'
 export const OMNIBAR_OVERLAY_HIDE_CHANNEL = 'browser-shell:omnibar-overlay:hide'
 export const OMNIBAR_OVERLAY_UPDATE_CHANNEL = 'browser-shell:omnibar-overlay:update'
 export const OMNIBAR_OVERLAY_INPUT_EVENT = 'browser-shell:omnibar-overlay:input'

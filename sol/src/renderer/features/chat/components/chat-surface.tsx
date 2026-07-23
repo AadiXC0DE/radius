@@ -95,7 +95,10 @@ import {
 import { mergeAttachmentItems } from '@renderer/features/chat/input/merge-attachment-items'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import {
+  useTabsBar,
+  useTabsFrameActions,
+} from '@renderer/features/tabs/context/tabs-context'
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
@@ -1027,7 +1030,7 @@ function ShellChatSurfaceControllerHost({
     setIsTerminalResizing(false)
     closeTerminal()
   }, [closeTerminal])
-  const { splitTabWithUrl } = useTabs()
+  const { splitTabWithUrl } = useTabsFrameActions()
   const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
     identity: {
       projectPath: chatContext.identity.projectPath,
@@ -1772,7 +1775,7 @@ function ShellChatComposerControllerHost({
     tabs: openBrowserTabs,
     activeTabId: activeBrowserTabId,
     setPopoverPreviewTabId,
-  } = useTabs()
+  } = useTabsBar()
   const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
     const mentionableTabs: BrowserShellMentionTab[] = []
     for (const tab of openBrowserTabs) {

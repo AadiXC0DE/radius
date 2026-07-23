@@ -397,21 +397,6 @@ function getProfileSessionForWindow(window: BrowserWindow): Session {
   return profile?.partition ? session.fromPartition(profile.partition) : window.webContents.session
 }
 
-function getNativeGroupId(window: NativeBrowserWindow, groupKey?: string): number | undefined {
-  if (!groupKey) return undefined
-  return windowGroupKeyMap.get(window.id)?.get(groupKey)
-}
-
-function rememberNativeGroupId(window: NativeBrowserWindow, groupKey: string | undefined, groupId: number): void {
-  if (!groupKey || !Number.isFinite(groupId)) return
-  let map = windowGroupKeyMap.get(window.id)
-  if (!map) {
-    map = new Map()
-    windowGroupKeyMap.set(window.id, map)
-  }
-  map.set(groupKey, groupId)
-}
-
 function emitSnapshot(window: BrowserWindow): void {
   if (window.isDestroyed()) return
   window.webContents.send(NATIVE_BROWSER_TABS_CHANGED_EVENT, getSnapshot(window as NativeBrowserWindow))
@@ -448,6 +433,21 @@ function registerWindowListeners(window: BrowserWindow): void {
   window.once('closed', () => {
     windowGroupKeyMap.delete(window.id)
   })
+}
+
+function getNativeGroupId(window: NativeBrowserWindow, groupKey?: string): number | undefined {
+  if (!groupKey) return undefined
+  return windowGroupKeyMap.get(window.id)?.get(groupKey)
+}
+
+function rememberNativeGroupId(window: NativeBrowserWindow, groupKey: string | undefined, groupId: number): void {
+  if (!groupKey || !Number.isFinite(groupId)) return
+  let map = windowGroupKeyMap.get(window.id)
+  if (!map) {
+    map = new Map()
+    windowGroupKeyMap.set(window.id, map)
+  }
+  map.set(groupKey, groupId)
 }
 
 function setActiveTab(window: NativeBrowserWindow, request: NativeBrowserTabMutation): BrowserTab | null {

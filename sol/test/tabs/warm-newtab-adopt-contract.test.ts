@@ -37,17 +37,18 @@ test('main first press adopts the warm surface, native create is the fallback', 
   const leading = sliceBetween(scheduler, 'const leadingTimer = setTimeout', 'const repeatTimer = setTimeout')
 
   // Warm handoff strictly precedes the native leading create.
-  assert.match(leading, /if \(tryAdoptWarmNewtabSurfaceForShortcut\(window\)\) return/)
+  assert.match(leading, /const warmAdoptRequestId = tryAdoptWarmNewtabSurfaceForShortcut\(window\)/)
+  assert.match(leading, /pending\.warmAdoptRequestId = warmAdoptRequestId/)
   assert.match(leading, /createNativeBlankBrowserTabs\(window, 1\)/)
-  // Burst extras (flush) never consult the warm surface: they keep the
-  // native immediate-load path unchanged.
+  // Burst extras (flush) never consume a second warm surface. They remain one
+  // deferred native background batch after renderer ownership is accepted.
   const flush = sliceBetween(
     source,
     'function flushPendingNewTabShortcutBurst',
     'function scheduleNativeBlankBrowserTabShortcut',
   )
   assert.doesNotMatch(flush, /tryAdoptWarmNewtabSurfaceForShortcut/)
-  assert.match(flush, /createNativeBlankBrowserTabs\(window, count\)/)
+  assert.match(flush, /createNativeBlankBrowserTabsForBurst\(window, count/)
 })
 
 test('main warm handoff is env-gated, availability-gated, and can never swallow a press', () => {
@@ -58,7 +59,7 @@ test('main warm handoff is env-gated, availability-gated, and can never swallow 
     'function createNativeBlankBrowserTab(',
   )
 
-  assert.match(handoff, /if \(isWarmNewtabSurfaceDisabled\(\)\) return false/)
+  assert.match(handoff, /if \(isWarmNewtabSurfaceDisabled\(\)\) return null/)
   assert.match(handoff, /warmNewtabStateByShellWebContentsId\.get\(shellWebContents\.id\)/)
   assert.match(handoff, /state\?\.ready !== true/)
   // Availability is consumed optimistically so a burst's later presses go native.
@@ -67,6 +68,12 @@ test('main warm handoff is env-gated, availability-gated, and can never swallow 
   assert.match(handoff, /WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS/)
   assert.match(handoff, /createNativeBlankBrowserTabs\(window, 1\)/)
   assert.match(handoff, /WARM_NEWTAB_ADOPT_REQUEST_CHANNEL/)
+  const burstFlush = sliceBetween(
+    source,
+    'function flushPendingNewTabShortcutBurst',
+    'function scheduleNativeBlankBrowserTabShortcut',
+  )
+  assert.match(burstFlush, /if \(pending\.warmAdoptRequestId !== null\) return/)
 
   // Availability + adopt-result IPC is registered with the other handlers.
   assert.match(source, /registerWarmNewtabSurfaceHandlers\(\)/)
@@ -77,6 +84,7 @@ test('main warm handoff is env-gated, availability-gated, and can never swallow 
   )
   assert.match(handlers, /WARM_NEWTAB_AVAILABILITY_CHANNEL/)
   assert.match(handlers, /WARM_NEWTAB_ADOPT_RESULT_CHANNEL/)
+  assert.match(handlers, /payload\.outcome === 'accepted'[\s\S]*pending\.warmAdoptRequestId = null[\s\S]*flushPendingNewTabShortcutBurst/)
   assert.match(handlers, /parseNewtabPresentationSeed\(payload\?\.presentationSeed\)/)
   // A reloading/destroyed shell drops its stale readiness.
   assert.match(handlers, /sender\.once\('destroyed'/)
@@ -109,6 +117,9 @@ test('runtime installs the singleton keeper gated on fork API + chat newtab targ
   assert.match(effect, /warmNewtabDepsRef\.current\.createOrAdoptActiveTab\(''/)
   // The renderer always confirms so main's safety timer stands down.
   assert.match(effect, /notifyAdoptResult/)
+  assert.match(effect, /keeper\.holdRefill\(requestId\)/)
+  assert.match(effect, /onBurstSettled/)
+  assert.match(effect, /keeper\.releaseRefill\(requestId\)/)
   assert.match(effect, /keeper\.dispose\(\)/)
   assert.match(effect, /\[enabled, initialUrl, manager, newtabPresentationSeed, webContentsReady\]/)
 })
@@ -122,9 +133,9 @@ test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T'
   )
   assert.match(coordinator, /const isBlankTabCreation = \(rawValue\?\.trim\(\) \?\? ''\)\.length === 0/)
   assert.match(coordinator, /const keeper = isBlankTabCreation \? warmNewtabKeeperRef\.current : null/)
-  assert.match(coordinator, /if \(await keeper\.adopt\(\)\)/)
+  assert.match(coordinator, /keeper\.adopt\(\{ onReserved: acceptOwnership \}\)/)
+  assert.match(coordinator, /acceptOwnership\(\)[\s\S]*await createActiveTab\(rawValue\)[\s\S]*options\.onOutcome\?\.\('created'\)/)
   assert.match(coordinator, /const tabId = await createActiveTab\(rawValue\)/)
-  assert.match(coordinator, /options\.onOutcome\?\.\('created'\)[\s\S]*await createActiveTab/)
 
   const addTab = sliceBetween(
     source,
@@ -135,7 +146,7 @@ test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T'
   assert.doesNotMatch(addTab, /createActiveTab\(rawValue\)/)
 })
 
-test('adopted surface presents like a native append create and focuses the REAL editor', () => {
+test('adopted surface presents like a native append create and shares the durable omnibox focus policy', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const present = sliceBetween(
     source,
@@ -144,20 +155,16 @@ test('adopted surface presents like a native append create and focuses the REAL 
   )
   assert.match(present, /manager\.adoptWarmNewtabSurface\(handle/)
   assert.match(present, /setActiveTabId\(handle\.id\)/)
-  assert.match(present, /syncTabs\(\{\}, handle\.id, \{ reason: 'warm-newtab-adopt'/)
-  assert.match(present, /scheduleWarmNewtabGuestFocus\(handle\.id\)/)
-
-  const focus = sliceBetween(
-    source,
-    'const scheduleWarmNewtabGuestFocus = React.useCallback',
-    'const managerConfig = {',
-  )
-  // The adopt path bypasses the internal-input-surface address-bar policy:
-  // the hydrated editor takes keyboard focus, and any scheduled omnibox
-  // focus is cancelled so Cmd+T-then-type hits the composer.
-  assert.match(focus, /cancelActiveAddressBarForTabLifecycle\('warm-newtab-adopt'\)/)
-  assert.match(focus, /focusContentViewGuest\(activeContentViewRegistry\.getActive\(\)\)/)
-  assert.doesNotMatch(focus, /shouldFocusActiveGuest/)
+  assert.match(present, /appendTabsToSlots\(tabSlotsRef\.current, \[handle\.id\], handle\.id\)/)
+  assert.match(present, /projectCreatedTabs\(prev\.tabs/)
+  assert.doesNotMatch(present, /syncTabs\(/)
+  assert.doesNotMatch(present, /flushSync\(/)
+  assert.doesNotMatch(present, /React\.startTransition\(/)
+  assert.match(present, /warmNewtab\.adopt\.projectionEnqueued/)
+  assert.match(present, /scheduleBlankTabAddressBarFocus\(handle\.id, \{ traceId: 'warm-newtab-adopt' \}\)/)
+  assert.doesNotMatch(present, /scheduleWarmNewtabGuestFocus/)
+  assert.doesNotMatch(present, /cancelActiveAddressBarForTabLifecycle\('warm-newtab-adopt'\)/)
+  assert.doesNotMatch(present, /focusContentViewGuest/)
 })
 
 // ---------------------------------------------------------------------------
@@ -189,8 +196,10 @@ test('adoption is one atomic native promote: no adopt-time unmute or metadata wr
   const adopt = sliceBetween(source, 'adoptWarmNewtabSurface(', 'splitWithNewTab(')
   assert.match(adopt, /getWebContentsNamespace\(\)\.promoteDetachedTab/)
   assert.match(adopt, /active: true/)
-  assert.match(adopt, /this\.attach\(handle, \{ active: true \}\)/)
-  assert.match(adopt, /syncLocalOrderFromSnapshotIds\(state\.ids, \[handle\]\)/)
+  assert.match(adopt, /this\.attach\(handle, \{[\s\S]*active: true,[\s\S]*index,[\s\S]*notifySnapshot: false/)
+  assert.match(adopt, /seedFromNative: false/)
+  assert.match(adopt, /detachedWarmObservedStates\.get\(handle\)/)
+  assert.doesNotMatch(adopt, /syncLocalOrderFromSnapshotIds/)
   // ONE native operation: presentation state (audio suppression clear +
   // highlight) is committed inside the promote before its single window
   // event; the renderer must not issue follow-up native writes that could
@@ -272,7 +281,7 @@ test('fork keeps prewarm audio suppression internal: user_muted_ is the only rep
   assert.match(lib, /const muted = Boolean\(state\?\.muted\);/)
 })
 
-test('runtime activation is hardened: quiet window, authoritative ids fold, reassert guard', () => {
+test('runtime activation is delta-projected once and left to the canonical observer for convergence', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const present = sliceBetween(
     source,
@@ -284,11 +293,11 @@ test('runtime activation is hardened: quiet window, authoritative ids fold, reas
   assert.match(present, /ACTIVE_CREATE_SYNC_QUIET_MS/)
   // The promote's strip order becomes the snapshot baseline.
   assert.match(present, /nativeSnapshotIdsRef\.current = \[\.\.\.result\.ids\]/)
-  // Presented-but-inactive is impossible: the guard re-asserts and logs.
-  assert.match(present, /warmNewtab\.adopt\.activationReasserted/)
-  assert.match(present, /reassertActivation\(1\)/)
-  assert.match(present, /reassertActivation\(2\)/)
-  assert.match(present, /syncNativeHighlight: true/)
+  // One accepted projection: no timer-based activation or native-highlight retries.
+  assert.match(present, /projectCreatedTabs\(prev\.tabs/)
+  assert.doesNotMatch(present, /activationReasserted/)
+  assert.doesNotMatch(present, /reassertActivation/)
+  assert.doesNotMatch(present, /syncNativeHighlight/)
 })
 
 // ---------------------------------------------------------------------------
@@ -365,9 +374,11 @@ test('fork promoteDetachedTab promotes via native binding and re-arms the event 
   assert.match(promote, /binding\.promoteToCurrentWindow\(/)
   // Promote carries no client remote (unlike adoptIntoCurrentWindow), so the
   // adopted tab MUST end with a live event-client pipe. Idempotent when the
-  // handle was created in this renderer.
+  // handle was created in this renderer. ensureEventClientBinding performs
+  // hydration itself only when it actually had to rebind; a warm handle must
+  // not pay a second full synchronous hydration.
   assert.match(promote, /handle\.ensureEventClientBinding\(\)/)
-  assert.match(promote, /handle\._hydrateFromBinding\(\)/)
+  assert.doesNotMatch(promote, /handle\._hydrateFromBinding\(\)/)
   // In-transaction promotes must not double-commit.
   assert.match(promote, /currentWindowTransactionCommitAlreadyApplied = true/)
 
@@ -389,10 +400,40 @@ test('preload exposes the generation-aware warm-surface bridge and env opt-out',
   assert.match(preload, /WarmNewtabAvailabilityPayload/)
   assert.match(preload, /notifyAdoptResult/)
   assert.match(preload, /onAdoptRequest/)
+  assert.match(preload, /onBurstStarted/)
+  assert.match(preload, /onBurstSettled/)
+
+  const main = readRepoFile('src/main/index.ts')
+  const flush = sliceBetween(
+    main,
+    'function flushPendingNewTabShortcutBurst',
+    'function scheduleNativeBlankBrowserTabShortcut',
+  )
+  assert.match(flush, /WARM_NEWTAB_BURST_SETTLED_CHANNEL/)
+  assert.match(flush, /createNativeBlankBrowserTabsForBurst\([\s\S]*finally \{[\s\S]*releaseWarmRefill\(\)/)
+  const schedule = sliceBetween(
+    main,
+    'function scheduleNativeBlankBrowserTabShortcut',
+    'function resolveDownloadScopeForWindow',
+  )
+  assert.match(schedule, /WARM_NEWTAB_BURST_STARTED_CHANNEL/)
+  assert.match(schedule, /warmRefillHoldId/)
 
   const shared = readRepoFile('src/shared/tabs/warm-newtab-surface.ts')
+  assert.match(shared, /WARM_NEWTAB_BURST_STARTED_CHANNEL/)
   assert.match(shared, /WARM_NEWTAB_SURFACE_DISABLE_ENV = 'SOL_DISABLE_WARM_NEWTAB_SURFACE'/)
   assert.match(shared, /=== '1'/)
   // ~100ms readiness-ack budget before the cold-path fallback.
   assert.match(shared, /WARM_NEWTAB_ADOPT_ACK_TIMEOUT_MS = 100/)
+
+  const keeper = readRepoFile('src/renderer/features/tabs/runtime/warm-newtab-surface.ts')
+  assert.match(keeper, /IDLE_REFILL_QUIET_MS = 2_000/)
+  assert.match(keeper, /INITIAL_PREWARM_IDLE_TIMEOUT_MS = 1_500/)
+  const replacementScheduler = sliceBetween(
+    keeper,
+    'function defaultScheduleIdle',
+    'function payloadAdoptId',
+  )
+  assert.doesNotMatch(replacementScheduler, /timeout:/)
+  assert.match(keeper, /this\.cancelScheduledSpawn\?\.\(\)/)
 })

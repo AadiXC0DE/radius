@@ -505,9 +505,10 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
   assertIncludes(nativeSnapshotFold, 'const nativeGroups = nativeSnapshot?.groups ?? getNativeTabGroups')
   assertIncludes(nativeSnapshotFold, 'buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)')
   assertIncludes(nativeSnapshotFold, 'tabSlotsStateEqual(tabSlotsRef.current, nextReconciledLayout)')
-  assertIncludes(nativeSnapshotFold, 'manager.updateObservedState(handle, state)')
-  assertIncludes(nativeSnapshotFold, 'activeContentViewRegistry.setActiveCellId(reconciledLayout.focusedCellId)')
-  assertIncludes(nativeSnapshotFold, 'if (reconciledLayout !== tabSlotsRef.current) {')
+  assertIncludes(nativeSnapshotFold, 'manager.foldNativeSnapshotStates(')
+  assertIncludes(nativeSnapshotFold, '{ notify: false }')
+  assertIncludes(nativeSnapshotFold, 'activeContentViewRegistry.setActiveCellId(reconciledLayout.focusedCellId')
+  assertIncludes(nativeSnapshotFold, 'const layoutChanged = reconciledLayout !== tabSlotsRef.current')
   assertIncludes(nativeSnapshotFold, 'foldedNativeSnapshotRevisionRef.current = Math.max(')
   assertNotIncludes(solRuntime, "const browserTabIdentityKey = browser.tabs.map((tab) => tab.tabId).join(',')")
 })
@@ -660,7 +661,8 @@ test('layout-only native mutations publish one complete revisioned snapshot tupl
   )
   assertIncludes(rendererEvent, "layoutJson: typeof event.layoutJson === 'string'")
   assertIncludes(rendererEvent, "tabGroupsJson: typeof event.tabGroupsJson === 'string'")
-  assertIncludes(rendererEvent, 'activeTabIdFromCurrentWindowDispatchStates(states),\n        state')
+  assertIncludes(rendererEvent, "typeof event.activeTabId === 'number' && event.activeTabId > 0")
+  assertIncludes(rendererEvent, 'activeTabIdFromCurrentWindowDispatchStates(states)')
 
   const snapshotBuilder = sliceBetween(
     renderer,
@@ -710,46 +712,54 @@ test('successful fast-close calls publish one authoritative event while blocked 
 
   const singleClose = sliceBetween(
     service,
+    'WebContentsServiceImpl::CommitFastCurrentWindowTabClose(',
+    'void WebContentsServiceImpl::CloseFastIfNoBeforeUnload(',
+  )
+  assertIncludes(singleClose, 'if (closed)')
+  assertIncludes(singleClose, 'ScheduleCompactMutationCanonicalSnapshot(embedder, cause_json)')
+  assertIncludes(singleClose, 'result.closed = closed;')
+
+  const singleCloseReply = sliceBetween(
+    service,
     'void WebContentsServiceImpl::CloseFastIfNoBeforeUnload(',
     'void WebContentsServiceImpl::CloseTabsFastIfNoBeforeUnload(',
   )
-  assertIncludes(singleClose, 'if (closed) {')
-  assertIncludes(singleClose, 'EmitCurrentWindowWebContentsChanged(')
-  assertIncludes(singleClose, '/*honor_suppression=*/false')
-  assertIncludes(singleClose, '/*increment_revision=*/false')
-  assertIncludes(singleClose, 'CurrentWindowLayoutReadMode::kPeekOnly')
+  assertIncludes(singleCloseReply, 'CommitFastCurrentWindowTabClose(')
+  assertNotIncludes(singleCloseReply, 'EmitCurrentWindowWebContentsChanged(')
 
   const multiClose = sliceBetween(
     service,
     'void WebContentsServiceImpl::CloseTabsFastIfNoBeforeUnload(',
     'void WebContentsServiceImpl::AdoptIntoCurrentWindow(',
   )
-  assertIncludes(multiClose, 'if (!closed_wc_ids.empty()) {')
-  assertIncludes(multiClose, 'EmitCurrentWindowWebContentsChanged(')
-  assertIncludes(multiClose, '/*honor_suppression=*/false')
-  assertIncludes(multiClose, '/*increment_revision=*/false')
-  assertIncludes(multiClose, 'CurrentWindowLayoutReadMode::kPeekOnly')
+  assertIncludes(multiClose, 'if (!closed_wc_ids.empty())')
+  assertIncludes(multiClose, 'ScheduleCompactMutationCanonicalSnapshot(embedder, cause_json)')
+  assertNotIncludes(multiClose, 'EmitCurrentWindowWebContentsChanged(')
 
   const contract = sliceBetween(
     mojom,
-    '[Sync] CloseFastIfNoBeforeUnload(',
+    'CloseFastIfNoBeforeUnload(',
     '// Adopt an existing holder-backed WebContents into the BrowserWindow',
   )
-  assert.match(contract, /string tab_states_json\);/)
+  assert.doesNotMatch(contract, /tab_states_json/)
+  assert.match(contract, /double service_total_ms, double restore_registration_ms/)
 
   const singleNative = sliceBetween(
     native,
-    'v8::Local<v8::Value> CloseFastIfNoBeforeUnload_(',
+    'v8::Local<v8::Promise> CloseFastIfNoBeforeUnload_(',
     'v8::Local<v8::Value> CloseTabsFastIfNoBeforeUnload_(',
   )
-  assertIncludes(singleNative, 'result.Set("tabStatesJson", tab_states_json);')
+  assertIncludes(singleNative, 'result.Set("activeTabId", active_wc_id);')
+  assertIncludes(singleNative, 'result.Set("serviceTotalMs", service_total_ms);')
+  assertNotIncludes(singleNative, 'tabStatesJson')
 
   const multiNative = sliceBetween(
     native,
     'v8::Local<v8::Value> CloseTabsFastIfNoBeforeUnload_(',
     'v8::Local<v8::Promise> Close_(',
   )
-  assertIncludes(multiNative, 'result.Set("tabStatesJson", tab_states_json);')
+  assertIncludes(multiNative, 'result.Set("activeTabId", active_wc_id);')
+  assertNotIncludes(multiNative, 'tabStatesJson')
 
   const rendererStateHelper = sliceBetween(
     renderer,
@@ -797,23 +807,22 @@ test('successful fast-close calls publish one authoritative event while blocked 
     'function ensureEventSubscription()',
     '// =============================================================================',
   )
-  assertOrder(
+  assert.match(
     rendererEventSubscription,
-    [
-      "if (event.type === 'current-window-webcontents-changed')",
-      'const states = currentWindowDispatchStates(state, undefined, cause, revision);',
-      'activeTabIdFromCurrentWindowDispatchStates(states)',
-    ],
-    'renderer native event sparse-state fallback',
+    /if \(event\.type === 'current-window-webcontents-changed'\)[\s\S]*const states = isCompactCurrentWindowMutationCause\(cause\)[\s\S]*currentWindowDispatchStates\(state, undefined, cause, revision\)[\s\S]*typeof event\.activeTabId === 'number' && event\.activeTabId > 0/,
   )
+  assertIncludes(rendererEventSubscription, 'activeTabIdFromCurrentWindowDispatchStates(states)')
 
   const rendererCloseTabs = sliceBetween(
     renderer,
     'async closeTabs(',
     'async closeActiveTab(',
   )
-  assertIncludes(rendererCloseTabs, 'const { ids, revision, layoutRevision } = readCurrentWindowStateIds(nativeResult);')
-  assertIncludes(rendererCloseTabs, 'const snapshot = createCurrentWindowReplySnapshot(nativeResult, anchor, cause);')
+  assertIncludes(rendererCloseTabs, 'const ack = readNativeCloseAck(nativeResult);')
+  assertIncludes(rendererCloseTabs, 'acceptedRevision: ack.revision,')
+  assertIncludes(rendererCloseTabs, 'snapshotDeferred: true')
+  assertIncludes(rendererCloseTabs, 'activeTabId: ack.activeTabId,')
+  assertNotIncludes(rendererCloseTabs, 'createCurrentWindowReplySnapshot(')
   assertNotIncludes(rendererCloseTabs, 'dispatchCurrentWindowStateIds(nativeResult, cause);')
   assertNotIncludes(rendererCloseTabs, 'emitCurrentWindowStateSnapshot(nativeResult, anchor, cause);')
 
@@ -822,8 +831,11 @@ test('successful fast-close calls publish one authoritative event while blocked 
     'async closeActiveTab(',
     'async createActiveTab(',
   )
-  assertIncludes(rendererCloseActiveTab, 'const { ids, revision, layoutRevision } = readCurrentWindowStateIds(nativeResult);')
-  assertIncludes(rendererCloseActiveTab, 'const snapshot = createCurrentWindowReplySnapshot(nativeResult, anchor, cause);')
+  assertIncludes(rendererCloseActiveTab, 'const ack = readNativeCloseAck(nativeResult);')
+  assertIncludes(rendererCloseActiveTab, 'acceptedRevision: ack.revision,')
+  assertIncludes(rendererCloseActiveTab, 'snapshotDeferred: true,')
+  assertIncludes(rendererCloseActiveTab, 'activeTabId: ack.activeTabId,')
+  assertNotIncludes(rendererCloseActiveTab, 'createCurrentWindowReplySnapshot(')
   assertNotIncludes(rendererCloseActiveTab, 'dispatchCurrentWindowStateIds(nativeResult, cause);')
   assertNotIncludes(rendererCloseActiveTab, 'emitCurrentWindowStateSnapshot(nativeResult, anchor, cause);')
 })
@@ -854,7 +866,7 @@ test('promote replies are payload-only when native model observers cover inserti
     singleHolderModelPromote,
     [
       'if (observer_covered_out)',
-      '*observer_covered_out = true;',
+      '*observer_covered_out = !suppress_current_window_notifications;',
       'return true;',
     ],
     'single model-backed promote observer coverage flag',
@@ -891,16 +903,15 @@ test('promote replies are payload-only when native model observers cover inserti
     singleServicePromote,
     [
       'bool observer_covered = false;',
-      '&observer_covered);',
+      '&observer_covered,',
+      '/*suppress_current_window_notifications=*/true',
       'if (success && !observer_covered) {',
-      'EmitCurrentWindowWebContentsChanged(',
-      '} else {',
-      'CollectCurrentWindowWebContentsPayload(',
-      '/*increment_revision=*/false',
-      'CurrentWindowLayoutReadMode::kPeekOnly',
-      'AssignCurrentWindowWebContentsPayloadOutputs(',
+      'NotifyCurrentWindowTabMutationAck(',
+      'NotifyCurrentWindowWebContentsChanged(',
+      'wc_ids = WebContentsHolder::GetIdsForEmbedder(embedder);',
+      'layout_json = WebContentsHolder::PeekTabLayoutJsonForEmbedder(',
     ],
-    'single promote fallback emit and observer-covered reply-only payload',
+    'single promote emits a compact create acknowledgement before deferred canonical publication',
   )
 
   const multiServicePromote = sliceBetween(
@@ -1452,7 +1463,7 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
   assertOrder(
     snapshotSync,
     [
-      'this.syncLocalOrderFromNativeIds(ids, knownHandles)',
+      'this.syncLocalOrderFromNativeIds(ids, knownHandles, options)',
     ],
     'transaction snapshot sync disables native reread fallback',
   )
@@ -2378,7 +2389,7 @@ test('remaining manual current-window notifications stay scoped to explicit non-
   const holderManualNotify = /WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged/g
   assert.equal(
     countMatches(holder, holderManualNotify),
-    22,
+    21,
     'remaining holder-level manual current-window notifications need an explicit taxonomy update',
   )
 
@@ -2465,7 +2476,7 @@ test('remaining manual current-window notifications stay scoped to explicit non-
       'per-tab browser-state bridge',
       'void WebContentsHolder::PushBrowserTabState()',
       'void WebContentsHolder::ConfigureWebModalDialogManager()',
-      1,
+      0,
     ],
     [
       'print preview tab creation',
@@ -2502,26 +2513,29 @@ test('remaining manual current-window notifications stay scoped to explicit non-
     'service CreateMany manual notification coalescing',
   )
 
-  for (const [label, startMarker, endMarker] of [
+  for (const [label, startMarker, endMarker, expectedCount] of [
     [
-      'service promote single fallback reply',
+      'service promote single compact acknowledgement',
       'void WebContentsServiceImpl::PromoteToCurrentWindow(',
       'void WebContentsServiceImpl::PromoteManyToCurrentWindow(',
+      0,
     ],
     [
       'service promote many fallback reply',
       'void WebContentsServiceImpl::PromoteManyToCurrentWindow(',
       'void WebContentsServiceImpl::MoveToIndex(',
+      1,
     ],
     [
       'service explicit current-window commit',
       'void WebContentsServiceImpl::CommitCurrentWindowOperation(',
       'void WebContentsServiceImpl::MaterializeTab(',
+      1,
     ],
   ] as const) {
     assert.equal(
       countMatches(sliceBetween(service, startMarker, endMarker), /EmitCurrentWindowWebContentsChanged\(/g),
-      1,
+      expectedCount,
       label,
     )
   }

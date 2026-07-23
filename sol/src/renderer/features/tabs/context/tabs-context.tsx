@@ -492,6 +492,7 @@ function useBrowserShellBenchmarkBridge(
 
       runShortcut: async (id, count = 1) => {
         const requestedCount = Math.max(0, Math.floor(Number(count) || 0))
+        const initialTabCount = benchmarkTabSnapshots(runtimeRef.current).length
         const startedAtMs = window.performance.now()
         recordBenchmarkEvent('shortcut.batch.begin', {
           count: requestedCount,
@@ -506,7 +507,22 @@ function useBrowserShellBenchmarkBridge(
           count: requestedCount,
           id,
         })
-        await benchmarkSleep(80)
+        if (id === 'tabs.new' && requestedCount > 0) {
+          const expectedTabCount = initialTabCount + requestedCount
+          const cardinalityDeadlineMs = window.performance.now() + 15_000
+          while (
+            benchmarkTabSnapshots(runtimeRef.current).length < expectedTabCount &&
+            window.performance.now() < cardinalityDeadlineMs
+          ) {
+            await benchmarkSleep(16)
+          }
+          recordBenchmarkDuration('shortcut.batch.cardinalitySettled', startedAtMs, {
+            actualTabCount: benchmarkTabSnapshots(runtimeRef.current).length,
+            expectedTabCount,
+            id,
+          })
+        }
+        await benchmarkSleep(40)
         recordBenchmarkDuration('shortcut.batch.afterSettle', startedAtMs, {
           count: requestedCount,
           id,
@@ -577,6 +593,120 @@ function useBrowserShellBenchmarkBridge(
         }
         await runtimeRef.current.flushPendingCloseBursts('benchmark-close-active-tabs')
         return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
+      probeNewTabFocus: async (typingText = 'sol-focus-probe') => {
+        const beforeTabCount = benchmarkTabSnapshots(runtimeRef.current).length
+        const startedAtMs = window.performance.now()
+        const shortcut = window.browserShell.runBrowserShortcut('tabs.new', { source: 'keyboard' })
+        const immediateTyping = new Promise<{ attempted: boolean; value: string }>((resolve) => {
+          window.requestAnimationFrame(() => {
+            const input = document.querySelector<HTMLInputElement>('input[aria-label="Address bar"]')
+            if (!input || document.activeElement !== input) {
+              resolve({ attempted: false, value: input?.value ?? '' })
+              return
+            }
+            const nextValue = `${input.value}${typingText}`
+            const valueSetter = Object.getOwnPropertyDescriptor(
+              HTMLInputElement.prototype,
+              'value',
+            )?.set
+            valueSetter?.call(input, nextValue)
+            input.dispatchEvent(new InputEvent('input', {
+              bubbles: true,
+              data: typingText,
+              inputType: 'insertText',
+            }))
+            resolve({ attempted: true, value: nextValue })
+          })
+        })
+        const [, immediate] = await Promise.all([shortcut, immediateTyping])
+        const focusDeadlineMs = window.performance.now() + 2_000
+        let input = document.querySelector<HTMLInputElement>('input[aria-label="Address bar"]')
+        while (
+          (!input || document.activeElement !== input) &&
+          window.performance.now() < focusDeadlineMs
+        ) {
+          await benchmarkSleep(16)
+          input = document.querySelector<HTMLInputElement>('input[aria-label="Address bar"]')
+        }
+        const snapshot = benchmarkTabSnapshots(runtimeRef.current)
+        const typedValue = input?.value ?? immediate.value
+        return {
+          beforeTabCount,
+          afterTabCount: snapshot.length,
+          activeTabId: snapshot.find((tab) => tab.active)?.tabId ?? null,
+          focusedAddressBar: Boolean(input && document.activeElement === input),
+          immediateTypingAttempted: immediate.attempted,
+          immediateTypingPreserved: immediate.attempted && typedValue.includes(typingText),
+          typedValue,
+          elapsedMs: window.performance.now() - startedAtMs,
+        }
+      },
+
+      stressCloseActiveTabs: async (count) => {
+        const requestedCount = Math.max(0, Math.floor(Number(count) || 0))
+        const steps: BrowserShellBenchmarkCloseStressStep[] = []
+        for (let index = 0; index < requestedCount; index += 1) {
+          const before = benchmarkTabSnapshots(runtimeRef.current)
+          const closedTabId = before.find((tab) => tab.active)?.tabId ?? null
+          const expectedTabCount = before.length <= 1 ? 1 : before.length - 1
+          const startedAtMs = window.performance.now()
+          await window.browserShell.runBrowserShortcut('tabs.close', { source: 'keyboard' })
+          const settleDeadlineMs = window.performance.now() + 5_000
+          let after = benchmarkTabSnapshots(runtimeRef.current)
+          while (
+            (
+              after.length !== expectedTabCount ||
+              (
+                before.length <= 1 &&
+                closedTabId !== null &&
+                after.some((tab) => tab.tabId === closedTabId)
+              )
+            ) &&
+            window.performance.now() < settleDeadlineMs
+          ) {
+            await benchmarkSleep(16)
+            after = benchmarkTabSnapshots(runtimeRef.current)
+          }
+          const events = getBenchmarkDiagnostics().events.filter(
+            (event) => event.atMs >= startedAtMs,
+          )
+          const successorEvent = [...events].reverse().find(
+            (event) => event.name === 'closeActiveTab.nativeSuccessor',
+          )
+          const acknowledgedSuccessor = Number(successorEvent?.detail?.acknowledgedSuccessorTabId)
+          const acknowledgedSuccessorTabId = Number.isInteger(acknowledgedSuccessor) && acknowledgedSuccessor > 0
+            ? acknowledgedSuccessor
+            : null
+          const activeTabId = after.find((tab) => tab.active)?.tabId ?? null
+          const exactCardinality = after.length === expectedTabCount
+          const closedTabAbsent = closedTabId === null || !after.some((tab) => tab.tabId === closedTabId)
+          const successorMatches = before.length <= 1
+            ? activeTabId !== null && activeTabId !== closedTabId
+            : acknowledgedSuccessorTabId !== null && activeTabId === acknowledgedSuccessorTabId
+          steps.push({
+            index,
+            elapsedMs: window.performance.now() - startedAtMs,
+            beforeTabCount: before.length,
+            afterTabCount: after.length,
+            closedTabId,
+            activeTabId,
+            acknowledgedSuccessorTabId,
+            exactCardinality,
+            closedTabAbsent,
+            successorMatches,
+          })
+        }
+        return {
+          requestedCount,
+          completedCount: steps.length,
+          correctnessFailures: steps.filter((step) => (
+            !step.exactCardinality || !step.closedTabAbsent || !step.successorMatches
+          )).length,
+          steps,
+          snapshot: benchmarkTabSnapshots(runtimeRef.current),
+        }
       },
 
       lifecycleSnapshot: () => benchmarkLifecycleSnapshots(runtimeRef.current),
@@ -876,6 +1006,7 @@ type TabsBarContextProps = Pick<
   | 'discardTabTearOutPrime'
   | 'reorderTab'
   | 'reorderTabBlock'
+  | 'reorderTabEntryBlock'
   | 'reorderTabGroup'
   | 'moveTabToSidebarSlot'
   | 'returnTabTearOutToDockedReplica'
@@ -903,6 +1034,7 @@ type TabsBarContextProps = Pick<
   | 'renameTabGroup'
   | 'reload'
   | 'restoreLastRecentlyClosedEntry'
+  | 'restoreRecentlyClosedEntry'
   | 'toggleTabGroupCollapsed'
   | 'setTabGroupPinned'
   | 'setTabMuted'
@@ -912,6 +1044,7 @@ type TabsBarContextProps = Pick<
   | 'deleteTabGroup'
   | 'setEditingTabGroupId'
   | 'updateTabTearOutPreview'
+  | 'primeTabTearOutPreview'
   | 'popoverPreviewTabId'
   | 'setPopoverPreviewTabId'
   | 'tabSwitcherHighlightedTabId'
@@ -936,6 +1069,8 @@ type TabsBarContextActionProps = Omit<TabsBarContextProps, keyof TabsBarContextS
 type TabsFrameActionContextProps = Pick<
   TabsContextProps,
   | 'getWebContentsById'
+  | 'getContentViewElement'
+  | 'subscribeContentViewChange'
   | 'bindContentView'
   | 'setActiveTab'
   | 'setPopoverPreviewTabId'
@@ -948,6 +1083,7 @@ type TabsFrameActionContextProps = Pick<
   | 'separateTabFromSplit'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
+  | 'openChatSplit'
   | 'loadAddress'
   | 'reload'
   | 'goBack'
@@ -969,10 +1105,13 @@ type TabsFrameContextProps = Pick<
   | 'tabs'
   | 'activeTabId'
   | 'activeCellId'
+  | 'activeBrowserViewContext'
   | 'tabSlots'
 > & Pick<
   TabsFrameActionContextProps,
   | 'getWebContentsById'
+  | 'getContentViewElement'
+  | 'subscribeContentViewChange'
   | 'bindContentView'
   | 'setActiveTab'
   | 'setPopoverPreviewTabId'
@@ -985,6 +1124,7 @@ type TabsFrameContextProps = Pick<
   | 'separateTabFromSplit'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
+  | 'openChatSplit'
 >
 
 const TabsFrameActionContext = createContext<TabsFrameActionContextProps | undefined>(undefined)
@@ -1073,6 +1213,45 @@ function useStableTabsBarTabs(tabs: BrowserTab[]): BrowserTab[] {
     stableTabsRef.current = tabs
   }
   return stableTabsRef.current
+}
+
+// One native create/close commonly emits a short tail of canonical lifecycle
+// snapshots. Debounce chrome long enough to fold that tail into one render.
+// The active frame remains on its immediate dedicated path.
+const TABS_BAR_NATIVE_MUTATION_COALESCE_MS = 64
+
+function useCoalescedContextValue<T>(
+  value: T,
+  delayMs: number,
+): T {
+  const latestValueRef = React.useRef(value)
+  latestValueRef.current = value
+  const [coalescedValue, setCoalescedValue] = React.useState(value)
+
+  React.useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      React.startTransition(() => {
+        setCoalescedValue(latestValueRef.current)
+      })
+    }, delayMs)
+    return () => window.clearTimeout(timeoutId)
+  }, [delayMs, value])
+
+  return coalescedValue
+}
+
+/**
+ * Keep sidebar chrome behind a hard scheduling boundary from the active
+ * content frame. React's useDeferredValue can be pulled into a flushSync on
+ * the same root; this timer-backed transition cannot, so Cmd+T/Cmd+W may
+ * synchronously bind the active contentview without also rendering 30-70
+ * sidebar rows. Rapid native observer updates collapse to the latest atomic
+ * tabs/order/selection snapshot.
+ */
+function useCoalescedTabsBarState(
+  state: TabsBarContextStateProps,
+): TabsBarContextStateProps {
+  return useCoalescedContextValue(state, TABS_BAR_NATIVE_MUTATION_COALESCE_MS)
 }
 
 function createBrowserViewContext(
@@ -2238,10 +2417,11 @@ export function TabsContextProvider({
     runtime.updateTabTearOutPreview,
     runtime.updateWebContentsObservedState,
   ])
-
   const tabsFrameActionRef = React.useRef<TabsFrameActionContextProps | null>(null)
   tabsFrameActionRef.current = {
     getWebContentsById: runtime.getWebContentsById,
+    getContentViewElement: runtime.getContentViewElement,
+    subscribeContentViewChange: runtime.subscribeContentViewChange,
     bindContentView: runtime.bindContentView,
     setActiveTab: runtime.switchTab,
     setPopoverPreviewTabId,
@@ -2254,6 +2434,7 @@ export function TabsContextProvider({
     separateTabFromSplit: runtime.separateTabFromSplit,
     setSplitSizes: runtime.setSplitSizes,
     openChatPanelForActiveTab,
+    openChatSplit,
     loadAddress: runtime.loadAddress,
     reload: runtime.reload,
     goBack: runtime.goBack,
@@ -2279,6 +2460,8 @@ export function TabsContextProvider({
 
     return {
       getWebContentsById: (...args) => currentActions().getWebContentsById(...args),
+      getContentViewElement: (...args) => currentActions().getContentViewElement(...args),
+      subscribeContentViewChange: (...args) => currentActions().subscribeContentViewChange(...args),
       bindContentView: (...args) => currentActions().bindContentView(...args),
       setActiveTab: (...args) => currentActions().setActiveTab(...args),
       setPopoverPreviewTabId: (...args) => currentActions().setPopoverPreviewTabId(...args),
@@ -2291,6 +2474,7 @@ export function TabsContextProvider({
       separateTabFromSplit: (...args) => currentActions().separateTabFromSplit(...args),
       setSplitSizes: (...args) => currentActions().setSplitSizes(...args),
       openChatPanelForActiveTab: (...args) => currentActions().openChatPanelForActiveTab(...args),
+      openChatSplit: (...args) => currentActions().openChatSplit(...args),
       loadAddress: (...args) => currentActions().loadAddress(...args),
       reload: (...args) => currentActions().reload(...args),
       goBack: (...args) => currentActions().goBack(...args),
@@ -2309,13 +2493,58 @@ export function TabsContextProvider({
   const stableTabSlots = useStableTabsBarTabSlots(runtime.tabSlots)
   const tabsBarTabs = useStableTabsBarTabs(runtime.browser.tabs)
 
+  // The browser frame renders only the active slot (including its visible
+  // split leaves). Background tab membership belongs to sidebar/session
+  // projections and must not invalidate the active content tree.
+  const activeFrameSlot = (
+    activeTabId === null
+      ? null
+      : runtime.tabSlots.find((slot) =>
+          slot.leaves.some((leaf) => leaf.tabId === activeTabId),
+        )
+  ) ?? runtime.tabSlots.find((slot) => slot.active) ?? runtime.tabSlots[0] ?? null
+  const tabsFrameTabSlots = useStableTabsBarTabSlots(
+    activeFrameSlot ? [activeFrameSlot] : [],
+  )
+  const tabsFrameTabIds = useMemo(
+    () => new Set(tabsFrameTabSlots.flatMap((slot) => slot.leaves.map((leaf) => leaf.tabId))),
+    [tabsFrameTabSlots],
+  )
+  const tabsFrameTabs = useStableTabsBarTabs(
+    runtime.browser.tabs.filter((tab) => tabsFrameTabIds.has(tab.tabId)),
+  )
+  const tabsFrameBrowser = useMemo<BrowserState>(() => ({
+    ready: runtime.browser.ready,
+    loading: runtime.browser.loading,
+    loadProgress: runtime.browser.loadProgress,
+    canGoBack: runtime.browser.canGoBack,
+    canGoForward: runtime.browser.canGoForward,
+    devToolsOpened: runtime.browser.devToolsOpened,
+    currentUrl: runtime.browser.currentUrl,
+    title: runtime.browser.title,
+    tabs: tabsFrameTabs,
+  }), [
+    runtime.browser.canGoBack,
+    runtime.browser.canGoForward,
+    runtime.browser.currentUrl,
+    runtime.browser.devToolsOpened,
+    runtime.browser.loading,
+    runtime.browser.loadProgress,
+    runtime.browser.ready,
+    runtime.browser.title,
+    tabsFrameTabs,
+  ])
+
   const tabsFrameContextValue = useMemo<TabsFrameContextProps>(() => ({
-    browser: runtime.browser,
-    tabs: runtime.browser.tabs,
+    browser: tabsFrameBrowser,
+    tabs: tabsFrameTabs,
     activeTabId,
     activeCellId: runtime.activeCellId,
-    tabSlots: stableTabSlots,
+    activeBrowserViewContext,
+    tabSlots: tabsFrameTabSlots,
     getWebContentsById: tabsFrameActions.getWebContentsById,
+    getContentViewElement: tabsFrameActions.getContentViewElement,
+    subscribeContentViewChange: tabsFrameActions.subscribeContentViewChange,
     bindContentView: tabsFrameActions.bindContentView,
     setActiveTab: tabsFrameActions.setActiveTab,
     setPopoverPreviewTabId: tabsFrameActions.setPopoverPreviewTabId,
@@ -2328,11 +2557,14 @@ export function TabsContextProvider({
     separateTabFromSplit: tabsFrameActions.separateTabFromSplit,
     setSplitSizes: tabsFrameActions.setSplitSizes,
     openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
+    openChatSplit: tabsFrameActions.openChatSplit,
   }), [
+    activeBrowserViewContext,
     activeTabId,
     runtime.activeCellId,
-    runtime.browser,
-    stableTabSlots,
+    tabsFrameBrowser,
+    tabsFrameTabs,
+    tabsFrameTabSlots,
     tabsFrameActions,
   ])
 
@@ -2350,6 +2582,7 @@ export function TabsContextProvider({
     discardTabTearOutPrime: runtime.discardTabTearOutPrime,
     reorderTab: runtime.reorderTab,
     reorderTabBlock: runtime.reorderTabBlock,
+    reorderTabEntryBlock: runtime.reorderTabEntryBlock,
     reorderTabGroup: runtime.reorderTabGroup,
     moveTabToSidebarSlot: runtime.moveTabToSidebarSlot,
     returnTabTearOutToDockedReplica: runtime.returnTabTearOutToDockedReplica,
@@ -2377,6 +2610,7 @@ export function TabsContextProvider({
     renameTabGroup,
     reload: runtime.reload,
     restoreLastRecentlyClosedEntry: runtime.restoreLastRecentlyClosedEntry,
+    restoreRecentlyClosedEntry: runtime.restoreRecentlyClosedEntry,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
     setTabGroupPinned: runtime.setTabGroupPinned,
     setTabMuted: runtime.setTabMuted,
@@ -2386,6 +2620,7 @@ export function TabsContextProvider({
     deleteTabGroup: runtime.deleteTabGroup,
     setEditingTabGroupId: runtime.setEditingTabGroupId,
     updateTabTearOutPreview: runtime.updateTabTearOutPreview,
+    primeTabTearOutPreview: runtime.primeTabTearOutPreview,
     setPopoverPreviewTabId,
   }
   const tabsBarActions = useMemo<TabsBarContextActionProps>(() => {
@@ -2410,6 +2645,7 @@ export function TabsContextProvider({
       discardTabTearOutPrime: (...args) => currentActions().discardTabTearOutPrime(...args),
       reorderTab: (...args) => currentActions().reorderTab(...args),
       reorderTabBlock: (...args) => currentActions().reorderTabBlock(...args),
+      reorderTabEntryBlock: (...args) => currentActions().reorderTabEntryBlock(...args),
       reorderTabGroup: (...args) => currentActions().reorderTabGroup(...args),
       moveTabToSidebarSlot: (...args) => currentActions().moveTabToSidebarSlot(...args),
       returnTabTearOutToDockedReplica: (...args) => currentActions().returnTabTearOutToDockedReplica(...args),
@@ -2436,6 +2672,7 @@ export function TabsContextProvider({
       renameTabGroup: (...args) => currentActions().renameTabGroup(...args),
       reload: (...args) => currentActions().reload(...args),
       restoreLastRecentlyClosedEntry: (...args) => currentActions().restoreLastRecentlyClosedEntry(...args),
+      restoreRecentlyClosedEntry: (...args) => currentActions().restoreRecentlyClosedEntry(...args),
       toggleTabGroupCollapsed: (...args) => currentActions().toggleTabGroupCollapsed(...args),
       setTabGroupPinned: (...args) => currentActions().setTabGroupPinned(...args),
       setTabMuted: (...args) => currentActions().setTabMuted(...args),
@@ -2445,11 +2682,17 @@ export function TabsContextProvider({
       deleteTabGroup: (...args) => currentActions().deleteTabGroup(...args),
       setEditingTabGroupId: (...args) => currentActions().setEditingTabGroupId(...args),
       updateTabTearOutPreview: (...args) => currentActions().updateTabTearOutPreview(...args),
+      primeTabTearOutPreview: (...args) => currentActions().primeTabTearOutPreview(...args),
       setPopoverPreviewTabId: (...args) => currentActions().setPopoverPreviewTabId(...args),
     }
   }, [])
 
-  const tabsBarContextValue = useMemo<TabsBarContextProps>(() => ({
+  // The native tab strip and active content frame are the interaction-critical
+  // projection. Sidebar chrome is a derived presentation that can be rendered
+  // concurrently: keeping its related fields in one deferred snapshot avoids
+  // both blocking Cmd+T/Cmd+W on a 30-70 row tree and exposing a mixed
+  // tabs/order/selection state while React catches up.
+  const tabsBarState = useMemo<TabsBarContextStateProps>(() => ({
     tabs: tabsBarTabs,
     tabGroups: runtime.tabGroups,
     projectsById,
@@ -2458,7 +2701,6 @@ export function TabsContextProvider({
     activeTabId,
     activeCellId: runtime.activeCellId,
     creatingWorktreeRootPath,
-    ...tabsBarActions,
     popoverPreviewTabId,
     tabSwitcherHighlightedTabId,
   }), [
@@ -2470,10 +2712,14 @@ export function TabsContextProvider({
     runtime.editingTabGroupId,
     runtime.tabGroups,
     tabSwitcherHighlightedTabId,
-    tabsBarActions,
     tabsBarTabs,
     stableTabSlots,
   ])
+  const deferredTabsBarState = useCoalescedTabsBarState(tabsBarState)
+  const tabsBarContextValue = useMemo<TabsBarContextProps>(() => ({
+    ...deferredTabsBarState,
+    ...tabsBarActions,
+  }), [deferredTabsBarState, tabsBarActions])
 
   return (
     <TabsContext.Provider value={tabsContextValue}>

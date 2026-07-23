@@ -75,7 +75,7 @@ test('auto-opened last-tab replacement marker clears once the tab is used', asyn
 test('native zero-tab reconciliation creates a replacement tab unless closeTab already owns it or the window is closing', async () => {
   const source = await readRuntimeSource()
   const zeroTabReconcileBranch = source.match(
-    /if \(reconciledIds\.length === 0 && beforeHandles\.length > 0\) \{(?<body>[\s\S]*?)\n\s*\}\n\n\s*const snapshotStatesById =/,
+    /if \(reconciledIds\.length === 0 && beforeHandles\.length > 0\) \{(?<body>[\s\S]*?)\n\s*\}\n\n\s*if \(snapshotStatesById\.size > 0\)/,
   )?.groups?.body
 
   assert.ok(zeroTabReconcileBranch, 'expected reconciliation to handle a zero-tab native snapshot')

@@ -1082,10 +1082,12 @@ test('Electron keeps extension event router bookkeeping fork-owned', () => {
     'void ElectronExtensionTabEventRouter::NotifyTabCreated(',
     'void ElectronExtensionTabEventRouter::NotifyTabUpdated(',
   )
-  assertIncludes(tabCreated, 'electron::extension_tabs::GetExtensionTabInfoForWebContents(web_contents)')
+  assertIncludes(tabCreated, 'NotifyTabsCreated({web_contents});')
+  assertIncludes(tabCreated, 'electron::extension_tabs::GetExtensionTabsForBrowserContext(')
+  assertIncludes(tabCreated, 'electron::extension_tabs::GetExtensionTabInfoForWebContents(contents)')
   assertIncludes(tabCreated, 'electron::extensions::RefreshExtensionWindowControllers();')
-  assertIncludes(tabCreated, 'DispatchWindowCreatedIfNeeded(web_contents->GetBrowserContext(), *info);')
-  assertIncludes(tabCreated, 'base::BindRepeating(&WillDispatchTabCreatedEvent, *info)')
+  assertIncludes(tabCreated, 'DispatchWindowCreatedIfNeeded(browser_context, info);')
+  assertIncludes(tabCreated, 'base::BindRepeating(&WillDispatchTabCreatedEvent, info)')
 
   const tabUpdated = sliceBetween(
     router,
@@ -1530,7 +1532,10 @@ test('Electron keeps extension tabs index and event parity fork-owned', () => {
     'std::vector<int> HighlightedTabIdsForWindow(',
     'std::string WindowStateForNativeWindow(',
   )
-  assertIncludes(highlightedPayload, 'electron::extension_tabs::GetExtensionWindowInfoById(browser_context,')
+  assert.match(
+    highlightedPayload,
+    /electron::extension_tabs::GetExtensionWindowInfoById\(\s*browser_context,/,
+  )
   assertIncludes(highlightedPayload, 'if (tab.highlighted)')
   assertIncludes(highlightedPayload, 'tab_ids.push_back(tab.tab_id);')
   assertIncludes(highlightedPayload, 'tab_ids.push_back(fallback_tab_id);')
@@ -9665,7 +9670,8 @@ test('Electron keeps Chrome session-restore infobar manager on canonical tab own
   )
   assertIncludes(restoreOwner, 'diagnostics.Set("requestedTabCount"')
   assertIncludes(restoreOwner, 'InsertHolderTabIntoModel(')
-  assertIncludes(restoreOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder')
+  assertIncludes(restoreOwner, 'WebContentsServiceImpl::NotifyCurrentWindowTabMutationAck(')
+  assertIncludes(restoreOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(')
   assertNotIncludes(restoreOwner, 'SessionRestoreInfoBarManager')
   assertNotIncludes(restoreOwner, 'ContentInfoBarManager')
 
@@ -25063,7 +25069,8 @@ test('Electron keeps Chrome recent-session and user-education UI helpers ownerle
   assertIncludes(restoreOwner, 'diagnostics.Set("restoredTabCount"')
   assertIncludes(restoreOwner, 'diagnostics.Set("groups", std::move(group_diagnostics))')
   assertIncludes(restoreOwner, 'InsertHolderTabIntoModel(')
-  assertIncludes(restoreOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder')
+  assertIncludes(restoreOwner, 'WebContentsServiceImpl::NotifyCurrentWindowTabMutationAck(')
+  assertIncludes(restoreOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(')
   assertIncludes(restoreOwner, 'CurrentWindowCauseJsonWithActiveWebContentsId(')
   assertNotIncludes(restoreOwner, 'RecentSessionObserver')
   assertNotIncludes(restoreOwner, 'CreateUserEducationResources')

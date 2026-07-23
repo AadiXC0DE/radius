@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { createPendingTabTearOutCache } from './pending-tab-tearout-cache'
 import type {
   BeginTearOutPreviewLiftRequest,
   BeginTearOutPreviewRequest,
@@ -54,6 +55,13 @@ import {
   TEAROUT_DEBUG_UPDATE_CONFIG_CHANNEL,
 } from '@shared/tabs/tab-tearout-debug'
 import type { ParsedTabTearOutProbeRun } from '@shared/tabs/tab-tearout-probe-parser'
+import {
+  NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT,
+  NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL,
+  type NativeActiveTabCloseCommittedPayload,
+  type NativeActiveTabCloseFastRequest,
+  type NativeActiveTabCloseFastResult,
+} from '@shared/tabs/native-active-close'
 import type {
   TabSwitcherEndRequest,
   TabSwitcherSetIndexRequest,
@@ -96,10 +104,14 @@ import {
   WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
   WARM_NEWTAB_ADOPT_RESULT_CHANNEL,
   WARM_NEWTAB_AVAILABILITY_CHANNEL,
+  WARM_NEWTAB_BURST_STARTED_CHANNEL,
+  WARM_NEWTAB_BURST_SETTLED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
   type WarmNewtabAdoptRequestPayload,
   type WarmNewtabAdoptResultPayload,
   type WarmNewtabAvailabilityPayload,
+  type WarmNewtabBurstStartedPayload,
+  type WarmNewtabBurstSettledPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
@@ -226,6 +238,7 @@ import {
   type SidebarOverlayShowRequest,
 } from '@shared/sidebar-overlay/contracts'
 import {
+  OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL,
   OMNIBAR_OVERLAY_HIDE_CHANNEL,
   OMNIBAR_OVERLAY_INPUT_EVENT,
   OMNIBAR_OVERLAY_SHOW_CHANNEL,
@@ -969,7 +982,9 @@ function invokeNativeBrowserCurrentWindow(
           options?: {
             adopt?: boolean
             assumeInCurrentWindow?: boolean
+            hydrate?: boolean
             initialObservedState?: Partial<CurrentWindowTabState>
+            initialHydration?: 'full' | 'identity' | 'none'
           },
         ) => CurrentWindowTabHandle | null
         getCurrentWindowSnapshot: () => CurrentWindowSnapshot
@@ -1332,6 +1347,28 @@ function invokeNativeBrowserCurrentWindow(
   })
 }
 
+const pendingTabTearOutCache = createPendingTabTearOutCache(
+  () => ipcRenderer.sendSync(TEAROUT_HAS_PENDING_CHANNEL) as boolean,
+)
+
+let omnibarOverlayAvailabilityPromise: Promise<boolean> | null = null
+
+function getOmnibarOverlayAvailability(): Promise<boolean> {
+  if (omnibarOverlayAvailabilityPromise) return omnibarOverlayAvailabilityPromise
+  omnibarOverlayAvailabilityPromise = ipcRenderer
+    .invoke(OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL)
+    .then((available) => available === true)
+    .catch(() => {
+      omnibarOverlayAvailabilityPromise = null
+      return false
+    })
+  return omnibarOverlayAvailabilityPromise
+}
+
+// Resolve the native addon once during preload so the first Cmd+T/Cmd+L does
+// not pay module discovery/loading on the focus-critical path.
+void getOmnibarOverlayAvailability()
+
 export const browserShell = {
   platform: {
     os: process.platform,
@@ -1371,7 +1408,11 @@ export const browserShell = {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL) as Promise<void>
   },
   consumePendingTabTearOut: () => {
-    return ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>
+    return (ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>)
+      .then((pending) => {
+        pendingTabTearOutCache.markConsumed()
+        return pending
+      })
   },
   openPagePopupWindow: (request: BrowserShellOpenPagePopupWindowRequest) => {
     return ipcRenderer.invoke(PAGE_POPUP_OPEN_WINDOW_CHANNEL, request) as Promise<BrowserShellOpenPagePopupWindowResponse>
@@ -1386,7 +1427,7 @@ export const browserShell = {
     }
   },
   hasPendingTabTearOut: () => {
-    return ipcRenderer.sendSync(TEAROUT_HAS_PENDING_CHANNEL) as boolean
+    return pendingTabTearOutCache.hasPending()
   },
   cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_CANCEL_CHANNEL, request) as Promise<void>
@@ -1402,6 +1443,7 @@ export const browserShell = {
   },
   onTabTearOutPendingAdoption: (callback: (payload: { previewSessionId: string }) => void) => {
     const handler = (_event: IpcRendererEvent, payload: { previewSessionId: string }) => {
+      pendingTabTearOutCache.markAvailable()
       callback(payload)
     }
     ipcRenderer.on(TEAROUT_PENDING_AVAILABLE_EVENT, handler)
@@ -1545,6 +1587,24 @@ export const browserShell = {
       source: options?.source,
     }) as Promise<boolean>
   },
+  closeNativeActiveTabFast: (request: NativeActiveTabCloseFastRequest) => {
+    return ipcRenderer.invoke(
+      NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL,
+      request,
+    ) as Promise<NativeActiveTabCloseFastResult>
+  },
+  onNativeActiveTabCloseCommitted: (
+    callback: (payload: NativeActiveTabCloseCommittedPayload) => void,
+  ) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      payload: NativeActiveTabCloseCommittedPayload,
+    ) => callback(payload)
+    ipcRenderer.on(NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT, handler)
+    }
+  },
   onRestoreRecentlyClosedEntry: (callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: BrowserShellRecentlyClosedEntryRestoreEvent) => {
       callback(payload)
@@ -1608,6 +1668,24 @@ export const browserShell = {
       ipcRenderer.on(WARM_NEWTAB_ADOPT_REQUEST_CHANNEL, handler)
       return () => {
         ipcRenderer.removeListener(WARM_NEWTAB_ADOPT_REQUEST_CHANNEL, handler)
+      }
+    },
+    onBurstStarted: (callback: (payload: WarmNewtabBurstStartedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: WarmNewtabBurstStartedPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WARM_NEWTAB_BURST_STARTED_CHANNEL, handler)
+      return () => {
+        ipcRenderer.removeListener(WARM_NEWTAB_BURST_STARTED_CHANNEL, handler)
+      }
+    },
+    onBurstSettled: (callback: (payload: WarmNewtabBurstSettledPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: WarmNewtabBurstSettledPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WARM_NEWTAB_BURST_SETTLED_CHANNEL, handler)
+      return () => {
+        ipcRenderer.removeListener(WARM_NEWTAB_BURST_SETTLED_CHANNEL, handler)
       }
     },
   },
@@ -2309,6 +2387,9 @@ export const browserShell = {
       OMNIBAR_OVERLAY_SHOW_CHANNEL,
       request,
     ) as Promise<OmnibarOverlayShowResponse>
+  },
+  isOmnibarOverlayAvailable: () => {
+    return getOmnibarOverlayAvailability()
   },
   updateOmnibarOverlay: (request: OmnibarOverlayUpdateRequest) => {
     return ipcRenderer.invoke(OMNIBAR_OVERLAY_UPDATE_CHANNEL, request) as Promise<boolean>
