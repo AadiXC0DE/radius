@@ -7,6 +7,7 @@ const FILE_VIEWER_PANEL_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/file-viewer/components/file-viewer-panel.tsx'),
   'utf8',
 )
+const MAIN_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 
 test('file viewer opens and scrolls the file tree for workspace file links', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /function shouldOpenFileTreeForPayload/)
@@ -74,4 +75,27 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\.\.\.\(app \? \{ app \} : \{\}\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /Open in folder/)
   assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Refresh file"/)
+})
+
+test('file viewer sends supported rich files through bounded host-generated data URLs', () => {
+  assert.match(MAIN_SOURCE, /getBrowserShellFilePreviewMedia\(filePath\)/)
+  assert.match(MAIN_SOURCE, /BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES/)
+  assert.match(MAIN_SOURCE, /previewBuffer\.toString\('base64'\)/)
+  assert.match(MAIN_SOURCE, /fileUrl: `data:\$\{previewMedia\.mimeType\};base64,/)
+  assert.doesNotMatch(MAIN_SOURCE, /pathToFileURL\(filePath\)/)
+  assert.match(MAIN_SOURCE, /previewKind: previewMedia\.kind/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /const FileViewerMedia = React\.memo/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /data-file-viewer-media-kind=\{response\.previewKind\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /response\.previewKind === 'image'/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<img[\s\S]*?src=\{response\.fileUrl\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<video[\s\S]*?src=\{response\.fileUrl\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /controls[\s\S]*?preload="metadata"/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<iframe[\s\S]*?src=\{response\.fileUrl\}/)
+  assert.doesNotMatch(
+    FILE_VIEWER_PANEL_SOURCE,
+    /<iframe[\s\S]*?sandbox=/,
+    'sandboxed data URLs have an opaque origin that leaves Chromium PDF previews blank',
+  )
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /isTextFileResponse\(response\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /\{textResponse \? \([\s\S]*?Copy file contents/)
 })

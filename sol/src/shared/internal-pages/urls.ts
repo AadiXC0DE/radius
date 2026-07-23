@@ -126,7 +126,11 @@ export function parseLocalFileReferenceUrl(
   const input = rawUrl?.trim() ?? ''
   if (!input) return null
 
-  const directPath = parsePathLineColumnSuffix(input)
+  // Markdown parsers serialize spaces and other path characters before this
+  // hook sees an absolute local href. Decode that URL-path representation once
+  // so the file viewer does not turn `%20` into the literal filename `%20` and
+  // then encode it again as `%2520`.
+  const directPath = parsePathLineColumnSuffix(decodeUrlPathname(input))
   if (directPath) return directPath
 
   try {

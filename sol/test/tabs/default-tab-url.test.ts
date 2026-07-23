@@ -9,6 +9,7 @@ import {
   DOWNLOADS_URL,
   metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   NEWTAB_URL,
+  parseFileViewerPageUrl,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
@@ -141,6 +142,20 @@ test('Sol Core surface aliases execute as WebUI resource pages and display as so
     toUserFacingInternalPageUrl(filesUrl),
     'sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7',
   )
+})
+
+test('encoded absolute file paths decode once before file viewer routing', () => {
+  const filesUrl = resolveInternalPageAlias(
+    '/Users/dev/Desktop/Sol%20File%20Viewer%20Test%20Files/02-sample-image.png',
+  )
+
+  assert.doesNotMatch(filesUrl, /%2520/u)
+  assert.deepEqual(parseFileViewerPageUrl(filesUrl), {
+    filePath: '/Users/dev/Desktop/Sol File Viewer Test Files/02-sample-image.png',
+    line: null,
+    column: null,
+    workspacePath: null,
+  })
 })
 
 test('Sol Core internal page metadata is stamped from user-facing aliases', () => {

@@ -175,6 +175,48 @@ async function readBrowserShellTextFile(
     }
   }
 
+  const previewMedia = getBrowserShellFilePreviewMedia(filePath)
+  if (previewMedia) {
+    if (stats.size > BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES) {
+      return {
+        success: false,
+        path: filePath,
+        error: 'File is too large to preview (64 MB maximum).',
+        binary: true,
+      }
+    }
+
+    let previewBuffer: Buffer
+    try {
+      previewBuffer = await fsPromises.readFile(filePath)
+    } catch (error) {
+      return {
+        success: false,
+        path: filePath,
+        error: readFileErrorMessage(error),
+      }
+    }
+
+    if (previewBuffer.byteLength > BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES) {
+      return {
+        success: false,
+        path: filePath,
+        error: 'File is too large to preview (64 MB maximum).',
+        binary: true,
+      }
+    }
+
+    return {
+      success: true,
+      previewKind: previewMedia.kind,
+      path: filePath,
+      fileUrl: `data:${previewMedia.mimeType};base64,${previewBuffer.toString('base64')}`,
+      mimeType: previewMedia.mimeType,
+      sizeBytes: stats.size,
+      mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+    }
+  }
+
   const maxBytes = normalizeReadTextFileMaxBytes(request?.maxBytes)
   const readBytes = Math.min(stats.size, maxBytes)
   let buffer = Buffer.alloc(0)
@@ -209,6 +251,7 @@ async function readBrowserShellTextFile(
 
   return {
     success: true,
+    previewKind: 'text',
     path: filePath,
     content,
     sizeBytes: stats.size,
@@ -709,10 +752,12 @@ import {
   type BrowserShellChatTurnSteerResponse,
 } from '@shared/chat/contracts'
 import {
+  BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES,
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
+  getBrowserShellFilePreviewMedia,
   type BrowserShellListWorkspaceFilesRequest,
   type BrowserShellListWorkspaceFilesResponse,
   type BrowserShellWorkspaceFileEntry,
