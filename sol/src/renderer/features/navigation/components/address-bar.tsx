@@ -39,6 +39,7 @@ import type {
   OmnibarOverlaySuggestion,
 } from '@shared/omnibar-overlay/contracts'
 import {
+  classifyNavigationInput,
   extractSearchTermsFromUrl,
   getBuiltInSearchProviderForSearchUrl,
   resolveProfileSearchProvider,
@@ -3182,6 +3183,17 @@ function AddressBar({
           }
           return true
         }
+        const selectedBrowserSearch = Boolean(
+          selectedSuggestion &&
+          selectedSuggestion.type !== 'page-search' &&
+          isSearchSubmitSuggestion(selectedSuggestion),
+        )
+        const typedNavigationReason = selectedSuggestion
+          ? null
+          : classifyNavigationInput(trimmed, { searchProvider }).reason
+        const typedBrowserSearch =
+          typedNavigationReason === 'search' || typedNavigationReason === 'unsafe-chrome-command'
+        const isOmniboxSearch = selectedBrowserSearch || typedBrowserSearch
         const localTabFallback = localSubmissionScope?.kind === 'tabs'
           ? nativeSuggestionsRef.current.find((suggestion) => isOpenTabSuggestion(suggestion))
           : undefined
@@ -3293,6 +3305,9 @@ function AddressBar({
         ) {
           const openResult = await omnibox.openSelection(selectionPayload)
           if (openResult.handled) {
+            if (isOmniboxSearch) {
+              window.browserShell.productAnalytics?.capture('sol_omnibox_search')
+            }
             if (openResult.command) {
               await handleNativeOmniboxActionCommand(openResult.command)
             }
@@ -3329,6 +3344,9 @@ function AddressBar({
             ? selectedSuggestionAliasTarget
             : selectedSuggestion.url
           : ''
+        if (isOmniboxSearch) {
+          window.browserShell.productAnalytics?.capture('sol_omnibox_search')
+        }
         const submitTarget = nativeTarget || normalizeAddressBarInput(
           trimmed,
           isValidAddressBarUrl,

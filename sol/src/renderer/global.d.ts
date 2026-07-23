@@ -452,6 +452,7 @@ import type {
   BrowserShellUpdateState,
 } from '@shared/updates/contracts'
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
+import type { ProductAnalyticsEvent } from '@shared/product-analytics/contracts'
 import type * as React from 'react'
 
 export {}
@@ -1744,6 +1745,9 @@ declare global {
       platform: {
         os: NodeJS.Platform
         macOSMajorVersion: number | null
+      }
+      productAnalytics?: {
+        capture: (event: ProductAnalyticsEvent) => void
       }
       debugLog: (payload: {
         runId: string

@@ -887,6 +887,7 @@ import {
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import { registerProductAnalyticsHandlers } from '@main/lib/product-analytics'
 import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
@@ -4363,6 +4364,7 @@ app.whenReady().then(async () => {
     },
   })
   registerSettingsHandlers()
+  registerProductAnalyticsHandlers()
   registerBrowserShellDebugLogHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
