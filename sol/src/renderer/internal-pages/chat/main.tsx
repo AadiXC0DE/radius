@@ -1686,6 +1686,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }))
   }, [context?.currentBrowserTab?.tabId, context?.openBrowserTabs])
   const mentionTabsRef = useLatestValue(mentionTabs)
+  const mentionWorkspaceRoots = React.useMemo(() => {
+    const path = composerProjectPath?.trim()
+      || context?.identity.workspaceRootPath?.trim()
+      || context?.identity.cwdPath?.trim()
+    return path ? [{ path, label: projectAttachment.projectLabel ?? context?.identity.projectLabel }] : []
+  }, [
+    composerProjectPath,
+    context?.identity.cwdPath,
+    context?.identity.projectLabel,
+    context?.identity.workspaceRootPath,
+    projectAttachment.projectLabel,
+  ])
+  const mentionWorkspaceRootsRef = useLatestValue(mentionWorkspaceRoots)
   // Model-id-wins, matching the send path: the model prefix names the harness
   // this send will actually reach; runtime.provider can lag it.
   const runtimeProviderRef = useLatestValue(providerForRuntimeModel(runtime.model) ?? runtime.provider)
@@ -1699,6 +1712,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
+      getMentionWorkspaceRoots: () => mentionWorkspaceRootsRef.current,
       onMentionTabPreviewChange: handleMentionTabPreviewChange,
       slashCommandOptions: {
         getProvider: () => runtimeProviderRef.current,
@@ -1706,7 +1720,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         onRunSlashCommand: (text) => runSlashCommandRef.current(text),
       },
     }),
-    [handleMentionTabPreviewChange, isStreamingRef, mentionTabsRef, runtimeProviderRef],
+    [handleMentionTabPreviewChange, isStreamingRef, mentionTabsRef, mentionWorkspaceRootsRef, runtimeProviderRef],
   )
 
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {

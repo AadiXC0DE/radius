@@ -148,6 +148,22 @@ test('turn input materializes pasted text attachments into readable reference pa
   }
 })
 
+test('turn input includes file mentions but excludes tab and skill mention paths', async () => {
+  const request = startRequest({ conversationId: 'conv-file-mentions', text: 'Inspect this.' })
+  request.request.mentionContexts = [
+    { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+    { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+    { kind: 'skill', path: '/skills/review/SKILL.md', label: 'review' },
+  ]
+
+  const input = await buildClaudeCodeTurnInput(request)
+
+  assert.match(input.text, /Referenced files:/)
+  assert.match(input.text, /- \/workspace\/src\/send\.ts \(send\.ts\)/)
+  assert.doesNotMatch(input.text, /browser-tab/)
+  assert.doesNotMatch(input.text, /SKILL\.md/)
+})
+
 test('turn ends on result but the session and client survive', async () => {
   const { manager, clients, sessionIds } = managerWithFakes()
   const recorder = recordingSink()

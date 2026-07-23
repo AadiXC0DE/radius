@@ -1680,6 +1680,18 @@ function ShellChatComposerControllerHost({
   )
   const mentionTabsRef = useLatestRef(mentionTabs)
   const activeBrowserViewTabIdsRef = useLatestRef(activeBrowserViewTabIds)
+  const mentionWorkspaceRoots = React.useMemo(() => {
+    const path = chatContext.identity.workspaceRootPath?.trim()
+      || chatContext.identity.projectPath?.trim()
+      || chatContext.identity.cwdPath?.trim()
+    return path ? [{ path, label: chatContext.identity.projectLabel }] : []
+  }, [
+    chatContext.identity.cwdPath,
+    chatContext.identity.projectLabel,
+    chatContext.identity.projectPath,
+    chatContext.identity.workspaceRootPath,
+  ])
+  const mentionWorkspaceRootsRef = useLatestRef(mentionWorkspaceRoots)
   // Stable getter that always restores the *current* conversation's
   // dismissed page card. Captured by reference so the TipTap extensions
   // memo does not need to rebuild on every conversation switch.
@@ -1698,6 +1710,7 @@ function ShellChatComposerControllerHost({
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
+      getMentionWorkspaceRoots: () => mentionWorkspaceRootsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
       onMentionTabPreviewChange: setPopoverPreviewTabId,
       slashCommandOptions: {
@@ -1706,7 +1719,7 @@ function ShellChatComposerControllerHost({
         onRunSlashCommand: (text) => runSlashCommandRef.current(text),
       },
     }),
-    [activeBrowserViewTabIdsRef, isStreamingRef, mentionTabsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
+    [activeBrowserViewTabIdsRef, isStreamingRef, mentionTabsRef, mentionWorkspaceRootsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
   )
 
   // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +

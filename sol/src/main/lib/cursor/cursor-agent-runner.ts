@@ -227,7 +227,7 @@ async function appendAttachmentInput(
   }
 }
 
-async function buildCursorUserMessage(
+export async function buildCursorUserMessage(
   request: BrowserShellChatStartRequest,
 ): Promise<SDKUserMessage> {
   const textParts = [extractCurrentUserText(request)].filter((part) => part.trim())

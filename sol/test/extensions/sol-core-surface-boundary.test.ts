@@ -310,3 +310,19 @@ test('Corona public registry stays aligned with configured host paths', () => {
     'stateful Corona domains should be explicit and reviewed when they change',
   )
 })
+
+test('chat and newtab surfaces can enumerate workspace files for @ mentions', () => {
+  const capabilitiesConfig = requireRecord(
+    readJson(solCoreCapabilitiesConfigPath),
+    'capabilities.json',
+  )
+  const surfaces = requireRecord(capabilitiesConfig.surfaces, 'capabilities.surfaces')
+  for (const surfaceName of ['chat', 'newtab']) {
+    const surface = requireRecord(surfaces[surfaceName], `capabilities.surfaces.${surfaceName}`)
+    const requestGroups = requireStringArray(
+      surface.requestGroups,
+      `capabilities.surfaces.${surfaceName}.requestGroups`,
+    )
+    assert.ok(requestGroups.includes('fs'), `${surfaceName} must allow fs.list for file mentions`)
+  }
+})

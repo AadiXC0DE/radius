@@ -14,7 +14,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
-import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
+import { PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import {
@@ -24,7 +24,7 @@ import {
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
-import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
+import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import {
@@ -529,10 +529,17 @@ export default function NewTab() {
 
   const trimmedQuery = query.trim()
   const hasTyped = trimmedQuery.length > 0
-  const editorExtensions = React.useMemo(() => createChatInputExtensions({
+  const mentionWorkspaceRootsRef = React.useRef<Array<{ path: string; label?: string }>>([])
+  React.useEffect(() => {
+    mentionWorkspaceRootsRef.current = projectAttachmentPath
+      ? [{ path: projectAttachmentPath, label: projectAttachment.projectLabel }]
+      : []
+  }, [projectAttachment.projectLabel, projectAttachmentPath])
+  const editorExtensions = React.useMemo(() => createBrowserShellChatInputExtensions({
     placeholder: NEWTAB_INPUT_PLACEHOLDER,
     slashCommandSuggestion: createSkillSlashCommandSuggestion(suggestionLoader),
-    mentionNodeView: BrowserShellMentionNode,
+    enableBrowserTabMentions: false,
+    getMentionWorkspaceRoots: () => mentionWorkspaceRootsRef.current,
     enableSlashCommands: true,
   }), [suggestionLoader])
   const hasAttachedFiles = attachedFiles.length > 0
