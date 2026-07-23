@@ -31,7 +31,7 @@ test('tab runtime keeps webContents tabs in the managed profile partition', () =
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
 
   assert.match(tabsContextSource, /partition: currentProfile\?\.partition/)
-  assert.match(runtimeSource, /new TabManager\(\{ defaultUrl: initialUrl, \.\.\.managerConfig \}\)/)
+  assert.match(runtimeSource, /new TabManager\(\{ defaultUrl: initialLoadUrl, \.\.\.managerConfig \}\)/)
   assert.match(managerSource, /partition: this\.partition/)
 })
 
