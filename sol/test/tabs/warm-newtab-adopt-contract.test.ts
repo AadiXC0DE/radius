@@ -1,0 +1,398 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+const workspaceRoot = resolve(repoRoot, '..')
+
+function readRepoFile(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+function readWorkspaceFile(path: string): string {
+  return readFileSync(resolve(workspaceRoot, path), 'utf8')
+}
+
+function sliceBetween(source: string, startMarker: string, endMarker: string): string {
+  const start = source.indexOf(startMarker)
+  assert.notEqual(start, -1, `missing start marker: ${startMarker}`)
+  const end = source.indexOf(endMarker, start)
+  assert.notEqual(end, -1, `missing end marker: ${endMarker}`)
+  return source.slice(start, end)
+}
+
+// ---------------------------------------------------------------------------
+// 1. Main: the first press of a Cmd+T burst hands off to the warm surface
+//    BEFORE the native immediate-load create; burst extras stay native.
+// ---------------------------------------------------------------------------
+
+test('main first press adopts the warm surface, native create is the fallback', () => {
+  const source = readRepoFile('src/main/index.ts')
+  const scheduler = sliceBetween(
+    source,
+    'function scheduleNativeBlankBrowserTabShortcut',
+    'function resolveDownloadScopeForWindow',
+  )
+  const leading = sliceBetween(scheduler, 'const leadingTimer = setTimeout', 'const repeatTimer = setTimeout')
+
+  // Warm handoff strictly precedes the native leading create.
+  assert.match(leading, /if \(tryAdoptWarmNewtabSurfaceForShortcut\(window\)\) return/)
+  assert.match(leading, /createNativeBlankBrowserTabs\(window, 1\)/)
+  // Burst extras (flush) never consult the warm surface: they keep the
+  // native immediate-load path unchanged.
+  const flush = sliceBetween(
+    source,
+    'function flushPendingNewTabShortcutBurst',
+    'function scheduleNativeBlankBrowserTabShortcut',
+  )
+  assert.doesNotMatch(flush, /tryAdoptWarmNewtabSurfaceForShortcut/)
+  assert.match(flush, /createNativeBlankBrowserTabs\(window, count\)/)
+})
+
+test('main warm handoff is env-gated, availability-gated, and can never swallow a press', () => {
+  const source = readRepoFile('src/main/index.ts')
+  const handoff = sliceBetween(
+    source,
+    'function tryAdoptWarmNewtabSurfaceForShortcut',
+    'function createNativeBlankBrowserTab(',
+  )
+
+  assert.match(handoff, /if \(isWarmNewtabSurfaceDisabled\(\)\) return false/)
+  assert.match(handoff, /warmNewtabStateByShellWebContentsId\.get\(shellWebContents\.id\)/)
+  assert.match(handoff, /state\?\.ready !== true/)
+  // Availability is consumed optimistically so a burst's later presses go native.
+  assert.match(handoff, /warmNewtabStateByShellWebContentsId\.set\(shellWebContents\.id,[\s\S]*ready: false/)
+  // Safety net: no renderer confirmation within the budget -> native create.
+  assert.match(handoff, /WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS/)
+  assert.match(handoff, /createNativeBlankBrowserTabs\(window, 1\)/)
+  assert.match(handoff, /WARM_NEWTAB_ADOPT_REQUEST_CHANNEL/)
+
+  // Availability + adopt-result IPC is registered with the other handlers.
+  assert.match(source, /registerWarmNewtabSurfaceHandlers\(\)/)
+  const handlers = sliceBetween(
+    source,
+    'function registerWarmNewtabSurfaceHandlers',
+    'let warmNewtabAdoptRequestSequence',
+  )
+  assert.match(handlers, /WARM_NEWTAB_AVAILABILITY_CHANNEL/)
+  assert.match(handlers, /WARM_NEWTAB_ADOPT_RESULT_CHANNEL/)
+  assert.match(handlers, /parseNewtabPresentationSeed\(payload\?\.presentationSeed\)/)
+  // A reloading/destroyed shell drops its stale readiness.
+  assert.match(handlers, /sender\.once\('destroyed'/)
+  assert.match(handlers, /did-start-navigation/)
+})
+
+// ---------------------------------------------------------------------------
+// 2. Renderer keeper wiring: singleton keeper, chat-surface-only, fallback to
+//    the unchanged immediate-load create, editor guest focus on adopt.
+// ---------------------------------------------------------------------------
+
+test('runtime installs the singleton keeper gated on fork API + chat newtab target + env', () => {
+  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const effect = sliceBetween(
+    source,
+    'const warmNewtabDepsRef = React.useRef',
+    'const createBlankTabs = React.useCallback',
+  )
+
+  assert.match(effect, /warmSurfaceApi\.isDisabled\?\.\(\)/)
+  assert.match(effect, /typeof window\.webContents\?\.promoteDetachedTab !== 'function'/)
+  assert.match(effect, /parseSolCoreSurfaceUrl\(newtabTarget\)\?\.surfaceName !== 'chat'/)
+  assert.match(effect, /new WarmNewtabSurfaceKeeper/)
+  assert.match(effect, /presentationGeneration: newtabPresentationSeed\.generation/)
+  assert.match(effect, /createDetachedWarmNewtabSurface\(newtabTarget\)/)
+  assert.match(effect, /presentationSeed: newtabPresentationSeed/)
+  assert.match(effect, /keeper\.ensureWarmSurface\(\)/)
+  // Warm unavailable/timeout -> the centralized create-or-adopt command uses
+  // the unchanged immediate-load newtab create.
+  assert.match(effect, /warmNewtabDepsRef\.current\.createOrAdoptActiveTab\(''/)
+  // The renderer always confirms so main's safety timer stands down.
+  assert.match(effect, /notifyAdoptResult/)
+  assert.match(effect, /keeper\.dispose\(\)/)
+  assert.match(effect, /\[enabled, initialUrl, manager, newtabPresentationSeed, webContentsReady\]/)
+})
+
+test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T', () => {
+  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const coordinator = sliceBetween(
+    source,
+    'const createOrAdoptActiveTab = React.useCallback',
+    '// Warm newtab surface keeper',
+  )
+  assert.match(coordinator, /const isBlankTabCreation = \(rawValue\?\.trim\(\) \?\? ''\)\.length === 0/)
+  assert.match(coordinator, /const keeper = isBlankTabCreation \? warmNewtabKeeperRef\.current : null/)
+  assert.match(coordinator, /if \(await keeper\.adopt\(\)\)/)
+  assert.match(coordinator, /const tabId = await createActiveTab\(rawValue\)/)
+  assert.match(coordinator, /options\.onOutcome\?\.\('created'\)[\s\S]*await createActiveTab/)
+
+  const addTab = sliceBetween(
+    source,
+    'const addTab = React.useCallback',
+    'const toggleTabGroupCollapsed = React.useCallback',
+  )
+  assert.match(addTab, /createOrAdoptActiveTab\(rawValue, \{ source: 'runtime\.add-tab' \}\)/)
+  assert.doesNotMatch(addTab, /createActiveTab\(rawValue\)/)
+})
+
+test('adopted surface presents like a native append create and focuses the REAL editor', () => {
+  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const present = sliceBetween(
+    source,
+    'const adoptWarmNewtabSurfaceNow = React.useCallback',
+    'const createTab = React.useCallback',
+  )
+  assert.match(present, /manager\.adoptWarmNewtabSurface\(handle/)
+  assert.match(present, /setActiveTabId\(handle\.id\)/)
+  assert.match(present, /syncTabs\(\{\}, handle\.id, \{ reason: 'warm-newtab-adopt'/)
+  assert.match(present, /scheduleWarmNewtabGuestFocus\(handle\.id\)/)
+
+  const focus = sliceBetween(
+    source,
+    'const scheduleWarmNewtabGuestFocus = React.useCallback',
+    'const managerConfig = {',
+  )
+  // The adopt path bypasses the internal-input-surface address-bar policy:
+  // the hydrated editor takes keyboard focus, and any scheduled omnibox
+  // focus is cancelled so Cmd+T-then-type hits the composer.
+  assert.match(focus, /cancelActiveAddressBarForTabLifecycle\('warm-newtab-adopt'\)/)
+  assert.match(focus, /focusContentViewGuest\(activeContentViewRegistry\.getActive\(\)\)/)
+  assert.doesNotMatch(focus, /shouldFocusActiveGuest/)
+})
+
+// ---------------------------------------------------------------------------
+// 3. Tab-manager: warm surface create parity + promote-based adoption.
+// ---------------------------------------------------------------------------
+
+test('warm surface is created detached+hidden at the REAL newtab URL with tab parity', () => {
+  const source = readRepoFile('src/renderer/features/tabs/runtime/tab-manager.ts')
+  const create = sliceBetween(
+    source,
+    'createDetachedWarmNewtabSurface(url = this.defaultUrl): WebContentsHandle {',
+    'adoptWarmNewtabSurface(',
+  )
+  assert.match(create, /detached: true/)
+  assert.match(create, /initiallyHidden: true/)
+  // Silence is the fork-INTERNAL suppression flag, never the user-facing
+  // muted tab state — so there is nothing to revert at adoption and no
+  // event ordering that can leak a mute badge.
+  assert.match(create, /audioSuppressedUntilPresented: true/)
+  assert.doesNotMatch(create, /muted: true/)
+  assert.match(create, /url: targetUrl/)
+  assert.match(create, /metadataWithSolCoreSurfaceInstance\(undefined, targetUrl\)/)
+  assert.match(create, /webPreferences: solContentWebPreferences\(\)/)
+  assert.match(create, /getContentViewKeybindingsPreloadPath/)
+})
+
+test('adoption is one atomic native promote: no adopt-time unmute or metadata writes', () => {
+  const source = readRepoFile('src/renderer/features/tabs/runtime/tab-manager.ts')
+  const adopt = sliceBetween(source, 'adoptWarmNewtabSurface(', 'splitWithNewTab(')
+  assert.match(adopt, /getWebContentsNamespace\(\)\.promoteDetachedTab/)
+  assert.match(adopt, /active: true/)
+  assert.match(adopt, /this\.attach\(handle, \{ active: true \}\)/)
+  assert.match(adopt, /syncLocalOrderFromSnapshotIds\(state\.ids, \[handle\]\)/)
+  // ONE native operation: presentation state (audio suppression clear +
+  // highlight) is committed inside the promote before its single window
+  // event; the renderer must not issue follow-up native writes that could
+  // race the event's state capture.
+  assert.doesNotMatch(adopt, /setAudioMuted/)
+  assert.doesNotMatch(adopt, /muted:\s*(?:true|false)/)
+  assert.doesNotMatch(adopt, /metadata:/)
+})
+
+test('fork keeps prewarm audio suppression internal: user_muted_ is the only reported state', () => {
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  // Create-time: internal flag only, detached creates only; the raw
+  // WebContents mute is derived state owned by a single writer.
+  assert.match(
+    holder,
+    /params->audio_suppressed_until_presented &&\s*\n\s*!embedder_web_contents_\) \{[\s\S]{0,900}audio_suppressed_until_presented_ = true;/,
+  )
+  assert.match(
+    holder,
+    /web_contents_->SetAudioMuted\(user_muted_ \|\|\s*\n\s*audio_suppressed_until_presented_\);/,
+  )
+  // Mask-at-write: reporting serializes user_muted_, never the raw bit, so
+  // no reader anywhere can leak a suppressed mute as user state.
+  assert.match(holder, /details\.muted = holder->user_muted\(\);/)
+  assert.doesNotMatch(
+    holder,
+    /details\.muted = holder->web_contents\(\)->IsAudioMuted\(\)/,
+  )
+  // Presentation reset happens INSIDE PromoteDetachedIntoEmbedder, under
+  // notify suppression, BEFORE the highlight commit and event state capture.
+  const promote = sliceBetween(
+    holder,
+    'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
+    'bool WebContentsHolder::PromoteDetachedManyIntoEmbedder(',
+  )
+  const suppressIndex = promote.indexOf('suppress_browser_tab_state_notifications_ = true')
+  const clearIndex = promote.indexOf('ClearAudioSuppressionForPresentation()')
+  const highlightIndex = promote.indexOf('holder->SetHighlighted(highlighted)')
+  assert.ok(suppressIndex >= 0, 'promote suppresses notifications')
+  assert.ok(clearIndex > suppressIndex, 'audio reset is under notify suppression')
+  assert.ok(highlightIndex > clearIndex, 'audio reset precedes the highlight commit')
+  // The clear no-ops when not suppressed and RECOMPUTES the effective mute
+  // (a user mute issued while suppressed survives presentation).
+  assert.match(
+    holder,
+    /void WebContentsHolder::ClearAudioSuppressionForPresentation\(\) \{\s*\n\s*if \(!audio_suppressed_until_presented_\)\s*\n\s*return;\s*\n\s*audio_suppressed_until_presented_ = false;[\s\S]{0,400}ApplyEffectiveAudioMute\(\);/,
+  )
+  // Belt-and-braces: every presentation edge ends suppression, not just the
+  // promote — viewport bind is the universal safety net.
+  const bind = sliceBetween(
+    holder,
+    'void WebContentsHolder::OnBoundToViewport(',
+    'SubscribeToMetadataProvider();',
+  )
+  assert.match(bind, /ClearAudioSuppressionForPresentation\(\);/)
+  const adopt = sliceBetween(
+    holder,
+    'bool WebContentsHolder::AdoptIntoEmbedder(',
+    'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
+  )
+  assert.match(adopt, /ClearAudioSuppressionForPresentation\(\);/)
+  // The per-tab event pipe carries the user-facing muted state, so renderer
+  // wrappers stay event-driven instead of caching a stale local echo.
+  const mojom = readWorkspaceFile(
+    'electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom',
+  )
+  assert.match(mojom, /bool audio_suppressed_until_presented;/)
+  assert.match(mojom, /OnAudioStateChanged\(int32 wc_id, bool audible, bool muted\);/)
+  const shim = readWorkspaceFile(
+    'electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc',
+  )
+  assert.match(shim, /dict\.Get\("audioSuppressedUntilPresented",/)
+  // JS wrapper: `muted` is user state only — never ORed with the raw
+  // diagnostics bit (which also carries the internal suppression).
+  const lib = readWorkspaceFile('electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts')
+  assert.doesNotMatch(lib, /media\.muted \|\| this\._state\.muted/)
+  assert.match(lib, /const muted = Boolean\(state\?\.muted\);/)
+})
+
+test('runtime activation is hardened: quiet window, authoritative ids fold, reassert guard', () => {
+  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const present = sliceBetween(
+    source,
+    'const adoptWarmNewtabSurfaceNow = React.useCallback',
+    'const createTab = React.useCallback',
+  )
+  // createActiveTab-parity interaction quiet window.
+  assert.match(present, /activeCreateSyncQuietUntilMsRef\.current = Math\.max\(/)
+  assert.match(present, /ACTIVE_CREATE_SYNC_QUIET_MS/)
+  // The promote's strip order becomes the snapshot baseline.
+  assert.match(present, /nativeSnapshotIdsRef\.current = \[\.\.\.result\.ids\]/)
+  // Presented-but-inactive is impossible: the guard re-asserts and logs.
+  assert.match(present, /warmNewtab\.adopt\.activationReasserted/)
+  assert.match(present, /reassertActivation\(1\)/)
+  assert.match(present, /reassertActivation\(2\)/)
+  assert.match(present, /syncNativeHighlight: true/)
+})
+
+// ---------------------------------------------------------------------------
+// 4. Page-side handshake: reset + ack, commit -> re-ready + editor focus.
+// ---------------------------------------------------------------------------
+
+test('chat page resets synchronously and acks before the shell presents it', () => {
+  const source = readRepoFile('src/renderer/internal-pages/chat/main.tsx')
+  const adopt = sliceBetween(
+    source,
+    'const handleWarmNewtabAdopt = React.useCallback',
+    'const handleWarmNewtabAdoptCommit = React.useCallback',
+  )
+  // Composer text/attachments cleared, conversation state fresh, scroll top.
+  assert.match(adopt, /clearEditorContent\(editorRef\.current\)/)
+  assert.match(adopt, /restoreStoredPageState\(null\)/)
+  assert.match(adopt, /setPendingUserMessages\(\[\]\)/)
+  assert.match(adopt, /setSnapshot\(null\)/)
+  assert.match(adopt, /window\.scrollTo\(0, 0\)/)
+  // The ack is the LAST step: presentation never races a half-reset page.
+  const ackIndex = adopt.indexOf("post('newtab:adopt-ack'")
+  assert.ok(ackIndex > adopt.indexOf('restoreStoredPageState(null)'))
+  assert.ok(ackIndex > adopt.indexOf('window.scrollTo(0, 0)'))
+
+  const commit = sliceBetween(
+    source,
+    'const handleWarmNewtabAdoptCommit = React.useCallback',
+    'warmNewtabAdoptHandlersRef.current = {',
+  )
+  // Post-activation: re-announce ready so the freshly installed chat bridge
+  // delivers identity + start snapshot, and take real editor focus.
+  assert.match(commit, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
+  assert.match(commit, /focusChatInput\(\)/)
+  // Bounded retry stops once a snapshot arrived.
+  assert.match(commit, /snapshotForWarmAdoptRef\.current/)
+
+  // Both channels are wired into the page's contentViewPage handler map.
+  assert.match(source, /'newtab:adopt': \(payload\) => \{/)
+  assert.match(source, /'newtab:adopt-commit': \(payload\) => \{/)
+})
+
+// ---------------------------------------------------------------------------
+// 5. Channel allowlists + contract declarations.
+// ---------------------------------------------------------------------------
+
+test('adopt handshake channels are declared in the CHAT_PAGE contract and capabilities', () => {
+  const contract = readRepoFile('src/shared/internal-pages/contracts/chat.ts')
+  assert.match(contract, /'newtab:adopt': channel<\{ adoptId: string \}>\(\)/)
+  assert.match(contract, /'newtab:adopt-commit': channel<\{ adoptId: string; browserTabId: number \}>\(\)/)
+  assert.match(contract, /'newtab:adopt-ack': channel<\{ adoptId: string \}>\(\)/)
+
+  const capabilities = JSON.parse(
+    readRepoFile('src/shared/sol-core-surfaces/capabilities.json'),
+  ) as {
+    channelGroups: { chatPage: string[]; chatHost: string[] }
+  }
+  assert.ok(capabilities.channelGroups.chatHost.includes('newtab:adopt'))
+  assert.ok(capabilities.channelGroups.chatHost.includes('newtab:adopt-commit'))
+  assert.ok(capabilities.channelGroups.chatPage.includes('newtab:adopt-ack'))
+})
+
+// ---------------------------------------------------------------------------
+// 6. Fork: promoteDetachedTab keeps the event pipe live and is mirrored in
+//    the published typings.
+// ---------------------------------------------------------------------------
+
+test('fork promoteDetachedTab promotes via native binding and re-arms the event client', () => {
+  const source = readWorkspaceFile('electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts')
+  const promote = sliceBetween(
+    source,
+    'promoteDetachedTab(',
+    'createTab(params: WebContentsCreateTabParams',
+  )
+  assert.match(promote, /binding\.promoteToCurrentWindow\(/)
+  // Promote carries no client remote (unlike adoptIntoCurrentWindow), so the
+  // adopted tab MUST end with a live event-client pipe. Idempotent when the
+  // handle was created in this renderer.
+  assert.match(promote, /handle\.ensureEventClientBinding\(\)/)
+  assert.match(promote, /handle\._hydrateFromBinding\(\)/)
+  // In-transaction promotes must not double-commit.
+  assert.match(promote, /currentWindowTransactionCommitAlreadyApplied = true/)
+
+  const npmTypes = readWorkspaceFile('electron-dev/src/electron/npm/contentview-element.d.ts')
+  assert.match(npmTypes, /promoteDetachedTab\(/)
+  const solTypes = readRepoFile('src/renderer/global.d.ts')
+  assert.match(solTypes, /promoteDetachedTab\?\(/)
+})
+
+// ---------------------------------------------------------------------------
+// 7. Preload bridge + opt-out parity with the chat-surface warmup.
+// ---------------------------------------------------------------------------
+
+test('preload exposes the generation-aware warm-surface bridge and env opt-out', () => {
+  const preload = readRepoFile('src/preload/lib/browser-shell.ts')
+  assert.match(preload, /warmNewtabSurface: \{/)
+  assert.match(preload, /isDisabled: \(\) => isWarmNewtabSurfaceDisabled\(process\.env\)/)
+  assert.match(preload, /notifyAvailability/)
+  assert.match(preload, /WarmNewtabAvailabilityPayload/)
+  assert.match(preload, /notifyAdoptResult/)
+  assert.match(preload, /onAdoptRequest/)
+
+  const shared = readRepoFile('src/shared/tabs/warm-newtab-surface.ts')
+  assert.match(shared, /WARM_NEWTAB_SURFACE_DISABLE_ENV = 'SOL_DISABLE_WARM_NEWTAB_SURFACE'/)
+  assert.match(shared, /=== '1'/)
+  // ~100ms readiness-ack budget before the cold-path fallback.
+  assert.match(shared, /WARM_NEWTAB_ADOPT_ACK_TIMEOUT_MS = 100/)
+})

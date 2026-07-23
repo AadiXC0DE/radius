@@ -25,6 +25,8 @@ import {
   resolvePreparedSidebarBlockDragComparison,
   resolvePreparedSidebarBlockTargetIndex,
   resolvePreparedSidebarSlotDropTarget,
+  resolveSidebarTabHorizontalGeometry,
+  SIDEBAR_LAYOUT_METRICS,
   sidebarSlotKey,
   sidebarSlotTabIds,
   type PreparedSidebarBlockItem,
@@ -118,6 +120,56 @@ function layout(
     slots,
   })
 }
+
+test('grouped ghost geometry matches the settled tab from either layout base', () => {
+  const sectionGeometry = resolveSidebarTabHorizontalGeometry({
+    base: 'section',
+    baseWidth: 220,
+    baseX: 0,
+    shape: 'grouped',
+  })
+  const groupRowGeometry = resolveSidebarTabHorizontalGeometry({
+    base: 'group-row',
+    baseWidth: 210,
+    baseX: 8,
+    shape: 'grouped',
+  })
+
+  assert.deepEqual(sectionGeometry, {
+    leftInset: 40,
+    rightInset: 8,
+    width: 172,
+    x: 40,
+  })
+  assert.deepEqual(groupRowGeometry, {
+    leftInset: 32,
+    rightInset: 6,
+    width: 172,
+    x: 40,
+  })
+  assert.equal(
+    SIDEBAR_LAYOUT_METRICS.groupedLeftInset,
+    SIDEBAR_LAYOUT_METRICS.normalLeftInset + SIDEBAR_LAYOUT_METRICS.groupedRowLeftInset,
+  )
+  assert.equal(
+    SIDEBAR_LAYOUT_METRICS.groupedRightInset,
+    SIDEBAR_LAYOUT_METRICS.normalRightInset + SIDEBAR_LAYOUT_METRICS.groupedRowRightInset,
+  )
+})
+
+test('normal ghost geometry remains the full regular tab border box', () => {
+  assert.deepEqual(resolveSidebarTabHorizontalGeometry({
+    base: 'section',
+    baseWidth: 220,
+    baseX: 0,
+    shape: 'normal',
+  }), {
+    leftInset: 8,
+    rightInset: 2,
+    width: 210,
+    x: 8,
+  })
+})
 
 function fakeTransformElement() {
   const removedProperties: string[] = []
@@ -1074,7 +1126,7 @@ test('prepared sidebar drag transaction covers same-group reorder without moving
   )
 })
 
-test('prepared sidebar drag transaction excludes pinned-only targets from fast commands', () => {
+test('prepared sidebar drag transaction projects pinned-target source vacancy but rejects structural targets', () => {
   const entries = [entry(1), entry(2), entry(3)]
   const pinnedGroup = { ...group('pinned', [2]), pinned: true }
   const collapsedGroup = { ...group('collapsed', [3]), collapsed: true }
@@ -1097,7 +1149,7 @@ test('prepared sidebar drag transaction excludes pinned-only targets from fast c
     tabGroups: [pinnedGroup, collapsedGroup],
   })
 
-  assert.equal(resolvePreparedSidebarDragTargetCommand(transaction, {
+  const pinnedSourceCommand = resolvePreparedSidebarDragTargetCommand(transaction, {
     kind: 'pending-drop',
     pendingGroupDrop: {
       previewState: {
@@ -1115,7 +1167,13 @@ test('prepared sidebar drag transaction excludes pinned-only targets from fast c
       targetGroupTabIndex: 0,
       targetOrderIndex: 0,
     },
-  }), null)
+  })
+  assert.ok(pinnedSourceCommand)
+  assert.equal(pinnedSourceCommand.runtimeCommand.targetLayout, null)
+  assert.equal(
+    pinnedSourceCommand.runtimeCommand.transforms.get(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
+    'translate3d(0, -38px, 0)',
+  )
   assert.equal(resolvePreparedSidebarDragTargetCommand(transaction, {
     kind: 'pending-drop',
     pendingGroupDrop: {

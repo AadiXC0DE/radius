@@ -36,3 +36,12 @@ test('interleaved exploration keeps the compact Codex-style activity rows', asyn
   assert.doesNotMatch(source, /if \(hasTools\) return isActive \? 'Exploring' : 'Explored'/)
   assert.doesNotMatch(source, /text-\[color-mix\(in_srgb,var\(--browser-chrome-icon-hover\)_47%,transparent\)\]/)
 })
+
+test('interleaved groups with no title and no details render nothing (no bare icon flash)', async () => {
+  const source = await readFile(join(chatUiRoot, 'agent-items/SharedInterleavedExploreView.tsx'), 'utf8')
+  assert.match(
+    source,
+    /if \(hasTools && !titlePrefix\.trim\(\) && !hasDetailRows\) \{\n\s*return isActive && hasNonEmptyThinking \? thinkingShimmer : null\n\s*\}/,
+    'empty unclassified groups render the Thinking shimmer while reasoning is live, otherwise nothing — never a bare activity icon',
+  )
+})

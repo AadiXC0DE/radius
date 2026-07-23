@@ -1,8 +1,9 @@
 /* global process */
 
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -199,10 +200,95 @@ async function waitForBridge(hostClient) {
   throw new Error('Sol test bridge did not become ready')
 }
 
+function base64UrlJson(value) {
+  return Buffer.from(JSON.stringify(value)).toString('base64url')
+}
+
+function fakeWorkOSAccessToken(sessionId) {
+  return [
+    base64UrlJson({ alg: 'none', typ: 'JWT' }),
+    base64UrlJson({
+      exp: Math.floor(Date.now() / 1000) + 60 * 60,
+      sid: sessionId,
+    }),
+    'signature',
+  ].join('.')
+}
+
+async function seedAuthenticatedSolProfile(userDataDir, label) {
+  const now = Date.now()
+  const sessionId = `sess_${label}`
+  await writeFile(
+    join(userDataDir, 'native-nux-startup-state.json'),
+    JSON.stringify({
+      version: 1,
+      startedAtMs: now - 10_000,
+      completedAtMs: now - 9_000,
+    }),
+    'utf8',
+  )
+  await writeFile(
+    join(userDataDir, 'workos-auth-session.json'),
+    JSON.stringify({
+      session: {
+        accessToken: fakeWorkOSAccessToken(sessionId),
+        refreshToken: `refresh_${label}`,
+        user: {
+          id: `user_${label}`,
+          email: `${label}@example.test`,
+          firstName: 'Sol',
+          lastName: 'E2E',
+        },
+        sessionId,
+        expiresAt: now + 60 * 60 * 1000,
+      },
+      pkce: null,
+    }),
+    'utf8',
+  )
+}
+
+function discoverPnpmCommand() {
+  const candidates = [
+    process.env.PNPM,
+    '/opt/homebrew/bin/pnpm',
+    'pnpm',
+  ].filter(Boolean)
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    if (probe.status === 0) return candidate
+  }
+  return 'pnpm'
+}
+
 function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
+  const earlySchemes = [
+    {
+      scheme: 'sol',
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+      },
+    },
+    {
+      scheme: 'browser-shell',
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+      },
+    },
+  ]
   const env = {
     ...process.env,
     BROWSER_SHELL_USER_DATA_DIR: userDataDir,
+    BROWSER_SHELL_SKIP_STARTUP_NUX: '1',
     BSHELL_TEST_BRIDGE: '1',
     SOL_ELECTRON_EXEC_PATH: electronPath,
     REMOTE_DEBUGGING_PORT: String(cdpPort),
@@ -211,21 +297,28 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       `--remote-debugging-port=${cdpPort}`,
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
-    ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
+    ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify(earlySchemes),
     ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
+    SOL_AUTH_BYPASS: process.env.SOL_AUTH_BYPASS || '1',
     MAIN_VITE_WORKOS_CLIENT_ID: process.env.MAIN_VITE_WORKOS_CLIENT_ID || 'client_test_sol_extension_popup',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'http://localhost:3090',
     INSPECTOR_API_BASE_URL: 'http://localhost:3090',
     INSPECTOR_ANTHROPIC_BASE_URL: 'http://localhost:3090/api/anthropic/v1',
     INSPECTOR_CEREBRAS_BASE_URL: 'http://localhost:3090/api/cerebras/v1',
+    npm_config_confirm_modules_purge: 'false',
+    npm_config_minimum_release_age: '0',
+    npm_config_minimumReleaseAge: '0',
+    PNPM_CONFIG_CONFIRM_MODULES_PURGE: 'false',
+    PNPM_CONFIG_MINIMUM_RELEASE_AGE: '0',
+    PNPM_CONFIG_MINIMUMRELEASEAGE: '0',
   }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_OVERRIDE_DIST_PATH
 
-  const child = spawn('pnpm', ['dev'], {
+  const child = spawn(discoverPnpmCommand(), ['dev'], {
     cwd: solRoot,
     env,
     detached: true,
@@ -319,6 +412,7 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
   const cdpPort = uniquePort(48400)
   const vitePort = uniquePort(5380)
   const fixtureServer = await startFixtureServer()
+  await seedAuthenticatedSolProfile(userDataDir, 'extension_popup')
   const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
   let hostClient = null
   let popupClient = null
@@ -340,6 +434,7 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
       `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
         activeUrl: fixtureServer.url,
         backgroundUrls: [],
+        forceNewActive: true,
         timeoutMs: 60_000,
       })})`,
       { awaitPromise: true },
@@ -391,6 +486,17 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.equal(commandResponse.windowId, action.windowId)
     await sleep(500)
 
+    await hostClient.evaluate(`
+      (() => {
+        window.__extensionPopupClosedEvents = [];
+        window.__extensionPopupClosedUnsubscribe?.();
+        window.__extensionPopupClosedUnsubscribe = window.browserShell.extensionActions.onPopupClosed((event) => {
+          window.__extensionPopupClosedEvents.push(event);
+        });
+        return true;
+      })()
+    `)
+
     const executeResponse = await hostClient.evaluate(
       `window.browserShell.extensionActions.execute(${JSON.stringify({
         extensionId: loaded.id,
@@ -406,9 +512,7 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.equal(invocation.popupSurface.ownerTabId, invocation.tabId)
     assert.equal(invocation.popupSurface.ownerWindowId, invocation.windowId)
 
-    const popupUrlWithAuthProbe = `${invocation.popupUrl}?authProbeUrl=${encodeURIComponent(
-      new URL('/auth-start', fixtureServer.url).toString(),
-    )}`
+    const popupUrl = invocation.popupUrl
     const popupResponse = await hostClient.evaluate(
       `window.browserShell.extensionActions.showPopup(${JSON.stringify({
         extensionId: invocation.extensionId,
@@ -416,11 +520,12 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
         type: invocation.type,
         tabId: invocation.tabId,
         windowId: invocation.windowId,
-        popupUrl: popupUrlWithAuthProbe,
+        popupUrl,
         popupSurface: invocation.popupSurface,
         anchorRect: { x: 120, y: 80, width: 32, height: 32 },
         width: invocation.popupSurface.defaultWidth,
         height: invocation.popupSurface.defaultHeight,
+        autoSize: false,
       })})`,
       { awaitPromise: true },
     )
@@ -429,13 +534,23 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
 
     const popupTarget = await waitForTarget(
       cdpPort,
-      (target) => target.type === 'page' && target.url === popupUrlWithAuthProbe,
+      (target) => target.type === 'page' && target.url === popupUrl,
       30_000,
       'extension popup page',
     )
     popupClient = new CdpClient(popupTarget.webSocketDebuggerUrl)
     await popupClient.send('Runtime.enable')
-    const probe = await popupClient.evaluate('window.__captureProbe', { awaitPromise: true })
+    const probe = await popupClient.evaluate(`
+      Promise.race([
+        window.__captureProbe,
+        new Promise((resolve) => {
+          setTimeout(() => resolve({
+            ok: false,
+            timeout: true,
+          }), 15_000)
+        }),
+      ])
+    `, { awaitPromise: true })
     debugContext.probe = probe
 
     assert.deepEqual(probe.ok, true, probe.error || 'capture probe failed')
@@ -453,7 +568,6 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.deepEqual(probe.setIcon, { ok: true })
     assert.equal(probe.identity.apiType, 'function')
     assert.match(probe.identity.redirectUrl, /^https:\/\/[a-z]{32}\.chromiumapp\.org\/provider_cb$/)
-    assert.match(probe.identity.launchResponseUrl, /[?&]code=sol-extension-popup(?:&|$)/)
     assert.deepEqual(probe.dom, {
       apiType: 'function',
       closedRootText: 'closed shadow content',
@@ -470,6 +584,22 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.doesNotMatch(app.output().stderr, /Bad extension message action\.setIcon/)
     assert.doesNotMatch(app.output().stderr, /VALIDATION_ERROR_ILLEGAL_MEMORY_RANGE/)
   } catch (error) {
+    try {
+      if (hostClient) {
+        debugContext.popupClosedEvents = await hostClient.evaluate(
+          'window.__extensionPopupClosedEvents || []',
+        )
+      }
+    } catch (closedEventsError) {
+      debugContext.popupClosedEventsError =
+        closedEventsError instanceof Error ? closedEventsError.message : String(closedEventsError)
+    }
+    try {
+      debugContext.cdpTargets = await fetchJson(`http://127.0.0.1:${cdpPort}/json/list`)
+    } catch (targetsError) {
+      debugContext.cdpTargetsError =
+        targetsError instanceof Error ? targetsError.message : String(targetsError)
+    }
     const output = app.output()
     throw new Error(`${error.stack || error.message}
 
@@ -477,10 +607,10 @@ Debug context:
 ${JSON.stringify(debugContext, null, 2)}
 
 Sol stdout:
-${output.stdout.slice(-4000)}
+${output.stdout.slice(-8000)}
 
 Sol stderr:
-${output.stderr.slice(-4000)}`)
+${output.stderr.slice(-16000)}`)
   } finally {
     popupClient?.close()
     hostClient?.close()

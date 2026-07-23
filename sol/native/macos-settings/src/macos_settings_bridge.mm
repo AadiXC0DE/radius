@@ -18,6 +18,7 @@
 #import "common/snapshot_data.inc.mm"
 #import "common/assets.inc.mm"
 #import "common/drawing.inc.mm"
+#import "common/agent_window_mode.inc.mm"
 #import "bridge/action_callbacks.inc.mm"
 #import "ui/shortcut_recorder.inc.mm"
 #import "bridge/napi_utils.inc.mm"

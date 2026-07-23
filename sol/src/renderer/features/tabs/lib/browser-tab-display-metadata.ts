@@ -2,7 +2,10 @@ import type { BrowserTabFaviconStatus, BrowserTabFaviconTheme } from './chat-pag
 
 export type { BrowserTabFaviconStatus, BrowserTabFaviconTheme } from './chat-page-favicon'
 
-export type BrowserTabDisplayTitleSource = 'chat' | 'diff' | 'terminal' | 'user'
+// 'terminal-osc' marks titles taken live from the foreground app's OSC 0/2
+// sequence; unlike 'terminal' context labels they must not be re-adopted once
+// the app exits and the live title clears.
+export type BrowserTabDisplayTitleSource = 'chat' | 'diff' | 'file' | 'terminal' | 'terminal-osc' | 'user'
 
 export type BrowserTabDisplayMetadata = {
   displayTitle?: string | null

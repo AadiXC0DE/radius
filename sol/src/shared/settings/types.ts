@@ -208,6 +208,8 @@ export type NativeSettingsMenuOptionSnapshot = {
   iconPlateColor?: string
   systemSymbol?: string
   selected?: boolean
+  /** Render a menu separator line above this option (group boundary). */
+  separatorBefore?: boolean
   actionPayload: NativeSettingsAction
 }
 
@@ -363,6 +365,13 @@ export type NativeSettingsAction =
       // truth for new-chat identity.
       type: 'set-default-chat-model'
       model: string
+    }
+  | {
+      // Hand-declared new-chat default reasoning effort; persisted to
+      // ~/.sol/settings.toml ([chat] effort) next to default_model. Seeds new
+      // chats only; the composer control still overrides per conversation.
+      type: 'set-default-chat-effort'
+      effort: string
     }
   | {
       // Per-provider default permission policy; persisted to ~/.sol/settings.toml

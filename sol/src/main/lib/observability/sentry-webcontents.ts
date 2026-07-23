@@ -1,4 +1,4 @@
-import { isSolCoreExtensionSurfaceUrl } from '../../../shared/sol-core-surfaces'
+import { isSolCoreSurfaceUrl } from '../../../shared/sol-core-surfaces'
 
 export type SolOwnedWebContentsContext = {
   ownedHostWindow?: boolean
@@ -29,7 +29,7 @@ export function isSolOwnedWebContents(
   const rawUrl = safeRead(() => webContents.getURL?.() ?? '')
   if (!rawUrl) return false
 
-  return isSolCoreExtensionSurfaceUrl(rawUrl)
+  return isSolCoreSurfaceUrl(rawUrl)
 }
 
 export function describeWebContentsForSentry(webContents: SolWebContentsLike): Record<string, string | null> {

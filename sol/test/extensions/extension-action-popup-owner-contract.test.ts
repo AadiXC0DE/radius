@@ -36,6 +36,7 @@ test('main passes extension popup owner metadata to the native popup host', () =
   assert.match(actionsSource, /function extensionActionPopupBrowserSurface\(/)
   assert.match(actionsSource, /ownerTabId: fallback\.tabId/)
   assert.match(actionsSource, /ownerWindowId: fallback\.windowId/)
+  assert.match(actionsSource, /autoSize: request\.autoSize !== false/)
   assert.match(actionsSource, /browserSurface: extensionActionPopupBrowserSurface\(popupSurface,\s*\{\s*popupUrl: result\.popupUrl,\s*tabId: result\.tabId,\s*windowId: result\.windowId,\s*\}\)/s)
   assert.match(actionsSource, /browserSurface: extensionActionPopupBrowserSurface\(popupSurface,\s*\{\s*popupUrl: request\.popupUrl,\s*tabId: request\.tabId,\s*windowId: request\.windowId,\s*\}\)/s)
 })
@@ -69,4 +70,22 @@ test('extension command shortcuts stay routed while an owned popup has focus', (
   assert.match(shortcutsSource, /function isFocusedBrowserShellWindow\(\): boolean \{\s*return Boolean\(getBrowserShortcutKeyboardScopeWindow\(\)\)\s*\}/s)
   assert.match(actionsSource, /const ownerWindow = getFocusedBrowserShellWindow\(\)/)
   assert.match(actionsSource, /const ownerWindow = focused\?\.ownerWindow \?\? findHostBrowserShellWindow\(\)/)
+})
+
+test('malformed extension accelerators cannot escape the registration guard', () => {
+  const shortcutsSource = source('src/main/lib/browser-shortcuts.ts')
+  const extensionLoop = shortcutsSource.slice(
+    shortcutsSource.indexOf('for (const shortcut of extensionCommandShortcutProvider.list())'),
+    shortcutsSource.indexOf('\n  }\n}', shortcutsSource.indexOf('for (const shortcut of extensionCommandShortcutProvider.list())')),
+  )
+
+  const tryIndex = extensionLoop.indexOf('try {')
+  const lookupIndex = extensionLoop.indexOf('globalShortcut.isRegistered(shortcut.accelerator)')
+  const registerIndex = extensionLoop.indexOf('globalShortcut.register(shortcut.accelerator')
+  const catchIndex = extensionLoop.indexOf('} catch (error) {')
+
+  assert.ok(tryIndex >= 0, 'extension accelerator handling should be guarded')
+  assert.ok(lookupIndex > tryIndex, 'accelerator parsing during isRegistered must be guarded')
+  assert.ok(registerIndex > lookupIndex, 'registration should follow the guarded availability check')
+  assert.ok(catchIndex > registerIndex, 'one catch should contain both native accelerator calls')
 })

@@ -8,7 +8,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { InterleavedItem, ToolItem } from '@inspector/chat-core'
-import { isMcpTool, parseMcpToolIdentity } from '@inspector/chat-core'
+import { isMcpTool, isSubagentItem, parseMcpToolIdentity } from '@inspector/chat-core'
 
 import { titleCaseWords } from '../helpers/mcpDisplay'
 
@@ -74,7 +74,7 @@ export function getExploreToolCategory(tool: ToolItem): ExploreToolCategory {
   const toolName = (tool.toolName || '').toLowerCase()
   const kind = tool.tool?.kind
 
-  if (toolName === 'skill') return 'skill'
+  if (kind === 'skill' || toolName === 'skill') return 'skill'
   if (isMcpToolItem(tool)) return 'mcp'
   if (kind === 'edit' || kind === 'write' || /\b(edit|write|patch|modify)\b/.test(label)) return 'edit'
   if (toolName === 'webfetch' || label.includes('fetch')) return 'fetch'
@@ -132,7 +132,7 @@ function getExploreToolIcon(tool: ToolItem): LucideIcon {
 }
 
 export function getLastExploreToolIcon(tools: ToolItem[]): LucideIcon | null {
-  const lastTool = [...tools].reverse().find((tool) => tool.toolName?.toLowerCase() !== 'task')
+  const lastTool = [...tools].reverse().find((tool) => !isSubagentItem(tool.tool, tool.toolName))
   return lastTool ? getExploreToolIcon(lastTool) : null
 }
 
@@ -270,7 +270,7 @@ export function getCompactNestedToolLabel(tool: ToolItem): string {
 
 export function extractTaskDescription(items: InterleavedItem[]): string | null {
   const taskTool = items.find(
-    (item): item is ToolItem => item.kind === 'tool' && item.toolName?.toLowerCase() === 'task',
+    (item): item is ToolItem => item.kind === 'tool' && isSubagentItem(item.tool, item.toolName),
   )
   if (!taskTool) return null
   const payload = taskTool.payload as Record<string, unknown> | undefined
@@ -296,8 +296,7 @@ export function generateExploreSummary(items: InterleavedItem[]): string {
   let other = 0
 
   for (const tool of tools) {
-    const toolName = (tool.toolName || '').toLowerCase()
-    if (toolName === 'task') continue
+    if (isSubagentItem(tool.tool, tool.toolName)) continue
     const category = getExploreToolCategory(tool)
     if (category === 'skill') skills += 1
     else if (category === 'mcp') mcpTools += 1

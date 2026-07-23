@@ -1,4 +1,4 @@
-import { BrowserWindow, type WebContents } from 'electron'
+import { app, BrowserWindow, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -57,14 +57,25 @@ import {
   refreshBrowserHarnessControlLease,
   releaseBrowserHarnessControlLease,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
+import { browserHarnessRpcServer } from '@main/features/browser-harness/rpc/browser-harness-rpc-server.ts'
 import {
   hideBrowserHarnessCursorForLease,
   registerBrowserHarnessCursorTurn,
   unregisterBrowserHarnessCursorTurn,
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
 import { browserSessions } from '@main/features/browser-harness/session'
+import {
+  finishBrowserTraceForTurn,
+  recordBrowserTraceEvents,
+  type BrowserTraceTurnMeta,
+} from '@main/features/browser-harness/consolidation'
+import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
-import { getRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/service.ts'
+import {
+  getAgentHarnessTranscriptCapabilitiesForProvider,
+  getRuntimeManagedAgentExtensionForProvider,
+} from '@main/lib/agent-runtime/extensions/service.ts'
+import type { AgentHarnessTranscriptCapabilities } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
@@ -73,13 +84,11 @@ import type {
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
-import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
-import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
-import { recordMemoryUsageFromCanonicalEvents } from '@main/lib/memory/memory-usage'
-import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
+import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import {
   openChatTurnJournal,
@@ -169,18 +178,19 @@ function steerImagesFromRequest(
   return images.length > 0 ? images : undefined
 }
 
-function memoryThreadIdForRequest(request: BrowserShellChatTurnStartRequest): string {
-  return memoryThreadIdForChatIdentity({
-    scopeId: request.context.identity.scopeId,
-    sessionId: request.context.identity.sessionId,
-    persistenceRootPath: request.context.identity.persistenceRootPath,
-  })
-}
-
-function shouldStartMemoryTaskForTurn(request: BrowserShellChatTurnStartRequest): boolean {
-  if (!requestHasUserInput(request)) return false
-  const profileId = request.context.identity.profileId
-  return !(profileId && isPrivateBrowsingProfileId(profileId))
+/**
+ * Browser-run traces feed the offline skill consolidation pass. Private
+ * browsing turns never record traces — knowledge learned there must not
+ * persist into the profile's skills.
+ */
+function browserTraceMetaForTurn(active: { turnId: string; conversationId: string; request: BrowserShellChatTurnStartRequest }): BrowserTraceTurnMeta | null {
+  const profileId = active.request.context.identity.profileId
+  if (profileId && isPrivateBrowsingProfileId(profileId)) return null
+  return {
+    turnId: active.turnId,
+    conversationId: active.conversationId,
+    profileId,
+  }
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
@@ -292,6 +302,15 @@ interface ActiveTurn {
    * released, so we count subscriptions per webContents.
    */
   subscribers: Map<WebContents, number>
+  /**
+   * Payloads (event batches + end) actually received by a live webContents.
+   * Still zero at turn end means the turn ran headless — every subscriber was
+   * gone (tab switch unmounted the surface, window closed) and nothing this
+   * turn produced was ever rendered live. The journal still has the events,
+   * but if hydration doesn't replay them the user sees their message with no
+   * response — so sendEnd warns on this signature.
+   */
+  deliveredPayloadCount: number
   nextSeq: number
   emittedTerminalEventKinds: Set<ActiveTurnTerminalEventKind>
   cwd: string
@@ -312,7 +331,7 @@ function resolveRuntimeCwd(request: Pick<BrowserShellChatTurnStartRequest, 'cont
   return resolveCwdForChat(request.sessionId, request.chatTitle)
 }
 
-function turnStatusFromEnd(payload: BrowserShellChatEndPayload): ChatTurnStatus {
+function turnStatusFromEnd(payload: BrowserShellChatEndPayload): Exclude<ChatTurnStatus, 'running'> {
   if (payload.ok) return 'completed'
   if (payload.reason === 'aborted') return 'cancelled'
   return 'failed'
@@ -347,6 +366,19 @@ function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProv
   if (isClaudeCodeRuntimeModel(model)) return 'claude-code'
   if (isCodexBridgeRuntimeModel(model)) return 'codex-bridge'
   return undefined
+}
+
+/** Pi is first-party (not a harness extension), so its transcript mode is declared here. */
+const PI_TRANSCRIPT_CAPABILITIES: AgentHarnessTranscriptCapabilities = { interleavedTools: 'all' }
+
+/**
+ * Transcript presentation capabilities stamped onto `turn.started` so the
+ * journal replays each turn with the grouping mode it ran under. Unknown
+ * providers get undefined; the transcript falls back to its legacy source map.
+ */
+function transcriptCapabilitiesForSource(source: string): AgentHarnessTranscriptCapabilities | undefined {
+  if (source === PI_RUNTIME_PROVIDER_ID) return PI_TRANSCRIPT_CAPABILITIES
+  return getAgentHarnessTranscriptCapabilitiesForProvider(source as BrowserShellRuntimeProvider)
 }
 
 function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider | null {
@@ -482,7 +514,19 @@ export class ChatTurnService {
           requestedProvider: request.context.runtime.provider,
           requestedModel: request.context.runtime.model,
         })
-        return await this.steerActiveTurnFromStartRequest(existingActive, request)
+        const steerResponse = await this.steerActiveTurnFromStartRequest(existingActive, request)
+        if (steerResponse.ok || this.activeByTurnId.has(existingActive.turnId)) {
+          return steerResponse
+        }
+        // The existing turn ended while the steer was in flight and the
+        // harness refused it (queue-less harnesses like Codex app-server
+        // reject turn/steer after turn completion). Fall through and start a
+        // fresh turn so the message is delivered instead of dropped.
+        logChatSendDebug('chat-turn-service:start-turn-steer-fallback', {
+          requestId: request.requestId,
+          endedTurnId: existingActive.turnId,
+          error: steerResponse.error ?? null,
+        })
       }
     }
 
@@ -505,6 +549,7 @@ export class ChatTurnService {
       startedAt: now,
       webContents,
       subscribers: new Map([[webContents, 1]]),
+      deliveredPayloadCount: 0,
       nextSeq: 1,
       emittedTerminalEventKinds: new Set(),
       cwd,
@@ -545,6 +590,7 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(request.requestId, active)
     this.activeByTurnId.set(turnId, active)
+    this.beginTurnTccTelemetry(active, 'user')
     logChatSendDebug('chat-turn-service:start-turn-created', {
       requestId: request.requestId,
       turnId,
@@ -558,14 +604,13 @@ export class ChatTurnService {
       webContentsId: webContents.id,
     })
     registerBrowserHarnessCursorTurn(controlLease, webContents)
-    if (shouldStartMemoryTaskForTurn(request)) {
-      startSolMemoryStartupTask({ currentThreadId: memoryThreadIdForRequest(request) })
-    }
 
+    const transcript = transcriptCapabilitiesForSource(source)
     const initial = this.appendServiceEvent(active, 'turn.started', {
       requestId: request.requestId,
       model: modelId,
       provider: source,
+      ...(transcript ? { transcript } : {}),
     })
 
     return {
@@ -606,7 +651,7 @@ export class ChatTurnService {
     const lastIssued = this.agentTurnIndexByConversation.get(args.conversationId) ?? 0
     const activeTurnIndex = Math.max(baseIndex, lastIssued) + 1
     this.agentTurnIndexByConversation.set(args.conversationId, activeTurnIndex)
-    // Empty messages: started-history sync no-ops and no memory task spins up.
+    // Empty messages: started-history sync no-ops.
     const request: BrowserShellChatTurnStartRequest = {
       ...base,
       requestId,
@@ -623,6 +668,7 @@ export class ChatTurnService {
       source: args.source,
       startedAt: now,
       subscribers: new Map(),
+      deliveredPayloadCount: 0,
       nextSeq: 1,
       emittedTerminalEventKinds: new Set(),
       cwd,
@@ -648,6 +694,7 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(requestId, active)
     this.activeByTurnId.set(turnId, active)
+    this.beginTurnTccTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
       turnId,
@@ -659,12 +706,14 @@ export class ChatTurnService {
       activeTurnIndex,
     })
 
+    const transcript = transcriptCapabilitiesForSource(args.source)
     this.appendServiceEvent(active, 'turn.started', {
       requestId,
       model: args.modelId,
       provider: args.source,
       origin: 'agent',
       reason: args.reason,
+      ...(transcript ? { transcript } : {}),
     })
     this.appendServiceEvent(active, 'system.notice', {
       level: 'info',
@@ -996,27 +1045,27 @@ export class ChatTurnService {
       })
       return { ok: false, error: 'Cannot steer without text or a supported image attachment.' }
     }
-    // Emit the "Steered conversation" marker at submission. The renderer treats
-    // it as a collapsible work item (it folds into "Worked for Xs"), while the
-    // steer user message renders top-level — the Codex steering model.
+    const failure = await this.dispatchSteerToHarness(active, steeredMessage, normalizedImages.images)
+    if (failure !== null) {
+      warnChatSendDebug('chat-turn-service:steer-turn-not-delivered', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+        source: active.source,
+        message: failure,
+      })
+      return { ok: false, error: `steer-not-delivered: ${failure}` }
+    }
+    // Emit the "Steered conversation" marker once the harness accepts the
+    // steer. The renderer treats it as a collapsible work item (it folds into
+    // "Worked for Xs"), while the steer user message renders top-level — the
+    // Codex steering model. Emitting only on success keeps a rejected steer
+    // from leaving a stray marker with no message behind it.
     this.appendServiceEvent(active, 'system.notice', {
       level: 'info',
       message: 'Steered conversation',
       display: 'status',
       presentation: 'steering',
     })
-    const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
-    if (extension?.turn.steer) {
-      await extension.turn.steer({
-        requestId: active.requestId,
-        message: steeredMessage,
-        images: normalizedImages.images,
-      })
-    } else if (active.source !== PI_RUNTIME_PROVIDER_ID) {
-      return { ok: false, error: `unsupported-runtime: Harness unavailable for provider "${active.source}".` }
-    } else {
-      steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
-    }
     logChatSendDebug('chat-turn-service:steer-turn-dispatched', {
       turnId: request.turnId,
       requestId: request.requestId,
@@ -1024,6 +1073,44 @@ export class ChatTurnService {
       normalizedImageCount: normalizedImages.images?.length ?? 0,
     })
     return { ok: true }
+  }
+
+  /**
+   * Hand a user message to the active turn's harness steer hook. Returns null
+   * once the harness accepted the message, or the not-delivered detail.
+   *
+   * This is the one place steer delivery is decided, for every provider: a
+   * harness with no steer hook, a missing runtime, and a rejected steer (per
+   * the turn.steer contract, harnesses throw instead of dropping — some have
+   * no native queue and refuse steers once their turn ends) all collapse into
+   * the same not-delivered result, so callers re-deliver the message as the
+   * next turn instead of losing it.
+   */
+  private async dispatchSteerToHarness(
+    active: ActiveTurn,
+    message: string,
+    images: SolAgentHostImage[] | undefined,
+  ): Promise<string | null> {
+    try {
+      const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
+      if (extension) {
+        if (!extension.turn.steer) {
+          throw new Error(`Provider "${active.source}" does not support steering an active turn.`)
+        }
+        await extension.turn.steer({
+          requestId: active.requestId,
+          message,
+          images,
+        })
+      } else if (active.source === PI_RUNTIME_PROVIDER_ID) {
+        steerPiRun(active.requestId, message, images)
+      } else {
+        throw new Error(`Harness unavailable for provider "${active.source}".`)
+      }
+      return null
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
   }
 
   recordPermissionResolved(payload: BrowserShellPermissionReplyPayload): void {
@@ -1049,6 +1136,7 @@ export class ChatTurnService {
       permissionId: payload.permissionId,
       decision: payload.decision,
       guidance: payload.guidance,
+      answers: payload.answers,
       toolId: pending?.toolId,
       request: pending?.request,
     }, 'completed')
@@ -1148,6 +1236,9 @@ export class ChatTurnService {
       modelId: active.modelId,
       latestUserTextLength: latestUserTextFromRequest(request).length,
     })
+    // External-process harnesses (codex, cursor) execute browser tools over the RPC
+    // server; the in-process browser-harness service is unreachable from the worker.
+    const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
     await extension.turn.start({
       requestId: request.requestId,
       chatId: request.sessionId,
@@ -1156,6 +1247,7 @@ export class ChatTurnService {
       runId: active.runId,
       sink: this.buildRuntimeExtensionSink(active, extension.id),
       browserHarnessControlLease: active.controlLease,
+      browserHarnessRpc,
     })
     logChatSendDebug('chat-turn-service:run-runtime-extension-turn-returned', {
       requestId: active.requestId,
@@ -1262,6 +1354,7 @@ export class ChatTurnService {
       reason: 'aborted',
     }, 'cancelled')
     this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
+    this.finishTurnTccTelemetry(active, 'cancelled', undefined, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
   }
@@ -1315,7 +1408,8 @@ export class ChatTurnService {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
     }
-    recordMemoryUsageFromCanonicalEvents(events)
+    const canonicalTraceMeta = browserTraceMetaForTurn(active)
+    if (canonicalTraceMeta) recordBrowserTraceEvents(canonicalTraceMeta, events)
     logChatSendDebug('chat-turn-service:append-canonical-events', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -1368,7 +1462,8 @@ export class ChatTurnService {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
     }
-    recordMemoryUsageFromCanonicalEvents(events)
+    const agentTraceMeta = browserTraceMetaForTurn(active)
+    if (agentTraceMeta) recordBrowserTraceEvents(agentTraceMeta, events)
     logChatSendDebug('chat-turn-service:append-agent-event', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -1632,6 +1727,15 @@ export class ChatTurnService {
     void persistChatTurnCompletedHistory(active.request, events, endPayload).catch((error) => {
       console.warn('[chat-turn-service] failed to persist completed chat history:', error instanceof Error ? error.message : String(error))
     })
+    this.finishTurnTccTelemetry(active, status, endPayload.message, completedAt)
+    const traceMeta = browserTraceMetaForTurn(active)
+    if (traceMeta) {
+      finishBrowserTraceForTurn(active.turnId, traceMeta, {
+        userDataPath: app.getPath('userData'),
+        status,
+        goal: latestUserTextFromRequest(active.request),
+      })
+    }
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
   }
@@ -1760,6 +1864,45 @@ export class ChatTurnService {
     return { ok: true, turnId: null }
   }
 
+  /**
+   * TCC chat telemetry is a host concern recorded here, at the one point every
+   * harness's turns flow through, so new runtime extensions are covered by
+   * default. Pi turns are skipped: the Pi harness keeps its richer raw-event
+   * instrumentation inside the agent host (see chat-turn-recorder.ts).
+   */
+  private beginTurnTccTelemetry(active: ActiveTurn, origin: 'user' | 'agent'): void {
+    if (active.source === PI_RUNTIME_PROVIDER_ID) return
+    chatTurnTccTelemetryRecorder.beginTurn({
+      turnId: active.turnId,
+      chatSessionId: active.request.sessionId,
+      conversationId: active.conversationId,
+      runId: active.runId,
+      provider: active.source,
+      modelId: active.modelId,
+      harnessLabel: getRuntimeManagedAgentExtensionForProvider(active.source)?.metadata?.label,
+      chatMode: active.request.context.runtime.chatMode === 'plan' ? 'plan' : 'agent',
+      origin,
+      userText: latestUserTextFromRequest(active.request),
+      startedAt: active.startedAt,
+    })
+  }
+
+  private finishTurnTccTelemetry(
+    active: ActiveTurn,
+    status: Exclude<ChatTurnStatus, 'running'>,
+    message: string | undefined,
+    completedAt: number,
+  ): void {
+    void chatTurnTccTelemetryRecorder.finishTurn(active.turnId, {
+      status,
+      message,
+      completedAt,
+      // Both sinks stamp active.modelId with the model each harness reports
+      // per event, so by turn end this is the model actually used.
+      usedModelId: active.modelId,
+    })
+  }
+
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalSolAgentEvent[]): void {
     if (events.length === 0) return
     // File-back large inline image bytes ONCE here, at the single fan-out point,
@@ -1771,11 +1914,13 @@ export class ChatTurnService {
     // OOM. Idempotent: the journal insert re-running this is a no-op on refs.
     const refEvents = events.map((event) => this.journal.fileBackEventImages(event))
     this.journal.appendEvents(refEvents)
+    chatTurnTccTelemetryRecorder.recordEvents(active.turnId, refEvents)
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
       events: refEvents,
     }
     const delivered = this.broadcastToSubscribers(active, chatTurnEventsChannel(active.turnId), payload)
+    active.deliveredPayloadCount += delivered
     logChatSendDebug('chat-turn-service:broadcast-events', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -1790,6 +1935,7 @@ export class ChatTurnService {
 
   private sendEnd(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
     const delivered = this.broadcastToSubscribers(active, chatTurnEndChannel(active.turnId), payload)
+    active.deliveredPayloadCount += delivered
     logChatSendDebug('chat-turn-service:send-end', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -1800,6 +1946,27 @@ export class ChatTurnService {
       subscriberCount: active.subscribers.size,
       delivered,
     })
+    if (active.deliveredPayloadCount === 0) {
+      // The turn ran to completion but no live renderer ever received a single
+      // event or the end — the field signature of "my message shows in chat
+      // but nothing responded" (surface unmounted on tab switch and never
+      // resumed, window closed, subscriber leak). The events are journaled,
+      // so hydration CAN still recover them; this pinpoints when the live
+      // delivery path failed and for which turn.
+      warnChatSendDebug('chat-turn-service:turn-output-undelivered', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        runId: active.runId,
+        conversationId: active.conversationId,
+        source: active.source,
+        eventsAppended: active.nextSeq - 1,
+        subscriberCount: active.subscribers.size,
+        originatorDestroyed: active.webContents?.isDestroyed() ?? null,
+        ok: payload.ok,
+        reason: payload.reason ?? null,
+        elapsedMs: Date.now() - active.startedAt,
+      })
+    }
   }
 
   private sendAuthFallback(active: ActiveTurn, message: string): void {
@@ -1849,6 +2016,10 @@ export class ChatTurnService {
     active.subscribers.clear()
     this.activeByRequestId.delete(active.requestId)
     this.activeByTurnId.delete(active.turnId)
+    // Safety net: finishTurnTccTelemetry already popped the record on the end
+    // paths; this only drops a leftover record if a turn is disposed without
+    // ever reaching an end payload.
+    chatTurnTccTelemetryRecorder.abandonTurn(active.turnId)
   }
 }
 

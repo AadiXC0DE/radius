@@ -1,5 +1,7 @@
 export function extractPlanDocumentPayload(item, payload = item.payload) {
-    if (item.toolName?.toLowerCase() !== 'codexplan')
+    // Kind-declared plan rows (any harness) or the legacy codexplan name;
+    // either way the row is only a document when it actually carries markdown.
+    if (item.tool?.kind !== 'plan' && item.toolName?.toLowerCase() !== 'codexplan')
         return null;
     const planPayload = payload;
     const rawMarkdown = planPayload?.result?.success?.markdown ?? planPayload?.args?.markdown;

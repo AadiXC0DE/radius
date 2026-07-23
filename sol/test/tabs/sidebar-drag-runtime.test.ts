@@ -138,6 +138,7 @@ test('pinned and native drag handoffs clear stale group reentry memory', () => {
 test('leaving pinned preview clears the temporary source-order anchor', () => {
   const session = {
     normalDropAcceptedClientY: 320,
+    normalDropAcceptedTargetResolveDirection: 'down' as const,
     normalDropOrderIndex: 4,
     pinnedDropIndex: 1,
     sourceOrderRestoredForPinnedPreview: true,
@@ -147,6 +148,7 @@ test('leaving pinned preview clears the temporary source-order anchor', () => {
 
   assert.deepEqual(session, {
     normalDropAcceptedClientY: null,
+    normalDropAcceptedTargetResolveDirection: null,
     normalDropOrderIndex: null,
     pinnedDropIndex: null,
     sourceOrderRestoredForPinnedPreview: false,
@@ -156,6 +158,7 @@ test('leaving pinned preview clears the temporary source-order anchor', () => {
 test('pinned preview cleanup preserves normal reorder anchors outside pinned handoff', () => {
   const session = {
     normalDropAcceptedClientY: 320,
+    normalDropAcceptedTargetResolveDirection: 'down' as const,
     normalDropOrderIndex: 4,
     pinnedDropIndex: null,
     sourceOrderRestoredForPinnedPreview: false,
@@ -165,6 +168,7 @@ test('pinned preview cleanup preserves normal reorder anchors outside pinned han
 
   assert.deepEqual(session, {
     normalDropAcceptedClientY: 320,
+    normalDropAcceptedTargetResolveDirection: 'down',
     normalDropOrderIndex: 4,
     pinnedDropIndex: null,
     sourceOrderRestoredForPinnedPreview: false,

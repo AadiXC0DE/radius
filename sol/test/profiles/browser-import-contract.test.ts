@@ -268,7 +268,7 @@ test('Sol exposes multi-browser import IPC while keeping Chrome compatibility', 
   assert.match(dialog, /browserCards/)
   assert.match(dialog, /BrowserImportWizardOptions/)
   assert.match(dialog, /discovered\?: DiscoverBrowserImportsResult/)
-  assert.match(dialog, /const discovered = options\.discovered \?\? discoverBrowserImports\(\)/)
+  assert.match(dialog, /const discovered = options\.discovered \?\? await discoverBrowserImportsInBackground\(\)/)
   assert.match(dialog, /const presentationMode = options\.presentationMode \?\? 'standalone'/)
   assert.match(dialog, /presentationMode,\s*\.\.\.nuxBackdropAssets/)
   assert.match(dialog, /nuxBackdropImagePath/)
@@ -630,7 +630,7 @@ test('Electron fork accepts browserProfilePath and has session password import',
     assert.match(profileImporter, /downloadHistory/)
     assert.match(profileImporter, /CountDownloadHistoryRows/)
     assert.match(profileImporter, /SELECT COUNT\(\*\) FROM downloads/)
-    assert.match(profileImporter, /AddCount\(&result, "downloadHistory"/)
+    assert.match(profileImporter, /AddCount\(\s*&result,\s*"downloadHistory"/)
   }
 
   assert.match(electronDts, /discoverBrowserImportSources/)

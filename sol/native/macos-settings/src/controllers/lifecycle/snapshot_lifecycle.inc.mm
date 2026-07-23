@@ -23,7 +23,8 @@
   [self rebuildToolbar];
   [self rebuildPaneContent];
   [self.window center];
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentApplyWindowPlacement(self.window);
+  SolAgentActivateApp();
   [self showWindow:nil];
   [self.window makeKeyAndOrderFront:nil];
   return YES;
@@ -55,7 +56,7 @@
 
 - (BOOL)focus {
   if (!self.window) return NO;
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   [self.window makeKeyAndOrderFront:nil];
   return YES;
 }

@@ -7,17 +7,24 @@ import '@main/lib/swallow-stdio-epipe'
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
 
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 // #region DEBUG
 import { appendFileSync } from 'node:fs'
 // #endregion DEBUG
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type NativeImage, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import { registerSolWebUiSchemeBeforeReady } from '@main/features/sol-webui-resource-bundles/register-scheme'
+
+registerSolWebUiSchemeBeforeReady()
+
+const execFileAsync = promisify(execFile)
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -93,6 +100,323 @@ function startupDebug(event: string, detail: Record<string, unknown> = {}): void
   }
 }
 
+function normalizeReadTextFileMaxBytes(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES
+  }
+  const rounded = Math.floor(value)
+  if (rounded <= 0) return BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES
+  return Math.min(rounded, BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES)
+}
+
+function isProbablyBinaryBuffer(buffer: Buffer): boolean {
+  const scanLength = Math.min(buffer.length, 8192)
+  for (let index = 0; index < scanLength; index += 1) {
+    if (buffer[index] === 0) return true
+  }
+  return false
+}
+
+// UTF-16 text is full of null bytes, so BOM detection must run before the
+// binary heuristic. A truncated read can end mid code unit; the trailing
+// odd byte is dropped rather than decoded as garbage.
+function decodeTextFileBuffer(buffer: Buffer): string | null {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    const body = buffer.subarray(2, 2 + Math.floor((buffer.length - 2) / 2) * 2)
+    return body.toString('utf16le')
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const body = Buffer.from(buffer.subarray(2, 2 + Math.floor((buffer.length - 2) / 2) * 2))
+    return body.swap16().toString('utf16le')
+  }
+  if (isProbablyBinaryBuffer(buffer)) return null
+  const content = buffer.toString('utf8')
+  return content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
+}
+
+function readFileErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function readBrowserShellTextFile(
+  request: BrowserShellReadTextFileRequest,
+): Promise<BrowserShellReadTextFileResponse> {
+  const filePath = String(request?.path ?? '').trim()
+  if (!filePath) {
+    return { success: false, path: '', error: 'File path is required.' }
+  }
+
+  let stats: Stats
+  try {
+    stats = await fsPromises.stat(filePath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    return {
+      success: false,
+      path: filePath,
+      error: code === 'ENOENT' ? 'File was not found.' : readFileErrorMessage(error),
+      ...(code === 'ENOENT' ? { notFound: true } : {}),
+    }
+  }
+
+  if (stats.isDirectory()) {
+    return {
+      success: false,
+      path: filePath,
+      error: 'Path is a directory.',
+      isDirectory: true,
+    }
+  }
+  if (!stats.isFile()) {
+    return {
+      success: false,
+      path: filePath,
+      error: 'Path is not a regular file.',
+    }
+  }
+
+  const maxBytes = normalizeReadTextFileMaxBytes(request?.maxBytes)
+  const readBytes = Math.min(stats.size, maxBytes)
+  let buffer = Buffer.alloc(0)
+  try {
+    if (readBytes > 0) {
+      const handle = await fsPromises.open(filePath, 'r')
+      try {
+        buffer = Buffer.alloc(readBytes)
+        const result = await handle.read(buffer, 0, readBytes, 0)
+        buffer = buffer.subarray(0, result.bytesRead)
+      } finally {
+        await handle.close()
+      }
+    }
+  } catch (error) {
+    return {
+      success: false,
+      path: filePath,
+      error: readFileErrorMessage(error),
+    }
+  }
+
+  const content = decodeTextFileBuffer(buffer)
+  if (content === null) {
+    return {
+      success: false,
+      path: filePath,
+      error: 'Binary file preview is not supported.',
+      binary: true,
+    }
+  }
+
+  return {
+    success: true,
+    path: filePath,
+    content,
+    sizeBytes: stats.size,
+    readBytes: buffer.byteLength,
+    truncated: stats.size > buffer.byteLength,
+    mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+  }
+}
+
+function normalizeListWorkspaceFilesMaxFiles(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES
+  }
+  const rounded = Math.floor(value)
+  if (rounded <= 0) return BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES
+  return Math.min(rounded, BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES)
+}
+
+function normalizeWorkspaceFileRelativePath(value: string): string {
+  return value.trim().replace(/\\/g, '/').replace(/^\.\/+/u, '').replace(/^\/+/u, '')
+}
+
+function isRelativePathInsideRoot(path: string): boolean {
+  return Boolean(path) && path !== '..' && !path.startsWith('../') && !isAbsolute(path)
+}
+
+function relativeWorkspaceFilePath(rootPath: string, filePath: string): string | null {
+  const normalized = normalizeWorkspaceFileRelativePath(relative(rootPath, filePath))
+  return isRelativePathInsideRoot(normalized) ? normalized : null
+}
+
+function workspaceFileEntry(rootPath: string, relativePath: string): BrowserShellWorkspaceFileEntry | null {
+  const normalized = normalizeWorkspaceFileRelativePath(relativePath)
+  if (!normalized) return null
+  return {
+    path: normalized,
+    absolutePath: resolve(rootPath, normalized),
+  }
+}
+
+function isSkippedWorkspaceDirectoryName(name: string): boolean {
+  return name === '.git' ||
+    name === 'node_modules' ||
+    name === '.next' ||
+    name === '.nuxt' ||
+    name === '.turbo' ||
+    name === '.cache' ||
+    name === '.parcel-cache' ||
+    name === '.vercel' ||
+    name === 'dist' ||
+    name === 'build' ||
+    name === 'out' ||
+    name === 'coverage' ||
+    name === 'vendor'
+}
+
+async function listWorkspaceFilesWithGit(
+  rootPath: string,
+  maxFiles: number,
+): Promise<{ files: BrowserShellWorkspaceFileEntry[]; truncated: boolean } | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', rootPath, 'ls-files', '-co', '--exclude-standard', '-z'],
+      {
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024,
+        timeout: 5_000,
+      },
+    )
+    const files: BrowserShellWorkspaceFileEntry[] = []
+    let seen = 0
+    for (const value of stdout.split('\0')) {
+      const entry = workspaceFileEntry(rootPath, value)
+      if (!entry) continue
+      seen += 1
+      if (files.length < maxFiles) files.push(entry)
+    }
+    if (seen === 0) return null
+    return {
+      files,
+      truncated: seen > files.length,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function scanWorkspaceFiles(
+  rootPath: string,
+  maxFiles: number,
+): Promise<{ files: BrowserShellWorkspaceFileEntry[]; truncated: boolean }> {
+  const files: BrowserShellWorkspaceFileEntry[] = []
+  const directories: string[] = ['']
+  let truncated = false
+
+  while (directories.length > 0 && files.length < maxFiles) {
+    const directory = directories.shift() ?? ''
+    const absoluteDirectory = directory ? join(rootPath, directory) : rootPath
+    let entries: Dirent[]
+    try {
+      entries = await fsPromises.readdir(absoluteDirectory, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    entries.sort((left, right) => {
+      if (left.isDirectory() !== right.isDirectory()) return left.isDirectory() ? -1 : 1
+      return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' })
+    })
+
+    for (const entry of entries) {
+      const relativePath = directory ? `${directory}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (!isSkippedWorkspaceDirectoryName(entry.name)) directories.push(relativePath)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const fileEntry = workspaceFileEntry(rootPath, relativePath)
+      if (!fileEntry) continue
+      if (files.length >= maxFiles) {
+        truncated = true
+        break
+      }
+      files.push(fileEntry)
+    }
+  }
+
+  return {
+    files,
+    truncated: truncated || directories.length > 0,
+  }
+}
+
+async function ensureSelectedWorkspaceFile(
+  rootPath: string,
+  files: BrowserShellWorkspaceFileEntry[],
+  selectedPath: string | null | undefined,
+  maxFiles: number,
+): Promise<{ files: BrowserShellWorkspaceFileEntry[]; truncated: boolean }> {
+  const normalizedSelectedPath = selectedPath?.trim()
+  if (!normalizedSelectedPath) return { files, truncated: false }
+  const absoluteSelectedPath = resolve(normalizedSelectedPath)
+  const relativeSelectedPath = relativeWorkspaceFilePath(rootPath, absoluteSelectedPath)
+  if (!relativeSelectedPath || files.some((file) => file.path === relativeSelectedPath)) {
+    return { files, truncated: false }
+  }
+  try {
+    const stats = await fsPromises.stat(absoluteSelectedPath)
+    if (!stats.isFile()) return { files, truncated: false }
+  } catch {
+    return { files, truncated: false }
+  }
+  const selectedEntry = workspaceFileEntry(rootPath, relativeSelectedPath)
+  if (!selectedEntry) return { files, truncated: false }
+  const nextFiles = files.length >= maxFiles
+    ? [selectedEntry, ...files.slice(0, Math.max(0, maxFiles - 1))]
+    : [selectedEntry, ...files]
+  return { files: nextFiles, truncated: files.length >= maxFiles }
+}
+
+async function listBrowserShellWorkspaceFiles(
+  request: BrowserShellListWorkspaceFilesRequest,
+): Promise<BrowserShellListWorkspaceFilesResponse> {
+  const rawRootPath = String(request?.rootPath ?? '').trim()
+  const rootPath = rawRootPath ? resolve(rawRootPath) : ''
+  if (!rootPath) {
+    return { success: false, rootPath: '', files: [], error: 'Workspace root path is required.' }
+  }
+
+  let stats: Stats
+  try {
+    stats = await fsPromises.stat(rootPath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    return {
+      success: false,
+      rootPath,
+      files: [],
+      error: code === 'ENOENT' ? 'Workspace root was not found.' : readFileErrorMessage(error),
+      ...(code === 'ENOENT' ? { notFound: true } : {}),
+    }
+  }
+  if (!stats.isDirectory()) {
+    return {
+      success: false,
+      rootPath,
+      files: [],
+      error: 'Workspace root is not a directory.',
+      isDirectory: false,
+    }
+  }
+
+  const maxFiles = normalizeListWorkspaceFilesMaxFiles(request?.maxFiles)
+  const gitFiles = await listWorkspaceFilesWithGit(rootPath, maxFiles)
+  const listed = gitFiles
+    ? { ...gitFiles, source: 'git' as const }
+    : { ...(await scanWorkspaceFiles(rootPath, maxFiles)), source: 'scan' as const }
+  const selected = await ensureSelectedWorkspaceFile(rootPath, listed.files, request?.selectedPath, maxFiles)
+
+  return {
+    success: true,
+    rootPath,
+    files: selected.files,
+    truncated: listed.truncated || selected.truncated,
+    source: listed.source,
+  }
+}
+
 function isSolTouchIdWebAuthnEnabled(): boolean {
   return (
     import.meta.env.MAIN_VITE_ENABLE_TOUCH_ID_WEBAUTHN === '1' ||
@@ -152,6 +476,16 @@ import {
 } from '@shared/tabs/tab-session'
 import type { BrowserShellRecentlyClosedWindowEntry } from '@shared/tabs/recently-closed'
 import {
+  WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
+  WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS,
+  WARM_NEWTAB_ADOPT_RESULT_CHANNEL,
+  WARM_NEWTAB_AVAILABILITY_CHANNEL,
+  isWarmNewtabSurfaceDisabled,
+  type WarmNewtabAdoptRequestPayload,
+  type WarmNewtabAdoptResultPayload,
+  type WarmNewtabAvailabilityPayload,
+} from '@shared/tabs/warm-newtab-surface'
+import {
   OPEN_URL_IN_TAB_EVENT,
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
@@ -168,13 +502,6 @@ import {
   type BrowserShellPagePopupWindowFeatures,
 } from '@shared/tabs/page-popup'
 import {
-  SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
-  type SplitContentViewClickThroughButton,
-  type SplitContentViewClickThroughModifier,
-  type SplitContentViewClickThroughRequest,
-  type SplitContentViewClickThroughResponse,
-} from '@shared/tabs/split-contentview-input'
-import {
   PWA_CONFIRM_INSTALL_CHANNEL,
   PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL,
   PWA_GET_WINDOW_CONTEXT_CHANNEL,
@@ -187,7 +514,16 @@ import {
   type PwaOpenAppWindowResponse,
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
-import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import {
+  NEWTAB_URL,
+  metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
+  resolveInternalPageAlias,
+} from '@shared/internal-pages/urls'
+import {
+  parseNewtabPresentationSeed,
+  withNewtabPresentationSeed,
+  type NewtabPresentationSeed,
+} from '@shared/internal-pages/newtab-presentation-seed'
 import { SOL_CORE_EXTENSION_ID } from '@shared/sol-core-surfaces'
 import {
   EXTENSION_CONFIRM_INSTALL_CHANNEL,
@@ -218,21 +554,15 @@ import {
 } from '@main/features/external-files/open-external-file'
 import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
+  dispatchBrowserShortcut,
   registerBrowserShortcuts,
+  runBrowserShortcut,
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
 import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
-import {
-  createDevelopmentDockIconFramePathsAsync,
-  createDevelopmentDockIconPath,
-  DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS,
-  DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
-  DEVELOPMENT_DOCK_ICON_MARQUEE_CYCLES,
-  doesBranchLabelOverflowDockIcon,
-  getCurrentGitBranchName,
-} from '@main/lib/dev-dock-icon'
+import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
@@ -290,6 +620,7 @@ import {
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
+import { scheduleHarnessModelCatalogRefresh } from '@main/features/settings/harness-model-catalog-cache'
 import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
@@ -342,9 +673,18 @@ import {
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+  CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_BACKGROUND_TASK_STOP_CHANNEL,
+  CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   type BrowserShellChatConversationCancelRequest,
+  type BrowserShellChatBackgroundTaskStopRequest,
+  type BrowserShellChatBackgroundTaskStopResponse,
+  type BrowserShellChatResumeAdviceRequest,
+  type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatResumeWarningDismissRequest,
+  type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
@@ -368,6 +708,17 @@ import {
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
 } from '@shared/chat/contracts'
+import {
+  BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
+  BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
+  BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
+  type BrowserShellListWorkspaceFilesRequest,
+  type BrowserShellListWorkspaceFilesResponse,
+  type BrowserShellWorkspaceFileEntry,
+  type BrowserShellReadTextFileRequest,
+  type BrowserShellReadTextFileResponse,
+} from '@shared/files/contracts'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
   type ChatConversationOpenFromHistoryRequest,
@@ -393,6 +744,10 @@ import {
   loadSolCoreExtensionForProfile,
   loadSolCoreExtensionForProfiles,
 } from '@main/features/sol-core-surfaces/loader'
+import {
+  registerSolWebUiResourceBundlesForProfile,
+  registerSolWebUiResourceBundlesForProfiles,
+} from '@main/features/sol-webui-resource-bundles/loader'
 import { loadStartupExtensionsForProfiles } from '@main/features/browser-extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
@@ -455,6 +810,10 @@ import { closeNativeBrowserSurfaceForWindow } from '@main/features/browser-surfa
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
+import {
+  showWindowRespectingActivationMode,
+  windowActivationSuppressed,
+} from '@main/windows/agent-window-mode'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import {
   applyTrafficLightPositionForPagePopup,
@@ -468,6 +827,7 @@ import {
   connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
+  setNativeDefaultChatModel,
   shutdownSettingsRouter,
 } from '@main/features/settings/settings-router'
 import {
@@ -487,6 +847,10 @@ import {
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
   BROWSER_SHELL_FOCUS_HOST_CHANNEL,
+  BROWSER_SHORTCUT_RUN_CHANNEL,
+  BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL,
+  type BrowserShortcutId,
+  type BrowserTabShortcutFocusState,
 } from '@shared/shortcuts/contracts'
 import {
   getBrowserKeybindingsSnapshot,
@@ -497,12 +861,15 @@ import {
   setKeybindingOverride,
 } from '@main/lib/keybindings/keybindings-store'
 import { ensureDefaultProfile } from '@main/features/profiles/bootstrap/ensure-default-profile'
+import { importCookiesToProfile } from '@main/features/profiles/import/browser-secret-import'
+import { getChromiumCookiePathForProfile } from '@main/features/profiles/import/browser-import-discovery'
 import {
   createProfile,
   enableChromeInternalPagesForAllProfiles,
+  prepareProfileBuiltIns,
 } from '@main/features/profiles/import/create-or-import-profile'
 import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
-import { discoverBrowserImports } from '@main/features/profiles/import/browser-import-discovery'
+import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import {
   type BrowserImportLaunchResult,
   runBrowserImportLaunch,
@@ -526,6 +893,78 @@ import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/c
 
 const BROWSER_SHELL_APP_NAME = 'Sol'
 app.setName(BROWSER_SHELL_APP_NAME)
+
+const DEFAULT_CHAT_CHROME_TITLE = 'New Chat'
+const NEW_TAB_SHORTCUT_LEADING_CREATE_DELAY_MS = 4
+const NEW_TAB_SHORTCUT_REPEAT_COALESCE_MS = 24
+
+// Mirrors SOL_CONTENT_WEB_PREFERENCES in the renderer tab-manager and the
+// restored-session webPreferences in browser-window-options.ts.
+const SOL_CONTENT_WEB_PREFERENCES_BASE = 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes'
+// Mirrors `--pane-bg-solid` in browser-shell.css: pre-paint background for
+// newly created content frames (the fork plumbs webPreferences.backgroundColor
+// to every new render frame), theme resolved at create time.
+const SOL_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'
+const SOL_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'
+
+function solContentWebPreferencesForNewTab(): string {
+  const paneBackground = nativeTheme.shouldUseDarkColors
+    ? SOL_CONTENT_PANE_BACKGROUND_DARK
+    : SOL_CONTENT_PANE_BACKGROUND_LIGHT
+  return `${SOL_CONTENT_WEB_PREFERENCES_BASE},backgroundColor=${paneBackground}`
+}
+
+type BrowserWindowNativeTabOperationCause = {
+  source: 'sol'
+  label: string
+  operationId?: string
+}
+
+type BrowserWindowNativeCreateTabOptions = {
+  active?: boolean
+  activeIndex?: number
+  allowChromeHistory?: boolean
+  allowChromeSettings?: boolean
+  allowChromeWebUI?: boolean
+  allowPopups?: boolean
+  autoDiscardable?: boolean
+  cause?: BrowserWindowNativeTabOperationCause
+  count?: number
+  currentWindowCauseJson?: string
+  highlighted?: boolean
+  lazyBrowserTabs?: boolean
+  metadata?: unknown
+  partition?: string
+  pinned?: boolean
+  preloadPath?: string
+  emitCreatedEvents?: boolean
+  resultMode?: 'details' | 'webContentsHandleIds' | 'none'
+  title?: string
+  url?: string
+  webPreferences?: string
+}
+
+type BrowserWindowWithNativeTabs = BrowserWindow & {
+  createBrowserTab?: (options: BrowserWindowNativeCreateTabOptions) => unknown
+  createBrowserTabs?: (options: BrowserWindowNativeCreateTabOptions) => unknown[]
+}
+
+type BrowserTabShortcutFocusBySource = {
+  contentTerminal: boolean
+  localTerminal: boolean
+}
+
+const browserTabShortcutFocusByWindowId = new Map<number, BrowserTabShortcutFocusBySource>()
+const browserTabShortcutFocusCleanupWindowIds = new Set<number>()
+const pendingNewTabShortcutBurstCleanupWindowIds = new Set<number>()
+const pendingNewTabShortcutBurstsByWindowId = new Map<
+  number,
+  {
+    count: number
+    leadingTimer: NodeJS.Timeout | null
+    repeatTimer: NodeJS.Timeout
+  }
+>()
 
 type CreateManagedWindowOptions = {
   bounds?: Rectangle
@@ -583,6 +1022,7 @@ let startupNativeNuxInProgress = false
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
 const NATIVE_NUX_STARTUP_STATE_VERSION = 1
+const SKIP_STARTUP_NUX_ENV = 'BROWSER_SHELL_SKIP_STARTUP_NUX'
 
 type NativeNuxStartupState = {
   version?: number
@@ -636,6 +1076,7 @@ function hasCompletedNativeNuxStartup(state = readNativeNuxStartupState()): bool
 }
 
 function shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap: boolean): boolean {
+  if (process.env[SKIP_STARTUP_NUX_ENV] === '1') return false
   const state = readNativeNuxStartupState()
   if (hasCompletedNativeNuxStartup(state)) return false
   if (hasStartedNativeNuxStartup(state)) return true
@@ -704,6 +1145,353 @@ function resolveBrowserShellProfileForWindow(
   if (!window || window.isDestroyed()) return null
   const profileId = profileWindowManager.getWindowProfileId(window.id)
   return getPrivateBrowsingProfile(profileId) ?? (profileId ? profileRegistry.getProfile(profileId) : null)
+}
+
+function getContentViewKeybindingsPreloadPath(): string {
+  return join(__dirname, '../preload/contentview-keybindings.js')
+}
+
+function newTabShortcutCause(label: string, count = 1): BrowserWindowNativeTabOperationCause {
+  return {
+    source: 'sol',
+    label,
+    operationId: `${label}:${Date.now()}:${Math.max(1, Math.floor(count))}`,
+  }
+}
+
+function newTabShortcutCauseJson(cause: BrowserWindowNativeTabOperationCause): string {
+  return JSON.stringify(cause)
+}
+
+function setBrowserTabShortcutFocusState(
+  window: BrowserWindow,
+  state: BrowserTabShortcutFocusState,
+): void {
+  const current = browserTabShortcutFocusByWindowId.get(window.id) ?? {
+    contentTerminal: false,
+    localTerminal: false,
+  }
+  // Local terminal panes and the guest content-terminal relay report focus
+  // independently, so track them per source instead of last-write-wins.
+  // Calls without a source predate per-source tracking and come from the
+  // content-terminal relay.
+  if (state.source === 'local-terminal') {
+    current.localTerminal = state.terminal === true
+  } else {
+    current.contentTerminal = state.terminal === true
+  }
+  browserTabShortcutFocusByWindowId.set(window.id, current)
+  if (browserTabShortcutFocusCleanupWindowIds.has(window.id)) return
+  browserTabShortcutFocusCleanupWindowIds.add(window.id)
+  window.once('closed', () => {
+    browserTabShortcutFocusCleanupWindowIds.delete(window.id)
+    browserTabShortcutFocusByWindowId.delete(window.id)
+  })
+}
+
+function isBrowserTabShortcutTerminalFocused(windowId: number): boolean {
+  const state = browserTabShortcutFocusByWindowId.get(windowId)
+  return state !== undefined && (state.localTerminal || state.contentTerminal)
+}
+
+function focusedBrowserShellWindowForShortcut(options: { targetWindow?: BrowserWindow }): BrowserWindow | null {
+  if (options.targetWindow && !options.targetWindow.isDestroyed()) {
+    return options.targetWindow
+  }
+  const focused = BrowserWindow.getFocusedWindow()
+  if (focused && !focused.isDestroyed() && profileWindowManager.getWindowProfileId(focused.id)) {
+    return focused
+  }
+  return findHostBrowserShellWindow()
+}
+
+// --- Warm newtab surface handoff (Cmd+T primary path) -----------------------
+// The shell renderer keeps ONE hidden, already-navigated + painted chat
+// surface per window (warm-newtab-surface keeper) and reports its readiness
+// here. The first press of a Cmd+T burst is handed to the renderer, which
+// adopts the warm surface (real editor, no boot shell); every failure mode
+// falls back to the unchanged native immediate-load create.
+// Protocol: @shared/tabs/warm-newtab-surface.
+
+type WarmNewtabRendererState = {
+  ready: boolean
+  presentationSeed: NewtabPresentationSeed | null
+}
+
+const warmNewtabStateByShellWebContentsId = new Map<number, WarmNewtabRendererState>()
+const warmNewtabCleanupInstalledShellWebContentsIds = new Set<number>()
+const pendingWarmNewtabAdoptRequests = new Map<string, NodeJS.Timeout>()
+
+function registerWarmNewtabSurfaceHandlers(): void {
+  ipcMain.on(WARM_NEWTAB_AVAILABILITY_CHANNEL, (event, payload: WarmNewtabAvailabilityPayload) => {
+    const sender = event.sender
+    const existing = warmNewtabStateByShellWebContentsId.get(sender.id)
+    const presentationSeed = parseNewtabPresentationSeed(payload?.presentationSeed)
+      ?? existing?.presentationSeed
+      ?? null
+    warmNewtabStateByShellWebContentsId.set(sender.id, {
+      ready: payload?.ready === true,
+      presentationSeed,
+    })
+    if (!warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) {
+      warmNewtabCleanupInstalledShellWebContentsIds.add(sender.id)
+      const clear = (): void => {
+        warmNewtabStateByShellWebContentsId.delete(sender.id)
+      }
+      // A destroyed or reloading shell has no keeper listening anymore; a
+      // stale 'ready' would swallow a Cmd+T until the safety timer fires.
+      sender.once('destroyed', () => {
+        warmNewtabCleanupInstalledShellWebContentsIds.delete(sender.id)
+        clear()
+      })
+      sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace) clear()
+      })
+    }
+  })
+  ipcMain.on(WARM_NEWTAB_ADOPT_RESULT_CHANNEL, (_event, payload: WarmNewtabAdoptResultPayload) => {
+    const requestId = typeof payload?.requestId === 'string' ? payload.requestId : ''
+    const timer = pendingWarmNewtabAdoptRequests.get(requestId)
+    if (timer === undefined) return
+    pendingWarmNewtabAdoptRequests.delete(requestId)
+    clearTimeout(timer)
+  })
+}
+
+let warmNewtabAdoptRequestSequence = 0
+
+/**
+ * Hand the first press of a Cmd+T burst to the renderer's warm-surface
+ * keeper. Returns true when the press was handed off (the renderer then
+ * guarantees a tab: adopt, or its own immediate-load fallback); false means
+ * the caller must create natively. A safety timer creates natively if the
+ * renderer never confirms (reloading/hung), so Cmd+T can never be swallowed.
+ */
+function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): boolean {
+  if (isWarmNewtabSurfaceDisabled()) return false
+  if (window.isDestroyed()) return false
+  const shellWebContents = window.webContents
+  const state = warmNewtabStateByShellWebContentsId.get(shellWebContents.id)
+  if (state?.ready !== true) return false
+  // Consume optimistically: the keeper re-reports availability after the
+  // adopt/refill, so a burst's later presses use the native path.
+  warmNewtabStateByShellWebContentsId.set(shellWebContents.id, {
+    ...state,
+    ready: false,
+  })
+  warmNewtabAdoptRequestSequence += 1
+  const requestId = `warm-newtab:${window.id}:${warmNewtabAdoptRequestSequence}:${Date.now()}`
+  const timer = setTimeout(() => {
+    pendingWarmNewtabAdoptRequests.delete(requestId)
+    if (window.isDestroyed()) return
+    // Should never fire on a healthy run: the renderer confirms every
+    // handed-off press ('adopted' or its own fallback create) well inside
+    // the budget. Firing means the shell renderer was reloading or hung —
+    // and if it was merely slow, this native create can DOUBLE a renderer
+    // fallback. Log loudly so any double-tab report is attributable.
+    console.warn('[browser-shell:tabs] warm newtab adopt request unconfirmed; creating natively', {
+      requestId,
+      timeoutMs: WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS,
+      windowId: window.id,
+    })
+    try {
+      createNativeBlankBrowserTabs(window, 1)
+    } catch (error) {
+      dispatchNewTabShortcutBurstFallback(window, 1, error)
+    }
+  }, WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS)
+  timer.unref()
+  pendingWarmNewtabAdoptRequests.set(requestId, timer)
+  shellWebContents.send(
+    WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
+    { requestId } satisfies WarmNewtabAdoptRequestPayload,
+  )
+  return true
+}
+
+function newtabPresentationSeedForWindow(window: BrowserWindow): NewtabPresentationSeed | null {
+  return warmNewtabStateByShellWebContentsId.get(window.webContents.id)?.presentationSeed ?? null
+}
+
+function createNativeBlankBrowserTab(
+  window: BrowserWindow,
+  options: { active?: boolean } = {},
+): boolean {
+  if (window.isDestroyed()) return false
+  const profile = resolveBrowserShellProfileForWindow(window)
+  if (!profile) return false
+
+  const nativeWindow = window as BrowserWindowWithNativeTabs
+  if (typeof nativeWindow.createBrowserTab !== 'function') {
+    throw new Error('This Electron build does not expose BrowserWindow.createBrowserTab().')
+  }
+
+  const targetUrl = withNewtabPresentationSeed(
+    resolveInternalPageAlias(NEWTAB_URL),
+    newtabPresentationSeedForWindow(window),
+  )
+  const active = options.active !== false
+  const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(undefined, targetUrl)
+  const cause = newTabShortcutCause('main.shortcut.tabs.new')
+  // The tab is created at its real newtab URL: the active tab loads
+  // immediately at birth (no deferred materialize window), a background tab
+  // restores natively with a pending entry that loads on first show.
+  const created = nativeWindow.createBrowserTab({
+    active,
+    allowChromeHistory: profile.allowChromeHistory !== false,
+    allowChromeSettings: profile.allowChromeSettings !== false,
+    allowChromeWebUI: profile.allowChromeWebUI !== false,
+    allowPopups: true,
+    autoDiscardable: true,
+    cause,
+    currentWindowCauseJson: newTabShortcutCauseJson(cause),
+    highlighted: active,
+    metadata,
+    partition: profile.partition,
+    preloadPath: getContentViewKeybindingsPreloadPath(),
+    title: DEFAULT_CHAT_CHROME_TITLE,
+    url: targetUrl,
+    webPreferences: solContentWebPreferencesForNewTab(),
+  })
+  return created !== null && created !== undefined
+}
+
+function createNativeBlankBrowserTabs(window: BrowserWindow, count: number): boolean {
+  if (window.isDestroyed()) return false
+  const profile = resolveBrowserShellProfileForWindow(window)
+  if (!profile) return false
+
+  const normalizedCount = Math.max(1, Math.floor(count))
+  const nativeWindow = window as BrowserWindowWithNativeTabs
+  if (typeof nativeWindow.createBrowserTabs !== 'function') {
+    throw new Error('This Electron build does not expose BrowserWindow.createBrowserTabs().')
+  }
+
+  const targetUrl = withNewtabPresentationSeed(
+    resolveInternalPageAlias(NEWTAB_URL),
+    newtabPresentationSeedForWindow(window),
+  )
+  const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(undefined, targetUrl)
+  const cause = newTabShortcutCause('main.shortcut.tabs.new-burst', normalizedCount)
+  // Every burst tab is created at its real newtab URL. The ACTIVE tab loads
+  // immediately at birth (native load_immediately = active). Burst BACKGROUND
+  // tabs stay deferred: lazyBrowserTabs keeps them as real holder/model tabs
+  // with deferred navigation, which load natively when first shown.
+  const created = nativeWindow.createBrowserTabs({
+    active: true,
+    activeIndex: normalizedCount - 1,
+    allowChromeHistory: profile.allowChromeHistory !== false,
+    allowChromeSettings: profile.allowChromeSettings !== false,
+    allowChromeWebUI: profile.allowChromeWebUI !== false,
+    allowPopups: true,
+    autoDiscardable: true,
+    cause,
+    count: normalizedCount,
+    currentWindowCauseJson: newTabShortcutCauseJson(cause),
+    emitCreatedEvents: false,
+    highlighted: false,
+    lazyBrowserTabs: true,
+    metadata,
+    partition: profile.partition,
+    preloadPath: getContentViewKeybindingsPreloadPath(),
+    resultMode: 'webContentsHandleIds',
+    title: DEFAULT_CHAT_CHROME_TITLE,
+    url: targetUrl,
+    webPreferences: solContentWebPreferencesForNewTab(),
+  })
+  return Array.isArray(created) && created.length > 0
+}
+
+let nativeNewTabShortcutFallbackLogged = false
+
+// The burst timers run inside bare setTimeout callbacks, so a throw (e.g. the
+// fork API is missing under version skew) would surface as an
+// uncaughtException on every Cmd+T. Fall back to the renderer tabs.new
+// handler instead and log once.
+function dispatchNewTabShortcutBurstFallback(
+  window: BrowserWindow,
+  count: number,
+  error: unknown,
+): void {
+  if (!nativeNewTabShortcutFallbackLogged) {
+    nativeNewTabShortcutFallbackLogged = true
+    console.warn(
+      '[browser-shell:tabs] native new-tab burst failed; dispatching tabs.new to the renderer:',
+      error,
+    )
+  }
+  for (let i = 0; i < count; i += 1) {
+    dispatchBrowserShortcut('tabs.new', {
+      source: 'keyboard',
+      targetWindow: window,
+    })
+  }
+}
+
+function flushPendingNewTabShortcutBurst(windowId: number): void {
+  const pending = pendingNewTabShortcutBurstsByWindowId.get(windowId)
+  if (!pending) return
+  pendingNewTabShortcutBurstsByWindowId.delete(windowId)
+  let count = Math.max(0, pending.count)
+  if (pending.leadingTimer) {
+    clearTimeout(pending.leadingTimer)
+    pending.leadingTimer = null
+    count += 1
+  }
+  const window = BrowserWindow.fromId(windowId)
+  if (!window || window.isDestroyed()) return
+
+  if (count > 0) {
+    try {
+      createNativeBlankBrowserTabs(window, count)
+    } catch (error) {
+      dispatchNewTabShortcutBurstFallback(window, count, error)
+    }
+  }
+}
+
+function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
+  const existing = pendingNewTabShortcutBurstsByWindowId.get(window.id)
+  if (existing) {
+    existing.count += 1
+    return
+  }
+
+  const leadingTimer = setTimeout(() => {
+    const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
+    if (!pending) return
+    pending.leadingTimer = null
+    // PRIMARY path: hand the first press to the renderer's warm-surface
+    // keeper (already-navigated, already-painted chat surface — real editor,
+    // no boot shell). Warm unavailable → the unchanged immediate-load path.
+    if (tryAdoptWarmNewtabSurfaceForShortcut(window)) return
+    try {
+      createNativeBlankBrowserTabs(window, 1)
+    } catch (error) {
+      dispatchNewTabShortcutBurstFallback(window, 1, error)
+    }
+  }, NEW_TAB_SHORTCUT_LEADING_CREATE_DELAY_MS)
+  const repeatTimer = setTimeout(
+    () => flushPendingNewTabShortcutBurst(window.id),
+    NEW_TAB_SHORTCUT_REPEAT_COALESCE_MS,
+  )
+  pendingNewTabShortcutBurstsByWindowId.set(window.id, {
+    count: 0,
+    leadingTimer,
+    repeatTimer,
+  })
+  if (!pendingNewTabShortcutBurstCleanupWindowIds.has(window.id)) {
+    pendingNewTabShortcutBurstCleanupWindowIds.add(window.id)
+    window.once('closed', () => {
+      const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
+      if (pending) {
+        if (pending.leadingTimer) clearTimeout(pending.leadingTimer)
+        clearTimeout(pending.repeatTimer)
+      }
+      pendingNewTabShortcutBurstsByWindowId.delete(window.id)
+      pendingNewTabShortcutBurstCleanupWindowIds.delete(window.id)
+    })
+  }
 }
 
 function resolveDownloadScopeForWindow(window: BrowserWindow | null): string | null {
@@ -1066,15 +1854,7 @@ function startNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsR
     nativeNuxBrowserImportDiscoveryTimer = null
   }
 
-  nativeNuxBrowserImportDiscoveryPromise = new Promise<DiscoverBrowserImportsResult>((resolve, reject) => {
-    setTimeout(() => {
-      try {
-        resolve(discoverBrowserImports())
-      } catch (error) {
-        reject(error)
-      }
-    }, 0)
-  })
+  nativeNuxBrowserImportDiscoveryPromise = discoverBrowserImportsInBackground()
     .then((discovery) => {
       nativeNuxBrowserImportDiscoverySnapshot = discovery
       return discovery
@@ -1136,7 +1916,10 @@ function getNativeNuxPasswordAuthErrorMessage(
     if (lower.includes('invalid credentials')) {
       return `An account already exists for ${email}. Sign in instead, or use the Google or GitHub button if that is how you created the account.`
     }
-    if (lower.includes('stronger password') || lower.includes('password')) {
+    if (lower.includes('stronger password') || lower.includes('strength')) {
+      return 'That password is too weak. Use at least 10 characters — easily guessed or previously breached passwords are rejected.'
+    }
+    if (lower.includes('password')) {
       return rawError || 'Use a stronger password and try again.'
     }
     return rawError || 'Sol could not create that account. Check your details and try again.'
@@ -1835,6 +2618,12 @@ async function playStartupNativeNux(): Promise<boolean> {
 async function restoreStartupNuxOrInitialBrowserWindows(
   hasStoredProfilesBeforeBootstrap: boolean,
 ): Promise<void> {
+  if (process.env[SKIP_STARTUP_NUX_ENV] === '1') {
+    startupDebug('main:startup-nux:skipped-env', {
+      env: SKIP_STARTUP_NUX_ENV,
+      hasStoredProfilesBeforeBootstrap,
+    })
+  }
   if (shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap)) {
     startupDebug('main:startup-nux:start', {
       hasStoredProfilesBeforeBootstrap,
@@ -2160,8 +2949,8 @@ function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistor
     ?? createAndRegisterManagedWindow({ profileId })
 
   if (window.isMinimized()) window.restore()
-  window.show()
-  window.focus()
+  showWindowRespectingActivationMode(window)
+  if (!windowActivationSuppressed()) window.focus()
   sendOpenChatFromHistory(window, entry)
 }
 
@@ -2512,6 +3301,7 @@ async function openPrivateBrowsingWindow(
     const incognitoOptInExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
     const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow(incognitoOptInExtensionIds)
     const profile = createPrivateBrowsingProfile({ privateAllowedExtensionIds })
+    await registerSolWebUiResourceBundlesForProfile(profile)
     await loadSolCoreExtensionForProfile(profile)
     await loadIncognitoOptInExtensionsForPrivateProfile(
       sourceProfile,
@@ -2939,6 +3729,7 @@ async function createProfileFromPrompt(name: string): Promise<string> {
   const profile = createProfile({
     name,
   })
+  await prepareProfileBuiltIns(profile)
   openProfileWindow(profile.id)
   refreshApplicationMenu()
   refreshSettingsWindow({ profileId: profile.id, section: 'profiles' })
@@ -3061,6 +3852,19 @@ function registerSettingsHandlers(): void {
     return getSettingsPreferencesPayload()
   })
 
+  // Synchronous twin of get-preferences for renderer boot: a fresh
+  // webContents reads this before its first paint so composer identity
+  // (default model/effort/permissions) never flashes the hardcoded
+  // fallback while the async payload is in flight. returnValue must be
+  // set on every path or the sending renderer blocks forever.
+  ipcMain.on('browser-shell:settings:get-preferences-sync', (event) => {
+    try {
+      event.returnValue = getSettingsPreferencesPayload()
+    } catch {
+      event.returnValue = null
+    }
+  })
+
   ipcMain.handle('browser-shell:settings:update-preferences', async (_event, updates) => {
     const result = await applySettingsPreferenceUpdates(updates)
     const payload = getSettingsPreferencesPayload()
@@ -3076,6 +3880,12 @@ function registerSettingsHandlers(): void {
       }
     }
     return payload
+  })
+
+  ipcMain.handle('browser-shell:settings:set-default-chat-model', (_event, model) => {
+    if (typeof model !== 'string') return getSettingsPreferencesPayload()
+    setNativeDefaultChatModel(model)
+    return getSettingsPreferencesPayload()
   })
 
   ipcMain.handle(BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL, () => {
@@ -3109,11 +3919,34 @@ function registerSettingsHandlers(): void {
   })
 
   ipcMain.on(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL, (event) => {
-    event.returnValue = join(__dirname, '../preload/contentview-keybindings.js')
+    event.returnValue = getContentViewKeybindingsPreloadPath()
   })
 
   ipcMain.on(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, (_event, active) => {
     setChatPanelEscapeShortcutActive(active === true)
+  })
+
+  ipcMain.handle(BROWSER_SHORTCUT_RUN_CHANNEL, (_event, request) => {
+    const id = typeof request === 'string'
+      ? request
+      : typeof request?.id === 'string'
+        ? request.id
+        : ''
+    if (!id) return false
+    const source = request && typeof request === 'object' && request.source === 'keyboard'
+      ? 'keyboard'
+      : 'menu'
+    runBrowserShortcut(id as BrowserShortcutId, { source })
+    return true
+  })
+
+  ipcMain.on(BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL, (event, rawState) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || window.isDestroyed()) return
+    const state = rawState && typeof rawState === 'object'
+      ? rawState as BrowserTabShortcutFocusState
+      : {}
+    setBrowserTabShortcutFocusState(window, state)
   })
 
   ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
@@ -3152,8 +3985,9 @@ const browserShellDebugLogEvents: Array<{
 }> = []
 
 // #region DEBUG
-const BROWSER_SHELL_DEBUG_LOG_DIR = '/Users/dev/inspector-monorepo/.claude'
-const BROWSER_SHELL_DEBUG_LOG_PATH = '/Users/dev/inspector-monorepo/.claude/debug.log'
+const BROWSER_SHELL_DEBUG_LOG_PATH =
+  process.env.SOL_DEBUG_LOG_PATH?.trim() || join(process.cwd(), '.cursor', 'debug.log')
+const BROWSER_SHELL_DEBUG_LOG_DIR = dirname(BROWSER_SHELL_DEBUG_LOG_PATH)
 
 function appendBrowserShellDebugLogToFile(
   timestamp: string,
@@ -3288,292 +4122,6 @@ function registerBrowserShellDebugLogHandlers(): void {
   })
 }
 
-function normalizeSplitClickThroughCoordinate(value: unknown): number | null {
-  const numberValue = Number(value)
-  if (!Number.isFinite(numberValue)) return null
-  if (numberValue < -100_000 || numberValue > 100_000) return null
-  return Math.round(numberValue)
-}
-
-function normalizeSplitClickThroughButton(
-  value: unknown,
-): SplitContentViewClickThroughButton {
-  return value === 'middle' || value === 'right' ? value : 'left'
-}
-
-function splitClickThroughButtonDownModifier(
-  button: SplitContentViewClickThroughButton,
-): NonNullable<MouseInputEvent['modifiers']>[number] {
-  if (button === 'middle') return 'middlebuttondown'
-  if (button === 'right') return 'rightbuttondown'
-  return 'leftbuttondown'
-}
-
-function normalizeSplitClickThroughModifiers(
-  modifiers: readonly SplitContentViewClickThroughModifier[] | undefined,
-): MouseInputEvent['modifiers'] {
-  const result: NonNullable<MouseInputEvent['modifiers']> = []
-  for (const modifier of modifiers ?? []) {
-    if (
-      modifier === 'shift' ||
-      modifier === 'control' ||
-      modifier === 'alt' ||
-      modifier === 'meta'
-    ) {
-      result.push(modifier)
-    }
-  }
-  return result
-}
-
-function registerSplitContentViewInputHandlers(): void {
-  ipcMain.handle(
-    SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
-    (event, request: SplitContentViewClickThroughRequest): SplitContentViewClickThroughResponse => {
-      const runId = typeof request?.runId === 'string' && request.runId.trim()
-        ? request.runId
-        : 'manual-sol-split-input'
-      const targetWebContentsId = Number(request?.targetWebContentsId)
-      recordBrowserShellDebugLog({
-        runId,
-        hypothesisId: 'H17',
-        location: 'main.splitContentViewClickThrough.entry',
-        message: 'Received split contentview click-through IPC in main process',
-        data: {
-          rawRequest: request as Record<string, unknown>,
-          senderId: event.sender.id,
-          senderUrl: event.sender.getURL(),
-        },
-      })
-      const hostX = normalizeSplitClickThroughCoordinate(request?.hostX)
-      const hostY = normalizeSplitClickThroughCoordinate(request?.hostY)
-      const guestX = normalizeSplitClickThroughCoordinate(request?.guestX)
-      const guestY = normalizeSplitClickThroughCoordinate(request?.guestY)
-      const dragEndHostX = normalizeSplitClickThroughCoordinate(request?.dragEndHostX)
-      const dragEndHostY = normalizeSplitClickThroughCoordinate(request?.dragEndHostY)
-      const dragEndGuestX = normalizeSplitClickThroughCoordinate(request?.dragEndGuestX)
-      const dragEndGuestY = normalizeSplitClickThroughCoordinate(request?.dragEndGuestY)
-      const button = normalizeSplitClickThroughButton(request?.button)
-      const clickCount = Math.max(1, Math.min(2, Math.round(Number(request?.clickCount) || 1)))
-      const dragSteps = Math.max(1, Math.min(24, Math.round(Number(request?.dragSteps) || 8)))
-      const modifiers = normalizeSplitClickThroughModifiers(request?.modifiers)
-      const requestedDragEnd =
-        request?.dragEndHostX !== undefined ||
-        request?.dragEndHostY !== undefined ||
-        request?.dragEndGuestX !== undefined ||
-        request?.dragEndGuestY !== undefined
-      const hasDragEnd = dragEndHostX !== null && dragEndHostY !== null
-      const responseData = {
-        button,
-        clickCount,
-        dragEndGuestX,
-        dragEndGuestY,
-        dragEndHostX,
-        dragEndHostY,
-        dragSteps,
-        guestX,
-        guestY,
-        hasDragEnd,
-        hostX,
-        hostY,
-        modifiers,
-        senderId: event.sender.id,
-        targetWebContentsId,
-      }
-
-      if (
-        !Number.isInteger(targetWebContentsId) ||
-        targetWebContentsId <= 0 ||
-        hostX === null ||
-        hostY === null ||
-        guestX === null ||
-        guestY === null ||
-        (requestedDragEnd && !hasDragEnd)
-      ) {
-        const error = 'invalid split contentview click-through request'
-        recordBrowserShellDebugLog({
-          runId,
-          hypothesisId: 'H13',
-          location: 'main.splitContentViewClickThrough.invalid',
-          message: error,
-          data: responseData,
-        })
-        return { ok: false, error }
-      }
-
-      const target = event.sender
-      if (target.isDestroyed()) {
-        const error = 'host webContents is destroyed'
-        recordBrowserShellDebugLog({
-          runId,
-          hypothesisId: 'H13',
-          location: 'main.splitContentViewClickThrough.destroyedHost',
-          message: error,
-          data: responseData,
-        })
-        return { ok: false, error }
-      }
-
-      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
-      const sourceBounds = sourceWindow?.getBounds()
-      const mouseEventAt = (x: number, y: number) => ({
-        x,
-        y,
-        globalX: sourceBounds ? sourceBounds.x + x : x,
-        globalY: sourceBounds ? sourceBounds.y + y : y,
-      })
-      const baseMouseEvent = mouseEventAt(hostX, hostY)
-      const resolvedDragEndHostX = dragEndHostX ?? hostX
-      const resolvedDragEndHostY = dragEndHostY ?? hostY
-      const buttonDownModifiers = [
-        ...(modifiers ?? []),
-        splitClickThroughButtonDownModifier(button),
-      ] satisfies NonNullable<MouseInputEvent['modifiers']>
-      const mouseUpEvent = hasDragEnd
-        ? mouseEventAt(resolvedDragEndHostX, resolvedDragEndHostY)
-        : baseMouseEvent
-      const interpolateDragEvent = (step: number) => {
-        if (!hasDragEnd) return baseMouseEvent
-        const ratio = step / dragSteps
-        const x = Math.round(hostX + (resolvedDragEndHostX - hostX) * ratio)
-        const y = Math.round(hostY + (resolvedDragEndHostY - hostY) * ratio)
-        return mouseEventAt(x, y)
-      }
-
-      try {
-        sourceWindow?.focus()
-        target.focus()
-        recordBrowserShellDebugLog({
-          runId,
-          hypothesisId: 'H17',
-          location: 'main.splitContentViewClickThrough.beforeMouseMove',
-          message: 'Dispatching host mouseMove for contentview routing',
-          data: {
-            ...responseData,
-            event: {
-              ...baseMouseEvent,
-              type: 'mouseMove',
-            },
-            hostUrl: target.getURL(),
-            windowId: sourceWindow?.id ?? null,
-          },
-        })
-        target.sendInputEvent({
-          ...baseMouseEvent,
-          type: 'mouseMove',
-          modifiers,
-        })
-        recordBrowserShellDebugLog({
-          runId,
-          hypothesisId: 'H17',
-          location: 'main.splitContentViewClickThrough.beforeMouseDown',
-          message: 'Dispatching host mouseDown for contentview routing',
-          data: {
-            ...responseData,
-            event: {
-              ...baseMouseEvent,
-              button,
-              clickCount,
-              modifiers: buttonDownModifiers,
-              type: 'mouseDown',
-            },
-            hostUrl: target.getURL(),
-            windowId: sourceWindow?.id ?? null,
-          },
-        })
-        target.sendInputEvent({
-          ...baseMouseEvent,
-          type: 'mouseDown',
-          button,
-          clickCount,
-          modifiers: buttonDownModifiers,
-        })
-        if (hasDragEnd) {
-          for (let step = 1; step <= dragSteps; step += 1) {
-            const dragMouseEvent = interpolateDragEvent(step)
-            recordBrowserShellDebugLog({
-              runId,
-              hypothesisId: 'H17',
-              location: 'main.splitContentViewClickThrough.beforeMouseDragMove',
-              message: 'Dispatching host mouseMove drag step for contentview routing',
-              data: {
-                ...responseData,
-                event: {
-                  ...dragMouseEvent,
-                  button,
-                  modifiers: buttonDownModifiers,
-                  step,
-                  type: 'mouseMove',
-                },
-                hostUrl: target.getURL(),
-                windowId: sourceWindow?.id ?? null,
-              },
-            })
-            target.sendInputEvent({
-              ...dragMouseEvent,
-              type: 'mouseMove',
-              button,
-              modifiers: buttonDownModifiers,
-            })
-          }
-        }
-        recordBrowserShellDebugLog({
-          runId,
-          hypothesisId: 'H17',
-          location: 'main.splitContentViewClickThrough.beforeMouseUp',
-          message: 'Dispatching host mouseUp for contentview routing',
-          data: {
-            ...responseData,
-            event: {
-              ...mouseUpEvent,
-              button,
-              clickCount,
-              modifiers,
-              type: 'mouseUp',
-            },
-            hostUrl: target.getURL(),
-            windowId: sourceWindow?.id ?? null,
-          },
-        })
-        target.sendInputEvent({
-          ...mouseUpEvent,
-          type: 'mouseUp',
-          button,
-          clickCount,
-          modifiers,
-        })
-        recordBrowserShellDebugLog({
-          runId,
-          hypothesisId: 'H13',
-          location: 'main.splitContentViewClickThrough.dispatch',
-          message: 'Dispatched native Electron mouse sequence to split guest webContents',
-          data: {
-            ...responseData,
-            globalX: baseMouseEvent.globalX,
-            globalY: baseMouseEvent.globalY,
-            hostUrl: target.getURL(),
-            windowId: sourceWindow?.id ?? null,
-          },
-        })
-        return { ok: true }
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error)
-        recordBrowserShellDebugLog({
-          runId,
-          hypothesisId: 'H13',
-          location: 'main.splitContentViewClickThrough.error',
-          message: 'Failed to dispatch native Electron mouse sequence',
-          data: {
-            ...responseData,
-            error: errorMessage,
-          },
-        })
-        return { ok: false, error: errorMessage }
-      }
-    },
-  )
-}
-
 function startBrowserShellDebugLogServer(): void {
   if (!BROWSER_SHELL_DEBUG_LOG_PORT || browserShellDebugLogServer) return
   browserShellDebugLogServer = createServer((request, response) => {
@@ -3666,110 +4214,10 @@ function registerPagePopupHandlers(): void {
 installTextContextMenu()
 registerWorkOSAuthProtocol()
 
-let developmentDockIconMarqueeTimer: ReturnType<typeof setInterval> | null = null
-let developmentDockIconFramePaths: string[] = []
-let developmentDockIconDecodedFrames: Array<NativeImage | null> = []
-let developmentDockIconFrameIndex = 0
-let developmentDockIconMarqueeCyclesRemaining = 0
-let developmentDockIconStaticPath: string | null = null
-
 function setDevelopmentDockIcon(): void {
   if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
 
-  developmentDockIconStaticPath = createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp'))
-  setDevelopmentDockIconFrame(developmentDockIconStaticPath)
-
-  // The marquee only exists so clipped branch names can be read in full;
-  // labels that fit stay static and never pay for frame generation.
-  const branchName = getCurrentGitBranchName(app.getAppPath())
-  if (!branchName || !doesBranchLabelOverflowDockIcon(branchName)) return
-
-  void createDevelopmentDockIconFramePathsAsync(app.getAppPath(), app.getPath('temp')).then((framePaths) => {
-    if (framePaths.length <= 1) return
-
-    developmentDockIconFramePaths = framePaths
-    developmentDockIconDecodedFrames = framePaths.map(() => null)
-    app.on('browser-window-focus', startDevelopmentDockIconMarquee)
-    app.on('browser-window-blur', stopDevelopmentDockIconMarqueeIfInactive)
-    app.on('activate', startDevelopmentDockIconMarqueeIfFocused)
-    app.once('before-quit', stopDevelopmentDockIconMarquee)
-    startDevelopmentDockIconMarqueeIfFocused()
-  })
-}
-
-function startDevelopmentDockIconMarqueeIfFocused(): void {
-  if (!BrowserWindow.getAllWindows().some((window) => window.isFocused())) return
-
-  startDevelopmentDockIconMarquee()
-}
-
-function startDevelopmentDockIconMarquee(): void {
-  if (developmentDockIconFramePaths.length <= 1) return
-
-  developmentDockIconMarqueeCyclesRemaining = DEVELOPMENT_DOCK_ICON_MARQUEE_CYCLES
-  if (developmentDockIconMarqueeTimer) return
-
-  developmentDockIconFrameIndex = 0
-  developmentDockIconMarqueeTimer = setInterval(
-    advanceDevelopmentDockIconMarquee,
-    DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS,
-  )
-}
-
-function advanceDevelopmentDockIconMarquee(): void {
-  developmentDockIconFrameIndex += 1
-  if (developmentDockIconFrameIndex >= developmentDockIconFramePaths.length) {
-    developmentDockIconMarqueeCyclesRemaining -= 1
-    if (developmentDockIconMarqueeCyclesRemaining <= 0) {
-      parkDevelopmentDockIconOnStaticFrame()
-      return
-    }
-    developmentDockIconFrameIndex = 0
-  }
-
-  const frame = getDecodedDevelopmentDockIconFrame(developmentDockIconFrameIndex)
-  if (frame) app.dock.setIcon(frame)
-}
-
-// Frames decode from disk once, spread across the first cycle's ticks;
-// afterwards the marquee costs one setIcon per tick.
-function getDecodedDevelopmentDockIconFrame(frameIndex: number): NativeImage | null {
-  const cachedFrame = developmentDockIconDecodedFrames[frameIndex]
-  if (cachedFrame) return cachedFrame
-
-  const icon = nativeImage.createFromPath(developmentDockIconFramePaths[frameIndex])
-  if (icon.isEmpty()) return null
-
-  const decodedFrame = icon.resize({
-    width: DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
-    height: DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
-  })
-  developmentDockIconDecodedFrames[frameIndex] = decodedFrame
-  return decodedFrame
-}
-
-function stopDevelopmentDockIconMarqueeIfInactive(): void {
-  // Blur fires while focus moves between this instance's own windows;
-  // only park once the switch settles outside the app.
-  setTimeout(() => {
-    if (BrowserWindow.getAllWindows().some((window) => window.isFocused())) return
-
-    parkDevelopmentDockIconOnStaticFrame()
-  }, 0)
-}
-
-function parkDevelopmentDockIconOnStaticFrame(): void {
-  stopDevelopmentDockIconMarquee()
-  if (developmentDockIconStaticPath) {
-    setDevelopmentDockIconFrame(developmentDockIconStaticPath)
-  }
-}
-
-function stopDevelopmentDockIconMarquee(): void {
-  if (!developmentDockIconMarqueeTimer) return
-
-  clearInterval(developmentDockIconMarqueeTimer)
-  developmentDockIconMarqueeTimer = null
+  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp')))
 }
 
 function setDevelopmentDockIconFrame(iconPath: string): void {
@@ -3777,6 +4225,50 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
   if (!icon.isEmpty()) {
     app.dock.setIcon(icon.resize({ width: 512, height: 512 }))
   }
+}
+
+// Agent-harness seed hook: when INSPECTOR_HARNESS_IMPORT_CHROME_PROFILE points at
+// a Chrome profile dir, import its cookies into the default profile (the one the
+// harness agent operates in), record a sentinel, and exit — so the harness can
+// build one logged-in seed profile and clone it per worker. Gated on the harness
+// flag so it can never run in a normal session.
+async function runHarnessChromeCookieSeedIfRequested(): Promise<boolean> {
+  const chromeProfilePath = process.env.INSPECTOR_HARNESS_IMPORT_CHROME_PROFILE?.trim()
+  if (!chromeProfilePath || process.env.INSPECTOR_AGENT_HARNESS !== '1') return false
+  const sentinelPath = join(app.getPath('userData'), '.harness-chrome-import.json')
+  try {
+    const defaultProfile = ensureDefaultProfile(profileRegistry)
+    const cookieDbPath = getChromiumCookiePathForProfile(chromeProfilePath)
+    if (!cookieDbPath) throw new Error(`No Chrome cookie DB found under ${chromeProfilePath}`)
+    const result = await importCookiesToProfile({
+      sourceBrowser: 'chrome',
+      sourceProfilePath: chromeProfilePath,
+      cookieDbPath,
+      profile: defaultProfile,
+    })
+    writeFileSync(sentinelPath, JSON.stringify({
+      ok: true,
+      profileId: defaultProfile.id,
+      partition: defaultProfile.partition,
+      importedCount: result.importedCount,
+      skippedCount: result.skippedCount,
+      warnings: result.warnings,
+    }, null, 2))
+    startupDebug('main:harness-chrome-cookies-imported', {
+      importedCount: result.importedCount,
+      skippedCount: result.skippedCount,
+      warningCount: result.warnings.length,
+    })
+  } catch (error) {
+    writeFileSync(sentinelPath, JSON.stringify({
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }, null, 2))
+    startupDebug('main:harness-chrome-cookies-failed', {
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+  return true
 }
 
 app.whenReady().then(async () => {
@@ -3794,6 +4286,12 @@ app.whenReady().then(async () => {
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
   ensureDefaultProfile(profileRegistry)
+  if (await runHarnessChromeCookieSeedIfRequested()) {
+    // Seed-builder run: cookies imported into the default profile and flushed to
+    // disk. Quit before opening any window so the harness can clone the seed.
+    app.quit()
+    return
+  }
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   startupDebug('main:profiles-and-internal-pages-prep', {
     hasStoredProfilesBeforeBootstrap,
@@ -3803,6 +4301,8 @@ app.whenReady().then(async () => {
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
+  await registerSolWebUiResourceBundlesForProfiles(profileRegistry.listProfiles())
+  startupDebug('main:sol-webui-resources-registered')
   await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())
   registerExtensionWindowCreateHandlers()
   registerExtensionPermissionRequestHandlers()
@@ -3827,11 +4327,13 @@ app.whenReady().then(async () => {
 
   void syncSentryUser()
   emitAgentAuthChanged()
+  scheduleHarnessModelCatalogRefresh()
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
   })
   onAgentAuthChanged(() => {
+    scheduleHarnessModelCatalogRefresh()
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
     })
@@ -3840,6 +4342,7 @@ app.whenReady().then(async () => {
     })
   })
   onAgentHarnessRegistryChanged(() => {
+    scheduleHarnessModelCatalogRefresh()
     broadcastSettingsPreferencesUpdated()
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
@@ -3861,7 +4364,6 @@ app.whenReady().then(async () => {
   })
   registerSettingsHandlers()
   registerBrowserShellDebugLogHandlers()
-  registerSplitContentViewInputHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
@@ -4044,6 +4546,16 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.handle(
+    BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+    (_event, request: BrowserShellReadTextFileRequest): Promise<BrowserShellReadTextFileResponse> =>
+      readBrowserShellTextFile(request),
+  )
+  ipcMain.handle(
+    BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
+    (_event, request: BrowserShellListWorkspaceFilesRequest): Promise<BrowserShellListWorkspaceFilesResponse> =>
+      listBrowserShellWorkspaceFiles(request),
+  )
+  ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
     async (event): Promise<BrowserShellPickProjectDirectoryResponse> => {
       const window = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
@@ -4223,6 +4735,46 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.handle(
+    CHAT_TURN_RESUME_ADVICE_CHANNEL,
+    async (_event, request: BrowserShellChatResumeAdviceRequest): Promise<BrowserShellChatResumeAdviceResponse> => {
+      try {
+        const { adviseChatResume } = await import('./lib/chat/chat-resume-advisor.ts')
+        return await adviseChatResume(request)
+      } catch (err) {
+        // Fail open: a broken advisor must never block sending.
+        return { warn: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
+    async (_event, request: BrowserShellChatResumeWarningDismissRequest): Promise<BrowserShellChatResumeWarningDismissResponse> => {
+      try {
+        const { dismissChatResumeWarning } = await import('./lib/chat/chat-resume-advisor.ts')
+        return dismissChatResumeWarning(request)
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_BACKGROUND_TASK_STOP_CHANNEL,
+    async (_event, request: BrowserShellChatBackgroundTaskStopRequest): Promise<BrowserShellChatBackgroundTaskStopResponse> => {
+      try {
+        const conversationId = request?.conversationId ?? ''
+        const taskId = request?.taskId ?? ''
+        if (!conversationId || !taskId) return { status: 'unreachable', error: 'Missing conversation or task id.' }
+        // Background-task registries are a Claude Code concept today; the
+        // session manager answers 'unreachable' for conversations it does not
+        // own, which is also the honest answer for other providers.
+        const { claudeCodeSessionManager } = await import('./lib/claude-code/session-manager.ts')
+        return { status: await claudeCodeSessionManager.stopBackgroundTask(conversationId, taskId) }
+      } catch (err) {
+        return { status: 'unreachable', error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
     CHAT_BLOB_GET_CHANNEL,
     (_event, request: BrowserShellChatBlobGetRequest): BrowserShellChatBlobGetResponse => {
       try {
@@ -4300,6 +4852,7 @@ app.whenReady().then(async () => {
     },
   )
   registerFindInPageHandlers()
+  registerWarmNewtabSurfaceHandlers()
   registerOmnibarOverlayHandlers()
   registerWindowDragHandlers()
   registerTabSearchHandlers()
@@ -4309,6 +4862,24 @@ app.whenReady().then(async () => {
   registerTooltipHandlers()
   registerBrowserShortcuts({
     mainHandlers: {
+      'tabs.new': (options) => {
+        const window = focusedBrowserShellWindowForShortcut(options)
+        if (!window) return
+        // A focused terminal owns Cmd+T for both keyboard and menu sources:
+        // the renderer handler routes the shortcut into the terminal.
+        if (isBrowserTabShortcutTerminalFocused(window.id)) {
+          dispatchBrowserShortcut('tabs.new', {
+            source: options.source,
+            targetWindow: window,
+          })
+          return
+        }
+        if (options.source === 'menu') {
+          createNativeBlankBrowserTab(window)
+          return
+        }
+        scheduleNativeBlankBrowserTabShortcut(window)
+      },
       'app.open-settings': () => {
         openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })
       },

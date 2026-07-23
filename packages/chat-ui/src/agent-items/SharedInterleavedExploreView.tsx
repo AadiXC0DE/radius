@@ -1,6 +1,7 @@
 import * as React from 'react'
 import clsx from 'clsx'
 import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react'
+import { Claude } from '@lobehub/icons'
 import type {
   AgentEventItem,
   InterleavedExploreItem,
@@ -12,6 +13,9 @@ import {
   fileFromShellReadCommand,
   isShellSedCommand,
   isMcpTool,
+  isQuestionItem,
+  isSkillItem,
+  isSubagentItem,
   meaningfulToolLabel,
   searchQueryFromShellCommand,
   shellArgCommand,
@@ -54,7 +58,7 @@ function isToolVisible(tool: ToolItem): boolean {
 
 function extractTaskDescription(items: InterleavedItem[]): string | null {
   const taskTool = items.find(
-    (item): item is ToolItem => item.kind === 'tool' && item.toolName?.toLowerCase() === 'task',
+    (item): item is ToolItem => item.kind === 'tool' && isSubagentItem(item.tool, item.toolName),
   )
   if (!taskTool) return null
   const payload = taskTool.payload as Record<string, unknown> | undefined
@@ -65,7 +69,7 @@ function extractTaskDescription(items: InterleavedItem[]): string | null {
   return cleaned || null
 }
 
-type WorkVerb = 'created' | 'edited' | 'deleted' | 'explored' | 'searched' | 'listed' | 'ran' | 'called' | 'fetched' | 'used'
+type WorkVerb = 'created' | 'edited' | 'deleted' | 'explored' | 'searched' | 'listed' | 'ran' | 'called' | 'fetched' | 'used' | 'asked'
 
 type WorkSummaryCounts = {
   created: number
@@ -79,6 +83,7 @@ type WorkSummaryCounts = {
   browser: number
   mcp: number
   skills: number
+  questions: number
   other: number
   runningCreated: number
   runningEdited: number
@@ -91,6 +96,7 @@ type WorkSummaryCounts = {
   runningBrowser: number
   runningMcp: number
   runningSkills: number
+  runningQuestions: number
   runningOther: number
 }
 
@@ -135,6 +141,7 @@ const EMPTY_COUNTS: WorkSummaryCounts = {
   browser: 0,
   mcp: 0,
   skills: 0,
+  questions: 0,
   other: 0,
   runningCreated: 0,
   runningEdited: 0,
@@ -147,6 +154,7 @@ const EMPTY_COUNTS: WorkSummaryCounts = {
   runningBrowser: 0,
   runningMcp: 0,
   runningSkills: 0,
+  runningQuestions: 0,
   runningOther: 0,
 }
 
@@ -176,6 +184,8 @@ function sentenceVerb(verb: WorkVerb, active: boolean): string {
       return active ? 'Fetching' : 'Fetched'
     case 'used':
       return active ? 'Using' : 'Used'
+    case 'asked':
+      return active ? 'Asking' : 'Asked'
   }
 }
 
@@ -275,6 +285,13 @@ function classifyTool(item: ToolItem): WorkDetail {
   const command = commandFromTool(item)
   const path = pathFromTool(item)
 
+  // A blocking user question (Claude Code AskUserQuestion): its own verb
+  // so the row reads "Asking/Asked a question" with the Claude mark
+  // instead of a terminal command row.
+  if (isQuestionItem(metadata, item.toolName)) {
+    return { key: item.key, verb: 'asked', label: 'a question', tool: item }
+  }
+
   if (isBrowserHarnessToolName(toolName)) {
     return {
       key: item.key,
@@ -354,7 +371,7 @@ function classifyTool(item: ToolItem): WorkDetail {
     }
   }
 
-  if (toolName === 'skill') {
+  if (isSkillItem(metadata, item.toolName)) {
     return { key: item.key, verb: 'used', label, tool: item }
   }
 
@@ -371,7 +388,7 @@ function buildWorkModel(items: InterleavedItem[]): WorkModel {
   const counts: WorkSummaryCounts = { ...EMPTY_COUNTS }
 
   for (const tool of tools) {
-    if (tool.toolName?.toLowerCase() === 'task') continue
+    if (isSubagentItem(tool.tool, tool.toolName)) continue
     const detail: WorkDetail = {
       ...classifyTool(tool),
       isRunning: tool.status === 'started' || tool.status === 'streaming',
@@ -389,6 +406,7 @@ function buildWorkModel(items: InterleavedItem[]): WorkModel {
     else if (detail.verb === 'fetched') isRunning ? counts.runningFetched += 1 : counts.fetched += 1
     else if (detail.verb === 'called') isRunning ? counts.runningMcp += 1 : counts.mcp += 1
     else if (detail.verb === 'used') isRunning ? counts.runningSkills += 1 : counts.skills += 1
+    else if (detail.verb === 'asked') isRunning ? counts.runningQuestions += 1 : counts.questions += 1
     else isRunning ? counts.runningOther += 1 : counts.other += 1
   }
 
@@ -476,6 +494,8 @@ function generateWorkSummary(model: WorkModel): string {
 
   pushSummaryPart(parts, 'ran', counts.commands, 'command')
   pushSummaryPart(parts, 'ran', counts.runningCommands, 'command', undefined, true)
+  pushSummaryPart(parts, 'asked', counts.questions, 'question')
+  pushSummaryPart(parts, 'asked', counts.runningQuestions, 'question', undefined, true)
   pushSummaryPart(parts, 'fetched', counts.fetched, 'page')
   pushSummaryPart(parts, 'fetched', counts.runningFetched, 'page', undefined, true)
   const browserDetails = model.details.filter(isBrowserHarnessDetail)
@@ -1032,9 +1052,19 @@ function MemoryReadDisclosure({ detail, active }: { detail: WorkDetail; active: 
   )
 }
 
+/**
+ * The Claude mark (same glyph as subagent rows) sized like the lucide
+ * activity icons; the interleaved row passes lucide-only props such as
+ * strokeWidth, which the mark ignores.
+ */
+function AskedQuestionIcon({ className }: { className?: string; strokeWidth?: number }) {
+  return <Claude size={14} className={className} />
+}
+
 function activityIconForDetail(detail: WorkDetail) {
   if (detail.isMemoryRead) return BookOpenText
   if (isBrowserHarnessDetail(detail)) return Globe
+  if (detail.verb === 'asked') return AskedQuestionIcon
   if (detail.tool?.tool?.protocol === 'mcp' || isMcpTool(detail.tool?.toolName)) return Layers
   if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted') return PencilLine
   if (detail.verb === 'fetched') return Globe
@@ -1065,6 +1095,9 @@ function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | u
 
   const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0
   if (hasMcpCalls) return Layers
+
+  const hasQuestions = model.counts.questions + model.counts.runningQuestions > 0
+  if (hasQuestions) return AskedQuestionIcon
 
   return SquareTerminal
 }
@@ -1299,21 +1332,33 @@ export function SharedInterleavedExploreView({
 
   if (!items.length || (!hasTools && !hasNonEmptyThinking)) return null
 
+  // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
+  // the actual reasoning text is never rendered, and the line vanishes once
+  // the reasoning completes (no persisted "Thought" trace).
+  const thinkingShimmer = (
+    <div
+      data-streaming-style-part="interleaved-thinking-inline"
+      className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+    >
+      <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
+        Thinking
+      </span>
+    </div>
+  )
+
+  // A group whose tools are all still invisible (started, args not yet
+  // streamed, nothing classified) has no title and no detail rows — render
+  // nothing instead of a bare activity icon flashing beside empty text. The
+  // header pops in the moment classification lands; live reasoning in the
+  // same group keeps the Thinking shimmer up so the transcript isn't blank
+  // while work is happening.
+  if (hasTools && !titlePrefix.trim() && !hasDetailRows) {
+    return isActive && hasNonEmptyThinking ? thinkingShimmer : null
+  }
+
   if (!hasTools && hasNonEmptyThinking) {
-    // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
-    // the actual reasoning text is never rendered, and the line vanishes once
-    // the reasoning completes (no persisted "Thought" trace).
     if (!isActive) return null
-    return (
-      <div
-        data-streaming-style-part="interleaved-thinking-inline"
-        className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
-      >
-        <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
-          Thinking
-        </span>
-      </div>
-    )
+    return thinkingShimmer
   }
 
   const summaryClassName = clsx(

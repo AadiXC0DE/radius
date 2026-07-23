@@ -20,7 +20,7 @@ export interface PermissionApprovalCardProps {
   item: ToolItem
 }
 
-function providerDisplayName(provider: string): string {
+export function providerDisplayName(provider: string): string {
   if (provider === 'claude-code') return 'Claude'
   if (provider === 'opencode') return 'OpenCode'
   if (provider === 'codex') return 'Codex'

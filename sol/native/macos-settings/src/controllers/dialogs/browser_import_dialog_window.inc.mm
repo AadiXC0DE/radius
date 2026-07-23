@@ -485,9 +485,10 @@
   [self adjustTrailingReturnGlyphForButton:importButton baselineOffset:-1.0];
   [passwordContent addSubview:importButton];
 
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   if (!isEmbeddedNuxPresentation) {
     [panel center];
+    SolAgentApplyWindowPlacement(panel);
   }
   [panel makeKeyAndOrderFront:nil];
   self.browserImportPanel = panel;

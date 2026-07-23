@@ -28,6 +28,24 @@ test('chat restore can identify in-place Sol Core chat routes from tab extras', 
   )
 })
 
+test('two bare restored chat tabs keep independent persisted bindings', () => {
+  const restored = [
+    {
+      tab: { url: 'sol://chat/' },
+      extras: { activeConversationId: 'chat:first' },
+    },
+    {
+      tab: { url: 'sol://chat/' },
+      extras: { activeConversationId: 'chat:second' },
+    },
+  ]
+
+  assert.deepEqual(
+    restored.map(({ tab, extras }) => resolveTabChatRestoreConversationId(tab, extras)),
+    ['chat:first', 'chat:second'],
+  )
+})
+
 test('tab selected chat ids are session-scoped when loading persisted chat state', () => {
   const storage = new Map<string, string>()
   const previousWindow = (globalThis as { window?: unknown }).window

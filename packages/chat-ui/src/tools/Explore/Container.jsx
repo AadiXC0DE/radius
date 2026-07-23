@@ -12,7 +12,9 @@ function getExploreToolType(item) {
     const toolType = detectToolTypeForItem(item);
     if (toolType === 'grep')
         return 'grep';
-    if (toolType === 'read')
+    // `skill` groups like `read`: skill loads were classified as plain reads
+    // before the kind existed, and their explore-view coalescing must not change.
+    if (toolType === 'read' || toolType === 'skill')
         return 'read';
     if (toolType === 'ls')
         return 'ls';

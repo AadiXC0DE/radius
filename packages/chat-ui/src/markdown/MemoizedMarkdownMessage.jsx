@@ -15,7 +15,10 @@ export const MemoizedMarkdownMessage = React.memo(function MemoizedMarkdownMessa
     const mergedComponents = React.useMemo(() => components ?? {}, [components]);
     if (!normalizedText)
         return null;
-    return (<div ref={containerRef} data-streaming={isStreaming ? 'streaming' : 'settled'} className={cn(variant === 'thinking'
+    return (<div ref={containerRef} data-streaming={isStreaming ? 'streaming' : 'settled'} className={cn(
+        // Break long unbreakable tokens (e.g. bare URLs) so they wrap
+        // instead of overflowing the transcript horizontally.
+        'break-words', variant === 'thinking'
             ? 'text-sm leading-relaxed text-(--chat-message-text)'
             : variant === 'compact'
                 ? 'text-xs leading-relaxed text-neutral-800 dark:text-neutral-200'

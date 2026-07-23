@@ -16,8 +16,11 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   const routingSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
   const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
-  assert.match(subscriptionSource, /forceNewConversation:\s*true/)
-  assert.match(subscriptionSource, /transitionInPlace:\s*true/)
+  assert.match(subscriptionSource, /initialMessage:/)
+  assert.match(subscriptionSource, /clientMessageId,/)
+  assert.match(routingSource, /const startChatInCurrentTab = React\.useCallback/)
+  assert.match(routingSource, /forceNewConversation: true/)
+  assert.match(routingSource, /transitionInPlace: true/)
   assert.match(routingSource, /forceNewConversation\?:\s*boolean/)
   assert.match(routingSource, /transitionInPlace\?:\s*boolean/)
   assert.match(routingSource, /import \{ flushSync \} from 'react-dom'/)
@@ -45,8 +48,69 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   assert.match(
     routingSource,
     /if \(options\.transitionInPlace\) \{[\s\S]*flushSync\(commitConversationSelection\)[\s\S]*\} else \{[\s\S]*commitConversationSelection\(\)[\s\S]*\}/,
-    'same-document start-chat must commit the conversation and pending seed before firing the page route-replaced event',
+    'same-document start-chat must commit the conversation before firing the page route-replaced event',
   )
+  assert.match(
+    routingSource,
+    /setBrowserShellChatContext\([\s\S]*enqueuePageChatMessage\(context, initialMessage\)[\s\S]*const chatUrl = buildSolCoreChatPageUrl/,
+    'the initial message must enter the host queue before the in-place route transition',
+  )
+  assert.match(
+    routingSource,
+    /const context = resolveChatContext\(identity\)[\s\S]*if \(!context\) \{[\s\S]*throw new Error\('Chat context invariant failed for initial message'\)/,
+    'modern starts must fail the context invariant instead of losing envelope fields in a legacy seed',
+  )
+  assert.doesNotMatch(routingSource, /Defensive fallback/)
+  assert.match(routingSource, /setPendingSeedForBrowserTab\(browserTabId, null\)/)
+})
+
+test('fullscreen start submit is optimistic while delivery stays host-owned', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const queueSource = readSolSource(
+    'src/renderer/features/chat/host/browser-shell-queued-messages-store.ts',
+  )
+
+  assert.match(chatPageSource, /clientMessageId,\s*\n\s*displayText,\s*\n\s*runtime:/)
+  assert.match(chatPageSource, /setPendingUserMessages/)
+  assert.doesNotMatch(chatPageSource, /PendingStartSend/)
+  assert.doesNotMatch(chatPageSource, /pendingStartSendsRef/)
+  assert.match(queueSource, /export function enqueuePageChatMessage/)
+  assert.match(queueSource, /clientMessageId: message\.clientMessageId/)
+  assert.match(queueSource, /origin: 'page'/)
+})
+
+test('presentation seed cannot authorize a chat turn before Sol runtime state arrives', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const snapshotSource = readSolSource('src/renderer/internal-pages/newtab/use-newtab-snapshot.ts')
+
+  assert.match(
+    snapshotSource,
+    /const runtimeDefaultsAuthoritative = authoritativeSettingsApplied \|\| hostGlobalApplied/,
+  )
+  assert.match(
+    chatPageSource,
+    /const runtimeSelectionAuthoritative = runtimeDefaultsAuthoritative \|\| Boolean\(snapshot\?\.runtime\)/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!runtimeSelectionAuthoritative\) \{\s*return false\s*\}/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!info \|\| !runtimeSelectionAuthoritative\) return[\s\S]*setPrelaunchSubmit\(null\)/,
+  )
+})
+
+test('fullscreen start transition respects reduced motion', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+
+  assert.match(chatPageSource, /matchMedia\?\.\('\(prefers-reduced-motion: reduce\)'\)\.matches/)
+  assert.match(chatPageSource, /requestAnimationFrame\(\(\) => \{/)
+  assert.match(chatPageSource, /document\.getAnimations\(\)\.filter/)
+  assert.match(chatPageSource, /Promise\.all\(lifts\.map/)
+  assert.match(chatPageSource, /completionStates\.some\(Boolean\)/)
+  assert.match(chatPageSource, /requestAnimationFrame\(\(\) => resolveFromLiftAnimation\(true\)\)/)
+  assert.match(chatPageSource, /lift\.finished\.then\(/)
 })
 
 test('blank Sol Core chat start surface keeps a fallback terminal dock identity', () => {
@@ -68,7 +132,7 @@ test('blank Sol Core chat start surface keeps a fallback terminal dock identity'
   assert.doesNotMatch(chatPageSource, /const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'/)
 })
 
-test('Sol Core chat page owns the former newtab UI and conversation chats', () => {
+test('Sol Core chat page owns the newtab UI and conversation chats', () => {
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
   const mainSource = readSolSource('src/main/index.ts')
@@ -96,7 +160,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /<ChatSurfaceCore/)
   assert.match(chatPageSource, /<ChatScrollableTranscript/)
   assert.match(chatPageSource, /<ChatComposerCore/)
-  assert.match(chatPageSource, /useNewtabSnapshot\(info\)/)
+  assert.match(chatPageSource, /useNewtabSnapshot\(info, BOOTSTRAP_PRESENTATION_SEED\)/)
   assert.match(chatPageSource, /NEWTAB_GLOBAL_SNAPSHOT_CHANNEL/)
   assert.match(chatPageSource, /NEWTAB_TAB_SNAPSHOT_CHANNEL/)
   assert.match(chatPageSource, /ProjectDropdown/)
@@ -242,7 +306,11 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(inputFrameHeightSource, /const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX/)
   assert.match(inputFrameHeightSource, /restingInputBottom/)
   assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*325ms/)
-  assert.match(urlSource, /buildSolCoreExtensionSurfaceUrl\('chat'/)
+  assert.match(urlSource, /export const NEWTAB_URL = 'sol:\/\/chat\/'/)
+  assert.match(urlSource, /return url\.hostname === 'chat' && !url\.searchParams\.has\('id'\)/)
+  assert.match(urlSource, /const solCoreChatUrl = buildSolCoreSurfaceUrl\('chat'/)
+  assert.doesNotMatch(urlSource, /const solCoreNewtabUrl = buildSolCoreSurfaceUrl\('newtab'/)
+  assert.match(urlSource, /buildSolCoreSurfaceUrl\('chat'/)
   assert.match(mainSource, /await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)/)
   assert.doesNotMatch(mainSource, /registerInternalPagesForAllProfiles/)
   assert.match(buildInternalPagesSource, /sol-core-surfaces/)
@@ -384,7 +452,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /'chat:snapshot': channel<ChatPageSnapshot>/)
   assert.match(chatPageSource, /installSolCoreSurfaceBrowserShellShim\(\)/)
   assert.match(chatPageSource, /function getSolCoreChatApi/)
-  assert.match(chatPageSource, /postChatCommand\(\{ type: 'ready', chatId \}\)/)
+  assert.match(chatPageSource, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
   assert.match(chatPageSource, /chatApi\.onSnapshot/)
   assert.match(chatPageSource, /post\('chat:command', command\)/)
   assert.match(chatPageSource, /pendingUserMessages/)

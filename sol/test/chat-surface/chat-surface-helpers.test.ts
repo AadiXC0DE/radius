@@ -19,6 +19,7 @@ import {
   getLastRetryableUserMessageText,
   getLastUserText,
   getPropagatedProviderErrorMessage,
+  resolvePendingReplacementIndex,
   shouldOfferCompletedPlanReply,
   type UserMessageEntry,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
@@ -811,4 +812,54 @@ test('findErrorRetryUserMessageEntry retries the root message for a steered fail
   ]
 
   assert.equal(findErrorRetryUserMessageEntry(entries, 3)?.messageIndex, 1)
+})
+
+test('resolvePendingReplacementIndex surfaces the boundary only for a pre-stream resubmit', () => {
+  // The intended window: a resubmit whose replacement turn does not exist yet.
+  assert.equal(
+    resolvePendingReplacementIndex({ kind: 'resubmit', phase: 'preflighting', activeTurnIndex: 3 }),
+    3,
+  )
+  assert.equal(
+    resolvePendingReplacementIndex({ kind: 'resubmit', phase: 'submitted', activeTurnIndex: 3 }),
+    3,
+  )
+})
+
+test('resolvePendingReplacementIndex never arms a boundary for an ordinary send', () => {
+  // Every send carries its own turn index on the lifecycle; none of its phases
+  // may translate that into a destructive replacement boundary.
+  for (const phase of ['preflighting', 'submitted', 'streaming', 'error', 'idle'] as const) {
+    assert.equal(
+      resolvePendingReplacementIndex({ kind: 'send', phase, activeTurnIndex: 5 }),
+      null,
+      `send/${phase} must not surface a boundary`,
+    )
+  }
+})
+
+test('resolvePendingReplacementIndex withholds the boundary once streaming (turn-end race)', () => {
+  // Regression: endTurn nulls the sol turn store's activeTurnId while the
+  // legacy lifecycle can still read 'streaming'. Surfacing the index in that
+  // window emitted {activeTurnId: null, activeTurnIndex: K}, which the surface
+  // interprets as "prune every run at/after K" — blanking the turn that had
+  // just streamed. Once streaming, the store owns id+index; the fallback must
+  // stay null.
+  assert.equal(
+    resolvePendingReplacementIndex({ kind: 'resubmit', phase: 'streaming', activeTurnIndex: 3 }),
+    null,
+  )
+})
+
+test('resolvePendingReplacementIndex keeps the failed-card and idle guards', () => {
+  assert.equal(
+    resolvePendingReplacementIndex({ kind: 'resubmit', phase: 'error', activeTurnIndex: 3 }),
+    null,
+  )
+  assert.equal(
+    resolvePendingReplacementIndex({ kind: null, phase: 'idle', activeTurnIndex: null }),
+    null,
+  )
+  assert.equal(resolvePendingReplacementIndex(null), null)
+  assert.equal(resolvePendingReplacementIndex(undefined), null)
 })

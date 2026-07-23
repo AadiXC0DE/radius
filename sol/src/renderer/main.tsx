@@ -1,8 +1,21 @@
-import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
-import { createRoot } from 'react-dom/client'
-import App from '@renderer/app/App'
-import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
-import '@renderer/shared/styles/browser-shell.css'
+type StartupErrorSummary = {
+  name?: string
+  message: string
+  stack?: string
+}
+
+const RENDERER_IMPORT_STALL_MS = 8_000
+
+function summarizeStartupError(error: unknown): StartupErrorSummary {
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    }
+  }
+  return { message: String(error) }
+}
 
 function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
   const payload = {
@@ -22,7 +35,79 @@ function startupDebug(event: string, detail: Record<string, unknown> = {}): void
   }
 }
 
+function renderBootstrapFailure(error: unknown): void {
+  const appElement = document.getElementById('app')
+  if (!appElement) return
+
+  const summary = summarizeStartupError(error)
+  appElement.innerHTML = ''
+  const shell = document.createElement('main')
+  shell.className = 'sol-auth-splash'
+  shell.setAttribute('aria-label', 'Sol Browser failed to start')
+
+  const stack = document.createElement('div')
+  stack.style.display = 'grid'
+  stack.style.gap = '10px'
+  stack.style.maxWidth = '560px'
+  stack.style.padding = '24px'
+  stack.style.color = '#2f3437'
+  stack.style.fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+  stack.style.textAlign = 'center'
+
+  const title = document.createElement('div')
+  title.textContent = 'Sol could not finish loading.'
+  title.style.fontSize = '15px'
+  title.style.fontWeight = '600'
+
+  const detail = document.createElement('pre')
+  detail.textContent = summary.stack ?? summary.message
+  detail.style.margin = '0'
+  detail.style.maxHeight = '220px'
+  detail.style.overflow = 'auto'
+  detail.style.whiteSpace = 'pre-wrap'
+  detail.style.textAlign = 'left'
+  detail.style.fontSize = '11px'
+  detail.style.lineHeight = '1.4'
+  detail.style.color = '#586066'
+
+  stack.append(title, detail)
+  shell.append(stack)
+  appElement.append(shell)
+}
+
+async function importStartupModule<T>(label: string, load: () => Promise<T>): Promise<T> {
+  try {
+    const module = await load()
+    startupDebug('renderer:import:resolved', { label })
+    return module
+  } catch (error) {
+    startupDebug('renderer:import:failed', {
+      label,
+      error: summarizeStartupError(error),
+    })
+    const message = error instanceof Error ? error.message : String(error)
+    throw new Error(`Failed to import ${label}: ${message}`)
+  }
+}
+
 startupDebug('renderer:module-start')
+
+window.addEventListener('error', (event) => {
+  startupDebug('renderer:window-error', {
+    message: event.message,
+    filename: event.filename,
+    lineno: event.lineno,
+    colno: event.colno,
+    error: summarizeStartupError(event.error),
+  })
+})
+
+window.addEventListener('unhandledrejection', (event) => {
+  startupDebug('renderer:unhandled-rejection', {
+    reason: summarizeStartupError(event.reason),
+  })
+})
+
 document.addEventListener('readystatechange', () => {
   startupDebug('renderer:document-readystatechange')
 })
@@ -33,32 +118,96 @@ window.addEventListener('load', () => {
   startupDebug('renderer:window-load')
 })
 
-initSentryRenderer()
-startupDebug('renderer:sentry-initialized')
+async function bootstrapRenderer(): Promise<void> {
+  const startedAt = performance.now()
+  const importStallTimer = window.setTimeout(() => {
+    startupDebug('renderer:imports:still-pending', {
+      elapsedMs: Math.round(performance.now() - startedAt),
+      timeoutMs: RENDERER_IMPORT_STALL_MS,
+    })
+  }, RENDERER_IMPORT_STALL_MS)
 
-const appElement = document.getElementById('app')
-if (!appElement) {
-  startupDebug('renderer:missing-app-root')
-  throw new Error('Missing #app root for host renderer')
+  try {
+    startupDebug('renderer:imports:start')
+    const [
+      React,
+      { createRoot },
+      { default: App },
+      { SentryErrorBoundary },
+      { initSentryRenderer },
+    ] = await Promise.all([
+      importStartupModule('react', () => import('react')),
+      importStartupModule('react-dom/client', () => import('react-dom/client')),
+      importStartupModule('@renderer/app/App', () => import('@renderer/app/App')),
+      importStartupModule(
+        '@renderer/lib/observability/SentryErrorBoundary',
+        () => import('@renderer/lib/observability/SentryErrorBoundary'),
+      ),
+      importStartupModule(
+        '@renderer/lib/observability/sentry-runtime',
+        () => import('@renderer/lib/observability/sentry-runtime'),
+      ),
+      importStartupModule(
+        '@renderer/shared/styles/browser-shell.css',
+        () => import('@renderer/shared/styles/browser-shell.css'),
+      ),
+      importStartupModule(
+        '@renderer/shared/styles/auth-gate-assets.css',
+        () => import('@renderer/shared/styles/auth-gate-assets.css'),
+      ),
+    ]).then(([React, reactDomClient, App, sentryBoundary, sentryRuntime]) => [
+      React,
+      reactDomClient,
+      App,
+      sentryBoundary,
+      sentryRuntime,
+    ] as const)
+    window.clearTimeout(importStallTimer)
+    startupDebug('renderer:imports:resolved', {
+      elapsedMs: Math.round(performance.now() - startedAt),
+    })
+
+    initSentryRenderer()
+    startupDebug('renderer:sentry-initialized')
+
+    const appElement = document.getElementById('app')
+    if (!appElement) {
+      startupDebug('renderer:missing-app-root')
+      throw new Error('Missing #app root for host renderer')
+    }
+
+    startupDebug('renderer:root-create-start', {
+      appElementChildCount: appElement.childElementCount,
+    })
+    const root = createRoot(appElement)
+    startupDebug('renderer:root-render-start')
+    root.render(
+      React.createElement(
+        SentryErrorBoundary,
+        { boundaryName: 'host-renderer' },
+        React.createElement(App),
+      ),
+    )
+    startupDebug('renderer:root-render-scheduled')
+    queueMicrotask(() => {
+      startupDebug('renderer:microtask-after-root-render')
+    })
+    requestAnimationFrame(() => {
+      startupDebug('renderer:first-animation-frame', {
+        appElementChildCount: appElement.childElementCount,
+        bodyChildCount: document.body.childElementCount,
+      })
+    })
+  } catch (error) {
+    window.clearTimeout(importStallTimer)
+
+    startupDebug('renderer:bootstrap:failed', {
+      elapsedMs: Math.round(performance.now() - startedAt),
+      error: summarizeStartupError(error),
+    })
+    console.error('[browser-shell:startup] renderer bootstrap failed', error)
+    renderBootstrapFailure(error)
+  }
 }
 
-startupDebug('renderer:root-create-start', {
-  appElementChildCount: appElement.childElementCount,
-})
-const root = createRoot(appElement)
-startupDebug('renderer:root-render-start')
-root.render(
-  <SentryErrorBoundary boundaryName="host-renderer">
-    <App />
-  </SentryErrorBoundary>,
-)
-startupDebug('renderer:root-render-scheduled')
-queueMicrotask(() => {
-  startupDebug('renderer:microtask-after-root-render')
-})
-requestAnimationFrame(() => {
-  startupDebug('renderer:first-animation-frame', {
-    appElementChildCount: appElement.childElementCount,
-    bodyChildCount: document.body.childElementCount,
-  })
-})
+void bootstrapRenderer()

@@ -46,6 +46,31 @@ test('active contentview registry can resolve a cell without activating it', () 
   unsubscribe()
 })
 
+test('active contentview registry hands off between cells without an intermediate null notification', () => {
+  const registry = createActiveContentViewRegistry()
+  const first = { id: 'first-view' } as unknown as ContentViewElement
+  const second = { id: 'second-view' } as unknown as ContentViewElement
+  const emitted: Array<ContentViewElement | null> = []
+
+  registry.bind('first-cell', first)
+  registry.setActiveCellId('first-cell')
+  const unsubscribe = registry.subscribeActiveChange((element) => {
+    emitted.push(element)
+  })
+
+  registry.setActiveCellId('second-cell', { deferNotificationUntilBound: true })
+  assert.equal(registry.getActiveCellId(), 'second-cell')
+  assert.equal(registry.getActive(), null)
+  assert.deepEqual(emitted, [])
+
+  registry.bind('first-cell', null)
+  registry.bind('second-cell', second)
+
+  unsubscribe()
+  assert.equal(registry.getActive(), second)
+  assert.deepEqual(emitted, [second])
+})
+
 test('active contentview registry resolves a bound cell from a client point', () => {
   const registry = createActiveContentViewRegistry()
   const left = contentViewWithRect({ left: 0, top: 0, right: 200, bottom: 300, width: 200, height: 300 })

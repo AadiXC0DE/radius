@@ -666,9 +666,7 @@
   min-width: 0;
   min-height: 100vh;
   overflow: hidden;
-  background:
-    linear-gradient(90deg, rgb(255 255 255 / 0.2), transparent 18%),
-    url('../../../../../packages/brand/src/assets/imagery/ocean_waves_auth.png') center / cover no-repeat;
+  background: linear-gradient(135deg, #eef4ff 0%, #f7f9fc 42%, #e9eff7 100%);
 }
 
 .sol-auth-gate__image-pane::before {
@@ -676,7 +674,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: url('../../../../../packages/brand/src/assets/materials/cardboard_paper_texture.png') center / cover repeat;
+  background: none;
   mix-blend-mode: soft-light;
   opacity: 0.42;
   pointer-events: none;
@@ -690,7 +688,7 @@
   z-index: 1;
   width: clamp(112px, 13vw, 180px);
   aspect-ratio: 1;
-  background: url('../../../../../packages/brand/src/assets/logos/round-logo-on-white.png') center / contain no-repeat;
+  background: none;
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
@@ -2112,20 +2110,20 @@ html, body, #app {
 
 .password-save-prompt {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   grid-template-areas:
     'icon copy'
     '. actions';
-  column-gap: 14px;
-  row-gap: 16px;
-  width: min(318px, calc(100vw - 48px));
-  padding: 20px 22px 18px;
-  border: 1px solid rgba(15, 23, 42, 0.12);
-  border-radius: 8px;
+  column-gap: 18px;
+  row-gap: 28px;
+  width: min(455px, calc(100vw - 48px));
+  padding: 28px 28px 24px;
+  border: 0.5px solid #dcdbe2;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.98);
   color: #202124;
   box-shadow:
-    0 22px 54px rgba(15, 23, 42, 0.24),
+    0 28px 70px rgba(15, 23, 42, 0.20),
     0 2px 8px rgba(15, 23, 42, 0.12);
   font-family: var(--sol-font-sans);
 }
@@ -2135,9 +2133,9 @@ html, body, #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
   background: #eef0f3;
   color: #34363a;
 }
@@ -2150,7 +2148,7 @@ html, body, #app {
 .password-save-prompt__copy h2 {
   margin: 0;
   color: #202124;
-  font-size: 13px;
+  font-size: 15.5px;
   font-weight: 700;
   line-height: 1.25;
 }
@@ -2158,7 +2156,7 @@ html, body, #app {
 .password-save-prompt__copy p {
   margin: 8px 0 0;
   color: #3c4043;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
 }
@@ -2176,7 +2174,7 @@ html, body, #app {
   display: flex;
   min-width: 0;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
 }
 
 .password-save-prompt__button {
@@ -2185,30 +2183,45 @@ html, body, #app {
   align-items: center;
   justify-content: center;
   min-width: 0;
-  height: 28px;
+  height: 34px;
   gap: 6px;
   border: 0;
-  border-radius: 8px;
-  padding: 0 12px;
-  font-size: 12px;
-  font-weight: 700;
+  border-radius: 10px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .password-save-prompt__button--secondary {
-  background: #f1f3f4;
-  color: #303134;
+  background: #f4f4f5;
+  color: #4e5258;
+}
+
+.password-save-prompt__button--wide {
+  min-width: 166px;
+  padding-inline: 22px;
 }
 
 .password-save-prompt__button--secondary:hover {
-  background: #e7eaee;
+  background: #e9e9ec;
 }
 
 .password-save-prompt__button--primary {
+  min-width: 112px;
   background: #202124;
   color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.password-save-prompt__return-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  margin-left: 1px;
 }
 
 .password-save-prompt__button--primary:hover {
@@ -2512,6 +2525,10 @@ html, body, #app {
   transform: translateY(var(--internal-chat-start-input-translate-y));
 }
 
+.internal-chat-surface--start[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-accessory-placement='bottom-right'] {
+  transform: translateY(var(--internal-chat-start-input-translate-y));
+}
+
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):hover,
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):focus-visible {
   background: var(--newtab-control-hover-bg);
@@ -2721,6 +2738,15 @@ html, body, #app {
   animation:
     internalChatStartLogoEnter var(--internal-chat-start-motion-duration, 325ms)
     var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+/* Settled still frame: the boot shell and the app's boot-shell hydration
+   mount render the start screen with no entrance motion — the page must look
+   identical from its very first paint through hydration. Genuine in-app
+   returns to the start surface keep the enter animation. */
+.internal-chat-start-screen--settled .internal-chat-start-logo,
+.internal-chat-start-screen--settled.internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo {
+  animation: none;
 }
 
 .internal-chat-start-screen--exiting .internal-chat-start-logo {
@@ -3719,9 +3745,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__header,
-.tabs-sidebar__pinned-section,
-.tabs-sidebar__scroll-area,
-.tabs-sidebar__footer {
+.tabs-sidebar__pinned-section {
   box-sizing: border-box;
   width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
@@ -3806,14 +3830,17 @@ html, body, #app {
 
 .tabs-sidebar__scroll-area {
   -webkit-app-region: no-drag;
+  box-sizing: border-box;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   position: relative;
   scrollbar-width: none;
   transition: opacity 120ms ease;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   -webkit-overflow-scrolling: touch;
 }
 
@@ -4064,6 +4091,10 @@ html, body, #app {
     padding 160ms var(--sidebar-motion-ease);
 }
 
+.tabs-sidebar__pinned-section[data-sidebar-pinned-runtime-section='true'] {
+  transition: opacity 120ms ease;
+}
+
 .tabs-sidebar__pinned-section:not([data-empty='true']) {
   margin-bottom: var(--tabs-sidebar-pinned-anchor-margin, -6px);
 }
@@ -4139,7 +4170,6 @@ html, body, #app {
     background-color var(--sidebar-motion-fast-duration) ease,
     border-color var(--sidebar-motion-fast-duration) ease,
     box-shadow 140ms ease,
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     transform 140ms var(--sidebar-motion-ease);
 }
 
@@ -4176,7 +4206,6 @@ html, body, #app {
   transition:
     border-color var(--sidebar-motion-fast-duration) ease,
     box-shadow 140ms ease,
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     transform 140ms var(--sidebar-motion-ease);
 }
 
@@ -4270,12 +4299,18 @@ html, body, #app {
 }
 
 .tabs-sidebar__pinned-groups-section {
+  --tabs-sidebar-pinned-groups-model-height: 0px;
+
   box-sizing: border-box;
   display: flex;
   position: relative;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
+  height: var(
+    --tabs-sidebar-pinned-groups-runtime-height,
+    var(--tabs-sidebar-pinned-groups-model-height)
+  );
   min-height: 0;
   margin: 8px 0 0;
   padding: 0 var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
@@ -4503,7 +4538,10 @@ html, body, #app {
 .tabs-sidebar__section-boundary {
   --tabs-sidebar-section-boundary-color: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
   position: absolute;
-  top: var(--tabs-sidebar-section-boundary-y, 0);
+  top: var(
+    --tabs-sidebar-section-boundary-runtime-y,
+    var(--tabs-sidebar-section-boundary-y, 0)
+  );
   right: 0;
   left: 0;
   height: 0;
@@ -4554,6 +4592,13 @@ html, body, #app {
     height var(--sidebar-motion-collapse-duration) var(--sidebar-motion-ease),
     margin var(--sidebar-motion-collapse-duration) var(--sidebar-motion-ease),
     opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease);
+}
+
+.tabs-sidebar__virtual-spacer {
+  flex: 0 0 auto;
+  list-style: none;
+  margin: 0;
+  pointer-events: none;
 }
 
 .tabs-sidebar__item[data-row-kind='phantom'] {
@@ -4621,7 +4666,6 @@ html, body, #app {
     box-shadow 160ms var(--sidebar-motion-ease),
     color var(--sidebar-motion-fast-duration) ease,
     height 180ms var(--sidebar-motion-ease),
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     padding 180ms var(--sidebar-motion-ease);
 }
 
@@ -4713,8 +4757,8 @@ html, body, #app {
 }
 
 .tabs-sidebar__tab[data-in-group='true'] .tabs-sidebar__favicon img {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):hover,
@@ -4778,7 +4822,6 @@ html, body, #app {
     box-shadow 160ms var(--sidebar-motion-ease),
     color var(--sidebar-motion-fast-duration) ease,
     height 180ms var(--sidebar-motion-ease),
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     padding 180ms var(--sidebar-motion-ease);
 }
 
@@ -4844,7 +4887,7 @@ html, body, #app {
   height: var(--tabs-sidebar-drag-height, var(--sidebar-row-height));
   z-index: 1000;
   pointer-events: none;
-  contain: layout paint style;
+  contain: layout style;
   transform: translate3d(var(--tabs-sidebar-drag-x, 0px), var(--tabs-sidebar-drag-y, 0px), 0);
   will-change: transform, width, height;
   transition:
@@ -4853,7 +4896,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__drag-ghost > .tabs-sidebar__tab {
-  border: 1px solid transparent;
+  border: 0;
   box-shadow:
     0 1px 1px rgba(15, 23, 42, 0.06),
     0 2px 5px rgba(15, 23, 42, 0.05);
@@ -4870,7 +4913,7 @@ html, body, #app {
 .tabs-sidebar__drag-ghost[data-shape='pinned'] > .tabs-sidebar__tab {
   justify-content: center;
   padding: 0;
-  border-color: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
   border-radius: var(--tabs-sidebar-pinned-radius, 11px);
   background:
     color-mix(in srgb, var(--window-c-tab-hover-bg) 76%, rgba(15, 23, 42, 0.04));
@@ -4913,14 +4956,13 @@ html, body, #app {
     width 120ms var(--sidebar-motion-ease);
 }
 
-.tabs-sidebar__drag-ghost .tabs-sidebar__close,
 .tabs-sidebar__drag-ghost .tabs-sidebar__split-close {
   opacity: 0.7;
 }
 
 .tabs-sidebar__favicon img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   object-fit: cover;
   border-radius: 3px;
   pointer-events: none;
@@ -5244,6 +5286,7 @@ html, body, #app {
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__close,
 .tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__close,
 .tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__close,
+.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__close,
 .tabs-sidebar__tab:focus-within .tabs-sidebar__close {
   background: var(--tabs-sidebar-close-visible-bg, var(--tabs-sidebar-close-bg, transparent));
   opacity: 1;
@@ -5254,9 +5297,14 @@ html, body, #app {
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__trailing-status::before,
 .tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__trailing-status::before,
 .tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__trailing-status::before,
+.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__trailing-status::before,
 .tabs-sidebar__tab:focus-within .tabs-sidebar__trailing-status::before {
   opacity: 1;
   visibility: visible;
+}
+
+.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__close {
+  pointer-events: none;
 }
 
 .tabs-sidebar__close:hover,
@@ -5488,7 +5536,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-toggle {
-  cursor: pointer;
+  cursor: default;
 }
 
 .tabs-sidebar__group-menu {
@@ -5823,6 +5871,13 @@ html, body, #app {
   overflow: hidden;
 }
 
+/* A partial-leaf drag hides only the dragged segment at origin: the drag
+   ghost owns that leaf's visual while the residual segment stays in place. */
+.tabs-sidebar__split-segment[data-dragging='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .tabs-sidebar__split-focus {
   --tab-audio-inline-gap: 4px;
   display: flex;
@@ -5945,10 +6000,13 @@ html, body, #app {
 }
 
 .tabs-sidebar__footer {
+  box-sizing: border-box;
   position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   /* Match the tab list's horizontal inset so the New Tab row lines up
    * with the tab rows above it. The component renders this row inline
    * while the list bottom is visible, then as a bottom section once
@@ -6598,8 +6656,8 @@ html, body, #app {
 }
 
 .horizontal-pinned-tab__favicon img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 4px;
   object-fit: cover;
   -webkit-user-drag: none;
@@ -8814,16 +8872,27 @@ button.tab-audio-indicator {
   color: var(--chat-input-placeholder, var(--theme-fg-disabled));
 }
 
-[data-chat-input-shell] .chat-input-scroll.ProseMirror a {
+[data-chat-input-shell] .chat-input-scroll.ProseMirror a,
+.user-message-editor .chat-input-scroll.ProseMirror a {
   color: #1683ff;
   text-decoration-line: underline;
   text-underline-offset: 2px;
+}
+
+[data-chat-input-shell] .chat-input-scroll.ProseMirror a,
+.user-message-editor .chat-input-scroll.ProseMirror[contenteditable='true'] a {
   cursor: text;
 }
 
 :root[data-theme='dark'] [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
-.dark [data-chat-input-shell] .chat-input-scroll.ProseMirror a {
+:root[data-theme='dark'] .user-message-editor .chat-input-scroll.ProseMirror a,
+.dark [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
+.dark .user-message-editor .chat-input-scroll.ProseMirror a {
   color: #4ea1ff;
+}
+
+.user-message-editor .chat-input-scroll.ProseMirror:not([contenteditable='true']) a {
+  cursor: pointer;
 }
 
 /* TipTap mention chip layout (inline-flex pill) used by both the input and
@@ -9118,6 +9187,24 @@ button.tab-audio-indicator {
   white-space: nowrap;
 }
 
+/* Section headings render inside the scrollable list (the menu can hold a
+   "Commands" section above "Skills"); follow-on sections get breathing room. */
+.browser-shell-skill-menu-list .browser-shell-skill-menu-heading {
+  padding: 6px 6px 4px;
+}
+
+.browser-shell-skill-menu-list .browser-shell-skill-menu-heading.is-follow-on {
+  margin-top: 4px;
+}
+
+.browser-shell-skill-menu-item.is-disabled {
+  opacity: 0.45;
+}
+
+.browser-shell-skill-menu-item.is-disabled:hover {
+  background: transparent;
+}
+
 .browser-shell-skill-menu-empty {
   padding: 8px 6px;
   color: #9f9f9f;
@@ -9175,6 +9262,12 @@ button.tab-audio-indicator {
 :root[data-theme='dark'] .browser-shell-skill-menu-item.is-selected,
 .dark .browser-shell-skill-menu-item.is-selected {
   background: #171717;
+}
+
+:root.dark .browser-shell-skill-menu-item.is-disabled:hover,
+:root[data-theme='dark'] .browser-shell-skill-menu-item.is-disabled:hover,
+.dark .browser-shell-skill-menu-item.is-disabled:hover {
+  background: transparent;
 }
 
 :root.dark .browser-shell-skill-menu-fade,

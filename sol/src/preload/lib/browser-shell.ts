@@ -1,4 +1,4 @@
-import { ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type {
   BeginTearOutPreviewLiftRequest,
   BeginTearOutPreviewRequest,
@@ -62,6 +62,10 @@ import type {
 } from '@shared/tabs/tab-switcher'
 import type { TabSwitcherInputEvent } from '@shared/tabs/tab-switcher'
 import {
+  SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL,
+  type SidebarDragDebugMarkerEvent,
+} from '@shared/tabs/sidebar-drag-debug'
+import {
   TAB_SWITCHER_END_CHANNEL,
   TAB_SWITCHER_INPUT_EVENT,
   TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL,
@@ -79,12 +83,24 @@ import {
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
   BROWSER_SHELL_FOCUS_HOST_CHANNEL,
+  BROWSER_SHORTCUT_RUN_CHANNEL,
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
+  BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL,
   type BrowserKeybindingsSnapshot,
+  type BrowserTabShortcutFocusState,
   type BrowserShortcutConflictPolicy,
   type BrowserShortcutId,
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
+import {
+  WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
+  WARM_NEWTAB_ADOPT_RESULT_CHANNEL,
+  WARM_NEWTAB_AVAILABILITY_CHANNEL,
+  isWarmNewtabSurfaceDisabled,
+  type WarmNewtabAdoptRequestPayload,
+  type WarmNewtabAdoptResultPayload,
+  type WarmNewtabAvailabilityPayload,
+} from '@shared/tabs/warm-newtab-surface'
 import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
@@ -137,7 +153,13 @@ import {
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
 import {
+  BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
+  BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
   FILE_DIALOG_SHOW_CHANNEL,
+  type BrowserShellListWorkspaceFilesRequest,
+  type BrowserShellListWorkspaceFilesResponse,
+  type BrowserShellReadTextFileRequest,
+  type BrowserShellReadTextFileResponse,
   type BrowserShellFileDialogRequest,
   type BrowserShellFileDialogResponse,
 } from '@shared/files/contracts'
@@ -252,11 +274,6 @@ import {
   type BrowserShellPagePopupCompletedEvent,
 } from '@shared/tabs/page-popup'
 import {
-  SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
-  type SplitContentViewClickThroughRequest,
-  type SplitContentViewClickThroughResponse,
-} from '@shared/tabs/split-contentview-input'
-import {
   DOWNLOADS_CANCEL_CHANNEL,
   DOWNLOADS_CLEAR_CHANNEL,
   DOWNLOADS_CLOSE_NATIVE_POPOVER_CHANNEL,
@@ -306,6 +323,9 @@ import {
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+  CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_BACKGROUND_TASK_STOP_CHANNEL,
+  CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
   CHAT_CONVERSATION_TITLE_UPDATED_EVENT,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
@@ -330,6 +350,12 @@ import {
   type BrowserShellChatTurnEventsPayload,
   type BrowserShellChatTurnHydrateRequest,
   type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatResumeAdviceRequest,
+  type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatBackgroundTaskStopRequest,
+  type BrowserShellChatBackgroundTaskStopResponse,
+  type BrowserShellChatResumeWarningDismissRequest,
+  type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatBlobGetRequest,
   type BrowserShellChatBlobGetResponse,
   type BrowserShellChatTurnResumeRequest,
@@ -585,26 +611,6 @@ import {
   NATIVE_BROWSER_SESSION_GET_WINDOW_CHANNEL,
   NATIVE_BROWSER_SESSION_GET_WINDOWS_CHANNEL,
   NATIVE_BROWSER_SESSION_SET_WINDOW_CHANNEL,
-  NATIVE_BROWSER_TABS_CHANGED_EVENT,
-  NATIVE_BROWSER_TABS_CLOSE_CHANNEL,
-  NATIVE_BROWSER_TABS_DUPLICATE_CHANNEL,
-  NATIVE_BROWSER_TABS_GET_SNAPSHOT_CHANNEL,
-  NATIVE_BROWSER_TABS_GO_BACK_CHANNEL,
-  NATIVE_BROWSER_TABS_GO_FORWARD_CHANNEL,
-  NATIVE_BROWSER_TABS_GROUP_CHANNEL,
-  NATIVE_BROWSER_TABS_MOVE_CHANNEL,
-  NATIVE_BROWSER_TABS_MOVE_GROUP_CHANNEL,
-  NATIVE_BROWSER_TABS_NAVIGATE_CHANNEL,
-  NATIVE_BROWSER_TABS_RELOAD_CHANNEL,
-  NATIVE_BROWSER_TABS_SET_ACTIVE_CHANNEL,
-  NATIVE_BROWSER_TABS_SET_AUTO_DISCARDABLE_CHANNEL,
-  NATIVE_BROWSER_TABS_SET_FROZEN_CHANNEL,
-  NATIVE_BROWSER_TABS_SET_HIGHLIGHTED_CHANNEL,
-  NATIVE_BROWSER_TABS_SET_MUTED_CHANNEL,
-  NATIVE_BROWSER_TABS_SET_PINNED_CHANNEL,
-  NATIVE_BROWSER_TABS_STOP_CHANNEL,
-  NATIVE_BROWSER_TABS_UNGROUP_CHANNEL,
-  NATIVE_BROWSER_TABS_UPDATE_GROUP_CHANNEL,
   type NativeBrowserCredentialChooseRequest,
   type NativeBrowserCredentialChooseResponse,
   type NativeBrowserCredentialFillRequest,
@@ -612,6 +618,7 @@ import {
   type NativeBrowserCredentialSuggestionsRequest,
   type NativeBrowserCredentialSuggestionsResponse,
   type NativeBrowserGroupTabsRequest,
+  type NativeBrowserTabGroupSnapshot,
   type NativeBrowserMoveGroupRequest,
   type NativeBrowserOpenSavedGroupRequest,
   type NativeBrowserSavedGroupRequest,
@@ -622,6 +629,7 @@ import {
   type NativeBrowserTabMutation,
   type NativeBrowserTabNavigateRequest,
   type NativeBrowserTabReloadRequest,
+  type NativeBrowserTabSnapshot,
   type NativeBrowserTabsSnapshot,
   type NativeBrowserUngroupTabsRequest,
   type NativeBrowserUpdateGroupRequest,
@@ -672,10 +680,12 @@ import {
 } from '@shared/tabs/recently-closed'
 import {
   SAVED_TAB_GROUPS_LIST_CHANNEL,
+  SAVED_TAB_GROUPS_ENSURE_CHANNEL,
   SAVED_TAB_GROUPS_OPEN_CHANNEL,
   SAVED_TAB_GROUPS_REMOVE_CHANNEL,
   SAVED_TAB_GROUPS_SAVE_CHANNEL,
   type BrowserShellSavedTabGroup,
+  type BrowserShellSavedTabGroupEnsureRequest,
   type BrowserShellSavedTabGroupOpenRequest,
   type BrowserShellSavedTabGroupOpenResponse,
   type BrowserShellSavedTabGroupRemoveRequest,
@@ -834,13 +844,6 @@ function summarizeFileDialogRequest(
   }
 }
 
-function recordSplitContentViewPreloadDebug(
-  _location: string,
-  _message: string,
-  _data: Record<string, unknown> = {},
-  _runId = 'manual-sol-split-input',
-): void {}
-
 const terminalEventSubscriptionCounts = new Map<string, number>()
 
 function retainTerminalEventSubscription(channel: string): () => void {
@@ -872,6 +875,459 @@ function getSystemVersion(): string | null {
 
 const systemVersion = getSystemVersion()
 
+type NativeBrowserCurrentWindowOperation =
+  | 'getTabsSnapshot'
+  | 'subscribeTabsChanged'
+  | 'setActive'
+  | 'setPinned'
+  | 'setMuted'
+  | 'setHighlighted'
+  | 'setFrozen'
+  | 'setAutoDiscardable'
+  | 'move'
+  | 'close'
+  | 'duplicate'
+  | 'navigate'
+  | 'reload'
+  | 'goBack'
+  | 'goForward'
+  | 'stop'
+  | 'groupTabs'
+  | 'ungroupTabs'
+  | 'updateGroup'
+  | 'moveGroup'
+
+type NativeBrowserTabsChangedCallback = (snapshot: NativeBrowserTabsSnapshot) => void
+
+function invokeNativeBrowserCurrentWindow(
+  operation: NativeBrowserCurrentWindowOperation,
+  request?: unknown,
+  callback?: NativeBrowserTabsChangedCallback,
+): unknown {
+  return contextBridge.executeInMainWorld({
+    func: (operationName: string, requestValue: unknown, tabsChangedCallback?: (snapshot: unknown) => void) => {
+      type CurrentWindowTabGroup = {
+        id: number
+        groupId: number
+        windowId: number
+        collapsed: boolean
+        color: string
+        title?: string
+        shared: boolean
+        metadata?: unknown
+      }
+      type CurrentWindowTabState = {
+        id: number
+        audible?: boolean
+        autoDiscardable?: boolean
+        browserTabId?: number
+        browserWindowId?: number
+        discarded?: boolean
+        frozen?: boolean
+        groupId?: number
+        highlighted?: boolean
+        loading?: boolean
+        muted?: boolean
+        needsAttention?: boolean
+        openerTabId?: number
+        pinned?: boolean
+        title?: string
+        url?: string
+      }
+      type CurrentWindowTabHandle = CurrentWindowTabState & {
+        goBack: () => void
+        goForward: () => void
+        loadURL: (url: string) => Promise<void> | void
+        reload: (options?: { ignoreCache?: boolean }) => void
+        setAudioMuted?: (muted: boolean) => void
+        setAutoDiscardable?: (autoDiscardable: boolean) => boolean
+        setFrozen?: (frozen: boolean) => boolean
+        setHighlighted?: (highlighted: boolean) => boolean
+        stop: () => void
+      }
+      type CurrentWindowSnapshot = {
+        ids: number[]
+        states: CurrentWindowTabState[]
+        groups: CurrentWindowTabGroup[]
+      }
+      type CurrentWindowNamespace = {
+        closeTabs: (
+          tabs: ReadonlyArray<CurrentWindowTabHandle>,
+          options?: {
+            chromePhase?: 'wait-for-close' | 'fast-if-no-beforeunload'
+            snapshotMode?: 'full' | 'deferred'
+            cause?: { source?: string; label?: string }
+          },
+        ) => Promise<{ closedTabIds: number[]; blockedTabIds: number[] }>
+        duplicateTab: (source: CurrentWindowTabHandle) => CurrentWindowTabHandle
+        fromId: (
+          id: number,
+          options?: {
+            adopt?: boolean
+            assumeInCurrentWindow?: boolean
+            initialObservedState?: Partial<CurrentWindowTabState>
+          },
+        ) => CurrentWindowTabHandle | null
+        getCurrentWindowSnapshot: () => CurrentWindowSnapshot
+        groupTabs: (
+          tabs: ReadonlyArray<CurrentWindowTabHandle>,
+          options?: {
+            groupId?: number
+            title?: string
+            color?: string
+            collapsed?: boolean
+          },
+        ) => number
+        moveTabGroup: (groupId: number, index: number) => CurrentWindowTabGroup
+        moveTabs: (
+          tabs: ReadonlyArray<CurrentWindowTabHandle>,
+          options: { placement: { index: number } },
+        ) => unknown
+        onCurrentWindowChanged: (
+          callback: (ids: number[], details: { revision: number; layoutRevision: number }) => void,
+        ) => () => void
+        setTabPinned: (tab: CurrentWindowTabHandle, pinned: boolean) => boolean
+        ungroupTabs: (tabs: ReadonlyArray<CurrentWindowTabHandle>) => boolean
+        updateTabGroup: (
+          groupId: number,
+          properties: { collapsed?: boolean; color?: string; title?: string },
+        ) => CurrentWindowTabGroup
+      }
+      type NativeBrowserMainWorldWindow = Window & {
+        webContents?: CurrentWindowNamespace
+        __browserShellNativeBrowserGroupKeys?: Map<string, number>
+      }
+
+      const root = window as NativeBrowserMainWorldWindow
+      const namespace = root.webContents
+      if (!namespace) throw new Error('nativeBrowser current-window tabs require page-world window.webContents')
+      if (!root.__browserShellNativeBrowserGroupKeys) {
+        root.__browserShellNativeBrowserGroupKeys = new Map<string, number>()
+      }
+      const groupKeys = root.__browserShellNativeBrowserGroupKeys
+
+      const record = (value: unknown): Record<string, unknown> => (
+        value && typeof value === 'object' ? value as Record<string, unknown> : {}
+      )
+      const numberValue = (value: unknown): number | null => {
+        if (typeof value === 'number' && Number.isFinite(value)) return value
+        if (typeof value === 'string' && value.trim()) {
+          const parsed = Number(value)
+          return Number.isFinite(parsed) ? parsed : null
+        }
+        return null
+      }
+      const stringValue = (value: unknown): string => (typeof value === 'string' ? value : '')
+      const numberList = (value: unknown): number[] => {
+        if (!Array.isArray(value)) return []
+        const ids: number[] = []
+        const seen = new Set<number>()
+        for (const item of value) {
+          const id = numberValue(item)
+          if (id === null || id <= 0 || seen.has(id)) continue
+          seen.add(id)
+          ids.push(id)
+        }
+        return ids
+      }
+      const tabIdFrom = (value: unknown): number => {
+        const request = record(value)
+        const tabId = numberValue(request.tabId ?? request.id)
+        if (tabId === null) throw new Error('nativeBrowser tab request requires a numeric tabId')
+        return tabId
+      }
+      const groupKeyFrom = (request: Record<string, unknown>): string => stringValue(request.groupKey).trim()
+      const rememberGroupKey = (request: Record<string, unknown>, groupId: number): void => {
+        const groupKey = groupKeyFrom(request)
+        if (!groupKey || !Number.isFinite(groupId) || groupId <= 0) return
+        groupKeys.set(groupKey, groupId)
+      }
+      const groupIdFrom = (request: Record<string, unknown>): number | null => {
+        const directGroupId = numberValue(request.groupId ?? request.id)
+        if (directGroupId !== null && directGroupId > 0) return directGroupId
+        const groupKey = groupKeyFrom(request)
+        return groupKey ? groupKeys.get(groupKey) ?? null : null
+      }
+      const groupOptionsFrom = (request: Record<string, unknown>) => {
+        const options: {
+          groupId?: number
+          title?: string
+          color?: string
+          collapsed?: boolean
+        } = {}
+        const groupId = groupIdFrom(request)
+        if (groupId !== null) options.groupId = groupId
+        if (typeof request.title === 'string') options.title = request.title
+        if (typeof request.color === 'string') options.color = request.color
+        if (typeof request.collapsed === 'boolean') options.collapsed = request.collapsed
+        return options
+      }
+      const groupPropertiesFrom = (request: Record<string, unknown>) => {
+        const properties: { collapsed?: boolean; color?: string; title?: string } = {}
+        if (typeof request.title === 'string') properties.title = request.title
+        if (typeof request.color === 'string') properties.color = request.color
+        if (typeof request.collapsed === 'boolean') properties.collapsed = request.collapsed
+        return properties
+      }
+      const browserTabIdFromState = (state: CurrentWindowTabState): number => (
+        typeof state.browserTabId === 'number' && Number.isFinite(state.browserTabId) && state.browserTabId > 0
+          ? state.browserTabId
+          : state.id
+      )
+      const findStateByBrowserTabId = (
+        snapshot: CurrentWindowSnapshot,
+        tabId: number,
+      ): CurrentWindowTabState | undefined => snapshot.states.find((state) => (
+        state.id === tabId ||
+        (typeof state.browserTabId === 'number' && state.browserTabId === tabId)
+      ))
+      const handleForBrowserTabId = (tabId: number): CurrentWindowTabHandle => {
+        const snapshot = namespace.getCurrentWindowSnapshot()
+        const state = findStateByBrowserTabId(snapshot, tabId)
+        if (state) {
+          const byWebContentsId = namespace.fromId(state.id, {
+            adopt: true,
+            assumeInCurrentWindow: true,
+            initialObservedState: state,
+          })
+          if (byWebContentsId) return byWebContentsId
+        }
+
+        const direct = namespace.fromId(tabId, {
+          adopt: true,
+          assumeInCurrentWindow: true,
+        })
+        if (direct) return direct
+
+        throw new Error(`nativeBrowser current-window tab not found: ${tabId}`)
+      }
+      const handlesForBrowserTabIds = (tabIds: number[]): CurrentWindowTabHandle[] => {
+        return tabIds.map((tabId) => handleForBrowserTabId(tabId))
+      }
+      const tabIdsForGroupId = (groupId: number): number[] => {
+        return namespace
+          .getCurrentWindowSnapshot()
+          .states
+          .filter((state) => state.groupId === groupId)
+          .map((state) => browserTabIdFromState(state))
+      }
+      const setHighlighted = (handle: CurrentWindowTabHandle, highlighted: boolean): boolean => {
+        if (typeof handle.setHighlighted !== 'function') {
+          throw new Error('nativeBrowser current-window tabs require ElectronWebContents.setHighlighted')
+        }
+        return handle.setHighlighted(highlighted)
+      }
+      const setMuted = (handle: CurrentWindowTabHandle, muted: boolean): void => {
+        if (typeof handle.setAudioMuted !== 'function') {
+          throw new Error('nativeBrowser current-window tabs require ElectronWebContents.setAudioMuted')
+        }
+        handle.setAudioMuted(muted)
+      }
+      const setFrozen = (handle: CurrentWindowTabHandle, frozen: boolean): boolean => {
+        if (typeof handle.setFrozen !== 'function') {
+          throw new Error('nativeBrowser current-window tabs require ElectronWebContents.setFrozen')
+        }
+        return handle.setFrozen(frozen)
+      }
+      const setAutoDiscardable = (handle: CurrentWindowTabHandle, autoDiscardable: boolean): boolean => {
+        if (typeof handle.setAutoDiscardable !== 'function') {
+          throw new Error('nativeBrowser current-window tabs require ElectronWebContents.setAutoDiscardable')
+        }
+        return handle.setAutoDiscardable(autoDiscardable)
+      }
+      const groupSnapshot = (
+        snapshot: CurrentWindowSnapshot,
+        group: CurrentWindowTabGroup,
+      ): NativeBrowserTabGroupSnapshot => ({
+        collapsed: group.collapsed,
+        color: group.color,
+        id: group.groupId,
+        shared: group.shared,
+        tabIds: snapshot.states
+          .filter((state) => state.groupId === group.groupId)
+          .map((state) => browserTabIdFromState(state)),
+        title: group.title ?? '',
+        windowId: group.windowId,
+      })
+      const tabSnapshotFromState = (
+        snapshot: CurrentWindowSnapshot,
+        state: CurrentWindowTabState,
+      ): NativeBrowserTabSnapshot => {
+        const active = state.highlighted === true
+        return {
+          active,
+          audible: state.audible === true,
+          autoDiscardable: state.autoDiscardable !== false,
+          browserSurfaceHosted: false,
+          crashed: false,
+          discarded: state.discarded === true,
+          focused: active,
+          frozen: state.frozen === true,
+          groupId: typeof state.groupId === 'number' ? state.groupId : -1,
+          highlighted: active,
+          id: browserTabIdFromState(state),
+          index: snapshot.ids.indexOf(state.id),
+          loading: state.loading === true,
+          muted: state.muted === true,
+          needsAttention: state.needsAttention === true,
+          openerTabId: typeof state.openerTabId === 'number' ? state.openerTabId : -1,
+          pinned: state.pinned === true,
+          selected: active,
+          title: typeof state.title === 'string' ? state.title : '',
+          url: typeof state.url === 'string' ? state.url : '',
+          webContentsId: state.id,
+          windowId: typeof state.browserWindowId === 'number' ? state.browserWindowId : 0,
+        }
+      }
+      const tabsSnapshot = (): NativeBrowserTabsSnapshot => {
+        const snapshot = namespace.getCurrentWindowSnapshot()
+        return {
+          groups: snapshot.groups.map((group) => groupSnapshot(snapshot, group)),
+          surfaceTabs: [],
+          tabs: snapshot.states.map((state) => tabSnapshotFromState(snapshot, state)),
+          windowId: snapshot.states.find((state) => typeof state.browserWindowId === 'number')?.browserWindowId ?? 0,
+        }
+      }
+      const tabSnapshot = (tabId: number): NativeBrowserTabSnapshot | null => {
+        const snapshot = namespace.getCurrentWindowSnapshot()
+        const state = findStateByBrowserTabId(snapshot, tabId)
+        return state ? tabSnapshotFromState(snapshot, state) : null
+      }
+      const tabGroupSnapshot = (groupId: number): NativeBrowserTabGroupSnapshot | null => {
+        const snapshot = namespace.getCurrentWindowSnapshot()
+        const group = snapshot.groups.find((candidate) => candidate.groupId === groupId || candidate.id === groupId)
+        return group ? groupSnapshot(snapshot, group) : null
+      }
+
+      const request = record(requestValue)
+      switch (operationName) {
+        case 'getTabsSnapshot':
+          return tabsSnapshot()
+        case 'subscribeTabsChanged':
+          if (typeof tabsChangedCallback !== 'function') {
+            throw new Error('nativeBrowser.onTabsChanged requires a callback')
+          }
+          return namespace.onCurrentWindowChanged(() => tabsChangedCallback(tabsSnapshot()))
+        case 'setActive': {
+          const tabId = tabIdFrom(request)
+          const activated = setHighlighted(handleForBrowserTabId(tabId), true)
+          return activated === false ? null : tabSnapshot(tabId)
+        }
+        case 'setPinned': {
+          const tabId = tabIdFrom(request)
+          namespace.setTabPinned(handleForBrowserTabId(tabId), Boolean(request.value))
+          return tabSnapshot(tabId)
+        }
+        case 'setMuted': {
+          const tabId = tabIdFrom(request)
+          setMuted(handleForBrowserTabId(tabId), Boolean(request.value))
+          return tabSnapshot(tabId)
+        }
+        case 'setHighlighted': {
+          const tabId = tabIdFrom(request)
+          setHighlighted(handleForBrowserTabId(tabId), Boolean(request.value))
+          return tabSnapshot(tabId)
+        }
+        case 'setFrozen': {
+          const tabId = tabIdFrom(request)
+          setFrozen(handleForBrowserTabId(tabId), Boolean(request.value))
+          return tabSnapshot(tabId)
+        }
+        case 'setAutoDiscardable': {
+          const tabId = tabIdFrom(request)
+          setAutoDiscardable(handleForBrowserTabId(tabId), Boolean(request.value))
+          return tabSnapshot(tabId)
+        }
+        case 'move': {
+          const tabId = tabIdFrom(request)
+          const index = numberValue(request.index)
+          if (index === null) throw new Error('nativeBrowser.move requires a numeric index')
+          namespace.moveTabs([handleForBrowserTabId(tabId)], { placement: { index } })
+          return tabSnapshot(tabId)
+        }
+        case 'close': {
+          const tabId = tabIdFrom(request)
+          const handle = handleForBrowserTabId(tabId)
+          return namespace.closeTabs([handle], {
+            chromePhase: 'fast-if-no-beforeunload',
+            snapshotMode: 'full',
+            cause: { source: 'sol', label: 'browserShell.nativeBrowser.close' },
+          }).then((result) => (
+            result.closedTabIds.includes(handle.id) &&
+            !result.blockedTabIds.includes(handle.id)
+          ))
+        }
+        case 'duplicate': {
+          const duplicated = namespace.duplicateTab(handleForBrowserTabId(tabIdFrom(request)))
+          return tabSnapshot(browserTabIdFromState(duplicated))
+        }
+        case 'navigate': {
+          const tabId = tabIdFrom(request)
+          return Promise.resolve(handleForBrowserTabId(tabId).loadURL(String(request.url)))
+            .then(() => tabSnapshot(tabId))
+        }
+        case 'reload': {
+          const tabId = tabIdFrom(request)
+          handleForBrowserTabId(tabId).reload({ ignoreCache: Boolean(request.bypassCache) })
+          return tabSnapshot(tabId)
+        }
+        case 'goBack': {
+          const tabId = tabIdFrom(request)
+          handleForBrowserTabId(tabId).goBack()
+          return tabSnapshot(tabId)
+        }
+        case 'goForward': {
+          const tabId = tabIdFrom(request)
+          handleForBrowserTabId(tabId).goForward()
+          return tabSnapshot(tabId)
+        }
+        case 'stop': {
+          const tabId = tabIdFrom(request)
+          handleForBrowserTabId(tabId).stop()
+          return tabSnapshot(tabId)
+        }
+        case 'groupTabs': {
+          const tabIds = numberList(request.tabIds)
+          if (!tabIds.length) return null
+          const groupId = namespace.groupTabs(
+            handlesForBrowserTabIds(tabIds),
+            groupOptionsFrom(request),
+          )
+          rememberGroupKey(request, groupId)
+          return tabGroupSnapshot(groupId)
+        }
+        case 'ungroupTabs': {
+          const groupId = groupIdFrom(request)
+          const tabIds = numberList(request.tabIds)
+          const ungroupTabIds = tabIds.length || groupId === null
+            ? tabIds
+            : tabIdsForGroupId(groupId)
+          if (!ungroupTabIds.length) return true
+          return namespace.ungroupTabs(handlesForBrowserTabIds(ungroupTabIds))
+        }
+        case 'updateGroup': {
+          const groupId = groupIdFrom(request)
+          if (groupId === null) return null
+          const group = namespace.updateTabGroup(groupId, groupPropertiesFrom(request))
+          rememberGroupKey(request, group.groupId)
+          return tabGroupSnapshot(group.groupId)
+        }
+        case 'moveGroup': {
+          const groupId = groupIdFrom(request)
+          const index = numberValue(request.index)
+          if (groupId === null || index === null) return null
+          const group = namespace.moveTabGroup(groupId, index)
+          rememberGroupKey(request, group.groupId)
+          return tabGroupSnapshot(group.groupId)
+        }
+        default:
+          throw new Error(`Unsupported nativeBrowser current-window operation: ${operationName}`)
+      }
+    },
+    args: [operation, request, callback],
+  })
+}
+
 export const browserShell = {
   platform: {
     os: process.platform,
@@ -881,6 +1337,13 @@ export const browserShell = {
   },
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
+  },
+  onSidebarDragDebugMarker: (callback: (event: SidebarDragDebugMarkerEvent) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: SidebarDragDebugMarkerEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL, listener)
+    return () => ipcRenderer.removeListener(SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL, listener)
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => {
@@ -903,40 +1366,6 @@ export const browserShell = {
   },
   openPagePopupWindow: (request: BrowserShellOpenPagePopupWindowRequest) => {
     return ipcRenderer.invoke(PAGE_POPUP_OPEN_WINDOW_CHANNEL, request) as Promise<BrowserShellOpenPagePopupWindowResponse>
-  },
-  dispatchSplitContentViewClickThrough: (request: SplitContentViewClickThroughRequest) => {
-    const runId = request.runId || 'manual-sol-split-input'
-    recordSplitContentViewPreloadDebug(
-      'invoke',
-      'Renderer invoked split contentview click-through IPC',
-      { request },
-      runId,
-    )
-    return (ipcRenderer.invoke(
-      SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
-      request,
-    ) as Promise<SplitContentViewClickThroughResponse>)
-      .then((response) => {
-        recordSplitContentViewPreloadDebug(
-          'response',
-          'Main process returned split contentview click-through response',
-          { request, response },
-          runId,
-        )
-        return response
-      })
-      .catch((error: unknown) => {
-        recordSplitContentViewPreloadDebug(
-          'error',
-          'Split contentview click-through IPC rejected',
-          {
-            error: error instanceof Error ? error.message : String(error),
-            request,
-          },
-          runId,
-        )
-        throw error
-      })
   },
   onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: BrowserShellPagePopupCompletedEvent) => {
@@ -1098,6 +1527,15 @@ export const browserShell = {
       ipcRenderer.removeListener(BROWSER_SHORTCUT_TRIGGER_CHANNEL, handler)
     }
   },
+  runBrowserShortcut: (
+    id: BrowserShortcutId,
+    options?: { source?: 'keyboard' | 'menu' },
+  ) => {
+    return ipcRenderer.invoke(BROWSER_SHORTCUT_RUN_CHANNEL, {
+      id,
+      source: options?.source,
+    }) as Promise<boolean>
+  },
   onRestoreRecentlyClosedEntry: (callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: BrowserShellRecentlyClosedEntryRestoreEvent) => {
       callback(payload)
@@ -1143,8 +1581,32 @@ export const browserShell = {
   getContentViewKeybindingsPreloadPath: () => {
     return ipcRenderer.sendSync(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL) as string
   },
+  // Warm newtab surface (Cmd+T primary path): availability + adopt handoff
+  // between the main-process shortcut handler and the renderer keeper. See
+  // @shared/tabs/warm-newtab-surface for the protocol.
+  warmNewtabSurface: {
+    isDisabled: () => isWarmNewtabSurfaceDisabled(process.env),
+    notifyAvailability: (payload: WarmNewtabAvailabilityPayload) => {
+      ipcRenderer.send(WARM_NEWTAB_AVAILABILITY_CHANNEL, payload)
+    },
+    notifyAdoptResult: (payload: WarmNewtabAdoptResultPayload) => {
+      ipcRenderer.send(WARM_NEWTAB_ADOPT_RESULT_CHANNEL, payload)
+    },
+    onAdoptRequest: (callback: (payload: WarmNewtabAdoptRequestPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: WarmNewtabAdoptRequestPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WARM_NEWTAB_ADOPT_REQUEST_CHANNEL, handler)
+      return () => {
+        ipcRenderer.removeListener(WARM_NEWTAB_ADOPT_REQUEST_CHANNEL, handler)
+      }
+    },
+  },
   setChatPanelEscapeShortcutActive: (active: boolean) => {
     ipcRenderer.send(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, active)
+  },
+  setBrowserTabShortcutFocus: (state: BrowserTabShortcutFocusState) => {
+    ipcRenderer.send(BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL, state)
   },
   focusBrowserShellHost: () => {
     return ipcRenderer.invoke(BROWSER_SHELL_FOCUS_HOST_CHANNEL) as Promise<boolean>
@@ -1244,8 +1706,20 @@ export const browserShell = {
   getSettingsPreferences: () => {
     return ipcRenderer.invoke('browser-shell:settings:get-preferences') as Promise<Record<string, unknown>>
   },
+  // Boot-time synchronous read so the first render resolves composer
+  // identity from real declared defaults instead of hardcoded fallbacks
+  // (same pattern as hasPendingTabTearOut). Null when main can't build
+  // the payload.
+  getSettingsPreferencesSync: () => {
+    return ipcRenderer.sendSync(
+      'browser-shell:settings:get-preferences-sync',
+    ) as Record<string, unknown> | null
+  },
   updateSettingsPreferences: (updates: Record<string, unknown>) => {
     return ipcRenderer.invoke('browser-shell:settings:update-preferences', updates) as Promise<Record<string, unknown>>
+  },
+  setDefaultChatModel: (model: string) => {
+    return ipcRenderer.invoke('browser-shell:settings:set-default-chat-model', model) as Promise<Record<string, unknown>>
   },
   setTrafficLightsVisible: (visible: boolean) => {
     return ipcRenderer.invoke(
@@ -1348,71 +1822,65 @@ export const browserShell = {
     ) as Promise<TranslationShowOfferResponse>
   },
   nativeBrowser: {
-    getTabsSnapshot: () => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GET_SNAPSHOT_CHANNEL) as Promise<NativeBrowserTabsSnapshot>
+    getTabsSnapshot: async () => {
+      return await invokeNativeBrowserCurrentWindow('getTabsSnapshot') as NativeBrowserTabsSnapshot
     },
     onTabsChanged: (callback: (snapshot: NativeBrowserTabsSnapshot) => void) => {
-      const handler = (_event: IpcRendererEvent, snapshot: NativeBrowserTabsSnapshot) => {
-        callback(snapshot)
-      }
-      ipcRenderer.on(NATIVE_BROWSER_TABS_CHANGED_EVENT, handler)
-      return () => {
-        ipcRenderer.removeListener(NATIVE_BROWSER_TABS_CHANGED_EVENT, handler)
-      }
+      return invokeNativeBrowserCurrentWindow('subscribeTabsChanged', undefined, callback) as () => void
     },
-    setActive: (request: NativeBrowserTabMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_ACTIVE_CHANNEL, request) as Promise<unknown>
+    setActive: async (request: NativeBrowserTabMutation) => {
+      return await invokeNativeBrowserCurrentWindow('setActive', request) as NativeBrowserTabSnapshot | null
     },
-    setPinned: (request: NativeBrowserTabBooleanMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_PINNED_CHANNEL, request) as Promise<unknown>
+    setPinned: async (request: NativeBrowserTabBooleanMutation) => {
+      return await invokeNativeBrowserCurrentWindow('setPinned', request) as NativeBrowserTabSnapshot | null
     },
-    setMuted: (request: NativeBrowserTabBooleanMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_MUTED_CHANNEL, request) as Promise<unknown>
+    setMuted: async (request: NativeBrowserTabBooleanMutation) => {
+      return await invokeNativeBrowserCurrentWindow('setMuted', request) as NativeBrowserTabSnapshot | null
     },
-    setHighlighted: (request: NativeBrowserTabBooleanMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_HIGHLIGHTED_CHANNEL, request) as Promise<unknown>
+    setHighlighted: async (request: NativeBrowserTabBooleanMutation) => {
+      return await invokeNativeBrowserCurrentWindow('setHighlighted', request) as NativeBrowserTabSnapshot | null
     },
-    setFrozen: (request: NativeBrowserTabBooleanMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_FROZEN_CHANNEL, request) as Promise<unknown>
+    setFrozen: async (request: NativeBrowserTabBooleanMutation) => {
+      return await invokeNativeBrowserCurrentWindow('setFrozen', request) as NativeBrowserTabSnapshot | null
     },
-    setAutoDiscardable: (request: NativeBrowserTabBooleanMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_AUTO_DISCARDABLE_CHANNEL, request) as Promise<unknown>
+    setAutoDiscardable: async (request: NativeBrowserTabBooleanMutation) => {
+      return await invokeNativeBrowserCurrentWindow('setAutoDiscardable', request) as NativeBrowserTabSnapshot | null
     },
-    move: (request: NativeBrowserTabMoveRequest) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_MOVE_CHANNEL, request) as Promise<unknown>
+    move: async (request: NativeBrowserTabMoveRequest) => {
+      return await invokeNativeBrowserCurrentWindow('move', request) as NativeBrowserTabSnapshot | null
     },
-    close: (request: NativeBrowserTabMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_CLOSE_CHANNEL, request) as Promise<boolean>
+    close: async (request: NativeBrowserTabMutation) => {
+      return await invokeNativeBrowserCurrentWindow('close', request) as boolean
     },
-    duplicate: (request: NativeBrowserTabMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_DUPLICATE_CHANNEL, request) as Promise<unknown>
+    duplicate: async (request: NativeBrowserTabMutation) => {
+      return await invokeNativeBrowserCurrentWindow('duplicate', request) as NativeBrowserTabSnapshot | null
     },
-    navigate: (request: NativeBrowserTabNavigateRequest) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_NAVIGATE_CHANNEL, request) as Promise<unknown>
+    navigate: async (request: NativeBrowserTabNavigateRequest) => {
+      return await invokeNativeBrowserCurrentWindow('navigate', request) as NativeBrowserTabSnapshot | null
     },
-    reload: (request: NativeBrowserTabReloadRequest) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_RELOAD_CHANNEL, request) as Promise<unknown>
+    reload: async (request: NativeBrowserTabReloadRequest) => {
+      return await invokeNativeBrowserCurrentWindow('reload', request) as NativeBrowserTabSnapshot | null
     },
-    goBack: (request: NativeBrowserTabMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GO_BACK_CHANNEL, request) as Promise<unknown>
+    goBack: async (request: NativeBrowserTabMutation) => {
+      return await invokeNativeBrowserCurrentWindow('goBack', request) as NativeBrowserTabSnapshot | null
     },
-    goForward: (request: NativeBrowserTabMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GO_FORWARD_CHANNEL, request) as Promise<unknown>
+    goForward: async (request: NativeBrowserTabMutation) => {
+      return await invokeNativeBrowserCurrentWindow('goForward', request) as NativeBrowserTabSnapshot | null
     },
-    stop: (request: NativeBrowserTabMutation) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_STOP_CHANNEL, request) as Promise<unknown>
+    stop: async (request: NativeBrowserTabMutation) => {
+      return await invokeNativeBrowserCurrentWindow('stop', request) as NativeBrowserTabSnapshot | null
     },
-    groupTabs: (request: NativeBrowserGroupTabsRequest) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GROUP_CHANNEL, request) as Promise<unknown>
+    groupTabs: async (request: NativeBrowserGroupTabsRequest) => {
+      return await invokeNativeBrowserCurrentWindow('groupTabs', request) as NativeBrowserTabGroupSnapshot | null
     },
-    ungroupTabs: (request: NativeBrowserUngroupTabsRequest) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_UNGROUP_CHANNEL, request) as Promise<boolean>
+    ungroupTabs: async (request: NativeBrowserUngroupTabsRequest) => {
+      return await invokeNativeBrowserCurrentWindow('ungroupTabs', request) as boolean
     },
-    updateGroup: (request: NativeBrowserUpdateGroupRequest) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_UPDATE_GROUP_CHANNEL, request) as Promise<unknown>
+    updateGroup: async (request: NativeBrowserUpdateGroupRequest) => {
+      return await invokeNativeBrowserCurrentWindow('updateGroup', request) as NativeBrowserTabGroupSnapshot | null
     },
-    moveGroup: (request: NativeBrowserMoveGroupRequest) => {
-      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_MOVE_GROUP_CHANNEL, request) as Promise<unknown>
+    moveGroup: async (request: NativeBrowserMoveGroupRequest) => {
+      return await invokeNativeBrowserCurrentWindow('moveGroup', request) as NativeBrowserTabGroupSnapshot | null
     },
     getSession: () => {
       return ipcRenderer.invoke(NATIVE_BROWSER_SESSION_GET_CHANNEL) as Promise<unknown>
@@ -1773,6 +2241,12 @@ export const browserShell = {
       request,
     ) as Promise<BrowserShellSavedTabGroup[]>
   },
+  ensureSavedTabGroup: (request: BrowserShellSavedTabGroupEnsureRequest) => {
+    return ipcRenderer.invoke(
+      SAVED_TAB_GROUPS_ENSURE_CHANNEL,
+      request,
+    ) as Promise<BrowserShellSavedTabGroup | null>
+  },
   saveTabGroup: (request: BrowserShellSavedTabGroupSaveRequest) => {
     return ipcRenderer.invoke(
       SAVED_TAB_GROUPS_SAVE_CHANNEL,
@@ -2106,6 +2580,12 @@ export const browserShell = {
   saveTextFile: (request: BrowserShellSaveTextFileRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellSaveTextFileResponse>
   },
+  readTextFile: (request: BrowserShellReadTextFileRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_READ_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellReadTextFileResponse>
+  },
+  listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL, request) as Promise<BrowserShellListWorkspaceFilesResponse>
+  },
 
   loadChatHistory: (request: ChatHistoryLoadRequest) => {
     return ipcRenderer.invoke(CHAT_HISTORY_LOAD_CHANNEL, request) as Promise<BrowserShellPersistedChatSession>
@@ -2141,6 +2621,15 @@ export const browserShell = {
   },
   chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>
+  },
+  chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_RESUME_ADVICE_CHANNEL, request) as Promise<BrowserShellChatResumeAdviceResponse>
+  },
+  chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL, request) as Promise<BrowserShellChatResumeWarningDismissResponse>
+  },
+  chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => {
+    return ipcRenderer.invoke(CHAT_BACKGROUND_TASK_STOP_CHANNEL, request) as Promise<BrowserShellChatBackgroundTaskStopResponse>
   },
   getChatBlob: (request: BrowserShellChatBlobGetRequest) => {
     return ipcRenderer.invoke(CHAT_BLOB_GET_CHANNEL, request) as Promise<BrowserShellChatBlobGetResponse>

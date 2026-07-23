@@ -13,9 +13,11 @@ import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-group
 const SIDEBAR_DRAG_POLICY = {
   bottomEntryCenterInsetPx: -14,
   bottomExitCenterOffsetPx: -12,
+  bottomReentryCenterInsetPx: 24,
   topEntryCenterInsetPx: -18,
   topExitCenterInsetPx: 17,
   topPassThroughExitCenterInsetPx: 17,
+  topReentryCenterInsetPx: 29,
 }
 
 function group(options: Partial<TabGroup> & { id: string; tabIds: number[] }): TabGroup {

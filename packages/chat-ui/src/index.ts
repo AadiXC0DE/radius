@@ -82,6 +82,8 @@ export type {
   ChatInputModelsFeature,
   ChatInputPermissionOption,
   ChatInputPermissionsFeature,
+  ChatInputPreSendNoticeFeature,
+  ChatInputPreSendNoticeOption,
   ChatInputProviderOption,
   ChatInputProvidersFeature,
   ChatInputProviderStatusMap,

@@ -14,7 +14,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
+import { BackgroundTasksStrip, collectRunningBackgroundTasks } from '../agent-items/BackgroundTasksStrip';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
+import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
 import { CopyChatHistoryButton } from './CopyChatHistoryButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
@@ -363,6 +365,14 @@ function hasRenderableAgentItemSurface(item) {
             return true;
     }
 }
+/**
+ * Compaction tool rows (Pi's PiCompaction, Claude Code's Compaction) are
+ * context markers, not work: like the ContextCompactionDivider they stay
+ * visible in the transcript instead of collapsing into "Worked for Xs".
+ */
+function isCompactionToolItem(item) {
+    return item.kind === 'tool' && isCompactionTool(item);
+}
 function isContextCompactionItem(item) {
     if (item.kind !== 'system')
         return false;
@@ -505,6 +515,7 @@ function hasRenderableWorkSurface(item) {
     return (hasRenderableAgentItemSurface(item) &&
         !isTranscriptStatusItem(item) &&
         !isContextCompactionItem(item) &&
+        !isCompactionToolItem(item) &&
         !isPlanDocumentItem(item) &&
         item.kind !== 'assistant');
 }
@@ -991,8 +1002,8 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentI
 function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
     return (<div data-chat-deferred-agent-content={kind === 'deferred' ? 'true' : undefined} data-chat-suspended-agent-content={kind === 'suspended' ? 'true' : undefined} aria-hidden="true" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2')} style={{ minHeight }}/>);
 }
-function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyHistoryButton = false, }) {
-    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
+function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, onStopBackgroundTask, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyHistoryButton = false, }) {
+    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, agentRunEntries } = React.useContext(AgentStreamingContext);
     const itemCount = item.entry.items.length;
     const itemKey = `agent-${item.entry.key}`;
     const isLastAgentRun = lastAgentRunKey === itemKey;
@@ -1061,6 +1072,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 agentItem: orderedAgentItem,
                 isWorkItem: !isFinalAssistantText &&
                     !isPlanDocumentItem(orderedAgentItem) &&
+                    !isCompactionToolItem(orderedAgentItem) &&
                     // The steering notice collapses into "Worked for Xs" like a tool call;
                     // other status notices (stopped, provider-backoff) stay top-level.
                     (!isTranscriptStatusItem(orderedAgentItem) ||
@@ -1072,7 +1084,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem);
     const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0);
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
-    const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem));
+    const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
     const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items]);
     const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
     React.useEffect(() => {
@@ -1109,6 +1121,16 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         onReviewFileChanges,
         reviewSummaryAvailable,
     ]);
+    // Session-scoped: a daemon launched three turns ago still belongs at the
+    // tail of the conversation, so the strip scans every run and renders only
+    // on the last one, once the turn has ended (mid-stream, the live task rows
+    // in the work block already show this work).
+    const runningBackgroundTasks = React.useMemo(() => (isLastAgentRun && !isStreaming ? collectRunningBackgroundTasks(agentRunEntries) : []), [agentRunEntries, isLastAgentRun, isStreaming]);
+    const backgroundTasksStrip = runningBackgroundTasks.length > 0
+        ? (<div key={`${itemKey}-background-tasks`} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-1 pt-1', dimmedClasses)} style={dimmedStyle}>
+          <BackgroundTasksStrip tasks={runningBackgroundTasks} onStopTask={onStopBackgroundTask}/>
+        </div>)
+        : null;
     const fileChangeSummary = reviewSummaryAvailable
         ? (<div key={`${itemKey}-files-changed`} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-3 pt-1', dimmedClasses)} style={dimmedStyle}>
           <FileChangesSummaryCard run={item.entry} files={fileChanges} onUndoFileChanges={isLastAgentRun ? onUndoFileChanges : undefined} onReviewFileChanges={isLastAgentRun ? onReviewFileChanges : undefined} actionsDisabled={fileChangeSummaryActionsDisabled}/>
@@ -1139,12 +1161,14 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         // turn actually ends — interim assistant text streaming in below it must not
         // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
         // collapse once their successor block exists — unless they still contain a
-        // live tool (a background subagent keeps its block "Working" even from a
-        // prior position or a prior run). The isStreaming gate protects against
-        // stuck-started items on history rehydration.
+        // live tool (a background subagent keeps its block "Working" from a prior
+        // position within the current run). Only the last run can be active: a
+        // background row left 'started' by a cancelled turn must not re-expand its
+        // block whenever a later turn streams. The isStreaming gate protects
+        // against stuck-started items on history rehydration.
         const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry);
         const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem));
-        const isActiveWorkBlock = isStreaming && ((isLastAgentRun && containsLastWorkEntry) || blockHasLiveToolChild);
+        const isActiveWorkBlock = isStreaming && isLastAgentRun && (containsLastWorkEntry || blockHasLiveToolChild);
         // Coalesce consecutive work entries into one collapsible body; a pinned steer
         // bubble breaks the run but keeps the single shared header/toggle.
         const disclosureSegments = [];
@@ -1220,11 +1244,15 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         renderedItems.push(entry.content);
         lastRenderedContentKind = 'agent';
     }
-    flushWorkEntries(Boolean(fileChangeSummary));
+    flushWorkEntries(Boolean(fileChangeSummary) || Boolean(backgroundTasksStrip));
     // Steer bubbles whose "Steered conversation" notice has not arrived yet
     // (optimistic, pre-round-trip) render top-level at the tail.
     while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
         renderNextIntraTurnUserEntry();
+    }
+    if (backgroundTasksStrip) {
+        renderedItems.push(backgroundTasksStrip);
+        lastRenderedContentKind = 'agent';
     }
     if (fileChangeSummary) {
         renderedItems.push(fileChangeSummary);
@@ -1296,7 +1324,7 @@ function buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeigh
             : {}),
     };
 }
-function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
+function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, onStopBackgroundTask, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
     const turnGroupRef = React.useRef(null);
     const stickyRef = React.useRef(null);
     const userMessageFrameRef = React.useRef(null);
@@ -1417,7 +1445,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
         </div>
       </div>
 
-      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyHistoryButton={suppressAgentRunCopyButton}/>) : null}
+      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} onStopBackgroundTask={onStopBackgroundTask} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyHistoryButton={suppressAgentRunCopyButton}/>) : null}
     </div>);
 }
 function areTurnGroupContentPropsEqual(prev, next) {
@@ -1443,6 +1471,7 @@ function areTurnGroupContentPropsEqual(prev, next) {
         prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
         prev.onUndoFileChanges === next.onUndoFileChanges &&
         prev.onReviewFileChanges === next.onReviewFileChanges &&
+        prev.onStopBackgroundTask === next.onStopBackgroundTask &&
         prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
         prev.suppressAgentRunCopyButton === next.suppressAgentRunCopyButton &&
         prev.onTurnGroupMeasuredHeightChange === next.onTurnGroupMeasuredHeightChange &&
@@ -1528,7 +1557,7 @@ function captureTranscriptScrollAnchor(container, anchorRef, shouldAutoScrollRef
 // ----------------------------------------------------------------------------
 // Main component
 // ----------------------------------------------------------------------------
-export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, }) {
+export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, onStopBackgroundTask, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, }) {
     const prevUserMessageCountRef = React.useRef(0);
     const firstUserMessageEntranceKeyRef = React.useRef(null);
     const prevCountsForUndoBaselineRef = React.useRef({ user: 0, agent: 0 });
@@ -1536,6 +1565,12 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const scrollContainerRef = React.useRef(null);
     const shouldAutoScrollRef = React.useRef(true);
     const isAutoScrollingRef = React.useRef(false);
+    // Position written by the last programmatic scroll while isAutoScrollingRef
+    // was raised. A scroll event only counts as programmatic when the flag is up
+    // AND the position matches this value — a coalesced event that also includes
+    // user input lands elsewhere, so a user gesture is never mistaken for our own
+    // write even while the streaming loop scrolls every frame.
+    const lastProgrammaticScrollTopRef = React.useRef(null);
     const prevScrollTopRef = React.useRef(0);
     const scrollInitializedRef = React.useRef(false);
     const lastRefreshKeyRef = React.useRef(refreshKey);
@@ -1900,15 +1935,22 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const currentScrollTop = container.scrollTop;
         const prevScrollTop = prevScrollTopRef.current;
         prevScrollTopRef.current = currentScrollTop;
-        // Cheap per-event bookkeeping stays inline. (shouldAutoScroll mirrors what
-        // captureTranscriptScrollAnchor set before: anchor.kind === 'bottom' === isAtBottom.)
+        const isProgrammaticScroll = isAutoScrollingRef.current &&
+            lastProgrammaticScrollTopRef.current !== null &&
+            Math.abs(currentScrollTop - lastProgrammaticScrollTopRef.current) <= 1;
         if (currentScrollTop < prevScrollTop) {
-            pinnedScrollTopRef.current = null;
-            shouldAutoScrollRef.current =
-                renderWindowTurnCountRef.current === null ? isAtBottom(container) : false;
+            // A user scroll up breaks follow mode unconditionally — no isAtBottom
+            // re-check. While streaming, the auto-scroll loop keeps the viewport
+            // inside the at-bottom threshold every frame, so a positional re-check
+            // would discard slow upward gestures and pin the user to the bottom.
+            // Re-arming is positional: scroll back down to the bottom (below).
+            if (!isProgrammaticScroll) {
+                pinnedScrollTopRef.current = null;
+                shouldAutoScrollRef.current = false;
+            }
         }
         else {
-            if (isAutoScrollingRef.current)
+            if (isProgrammaticScroll)
                 return;
             shouldAutoScrollRef.current = isAtBottom(container);
         }
@@ -1923,6 +1965,40 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container);
         }
     }, []);
+    // Wheel-up is unambiguous user intent to leave the bottom: it fires before
+    // the scroll position changes and is never produced by the programmatic
+    // scrollers, so it can break follow mode without any position bookkeeping —
+    // even while the streaming loop is writing scrollTop every frame.
+    const handleWheel = React.useCallback((event) => {
+        if (event.deltaY >= 0)
+            return;
+        // Pinch-zoom and ctrl+wheel zoom arrive as wheel events with ctrlKey set;
+        // they express zoom intent, not scroll intent.
+        if (event.ctrlKey)
+            return;
+        if (Math.abs(event.deltaY) <= Math.abs(event.deltaX))
+            return;
+        const container = scrollContainerRef.current;
+        if (!container)
+            return;
+        // With no scrollable overflow there is nothing to disengage from, and no
+        // scroll event would ever fire to re-arm follow mode.
+        if (container.scrollHeight - container.clientHeight <= 1)
+            return;
+        // A wheel-up consumed by a nested scrollable (an expanded terminal/diff/task
+        // pane mid-scroll) does not move the transcript. Only when every scrollable
+        // between the target and the container is already at its top does scroll
+        // chaining reach the transcript and express intent to leave the bottom.
+        for (let node = event.target instanceof Element ? event.target : null; node && node !== container; node = node.parentElement) {
+            if (node.scrollTop > 0) {
+                const { overflowY } = getComputedStyle(node);
+                if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay')
+                    return;
+            }
+        }
+        pinnedScrollTopRef.current = null;
+        shouldAutoScrollRef.current = false;
+    }, []);
     const hasScrollContent = allItems.length > 0;
     React.useEffect(() => {
         const container = scrollContainerRef.current;
@@ -1930,10 +2006,12 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             return;
         prevScrollTopRef.current = container.scrollTop;
         container.addEventListener('scroll', handleScroll, { passive: true });
+        container.addEventListener('wheel', handleWheel, { passive: true });
         return () => {
             container.removeEventListener('scroll', handleScroll);
+            container.removeEventListener('wheel', handleWheel);
         };
-    }, [handleScroll, hasScrollContent]);
+    }, [handleScroll, handleWheel, hasScrollContent]);
     // ----- Scroll: initial scroll to bottom on mount / refresh -----
     React.useLayoutEffect(() => {
         if (!scrollToBottomOnMount)
@@ -1963,6 +2041,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                         return;
                     isAutoScrollingRef.current = true;
                     container.scrollTop = container.scrollHeight;
+                    lastProgrammaticScrollTopRef.current = container.scrollTop;
                     transcriptScrollAnchorRef.current = { kind: 'bottom' };
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
@@ -2085,6 +2164,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     container.scrollTop = container.scrollHeight;
                     pinnedScrollTopRef.current = null;
                 }
+                lastProgrammaticScrollTopRef.current = container.scrollTop;
                 isPinningRef.current = false;
                 shouldAutoScrollRef.current = true;
                 requestAnimationFrame(() => {
@@ -2115,6 +2195,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     setLastGroupState((prev) => ({ minHeight: 0, seq: prev.seq + 1 }));
                     isAutoScrollingRef.current = true;
                     container.scrollTop = container.scrollHeight - container.clientHeight;
+                    lastProgrammaticScrollTopRef.current = container.scrollTop;
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
                     });
@@ -2127,6 +2208,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 if (distance > 0.5) {
                     isAutoScrollingRef.current = true;
                     container.scrollTop = current + distance * 0.25;
+                    lastProgrammaticScrollTopRef.current = container.scrollTop;
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
                     });
@@ -2184,10 +2266,16 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         return `agent-${lastRun.key}`;
     }, [agentRunEntries, userMessageEntries, isAwaitingAgentEvent, isCompacting, isStreaming, sessionLifecycle]);
     const planningStatusOverride = React.useMemo(() => computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries), [isStreaming, isCompacting, agentRunEntries]);
+    // A pending user /compact turn can only compact: the planning gap (which is
+    // long when the session must respawn on a resumed conversation) renders the
+    // compaction divider the real row will replace, never the "Thinking" shimmer.
+    const isAwaitingCompaction = (isAwaitingAgentEvent || isStreaming) &&
+        userMessageEntries[userMessageEntries.length - 1]?.text.trim() === '/compact';
     const agentStreamingContextValue = React.useMemo(() => ({
         isAwaitingAgentEvent,
         isStreaming,
         isCompacting,
+        isAwaitingCompaction,
         lastAgentRunKey,
         userMessageEntries,
         agentRunEntries,
@@ -2196,6 +2284,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         isAwaitingAgentEvent,
         isStreaming,
         isCompacting,
+        isAwaitingCompaction,
         lastAgentRunKey,
         userMessageEntries,
         agentRunEntries,
@@ -2261,7 +2350,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                             {modelChangeEvent ? (<ModelChangeDivider event={modelChangeEvent} visualStyle={visualStyle}/>) : null}
                             <MemoizedTurnGroupContent group={group} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && renderedIndex === renderedTurnGroups.length - 1
                         ? lastGroupState.minHeight
-                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={renderedIndex === renderedTurnGroups.length - 1} stickyUserMessage={stickyUserMessage} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
+                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={renderedIndex === renderedTurnGroups.length - 1} stickyUserMessage={stickyUserMessage} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} onStopBackgroundTask={onStopBackgroundTask} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
                           </React.Fragment>);
             })}
                     </div>

@@ -25,12 +25,13 @@ test('isSolOwnedWebContents rejects non-window host-owned surfaces', () => {
   assert.equal(isSolOwnedWebContents(webContents({ type: 'browserView' }), { ownedHostWindow: true }), false)
 })
 
-test('isSolOwnedWebContents allows Sol Core extension surfaces and excludes arbitrary guest content', () => {
+test('isSolOwnedWebContents allows Sol Core surfaces and excludes arbitrary guest content', () => {
   const chatSurfaceUrl = buildSolCoreExtensionSurfaceUrl('chat')
   assert.ok(chatSurfaceUrl)
   assert.equal(isSolOwnedWebContents(webContents({ url: chatSurfaceUrl })), true)
-  assert.equal(isSolOwnedWebContents(webContents({ url: 'sol://chat/' })), false)
-  assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://newtab/' })), false)
+  assert.equal(isSolOwnedWebContents(webContents({ url: 'sol://chat/' })), true)
+  assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://chat/' })), true)
+  assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://newtab/' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'https://example.com/' })), false)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'http://localhost:3000/' })), false)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'chrome://settings/' })), false)

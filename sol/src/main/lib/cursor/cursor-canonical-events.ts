@@ -78,6 +78,17 @@ function toolType(toolCall: CursorToolCall | null | undefined, fallback = 'tool'
   return stringField(toolCall?.type) || fallback
 }
 
+/**
+ * Cursor's subagent tool call (SDK `type: "task"`) rides a dedicated
+ * canonical identity so chat-ui renders it as the shared one-line subagent
+ * row (like Claude Code's `Agent`) instead of the legacy Task card.
+ */
+const CURSOR_SUBAGENT_TOOL_NAME = 'CursorAgent'
+
+function canonicalToolName(type: string): string {
+  return type === 'task' ? CURSOR_SUBAGENT_TOOL_NAME : type
+}
+
 function cursorToolResult(toolCall: CursorToolCall | null | undefined): CursorToolResult | undefined {
   const result = recordField(toolCall?.result)
   return result as CursorToolResult | undefined
@@ -118,6 +129,8 @@ function toolKindForType(type: string): ToolKind {
     case 'createPlan':
     case 'updateTodos':
       return 'todos'
+    case 'task':
+      return 'subagent'
     default:
       return type.startsWith('browser_') || type.includes('browser') || type.startsWith('figma_')
         ? 'browser'
@@ -141,6 +154,10 @@ function toolMetadata(toolCall: CursorToolCall | null | undefined, fallbackName 
     kind,
     protocol,
     isExploreLike: kind === 'read' || kind === 'ls' || kind === 'grep' || kind === 'search' || kind === 'browser' || protocol === 'mcp',
+    // Subagent rows anchor in creation order instead of floating like live
+    // spinners (same contract as Claude Code's task-backed rows) — otherwise
+    // the first task to finish jumps above the ones still running.
+    ...(type === 'task' ? { background: true } : {}),
     ...(protocol === 'bash' ? { command: commandFromShellArgs(args) } : {}),
     ...(protocol === 'mcp' ? { mcp: mcpInfo(args, type) } : {}),
     ...(protocol === 'web' ? { browser: { action: type } } : {}),
@@ -148,7 +165,10 @@ function toolMetadata(toolCall: CursorToolCall | null | undefined, fallbackName 
 }
 
 function basenameFromPath(value: string): string {
-  return value.split('/').filter(Boolean).pop() || value
+  // The model sometimes passes shell-quoted paths ('"/tmp/dir"'); strip the
+  // quotes or the label keeps a dangling one (`Listing some-dir"`).
+  const cleaned = value.trim().replace(/^["']+|["']+$/g, '')
+  return cleaned.split('/').filter(Boolean).pop() || cleaned || value
 }
 
 function toolLabel(toolCall: CursorToolCall | null | undefined, completed: boolean, fallbackName = 'tool'): string {
@@ -190,6 +210,11 @@ function toolLabel(toolCall: CursorToolCall | null | undefined, completed: boole
     case 'createPlan':
     case 'updateTodos':
       return 'Plan'
+    case 'task': {
+      const description = stringField(args.description)
+      const base = completed ? 'Ran subagent' : 'Running subagent'
+      return description ? `${base}: ${description}` : base
+    }
     default:
       return type
   }
@@ -217,6 +242,10 @@ function toolEvent(args: {
   text?: string
   raw: unknown
 }): RuntimeAgentCanonicalEventInput {
+  // Subagent completions must flip the row to past-tense ("Ran subagent: …");
+  // ordinary re-emits never touch labels, so the relabel is adapter-vouched.
+  const labelAuthoritative =
+    args.toolName === CURSOR_SUBAGENT_TOOL_NAME && args.kind === 'tool.completed'
   return {
     kind: args.kind,
     status: args.status,
@@ -229,6 +258,7 @@ function toolEvent(args: {
       tool: args.tool,
       kind: args.tool.kind,
       protocol: args.tool.protocol,
+      ...(labelAuthoritative ? { labelAuthoritative: true } : {}),
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
@@ -311,6 +341,13 @@ export class CursorCanonicalEventNormalizer {
   private lastRunningToolId: string | null = null
   private readonly startedToolIds = new Set<string>()
   private readonly completedToolIds = new Set<string>()
+  /**
+   * Tool calls we've started but never seen complete. @cursor/sdk (1.0.22)
+   * omits completion frames for the parent agent's plain tools when the turn
+   * also runs subagents, which would leave rows shimmering as `started`
+   * forever — the turn-ended handler settles these synthetically.
+   */
+  private readonly openToolsById = new Map<string, { type: string; args: Record<string, unknown> }>()
 
   constructor(private readonly runId: string) {}
 
@@ -371,6 +408,7 @@ export class CursorCanonicalEventNormalizer {
       }
       case 'turn-ended':
         return [
+          ...this.settleOpenTools(raw),
           ...this.completeOpenAssistantMessage(raw),
           ...this.reasoningCompleted(raw),
           ...(update.usage ? [{
@@ -506,13 +544,14 @@ export class CursorCanonicalEventNormalizer {
     this.startedToolIds.add(toolId)
     this.lastRunningToolId = toolId
     const type = toolType(toolCall)
+    this.openToolsById.set(toolId, { type, args: asArgsRecord(toolCall.args) })
     return [
       ...this.completeAssistantBeforeTool(raw),
       toolEvent({
         kind: 'tool.started',
         status: 'running',
         toolId,
-        toolName: type,
+        toolName: canonicalToolName(type),
         label: toolLabel(toolCall, false, type),
         args: asArgsRecord(toolCall.args),
         tool: toolMetadata(toolCall, type),
@@ -529,6 +568,7 @@ export class CursorCanonicalEventNormalizer {
     const toolId = stringField(recordField(update)?.callId) || `cursor-tool-${Date.now()}`
     if (!toolCall || this.completedToolIds.has(toolId)) return []
     this.completedToolIds.add(toolId)
+    this.openToolsById.delete(toolId)
     if (this.lastRunningToolId === toolId) this.lastRunningToolId = null
     const type = toolType(toolCall)
     const result = cursorToolResult(toolCall)
@@ -537,7 +577,7 @@ export class CursorCanonicalEventNormalizer {
       kind: 'tool.completed',
       status: failed ? 'failed' : 'completed',
       toolId,
-      toolName: type,
+      toolName: canonicalToolName(type),
       label: toolLabel(toolCall, true, type),
       args: asArgsRecord(toolCall.args),
       result: normalizeToolResult(toolCall.result, failed),
@@ -561,11 +601,12 @@ export class CursorCanonicalEventNormalizer {
       if (this.startedToolIds.has(toolId) || this.completedToolIds.has(toolId)) return []
       this.startedToolIds.add(toolId)
       this.lastRunningToolId = toolId
+      this.openToolsById.set(toolId, { type: message.name, args: asArgsRecord(message.args) })
       return [toolEvent({
         kind: 'tool.started',
         status: 'running',
         toolId,
-        toolName: message.name,
+        toolName: canonicalToolName(message.name),
         label: toolLabel(toolCall, false, message.name),
         args: asArgsRecord(message.args),
         tool: toolMetadata(toolCall, message.name),
@@ -574,12 +615,13 @@ export class CursorCanonicalEventNormalizer {
     }
     if (this.completedToolIds.has(toolId)) return []
     this.completedToolIds.add(toolId)
+    this.openToolsById.delete(toolId)
     const failed = message.status === 'error'
     const event = toolEvent({
       kind: 'tool.completed',
       status: failed ? 'failed' : 'completed',
       toolId,
-      toolName: message.name,
+      toolName: canonicalToolName(message.name),
       label: toolLabel(toolCall, true, message.name),
       args: asArgsRecord(message.args),
       result: normalizeToolResult(message.result, failed),
@@ -587,6 +629,42 @@ export class CursorCanonicalEventNormalizer {
       raw,
     })
     return [event, ...filePatchEventsForTool({ toolId, toolName: message.name, toolCall, raw })]
+  }
+
+  /**
+   * Synthetic completions for tools the SDK never closed: emitted at
+   * turn-ended so rows settle (past-tense label, declared kind/command
+   * preserved) instead of shimmering as `started` after the turn is over.
+   * No result payload is fabricated — the SDK gave no outcome signal, so
+   * the journal records none and the row completes with whatever streamed.
+   * File tools still funnel through filePatchEventsForTool (path and, for
+   * writes, full content live in the args) so Last-turn diffs don't drop
+   * an edit whose completion frame never arrived.
+   */
+  private settleOpenTools(raw: unknown): RuntimeAgentCanonicalEventInput[] {
+    if (this.openToolsById.size === 0) return []
+    const events: RuntimeAgentCanonicalEventInput[] = []
+    for (const [toolId, open] of this.openToolsById) {
+      if (this.completedToolIds.has(toolId)) continue
+      this.completedToolIds.add(toolId)
+      const pseudoCall: CursorToolCall = { type: open.type, args: open.args }
+      events.push(
+        toolEvent({
+          kind: 'tool.completed',
+          status: 'completed',
+          toolId,
+          toolName: canonicalToolName(open.type),
+          label: toolLabel(pseudoCall, true, open.type),
+          args: open.args,
+          tool: toolMetadata(pseudoCall, open.type),
+          raw,
+        }),
+        ...filePatchEventsForTool({ toolId, toolName: open.type, toolCall: pseudoCall, raw }),
+      )
+    }
+    this.openToolsById.clear()
+    this.lastRunningToolId = null
+    return events
   }
 
   private reasoningStartedEvent(raw: unknown): RuntimeAgentCanonicalEventInput[] {

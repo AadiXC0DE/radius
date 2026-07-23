@@ -30,6 +30,8 @@ test('every Sol-owned renderer entrypoint initializes Sentry before rendering Re
     [
       'internal-pages/chat/main.tsx',
       'internal-pages/diffs/main.tsx',
+      'internal-pages/files/main.tsx',
+      'internal-pages/newtab/main.tsx',
       'internal-pages/terminal/main.tsx',
       'main.tsx',
     ],
@@ -37,20 +39,45 @@ test('every Sol-owned renderer entrypoint initializes Sentry before rendering Re
 
   for (const entrypoint of entrypoints) {
     const source = await readFile(entrypoint, 'utf8')
+    const relativePath = relative(rendererRoot, entrypoint).replaceAll('\\', '/')
+    if (relativePath === 'main.tsx') {
+      assert.equal(
+        source.match(/^import .+$/m)?.[0] ?? '',
+        '',
+        'host renderer main.tsx should log before loading the heavy app graph',
+      )
+      assert.ok(
+        source.indexOf("startupDebug('renderer:module-start')") <
+          source.indexOf("startupDebug('renderer:imports:start')"),
+        'host renderer should emit a startup breadcrumb before dynamic imports',
+      )
+      assert.match(source, /import\('@renderer\/lib\/observability\/sentry-runtime'\)/)
+      assert.ok(
+        source.indexOf('initSentryRenderer()') < source.indexOf('createRoot(appElement)'),
+        'host renderer must initialize Sentry before createRoot',
+      )
+      assert.match(
+        source,
+        /React\.createElement\(\s*SentryErrorBoundary,/,
+        'host renderer must wrap its React root in the Sol Sentry boundary',
+      )
+      continue
+    }
+
     const firstImport = source.match(/^import .+$/m)?.[0] ?? ''
     assert.equal(
       firstImport,
       "import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'",
-      `${relative(rendererRoot, entrypoint)} must import Sentry first`,
+      `${relativePath} must import Sentry first`,
     )
     assert.ok(
       source.indexOf('initSentryRenderer()') < source.indexOf('createRoot('),
-      `${relative(rendererRoot, entrypoint)} must initialize Sentry before createRoot`,
+      `${relativePath} must initialize Sentry before createRoot`,
     )
     assert.match(
       source,
       /<SentryErrorBoundary boundaryName=/,
-      `${relative(rendererRoot, entrypoint)} must wrap its React root in the Sol Sentry boundary`,
+      `${relativePath} must wrap its React root in the Sol Sentry boundary`,
     )
   }
 })

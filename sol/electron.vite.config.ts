@@ -145,7 +145,11 @@ const config: UserConfig = {
         input: {
           main: resolve(__dirname, 'src/main/index.ts'),
           'agent-host': resolve(__dirname, 'src/main/lib/agent-runtime/host/agent-host-entry.ts'),
-          'agent-harness-worker': resolve(__dirname, 'src/main/lib/agent-runtime/extensions/agent-harness-worker.ts')
+          'agent-harness-worker': resolve(__dirname, 'src/main/lib/agent-runtime/extensions/agent-harness-worker.ts'),
+          'browser-import-discovery-worker': resolve(
+            __dirname,
+            'src/main/features/profiles/import/browser-import-discovery-worker.ts',
+          )
         }
       }
     }

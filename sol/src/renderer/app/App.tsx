@@ -20,6 +20,7 @@ import {
 } from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useTabLayoutPreference } from '@renderer/features/tabs/hooks/use-tab-layout-preference'
+import { useFocusModeTabsOverlayGate } from '@renderer/features/sidebar-overlay/hooks/use-focus-mode-tabs-overlay-gate'
 import { resolvePageTopBarTint } from '@renderer/features/shell/lib/page-topbar-tint'
 import {
   getCachedPageTopBarTintColor,
@@ -373,7 +374,7 @@ function SidebarOverlayHotZoneInner() {
     addTab,
     restoreRecentlyClosedEntry,
     removeTab,
-    reorderTab,
+    reorderTabEntryBlock,
     splitTabWithTab,
     beginTabTearOutPreview,
     beginTabTearOutLift,
@@ -631,7 +632,10 @@ function SidebarOverlayHotZoneInner() {
         typeof event.tabId === 'number' &&
         typeof event.targetIndex === 'number'
       ) {
-        reorderTab(event.tabId, event.targetIndex)
+        // Overlay indexes are entry-aligned (a split row is one item);
+        // move the whole block via the entry-index consumer so index
+        // bases cannot skew against the live tab strip.
+        reorderTabEntryBlock(event.tabId, event.targetIndex)
         return
       }
       if (
@@ -789,7 +793,7 @@ function SidebarOverlayHotZoneInner() {
     openProfileWindow,
     primeTabTearOutPreview,
     removeTab,
-    reorderTab,
+    reorderTabEntryBlock,
     returnTabTearOutToDockedReplica,
     restoreRecentlyClosedEntry,
     setActiveTab,
@@ -853,6 +857,7 @@ function AppShell() {
   )
   const tabLayout = useTabLayoutPreference()
   const isSidebar = tabLayout === 'sidebar'
+  const focusModeTabsOverlayEnabled = useFocusModeTabsOverlayGate()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const chatPanel = useChatPanelSurfaceState()
   const chatPanelOpen = chatPanel.mode !== 'closed'
@@ -927,7 +932,11 @@ function AppShell() {
         }
         style={frameStyle}
       >
-        <SidebarOverlayHotZone enabled={!isStandaloneWindow && isSidebar && sidebarCollapsed} />
+        <SidebarOverlayHotZone
+          enabled={
+            focusModeTabsOverlayEnabled && !isStandaloneWindow && isSidebar && sidebarCollapsed
+          }
+        />
         {isPagePopupWindow ? null : isPwaWindow ? (
           <div className="window-titlebar window-titlebar--pwa" />
         ) : isSidebar ? (

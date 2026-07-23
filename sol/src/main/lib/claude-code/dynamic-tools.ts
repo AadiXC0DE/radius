@@ -5,17 +5,17 @@ import type {
   SdkMcpToolDefinition,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
-import { browserHarnessToolResult, toolText } from '@main/lib/pi/runtime-extension/browser-harness/redaction.ts'
+import { browserHarnessToolResult, toolText } from '@main/lib/browser-use/redaction.ts'
 import {
   createBrowserHarnessToolDefinitions,
   createFigmaBrowserToolDefinitions,
-} from '@main/lib/pi/runtime-extension/tools/browser-tool-factory.ts'
+} from '@main/lib/browser-use/tool-factory.ts'
 import type {
   JsonSchema,
   ToolDefinition,
   ToolResult,
   ToolResultContent,
-} from '@main/lib/pi/runtime-extension/types.ts'
+} from '@main/lib/browser-use/types.ts'
 
 /** MCP server name; the Claude tools are exposed as `mcp__sol_browser__<tool>`. */
 export const CLAUDE_CODE_BROWSER_MCP_SERVER = 'sol_browser'

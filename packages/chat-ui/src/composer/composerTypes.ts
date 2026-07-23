@@ -20,6 +20,8 @@ export type ChatInputPermissionOption = {
   shortLabel?: string
   icon?: React.ReactNode
   disabled?: boolean
+  /** Hover explanation for a disabled row (e.g. why a harness can't honor the mode). */
+  disabledReason?: string
   hidden?: boolean
 }
 
@@ -150,9 +152,11 @@ export type ChatInputPermissionsFeature = {
 export type ChatInputModelsFeature = {
   value?: string
   defaultValue?: string
+  defaultModel?: string
   options: ReadonlyArray<ChatInputModelOption>
   groups?: ReadonlyArray<ChatInputModelGroup>
   onChange?: (model: string, selection?: ChatInputModelSelection) => void
+  onDefaultModelChange?: (model: string, selection?: ChatInputModelSelection) => void
   onOpenSettings?: () => void
   settingsLabel?: string
   openDirection?: 'up' | 'down'
@@ -227,6 +231,28 @@ export type ChatInputQueueFeature = {
   onEdit?: (id: string) => void
   onSteer?: (id: string) => void
   onTurnOffQueueing?: () => void
+}
+
+export type ChatInputPreSendNoticeOption = {
+  id: string
+  label: string
+  description?: string
+}
+
+/**
+ * A blocking notice rendered above the composer when a send needs explicit
+ * confirmation (e.g. resuming a stale session would burn significant usage
+ * limits). Presentational only: the caller owns detection, the held message,
+ * and what each option does.
+ */
+export type ChatInputPreSendNoticeFeature = {
+  visible: boolean
+  title: string
+  description?: string
+  options: ChatInputPreSendNoticeOption[]
+  onSelect: (id: string) => void
+  /** Escape hatch (X / Esc); callers usually treat it as cancel. */
+  onDismiss: () => void
 }
 
 export type ChatInputEditorFeature = {

@@ -8,6 +8,14 @@ export type BrowserShellSuggestionMenuRow = {
   title: string
   description?: string
   icon?: React.ReactNode
+  /**
+   * Section heading this row renders under. Rows sharing a heading group
+   * together in list order; rows without one fall under the menu's default
+   * `heading` prop.
+   */
+  heading?: string
+  /** Grayed out and non-selectable (skipped by keyboard nav, click no-ops). */
+  disabled?: boolean
 }
 
 export type BrowserShellSuggestionMenuRef = {
@@ -34,7 +42,22 @@ function BrowserShellSuggestionMenuInner<TItem>(
   const [selectedIndex, setSelectedIndex] = React.useState(0)
   const itemRefs = React.useRef<(HTMLButtonElement | null)[]>([])
   const itemCount = items.length
-  const normalizedSelectedIndex = itemCount ? Math.min(selectedIndex, itemCount - 1) : 0
+  const rows = React.useMemo(() => items.map(getRow), [getRow, items])
+  const enabledIndexes = React.useMemo(
+    () => rows.reduce<number[]>((acc, row, index) => {
+      if (!row.disabled) acc.push(index)
+      return acc
+    }, []),
+    [rows],
+  )
+  // Selection never rests on a disabled row: clamp, then advance to the next
+  // enabled row (wrapping) so a disabled leading section can't trap the cursor.
+  const normalizedSelectedIndex = React.useMemo(() => {
+    if (!itemCount) return 0
+    const clamped = Math.min(selectedIndex, itemCount - 1)
+    if (!rows[clamped]?.disabled) return clamped
+    return enabledIndexes.find((index) => index >= clamped) ?? enabledIndexes[0] ?? clamped
+  }, [enabledIndexes, itemCount, rows, selectedIndex])
 
   const emitSelectedItemChange = React.useCallback(
     (index: number) => {
@@ -46,9 +69,23 @@ function BrowserShellSuggestionMenuInner<TItem>(
   const selectItem = React.useCallback(
     (index: number) => {
       const item = items[index]
-      if (item) command(item)
+      if (item && !rows[index]?.disabled) command(item)
     },
-    [command, items],
+    [command, items, rows],
+  )
+
+  const moveSelection = React.useCallback(
+    (direction: 1 | -1) => {
+      if (!enabledIndexes.length) return
+      const position = enabledIndexes.indexOf(normalizedSelectedIndex)
+      const nextPosition = position === -1
+        ? 0
+        : (position + direction + enabledIndexes.length) % enabledIndexes.length
+      const nextIndex = enabledIndexes[nextPosition]
+      setSelectedIndex(nextIndex)
+      emitSelectedItemChange(nextIndex)
+    },
+    [emitSelectedItemChange, enabledIndexes, normalizedSelectedIndex],
   )
 
   const handleMenuKeyDown = React.useCallback(
@@ -56,26 +93,21 @@ function BrowserShellSuggestionMenuInner<TItem>(
       if (event.key === 'ArrowUp') {
         event.preventDefault()
         event.stopPropagation()
-        if (itemCount) {
-          const nextIndex = (normalizedSelectedIndex + itemCount - 1) % itemCount
-          setSelectedIndex(nextIndex)
-          emitSelectedItemChange(nextIndex)
-        }
+        moveSelection(-1)
         return true
       }
 
       if (event.key === 'ArrowDown') {
         event.preventDefault()
         event.stopPropagation()
-        if (itemCount) {
-          const nextIndex = (normalizedSelectedIndex + 1) % itemCount
-          setSelectedIndex(nextIndex)
-          emitSelectedItemChange(nextIndex)
-        }
+        moveSelection(1)
         return true
       }
 
       if (event.key === 'Enter' || event.key === 'Tab') {
+        // With nothing selectable (e.g. commands grayed out while streaming),
+        // let Enter fall through to the composer's normal submit path.
+        if (!enabledIndexes.length) return false
         event.preventDefault()
         event.stopPropagation()
         selectItem(normalizedSelectedIndex)
@@ -84,7 +116,7 @@ function BrowserShellSuggestionMenuInner<TItem>(
 
       return false
     },
-    [emitSelectedItemChange, itemCount, normalizedSelectedIndex, selectItem],
+    [enabledIndexes, moveSelection, normalizedSelectedIndex, selectItem],
   )
 
   React.useEffect(() => {
@@ -106,19 +138,18 @@ function BrowserShellSuggestionMenuInner<TItem>(
       className="browser-shell-skill-menu"
       style={{ maxHeight: 'var(--browser-shell-skill-menu-max-height, 320px)' }}
     >
-      <div className="browser-shell-skill-menu-heading">
-        {heading}
-      </div>
       <div className="browser-shell-skill-menu-body">
         <div
           className="browser-shell-skill-menu-list"
-          style={{ maxHeight: 'calc(var(--browser-shell-skill-menu-max-height, 320px) - 34px)' }}
+          style={{ maxHeight: 'calc(var(--browser-shell-skill-menu-max-height, 320px) - 8px)' }}
         >
           {itemCount ? (
-            items.map((item, index) => {
+            items.map((_, index) => {
               const isSelected = index === normalizedSelectedIndex
-              const row = getRow(item)
-              return (
+              const row = rows[index]
+              const rowHeading = row.heading ?? heading
+              const previousHeading = index > 0 ? rows[index - 1].heading ?? heading : null
+              const rowButton = (
                 <button
                   type="button"
                   key={row.id}
@@ -127,12 +158,14 @@ function BrowserShellSuggestionMenuInner<TItem>(
                   }}
                   role="option"
                   aria-selected={isSelected}
+                  aria-disabled={row.disabled || undefined}
                   onClick={() => selectItem(index)}
                   onMouseEnter={() => {
+                    if (row.disabled) return
                     setSelectedIndex(index)
                     emitSelectedItemChange(index)
                   }}
-                  className={`browser-shell-skill-menu-item${isSelected ? ' is-selected' : ''}`}
+                  className={`browser-shell-skill-menu-item${isSelected ? ' is-selected' : ''}${row.disabled ? ' is-disabled' : ''}`}
                 >
                   <span className="browser-shell-skill-menu-icon" aria-hidden="true">
                     {row.icon}
@@ -147,11 +180,25 @@ function BrowserShellSuggestionMenuInner<TItem>(
                   ) : null}
                 </button>
               )
+              if (rowHeading === previousHeading) return rowButton
+              return (
+                <React.Fragment key={`${rowHeading}-${row.id}`}>
+                  <div className={`browser-shell-skill-menu-heading${index > 0 ? ' is-follow-on' : ''}`}>
+                    {rowHeading}
+                  </div>
+                  {rowButton}
+                </React.Fragment>
+              )
             })
           ) : (
-            <div className="browser-shell-skill-menu-empty">
-              {emptyLabel}
-            </div>
+            <>
+              <div className="browser-shell-skill-menu-heading">
+                {heading}
+              </div>
+              <div className="browser-shell-skill-menu-empty">
+                {emptyLabel}
+              </div>
+            </>
           )}
         </div>
         <div className="browser-shell-skill-menu-fade" aria-hidden="true" />

@@ -1,6 +1,20 @@
 import path from 'node:path'
 
-import type { CanonicalSolAgentEvent } from '@inspector/chat-core'
+import type { CanonicalSolAgentEvent, NormalizedFilePatch } from '@inspector/chat-core'
+// Namespace import + unwrap (mirrors pi-event-normalizer): chat-core value
+// imports only link reliably via subpath + CJS default-interop unwrapping
+// under the node:test tsx loader.
+import * as canonicalSolEventsModule from '@inspector/chat-core/agent/canonical-sol-events'
+
+type CanonicalSolEventsModule = typeof import('@inspector/chat-core/agent/canonical-sol-events')
+
+function unwrapModuleNamespace<T extends object>(module: T): T {
+  const defaultExport = Reflect.get(module, 'default')
+  return defaultExport && typeof defaultExport === 'object' ? defaultExport as T : module
+}
+
+const { filePatchFromPayload, filePatchesFromToolCompletion } =
+  unwrapModuleNamespace(canonicalSolEventsModule) as CanonicalSolEventsModule
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import {
   ensureAgentChatSchema,
@@ -255,176 +269,50 @@ function recordValue(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined
 }
 
-function toolSuccessPayload(result: unknown): Record<string, unknown> | undefined {
-  const resultRecord = recordValue(result)
-  if (!resultRecord) return undefined
-  return recordValue(resultRecord.success) ?? resultRecord
-}
-
-function mergeToolDetails(payload: Record<string, unknown>): Record<string, unknown> {
-  const details = recordValue(payload.details)
-  return details ? { ...payload, ...details } : payload
-}
-
-function normalizePatchHeaderPath(value: string | undefined): string | null {
-  if (!value) return null
-  let label = value.trim().split('\t')[0]?.trim() ?? ''
-  if ((label.startsWith('"') && label.endsWith('"')) || (label.startsWith("'") && label.endsWith("'"))) {
-    label = label.slice(1, -1)
-  }
-  if (label === '/dev/null') return null
-  if (label.startsWith('a/') || label.startsWith('b/')) label = label.slice(2)
-  return normalizeFileChangePath(label)
-}
-
-function inferPathFromPatch(patch: string): string | null {
-  let oldPath: string | null = null
-  let newPath: string | null = null
-  for (const line of patch.split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      const parts = line.slice('diff --git '.length).trim().split(/\s+/)
-      oldPath ??= normalizePatchHeaderPath(parts[0])
-      newPath ??= normalizePatchHeaderPath(parts[1])
-      continue
-    }
-    if (line.startsWith('--- ')) oldPath ??= normalizePatchHeaderPath(line.slice(4))
-    if (line.startsWith('+++ ')) newPath ??= normalizePatchHeaderPath(line.slice(4))
-    if (oldPath && newPath) break
-  }
-  return newPath ?? oldPath
-}
-
-function textFromContent(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (!Array.isArray(value)) return ''
-  return value
-    .map((item) => {
-      const record = recordValue(item)
-      return typeof record?.text === 'string' ? record.text : ''
-    })
-    .filter(Boolean)
-    .join('\n')
-}
-
-function inferPathFromToolText(text: string): string | null {
-  const candidates = text.match(/\b(?:in|to|from)\s+([A-Za-z0-9_./@+-]+\/[A-Za-z0-9_./@+-]+)(?=[\s.)]|$)/g) ?? []
-  for (let index = candidates.length - 1; index >= 0; index--) {
-    const candidate = candidates[index].replace(/^(?:in|to|from)\s+/, '').replace(/[.)]+$/, '')
-    const path = normalizeFileChangePath(candidate)
-    if (path) return path
-  }
-  return null
-}
-
-function countPatchLines(patch: string | null, prefix: '+' | '-'): number {
-  if (!patch) return 0
-  let count = 0
-  for (const line of patch.split('\n')) {
-    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue
-    if (line.startsWith(prefix)) count += 1
-  }
-  return count
-}
-
-function splitPatchContentLines(content: string): string[] {
-  if (!content) return []
-  const withoutFinalNewline = content.endsWith('\n') ? content.slice(0, -1) : content
-  return withoutFinalNewline.split('\n')
-}
-
-function patchPathLabel(path: string, prefix: 'a' | 'b'): string {
-  return `${prefix}/${path.replace(/\t/g, ' ')}`
-}
-
-function createFullFilePatch(path: string, kind: 'add' | 'delete', content: string): string {
-  const lines = splitPatchContentLines(content)
-  const oldPath = kind === 'add' ? '/dev/null' : patchPathLabel(path, 'a')
-  const newPath = kind === 'delete' ? '/dev/null' : patchPathLabel(path, 'b')
-  const oldRange = kind === 'add' ? '0,0' : `1,${lines.length}`
-  const newRange = kind === 'delete' ? '0,0' : `1,${lines.length}`
-  const bodyPrefix = kind === 'add' ? '+' : '-'
-  const header = [
-    `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
-    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
-    `--- ${oldPath}`,
-    `+++ ${newPath}`,
-  ]
-  const hunk = lines.length > 0
-    ? [
-        `@@ -${oldRange} +${newRange} @@`,
-        ...lines.map((line) => `${bodyPrefix}${line}`),
-      ]
-    : []
-  return [...header, ...hunk, ''].join('\n')
-}
-
-function journalFileChangeFromPayload(
-  payload: Record<string, unknown>,
+// Patch extraction/synthesis is shared with the harness normalizers via
+// chat-core (filePatchFromPayload / filePatchesFromToolCompletion) so every
+// provider — and the backfill of already-persisted events — produces the same
+// records for the Last-turn diffs pipeline.
+function journalFileChangeFromNormalizedPatch(
+  file: NormalizedFilePatch,
   projectPath?: unknown,
 ): JournalFileChangePayload | null {
-  const mergedPayload = mergeToolDetails(payload)
-  let patch = stringValue(mergedPayload.patch)
-    || stringValue(mergedPayload.diffString)
-    || (/^--- |^@@ |^diff --git /m.test(stringValue(mergedPayload.diff)) ? stringValue(mergedPayload.diff) : '')
-  const displayDiff = stringValue(mergedPayload.displayDiff)
-    || stringValue(mergedPayload.diff)
-    || stringValue(mergedPayload.diffString)
-  const path = normalizeFileChangePath(
-    stringValue(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath),
-    projectPath,
-  )
-    ?? (patch ? inferPathFromPatch(patch) : null)
-    ?? inferPathFromToolText(stringValue(mergedPayload.text) || textFromContent(mergedPayload.content))
+  const path = normalizeFileChangePath(file.path, projectPath)
   if (!path) return null
-  const status = normalizeFileChangeStatus(mergedPayload.kind ?? mergedPayload.status, mergedPayload)
-  if (!patch && status === 'added' && typeof mergedPayload.afterFullFileContent === 'string') {
-    patch = createFullFilePatch(path, 'add', mergedPayload.afterFullFileContent)
-  } else if (!patch && status === 'deleted' && typeof mergedPayload.beforeFullFileContent === 'string') {
-    patch = createFullFilePatch(path, 'delete', mergedPayload.beforeFullFileContent)
-  }
-  const additions = sqliteNumber(mergedPayload.linesAdded ?? mergedPayload.additions, countPatchLines(patch || null, '+'))
-  const deletions = sqliteNumber(mergedPayload.linesRemoved ?? mergedPayload.deletions, countPatchLines(patch || null, '-'))
   return {
     path,
-    status,
-    additions,
-    deletions,
-    patch: patch || null,
-    displayDiff: displayDiff && displayDiff !== patch ? displayDiff : null,
-    firstChangedLine: typeof mergedPayload.firstChangedLine === 'number' && Number.isFinite(mergedPayload.firstChangedLine)
-      ? mergedPayload.firstChangedLine
-      : null,
-    isBinary: mergedPayload.isBinary === true,
+    status: file.kind === 'add' ? 'added' : file.kind === 'delete' ? 'deleted' : 'modified',
+    additions: file.linesAdded ?? 0,
+    deletions: file.linesRemoved ?? 0,
+    patch: file.patch ?? null,
+    displayDiff: file.displayDiff ?? null,
+    firstChangedLine: file.firstChangedLine ?? null,
+    isBinary: file.isBinary === true,
   }
-}
-
-function isFileEditToolEvent(event: CanonicalSolAgentEvent): boolean {
-  const tool = recordValue(event.payload.tool)
-  const kind = event.payload.kind ?? tool?.kind
-  if (kind === 'edit' || kind === 'write') return true
-  const haystack = `${stringValue(event.payload.toolName)} ${stringValue(event.payload.label)}`.toLowerCase()
-  return haystack.includes('applypatch')
-    || haystack.includes('apply_patch')
-    || /\b(edit|write|patch)\b/.test(haystack)
 }
 
 function extractJournalFileChanges(event: CanonicalSolAgentEvent): JournalFileChangePayload[] {
   if (event.kind === 'file.patch.updated') {
     const file = recordValue(event.payload.file) ?? event.payload
-    const change = journalFileChangeFromPayload(file, event.payload.projectPath)
-    return change ? [change] : []
+    const change = filePatchFromPayload(file)
+    if (!change) return []
+    const journalChange = journalFileChangeFromNormalizedPatch(change, event.payload.projectPath)
+    return journalChange ? [journalChange] : []
   }
-  if (event.kind !== 'tool.completed' || event.status === 'cancelled' || event.status === 'failed' || !isFileEditToolEvent(event)) {
+  if (event.kind !== 'tool.completed' || event.status === 'cancelled' || event.status === 'failed') {
     return []
   }
-  const success = toolSuccessPayload(event.payload.result)
-  if (!success) return []
-  const args = recordValue(event.payload.args) ?? {}
-  const files = Array.isArray(success.files)
-    ? success.files.map(recordValue).filter((file): file is Record<string, unknown> => Boolean(file))
-    : [{ ...args, ...success, text: event.payload.text }]
-  return files
-    .map((file) => journalFileChangeFromPayload(file, event.payload.projectPath))
+  const tool = recordValue(event.payload.tool)
+  const toolKind = event.payload.kind ?? tool?.kind
+  return filePatchesFromToolCompletion({
+    toolName: stringValue(event.payload.toolName),
+    toolLabel: stringValue(event.payload.label),
+    ...(typeof toolKind === 'string' ? { toolKind } : {}),
+    args: event.payload.args,
+    result: event.payload.result,
+    ...(typeof event.payload.text === 'string' ? { text: event.payload.text } : {}),
+  })
+    .map((file) => journalFileChangeFromNormalizedPatch(file, event.payload.projectPath))
     .filter((file): file is JournalFileChangePayload => file !== null)
 }
 

@@ -47,7 +47,7 @@ test('activating a tab does not animate the selected surface from transparent', 
   )
   assert.match(
     cssRule(stylesSource, ':root.dark .tabs-sidebar:not([data-tab-dragging=\'true\']) .tabs-sidebar__tab:not([data-active=\'true\']):active'),
-    /background:\s*var\(--theme-surface-panel\);/,
+    /background:\s*var\(--window-c-tab-active-bg\);/,
     'pressed inactive sidetabs should use the dark active surface in dark mode when not dragging',
   )
   assert.equal(transitionDeclaration(cssRule(stylesSource, '.tab-active-bg')), 'none')
@@ -187,7 +187,7 @@ test('sidebar tabs activate on pointer down before entering visual drag state', 
   const selectTabSource = source.slice(selectTabStart, selectTabEnd)
   assert.match(
     selectTabSource,
-    /flushSync\(\(\) => \{\s*void setActiveTab\(tabId\)\s*\}\)/s,
+    /flushSync\(\(\) => \{\s*void setActiveTab\(tabId, options\)\s*\}\)/s,
     'sidebar pointer activation should flush setActiveTab synchronously',
   )
 
@@ -206,12 +206,15 @@ test('sidebar tabs activate on pointer down before entering visual drag state', 
       nextHandlerStart === -1 ? source.indexOf('return {', handlerStart) : nextHandlerStart,
     )
 
-    const activationIndex = handlerSource.indexOf('selectTabSynchronously(tab.tabId)')
+    const activationIndexes = [
+      handlerSource.indexOf('selectTabSynchronously(tab.tabId)'),
+      handlerSource.indexOf('selectTabSynchronously(selection.tabId, selection.options)'),
+    ].filter((index) => index >= 0)
     const dragStateIndex = handlerSource.indexOf('dragSessionRef.current = createPressedSidebarTabDragSession')
-    assert.notEqual(activationIndex, -1, `${handlerName} should activate the tab on pointer down`)
+    assert.ok(activationIndexes.length > 0, `${handlerName} should activate the tab on pointer down`)
     assert.notEqual(dragStateIndex, -1, `${handlerName} should start a pending gesture session`)
     assert.ok(
-      activationIndex < dragStateIndex,
+      Math.min(...activationIndexes) < dragStateIndex,
       `${handlerName} should activate before it can enter the pending gesture state`,
     )
     assert.doesNotMatch(

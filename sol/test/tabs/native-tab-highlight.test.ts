@@ -84,3 +84,17 @@ test('native highlight sync leaves already-matching observed state alone', () =>
   assert.deepEqual(inactiveTab.highlightWrites, [])
   assert.deepEqual(activeTab.highlightWrites, [])
 })
+
+test('native highlight sync reactivates an explicitly inactive tab during rapid alternation', () => {
+  const leftTab = new FakeWebContents(1, true)
+  const rightTab = new FakeWebContents(2, false)
+
+  syncNativeHighlightedTab([leftTab, rightTab], rightTab.id, () => undefined)
+
+  syncNativeHighlightedTab([leftTab, rightTab], leftTab.id, () => undefined)
+
+  syncNativeHighlightedTab([leftTab, rightTab], rightTab.id, () => undefined)
+
+  assert.deepEqual(leftTab.highlightWrites, [false, true, false])
+  assert.deepEqual(rightTab.highlightWrites, [true, false, true])
+})

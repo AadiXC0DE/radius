@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { cp, mkdir } from 'node:fs/promises'
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -58,6 +59,22 @@ export function getDefaultSkillPaths(): string[] {
   return uniquePaths(paths)
 }
 
+// Records the SKILL.md content hash a seed wrote, so a later seed pass can tell a
+// stale Sol-managed copy (safe to refresh) from a user-modified one (left alone).
+const SEED_HASH_FILENAME = '.sol-seed-hash'
+
+function contentHash(content: Buffer | string): string {
+  return createHash('sha256').update(content).digest('hex')
+}
+
+async function readFileHash(path: string): Promise<string | null> {
+  try {
+    return contentHash(await readFile(path))
+  } catch {
+    return null
+  }
+}
+
 export async function seedBundledDefaultSkills(solSkillsDir: string): Promise<void> {
   await mkdir(solSkillsDir, { recursive: true })
   for (const sourceSkillPath of getDefaultSkillPaths()) {
@@ -68,14 +85,35 @@ export async function seedBundledDefaultSkills(solSkillsDir: string): Promise<vo
 
     const destinationSkillDir = join(solSkillsDir, skillId)
     const destinationSkillPath = join(destinationSkillDir, 'SKILL.md')
-    if (existsSync(destinationSkillPath)) continue
+    const seedHashPath = join(destinationSkillDir, SEED_HASH_FILENAME)
+
+    const bundledHash = await readFileHash(sourceSkillPath)
+    if (!bundledHash) continue
+
+    if (existsSync(destinationSkillPath)) {
+      const seededHash = await readFileHash(destinationSkillPath)
+      if (seededHash === bundledHash) {
+        // Up to date; make sure the marker exists so future passes can classify edits.
+        if (!existsSync(seedHashPath)) await writeFile(seedHashPath, bundledHash).catch(() => {})
+        continue
+      }
+      const recordedSeedHash = existsSync(seedHashPath)
+        ? (await readFile(seedHashPath, 'utf8').catch(() => '')).trim()
+        : null
+      if (recordedSeedHash && recordedSeedHash !== seededHash) {
+        // The user changed their copy since we seeded it; never clobber their edits.
+        continue
+      }
+      // Stale Sol-managed copy: either it still matches what we seeded, or it predates
+      // the marker (legacy seed). These are hidden system skills, so refresh them.
+    }
 
     try {
       await cp(sourceSkillDir, destinationSkillDir, {
         recursive: true,
-        errorOnExist: false,
-        force: false,
+        force: true,
       })
+      await writeFile(seedHashPath, bundledHash)
     } catch (error) {
       if (!existsSync(destinationSkillPath)) {
         console.warn(`[skills-service] failed to seed bundled Sol skill ${skillId}:`, error)

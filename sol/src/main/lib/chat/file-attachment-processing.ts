@@ -53,7 +53,7 @@ function safeFileName(name: string): string {
   return safe || 'attachment'
 }
 
-function attachmentScratchRoot(): string {
+export function attachmentScratchRoot(): string {
   try {
     if (electron.app) {
       return path.join(electron.app.getPath('userData'), 'chat-attachments')

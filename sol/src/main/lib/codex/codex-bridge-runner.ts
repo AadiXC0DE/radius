@@ -19,6 +19,7 @@ import type {
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
@@ -71,6 +72,7 @@ interface RunOptions {
   runId?: string
   sink: CodexBridgeChatSink
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
 }
 
 interface ActiveCodexRun {
@@ -610,7 +612,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
   const normalizer = new CodexCanonicalEventNormalizer(runId)
   const browserHarness = toSolBrowserHarnessContext(request, opts.browserHarnessControlLease)
-  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness)
+  // This runner executes in the external agent-harness worker: browser tools must go
+  // through the RPC endpoint, not the in-process (electron-importing) service.
+  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'
   let modelId = codexModelFromRuntimeModel(
@@ -660,7 +664,18 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         active.turnId = turnId
       }
       if (method === 'turn/completed') {
-        turnCompleted = true
+        // The current app-server protocol has no turn/failed notification:
+        // failures arrive as turn/completed with turn.status === 'failed'.
+        const params = message.params as { turn?: { status?: string; error?: { message?: string } } } | undefined
+        if (params?.turn?.status === 'failed') {
+          finish({
+            ok: false,
+            reason: active.aborted ? 'aborted' : 'error',
+            message: params.turn.error?.message,
+          })
+        } else {
+          turnCompleted = true
+        }
         resolve()
       }
       if (method === 'turn/failed') {
@@ -831,21 +846,32 @@ export function abortCodexBridgeRun(requestId: string): void {
   active.client.close()
 }
 
-export function steerCodexBridgeRun(
+export async function steerCodexBridgeRun(
   requestId: string,
   message: string,
   images?: SolAgentHostImage[],
-): void {
+): Promise<void> {
   const active = activeRuns.get(requestId)
-  if (!active?.threadId || !active.turnId) return
+  // The app-server only accepts turn/steer for the in-flight turn
+  // (expectedTurnId must match); there is no server-side queue. Throw instead
+  // of silently dropping so the caller can queue the message as the next turn.
+  if (!active?.threadId || !active.turnId) {
+    throw new Error('No active Codex turn to steer.')
+  }
   const input = userInputFromTextAndImages(message, images ?? [])
-  if (input.length === 0) return
-  void active.client.request('turn/steer', {
-    threadId: active.threadId,
-    expectedTurnId: active.turnId,
-    clientUserMessageId: `sol-steer-${randomUUID()}`,
-    input,
-  }).catch((error) => {
-    console.warn('[codex-bridge] failed to steer Codex turn:', error instanceof Error ? error.message : String(error))
-  })
+  if (input.length === 0) {
+    throw new Error('Cannot steer a Codex turn with empty input.')
+  }
+  try {
+    await active.client.request('turn/steer', {
+      threadId: active.threadId,
+      expectedTurnId: active.turnId,
+      clientUserMessageId: `sol-steer-${randomUUID()}`,
+      input,
+    })
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    console.warn('[codex-bridge] failed to steer Codex turn:', detail)
+    throw new Error(`Codex app-server rejected the steer: ${detail}`)
+  }
 }

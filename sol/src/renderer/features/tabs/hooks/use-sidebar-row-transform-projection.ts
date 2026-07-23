@@ -20,7 +20,17 @@ function shouldAnimateRuntimeProjectionTransform(): boolean {
 
 function clearProjectionTransform(element: HTMLElement) {
   if (element.dataset.sidebarProjectionTransform !== 'true') return
+  // A running transform transition survives a plain inline-style removal and
+  // keeps hit testing at the old projected position. Resolve identity with
+  // transition ownership disabled before returning the row to stylesheet CSS.
+  for (const animation of element.getAnimations?.() ?? []) {
+    animation.cancel()
+  }
+  element.style.setProperty('transition', 'none', 'important')
   element.style.removeProperty('transform')
+  if (typeof window !== 'undefined') {
+    void window.getComputedStyle(element).transform
+  }
   element.style.removeProperty('transition')
   element.style.removeProperty('will-change')
   delete element.dataset.sidebarProjectionCleanupToken

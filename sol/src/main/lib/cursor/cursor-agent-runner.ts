@@ -21,14 +21,16 @@ import type {
   BrowserShellChatEndPayload,
   BrowserShellChatMode,
   BrowserShellChatStartRequest,
+  BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
 } from '@shared/agent-runtime/agent-host-contracts'
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID, cursorModelFromRuntimeModel } from '@shared/cursor/cursor-agent-runtime'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import { toSolBrowserHarnessContext } from '@main/lib/agent-runtime/browser-harness-context.ts'
-import { createSolBrowserToolDefinitions } from '@main/lib/agent-runtime/browser-dynamic-tools.ts'
+import { createSolBrowserToolDefinitions } from '@main/lib/browser-use/definitions.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import {
   normalizeChatAttachmentForProvider,
@@ -53,6 +55,7 @@ interface RunOptions {
   runId?: string
   sink: CursorAgentChatSink
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
 }
 
 interface ActiveCursorRun {
@@ -243,6 +246,17 @@ function cursorMode(chatMode: BrowserShellChatMode | undefined): 'agent' | 'plan
   return chatMode === 'plan' ? 'plan' : 'agent'
 }
 
+/**
+ * `autoReview: true` flips the SDK's local approval mode to the
+ * classifier-backed allowlist, which rejects unclassified shell commands —
+ * the only tool-gating mechanism the headless SDK exposes. Sol's
+ * auto-approve/bypass modes promise unattended execution, so they must run
+ * unrestricted (same mapping codex uses for its `never` approval policy).
+ */
+export function cursorAutoReview(mode: BrowserShellPermissionMode | undefined): boolean {
+  return mode !== 'auto-approve' && mode !== 'bypass'
+}
+
 function cursorAgentStorePath(): string {
   const userDataPath = process.env.SOL_USER_DATA_PATH?.trim()
   return join(userDataPath || join(homedir(), '.sol'), 'cursor-agent-store')
@@ -280,7 +294,7 @@ async function createOrResumeCursorAgent(args: {
     mode: args.mode,
     local: {
       cwd: args.cwd,
-      autoReview: true,
+      autoReview: cursorAutoReview(args.request.context.runtime.permissionMode),
       store: args.store,
       customTools: args.customTools,
       enableAgentRetries: true,
@@ -295,6 +309,7 @@ async function createOrResumeCursorAgent(args: {
         cwd: args.cwd,
         model: args.model.id,
         mode: args.mode,
+        autoReview: commonOptions.local.autoReview,
         toolCount: Object.keys(args.customTools).length,
       })
       const agent = await Agent.resume(existingAgentId, commonOptions)
@@ -317,6 +332,7 @@ async function createOrResumeCursorAgent(args: {
     cwd: args.cwd,
     model: args.model.id,
     mode: args.mode,
+    autoReview: commonOptions.local.autoReview,
     toolCount: Object.keys(args.customTools).length,
   })
   const agent = await Agent.create({
@@ -413,7 +429,8 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
     }
 
     const browserHarness = toSolBrowserHarnessContext(request, opts.browserHarnessControlLease)
-    const toolDefinitions = createSolBrowserToolDefinitions(browserHarness)
+    // Runs in the external agent-harness worker: execute browser tools over RPC.
+    const toolDefinitions = createSolBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
     const planMode = request.context.runtime.chatMode === 'plan'
     const customTools = cursorCustomToolsFromDefinitions(toolDefinitions, { planMode })
     debugHarnessRuntime('cursor-agent:tools-built', {
@@ -577,14 +594,13 @@ export function abortCursorAgentRun(requestId: string): void {
 }
 
 export function steerCursorAgentRun(requestId: string): void {
+  // Cursor Agent has no steer API. Per the turn.steer contract, throw instead
+  // of pretending delivery — the chat turn service re-delivers the message as
+  // the next turn once this run finishes.
   const active = activeRuns.get(requestId)
-  if (!active) return
   debugHarnessRuntime('cursor-agent:steer-unsupported', {
     requestId,
-    modelId: active.modelId,
+    modelId: active?.modelId ?? null,
   })
-  emitCanonicalEvents(active.sink, [active.normalizer.systemNotice(
-    'Cursor Agent does not support steering active runs yet. Send a follow-up message after this run finishes.',
-    { __adapter: 'cursor', requestId, method: 'turn/steer' },
-  )], active.modelId)
+  throw new Error('Cursor Agent does not support steering an active run.')
 }

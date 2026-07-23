@@ -193,6 +193,48 @@ export function assertSidebarDragProjectionInvariant(
   }
 }
 
+/**
+ * DEV parity invariant for projected group-drop slots, multi-leaf included:
+ * while a pending drop targets a group, every projected slot that carries a
+ * dragged tab id must be a group-tab slot of the target group made up of
+ * dragged tab ids only. This is what guarantees the preview gap opens inside
+ * the group, the origin slot holds only residual leaves, and the landing row
+ * carries the whole dragged block (split rows stay atomic; a partially
+ * dragged split has been split into residual + dragged entries upstream).
+ */
+export function assertSidebarPendingDropProjectedSlotsInvariant<TabEntry>(input: {
+  getEntryTabIds: (entry: TabEntry) => readonly number[]
+  pendingGroupDrop: Pick<
+    SidebarPendingGroupDropProjection,
+    'tabId' | 'tabIds' | 'targetGroupId'
+  > | null
+  slots: readonly {
+    entry?: TabEntry
+    group?: { id: string }
+    kind: string
+  }[]
+}) {
+  const pending = input.pendingGroupDrop
+  if (!pending?.targetGroupId) return
+  const draggedTabIds = new Set(pending.tabIds ?? [pending.tabId])
+
+  for (const slot of input.slots) {
+    if (!slot.entry) continue
+    const slotTabIds = input.getEntryTabIds(slot.entry)
+    if (!slotTabIds.some((tabId) => draggedTabIds.has(tabId))) continue
+    if (slot.kind !== 'group-tab-slot' || slot.group?.id !== pending.targetGroupId) {
+      throw new Error(
+        'Sidebar pending group drop must project every dragged leaf into the target group',
+      )
+    }
+    if (!slotTabIds.every((tabId) => draggedTabIds.has(tabId))) {
+      throw new Error(
+        'Sidebar pending group drop landing slot must carry only dragged leaves',
+      )
+    }
+  }
+}
+
 export function assertSidebarRuntimeGroupBackgroundInvariant(input: {
   backgroundGroupId: string | null
   groupBackgroundHeights: ReadonlyMap<string, string>

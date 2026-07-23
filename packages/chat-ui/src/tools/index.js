@@ -1,5 +1,6 @@
 export { ToolEventRenderer } from './ToolEventRenderer';
 export { PermissionApprovalCard } from './PermissionApproval';
+export { QuestionPromptCard } from './QuestionPrompt';
 export { ToolHostProvider, useDefaultInspectorScreenshotData, useToolHostContext, } from './ToolHostContext';
 export { BashExploreTool, BashExploreView, BashExploreToolPresentation, BashExploreToolView, } from './BashExplore';
 export { BashLsTool, BashLsView } from './BashLs';
@@ -26,4 +27,4 @@ export { TodosTool, TodosView, TodosToolPresentation, TodosToolView, } from './T
 export { WebFetchTool, WebFetchView, WebFetchToolPresentation, WebFetchToolView, } from './WebFetch';
 export { WebSearchTool, WebSearchView, WebSearchToolPresentation, WebSearchToolView, } from './WebSearch';
 export { WriteTool, WriteView, WriteToolPresentation, WriteToolView, } from './Write';
-export { detectToolType, detectToolTypeForItem, extractMcpResultContent, extractSearchPattern, extractWrappedMcpToolInfo, findMatchingPendingMcpToolCall, getCodexCommandViewKind, getDirectoryName, getDirectoryPath, getFileName, getSkillDisplayName, hasEditableContent, isBashExploreCommand, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCodexFindCommand, isCodexLsCommand, isCodexReadCommand, isCodexSearchCommand, isExploreTask, isGenericFileWrite, isImageProcessingEdit, isMcpTool, isPlanModeTool, isSkillTool, isTaskTool, parseMcpToolName, parseScreenshotRef, } from './helpers';
+export { detectToolType, detectToolTypeForItem, extractMcpResultContent, extractSearchPattern, extractWrappedMcpToolInfo, findMatchingPendingMcpToolCall, getCodexCommandViewKind, getDirectoryName, getDirectoryPath, getFileName, getSkillDisplayName, hasEditableContent, isBashExploreCommand, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCodexFindCommand, isCodexLsCommand, isCodexReadCommand, isCodexSearchCommand, isExploreTask, isGenericFileWrite, isImageProcessingEdit, isMcpTool, isPlanTool, isQuestionTool, isSkillTool, isSubagentTool, isCompactionTool, isTaskTool, parseMcpToolName, parseScreenshotRef, } from './helpers';

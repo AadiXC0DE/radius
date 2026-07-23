@@ -11,10 +11,12 @@ type PlanPayloadShape = {
 }
 
 export function extractPlanDocumentPayload(
-  item: Pick<ToolItem, 'toolName' | 'label' | 'payload'>,
+  item: Pick<ToolItem, 'toolName' | 'label' | 'payload' | 'tool'>,
   payload: unknown = item.payload,
 ): PlanDocumentPayload | null {
-  if (item.toolName?.toLowerCase() !== 'codexplan') return null
+  // Kind-declared plan rows (any harness) or the legacy codexplan name;
+  // either way the row is only a document when it actually carries markdown.
+  if (item.tool?.kind !== 'plan' && item.toolName?.toLowerCase() !== 'codexplan') return null
 
   const planPayload = payload as PlanPayloadShape | undefined
   const rawMarkdown = planPayload?.result?.success?.markdown ?? planPayload?.args?.markdown
