@@ -17,6 +17,7 @@ function fileChange({
   status = 'modified',
   additions = 1,
   deletions = 1,
+  toolId,
 }: {
   conversationTurnId: string
   projectPath: string
@@ -26,6 +27,7 @@ function fileChange({
   status?: ChatTurnFileChangeRecord['status']
   additions?: number
   deletions?: number
+  toolId?: string
 }): ChatTurnFileChangeRecord {
   return {
     turnId: conversationTurnId,
@@ -33,7 +35,7 @@ function fileChange({
     eventId: `${conversationTurnId}:${seq}:${path}`,
     runId: `run:${conversationTurnId}`,
     projectPath,
-    toolId: `tool:${seq}`,
+    toolId: toolId ?? `tool:${seq}`,
     path,
     status,
     additions,
@@ -176,6 +178,55 @@ test('turn diff renders a terminal-driven deleted file from its captured patch',
       additions: 0,
       deletions: 2,
     })],
+  })
+
+  const summary = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-delete', source)
+  assert.equal(summary.success, true)
+  if (!summary.success) return
+  assert.deepEqual(summary.files.map((file) => ({
+    path: file.path,
+    status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
+  })), [{ path: 'test.md', status: 'deleted', additions: 0, deletions: 2 }])
+
+  const body = await readTurnDiffFiles('/project/a', 'conversation-a', 'turn-delete', [{
+    path: 'test.md',
+    mode: 'branch',
+    baseBlobOid: null,
+    currentBlobOid: null,
+  }], source)
+  assert.equal(body.files[0]?.success, true)
+  if (body.files[0]?.success) assert.equal(body.files[0].patch, DELETE_PATCH)
+})
+
+test('turn diff prefers the worktree snapshot over a conflicting provider record', async () => {
+  const source = dataSource({
+    owners: { 'turn-delete': 'conversation-a' },
+    records: [
+      fileChange({
+        conversationTurnId: 'turn-delete',
+        projectPath: '/project/a',
+        path: 'test.md',
+        patch: 'diff --git a/test.md b/test.md\nnew file mode 100644\n--- /dev/null\n+++ b/test.md\n+# Test',
+        status: 'added',
+        additions: 1,
+        deletions: 0,
+        seq: 1,
+        toolId: 'provider-tool',
+      }),
+      fileChange({
+        conversationTurnId: 'turn-delete',
+        projectPath: '/project/a',
+        path: 'test.md',
+        patch: DELETE_PATCH,
+        status: 'deleted',
+        additions: 0,
+        deletions: 2,
+        seq: 2,
+        toolId: 'turn-worktree:turn-delete',
+      }),
+    ],
   })
 
   const summary = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-delete', source)

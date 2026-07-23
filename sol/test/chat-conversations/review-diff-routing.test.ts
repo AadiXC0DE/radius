@@ -17,6 +17,14 @@ const INTERNAL_DIFFS_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/internal-pages/diffs/main.tsx'),
   'utf8',
 )
+const LIVE_TURN_PUBLISHER_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/chat/host/project-git-diff-live-turn-publisher.ts'),
+  'utf8',
+)
+const LIVE_TURN_RELAY_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/tabs/hooks/use-project-git-diff-live-turn-publisher.ts'),
+  'utf8',
+)
 const CHAT_TURN_SERVICE_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/chat/chat-turn-service.ts'),
   'utf8',
@@ -48,8 +56,12 @@ test('chat file review emits debug logs around target resolution and split open'
   assert.match(CHAT_SURFACE_SOURCE, /warnChatReviewDiff\('review:missing-turn-id'/)
 })
 
-test('open last-turn diff follows newer file-change turns from the same internal chat', () => {
-  assert.match(INTERNAL_CHAT_SOURCE, /publishProjectGitDiffLiveTurnUpdate\(window\.localStorage/)
+test('open last-turn diff follows host-owned completed file-change turns', () => {
+  assert.doesNotMatch(INTERNAL_CHAT_SOURCE, /publishProjectGitDiffLiveTurnUpdate/)
+  assert.match(LIVE_TURN_PUBLISHER_SOURCE, /browserShellSolTurnStore\.subscribeTurnCompleted/)
+  assert.match(LIVE_TURN_PUBLISHER_SOURCE, /event\.kind === 'file\.patch\.updated'/)
+  assert.match(LIVE_TURN_RELAY_SOURCE, /fanOutInternalPageMessage\(webContents, PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL, update\)/)
+  assert.match(INTERNAL_DIFFS_SOURCE, /publishProjectGitDiffLiveTurnUpdate\(window\.localStorage, update\)/)
   assert.match(INTERNAL_DIFFS_SOURCE, /window\.addEventListener\('storage', handleStorage\)/)
   assert.match(INTERNAL_DIFFS_SOURCE, /applyProjectGitDiffLiveTurnUpdate\(payload, update\)/)
   assert.match(INTERNAL_DIFFS_SOURCE, /setTurnFiles\(\[\]\)/)

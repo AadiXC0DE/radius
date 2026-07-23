@@ -1,5 +1,13 @@
 export const PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL = 'project-git-diff:set-turn-files'
 export const PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL = 'project-git-diff:stats-changed'
+export const PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL = 'project-git-diff:live-turn'
+
+export interface ProjectGitDiffLiveTurnMessage {
+  conversationId: string
+  projectPath: string
+  turnId: string
+  turnIndex: number
+}
 
 export interface ProjectGitDiffTurnFileMessage {
   path: string

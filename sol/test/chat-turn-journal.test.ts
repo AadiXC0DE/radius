@@ -287,6 +287,49 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
   })
 })
 
+test('chat turn journal normalizes absolute canonical paths and patch headers to the project', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: '/tmp/work/test.md',
+          kind: 'delete',
+          linesAdded: 0,
+          linesRemoved: 1,
+          patch: [
+            'diff --git a/tmp/work/test.md b/tmp/work/test.md',
+            'deleted file mode 100644',
+            '--- a/tmp/work/test.md',
+            '+++ /dev/null',
+            '@@ -1 +0,0 @@',
+            '-# Test',
+          ].join('\n'),
+        },
+      }),
+    ])
+
+    const [change] = journal.getFileChangesForTurn('turn-1', '/tmp/work')
+    assert.ok(change)
+    assert.equal(change.path, 'test.md')
+    assert.equal(change.status, 'deleted')
+    assert.match(String(change.patch), /^diff --git a\/test\.md b\/test\.md/m)
+    assert.match(String(change.patch), /^--- a\/test\.md$/m)
+    assert.doesNotMatch(String(change.patch), /tmp\/work\/test\.md/)
+  })
+})
+
 test('chat turn journal backfills full-content new-file events without a patch', async () => {
   await withJournal((journal, db) => {
     journal.createTurn({

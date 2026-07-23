@@ -856,6 +856,30 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.match(String(createdFile?.patch), /--- \/dev\/null/)
   assert.match(String(createdFile?.patch), /\+# Test Markdown File/)
 
+  const deletedFileEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'file-3',
+        type: 'fileChange',
+        status: 'completed',
+        changes: [{
+          path: '/tmp/work/test.md',
+          kind: { type: 'delete' },
+          diff: '# Test Markdown File\n\nDeleted by Codex.\n',
+        }],
+      },
+    },
+  })
+  const deletedFile = (deletedFileEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
+  assert.equal(deletedFile?.kind, 'delete')
+  assert.equal(deletedFile?.newFile, false)
+  assert.equal(deletedFile?.linesAdded, 0)
+  assert.equal(deletedFile?.linesRemoved, 3)
+  assert.match(String(deletedFile?.patch), /deleted file mode 100644/)
+  assert.match(String(deletedFile?.patch), /\+\+\+ \/dev\/null/)
+  assert.match(String(deletedFile?.patch), /-# Test Markdown File/)
+
   const webEvents = normalizer.normalize({
     method: 'item/completed',
     params: {

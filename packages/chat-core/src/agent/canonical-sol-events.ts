@@ -266,6 +266,8 @@ function inferPatchPathFromToolText(text: string): string {
 }
 
 function normalizePatchKind(value: unknown, payload: Record<string, unknown>): NormalizedFilePatch['kind'] {
+  const kindRecord = recordPayload(value)
+  if (kindRecord) return normalizePatchKind(kindRecord.type, payload)
   if (value === 'add' || value === 'added' || value === 'new') return 'add'
   if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed') return 'delete'
   if (payload.newFile === true) return 'add'
@@ -587,6 +589,9 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
         toolLabel: stringPayload(event.payload.label, stringPayload(event.payload.toolName, 'Running tool')),
         ...(event.payload.labelAuthoritative === true ? { labelAuthoritative: true } : {}),
         args: event.payload.args as Record<string, unknown> | undefined,
+        ...(typeof event.payload.projectPath === 'string' && event.payload.projectPath.trim()
+          ? { projectPath: event.payload.projectPath.trim() }
+          : {}),
         ...(event.kind === 'tool.output.delta'
           ? { streamingOutput: stringPayload(event.payload.text) }
           : {}),

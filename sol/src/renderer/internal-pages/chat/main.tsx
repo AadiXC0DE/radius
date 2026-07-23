@@ -8,7 +8,6 @@ import type {
 import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
 import {
   ChatScrollableTranscript,
-  collectChatFileChanges,
   type ChatFileChangeSummaryActionContext,
   type ChatInputEditorContent,
   type ChatInputModelSelection,
@@ -59,9 +58,6 @@ import type {
   ProjectGitStatusResponse,
 } from '@shared/project-git/contracts'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
-import {
-  publishProjectGitDiffLiveTurnUpdate,
-} from '@shared/internal-pages/project-git-diff-live-turn'
 import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
@@ -1584,39 +1580,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     projectPath,
     transcriptAgentRuns,
   ])
-
-  React.useEffect(() => {
-    if (isStreaming || !conversationId || !projectPath) return
-    const latestRun = transcriptAgentRuns[transcriptAgentRuns.length - 1]
-    const turnId = latestRun?.turnId?.trim()
-    if (!latestRun || !turnId) return
-    const turnRuns = transcriptAgentRuns.filter((run) =>
-      run.turnId ? run.turnId === turnId : run.turnIndex === latestRun.turnIndex)
-    if (!turnRuns.some((run) => collectChatFileChanges(run.items).length > 0)) return
-
-    try {
-      const result = publishProjectGitDiffLiveTurnUpdate(window.localStorage, {
-        conversationId,
-        projectPath,
-        turnId,
-        turnIndex: latestRun.turnIndex,
-      })
-      if (result !== 'written') return
-      debugChatSend('review-diff:live-turn-published', {
-        chatId: conversationId,
-        projectPath,
-        turnId,
-        turnIndex: latestRun.turnIndex,
-      })
-    } catch (error) {
-      warnChatSend('review-diff:live-turn-publish-failed', {
-        chatId: conversationId,
-        projectPath,
-        turnId,
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
-  }, [conversationId, isStreaming, projectPath, transcriptAgentRuns])
 
   const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
     const turnId = context.turnId ?? context.run.turnId ?? null

@@ -229,12 +229,39 @@ function normalizeFileChangePath(value: unknown, projectPath?: unknown): string 
   const normalizedProjectPath = typeof projectPath === 'string'
     ? projectPath.trim().replace(/\\/g, '/').replace(/\/+$/, '')
     : ''
-  if (normalizedProjectPath && (normalized === normalizedProjectPath || normalized.startsWith(`${normalizedProjectPath}/`))) {
-    normalized = normalized.slice(normalizedProjectPath.length)
+  if (normalizedProjectPath) {
+    const comparablePath = normalized.replace(/^\/+/, '')
+    const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '')
+    if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
+      normalized = comparablePath.slice(comparableProjectPath.length)
+    }
   }
   normalized = normalized.replace(/^\/+/, '')
   if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) return null
   return normalized
+}
+
+function normalizeFileChangePatchPath(
+  patch: string | undefined | null,
+  sourcePath: string,
+  normalizedPath: string,
+): string | undefined | null {
+  if (!patch || sourcePath === normalizedPath) return patch
+  const source = sourcePath.trim().replace(/\\/g, '/')
+  const sourceWithoutLeadingSlash = source.replace(/^\/+/, '')
+  if (!sourceWithoutLeadingSlash || sourceWithoutLeadingSlash === normalizedPath) return patch
+
+  const replacements: Array<[string, string]> = [
+    [`a/${sourceWithoutLeadingSlash}`, `a/${normalizedPath}`],
+    [`b/${sourceWithoutLeadingSlash}`, `b/${normalizedPath}`],
+    [source, normalizedPath],
+  ]
+  return patch.split('\n').map((line) => {
+    if (!line.startsWith('diff --git ') && !line.startsWith('--- ') && !line.startsWith('+++ ')) return line
+    let normalizedLine = line
+    for (const [from, to] of replacements) normalizedLine = normalizedLine.split(from).join(to)
+    return normalizedLine
+  }).join('\n')
 }
 
 function normalizeFileChangeStatus(
@@ -284,8 +311,8 @@ function journalFileChangeFromNormalizedPatch(
     status: file.kind === 'add' ? 'added' : file.kind === 'delete' ? 'deleted' : 'modified',
     additions: file.linesAdded ?? 0,
     deletions: file.linesRemoved ?? 0,
-    patch: file.patch ?? null,
-    displayDiff: file.displayDiff ?? null,
+    patch: normalizeFileChangePatchPath(file.patch, file.path, path) ?? null,
+    displayDiff: normalizeFileChangePatchPath(file.displayDiff, file.path, path) ?? null,
     firstChangedLine: file.firstChangedLine ?? null,
     isBinary: file.isBinary === true,
   }
@@ -676,6 +703,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         is_binary: number
         created_at: number
       }
+      const normalizedPath = normalizeFileChangePath(record.path, record.project_path) ?? record.path
       return {
         turnId: record.turn_id,
         seq: record.seq,
@@ -683,12 +711,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         runId: record.run_id,
         projectPath: record.project_path ?? null,
         toolId: record.tool_id ?? null,
-        path: record.path,
+        path: normalizedPath,
         status: normalizeFileChangeStatus(record.status),
         additions: record.additions,
         deletions: record.deletions,
-        patch: record.patch ?? null,
-        displayDiff: record.display_diff ?? null,
+        patch: normalizeFileChangePatchPath(record.patch, record.path, normalizedPath) ?? null,
+        displayDiff: normalizeFileChangePatchPath(record.display_diff, record.path, normalizedPath) ?? null,
         firstChangedLine: typeof record.first_changed_line === 'number' && Number.isFinite(record.first_changed_line)
           ? record.first_changed_line
           : null,

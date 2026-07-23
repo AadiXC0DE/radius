@@ -6,9 +6,11 @@ import { buildSolCoreProjectGitDiffPageUrl, parseProjectGitDiffPageUrl } from '@
 import {
   applyProjectGitDiffLiveTurnUpdate,
   parseProjectGitDiffLiveTurnUpdate,
+  publishProjectGitDiffLiveTurnUpdate,
   projectGitDiffLiveTurnStorageKey,
 } from '@shared/internal-pages/project-git-diff-live-turn'
 import {
+  PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL,
   PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
 } from '@shared/internal-pages/contracts/diffs'
 import {
@@ -97,9 +99,7 @@ function DiffsPage() {
     const storageKey = projectGitDiffLiveTurnStorageKey(conversationId)
     if (!storageKey) return undefined
 
-    const applyStoredTurn = (value: string | null) => {
-      const update = parseProjectGitDiffLiveTurnUpdate(value)
-      if (!update) return
+    const applyLiveTurn = (update: NonNullable<ReturnType<typeof parseProjectGitDiffLiveTurnUpdate>>) => {
       const nextPayload = applyProjectGitDiffLiveTurnUpdate(payload, update)
       if (nextPayload === payload) return
       logDiffsPageDebug('page:live-turn-received', {
@@ -117,6 +117,11 @@ function DiffsPage() {
       }
     }
 
+    const applyStoredTurn = (value: string | null) => {
+      const update = parseProjectGitDiffLiveTurnUpdate(value)
+      if (update) applyLiveTurn(update)
+    }
+
     try {
       applyStoredTurn(window.localStorage.getItem(storageKey))
     } catch (error) {
@@ -129,8 +134,39 @@ function DiffsPage() {
       if (event.key !== storageKey) return
       applyStoredTurn(event.newValue)
     }
+    const offLiveTurn = window.contentViewPage?.onMessage(
+      PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL,
+      (rawMessage) => {
+        const message = toMessageRecord(rawMessage)
+        let update: ReturnType<typeof parseProjectGitDiffLiveTurnUpdate> = null
+        try {
+          update = parseProjectGitDiffLiveTurnUpdate(JSON.stringify({
+            version: 1,
+            conversationId: message.conversationId,
+            projectPath: message.projectPath,
+            turnId: message.turnId,
+            turnIndex: message.turnIndex,
+          }))
+        } catch {
+          update = null
+        }
+        if (!update) return
+        try {
+          const result = publishProjectGitDiffLiveTurnUpdate(window.localStorage, update)
+          if (result === 'stale' || result === 'invalid') return
+        } catch (error) {
+          logDiffsPageDebug('page:live-turn-write-failed', {
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+        applyLiveTurn(update)
+      },
+    )
     window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
+    return () => {
+      offLiveTurn?.()
+      window.removeEventListener('storage', handleStorage)
+    }
   }, [payload])
   React.useEffect(() => {
     const bridge = window.contentViewPage

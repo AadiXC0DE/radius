@@ -115,7 +115,13 @@ function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[])
   }
 
   return Array.from(byPath.entries()).map(([path, pathRecords]) => {
-    const sorted = pathRecords.slice().sort((left, right) => left.seq - right.seq)
+    // A TurnWorktreeDiff is computed from byte snapshots taken immediately
+    // before and after the turn. When it overlaps a provider-reported edit,
+    // prefer the snapshot instead of concatenating two descriptions of the
+    // same physical change (or preserving a stale provider classification).
+    const snapshotRecords = pathRecords.filter((record) => record.toolId?.startsWith('turn-worktree:'))
+    const effectiveRecords = snapshotRecords.length > 0 ? snapshotRecords : pathRecords
+    const sorted = effectiveRecords.slice().sort((left, right) => left.seq - right.seq)
     const latest = sorted[sorted.length - 1]
     if (!latest) {
       throw new Error(`Expected turn file change records for ${path}`)

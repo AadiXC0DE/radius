@@ -900,7 +900,10 @@ export class IncrementalAgentProcessor {
       // the command/path the user is approving.
       item.status = 'pending'
       if (evt.args) {
-        item.payload = { args: evt.args }
+        item.payload = {
+          args: evt.args,
+          ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+        }
       }
       if (evt.permissionRequest) {
         item.permissionRequest = evt.permissionRequest
@@ -911,7 +914,10 @@ export class IncrementalAgentProcessor {
       // confirms the tool actually started executing.
       this.dispelPermissionRequest(item)
       if (evt.args) {
-        item.payload = { args: evt.args }
+        item.payload = {
+          args: evt.args,
+          ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+        }
       }
       // Retroactive bash classification: when a Bash tool's command arrives
       // (after the initial empty-args started event), classify it as
@@ -935,7 +941,7 @@ export class IncrementalAgentProcessor {
         }
       }
     } else if (evt.subtype === 'streaming') {
-      const existingPayload = (item.payload as { args?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; streamingOutput?: string }) ?? {}
       const existingOutput = existingPayload.streamingOutput ?? ''
       const rawType = evt.raw && typeof evt.raw === 'object'
         ? (evt.raw as { type?: unknown }).type
@@ -1043,7 +1049,7 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; streamingOutput?: string }) ?? {}
       // Merge args from started event with args from completed event
       // The completed event may have more complete args (e.g., old_string/new_string for edits)
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
@@ -1051,6 +1057,9 @@ export class IncrementalAgentProcessor {
       const mergedArgs = { ...existingArgs, ...newArgs }
       item.payload = {
         args: mergedArgs,
+        ...(evt.projectPath || existingPayload.projectPath
+          ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+          : {}),
         result: evt.result,
         ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
       }
@@ -1060,12 +1069,15 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; result?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; result?: unknown; streamingOutput?: string }) ?? {}
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
       item.payload = {
         args: mergedArgs,
+        ...(evt.projectPath || existingPayload.projectPath
+          ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+          : {}),
         ...(evt.result !== undefined
           ? { result: evt.result }
           : existingPayload.result !== undefined

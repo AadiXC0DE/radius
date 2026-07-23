@@ -693,7 +693,43 @@ function getWorkTiming(items: AgentEventItem[], isActive: boolean): {
   return { startedAtMs, completedAtMs }
 }
 
+const TURN_WORKTREE_DIFF_TOOL_NAME = 'turnworktreediff'
+
+function isTurnWorktreeDiffTool(item: ToolItem): boolean {
+  return item.toolName?.trim().toLowerCase() === TURN_WORKTREE_DIFF_TOOL_NAME
+}
+
+/**
+ * TurnWorktreeDiff is turn-finalization metadata used to build the file summary.
+ * It arrives after the model's final assistant message, so rendering it as later
+ * work would demote that message into the collapsed "Worked" disclosure.
+ */
+function isTurnWorktreeDiffSnapshotSurface(item: AgentEventItem): boolean {
+  if (item.kind === 'tool') return isTurnWorktreeDiffTool(item)
+
+  if (item.kind === 'explore') {
+    return item.items.length > 0 && item.items.every(isTurnWorktreeDiffTool)
+  }
+
+  if (item.kind === 'interleaved-explore') {
+    let hasSnapshotTool = false
+    for (const child of item.items) {
+      if (child.kind === 'thinking-segment') {
+        if (child.text.trim()) return false
+        continue
+      }
+      if (!isTurnWorktreeDiffTool(child)) return false
+      hasSnapshotTool = true
+    }
+    return hasSnapshotTool
+  }
+
+  return false
+}
+
 function hasRenderableAgentItemSurface(item: AgentEventItem): boolean {
+  if (isTurnWorktreeDiffSnapshotSurface(item)) return false
+
   switch (item.kind) {
     case 'assistant':
       return item.text.trim().length > 0
@@ -961,6 +997,12 @@ function extractToolPayload(item: ToolItem): {
 }
 
 function isFileChangeTool(item: ToolItem): boolean {
+  const payload = isPlainObject(item.payload) ? item.payload : {}
+  const result = isPlainObject(payload.result) ? payload.result : {}
+  // Canonical failed tool completions are projected as completed ToolItems
+  // with result.error. Their write arguments are attempted paths, not diffs.
+  if (result.error !== undefined && result.error !== null) return false
+
   const toolName = item.toolName?.toLowerCase() ?? ''
   return (
     item.tool?.kind === 'edit' ||
@@ -1073,30 +1115,52 @@ function collectFileChangeTools(items: AgentEventItem[]): ToolItem[] {
   return tools
 }
 
-export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
-  const byPath = new Map<string, ChatFileChangeSummaryFile>()
+function normalizeChatFileChangePath(path: string, projectPath?: string): string {
+  let normalized = path.trim().replace(/\\/g, '/')
+  const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? ''
+  if (normalizedProjectPath) {
+    const comparablePath = normalized.replace(/^\/+/, '')
+    const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '')
+    if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
+      normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '')
+    }
+  }
+  return normalized || path
+}
 
-  const addFile = (file: ChatFileChangeSummaryFile) => {
-    const identity = `${file.projectPath ?? ''}\0${file.path}`
+export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
+  const byPath = new Map<string, { file: ChatFileChangeSummaryFile; authoritative: boolean }>()
+
+  const addFile = (file: ChatFileChangeSummaryFile, authoritative: boolean) => {
+    const normalizedFile = {
+      ...file,
+      path: normalizeChatFileChangePath(file.path, file.projectPath),
+    }
+    const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`
     const current = byPath.get(identity)
-    if (!current) {
-      byPath.set(identity, file)
+    if (!current || authoritative) {
+      byPath.set(identity, { file: normalizedFile, authoritative })
       return
     }
+    if (current.authoritative) return
 
     byPath.set(identity, {
-      path: current.path,
-      ...(current.projectPath ? { projectPath: current.projectPath } : {}),
-      additions: current.additions + file.additions,
-      deletions: current.deletions + file.deletions,
-      displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
-      diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
-      firstChangedLine: current.firstChangedLine ?? file.firstChangedLine,
+      authoritative: false,
+      file: {
+        path: current.file.path,
+        ...(current.file.projectPath ? { projectPath: current.file.projectPath } : {}),
+        additions: current.file.additions + normalizedFile.additions,
+        deletions: current.file.deletions + normalizedFile.deletions,
+        displayDiffContent: [current.file.displayDiffContent, normalizedFile.displayDiffContent].filter(Boolean).join('\n'),
+        diffContent: [current.file.diffContent, normalizedFile.diffContent].filter(Boolean).join('\n'),
+        firstChangedLine: current.file.firstChangedLine ?? normalizedFile.firstChangedLine,
+      },
     })
   }
 
   collectFileChangeTools(items).forEach((tool, toolIndex) => {
     const { args, success, projectPath, streamingOutput } = extractToolPayload(tool)
+    const authoritative = isTurnWorktreeDiffTool(tool)
     const files = Array.isArray(success.files)
       ? success.files.filter(isPlainObject)
       : []
@@ -1116,7 +1180,7 @@ export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeS
           displayDiffContent,
           diffContent,
           firstChangedLine,
-        })
+        }, authoritative)
       })
       return
     }
@@ -1134,10 +1198,10 @@ export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeS
       displayDiffContent,
       diffContent,
       firstChangedLine,
-    })
+    }, authoritative)
   })
 
-  return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0)
+  return Array.from(byPath.values(), ({ file }) => file).filter((file) => file.path.trim().length > 0)
 }
 
 function pluralFiles(count: number): string {
@@ -1238,7 +1302,7 @@ const FileChangesSummaryCard: React.FC<{
 
   const renderFileRow = (file: ChatFileChangeSummaryFile, showDivider: boolean) => (
     <div
-      key={file.path}
+      key={`${file.projectPath ?? ''}\0${file.path}`}
       className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}
     >
       <button

@@ -43,7 +43,8 @@ type CodexItem = {
   query?: string
 }
 
-type CodexFileChange = { path?: string; kind?: string; diff?: string }
+type CodexFileChangeKind = string | { type?: string }
+type CodexFileChange = { path?: string; kind?: CodexFileChangeKind; diff?: string }
 
 const CODEX_ADAPTER_ID = 'codex' as const
 
@@ -177,6 +178,12 @@ function countContentLines(content?: string): number {
   return content.endsWith('\n') ? content.slice(0, -1).split('\n').length : content.split('\n').length
 }
 
+function codexFileChangeKind(change?: CodexFileChange): string {
+  const kind = change?.kind
+  if (typeof kind === 'string') return kind
+  return typeof kind?.type === 'string' ? kind.type : ''
+}
+
 /**
  * Codex emits two flavors of `fileChange`:
  *   1. A real unified patch (`diff --git`/`---`/`@@` headers)
@@ -198,7 +205,7 @@ function summarizeFileChange(firstChange?: CodexFileChange): {
   const diffString = firstChange?.diff
   const hasUnifiedPatch = isUnifiedPatch(diffString)
   const contentLikeDiff = diffString && !hasUnifiedPatch ? diffString : ''
-  const isDelete = firstChange?.kind === 'delete'
+  const isDelete = codexFileChangeKind(firstChange) === 'delete'
 
   if (hasUnifiedPatch) {
     const { additions, deletions } = summarizeDiff(diffString)
@@ -226,7 +233,7 @@ function normalizeFileChangeForDisplay(change: CodexFileChange) {
     ...(contentLikeDiff && !isDelete ? { afterFullFileContent: contentLikeDiff } : {}),
     linesAdded: additions,
     linesRemoved: deletions,
-    newFile: change.kind === 'add' || Boolean(contentLikeDiff && !isDelete),
+    newFile: codexFileChangeKind(change) === 'add' || Boolean(contentLikeDiff && !isDelete),
   }
 }
 
@@ -836,8 +843,8 @@ export class CodexAgentAdapter extends BaseAgentAdapter {
                     linesAdded: additions,
                     linesRemoved: deletions,
                     newFile: isMultiFileChange
-                      ? changes.length > 0 && changes.every((change) => change.kind === 'add')
-                      : firstChange?.kind === 'add',
+                      ? changes.length > 0 && changes.every((change) => codexFileChangeKind(change) === 'add')
+                      : codexFileChangeKind(firstChange) === 'add',
                   },
                 }
               : undefined,

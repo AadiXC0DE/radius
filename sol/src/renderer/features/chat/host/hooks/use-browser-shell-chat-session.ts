@@ -209,6 +209,7 @@ function useBoundChatSession(
     let cancelled = false
     void hydrateBrowserShellChatTurnJournal({
       conversationId: chatContext.identity.conversationId,
+      projectPath: chatContext.identity.projectPath ?? chatContext.identity.cwdPath ?? null,
       shouldHydrate: () => !cancelled,
       scopeId,
       sessionId,
@@ -221,6 +222,8 @@ function useBoundChatSession(
     }
   }, [
     chatContext.identity.conversationId,
+    chatContext.identity.cwdPath,
+    chatContext.identity.projectPath,
     scopeId,
     sessionId,
     solTurnSnapshot.isStreaming,
@@ -230,12 +233,19 @@ function useBoundChatSession(
   const expandHydration = React.useCallback(() => {
     void expandBrowserShellChatTurnHydration({
       conversationId: chatContext.identity.conversationId,
+      projectPath: chatContext.identity.projectPath ?? chatContext.identity.cwdPath ?? null,
       scopeId,
       sessionId,
     }).catch(() => {
       // Best-effort: the bounded recent-turns view still renders on failure.
     })
-  }, [chatContext.identity.conversationId, scopeId, sessionId])
+  }, [
+    chatContext.identity.conversationId,
+    chatContext.identity.cwdPath,
+    chatContext.identity.projectPath,
+    scopeId,
+    sessionId,
+  ])
 
   React.useEffect(() => {
     return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined

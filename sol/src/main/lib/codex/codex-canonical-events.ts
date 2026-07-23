@@ -6,7 +6,8 @@ import {
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
 
-type CodexFileChange = { path?: string; kind?: string; diff?: string }
+type CodexFileChangeKind = string | { type?: string }
+type CodexFileChange = { path?: string; kind?: CodexFileChangeKind; diff?: string }
 
 type CodexItem = {
   id?: string
@@ -225,6 +226,12 @@ function countContentLines(content?: string): number {
   return content.endsWith('\n') ? content.slice(0, -1).split('\n').length : content.split('\n').length
 }
 
+function codexFileChangeKind(change?: CodexFileChange): string {
+  const kind = change?.kind
+  if (typeof kind === 'string') return kind
+  return typeof kind?.type === 'string' ? kind.type : ''
+}
+
 function splitPatchContentLines(content: string): string[] {
   if (!content) return []
   const withoutFinalNewline = content.endsWith('\n') ? content.slice(0, -1) : content
@@ -268,7 +275,7 @@ function summarizeFileChange(change?: CodexFileChange): {
   const diffString = change?.diff
   const hasUnifiedPatch = isUnifiedPatch(diffString)
   const contentLikeDiff = diffString && !hasUnifiedPatch ? diffString : ''
-  const isDelete = change?.kind === 'delete'
+  const isDelete = codexFileChangeKind(change) === 'delete'
 
   if (hasUnifiedPatch) {
     const { additions, deletions } = summarizeDiff(diffString)
@@ -288,7 +295,7 @@ function normalizeFileChangeForDisplay(change: CodexFileChange) {
   const diffString = change.diff
   const { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions } =
     summarizeFileChange(change)
-  const isNewFile = change.kind === 'add' || Boolean(contentLikeDiff && !isDelete)
+  const isNewFile = codexFileChangeKind(change) === 'add' || Boolean(contentLikeDiff && !isDelete)
   const kind = isDelete ? 'delete' : isNewFile ? 'add' : 'modify'
   const patch = hasUnifiedPatch
     ? diffString

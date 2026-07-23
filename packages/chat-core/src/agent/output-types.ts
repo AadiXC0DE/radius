@@ -81,6 +81,7 @@ export type ToolItem = {
   /** Structured payload with args, result, and streaming output */
   payload?: {
     args?: Record<string, unknown>
+    projectPath?: string
     result?: {
       success?: unknown
       error?: unknown

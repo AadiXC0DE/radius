@@ -1052,6 +1052,7 @@ export function installChatCommandBridge(
     try {
       const hydrated = await hydrateBrowserShellChatTurnJournal({
         conversationId: selected.conversation.id,
+        projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,
         scopeId: context.identity.scopeId,
         sessionId: context.identity.sessionId,
       })
