@@ -36,6 +36,14 @@ import {
   normalizeChatAttachmentForProvider,
   sourceTextPartForNormalizedImage,
 } from '@main/lib/chat/image-normalization.ts'
+import {
+  buildAttachedFilesPromptBlock,
+  prepareFileAttachmentsForAgent,
+} from '@main/lib/chat/file-attachment-processing.ts'
+import {
+  classifyChatAttachmentKind,
+  isImageAttachmentKind,
+} from '@shared/chat/attachment-kinds'
 import { getCursorAgentThreadStore } from './thread-map.ts'
 import { cursorCustomToolsFromDefinitions } from './dynamic-tools.ts'
 import { CursorCanonicalEventNormalizer } from './cursor-canonical-events.ts'
@@ -156,11 +164,6 @@ function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): C
   return result
 }
 
-function attachmentPath(attachment: ChatAttachment): string | null {
-  const candidate = attachment.materializedPath ?? attachment.absolutePath
-  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
-}
-
 function mentionName(label: string | undefined, path: string): string {
   return label?.trim() || basename(path) || path
 }
@@ -205,7 +208,38 @@ async function appendAttachmentInput(
     request: BrowserShellChatStartRequest
   },
 ): Promise<void> {
+  const fileAttachments: ChatAttachment[] = []
+  const imageAttachments: ChatAttachment[] = []
   for (const attachment of collectCurrentTurnAttachments(args.request)) {
+    const kind = classifyChatAttachmentKind({
+      originalName: attachment.originalName,
+      mimeType: attachment.mimeType,
+      attachmentKind: attachment.attachmentKind,
+    })
+    if (isImageAttachmentKind(kind, attachment.mimeType)) imageAttachments.push(attachment)
+    else fileAttachments.push(attachment)
+  }
+
+  const preparedFiles = await prepareFileAttachmentsForAgent(fileAttachments)
+  for (const file of preparedFiles.files) {
+    const path = file.filePath
+    appendMentionLine(
+      args.textParts,
+      args.seenMentions,
+      'file',
+      mentionName(file.attachment.originalName, path ?? file.attachment.originalName),
+      path ?? null,
+    )
+  }
+  const pastedTextPreviews = preparedFiles.files.filter((file) =>
+    file.attachment.source === 'paste'
+    && file.attachment.attachmentKind === 'text'
+    && Boolean(file.extraction?.text),
+  )
+  const attachedFilesPrompt = buildAttachedFilesPromptBlock(pastedTextPreviews)
+  if (attachedFilesPrompt) args.textParts.push(attachedFilesPrompt)
+
+  for (const attachment of imageAttachments) {
     const normalized = await normalizeChatAttachmentForProvider(attachment)
     if (normalized?.image) {
       args.images.push({
@@ -216,14 +250,6 @@ async function appendAttachmentInput(
       if (sourceText) args.textParts.push(sourceText)
       continue
     }
-    const path = attachmentPath(attachment)
-    appendMentionLine(
-      args.textParts,
-      args.seenMentions,
-      'file',
-      mentionName(attachment.originalName, path ?? attachment.originalName),
-      path,
-    )
   }
 }
 

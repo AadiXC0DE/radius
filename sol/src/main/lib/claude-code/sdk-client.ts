@@ -24,15 +24,16 @@ class ClaudeCodeInputStream implements AsyncIterable<SDKUserMessage> {
   private pendingResolve: ((result: IteratorResult<SDKUserMessage>) => void) | null = null
   private ended = false
 
-  push(message: SDKUserMessage): void {
-    if (this.ended) return
+  push(message: SDKUserMessage): boolean {
+    if (this.ended) return false
     if (this.pendingResolve) {
       const resolve = this.pendingResolve
       this.pendingResolve = null
       resolve({ value: message, done: false })
-      return
+      return true
     }
     this.queue.push(message)
+    return true
   }
 
   end(): void {
@@ -129,10 +130,10 @@ export class ClaudeCodeSdkClient {
   }
 
   /** Push a user message (initial turn input or mid-turn steering). */
-  sendUserMessage(text: string, images: readonly ClaudeCodeUserInputImage[] = []): void {
-    if (this.closed) return
-    if (!text.trim() && images.length === 0) return
-    this.input.push(claudeCodeUserMessage(text, images))
+  sendUserMessage(text: string, images: readonly ClaudeCodeUserInputImage[] = []): boolean {
+    if (this.closed) return false
+    if (!text.trim() && images.length === 0) return false
+    return this.input.push(claudeCodeUserMessage(text, images))
   }
 
   async interrupt(): Promise<void> {

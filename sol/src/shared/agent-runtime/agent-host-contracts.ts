@@ -109,6 +109,7 @@ export type SolAgentHostClientMessage =
   | {
       type: 'steer_pi_turn'
       requestId: string
+      steerId: string
       message: string
       images?: SolAgentHostImage[]
     }
@@ -144,6 +145,17 @@ export type SolAgentHostServerMessage =
       type: 'pi_turn_end'
       requestId: string
       payload: BrowserShellChatEndPayload
+    }
+  | {
+      type: 'pi_turn_steered'
+      requestId: string
+      steerId: string
+    }
+  | {
+      type: 'pi_turn_steer_failed'
+      requestId: string
+      steerId: string
+      message: string
     }
   | {
       type: 'pi_title_generated'

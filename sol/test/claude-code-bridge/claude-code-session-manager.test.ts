@@ -182,6 +182,34 @@ test('turn ends on result but the session and client survive', async () => {
   await manager.closeAll()
 })
 
+test('steering forwards image blocks and rejects a closed input stream', async () => {
+  const { manager, clients } = managerWithFakes()
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'conv-steer-image' })
+  const turn = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  manager.steerTurn(request.requestId, 'Inspect this image.', [{
+    type: 'image',
+    mimeType: 'image/png',
+    data: 'aW1hZ2U=',
+  }])
+  assert.deepEqual(clients[0].sent[1], {
+    text: 'Inspect this image.',
+    images: [{ mimeType: 'image/png', data: 'aW1hZ2U=' }],
+  })
+
+  clients[0].closed = true
+  assert.throws(
+    () => manager.steerTurn(request.requestId, 'This must not disappear.'),
+    /input stream rejected/,
+  )
+  clients[0].closed = false
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+  await manager.closeAll()
+})
+
 test('second turn reuses the live client and applies knob changes', async () => {
   const { manager, clients } = managerWithFakes()
 

@@ -19,7 +19,7 @@ const repoRoot = join(import.meta.dirname, '../../..')
  *     BrowserShellStreamingSessionService, waking on streaming-state changes.
  *  2. Host composers enqueue directly (interactive extras — title generation,
  *     activity marking — run at enqueue time) and render chips from the store.
- *  3. Internal chat pages enqueue via queue/queue-remove/queue-clear commands
+ *  3. Internal chat pages enqueue via queue/queue-steer/queue-remove/queue-clear commands
  *     on the per-tab command bridge and render chips from the snapshot's
  *     composer.queuedMessages projection (its absence falls the page back to
  *     its legacy local queue, for older hosts).
@@ -113,19 +113,20 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
 
   // Protocol: queue commands + host projection on the composer snapshot.
   assert.match(contractsSource, /type: 'queue'\s*\n\s*chatId: string/)
+  assert.match(contractsSource, /type: 'queue-steer'; chatId: string; queuedMessageId: string/)
   assert.match(contractsSource, /type: 'queue-remove'; chatId: string; queuedMessageId: string/)
   assert.match(contractsSource, /type: 'queue-clear'; chatId: string/)
   assert.match(contractsSource, /queuedMessages\?: ChatPageQueuedMessageSnapshot\[\]/)
   assert.match(contractsSource, /quoteAttachments: BrowserShellChatQuoteAttachment\[\]/)
   assert.match(contractsSource, /type: 'queue'[\s\S]*?quoteAttachments\?: BrowserShellChatQuoteAttachment\[\]/)
-  assert.match(handlingSource, /queue: true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
+  assert.match(handlingSource, /queue: true,\s*\n\s*'queue-steer': true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
 
   // Bridge INGRESS: toChatPageCommand is a whitelist parser — a command type
   // it doesn't parse is silently dropped before the handler map ever sees it
   // (this exact gap shipped once: queue commands parsed to null, chips never
   // appeared, and the queued text was lost).
   assert.match(bridgeSource, /type === 'queue' && typeof message\.chatId === 'string'/)
-  assert.match(bridgeSource, /type === 'queue-remove' && typeof message\.chatId === 'string' && typeof message\.queuedMessageId === 'string'/)
+  assert.match(bridgeSource, /type === 'queue-steer' \|\| type === 'queue-remove'/)
   assert.match(bridgeSource, /type === 'queue-clear' && typeof message\.chatId === 'string'/)
 
   // Bridge: queue commands land in the host store (origin 'page') with the
@@ -146,12 +147,14 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   // projection (page and host ship together, so no migration path exists).
   assert.match(pageSource, /const hostOwnsQueue = Array\.isArray\(hostQueuedMessages\)/)
   assert.match(pageSource, /type: 'queue',\s*\n\s*chatId: resolvedChatId/)
+  assert.match(pageSource, /type: 'queue-steer',\s*\n\s*chatId: resolvedChatId/)
   assert.match(pageSource, /type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id/)
   assert.match(pageSource, /type: 'queue-clear', chatId: resolvedChatId/)
   assert.match(pageSource, /if \(hostOwnsQueue\) return/)
   assert.match(pageSource, /quoteAttachments: queued\.quoteAttachments/)
   assert.match(pageSource, /setQuoteAttachments\(\(current\) => \[\.\.\.current, \.\.\.queued\.quoteAttachments\]\)/)
-  assert.match(pageSource, /const quoteContext = buildChatQuoteContext\(queued\.quoteAttachments\)/)
+  assert.match(bridgeSource, /nativeSteerImageAttachments\(queued\.prepared\.body\)/)
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(fallbackQueuedMessage\)/)
 
   // An explicit per-message model pick survives leaving the queue: the queue
   // command carries `runtime` only for explicit picks, the bridge stamps it
@@ -162,5 +165,5 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(bridgeSource, /\.\.\.\(entry\.prepared\.runtime \? \{ runtime: entry\.prepared\.runtime \} : \{\}\)/)
   assert.match(pageSource, /\.\.\.\(queued\.modelSelection\s*\n\s*\? \{ runtime: runtimeCommandSnapshot\(runtimeForModelSelection\(queued\.modelSelection\)\) \}/)
   assert.match(pageSource, /if \(queued\.runtime\) \{[\s\S]*?handleModelChange\(queued\.runtime\.model/)
-  assert.match(pageSource, /\.\.\.\(queued\.runtime \? \{ runtime: runtimeCommandSnapshot\(queued\.runtime\) \} : \{\}\)/)
+  assert.match(bridgeSource, /\.\.\.\(queued\.prepared\.runtime \? \{ runtime: queued\.prepared\.runtime \} : \{\}\)/)
 })

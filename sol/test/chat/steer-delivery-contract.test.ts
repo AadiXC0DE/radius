@@ -107,7 +107,7 @@ test('renderer policy points re-deliver a refused steer instead of dropping it',
 
   // Session hook: a throwing steer reports "not steered" (the composer's
   // queue policy recovers) instead of propagating.
-  assert.match(sessionSource, /let steered = false\s*\n\s*try \{\s*\n\s*steered = await steerActiveBrowserShellChatTurn\(/)
+  assert.match(sessionSource, /let steered = false\s*\n\s*try \{[\s\S]*?steered = await steerActiveBrowserShellChatTurn\(/)
 
   // Transport: the steer bubble is appended only after the backend accepted
   // delivery, so a refused steer leaves no orphan bubble behind.
@@ -118,9 +118,25 @@ test('renderer policy points re-deliver a refused steer instead of dropping it',
   assert.ok(steerOkGuardIndex > steerCallIndex)
   assert.ok(appendIndex > steerOkGuardIndex, 'steer bubble appends only after the backend accepted the steer')
 
-  // Command bridge: an undeliverable steer becomes a normal send (both when
-  // there is no active turn and when the service reports not-delivered).
-  assert.match(bridgeSource, /const fallBackToSend = \(reason: string\): CommandOutcome => \{/)
-  assert.match(bridgeSource, /return fallBackToSend\('no active turn to steer'\)/)
-  assert.match(bridgeSource, /fallBackToSend\(response\?\.error \?\? 'steer rejected'\)/)
+  // Command bridge: an undeliverable steer returns to the host queue instead
+  // of immediately re-entering startTurn and attempting the same steer again.
+  assert.match(bridgeSource, /const fallBackToQueue = \(reason: string\): CommandOutcome => \{/)
+  assert.match(bridgeSource, /return fallBackToQueue\('no active turn to steer'\)/)
+  assert.match(bridgeSource, /fallBackToQueue\(response\?\.error \?\? 'steer rejected'\)/)
+  assert.match(bridgeSource, /enqueuePageChatMessage\(session\.context, \{/)
+})
+
+test('renderer queues non-image steer context without clearing it as delivered', async () => {
+  const [sendHookSource, pageSource, bridgeSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/tabs/hooks/chat-command-bridge.ts'), 'utf8'),
+  ])
+
+  assert.match(sendHookSource, /if \(chatSteerBlockReason\(prepared\.body\)\) return false/)
+  assert.doesNotMatch(pageSource, /\(!trimmed && quoteAttachments\.length === 0\) \|\| !resolvedChatId/)
+  assert.match(pageSource, /chatSteerBlockReason\(\{[\s\S]*?attachments: liveAttachments,[\s\S]*?await queueContent\(content\)/)
+  assert.match(pageSource, /type: 'queue-steer',[\s\S]*?queuedMessageId: id/)
+  assert.match(bridgeSource, /const blockReason = chatSteerBlockReason\(queued\.prepared\.body\)/)
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(fallbackQueuedMessage\)/)
 })

@@ -101,6 +101,7 @@ import {
   mergeQuoteAttachmentsIntoFeature,
   type ChatSurfaceQuoteAttachment,
 } from '@renderer/features/chat/host/chat-surface-quote-attachments'
+import { chatSteerBlockReason } from '@renderer/features/chat/host/chat-steer-policy'
 import {
   TRANSPARENT_IMAGE_PLACEHOLDER,
   buildAttachmentNote,
@@ -2400,7 +2401,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
-    if ((!trimmed && quoteAttachments.length === 0) || !resolvedChatId) return
+    if (!resolvedChatId) return
 
     if (isStreaming && !canSteerActiveTurn) {
       // Turn is settling — queue instead of steering so it drains as the next turn.
@@ -2425,6 +2426,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
     const mentionContexts = getMentionContexts()
     const tabAttachments = buildTabAttachments(mentionContexts)
+    if (chatSteerBlockReason({
+      attachments: liveAttachments,
+      mentionContexts,
+      tabAttachments,
+    })) {
+      // Preserve non-image files and explicit context in the host queue. The
+      // downstream harnesses only accept text/image input for active turns.
+      await queueContent(content)
+      return
+    }
     const clientMessageId = createClientMessageId()
     const sendRuntime = runtimeForModelSelection(content.modelSelection)
     // Optimistically render the steer bubble inline in the active turn so it
@@ -2997,41 +3008,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             // Turn is settling — leave it queued to drain as the next turn.
             return
           }
-          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
-          if (!isStreaming) {
-            void submitContent(
-              {
-                text: queued.inputText,
-                html: queued.html,
-                ...(queued.runtime
-                  ? {
-                      modelSelection: {
-                        model: queued.runtime.model,
-                        provider: queued.runtime.provider,
-                        ...(queued.runtime.credentialSource
-                          ? { credentialSource: queued.runtime.credentialSource }
-                          : {}),
-                      },
-                    }
-                  : {}),
-              },
-              {
-                quoteAttachments: queued.quoteAttachments,
-                includeComposerAttachments: false,
-                skipStaleResumeGate: true,
-              },
-            ).catch(() => {})
-            return
-          }
-          const quoteContext = buildChatQuoteContext(queued.quoteAttachments)
-          const combinedMessage = [queued.inputText, quoteContext].filter(Boolean).join('\n\n')
           postChatCommand({
-            type: 'steer',
+            type: 'queue-steer',
             chatId: resolvedChatId,
-            clientMessageId: createClientMessageId(),
-            ...(queued.runtime ? { runtime: runtimeCommandSnapshot(queued.runtime) } : {}),
-            text: combinedMessage,
-            ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+            queuedMessageId: id,
           })
         },
         onTurnOffQueueing: () => {

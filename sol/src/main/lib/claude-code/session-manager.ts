@@ -138,7 +138,7 @@ export interface ClaudeCodeAgentTurnHandle {
 /** The slice of the SDK client the manager drives (fakeable in tests). */
 export interface ClaudeCodeSdkClientLike {
   start(): AsyncIterable<SDKMessage>
-  sendUserMessage(text: string, images?: readonly ClaudeCodeUserInputImage[]): void
+  sendUserMessage(text: string, images?: readonly ClaudeCodeUserInputImage[]): boolean
   interrupt(): Promise<void>
   stopTask(taskId: string): Promise<void>
   setModel(model: string): Promise<void>
@@ -701,7 +701,9 @@ export class ClaudeCodeSessionManager {
     const inputImages: ClaudeCodeUserInputImage[] = (images ?? [])
       .filter((image): image is SolAgentHostImage => Boolean(image?.data && image.mimeType))
       .map((image) => ({ mimeType: image.mimeType, data: image.data }))
-    session.client.sendUserMessage(message, inputImages)
+    if (!session.client.sendUserMessage(message, inputImages)) {
+      throw new Error('Claude Code input stream rejected the steer.')
+    }
   }
 
   /** Hard-stop one conversation's session (deletion, watchdog, restart). */

@@ -431,6 +431,10 @@ export interface BrowserShellChatTurnSteerRequest {
   turnId: string
   requestId: string
   message: string
+  /**
+   * Native steer input is text plus images. Files, mentions, and page context
+   * stay in the host queue and are delivered by the next normal turn.
+   */
   images?: Array<{ type: 'image'; data: string; mimeType: string }>
 }
 

@@ -1103,7 +1103,7 @@ export class ChatTurnService {
           images,
         })
       } else if (active.source === PI_RUNTIME_PROVIDER_ID) {
-        steerPiRun(active.requestId, message, images)
+        await steerPiRun(active.requestId, message, images)
       } else {
         throw new Error(`Harness unavailable for provider "${active.source}".`)
       }

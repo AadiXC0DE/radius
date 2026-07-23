@@ -14,6 +14,7 @@ import { browserShellChatPersistence } from '../../transport/browser-shell-chat-
 import { steerActiveBrowserShellChatTurn } from '../../transport/browser-shell-chat-transport'
 import { webMessageBuilder } from '../../transport/web-message-builder'
 import { BrowserShellStreamingSessionService } from '../browser-shell-streaming-session'
+import { nativeSteerImageAttachments } from '../chat-steer-policy'
 import {
   clearBrowserShellChatContext,
   setBrowserShellChatContext,
@@ -60,9 +61,11 @@ function imageAttachmentToSteerImage(attachment: ChatAttachment):
   if (!dataUrl) return null
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
   if (!match) return null
+  const mimeType = attachment.mimeType || match[1]
+  if (!mimeType.toLowerCase().startsWith('image/') || !match[1].toLowerCase().startsWith('image/')) return null
   return {
     type: 'image',
-    mimeType: attachment.mimeType || match[1],
+    mimeType,
     data: match[2],
   }
 }
@@ -288,12 +291,13 @@ function useBoundChatSession(
       })
       let steered = false
       try {
+        const imageAttachments = nativeSteerImageAttachments(merged.body)
         steered = await steerActiveBrowserShellChatTurn({
           scopeId,
           sessionId,
           text: input.text,
           message: userMessage,
-          imageAttachments: merged.body.imageAttachments,
+          imageAttachments,
         })
       } catch {
         // The service reported the steer as not delivered (turn.steer
@@ -309,8 +313,8 @@ function useBoundChatSession(
       if (!isStreaming || !activeTurnId || !activeRequestId) {
         return false
       }
-      const images = merged.body.imageAttachments
-        ?.map(imageAttachmentToSteerImage)
+      const images = nativeSteerImageAttachments(merged.body)
+        .map(imageAttachmentToSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
       const response = await window.browserShell.chatTurnSteer({
         turnId: activeTurnId,

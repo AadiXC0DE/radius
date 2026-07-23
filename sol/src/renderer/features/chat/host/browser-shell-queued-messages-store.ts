@@ -206,6 +206,10 @@ export class BrowserShellQueuedMessagesStore {
     this.ensureSessionWatcher(entry)
   }
 
+  requestDrain(scopeId: string, conversationId: string): void {
+    this.maybeDrain(queueKey(scopeId, conversationId))
+  }
+
   clearConversation(scopeId: string, conversationId: string): void {
     this.setQueue(queueKey(scopeId, conversationId), [])
   }

@@ -196,8 +196,10 @@ test('Pi steering uses the active Sol turn and emits a visible steering event', 
   // Pi steers dispatch through the shared per-provider hook.
   assert.match(turnServiceSource, /await this\.dispatchSteerToHarness\(active, steeredMessage, normalizedImages\.images\)/)
   assert.match(turnServiceSource, /steerPiRun\(active\.requestId, message, images\)/)
-  assert.match(runnerSource, /export function steerPiRun/)
+  assert.match(runnerSource, /export async function steerPiRun/)
   assert.match(managerSource, /type: 'steer_pi_turn'/)
+  assert.match(managerSource, /case 'pi_turn_steered'/)
+  assert.match(hostEntrySource, /type: 'pi_turn_steered'/)
   assert.match(hostEntrySource, /type: 'steer'/)
   assert.match(hostEntrySource, /if \(run\.pendingFinalization\) \{[\s\S]*deferPiRunFinalization\(session, run, PI_CONTINUATION_FALLBACK_MS\)/)
   assert.match(transportSource, /type: 'append-message'/)

@@ -26,6 +26,7 @@ export const CHAT_COMMAND_HANDLING: Record<ChatPageCommand['type'], true | strin
   send: true,
   steer: true,
   queue: true,
+  'queue-steer': true,
   'queue-remove': true,
   'queue-clear': true,
   cancel: true,

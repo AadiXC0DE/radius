@@ -51,7 +51,12 @@ import { BrowserShellStreamingSessionService } from '@renderer/features/chat/hos
 import {
   browserShellQueuedMessagesStore,
   enqueuePageChatMessage,
+  type QueuedConversationMessage,
 } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
+import {
+  chatSteerBlockReason,
+  nativeSteerImageAttachments,
+} from '@renderer/features/chat/host/chat-steer-policy'
 import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
 import {
   hydrateBrowserShellChatTurnJournal,
@@ -313,7 +318,9 @@ function toSteerImage(
   if (!dataUrl) return null
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
   if (!match) return null
-  return { type: 'image', mimeType: attachment.mimeType || match[1], data: match[2] }
+  const mimeType = attachment.mimeType || match[1]
+  if (!mimeType.toLowerCase().startsWith('image/') || !match[1].toLowerCase().startsWith('image/')) return null
+  return { type: 'image', mimeType, data: match[2] }
 }
 
 function toChatPageCommand(payload: unknown): ChatPageCommand | null {
@@ -406,7 +413,11 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
         : {}),
     }
   }
-  if (type === 'queue-remove' && typeof message.chatId === 'string' && typeof message.queuedMessageId === 'string') {
+  if (
+    (type === 'queue-steer' || type === 'queue-remove')
+    && typeof message.chatId === 'string'
+    && typeof message.queuedMessageId === 'string'
+  ) {
     return { type, chatId: message.chatId, queuedMessageId: message.queuedMessageId }
   }
   if (type === 'queue-clear' && typeof message.chatId === 'string') {
@@ -1419,6 +1430,7 @@ export function installChatCommandBridge(
 
   const handleSteerCommand = (
     command: Extract<ChatPageCommand, { type: 'steer' }>,
+    fallbackQueuedMessage?: QueuedConversationMessage,
   ): CommandOutcome => {
     // The bridge receives each chat:command twice (internalPages.onMessage +
     // the raw-IPC listener). handleSendCommand dedupes by clientMessageId;
@@ -1438,26 +1450,47 @@ export function installChatCommandBridge(
     if (!session) return { handled: false, reason: 'steer: no session for chat' }
     const trimmed = command.text.trim()
     if (!trimmed) return { handled: false, reason: 'steer: empty text' }
-    // An undeliverable steer becomes a normal send: the message starts (or
-    // steers into) the next turn instead of being dropped. clientMessageId is
-    // preserved so the page's optimistic steer bubble reconciles with the sent
-    // message. The dedupe id is released first because handleSendCommand
-    // re-adds it — the duplicate raw-IPC copy of this steer still dedupes.
-    const fallBackToSend = (reason: string): CommandOutcome => {
-      logChatSendDebug('chat-bridge:steer-fallback-send', {
+    // An undeliverable steer stays in the host queue until the active turn
+    // settles. Sending it immediately would route through startTurn's
+    // send-while-active shortcut and attempt the same rejected steer again.
+    const fallBackToQueue = (reason: string): CommandOutcome => {
+      logChatSendDebug('chat-bridge:steer-fallback-queue', {
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
         reason,
       })
-      if (command.clientMessageId) handledClientMessageIds.delete(command.clientMessageId)
-      handleSendCommand({ ...command, type: 'send' })
+      if (fallbackQueuedMessage) {
+        browserShellQueuedMessagesStore.requeueFront(fallbackQueuedMessage)
+        return { handled: true }
+      }
+      getDeps().markConversationMessageActivity(
+        session.identity.scopeId,
+        session.identity.conversation.id,
+      )
+      enqueuePageChatMessage(session.context, {
+        clientMessageId: command.clientMessageId,
+        text: trimmed,
+        displayText: trimmed,
+        inputText: trimmed,
+        htmlContent: command.htmlContent,
+        mentionContexts: command.mentionContexts,
+        imageAttachments: command.imageAttachments,
+        tabAttachments: command.tabAttachments,
+        ...(command.runtime ? { runtime: session.context.runtime } : {}),
+      })
       return { handled: true }
     }
+    const blockReason = chatSteerBlockReason({
+      imageAttachments: command.imageAttachments,
+      mentionContexts: command.mentionContexts,
+      tabAttachments: command.tabAttachments,
+    })
+    if (blockReason) return fallBackToQueue(blockReason)
     const { scopeId, sessionId } = session.context.identity
     const { activeTurnId, activeRequestId, isStreaming } =
       browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
     if (!isStreaming || !activeTurnId || !activeRequestId) {
-      return fallBackToSend('no active turn to steer')
+      return fallBackToQueue('no active turn to steer')
     }
     const images = (command.imageAttachments ?? [])
       .map(toSteerImage)
@@ -1479,7 +1512,7 @@ export function installChatCommandBridge(
           clientMessageId: command.clientMessageId ?? null,
           error: response?.error ?? null,
         })
-        fallBackToSend(response?.error ?? 'steer rejected')
+        fallBackToQueue(response?.error ?? 'steer rejected')
         return
       }
       // Durable, service-owned steer message: injectUserMessage adds it to the
@@ -1506,12 +1539,12 @@ export function installChatCommandBridge(
         },
       })
     }).catch((error) => {
-      // Never leak an IPC rejection as an unhandled promise rejection.
       warnChatSendDebug('chat-bridge:steer-failed', {
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
         message: error instanceof Error ? error.message : String(error),
       })
+      fallBackToQueue(error instanceof Error ? error.message : String(error))
     })
     return { handled: true }
   }
@@ -1879,6 +1912,49 @@ export function installChatCommandBridge(
     return { handled: true }
   }
 
+  const handleQueueSteerCommand = (
+    command: Extract<ChatPageCommand, { type: 'queue-steer' }>,
+  ): CommandOutcome => {
+    const session = ensureCommandSession(command.chatId)
+    if (!session) return { handled: false, reason: 'queue-steer: no session for chat' }
+    const { scopeId, sessionId } = session.context.identity
+    const queued = browserShellQueuedMessagesStore
+      .getQueue(scopeId, session.identity.conversation.id)
+      .find((message) => message.id === command.queuedMessageId)
+    if (!queued) return { handled: false, reason: 'queue-steer: queued message not found' }
+
+    const blockReason = chatSteerBlockReason(queued.prepared.body)
+    const active = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+    if (
+      blockReason
+      || !active.isStreaming
+      || !active.activeTurnId
+      || !active.activeRequestId
+    ) {
+      // Unsupported context remains queued for the next normal turn. If the
+      // turn has already settled, explicitly nudge the host-owned drain.
+      if (!active.isStreaming) {
+        browserShellQueuedMessagesStore.requestDrain(scopeId, session.identity.conversation.id)
+      }
+      return { handled: true }
+    }
+
+    browserShellQueuedMessagesStore.remove(
+      scopeId,
+      session.identity.conversation.id,
+      queued.id,
+    )
+    return handleSteerCommand({
+      type: 'steer',
+      chatId: command.chatId,
+      clientMessageId: `queue-steer-${queued.id}-${Date.now()}`,
+      ...(queued.prepared.runtime ? { runtime: queued.prepared.runtime } : {}),
+      text: queued.prepared.text,
+      ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+      imageAttachments: nativeSteerImageAttachments(queued.prepared.body),
+    }, queued)
+  }
+
   const commandHandlers: {
     [K in ChatPageCommand['type']]: (command: Extract<ChatPageCommand, { type: K }>) => CommandOutcome
   } = {
@@ -1897,6 +1973,7 @@ export function installChatCommandBridge(
     },
     steer: (command) => handleSteerCommand(command),
     queue: handleQueueCommand,
+    'queue-steer': handleQueueSteerCommand,
     'queue-remove': (command) => {
       const session = ensureCommandSession(command.chatId)
       if (!session) return { handled: false, reason: 'queue-remove: no session for chat' }
