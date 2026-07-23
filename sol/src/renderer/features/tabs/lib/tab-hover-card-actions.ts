@@ -4,6 +4,7 @@ import type {
 } from '../../../../shared/split-with-tab/contracts.ts'
 import type { TabHoverCardButtonAction } from '../../../../shared/tab-hover-card/contracts.ts'
 import type { BrowserShellBrowserViewContext } from '../../../../shared/chat/contracts.ts'
+import type { TabContextMenuBookmarkFolderOption } from '../../../../shared/tabs/tab-context-menu.ts'
 import { isBookmarkableUrl } from '../../bookmarks/lib/url.ts'
 import {
   getBrowserTabChromeTitle,
@@ -11,23 +12,34 @@ import {
 } from './browser-tab-title.ts'
 
 export const ROOT_BOOKMARKS_BAR_ID = '1'
+export const ROOT_OTHER_BOOKMARKS_ID = '2'
+export const ROOT_MOBILE_BOOKMARKS_ID = '3'
 export const SPLIT_MENU_HOVER_DELAY_MS = 650
 export const HOVER_CARD_SPLIT_BUTTON_ID = 'split'
 export const LEGACY_HOVER_CARD_SPLIT_BUTTON_ID = 'book'
 
 export type HoverCardBookmarkNode = {
   id: string
+  parentId?: string
+  title?: string
   url?: string
+  children?: HoverCardBookmarkNode[]
 }
 
 export type HoverCardBookmarksNamespace = {
   search: (query: string) => Promise<HoverCardBookmarkNode[]>
+  getTree?: () => Promise<HoverCardBookmarkNode[]>
   create: (details: {
     parentId?: string
     title: string
     url?: string
   }) => Promise<HoverCardBookmarkNode>
+  update?: (id: string, changes: { title?: string; url?: string }) => Promise<HoverCardBookmarkNode>
   remove: (id: string) => Promise<void>
+  move?: (
+    id: string,
+    destinationOrParentId: { parentId: string } | string,
+  ) => Promise<HoverCardBookmarkNode>
 }
 
 export type HoverCardBookmarksHost = {
@@ -160,6 +172,135 @@ export async function toggleBookmarkForTab(
     })
   } catch (error) {
     console.error('[browser-shell] failed to toggle tab bookmark from hover card', error)
+  }
+}
+
+export async function listBookmarkFoldersForTab(
+  host: HoverCardBookmarksHost | null,
+): Promise<TabContextMenuBookmarkFolderOption[]> {
+  const ns = host?.bookmarks ?? null
+  const fallbackFolders = [
+    { id: ROOT_BOOKMARKS_BAR_ID, name: 'Bookmarks Bar' },
+    { id: ROOT_OTHER_BOOKMARKS_ID, name: 'Other Bookmarks' },
+  ]
+  if (!ns?.getTree) return fallbackFolders
+
+  try {
+    const tree = await ns.getTree()
+    const roots = tree.flatMap((node) => (
+      node.id === '0' && Array.isArray(node.children) ? node.children : [node]
+    ))
+    const rootById = new Map(roots.map((node) => [node.id, node]))
+    const folders: TabContextMenuBookmarkFolderOption[] = []
+    for (const rootId of [ROOT_BOOKMARKS_BAR_ID, ROOT_OTHER_BOOKMARKS_ID]) {
+      const root = rootById.get(rootId)
+      if (!root) continue
+      const rootName = rootId === ROOT_BOOKMARKS_BAR_ID ? 'Bookmarks Bar' : 'Other Bookmarks'
+      folders.push({ id: root.id, name: rootName })
+      for (const node of root.children ?? []) {
+        if (node.url || node.id === ROOT_MOBILE_BOOKMARKS_ID) continue
+        folders.push({ id: node.id, name: node.title?.trim() || 'Untitled Folder' })
+      }
+    }
+    return folders.length > 0 ? folders : fallbackFolders
+  } catch (error) {
+    console.warn('[browser-shell] failed to list bookmark folders for tab context menu', error)
+    return fallbackFolders
+  }
+}
+
+export async function addBookmarkToFolder(
+  host: HoverCardBookmarksHost | null,
+  tab: HoverCardActionTab | null,
+  folderId = ROOT_BOOKMARKS_BAR_ID,
+): Promise<void> {
+  const ns = host?.bookmarks ?? null
+  const url = tab?.url?.trim() ?? ''
+  if (!ns || !tab || !url || !isBookmarkableUrl(url)) return
+
+  try {
+    const matches = await ns.search(url)
+    const existing = matches.find((node) => node.url === url)
+    if (!existing) {
+      await ns.create({
+        parentId: folderId,
+        title: getBrowserTabChromeTitle(tab, url),
+        url,
+      })
+      return
+    }
+    if (existing.parentId === folderId || !ns.move) return
+    if (ns.move.length >= 2) {
+      await ns.move(existing.id, { parentId: folderId })
+    }
+  } catch (error) {
+    console.error('[browser-shell] failed to add bookmark from tab context menu', error)
+  }
+}
+
+export async function openBookmarkEditorForTab(
+  host: HoverCardBookmarksHost | null,
+  tab: HoverCardActionTab | null,
+  anchorRect: { x: number; y: number; width: number; height: number },
+): Promise<void> {
+  const ns = host?.bookmarks ?? null
+  const url = tab?.url?.trim() ?? ''
+  if (!ns || !tab || !url || !isBookmarkableUrl(url)) return
+
+  try {
+    const matches = await ns.search(url)
+    let bookmark = matches.find((node) => node.url === url) ?? null
+    const isNewBookmark = bookmark === null
+    if (!bookmark) {
+      bookmark = await ns.create({
+        parentId: ROOT_BOOKMARKS_BAR_ID,
+        title: getBrowserTabChromeTitle(tab, url),
+        url,
+      })
+    }
+
+    const initialTitle = bookmark.title?.trim() || getBrowserTabChromeTitle(tab, url)
+    const initialFolderId = bookmark.parentId ?? ROOT_BOOKMARKS_BAR_ID
+    const folders = await listBookmarkFoldersForTab(host)
+    const promptId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tab-bookmark:${Date.now()}:${Math.random().toString(36).slice(2)}`
+    const result = await window.browserShell.showBookmarkPopover({
+      promptId,
+      anchorRect,
+      title: isNewBookmark ? 'Bookmark added' : 'Edit bookmark',
+      name: initialTitle,
+      folders: folders.map((folder) => ({
+        id: folder.id,
+        title: folder.name?.trim() || 'Untitled Folder',
+      })),
+      currentFolderId: initialFolderId,
+    })
+
+    if (result.action === 'cancel') return
+    if (result.action === 'remove') {
+      await ns.remove(bookmark.id)
+      return
+    }
+
+    const finalTitle = result.name.trim()
+    if (finalTitle && finalTitle !== initialTitle && ns.update) {
+      await ns.update(bookmark.id, { title: finalTitle })
+    }
+    let targetFolderId = result.folderId
+    const newFolderName = result.newFolderName?.trim()
+    if (newFolderName) {
+      const folder = await ns.create({
+        parentId: ROOT_BOOKMARKS_BAR_ID,
+        title: newFolderName,
+      })
+      targetFolderId = folder.id
+    }
+    if (targetFolderId && targetFolderId !== initialFolderId && ns.move) {
+      await ns.move(bookmark.id, { parentId: targetFolderId })
+    }
+  } catch (error) {
+    console.error('[browser-shell] failed to edit bookmark from tab context menu', error)
   }
 }
 

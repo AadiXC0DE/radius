@@ -944,7 +944,10 @@ function AppShell() {
           // pane reclaims the full vertical strip on the right (its
           // own `BrowserTopBar` still drives URL / nav controls).
           <BrowserBenchmarkProfiler id="TabsSidebar">
-            <TabsSidebar collapsed={sidebarCollapsed} />
+            <TabsSidebar
+              collapsed={sidebarCollapsed}
+              onEnterFocusMode={handleToggleSidebar}
+            />
           </BrowserBenchmarkProfiler>
         ) : (
           // Top-of-window layout: tabs ride in the macOS titlebar.

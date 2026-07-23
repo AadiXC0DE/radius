@@ -43,6 +43,7 @@ import { useHorizontalPointerGestureController } from '@renderer/features/tabs/h
 import { useTabFinderTargetStateGetter } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
 import { useTabHoverCard } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
+import { runWithBookmarkPopoverAnchor } from '@renderer/features/bookmarks/lib/bookmark-popover-anchor'
 import {
   projectHorizontalDraggedRect,
   resolveHorizontalGroupPreviewTabIndex,
@@ -75,6 +76,12 @@ import {
   buildTabHoverCardPreviewItems,
   getTabHoverCardDisplayHost,
 } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
+import {
+  addBookmarkToFolder,
+  listBookmarkFoldersForTab,
+  openBookmarkEditorForTab,
+  type HoverCardBookmarksHost,
+} from '@renderer/features/tabs/lib/tab-hover-card-actions'
 import {
   findActiveTabSlotLeaf,
   isTabSlotEntryActive,
@@ -1185,6 +1192,7 @@ export const TabsBar = memo(function TabsBar() {
     addTab,
     addTabToRight,
     addTabToGroupRight,
+    getWebContentsById,
     beginTabGroupTearOutPreview,
     beginTabTearOutLift,
     beginTabTearOutPreview,
@@ -2516,17 +2524,21 @@ export const TabsBar = memo(function TabsBar() {
 
   const contextMenuStateRef = useRef({
     addTab,
+    addTabToGroup,
     addTabToGroupRight,
     addTabToRight,
+    beginTabTearOutPreview,
     closeOtherTabs,
     closeTabGroup,
     closeTabsOutsideGroup,
     closeTabsToRight,
     closeTabsToRightOfGroup,
+    commitTabTearOut,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
+    getWebContentsById,
     renameTab: handleRenameTab,
     getFinderTargetState,
     reload,
@@ -2544,6 +2556,8 @@ export const TabsBar = memo(function TabsBar() {
     moveSplitTab,
     stopTabMediaCapture,
     tabHoverCard,
+    tabHoverCardActions,
+    tabGroups,
     tabSlots,
     tabs,
     toggleTabGroupCollapsed,
@@ -2552,17 +2566,21 @@ export const TabsBar = memo(function TabsBar() {
   })
   contextMenuStateRef.current = {
     addTab,
+    addTabToGroup,
     addTabToGroupRight,
     addTabToRight,
+    beginTabTearOutPreview,
     closeOtherTabs,
     closeTabGroup,
     closeTabsOutsideGroup,
     closeTabsToRight,
     closeTabsToRightOfGroup,
+    commitTabTearOut,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
+    getWebContentsById,
     renameTab: handleRenameTab,
     getFinderTargetState,
     reload,
@@ -2580,6 +2598,8 @@ export const TabsBar = memo(function TabsBar() {
     moveSplitTab,
     stopTabMediaCapture,
     tabHoverCard,
+    tabHoverCardActions,
+    tabGroups,
     tabSlots,
     tabs,
     toggleTabGroupCollapsed,
@@ -2597,13 +2617,19 @@ export const TabsBar = memo(function TabsBar() {
     const state = contextMenuStateRef.current
     state.tabHoverCard.hide()
     const point = getScreenPointFromMouse(event)
+    const sourceRect = getScreenRect(event.currentTarget.getBoundingClientRect())
+    const actionAnchorRect = event.currentTarget.getBoundingClientRect()
     const tab = state.tabs.find((candidate) => candidate.tabId === tabId) ?? null
+    const bookmarkHost = state.getWebContentsById(tabId) as HoverCardBookmarksHost | null
+    const bookmarkFolders = await listBookmarkFoldersForTab(bookmarkHost)
     const result = await window.browserShell.showTabContextMenu(
       buildTabContextMenuShowRequest({
         tabId,
         tab,
         tabs: state.tabs,
         tabSlots: state.tabSlots,
+        groups: state.tabGroups,
+        bookmarkFolders,
         group,
         finderTargetState: state.getFinderTargetState(),
         screenX: point.x,
@@ -2629,6 +2655,17 @@ export const TabsBar = memo(function TabsBar() {
       await focusTargetTab()
       await state.splitTabWithNewTab(direction)
     }
+    const runHoverCardAction = (buttonId: 'comment' | 'split') => {
+      if (!tab) return
+      state.tabHoverCardActions.getActionPayload(tab).onActionButton?.({
+        action: 'click',
+        anchorRect: actionAnchorRect,
+        anchorCoordinateSpace: 'view',
+        buttonId,
+        splitMenuPlacement: 'below',
+        tabId,
+      })
+    }
     if (result.action === 'new-tab') {
       void state.addTab()
     } else if (result.action === 'new-tab-to-right') {
@@ -2647,8 +2684,19 @@ export const TabsBar = memo(function TabsBar() {
       state.reload({ tabId })
     } else if (result.action === 'duplicate-tab') {
       void state.duplicateTab(tabId)
+    } else if (result.action === 'chat-with-tab') {
+      runHoverCardAction('comment')
+    } else if (result.action === 'open-as-split') {
+      runHoverCardAction('split')
     } else if (result.action === 'rename-tab') {
       state.renameTab(tabId)
+    } else if (result.action === 'bookmark-tab') {
+      void runWithBookmarkPopoverAnchor(
+        actionAnchorRect,
+        (anchor) => openBookmarkEditorForTab(bookmarkHost, tab, anchor),
+      )
+    } else if (result.action === 'bookmark-tab-in-folder' && result.targetBookmarkFolderId) {
+      void addBookmarkToFolder(bookmarkHost, tab, result.targetBookmarkFolderId)
     } else if (result.action === 'copy-tab-url') {
       const url = tab?.url?.trim()
       if (url) void navigator.clipboard.writeText(url)
@@ -2672,6 +2720,16 @@ export const TabsBar = memo(function TabsBar() {
       void state.restoreLastRecentlyClosedEntry()
     } else if (result.action === 'new-group-with-tab') {
       state.createGroupWithTab(tabId)
+    } else if (result.action === 'add-tab-to-group' && result.targetGroupId) {
+      state.addTabToGroup(tabId, result.targetGroupId)
+    } else if (result.action === 'move-tab-to-new-window') {
+      void state.beginTabTearOutPreview(tabId, point, sourceRect, {
+        alphaOverride: 0,
+        initialPhase: 'lifting',
+        orientation: 'horizontal',
+      }).then((preview) => {
+        if (preview) void state.commitTabTearOut(preview.previewSessionId, tabId)
+      })
     } else if (result.action === 'new-tab-in-group' && group) {
       void state.addTabToGroupRight(group.id)
     } else if (result.action === 'create-worktree' && group) {

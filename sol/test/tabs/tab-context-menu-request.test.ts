@@ -64,7 +64,7 @@ test('tab context menu offers rename for chat tabs backed by a known conversatio
   assert.equal(request.canRenameTab, true)
 })
 
-test('tab context menu hides rename until the chat conversation is hydrated', () => {
+test('tab context menu offers rename before a chat conversation hydrates', () => {
   const request = buildTabContextMenuShowRequest({
     finderTargetState: emptyFinderTargetState,
     group: null,
@@ -74,10 +74,10 @@ test('tab context menu hides rename until the chat conversation is hydrated', ()
     tabId: 1,
   })
 
-  assert.equal(request.canRenameTab, false)
+  assert.equal(request.canRenameTab, true)
 })
 
-test('tab context menu hides rename for non-chat and id-less chat tabs', () => {
+test('tab context menu offers rename for web and id-less chat tabs', () => {
   const websiteRequest = buildTabContextMenuShowRequest({
     finderTargetState: emptyFinderTargetState,
     group: null,
@@ -86,7 +86,7 @@ test('tab context menu hides rename for non-chat and id-less chat tabs', () => {
     tab: { tabId: 1, url: 'https://example.com' },
     tabId: 1,
   })
-  assert.equal(websiteRequest.canRenameTab, false)
+  assert.equal(websiteRequest.canRenameTab, true)
 
   const newChatRequest = buildTabContextMenuShowRequest({
     finderTargetState: emptyFinderTargetState,
@@ -96,7 +96,30 @@ test('tab context menu hides rename for non-chat and id-less chat tabs', () => {
     tab: { tabId: 1, url: 'sol://chat/' },
     tabId: 1,
   })
-  assert.equal(newChatRequest.canRenameTab, false)
+  assert.equal(newChatRequest.canRenameTab, true)
+})
+
+test('tab context menu includes available groups and bookmark folders', () => {
+  const request = buildTabContextMenuShowRequest({
+    bookmarkFolders: [{ id: '1', name: 'Bookmarks Bar' }],
+    finderTargetState: emptyFinderTargetState,
+    group: group({ id: 'current', tabIds: [1] }),
+    groups: [
+      group({ id: 'current', tabIds: [1] }),
+      group({ id: 'destination', color: 'blue', name: 'Design', tabIds: [2] }),
+    ],
+    screenX: 10,
+    screenY: 20,
+    tab: { tabId: 1, url: 'https://example.com' },
+    tabId: 1,
+  })
+
+  assert.deepEqual(request.groups, [
+    { id: 'current', name: 'current' },
+    { id: 'destination', name: 'Design', color: 'blue' },
+  ])
+  assert.deepEqual(request.bookmarkFolders, [{ id: '1', name: 'Bookmarks Bar' }])
+  assert.equal(request.tabBookmarkable, true)
 })
 
 test('tab context menu disables tab pin action for managed pinned-group tabs', () => {
