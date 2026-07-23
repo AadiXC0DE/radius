@@ -25,7 +25,6 @@ import {
   BackgroundTasksStrip,
   type BackgroundTaskStripEntry,
 } from '@inspector/chat-ui/agent-items'
-import type { BrowserShellChatBackgroundTask } from '@shared/chat/contracts'
 
 import {
   useChatConversations,
@@ -45,6 +44,10 @@ import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
+import {
+  createChatBackgroundTasksRegistry,
+  useChatBackgroundTasks,
+} from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
@@ -484,43 +487,10 @@ interface ShellChatSurfaceController {
   surfaceId?: string
 }
 
-function useClaudeBackgroundTasks(
-  conversationId: string,
-): BrowserShellChatBackgroundTask[] {
-  const [snapshot, setSnapshot] = React.useState<{
-    conversationId: string
-    tasks: BrowserShellChatBackgroundTask[]
-  }>(() => ({ conversationId, tasks: [] }))
-
-  React.useEffect(() => {
-    let disposed = false
-    let receivedChange = false
-    const unsubscribe = window.browserShell.onChatBackgroundTasksChanged((snapshot) => {
-      if (!disposed && snapshot.conversationId === conversationId) {
-        receivedChange = true
-        setSnapshot(snapshot)
-      }
-    })
-    void window.browserShell.chatBackgroundTasksGet({ conversationId }).then((response) => {
-      if (
-        !disposed
-        && !receivedChange
-        && response.ok
-        && response.conversationId === conversationId
-      ) {
-        setSnapshot({ conversationId, tasks: response.tasks })
-      }
-    }).catch(() => {
-      if (!disposed && !receivedChange) setSnapshot({ conversationId, tasks: [] })
-    })
-    return () => {
-      disposed = true
-      unsubscribe()
-    }
-  }, [conversationId])
-
-  return snapshot.conversationId === conversationId ? snapshot.tasks : []
-}
+const browserShellBackgroundTasksRegistry = createChatBackgroundTasksRegistry({
+  getTasks: (conversationId) => window.browserShell.chatBackgroundTasksGet({ conversationId }),
+  subscribe: (listener) => window.browserShell.onChatBackgroundTasksChanged(listener),
+})
 
 export function ChatSurfaceCore({
   controller,
@@ -730,7 +700,10 @@ function ShellChatSurfaceControllerHost({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
-  const backgroundTasks = useClaudeBackgroundTasks(activeConversationId)
+  const backgroundTasks = useChatBackgroundTasks(
+    activeConversationId,
+    browserShellBackgroundTasksRegistry,
+  )
   const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }) => {
     try {
       const response = await window.browserShell.chatBackgroundTaskStop({

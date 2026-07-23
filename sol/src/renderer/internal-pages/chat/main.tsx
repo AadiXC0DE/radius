@@ -48,7 +48,6 @@ import {
 import type {
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
-  BrowserShellChatBackgroundTask,
   BrowserShellChatBackgroundTasksGetRequest,
   BrowserShellChatBackgroundTasksGetResponse,
   BrowserShellChatBackgroundTasksSnapshot,
@@ -76,6 +75,10 @@ import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
+import {
+  createChatBackgroundTasksRegistry,
+  useChatBackgroundTasks,
+} from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import {
   permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
@@ -568,49 +571,16 @@ function getSolCoreChatApi(): SolCoreChatApi | null {
   return chat as SolCoreChatApi
 }
 
-function useClaudeBackgroundTasks(
-  conversationId: string | null,
-): BrowserShellChatBackgroundTask[] {
-  const [snapshot, setSnapshot] = React.useState<{
-    conversationId: string | null
-    tasks: BrowserShellChatBackgroundTask[]
-  }>(() => ({ conversationId, tasks: [] }))
-
-  React.useEffect(() => {
+const solCoreBackgroundTasksRegistry = createChatBackgroundTasksRegistry({
+  getTasks: async (conversationId) => {
     const chatApi = getSolCoreChatApi()
-    if (!conversationId || !chatApi?.getBackgroundTasks) {
-      return
+    if (!chatApi?.getBackgroundTasks) {
+      return { ok: false, conversationId, tasks: [], error: 'Background tasks unavailable.' }
     }
-
-    let disposed = false
-    let receivedChange = false
-    const unsubscribe = chatApi.onBackgroundTasksChanged?.((snapshot) => {
-      if (!disposed && snapshot.conversationId === conversationId) {
-        receivedChange = true
-        setSnapshot(snapshot)
-      }
-    })
-    void chatApi.getBackgroundTasks({ conversationId }).then((response) => {
-      if (
-        !disposed
-        && !receivedChange
-        && response.ok
-        && response.conversationId === conversationId
-      ) {
-        setSnapshot({ conversationId, tasks: response.tasks })
-      }
-    }).catch(() => {
-      if (!disposed && !receivedChange) setSnapshot({ conversationId, tasks: [] })
-    })
-
-    return () => {
-      disposed = true
-      unsubscribe?.()
-    }
-  }, [conversationId])
-
-  return snapshot.conversationId === conversationId ? snapshot.tasks : []
-}
+    return await chatApi.getBackgroundTasks({ conversationId })
+  },
+  subscribe: (listener) => getSolCoreChatApi()?.onBackgroundTasksChanged?.(listener) ?? (() => {}),
+})
 
 function createClientMessageId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -1620,7 +1590,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectPath = composerProjectPath
   const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
   const conversationId = snapshot?.conversation?.id ?? resolvedChatId
-  const backgroundTasks = useClaudeBackgroundTasks(conversationId)
+  const backgroundTasks = useChatBackgroundTasks(
+    conversationId,
+    solCoreBackgroundTasksRegistry,
+  )
   const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
   const browserTabId = snapshot?.conversation?.browserTabId
     ?? context?.identity.browserTabId
