@@ -7,6 +7,8 @@ import type {
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type {
+  BrowserShellChatBackgroundTask,
+  BrowserShellChatBackgroundTasksSnapshot,
   BrowserShellChatEndPayload,
   BrowserShellChatStartRequest,
 } from '@shared/chat/contracts'
@@ -85,6 +87,10 @@ interface TaskRegistryEntry {
   taskId: string
   status: 'running' | 'completed' | 'failed' | 'stopped'
   description: string
+  startedAt: number
+  lastActivity?: string
+  /** Launch-time SDK visibility. Terminal frames may set skip_transcript independently. */
+  skipTranscript: boolean
   /** SDK task kind (`task_type`/`subagent_type`), for kind-aware hold policy. */
   kind?: string
   /**
@@ -407,6 +413,7 @@ function taskFieldsFromMessage(message: SDKMessage): {
   taskId?: string
   status?: string
   description?: string
+  summary?: string
   kind?: string
   subagentType?: string
   taskType?: string
@@ -418,10 +425,11 @@ function taskFieldsFromMessage(message: SDKMessage): {
     task_id?: unknown
     status?: unknown
     description?: unknown
+    summary?: unknown
     task_type?: unknown
     subagent_type?: unknown
     skip_transcript?: unknown
-    patch?: { status?: unknown }
+    patch?: { status?: unknown; description?: unknown }
   }
   if (evt.type !== 'system' || typeof evt.subtype !== 'string' || !evt.subtype.startsWith('task_')) return null
   const subagentType = typeof evt.subagent_type === 'string' && evt.subagent_type ? evt.subagent_type : undefined
@@ -432,7 +440,10 @@ function taskFieldsFromMessage(message: SDKMessage): {
     status: typeof evt.status === 'string'
       ? evt.status
       : typeof evt.patch?.status === 'string' ? evt.patch.status : undefined,
-    description: typeof evt.description === 'string' ? evt.description : undefined,
+    description: typeof evt.description === 'string'
+      ? evt.description
+      : typeof evt.patch?.description === 'string' ? evt.patch.description : undefined,
+    summary: typeof evt.summary === 'string' ? evt.summary : undefined,
     kind: subagentType ?? taskType,
     subagentType,
     taskType,
@@ -461,13 +472,20 @@ function taskHoldsTurn(task: { subagentType?: string; taskType?: string }): bool
  * row-label updates, never turn openers; user-stopped tasks never follow up.
  * Task progress/bookkeeping without a turn only updates the registry.
  */
-function messageStartsAgentTurn(message: SDKMessage): boolean {
+function messageStartsAgentTurn(message: SDKMessage, session: ClaudeCodeSession): boolean {
   const parentToolUseId = (message as { parent_tool_use_id?: unknown }).parent_tool_use_id
   if (typeof parentToolUseId === 'string' && parentToolUseId.trim()) return false
   const type = (message as { type?: string }).type
   if (type === 'assistant' || type === 'stream_event' || type === 'user') return true
   const task = taskFieldsFromMessage(message)
-  return task?.subtype === 'task_notification' && !task.skipTranscript && task.status !== 'stopped'
+  if (task?.subtype !== 'task_notification' || task.status === 'stopped') return false
+  // A visible local_bash launch can finish with skip_transcript=true on the
+  // terminal notification. The notification flag controls that frame, not
+  // whether the already-visible task deserves a follow-up turn. Use the
+  // launch-time classification retained in the registry; only fall back to
+  // the terminal frame for an untracked ambient task.
+  const entry = task.taskId ? session.backgroundTasks.get(task.taskId) : undefined
+  return entry ? !entry.skipTranscript : !task.skipTranscript
 }
 
 /**
@@ -481,8 +499,44 @@ function messageStartsAgentTurn(message: SDKMessage): boolean {
  */
 export class ClaudeCodeSessionManager {
   private readonly sessions = new Map<string, ClaudeCodeSession>()
+  private readonly backgroundTaskListeners = new Set<(snapshot: BrowserShellChatBackgroundTasksSnapshot) => void>()
 
   constructor(private readonly hooks: ClaudeCodeSessionManagerHooks = {}) {}
+
+  getBackgroundTasks(conversationId: string): BrowserShellChatBackgroundTask[] {
+    const session = this.sessions.get(conversationId)
+    if (!session || session.closed) return []
+    return [...session.backgroundTasks.values()]
+      .filter((entry) => entry.status === 'running')
+      .map((entry) => ({
+        taskId: entry.taskId,
+        provider: 'claude-code' as const,
+        description: entry.description,
+        ...(entry.kind ? { kind: entry.kind } : {}),
+        isSubagent: entry.holdsTurn || (entry.kind !== undefined && entry.kind !== 'local_bash'),
+        startedAt: entry.startedAt,
+        ...(entry.lastActivity ? { lastActivity: entry.lastActivity } : {}),
+      }))
+  }
+
+  subscribeBackgroundTasks(listener: (snapshot: BrowserShellChatBackgroundTasksSnapshot) => void): () => void {
+    this.backgroundTaskListeners.add(listener)
+    return () => this.backgroundTaskListeners.delete(listener)
+  }
+
+  private emitBackgroundTasksChanged(conversationId: string): void {
+    const snapshot: BrowserShellChatBackgroundTasksSnapshot = {
+      conversationId,
+      tasks: this.getBackgroundTasks(conversationId),
+    }
+    for (const listener of this.backgroundTaskListeners) {
+      try {
+        listener(snapshot)
+      } catch (error) {
+        console.warn('[claude-code] background task listener failed:', error)
+      }
+    }
+  }
 
   private store(): Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'getClaudeSessionId' | 'setClaudeSessionId'> {
     return this.hooks.sessionStore ? this.hooks.sessionStore() : getClaudeCodeSessionStore()
@@ -649,11 +703,12 @@ export class ClaudeCodeSessionManager {
     }
     const events = session.normalizer.cancelRunningBackgroundTasks()
     if (events.length > 0) emitCanonicalEvents(turn.sink, events, turn.modelId)
+    if (running.length > 0) this.emitBackgroundTasksChanged(session.conversationId)
     for (const taskId of running) void session.client.stopTask(taskId)
   }
 
   /**
-   * Stop ONE background task on user request (the transcript strip's per-row
+   * Stop ONE background task on user request (the live task tray's per-row
    * stop). Unlike the total user stop above, the registry is NOT pre-marked:
    * the SDK's own 'stopped' task_notification settles it through the normal
    * sessionless path, and the result reports the truth the registry reached.
@@ -710,6 +765,7 @@ export class ClaudeCodeSessionManager {
     if (!session) return
     this.sessions.delete(conversationId)
     session.closed = true
+    this.emitBackgroundTasksChanged(conversationId)
     this.clearIdleTimer(session)
     this.clearAbortWatchdog(session)
     const running = this.runningTaskCount(session)
@@ -1114,13 +1170,16 @@ export class ClaudeCodeSessionManager {
     this.updateTaskRegistry(session, message)
     this.maybeScheduleHoldRelease(session, message)
 
+    const task = taskFieldsFromMessage(message)
+    let openedAgentTurnForTask = false
     if (
       !session.currentTurn &&
       !session.closed &&
       !session.suppressAgentTurns &&
-      messageStartsAgentTurn(message)
+      messageStartsAgentTurn(message, session)
     ) {
       await this.beginAgentInitiatedTurn(session)
+      openedAgentTurnForTask = session.currentTurn?.origin === 'agent'
     }
 
     // Normalize exactly once per message (the normalizer carries cross-turn tool
@@ -1129,6 +1188,23 @@ export class ClaudeCodeSessionManager {
     const turn = session.currentTurn
     if (turn && events.length > 0) {
       emitCanonicalEvents(turn.sink, events, turn.modelId)
+    }
+
+    // A visible task may complete on a terminal frame marked
+    // skip_transcript=true. Claude emits no synthetic assistant/result after
+    // that frame, so the agent-initiated turn we just opened is a finite tool
+    // notification turn: end it after publishing the canonical completion row
+    // rather than leaving an invisible running turn until app restart.
+    if (
+      openedAgentTurnForTask
+      && task?.subtype === 'task_notification'
+      && task.skipTranscript
+      && turn?.origin === 'agent'
+    ) {
+      this.finishTurn(session, turn, { ok: task.status !== 'failed' })
+      const next = session.pendingTurns.shift()
+      if (next) this.attachTurn(session, next)
+      return
     }
 
     if ((message as { type?: string }).type === 'result') {
@@ -1230,9 +1306,12 @@ export class ClaudeCodeSessionManager {
         taskId: task.taskId,
         status: 'running',
         description: task.description ?? 'background task',
+        startedAt: Date.now(),
+        skipTranscript: task.skipTranscript === true,
         ...(task.kind ? { kind: task.kind } : {}),
         holdsTurn: taskHoldsTurn(task),
       })
+      this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     const entry = session.backgroundTasks.get(task.taskId)
@@ -1243,6 +1322,12 @@ export class ClaudeCodeSessionManager {
     if (entry.status !== 'running') return
     if (task.subtype === 'task_notification') {
       entry.status = task.status === 'failed' ? 'failed' : task.status === 'stopped' ? 'stopped' : 'completed'
+      this.emitBackgroundTasksChanged(session.conversationId)
+      return
+    }
+    if (task.subtype === 'task_progress') {
+      entry.lastActivity = task.summary ?? task.description ?? entry.lastActivity
+      this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     if (task.subtype === 'task_updated') {
@@ -1253,6 +1338,7 @@ export class ClaudeCodeSessionManager {
       // and orphan the completion + follow-up (observed live: updated at
       // T+0ms, result at T+896ms, notification at T+898ms).
       if (task.description) entry.description = task.description
+      this.emitBackgroundTasksChanged(session.conversationId)
     }
   }
 
@@ -1326,6 +1412,7 @@ export class ClaudeCodeSessionManager {
     }
     if (this.sessions.get(session.conversationId) === session) {
       this.sessions.delete(session.conversationId)
+      this.emitBackgroundTasksChanged(session.conversationId)
     }
   }
 }

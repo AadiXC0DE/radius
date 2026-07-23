@@ -35,6 +35,8 @@ export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.tur
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
 export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
+export const CHAT_BACKGROUND_TASKS_GET_CHANNEL = 'browser-shell:chat.background-tasks.get'
+export const CHAT_BACKGROUND_TASKS_CHANGED_EVENT = 'browser-shell:chat.background-tasks.changed'
 export const CHAT_BACKGROUND_TASK_STOP_CHANNEL = 'browser-shell:chat.background-task.stop'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
@@ -344,6 +346,31 @@ export interface BrowserShellChatResumeAdviceRequest {
   provider: BrowserShellRuntimeProvider
 }
 
+/** Live Claude Agent SDK task state. This is runtime truth, not transcript history. */
+export interface BrowserShellChatBackgroundTask {
+  taskId: string
+  provider: 'claude-code'
+  description: string
+  kind?: string
+  isSubagent: boolean
+  startedAt: number
+  lastActivity?: string
+}
+
+export interface BrowserShellChatBackgroundTasksGetRequest {
+  conversationId: string
+}
+
+export interface BrowserShellChatBackgroundTasksSnapshot {
+  conversationId: string
+  tasks: BrowserShellChatBackgroundTask[]
+}
+
+export interface BrowserShellChatBackgroundTasksGetResponse extends BrowserShellChatBackgroundTasksSnapshot {
+  ok: boolean
+  error?: string
+}
+
 export interface BrowserShellChatBackgroundTaskStopRequest {
   conversationId: string
   /** SDK task id (the row's `backgroundTaskId` arg), not the tool_use id. */
@@ -351,7 +378,7 @@ export interface BrowserShellChatBackgroundTaskStopRequest {
 }
 
 /**
- * Outcome of a per-task stop from the transcript's background-tasks strip.
+ * Outcome of a per-task stop from the live background-tasks tray.
  * 'stopped'/'completed'/'failed' are the registry's terminal truth (a task
  * finishing on its own while the stop was in flight reports what actually
  * happened); 'unreachable' means no live session tracks the task (restarted

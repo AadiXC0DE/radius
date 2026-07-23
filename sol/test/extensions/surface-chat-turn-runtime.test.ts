@@ -553,6 +553,43 @@ test('falls back to the hydrated end when there is no live turn', async () => {
   assert.equal(snapshot.agentRuns.length, 1)
 })
 
+test('projects agent-initiated parent turn metadata into hydrated runs', async () => {
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = {
+    ok: true,
+    turns: [
+      {
+        turnId: 'turn-agent',
+        requestId: 'req-agent',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 2,
+        createdAt: 1,
+        events: [
+          event('turn-agent', 1, 'turn.started', { origin: 'agent', parentTurnIndex: 0 }),
+          event('turn-agent', 2, 'message.completed', {
+            itemId: 'assistant-agent',
+            text: 'Background task finished: demo',
+          }),
+          event('turn-agent', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+        end: COMPLETED_END,
+      },
+    ],
+  }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  const run = runtime.getSnapshot().agentRuns[0]
+  assert.equal(run?.turnIndex, 2)
+  assert.equal(run?.origin, 'agent')
+  assert.equal(run?.parentTurnIndex, 0)
+})
+
 function hydratedTurnZero() {
   return {
     turnId: 'turn-0',

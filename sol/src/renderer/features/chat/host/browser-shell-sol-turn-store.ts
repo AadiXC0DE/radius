@@ -186,6 +186,7 @@ function createSnapshot(
   const state = session.reducer.getState()
   const runTurnIndex = new Map<string, number>()
   const runTurnId = new Map<string, string>()
+  const agentRunParentTurnIndex = new Map<string, number>()
   for (const event of state.events) {
     const turnIndex = session.turnIndexByTurnId.get(event.turnId)
     if (turnIndex !== undefined && !runTurnIndex.has(event.runId)) {
@@ -194,11 +195,23 @@ function createSnapshot(
     if (!runTurnId.has(event.runId)) {
       runTurnId.set(event.runId, event.turnId)
     }
+    if (event.kind === 'turn.started' && event.payload.origin === 'agent') {
+      const rawParentTurnIndex = event.payload.parentTurnIndex
+      if (typeof rawParentTurnIndex === 'number' && Number.isFinite(rawParentTurnIndex)) {
+        agentRunParentTurnIndex.set(event.runId, Math.max(0, Math.floor(rawParentTurnIndex)))
+      }
+    }
   }
   const agentRuns = state.agentRuns.map((run) => ({
     ...run,
     turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
     turnId: runTurnId.get(run.runId) ?? run.turnId,
+    ...(agentRunParentTurnIndex.has(run.runId)
+      ? {
+          origin: 'agent' as const,
+          parentTurnIndex: agentRunParentTurnIndex.get(run.runId),
+        }
+      : {}),
     items: run.items.slice(),
   }))
   const activeTurnIndex = session.activeTurnId

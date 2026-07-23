@@ -2,24 +2,25 @@ import * as React from 'react'
 import { ChevronRight, CircleStop, SquareTerminal } from 'lucide-react'
 import { Claude } from '@lobehub/icons'
 
-import type { BackgroundTaskStopStatus, BackgroundTaskStripEntry } from '../helpers/backgroundTasks'
+export type BackgroundTaskStopStatus = 'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'
 
-export {
-  collectRunningBackgroundTasks,
-  type BackgroundTaskStopStatus,
-  type BackgroundTaskStripEntry,
-} from '../helpers/backgroundTasks'
+export interface BackgroundTaskStripEntry {
+  key: string
+  taskId: string
+  label: string
+  detail?: string
+  isSubagent: boolean
+}
 
 export type BackgroundTaskStopHandler = (
   task: { taskId: string; label: string },
 ) => Promise<BackgroundTaskStopStatus>
 
 /**
- * Session-scoped "N background commands running" strip — the transcript analog
- * of the CLI's dim "· N still running" status line. Background commands never
- * hold the turn open (see the session manager's kind-gated holds), so once the
- * turn ends this strip is the visible home for work the agent left running:
- * dev servers, watchers, long builds.
+ * Conversation-scoped live Claude Code task tray. The host supplies tasks from
+ * the SDK session registry; transcript rows are deliberately not consulted for
+ * liveness. This keeps restarts and lost sessions from presenting stale tool
+ * history as work that is still running.
  *
  * Styling is the retired MemoryCitationsView recipe verbatim, different text:
  * a muted 12px summary chip, and expanded rows that are transparent at rest —
@@ -30,18 +31,14 @@ export type BackgroundTaskStopHandler = (
  * for subagents) at rest, swapping to a stop glyph on row hover — a visible,
  * discoverable click target where the earlier suffix-swap was invisible until
  * hovered. Clicking shows "stopping…" and, once the host confirms the
- * registry reached a terminal state, the row stays put with a dim terminal
- * suffix ("stopped" — or "finished"/"failed" when that is what actually
- * landed) and a muted heading, and leaves the running count. 'unreachable'
- * and 'timeout' settle to "couldn't stop" — a task whose session died since
- * launch can't be reached, and a sent-but-unconfirmed stop must not pretend
- * the task is gone.
+ * registry reached a terminal state, the next live snapshot removes the row.
+ * 'unreachable' and 'timeout' settle to "couldn't stop" — a task whose session
+ * died since launch can't be reached, and a sent-but-unconfirmed stop must not
+ * pretend the task is gone. Those rows remain retryable while still live.
  *
- * State-driven disclosure, not native <details>: the transcript swallows
- * summary activation (verified live — both HTMLElement.click and dispatched
- * MouseEvents leave a details closed), which is why the surviving chat-ui
- * disclosures (WorkedActivityDisclosure, MemoryReadDisclosure) are buttons
- * with React state.
+ * State-driven disclosure matches the surviving chat-ui disclosures
+ * (WorkedActivityDisclosure, MemoryReadDisclosure), which are buttons with
+ * React state rather than native <details>.
  */
 
 const summaryClassName = [
@@ -102,7 +99,7 @@ function TaskIcon({
     ? <Claude size={14} className="size-3.5 text-current opacity-75" />
     : <SquareTerminal className="size-3.5 text-current opacity-75" strokeWidth={1.5} />
   const taskId = task.taskId
-  const stoppable = !state && taskId && onStop
+  const stoppable = (!state || state === 'stop-failed') && onStop
   if (!stoppable) {
     return <span className="mt-px flex size-3.5 shrink-0 items-center justify-center">{restGlyph}</span>
   }
@@ -154,18 +151,16 @@ export function BackgroundTasksStrip({
     )
   }, [onStopTask, setStopState])
 
-  // Settled rows stay visible as a record but leave the running count. This
-  // state is component-local: the transcript's own row only journals its
-  // completion when a turn is attached, so until the next hydration this
-  // component owns the truth it just learned.
+  // A successful stop normally removes the task through the next registry
+  // snapshot. Local state covers only the short request/notification gap.
   const stateFor = (task: BackgroundTaskStripEntry): RowStopState | undefined =>
     task.taskId ? stopStates[task.taskId] : undefined
   const runningCount = tasks.filter((task) => !isSettledStopState(stateFor(task))).length
   if (tasks.length === 0) return null
   const noun = tasks.every((task) => !task.isSubagent) ? 'command' : 'task'
   const summary = runningCount > 0
-    ? `${runningCount} background ${noun}${runningCount === 1 ? '' : 's'} running`
-    : `${tasks.length} background ${noun}${tasks.length === 1 ? '' : 's'} stopped`
+    ? `Claude Code · ${runningCount} background ${noun}${runningCount === 1 ? '' : 's'} running`
+    : `Claude Code · ${tasks.length} background ${noun}${tasks.length === 1 ? '' : 's'} stopped`
 
   return (
     <div data-background-tasks-strip="" className="group text-xs text-(--theme-fg-muted)">

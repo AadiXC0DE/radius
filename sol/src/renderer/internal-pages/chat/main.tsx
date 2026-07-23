@@ -13,6 +13,10 @@ import {
   type ChatInputModelSelection,
 } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
+import {
+  BackgroundTasksStrip,
+  type BackgroundTaskStripEntry,
+} from '@inspector/chat-ui/agent-items'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
@@ -44,6 +48,9 @@ import {
 import type {
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
+  BrowserShellChatBackgroundTasksGetRequest,
+  BrowserShellChatBackgroundTasksGetResponse,
+  BrowserShellChatBackgroundTasksSnapshot,
   BrowserShellChatResumeWarningDismissRequest,
   BrowserShellChatBackgroundTaskStopRequest,
   BrowserShellChatBackgroundTaskStopResponse,
@@ -68,6 +75,10 @@ import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
+import {
+  createChatBackgroundTasksRegistry,
+  useChatBackgroundTasks,
+} from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import {
   permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
@@ -515,6 +526,12 @@ type SolCoreChatApi = {
   dismissResumeWarning?(
     request: BrowserShellChatResumeWarningDismissRequest,
   ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  getBackgroundTasks?(
+    request: BrowserShellChatBackgroundTasksGetRequest,
+  ): Promise<BrowserShellChatBackgroundTasksGetResponse>
+  onBackgroundTasksChanged?(
+    listener: (snapshot: BrowserShellChatBackgroundTasksSnapshot) => void,
+  ): () => void
   stopBackgroundTask?(
     request: BrowserShellChatBackgroundTaskStopRequest,
   ): Promise<BrowserShellChatBackgroundTaskStopResponse>
@@ -553,6 +570,17 @@ function getSolCoreChatApi(): SolCoreChatApi | null {
   }
   return chat as SolCoreChatApi
 }
+
+const solCoreBackgroundTasksRegistry = createChatBackgroundTasksRegistry({
+  getTasks: async (conversationId) => {
+    const chatApi = getSolCoreChatApi()
+    if (!chatApi?.getBackgroundTasks) {
+      return { ok: false, conversationId, tasks: [], error: 'Background tasks unavailable.' }
+    }
+    return await chatApi.getBackgroundTasks({ conversationId })
+  },
+  subscribe: (listener) => getSolCoreChatApi()?.onBackgroundTasksChanged?.(listener) ?? (() => {}),
+})
 
 function createClientMessageId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -1562,6 +1590,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectPath = composerProjectPath
   const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
   const conversationId = snapshot?.conversation?.id ?? resolvedChatId
+  const backgroundTasks = useChatBackgroundTasks(
+    conversationId,
+    solCoreBackgroundTasksRegistry,
+  )
   const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
   const browserTabId = snapshot?.conversation?.browserTabId
     ?? context?.identity.browserTabId
@@ -1656,7 +1688,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return 'unreachable'
     }
   }, [conversationId])
-
+  const backgroundTaskEntries = React.useMemo<BackgroundTaskStripEntry[]>(
+    () => backgroundTasks.map((task) => ({
+      key: task.taskId,
+      taskId: task.taskId,
+      label: task.description,
+      detail: task.lastActivity ?? task.kind,
+      isSubagent: task.isSubagent,
+    })),
+    [backgroundTasks],
+  )
   const handleAttachProject = React.useCallback(() => {
     sendChatSurfaceAttachProject(post)
     closeMenu()
@@ -3127,6 +3168,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
+    activityContent: backgroundTaskEntries.length > 0 ? (
+      <div className="px-2 pb-1">
+        <BackgroundTasksStrip
+          tasks={backgroundTaskEntries}
+          onStopTask={handleStopBackgroundTask}
+        />
+      </div>
+    ) : null,
     input: draft,
     setInput: updateDraft,
     isStreaming,
@@ -3156,6 +3205,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }), [
     attachmentFeature,
     attachments.hasPendingAttachments,
+    backgroundTaskEntries,
     branchDropdownProjectGit,
     composerProjectPath,
     composerBranchName,
@@ -3164,6 +3214,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     intelligenceFeature,
     isStreaming,
     isStartSubmitPending,
+    handleStopBackgroundTask,
     modelsFeature,
     modesFeature,
     permissionsFeature,
@@ -3472,7 +3523,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         visualStyle="inline-start"
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
-        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount={isInternalChatPageVisible}

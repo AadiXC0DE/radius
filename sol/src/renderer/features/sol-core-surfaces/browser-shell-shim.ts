@@ -703,6 +703,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     hydrateConversation: (request: unknown) => requestOne(client, 'agent.hydrateConversation', request),
     resumeAdvice: (request: unknown) => requestOne(client, 'agent.resumeAdvice', request),
     dismissResumeWarning: (request: unknown) => requestOne(client, 'agent.dismissResumeWarning', request),
+    getBackgroundTasks: (request: unknown) => requestOne(client, 'agent.getBackgroundTasks', request),
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
     onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEvents', [turnId], callback),
@@ -710,6 +711,8 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       client.subscribe('agent.turnEnd', [turnId], callback),
     onConversationTurnStarted: (callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnStarted', [], callback),
+    onBackgroundTasksChanged: (callback: (payload: unknown) => void) =>
+      client.subscribe('agent.backgroundTasksChanged', [], callback),
   }
 
   const projectGitState = createSnapshotState(

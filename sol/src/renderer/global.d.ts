@@ -244,6 +244,9 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
+  BrowserShellChatBackgroundTasksGetRequest,
+  BrowserShellChatBackgroundTasksGetResponse,
+  BrowserShellChatBackgroundTasksSnapshot,
   BrowserShellChatBackgroundTaskStopRequest,
   BrowserShellChatBackgroundTaskStopResponse,
   BrowserShellChatResumeWarningDismissRequest,
@@ -2245,6 +2248,7 @@ declare global {
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => Promise<BrowserShellChatResumeAdviceResponse>
       chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => Promise<BrowserShellChatResumeWarningDismissResponse>
+      chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => Promise<BrowserShellChatBackgroundTasksGetResponse>
       chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => Promise<BrowserShellChatBackgroundTaskStopResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
@@ -2326,6 +2330,9 @@ declare global {
       ) => () => void
       onChatConversationTitleUpdated: (
         callback: (payload: BrowserShellChatConversationTitleUpdatedPayload) => void,
+      ) => () => void
+      onChatBackgroundTasksChanged: (
+        callback: (payload: BrowserShellChatBackgroundTasksSnapshot) => void,
       ) => () => void
 
       contentFetch: {

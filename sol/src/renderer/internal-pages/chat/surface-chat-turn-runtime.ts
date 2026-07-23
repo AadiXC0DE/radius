@@ -134,6 +134,7 @@ function projectAgentRunsWithTurnMetadata(
 
   const runTurnIndex = new Map<string, number>()
   const runTurnId = new Map<string, string>()
+  const agentRunParentTurnIndex = new Map<string, number>()
   for (const event of events) {
     const turnIndex = turnIndexByTurnId.get(event.turnId)
     if (turnIndex !== undefined && !runTurnIndex.has(event.runId)) {
@@ -142,12 +143,22 @@ function projectAgentRunsWithTurnMetadata(
     if (!runTurnId.has(event.runId)) {
       runTurnId.set(event.runId, event.turnId)
     }
+    if (event.kind === 'turn.started' && event.payload.origin === 'agent') {
+      const parentTurnIndex = normalizeTurnIndex(event.payload.parentTurnIndex)
+      if (parentTurnIndex !== null) agentRunParentTurnIndex.set(event.runId, parentTurnIndex)
+    }
   }
 
   return agentRuns.map((run) => ({
     ...run,
     turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
     turnId: runTurnId.get(run.runId) ?? run.turnId,
+    ...(agentRunParentTurnIndex.has(run.runId)
+      ? {
+          origin: 'agent' as const,
+          parentTurnIndex: agentRunParentTurnIndex.get(run.runId),
+        }
+      : {}),
     items: run.items.slice(),
   }))
 }

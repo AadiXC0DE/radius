@@ -1,4 +1,10 @@
 export { AgentEventPayloadWrapper } from './AgentEventPayloadWrapper'
+export {
+  BackgroundTasksStrip,
+  type BackgroundTaskStopHandler,
+  type BackgroundTaskStopStatus,
+  type BackgroundTaskStripEntry,
+} from './BackgroundTasksStrip'
 export { ContextCompactionDivider, type ContextCompactionDividerProps } from './ContextCompactionDivider'
 export { FileTreeView, isFileTreeContent } from './FileTreeView'
 export {
