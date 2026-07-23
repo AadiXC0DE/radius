@@ -26,6 +26,7 @@ import type {
 } from '@inspector/contracts'
 import type {
   BrowserShellChatContextPayload,
+  BrowserShellChatQuoteAttachment,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 
@@ -58,6 +59,7 @@ export type QueuedConversationMessage = {
   /** Raw composer input, restored on "edit". */
   inputText: string
   html: string
+  quoteAttachments: BrowserShellChatQuoteAttachment[]
   queuedAtMs: number
   prepared: PreparedChatSend
   /**
@@ -80,6 +82,7 @@ export interface PageChatMessageEnvelope {
   htmlContent?: string
   mentionContexts?: MentionContextDescriptor[]
   imageAttachments?: ChatAttachment[]
+  quoteAttachments?: BrowserShellChatQuoteAttachment[]
   tabAttachments?: BrowserTabAttachmentDescriptor[]
   /** Present only when this message carries an explicit per-message pick. */
   runtime?: BrowserShellRuntimeSelection
@@ -348,6 +351,7 @@ export function enqueuePageChatMessage(
     text: message.displayText,
     inputText: message.inputText ?? message.displayText,
     html: message.htmlContent ?? '',
+    quoteAttachments: message.quoteAttachments ?? [],
     prepared: {
       text: message.text,
       displayText: message.displayText,

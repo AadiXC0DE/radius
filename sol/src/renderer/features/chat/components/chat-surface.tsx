@@ -43,6 +43,13 @@ import {
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
+import {
+  createChatSurfaceQuoteAttachment,
+  enqueueChatSurfaceQuoteAttachment,
+  mergeQuoteAttachmentsIntoFeature,
+  subscribeToChatSurfaceQuoteAttachments,
+  type ChatSurfaceQuoteAttachment,
+} from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use-ensure-runtime-provider'
 import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hooks/use-favicon-streaming-transition'
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
@@ -138,6 +145,7 @@ import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
+import { ChatTextSelectionToolbar } from './chat-text-selection-toolbar'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
@@ -476,6 +484,17 @@ export function ChatSurfaceCore({
 }: {
   controller: ChatSurfaceController
 }) {
+  const messagesContent = controller.textSelectionActions
+    ? (
+        <ChatTextSelectionToolbar
+          onAddToChat={controller.textSelectionActions.onAddToChat}
+          onAskInSideChat={controller.textSelectionActions.onAskInSideChat}
+        >
+          {controller.messagesContent}
+        </ChatTextSelectionToolbar>
+      )
+    : controller.messagesContent
+
   return (
     <BrowserShellToolHostProvider
       isStreaming={controller.toolHost.isStreaming}
@@ -492,7 +511,7 @@ export function ChatSurfaceCore({
         bottomDockResizing={controller.bottomDockResizing}
         bottomDock={controller.bottomDock}
         compactInputGap={controller.compactInputGap}
-        messagesContent={controller.messagesContent}
+        messagesContent={messagesContent}
         permissionBanner={controller.permissionBanner}
         authFallbackBanner={controller.authFallbackBanner}
         errorBanner={controller.errorBanner}
@@ -524,6 +543,10 @@ export interface ChatSurfaceController {
   bottomDock: React.ReactNode
   compactInputGap: boolean
   messagesContent: React.ReactNode
+  textSelectionActions?: {
+    onAddToChat: (text: string) => void
+    onAskInSideChat: (text: string) => void
+  }
   permissionBanner: React.ReactNode
   authFallbackBanner: React.ReactNode
   errorBanner: React.ReactNode
@@ -556,6 +579,8 @@ function ShellChatSurfaceControllerHost({
     surfaceId,
   } = controller
   const host = useBrowserShellChatHost()
+  const activeHostBrowserViewContext = host.activeBrowserViewContext
+  const openDockedChat = host.openDocked
   const hostActions = useChatHostActions()
   const { mode } = useChatPanel()
   const pendingSeed = host.pendingSeedByBrowserTabId[activeConversation.browserTabId] ?? null
@@ -609,6 +634,51 @@ function ShellChatSurfaceControllerHost({
       ? `sidechat:${activeConversation.browserViewContext.id}`
       : `chat-page:${activeConversation.browserTabId}`
   )
+  const [quoteAttachmentsBySurfaceId, setQuoteAttachmentsBySurfaceId] = React.useState<
+    Record<string, ChatSurfaceQuoteAttachment[]>
+  >({})
+  const quoteAttachments = quoteAttachmentsBySurfaceId[resolvedSurfaceId] ?? []
+
+  React.useEffect(() => subscribeToChatSurfaceQuoteAttachments(
+    resolvedSurfaceId,
+    (attachment) => {
+      setQuoteAttachmentsBySurfaceId((current) => ({
+        ...current,
+        [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), attachment],
+      }))
+    },
+  ), [resolvedSurfaceId])
+
+  const removeQuoteAttachment = React.useCallback((id: string) => {
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: (current[resolvedSurfaceId] ?? [])
+        .filter((attachment) => attachment.id !== id),
+    }))
+  }, [resolvedSurfaceId])
+
+  const clearQuoteAttachments = React.useCallback(() => {
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [],
+    }))
+  }, [resolvedSurfaceId])
+
+  const restoreQuoteAttachments = React.useCallback((attachments: readonly ChatSurfaceQuoteAttachment[]) => {
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), ...attachments],
+    }))
+  }, [resolvedSurfaceId])
+
+  const addQuoteAttachment = React.useCallback((text: string) => {
+    const attachment = createChatSurfaceQuoteAttachment(text)
+    if (!attachment) return
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), attachment],
+    }))
+  }, [resolvedSurfaceId])
 
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -726,6 +796,33 @@ function ShellChatSurfaceControllerHost({
     pendingChatInputFocusCleanupRef.current?.()
     pendingChatInputFocusCleanupRef.current = null
   }, [])
+
+  const handleAddSelectionToChat = React.useCallback((text: string) => {
+    addQuoteAttachment(text)
+    focusChatInput()
+  }, [addQuoteAttachment, focusChatInput])
+
+  const handleAskSelectionInSideChat = React.useCallback((text: string) => {
+    const browserViewContext = activeConversation.browserViewContext
+      ?? activeHostBrowserViewContext
+      ?? {
+        id: `tab-slot:browser-tab:${activeConversation.browserTabId}`,
+        slotId: `browser-tab:${activeConversation.browserTabId}`,
+        focusedBrowserTabId: activeConversation.browserTabId,
+        visibleBrowserTabIds: [activeConversation.browserTabId],
+      }
+    openDockedChat(
+      undefined,
+      activeConversation.browserTabId,
+      browserViewContext,
+    )
+    enqueueChatSurfaceQuoteAttachment(`sidechat:${browserViewContext.id}`, text)
+  }, [
+    activeConversation.browserTabId,
+    activeConversation.browserViewContext,
+    activeHostBrowserViewContext,
+    openDockedChat,
+  ])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
   // other hook reads runtime.provider downstream.
@@ -1245,6 +1342,10 @@ function ShellChatSurfaceControllerHost({
         ),
         compactInputGap: Boolean(activePlanReply),
         messagesContent,
+        textSelectionActions: {
+          onAddToChat: handleAddSelectionToChat,
+          onAskInSideChat: handleAskSelectionInSideChat,
+        },
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
           ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
             ? (
@@ -1320,6 +1421,10 @@ function ShellChatSurfaceControllerHost({
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
                 pendingSeedImageAttachments={pendingSeedImageAttachments}
+                quoteAttachments={quoteAttachments}
+                onClearQuoteAttachments={clearQuoteAttachments}
+                onRemoveQuoteAttachment={removeQuoteAttachment}
+                onRestoreQuoteAttachments={restoreQuoteAttachments}
                 runtime={runtime}
                 session={session}
                 showBranchDropdown={showBranchControls && presentation === 'fullscreen'}
@@ -1358,6 +1463,10 @@ interface ShellChatComposerControllerHostProps {
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
   pendingSeedImageAttachments: ChatAttachment[]
+  quoteAttachments: readonly ChatSurfaceQuoteAttachment[]
+  onClearQuoteAttachments: () => void
+  onRemoveQuoteAttachment: (id: string) => void
+  onRestoreQuoteAttachments: (attachments: readonly ChatSurfaceQuoteAttachment[]) => void
   runtime: BrowserShellChatSession['chatContext']['runtime']
   session: BrowserShellChatSession
   showBranchDropdown: boolean
@@ -1414,6 +1523,10 @@ function ShellChatComposerControllerHost({
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
   pendingSeedImageAttachments,
+  quoteAttachments,
+  onClearQuoteAttachments,
+  onRemoveQuoteAttachment,
+  onRestoreQuoteAttachments,
   runtime,
   session,
   showBranchDropdown,
@@ -1816,8 +1929,10 @@ function ShellChatComposerControllerHost({
     chatContext,
     pendingSeed,
     imageAttachments,
+    quoteAttachments,
     pageReferences: currentTabPageReferences,
     clearAttachments,
+    clearQuoteAttachments: onClearQuoteAttachments,
     clearPageAttachments: clearCurrentTabPageAttachments,
     persistInput: commitInput,
     resolveAttachedChatPages,
@@ -1875,6 +1990,7 @@ function ShellChatComposerControllerHost({
         text: prepared.displayText,
         inputText: content.text,
         html: content.html,
+        quoteAttachments: [...quoteAttachments],
         prepared,
         // Snapshot the send context so the store's drain can deliver this
         // with the same runtime/body stamping whether or not we stay mounted.
@@ -1883,6 +1999,7 @@ function ShellChatComposerControllerHost({
       commitInput('')
       clearSubmittedComposerEditorContent(editorRef)
       clearAttachments()
+      onClearQuoteAttachments()
       clearCurrentTabPageAttachments()
     },
     [
@@ -1895,8 +2012,10 @@ function ShellChatComposerControllerHost({
       commitInput,
       editorRef,
       markConversationMessageActivity,
+      onClearQuoteAttachments,
       pendingSeed,
       prepareSendWithContent,
+      quoteAttachments,
       updateConversationLabel,
     ],
   )
@@ -1905,8 +2024,15 @@ function ShellChatComposerControllerHost({
     commitInput('')
     clearSubmittedComposerEditorContent(editorRef)
     clearAttachments()
+    onClearQuoteAttachments()
     clearCurrentTabPageAttachments()
-  }, [clearAttachments, clearCurrentTabPageAttachments, commitInput, editorRef])
+  }, [
+    clearAttachments,
+    clearCurrentTabPageAttachments,
+    commitInput,
+    editorRef,
+    onClearQuoteAttachments,
+  ])
   const proceedHeldStaleSend = React.useCallback((held: PreparedChatSend) => {
     clearComposerAfterHeldSend()
     void handleSendPrepared(held).catch(() => undefined)
@@ -1916,9 +2042,14 @@ function ShellChatComposerControllerHost({
     // ahead of the held message and the store drains in order, waiting for
     // the compact turn to settle before delivering the message. If preparing
     // the compact send fails, the held message just drains as a plain send.
+    const heldQuoteAttachments = [...quoteAttachments]
     clearComposerAfterHeldSend()
     void (async () => {
-      const enqueue = (prepared: PreparedChatSend, inputText: string) => {
+      const enqueue = (
+        prepared: PreparedChatSend,
+        inputText: string,
+        queuedQuoteAttachments: readonly ChatSurfaceQuoteAttachment[],
+      ) => {
         browserShellQueuedMessagesStore.enqueue({
           scopeId: activeConversation.scopeId,
           sessionId: chatContext.identity.sessionId,
@@ -1927,17 +2058,18 @@ function ShellChatComposerControllerHost({
           text: prepared.displayText,
           inputText,
           html: '',
+          quoteAttachments: [...queuedQuoteAttachments],
           prepared,
           chatContext,
         })
       }
       try {
         const compact = await prepareSendText(summarizeCommand, [])
-        if (compact) enqueue(compact, summarizeCommand)
+        if (compact) enqueue(compact, summarizeCommand, [])
       } catch {
         // Fall through: the held message still drains as a plain send.
       }
-      enqueue(held, held.text)
+      enqueue(held, held.text, heldQuoteAttachments)
     })()
   }, [
     activeConversation.conversation.id,
@@ -1945,6 +2077,7 @@ function ShellChatComposerControllerHost({
     chatContext,
     clearComposerAfterHeldSend,
     prepareSendText,
+    quoteAttachments,
   ])
   const requestStaleResumeAdvice = React.useCallback(
     (request: Parameters<typeof window.browserShell.chatTurnResumeAdvice>[0]) =>
@@ -2031,6 +2164,7 @@ function ShellChatComposerControllerHost({
       if (queuedImageAttachments.length > 0) {
         void restoreAttachments(queuedImageAttachments)
       }
+      onRestoreQuoteAttachments(queuedMessage.quoteAttachments)
       if (
         queuedMessageReferencesCurrentTab(
           queuedMessage.prepared,
@@ -2062,6 +2196,7 @@ function ShellChatComposerControllerHost({
       hostActions,
       input,
       inputHtmlValue,
+      onRestoreQuoteAttachments,
       queuedMessages,
       restoreAttachments,
     ],
@@ -2201,6 +2336,14 @@ function ShellChatComposerControllerHost({
       }),
     [attachments, capabilities.attachments, handleOpenAttachment],
   )
+  const baseAttachmentFeatureWithQuotes = React.useMemo(
+    () => mergeQuoteAttachmentsIntoFeature(
+      baseAttachmentFeature,
+      quoteAttachments,
+      onRemoveQuoteAttachment,
+    ),
+    [baseAttachmentFeature, onRemoveQuoteAttachment, quoteAttachments],
+  )
 
   const currentTabPageAttachmentTabIds = React.useMemo(
     () => currentTabPageItems.flatMap((item) => {
@@ -2224,7 +2367,7 @@ function ShellChatComposerControllerHost({
   const attachmentFeature = React.useMemo(
     () =>
       mergeAttachmentItems({
-        baseFeature: baseAttachmentFeature,
+        baseFeature: baseAttachmentFeatureWithQuotes,
         currentTabPageItem,
         currentTabPageItems,
         mentionedTabPageItems,
@@ -2234,7 +2377,7 @@ function ShellChatComposerControllerHost({
         onRemoveMentionedTab: (id) => removeMentionedTabFromEditor(editorRef.current, id),
       }),
     [
-      baseAttachmentFeature,
+      baseAttachmentFeatureWithQuotes,
       currentTabPageItem,
       currentTabPageItems,
       editorRef,

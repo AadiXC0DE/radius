@@ -96,6 +96,12 @@ import { BrowserShellUserMessage } from '@renderer/features/chat/components/brow
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
 import {
+  buildChatQuoteContext,
+  createChatSurfaceQuoteAttachment,
+  mergeQuoteAttachmentsIntoFeature,
+  type ChatSurfaceQuoteAttachment,
+} from '@renderer/features/chat/host/chat-surface-quote-attachments'
+import {
   TRANSPARENT_IMAGE_PLACEHOLDER,
   buildAttachmentNote,
   buildChatSurfaceAccentStyle,
@@ -484,6 +490,7 @@ type QueuedComposerMessage = {
   modelSelection?: ChatInputModelSelection
   mentionContexts: MentionContextDescriptor[]
   imageAttachments: ChatAttachment[]
+  quoteAttachments: ChatSurfaceQuoteAttachment[]
 }
 
 function queuedMessagesFromPersisted(
@@ -497,6 +504,7 @@ function queuedMessagesFromPersisted(
     ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
     mentionContexts: message.mentionContexts,
     imageAttachments: message.imageAttachments,
+    quoteAttachments: message.quoteAttachments,
   }))
 }
 
@@ -692,6 +700,7 @@ function editorHtmlFromText(value: string): string {
 function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
   const [draft, setDraft] = React.useState('')
+  const draftHtmlRef = React.useRef<string | undefined>(undefined)
   const [showMissingChat, setShowMissingChat] = React.useState(false)
   const [pendingUserMessages, setPendingUserMessages] = React.useState<PendingUserMessage[]>([])
   const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
@@ -750,6 +759,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     pending.resolve(payload)
   }
   const attachments = useBrowserShellImageAttachments()
+  const [quoteAttachments, setQuoteAttachments] = React.useState<ChatSurfaceQuoteAttachment[]>([])
+  const addQuoteAttachment = React.useCallback((text: string) => {
+    const attachment = createChatSurfaceQuoteAttachment(text)
+    if (!attachment) return
+    setQuoteAttachments((current) => [...current, attachment])
+  }, [])
+  const removeQuoteAttachment = React.useCallback((id: string) => {
+    setQuoteAttachments((current) => current.filter((attachment) => attachment.id !== id))
+  }, [])
+  const clearQuoteAttachments = React.useCallback(() => setQuoteAttachments([]), [])
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
   const logProjectTriggerEvent = React.useCallback((
     event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
@@ -1050,8 +1069,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     queuedMessageIdRef.current = 0
     if (!nextChatId) {
       attachments.clearAttachments()
+      clearQuoteAttachments()
       setQueuedMessages([])
       setDraft('')
+      draftHtmlRef.current = undefined
       setIsTerminalOpen(false)
       setIsTerminalResizing(false)
       setTerminalHeightPx(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
@@ -1064,19 +1085,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const storedDraft = stored?.composer.draft ?? ''
     setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
     setDraft(storedDraft)
+    draftHtmlRef.current = undefined
     setIsTerminalOpen(stored?.ui.terminalOpen ?? false)
     setIsTerminalResizing(false)
     setTerminalHeightPx(stored?.ui.terminalHeightPx ?? INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
     setDismissedErrorMessage(stored?.ui.dismissedErrorMessage ?? null)
     draftHydratedRef.current = Boolean(storedDraft)
     attachments.clearAttachments()
+    setQuoteAttachments(stored?.composer.quoteAttachments ?? [])
     if (stored?.composer.imageAttachments.length) {
       void attachments.restoreAttachments(stored.composer.imageAttachments)
     }
     if (storedDraft) {
       postChatCommand({ type: 'set-draft', chatId: nextChatId, value: storedDraft })
     }
-  }, [attachments, postChatCommand])
+  }, [attachments, clearQuoteAttachments, postChatCommand])
 
   // --- Warm newtab adoption (Cmd+T primary path) ---------------------------
   // The hidden warm surface is a fully hydrated bare start page. On
@@ -1338,6 +1361,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         draft,
         queuedMessages,
         imageAttachments: persistedComposerImageAttachments,
+        quoteAttachments,
       },
       ui: {
         terminalOpen: isTerminalOpen,
@@ -1350,6 +1374,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     draft,
     isTerminalOpen,
     persistedComposerImageAttachments,
+    quoteAttachments,
     queuedMessages,
     resolvedChatId,
     terminalHeightPx,
@@ -1734,8 +1759,28 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const updateDraft = React.useCallback((value: string) => {
     draftHydratedRef.current = true
     setDraft(value)
+    draftHtmlRef.current = undefined
     if (!resolvedChatId) return
     postChatCommand({ type: 'set-draft', chatId: resolvedChatId, value })
+  }, [postChatCommand, resolvedChatId])
+
+  const handleDraftContentChange = React.useCallback((content: { html: string }) => {
+    const html = content.html.trim()
+    draftHtmlRef.current = html && html !== '<p></p>' ? html : undefined
+  }, [])
+
+  const handleAddSelectionToChat = React.useCallback((text: string) => {
+    addQuoteAttachment(text)
+    focusChatInput()
+  }, [addQuoteAttachment, focusChatInput])
+
+  const handleAskSelectionInSideChat = React.useCallback((text: string) => {
+    if (!resolvedChatId) return
+    postChatCommand({
+      type: 'ask-in-side-chat',
+      chatId: resolvedChatId,
+      text,
+    })
   }, [postChatCommand, resolvedChatId])
 
   const beginStartTransition = React.useCallback(() => {
@@ -1839,6 +1884,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     options: {
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
+      quoteAttachments?: ChatSurfaceQuoteAttachment[]
       htmlContent?: string
       resubmit?: {
         messageIndex: number
@@ -1858,6 +1904,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
       seededImageAttachmentCount: options.imageAttachments?.length ?? 0,
       liveImageAttachmentCount: attachments.attachments.length,
+      quoteAttachmentCount:
+        (options.includeComposerAttachments === false ? 0 : quoteAttachments.length)
+        + (options.quoteAttachments?.length ?? 0),
     })
     if (isStreaming) {
       warnChatSend('internal-page:submit-blocked', {
@@ -1907,7 +1956,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
-    const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
+    const quoteAttachmentsForSend = [
+      ...(options.includeComposerAttachments === false ? [] : quoteAttachments),
+      ...(options.quoteAttachments ?? []),
+    ]
+    const quoteContext = buildChatQuoteContext(quoteAttachmentsForSend)
+    const combinedMessage = [trimmed, attachmentNote, quoteContext].filter(Boolean).join('\n\n')
     if (!combinedMessage) {
       warnChatSend('internal-page:submit-empty-after-normalize', {
         chatId: resolvedChatId,
@@ -1920,7 +1974,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const mentionContexts = options.mentionContexts ?? getMentionContexts()
     const tabAttachments = buildTabAttachments(mentionContexts)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
-    const displayText = trimmed || attachmentNote || 'Attachment'
+    const displayText = trimmed || attachmentNote || (quoteContext ? 'Selected text' : 'Attachment')
     const sendRuntime = runtimeForModelSelection(content.modelSelection)
     if (!resolvedChatId) {
       if (isStartSurface) {
@@ -1948,6 +2002,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         updateDraft('')
         clearEditorContent(editorRef.current)
         attachments.clearAttachments()
+        clearQuoteAttachments()
       }
       debugHarnessSelection('internal-chat:start-chat-runtime-sent', {
         provider: sendRuntime.provider,
@@ -2027,6 +2082,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       updateDraft('')
       clearEditorContent(editorRef.current)
       attachments.clearAttachments()
+      clearQuoteAttachments()
     }
     requestChatTitle(combinedMessage)
     postChatCommand({
@@ -2044,6 +2100,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     return true
   }, [
     attachments,
+    clearQuoteAttachments,
     confirmedMessages,
     getMentionContexts,
     beginStartTransition,
@@ -2051,6 +2108,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStartSurface,
     postChatCommand,
     post,
+    quoteAttachments,
     requestChatTitle,
     resolvedChatId,
     runtimeForModelSelection,
@@ -2081,6 +2139,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
+      quoteAttachments?: ChatSurfaceQuoteAttachment[]
       resubmit?: {
         messageIndex: number
       }
@@ -2185,7 +2244,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!resolvedChatId) return false
     const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
-    const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
+    const quoteContext = buildChatQuoteContext(queued.quoteAttachments)
+    const combinedMessage = [queued.inputText, attachmentNote, quoteContext]
+      .filter(Boolean)
+      .join('\n\n')
     if (!combinedMessage) return false
     const tabAttachments = buildTabAttachments(queued.mentionContexts)
     postChatCommand({
@@ -2203,6 +2265,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
       ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
       ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+      ...(queued.quoteAttachments.length ? { quoteAttachments: queued.quoteAttachments } : {}),
       ...(tabAttachments.length ? { tabAttachments } : {}),
     })
     return true
@@ -2210,7 +2273,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const queueContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const inputText = content.text.trim()
-    if (!inputText) return
 
     const mentionContexts = getMentionContexts()
     let imageAttachments: ChatAttachment[]
@@ -2223,22 +2285,27 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return
     }
 
+    const queuedQuoteAttachments = [...quoteAttachments]
+    if (!inputText && imageAttachments.length === 0 && queuedQuoteAttachments.length === 0) return
+
     if (hostOwnsQueue && postQueueCommand({
       inputText,
       html: content.html,
       ...(content.modelSelection ? { modelSelection: content.modelSelection } : {}),
       mentionContexts,
       imageAttachments,
+      quoteAttachments: queuedQuoteAttachments,
     })) {
       updateDraft('')
       clearEditorContent(editorRef.current)
       attachments.clearAttachments()
+      clearQuoteAttachments()
       return
     }
 
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
-    const displayText = inputText || attachmentNote || 'Attachment'
+    const displayText = inputText || attachmentNote || 'Selected text'
     const queuedId = `queued-${Date.now()}-${++queuedMessageIdRef.current}`
     setQueuedMessages((current) => [
       ...current,
@@ -2250,12 +2317,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(content.modelSelection ? { modelSelection: content.modelSelection } : {}),
         mentionContexts,
         imageAttachments,
+        quoteAttachments: queuedQuoteAttachments,
       },
     ])
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, hostOwnsQueue, postQueueCommand, updateDraft])
+    clearQuoteAttachments()
+  }, [
+    attachments,
+    clearQuoteAttachments,
+    getMentionContexts,
+    hostOwnsQueue,
+    postQueueCommand,
+    quoteAttachments,
+    updateDraft,
+  ])
 
   const requestStaleResumeAdvice = React.useCallback(async (request: BrowserShellChatResumeAdviceRequest) => {
     const chatApi = getSolCoreChatApi()
@@ -2283,6 +2360,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(held.content.modelSelection ? { modelSelection: held.content.modelSelection } : {}),
         mentionContexts: [],
         imageAttachments: [],
+        quoteAttachments: [],
       })
       if (compactPosted) {
         void queueContent(held.content)
@@ -2322,7 +2400,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
-    if (!trimmed || !resolvedChatId) return
+    if ((!trimmed && quoteAttachments.length === 0) || !resolvedChatId) return
 
     if (isStreaming && !canSteerActiveTurn) {
       // Turn is settling — queue instead of steering so it drains as the next turn.
@@ -2341,7 +2419,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
     const imageAttachmentMetadata = stripTransientAttachmentData(liveAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
-    const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
+    const quoteContext = buildChatQuoteContext(quoteAttachments)
+    const combinedMessage = [trimmed, attachmentNote, quoteContext].filter(Boolean).join('\n\n')
     if (!combinedMessage) return
 
     const mentionContexts = getMentionContexts()
@@ -2362,7 +2441,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...current,
       {
         clientMessageId,
-        displayText: trimmed || attachmentNote || 'Attachment',
+        displayText: trimmed || attachmentNote || 'Selected text',
         htmlContent: content.html.trim() ? content.html : undefined,
         createdAt: Date.now(),
         imageAttachments: imageAttachmentMetadata,
@@ -2387,13 +2466,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
+    clearQuoteAttachments()
   }, [
     attachments,
     canSteerActiveTurn,
+    clearQuoteAttachments,
     getMentionContexts,
     isStreaming,
     postChatCommand,
     queueContent,
+    quoteAttachments,
     resolvedChatId,
     runtimeForModelSelection,
     surfaceAgentRuns,
@@ -2460,6 +2542,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       {
         mentionContexts: next.mentionContexts,
         imageAttachments: next.imageAttachments,
+        quoteAttachments: next.quoteAttachments,
+        includeComposerAttachments: false,
         // Queued messages continue an active conversation; the just-finished
         // turn makes it fresh, so the stale-resume gate never applies.
         skipStaleResumeGate: true,
@@ -2736,12 +2820,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     })
   }, [attachments, draft, updateDraft])
 
-  const attachmentFeature = React.useMemo(
+  const baseAttachmentFeature = React.useMemo(
     () => buildChatInputAttachmentFeature(attachments, {
       enabled: capabilities.images !== false,
       onOpen: handleOpenAttachment,
     }),
     [attachments, capabilities.images, handleOpenAttachment],
+  )
+  const attachmentFeature = React.useMemo(
+    () => mergeQuoteAttachmentsIntoFeature(
+      baseAttachmentFeature,
+      quoteAttachments,
+      removeQuoteAttachment,
+    ),
+    [baseAttachmentFeature, quoteAttachments, removeQuoteAttachment],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
 
@@ -2828,6 +2920,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       workspacePath: context?.identity.cwdPath,
       extensions: inputExtensions,
       onLongTextPaste: capabilities.images !== false ? attachments.addPastedText : undefined,
+      onContentChange: handleDraftContentChange,
       onEditorReady: handleEditorReady,
       onSendWithContent: (content: ChatInputEditorContent) => {
         void submitContent(content)
@@ -2851,6 +2944,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       attachments.addPastedText,
       capabilities.images,
       handleComposerBlur,
+      handleDraftContentChange,
       handleEditorReady,
       inputExtensions,
       queueContent,
@@ -2861,8 +2955,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const queueFeature = React.useMemo(() => {
     if (hostOwnsQueue) {
       // Host-owned queue: chips project the host store; every mutation is a
-      // command. Edits restore text/html into the composer (attachments and
-      // model picks stay host-side and deliver with the queued send).
+      // command. Edits restore text/html and selected-text attachments into
+      // the composer. Other attachments stay host-side and deliver with the
+      // queued send.
       return {
         messages: (hostQueuedMessages ?? []).map((message) => ({
           id: message.id,
@@ -2877,6 +2972,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           if (!queued || !resolvedChatId) return
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
           updateDraft(queued.inputText)
+          setQuoteAttachments((current) => [...current, ...queued.quoteAttachments])
           if (queued.runtime) {
             // The message was queued with an explicit model pick — restore it
             // to the picker so the edited resend keeps the chosen model.
@@ -2903,29 +2999,38 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           }
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
           if (!isStreaming) {
-            void submitContent({
-              text: queued.inputText,
-              html: queued.html,
-              ...(queued.runtime
-                ? {
-                    modelSelection: {
-                      model: queued.runtime.model,
-                      provider: queued.runtime.provider,
-                      ...(queued.runtime.credentialSource
-                        ? { credentialSource: queued.runtime.credentialSource }
-                        : {}),
-                    },
-                  }
-                : {}),
-            }).catch(() => {})
+            void submitContent(
+              {
+                text: queued.inputText,
+                html: queued.html,
+                ...(queued.runtime
+                  ? {
+                      modelSelection: {
+                        model: queued.runtime.model,
+                        provider: queued.runtime.provider,
+                        ...(queued.runtime.credentialSource
+                          ? { credentialSource: queued.runtime.credentialSource }
+                          : {}),
+                      },
+                    }
+                  : {}),
+              },
+              {
+                quoteAttachments: queued.quoteAttachments,
+                includeComposerAttachments: false,
+                skipStaleResumeGate: true,
+              },
+            ).catch(() => {})
             return
           }
+          const quoteContext = buildChatQuoteContext(queued.quoteAttachments)
+          const combinedMessage = [queued.inputText, quoteContext].filter(Boolean).join('\n\n')
           postChatCommand({
             type: 'steer',
             chatId: resolvedChatId,
             clientMessageId: createClientMessageId(),
             ...(queued.runtime ? { runtime: runtimeCommandSnapshot(queued.runtime) } : {}),
-            text: queued.inputText,
+            text: combinedMessage,
             ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           })
         },
@@ -2949,6 +3054,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (queued.imageAttachments.length > 0) {
           void attachments.restoreAttachments(queued.imageAttachments)
         }
+        setQuoteAttachments(queued.quoteAttachments)
         if (queued.modelSelection) {
           handleModelChange(queued.modelSelection.model, queued.modelSelection)
         }
@@ -2976,6 +3082,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             {
               mentionContexts: queued.mentionContexts,
               imageAttachments: queued.imageAttachments,
+              quoteAttachments: queued.quoteAttachments,
+              includeComposerAttachments: false,
               skipStaleResumeGate: true,
             },
           ).catch(() => {})
@@ -2984,7 +3092,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (!resolvedChatId) return
         const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
         const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
-        const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
+        const quoteContext = buildChatQuoteContext(queued.quoteAttachments)
+        const combinedMessage = [queued.inputText, attachmentNote, quoteContext].filter(Boolean).join('\n\n')
         const tabAttachments = buildTabAttachments(queued.mentionContexts)
         const clientMessageId = createClientMessageId()
         const sendRuntime = runtimeForModelSelection(queued.modelSelection)
@@ -3457,6 +3566,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ) : null,
         compactInputGap: Boolean(activePlanReply),
         messagesContent: surfaceMessagesContent,
+        textSelectionActions: {
+          onAddToChat: handleAddSelectionToChat,
+          onAskInSideChat: handleAskSelectionInSideChat,
+        },
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
           ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
             ? (

@@ -9,6 +9,7 @@ import type { AgentRunEntry } from '@inspector/chat-core'
 import type {
   BrowserShellChatContextPayload,
   BrowserShellChatEndPayload,
+  BrowserShellChatQuoteAttachment,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -151,6 +152,7 @@ export interface ChatPageQueuedMessageSnapshot {
   text: string
   inputText: string
   html: string
+  quoteAttachments: BrowserShellChatQuoteAttachment[]
   runtime?: BrowserShellRuntimeSelection
 }
 
@@ -229,6 +231,7 @@ export type ChatPageCommand =
       presentationGeneration?: string | null
     }
   | { type: 'open-side-panel'; chatId: string }
+  | { type: 'ask-in-side-chat'; chatId: string; text: string }
   | {
       type: 'send'
       chatId: string
@@ -266,6 +269,7 @@ export type ChatPageCommand =
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
+      quoteAttachments?: BrowserShellChatQuoteAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
   | { type: 'queue-remove'; chatId: string; queuedMessageId: string }

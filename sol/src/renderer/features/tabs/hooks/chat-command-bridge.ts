@@ -25,7 +25,9 @@ import type { CommandOutcome } from '@shared/internal-pages/chat-command-handlin
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
+  BrowserShellBrowserViewContext,
   BrowserShellChatContextPayload,
+  BrowserShellChatQuoteAttachment,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -59,6 +61,7 @@ import { browserShellChatPersistence } from '@renderer/features/chat/transport/b
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { enqueueChatSurfaceQuoteAttachment } from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildChatHoverPreviewText } from '@renderer/features/tabs/lib/chat-hover-preview-text'
@@ -226,6 +229,17 @@ function toChatAttachments(value: unknown): ChatAttachment[] | undefined {
   return attachments.length > 0 ? attachments : undefined
 }
 
+function toQuoteAttachments(value: unknown): BrowserShellChatQuoteAttachment[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const attachments = value.flatMap((item) => {
+    const record = toMessagePayload(item)
+    const id = typeof record.id === 'string' ? record.id.trim() : ''
+    const text = typeof record.text === 'string' ? record.text.trim().slice(0, 20_000) : ''
+    return id && text ? [{ id, text }] : []
+  }).slice(0, 10)
+  return attachments.length > 0 ? attachments : undefined
+}
+
 function toReviewDiffFiles(value: unknown): ChatPageReviewDiffFile[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => {
@@ -317,6 +331,18 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       chatId: message.chatId,
     }
   }
+  if (
+    type === 'ask-in-side-chat'
+    && typeof message.chatId === 'string'
+    && typeof message.text === 'string'
+    && message.text.trim()
+  ) {
+    return {
+      type,
+      chatId: message.chatId,
+      text: message.text.trim(),
+    }
+  }
   if (type === 'preview-tab') {
     const tabId = typeof message.tabId === 'number' && Number.isFinite(message.tabId)
       ? message.tabId
@@ -359,6 +385,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     const text = typeof message.text === 'string' ? message.text : ''
     if (!text.trim()) return null
     const runtime = toRuntimeSelectionPatch(message.runtime)
+    const quoteAttachments = toQuoteAttachments(message.quoteAttachments)
     return {
       type,
       chatId: message.chatId,
@@ -373,6 +400,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       ...(toChatAttachments(message.imageAttachments)
         ? { imageAttachments: toChatAttachments(message.imageAttachments) }
         : {}),
+      ...(quoteAttachments ? { quoteAttachments } : {}),
       ...(toTabAttachments(message.tabAttachments)
         ? { tabAttachments: toTabAttachments(message.tabAttachments) }
         : {}),
@@ -629,6 +657,8 @@ export interface ChatCommandBridgeDeps {
     options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
   ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
+  openDocked: ChatHost['openDocked']
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null
   openUrlInSplit: (url: string) => Promise<number | null>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   selectConversationForTab: ChatHost['selectConversationForTab']
@@ -801,6 +831,7 @@ export function installChatCommandBridge(
                         text: entry.text,
                         inputText: entry.inputText,
                         html: entry.html,
+                        quoteAttachments: entry.quoteAttachments,
                         // Present only for an explicit per-message model pick.
                         ...(entry.prepared.runtime ? { runtime: entry.prepared.runtime } : {}),
                       })),
@@ -1302,6 +1333,20 @@ export function installChatCommandBridge(
       return
     }
     void openChatSplit({ chatId })
+  }
+
+  const handleAskInSideChat = (chatId: string, text: string): CommandOutcome => {
+    const activeTab = getTab()
+    if (!activeTab) return { handled: false, reason: 'ask-in-side-chat: no active tab' }
+    const selected = getDeps().selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
+    if (!selected) return { handled: false, reason: 'ask-in-side-chat: no selected conversation' }
+    const browserViewContext = getDeps().activeBrowserViewContext
+    if (!browserViewContext) {
+      return { handled: false, reason: 'ask-in-side-chat: no active browser view' }
+    }
+    getDeps().openDocked(undefined, activeTab.tabId, browserViewContext)
+    enqueueChatSurfaceQuoteAttachment(`sidechat:${browserViewContext.id}`, text)
+    return { handled: true }
   }
 
   const ensureCommandSession = (
@@ -1819,6 +1864,7 @@ export function installChatCommandBridge(
       htmlContent: command.htmlContent,
       mentionContexts: command.mentionContexts,
       imageAttachments: command.imageAttachments,
+      quoteAttachments: command.quoteAttachments,
       tabAttachments: command.tabAttachments,
       // Presence marks an explicit per-message pick for edit/steer restore.
       ...(command.runtime ? { runtime: session.context.runtime } : {}),
@@ -1828,6 +1874,7 @@ export function installChatCommandBridge(
       clientMessageId: command.clientMessageId ?? null,
       textLength: trimmed.length,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
+      quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
     })
     return { handled: true }
   }
@@ -1843,6 +1890,7 @@ export function installChatCommandBridge(
       handleOpenSidePanel(command.chatId)
       return { handled: true }
     },
+    'ask-in-side-chat': (command) => handleAskInSideChat(command.chatId, command.text),
     send: (command) => {
       handleSendCommand(command)
       return { handled: true }

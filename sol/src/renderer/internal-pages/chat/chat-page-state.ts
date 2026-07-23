@@ -2,6 +2,11 @@ import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contra
 import type { ChatInputModelSelection } from '@inspector/chat-ui'
 import { createInternalPageStateStore } from '../shared/page-state-store'
 
+export interface PersistedQuoteAttachment {
+  id: string
+  text: string
+}
+
 export interface PersistedQueuedComposerMessage {
   id: string
   text: string
@@ -10,6 +15,7 @@ export interface PersistedQueuedComposerMessage {
   modelSelection?: ChatInputModelSelection
   mentionContexts: MentionContextDescriptor[]
   imageAttachments: ChatAttachment[]
+  quoteAttachments: PersistedQuoteAttachment[]
 }
 
 export interface PersistedChatPageState {
@@ -20,6 +26,7 @@ export interface PersistedChatPageState {
     draft: string
     queuedMessages: PersistedQueuedComposerMessage[]
     imageAttachments: ChatAttachment[]
+    quoteAttachments: PersistedQuoteAttachment[]
   }
   ui: {
     terminalOpen: boolean
@@ -60,6 +67,16 @@ function readMentionContexts(value: unknown): MentionContextDescriptor[] {
     : []
 }
 
+function readQuoteAttachments(value: unknown): PersistedQuoteAttachment[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    if (!isRecord(item)) return []
+    const id = readString(item.id)
+    const text = readString(item.text).trim()
+    return id && text ? [{ id, text }] : []
+  })
+}
+
 function readQueuedMessages(value: unknown): PersistedQueuedComposerMessage[] {
   if (!Array.isArray(value)) return []
   return value
@@ -67,7 +84,11 @@ function readQueuedMessages(value: unknown): PersistedQueuedComposerMessage[] {
       if (!isRecord(item)) return null
       const id = readString(item.id)
       const inputText = readString(item.inputText)
-      if (!id || !inputText.trim()) return null
+      const imageAttachments = readAttachments(item.imageAttachments)
+      const quoteAttachments = readQuoteAttachments(item.quoteAttachments)
+      if (!id || (!inputText.trim() && imageAttachments.length === 0 && quoteAttachments.length === 0)) {
+        return null
+      }
       return {
         id,
         text: readString(item.text) || inputText,
@@ -90,7 +111,8 @@ function readQueuedMessages(value: unknown): PersistedQueuedComposerMessage[] {
             }
           : {}),
         mentionContexts: readMentionContexts(item.mentionContexts),
-        imageAttachments: readAttachments(item.imageAttachments),
+        imageAttachments,
+        quoteAttachments,
       }
     })
     .filter((item): item is PersistedQueuedComposerMessage => item !== null)
@@ -105,6 +127,7 @@ function emptyState(chatId: string): PersistedChatPageState {
       draft: '',
       queuedMessages: [],
       imageAttachments: [],
+      quoteAttachments: [],
     },
     ui: {
       terminalOpen: false,
@@ -129,6 +152,7 @@ export function normalizeChatPageState(chatId: string, value: unknown): Persiste
       draft: readString(composer.draft),
       queuedMessages: readQueuedMessages(composer.queuedMessages),
       imageAttachments: readAttachments(composer.imageAttachments),
+      quoteAttachments: readQuoteAttachments(composer.quoteAttachments),
     },
     ui: {
       terminalOpen: ui.terminalOpen === true,
