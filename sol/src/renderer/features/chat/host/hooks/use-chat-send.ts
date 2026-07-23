@@ -37,6 +37,10 @@ import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-sel
 import { warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import {
+  buildChatQuoteContext,
+  type ChatSurfaceQuoteAttachment,
+} from '@renderer/features/chat/host/chat-surface-quote-attachments'
+import {
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 
@@ -59,8 +63,10 @@ interface UseChatSendOptions {
   chatContext: BrowserShellChatContextPayload
   pendingSeed: string | null
   imageAttachments: BrowserShellImageAttachment[]
+  quoteAttachments?: readonly ChatSurfaceQuoteAttachment[]
   pageReferences?: PageReferenceLike[]
   clearAttachments: () => void
+  clearQuoteAttachments?: () => void
   clearPageAttachments?: () => void
   persistInput: (value: string) => void
   resolveAttachedChatPages?: (pageReferences: readonly PageReferenceLike[]) => BrowserChatPageAttachmentSnapshot[]
@@ -222,6 +228,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         chatContext,
         imageAttachments,
+        quoteAttachments = [],
         pageReferences: currentPageReferences = [],
       } = opts
       const runtime = resolveBrowserShellRuntimeSelectionForModelSelection({
@@ -234,7 +241,12 @@ export function useChatSend(options: UseChatSendOptions): {
       const seededAttachmentsWithData = await persistImageAttachmentDataUrls(
         sendOptions.attachments ?? sendOptions.imageAttachments ?? [],
       )
-      if (!trimmed && imageAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
+      if (
+        !trimmed
+        && imageAttachments.length === 0
+        && seededAttachmentsWithData.length === 0
+        && quoteAttachments.length === 0
+      ) return null
 
       const storedAttachmentsWithData = await materializeImageAttachmentsForSend(imageAttachments)
       const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
@@ -247,7 +259,8 @@ export function useChatSend(options: UseChatSendOptions): {
         attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
       )
       const attachmentNote = buildAttachmentNote(attachmentMetadata)
-      const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
+      const quoteContext = buildChatQuoteContext(quoteAttachments)
+      const combinedMessage = [trimmed, attachmentNote, quoteContext].filter(Boolean).join('\n\n')
       if (!combinedMessage) return null
 
       const { tabMentions } = partitionMentionContexts(mentionContexts)
@@ -286,7 +299,7 @@ export function useChatSend(options: UseChatSendOptions): {
 
       return {
         text: combinedMessage,
-        displayText: trimmed || attachmentNote || 'Attachment',
+        displayText: trimmed || attachmentNote || (quoteContext ? 'Quote' : 'Attachment'),
         metadata: messageMetadata,
         runtime,
         body: {
@@ -455,6 +468,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         session: { isStreaming },
         clearAttachments,
+        clearQuoteAttachments,
         clearEditorContent,
         clearPageAttachments,
         persistInput,
@@ -470,6 +484,7 @@ export function useChatSend(options: UseChatSendOptions): {
       persistInput('')
       clearEditorContent?.()
       clearAttachments()
+      clearQuoteAttachments?.()
       clearPageAttachments?.()
       await handleSendPrepared(prepared)
     },
@@ -497,6 +512,7 @@ export function useChatSend(options: UseChatSendOptions): {
         opts.persistInput('')
         opts.clearEditorContent?.()
         opts.clearAttachments()
+        opts.clearQuoteAttachments?.()
         opts.clearPageAttachments?.()
       }
       return steered

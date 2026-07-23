@@ -25,6 +25,7 @@ import type { CommandOutcome } from '@shared/internal-pages/chat-command-handlin
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
+  BrowserShellBrowserViewContext,
   BrowserShellChatContextPayload,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
@@ -59,6 +60,7 @@ import { browserShellChatPersistence } from '@renderer/features/chat/transport/b
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { enqueueChatSurfaceQuoteAttachment } from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildChatHoverPreviewText } from '@renderer/features/tabs/lib/chat-hover-preview-text'
@@ -315,6 +317,18 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     return {
       type,
       chatId: message.chatId,
+    }
+  }
+  if (
+    type === 'ask-in-side-chat'
+    && typeof message.chatId === 'string'
+    && typeof message.text === 'string'
+    && message.text.trim()
+  ) {
+    return {
+      type,
+      chatId: message.chatId,
+      text: message.text.trim(),
     }
   }
   if (type === 'preview-tab') {
@@ -629,6 +643,8 @@ export interface ChatCommandBridgeDeps {
     options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
   ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
+  openDocked: ChatHost['openDocked']
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null
   openUrlInSplit: (url: string) => Promise<number | null>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   selectConversationForTab: ChatHost['selectConversationForTab']
@@ -1304,6 +1320,20 @@ export function installChatCommandBridge(
     void openChatSplit({ chatId })
   }
 
+  const handleAskInSideChat = (chatId: string, text: string): CommandOutcome => {
+    const activeTab = getActiveTab()
+    if (!activeTab) return { handled: false, reason: 'ask-in-side-chat: no active tab' }
+    const selected = getDeps().selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
+    if (!selected) return { handled: false, reason: 'ask-in-side-chat: no selected conversation' }
+    const browserViewContext = getDeps().activeBrowserViewContext
+    if (!browserViewContext) {
+      return { handled: false, reason: 'ask-in-side-chat: no active browser view' }
+    }
+    getDeps().openDocked(undefined, activeTab.tabId, browserViewContext)
+    enqueueChatSurfaceQuoteAttachment(`sidechat:${browserViewContext.id}`, text)
+    return { handled: true }
+  }
+
   const ensureCommandSession = (
     chatId: string,
     runtimePatch?: Partial<BrowserShellRuntimeSelection>,
@@ -1843,6 +1873,7 @@ export function installChatCommandBridge(
       handleOpenSidePanel(command.chatId)
       return { handled: true }
     },
+    'ask-in-side-chat': (command) => handleAskInSideChat(command.chatId, command.text),
     send: (command) => {
       handleSendCommand(command)
       return { handled: true }

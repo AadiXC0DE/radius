@@ -35,6 +35,25 @@ test('chrome Chat button opens the docked panel instead of a split chat tab', ()
   assert.doesNotMatch(topBarSource, /Open chat split/)
 })
 
+test('selected internal-chat text asks in a separate sidechat surface', () => {
+  const internalChatSource = readBrowserShellSource('src/renderer/internal-pages/chat/main.tsx')
+  const commandBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+  const bridgeHookSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+
+  assert.match(internalChatSource, /type: 'ask-in-side-chat'/)
+  assert.match(commandBridgeSource, /handleAskInSideChat/)
+  assert.match(commandBridgeSource, /getDeps\(\)\.openDocked\(undefined, activeTab\.tabId/)
+  assert.match(commandBridgeSource, /enqueueChatSurfaceQuoteAttachment/)
+  assert.match(bridgeHookSource, /openDocked: host\.openDocked/)
+  assert.match(bridgeHookSource, /activeBrowserViewContext: host\.activeBrowserViewContext/)
+  const askHandlerSource = commandBridgeSource.match(
+    /const handleAskInSideChat = [\s\S]*?(?=\n {2}const ensureCommandSession)/,
+  )?.[0]
+  assert.ok(askHandlerSource)
+  assert.doesNotMatch(askHandlerSource, /sendMessage|handleSend|pendingSeed/)
+  assert.doesNotMatch(commandBridgeSource, /setActiveConversation[\s\S]*handleAskInSideChat/)
+})
+
 test('chrome Chat button renders for the visible right pane on every page', () => {
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
   const sessionSource = readBrowserShellSource('src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts')

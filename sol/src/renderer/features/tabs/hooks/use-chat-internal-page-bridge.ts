@@ -99,6 +99,8 @@ export function useChatInternalPageBridge({
   const deps: ChatCommandBridgeDeps = {
     openChatInCurrentTab,
     openChatSplit,
+    openDocked: host.openDocked,
+    activeBrowserViewContext: host.activeBrowserViewContext,
     openUrlInSplit,
     getWebContentsById,
     selectConversationForTab: host.selectConversationForTab,

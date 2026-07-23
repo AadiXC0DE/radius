@@ -49,10 +49,21 @@ test('chat page state normalizes a route-keyed durable composer document', () =>
           html: '<p>Queued</p>',
           mentionContexts: [{ kind: 'tab', tabId: 'tab:1' }],
           imageAttachments: [{ id: 'img1', originalName: 'a.png' }],
+          quoteAttachments: [{ id: 'quote1', text: 'Queued context' }],
+        },
+        {
+          id: 'q2',
+          text: 'Selected text',
+          inputText: '',
+          html: '',
+          mentionContexts: [],
+          imageAttachments: [],
+          quoteAttachments: [{ id: 'quote2', text: 'Quote-only context' }],
         },
         { id: 'empty', inputText: '   ' },
       ],
       imageAttachments: [{ id: 'img2', originalName: 'b.png' }],
+      quoteAttachments: [{ id: 'quote3', text: 'Current context' }],
     },
     ui: {
       terminalOpen: true,
@@ -63,10 +74,13 @@ test('chat page state normalizes a route-keyed durable composer document', () =>
 
   assert.equal(state.chatId, 'chat:one')
   assert.equal(state.composer.draft, 'hello')
-  assert.equal(state.composer.queuedMessages.length, 1)
+  assert.equal(state.composer.queuedMessages.length, 2)
   assert.equal(state.composer.queuedMessages[0]?.mentionContexts.length, 1)
   assert.equal(state.composer.queuedMessages[0]?.imageAttachments[0]?.id, 'img1')
+  assert.equal(state.composer.queuedMessages[0]?.quoteAttachments[0]?.text, 'Queued context')
+  assert.equal(state.composer.queuedMessages[1]?.quoteAttachments[0]?.text, 'Quote-only context')
   assert.equal(state.composer.imageAttachments[0]?.id, 'img2')
+  assert.equal(state.composer.quoteAttachments[0]?.text, 'Current context')
   assert.equal(state.ui.terminalOpen, true)
   assert.equal(state.ui.terminalHeightPx, 320)
   assert.equal(state.ui.dismissedErrorMessage, 'nope')
@@ -86,6 +100,7 @@ test('chat page state saves patches into localStorage by chat id', () => {
             html: '',
             mentionContexts: [],
             imageAttachments: [],
+            quoteAttachments: [],
           },
         ],
       },

@@ -229,6 +229,7 @@ export type ChatPageCommand =
       presentationGeneration?: string | null
     }
   | { type: 'open-side-panel'; chatId: string }
+  | { type: 'ask-in-side-chat'; chatId: string; text: string }
   | {
       type: 'send'
       chatId: string
