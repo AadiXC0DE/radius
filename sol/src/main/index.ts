@@ -186,10 +186,18 @@ async function readBrowserShellTextFile(
       }
     }
 
-    let previewBuffer: Buffer
+    let previewFile: BoundedFileReadResult
     try {
-      previewBuffer = await fsPromises.readFile(filePath)
+      previewFile = await readFileInBoundedChunks(filePath, BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES)
     } catch (error) {
+      if (error instanceof FileReadLimitExceededError) {
+        return {
+          success: false,
+          path: filePath,
+          error: 'File is too large to preview (64 MB maximum).',
+          binary: true,
+        }
+      }
       return {
         success: false,
         path: filePath,
@@ -197,23 +205,14 @@ async function readBrowserShellTextFile(
       }
     }
 
-    if (previewBuffer.byteLength > BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES) {
-      return {
-        success: false,
-        path: filePath,
-        error: 'File is too large to preview (64 MB maximum).',
-        binary: true,
-      }
-    }
-
     return {
       success: true,
       previewKind: previewMedia.kind,
       path: filePath,
-      fileUrl: `data:${previewMedia.mimeType};base64,${previewBuffer.toString('base64')}`,
+      chunks: previewFile.chunks,
       mimeType: previewMedia.mimeType,
-      sizeBytes: stats.size,
-      mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+      sizeBytes: previewFile.byteLength,
+      mtimeMs: previewFile.mtimeMs,
     }
   }
 
@@ -770,6 +769,11 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import {
+  FileReadLimitExceededError,
+  readFileInBoundedChunks,
+  type BoundedFileReadResult,
+} from '@main/lib/files/bounded-file-read'
 import { savePiProviderApiKey } from '@main/lib/pi/pi-auth'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { getPiInferenceProviderDefinition, type PiInferenceProviderId } from '@shared/pi/inference-providers'

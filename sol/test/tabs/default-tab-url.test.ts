@@ -156,6 +156,22 @@ test('encoded absolute file paths decode once before file viewer routing', () =>
     column: null,
     workspacePath: null,
   })
+
+  const encodedColonUrl = resolveInternalPageAlias('/Users/dev/Desktop/recording%3A123')
+  assert.deepEqual(parseFileViewerPageUrl(encodedColonUrl), {
+    filePath: '/Users/dev/Desktop/recording:123',
+    line: null,
+    column: null,
+    workspacePath: null,
+  })
+
+  const encodedColonWithLineUrl = resolveInternalPageAlias('/Users/dev/Desktop/recording%3A123:7')
+  assert.deepEqual(parseFileViewerPageUrl(encodedColonWithLineUrl), {
+    filePath: '/Users/dev/Desktop/recording:123',
+    line: 7,
+    column: null,
+    workspacePath: null,
+  })
 })
 
 test('Sol Core internal page metadata is stamped from user-facing aliases', () => {

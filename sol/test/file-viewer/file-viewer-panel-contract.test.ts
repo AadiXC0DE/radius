@@ -77,24 +77,29 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Refresh file"/)
 })
 
-test('file viewer sends supported rich files through bounded host-generated data URLs', () => {
+test('file viewer sends supported rich files through bounded binary chunks and blob URLs', () => {
   assert.match(MAIN_SOURCE, /getBrowserShellFilePreviewMedia\(filePath\)/)
   assert.match(MAIN_SOURCE, /BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES/)
-  assert.match(MAIN_SOURCE, /previewBuffer\.toString\('base64'\)/)
-  assert.match(MAIN_SOURCE, /fileUrl: `data:\$\{previewMedia\.mimeType\};base64,/)
+  assert.match(MAIN_SOURCE, /readFileInBoundedChunks\(filePath, BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES\)/)
+  assert.match(MAIN_SOURCE, /chunks: previewFile\.chunks/)
+  assert.doesNotMatch(MAIN_SOURCE, /toString\('base64'\)/)
+  assert.doesNotMatch(MAIN_SOURCE, /fileUrl: `data:/)
   assert.doesNotMatch(MAIN_SOURCE, /pathToFileURL\(filePath\)/)
   assert.match(MAIN_SOURCE, /previewKind: previewMedia\.kind/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /const FileViewerMedia = React\.memo/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /new Blob\(response\.chunks as BlobPart\[\]/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /URL\.createObjectURL\(blob\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /URL\.revokeObjectURL\(nextFileUrl\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /data-file-viewer-media-kind=\{response\.previewKind\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /response\.previewKind === 'image'/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /<img[\s\S]*?src=\{response\.fileUrl\}/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /<video[\s\S]*?src=\{response\.fileUrl\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<img[\s\S]*?src=\{fileUrl\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<video[\s\S]*?src=\{fileUrl\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /controls[\s\S]*?preload="metadata"/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /<iframe[\s\S]*?src=\{response\.fileUrl\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<iframe[\s\S]*?src=\{fileUrl\}/)
   assert.doesNotMatch(
     FILE_VIEWER_PANEL_SOURCE,
     /<iframe[\s\S]*?sandbox=/,
-    'sandboxed data URLs have an opaque origin that leaves Chromium PDF previews blank',
+    'sandboxed blob URLs have an opaque origin that leaves Chromium PDF previews blank',
   )
   assert.match(FILE_VIEWER_PANEL_SOURCE, /isTextFileResponse\(response\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\{textResponse \? \([\s\S]*?Copy file contents/)
