@@ -9,14 +9,26 @@ const CHAT_SURFACE_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/chat/components/chat-surface.tsx'),
   'utf8',
 )
+const INTERNAL_CHAT_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/internal-pages/chat/main.tsx'),
+  'utf8',
+)
+const INTERNAL_DIFFS_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/internal-pages/diffs/main.tsx'),
+  'utf8',
+)
+const CHAT_TURN_SERVICE_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/lib/chat/chat-turn-service.ts'),
+  'utf8',
+)
 
 test('chat file review opens the last-turn diff in a split tab', () => {
   assert.match(CHAT_SURFACE_SOURCE, /buildSolCoreProjectGitDiffPageUrl/)
-  assert.match(CHAT_SURFACE_SOURCE, /const \{ addTab, splitTabWithUrl \} = useTabs\(\)/)
+  assert.match(CHAT_SURFACE_SOURCE, /const \{ splitTabWithUrl \} = useTabs\(\)/)
   assert.match(CHAT_SURFACE_SOURCE, /const turnId = context\.turnId \?\? context\.run\.turnId \?\? null/)
   assert.match(
     CHAT_SURFACE_SOURCE,
-    /const diffUrl = buildSolCoreProjectGitDiffPageUrl\(\{[\s\S]*?projectPath: reviewDiffTarget\.projectPath,[\s\S]*?initialFilePath: context\.selectedFilePath,[\s\S]*?turnId,[\s\S]*?\}\)/,
+    /const diffUrl = buildSolCoreProjectGitDiffPageUrl\(\{[\s\S]*?projectPath: reviewDiffTarget\.projectPath,[\s\S]*?initialFilePath: context\.selectedFilePath,[\s\S]*?conversationId: activeConversation\.conversation\.id,[\s\S]*?turnId,[\s\S]*?\}\)/,
   )
   assert.match(CHAT_SURFACE_SOURCE, /splitTabWithUrl\(diffUrl, 'right'\)/)
   assert.match(
@@ -34,6 +46,26 @@ test('chat file review emits debug logs around target resolution and split open'
   assert.match(CHAT_SURFACE_SOURCE, /debugChatReviewDiff\('review:open-split-result'/)
   assert.match(CHAT_SURFACE_SOURCE, /warnChatReviewDiff\('review:missing-target'/)
   assert.match(CHAT_SURFACE_SOURCE, /warnChatReviewDiff\('review:missing-turn-id'/)
+})
+
+test('open last-turn diff follows newer file-change turns from the same internal chat', () => {
+  assert.match(INTERNAL_CHAT_SOURCE, /publishProjectGitDiffLiveTurnUpdate\(window\.localStorage/)
+  assert.match(INTERNAL_DIFFS_SOURCE, /window\.addEventListener\('storage', handleStorage\)/)
+  assert.match(INTERNAL_DIFFS_SOURCE, /applyProjectGitDiffLiveTurnUpdate\(payload, update\)/)
+  assert.match(INTERNAL_DIFFS_SOURCE, /setTurnFiles\(\[\]\)/)
+})
+
+test('terminal-driven file deletions are synthesized before the turn completes', () => {
+  assert.match(CHAT_TURN_SERVICE_SOURCE, /await this\.appendWorktreeSnapshotChanges\(active\)/)
+  assert.match(CHAT_TURN_SERVICE_SOURCE, /kind: 'tool\.completed',[\s\S]*?toolName: 'TurnWorktreeDiff'/)
+  assert.match(CHAT_TURN_SERVICE_SOURCE, /kind: 'file\.patch\.updated'/)
+  const finalizeTurnSource = CHAT_TURN_SERVICE_SOURCE.slice(
+    CHAT_TURN_SERVICE_SOURCE.indexOf('private async finalizeTurn'),
+  )
+  assert.ok(
+    finalizeTurnSource.indexOf('await this.appendWorktreeSnapshotChanges(active)') <
+      finalizeTurnSource.indexOf("this.appendServiceEvent(active, 'turn.completed'"),
+  )
 })
 
 test('review diff target falls back to an attached diffs tab URL', () => {

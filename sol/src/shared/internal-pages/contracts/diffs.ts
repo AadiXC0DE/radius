@@ -3,6 +3,7 @@ export const PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL = 'project-git-diff:stats-ch
 
 export interface ProjectGitDiffTurnFileMessage {
   path: string
+  projectPath?: string | null
   additions: number
   deletions: number
   displayDiffContent?: string | null
@@ -12,6 +13,7 @@ export interface ProjectGitDiffTurnFileMessage {
 
 export interface ProjectGitDiffSetTurnFilesMessage {
   projectPath: string
+  conversationId?: string | null
   turnId?: string | null
   files: ProjectGitDiffTurnFileMessage[]
 }
@@ -20,6 +22,7 @@ export interface ProjectGitDiffStatsChangedMessage {
   projectPath: string
   mode: 'branch' | 'staged' | 'unstaged'
   baseBranch?: string | null
+  conversationId?: string | null
   turnId?: string | null
   additions: number
   deletions: number

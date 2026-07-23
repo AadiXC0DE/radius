@@ -820,6 +820,29 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal(filePatchPayload?.toolId, 'file-1')
   assert.equal((filePatchPayload?.file as { path?: string } | undefined)?.path, 'src/app.ts')
 
+  const createdFileEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'file-2',
+        type: 'file_change',
+        status: 'completed',
+        changes: [{
+          path: '/tmp/work/test.md',
+          kind: 'modify',
+          diff: '# Test Markdown File\n\nCreated by Codex.\n',
+        }],
+      },
+    },
+  })
+  const createdFile = (createdFileEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
+  assert.equal(createdFile?.kind, 'add')
+  assert.equal(createdFile?.newFile, true)
+  assert.equal(createdFile?.linesAdded, 3)
+  assert.match(String(createdFile?.patch), /new file mode 100644/)
+  assert.match(String(createdFile?.patch), /--- \/dev\/null/)
+  assert.match(String(createdFile?.patch), /\+# Test Markdown File/)
+
   const webEvents = normalizer.normalize({
     method: 'item/completed',
     params: {

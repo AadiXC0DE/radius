@@ -121,6 +121,7 @@ export interface ChatTranscriptModelChangeEvent {
 
 export interface ChatFileChangeSummaryFile {
   path: string
+  projectPath?: string
   additions: number
   deletions: number
   displayDiffContent?: string
@@ -928,6 +929,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function extractToolPayload(item: ToolItem): {
   args: Record<string, unknown>
   success: Record<string, unknown>
+  projectPath?: string
   streamingOutput?: string
 } {
   const payload = isPlainObject(item.payload) ? item.payload : {}
@@ -936,6 +938,11 @@ function extractToolPayload(item: ToolItem): {
   return {
     args: isPlainObject(payload.args) ? payload.args : {},
     success: isPlainObject(mergedSuccess) ? mergedSuccess : {},
+    projectPath: typeof payload.projectPath === 'string' && payload.projectPath.trim()
+      ? payload.projectPath.trim()
+      : isPlainObject(mergedSuccess) && typeof mergedSuccess.projectPath === 'string' && mergedSuccess.projectPath.trim()
+        ? mergedSuccess.projectPath.trim()
+        : undefined,
     streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
   }
 }
@@ -1053,18 +1060,20 @@ function collectFileChangeTools(items: AgentEventItem[]): ToolItem[] {
   return tools
 }
 
-function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
+export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
   const byPath = new Map<string, ChatFileChangeSummaryFile>()
 
   const addFile = (file: ChatFileChangeSummaryFile) => {
-    const current = byPath.get(file.path)
+    const identity = `${file.projectPath ?? ''}\0${file.path}`
+    const current = byPath.get(identity)
     if (!current) {
-      byPath.set(file.path, file)
+      byPath.set(identity, file)
       return
     }
 
-    byPath.set(file.path, {
+    byPath.set(identity, {
       path: current.path,
+      ...(current.projectPath ? { projectPath: current.projectPath } : {}),
       additions: current.additions + file.additions,
       deletions: current.deletions + file.deletions,
       displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
@@ -1074,7 +1083,7 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
   }
 
   collectFileChangeTools(items).forEach((tool, toolIndex) => {
-    const { args, success, streamingOutput } = extractToolPayload(tool)
+    const { args, success, projectPath, streamingOutput } = extractToolPayload(tool)
     const files = Array.isArray(success.files)
       ? success.files.filter(isPlainObject)
       : []
@@ -1086,7 +1095,15 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
         const displayDiffContent = getFileChangeDisplayDiff(fileSuccess)
         const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent)
         const firstChangedLine = typeof fileSuccess.firstChangedLine === 'number' ? fileSuccess.firstChangedLine : undefined
-        addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine })
+        addFile({
+          path,
+          ...(projectPath ? { projectPath } : {}),
+          additions,
+          deletions,
+          displayDiffContent,
+          diffContent,
+          firstChangedLine,
+        })
       })
       return
     }
@@ -1096,7 +1113,15 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
     const displayDiffContent = getFileChangeDisplayDiff(success)
     const { additions, deletions } = getFileChangeLines(success, diffContent)
     const firstChangedLine = typeof success.firstChangedLine === 'number' ? success.firstChangedLine : undefined
-    addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine })
+    addFile({
+      path,
+      ...(projectPath ? { projectPath } : {}),
+      additions,
+      deletions,
+      displayDiffContent,
+      diffContent,
+      firstChangedLine,
+    })
   })
 
   return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0)
@@ -1797,7 +1822,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0)
   const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error')
   const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem))
-  const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items])
+  const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items])
   const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0
 
   React.useEffect(() => {

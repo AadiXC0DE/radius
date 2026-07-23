@@ -6,6 +6,7 @@ export interface ProjectGitDiffToggleDetail {
   initialFilePath?: string | null
   projectPath?: string | null
   projectLabel?: string | null
+  conversationId?: string | null
   turnId?: string | null
   turnFiles?: ProjectGitDiffTurnFile[]
 }
@@ -15,6 +16,7 @@ export interface ProjectGitDiffDockState {
   initialFilePath: string | null
   projectPath: string | null
   projectLabel: string | null
+  conversationId: string | null
   turnId: string | null
   turnFiles: ProjectGitDiffTurnFile[]
 }
@@ -24,6 +26,7 @@ export const CLOSED_PROJECT_GIT_DIFF_DOCK_STATE: ProjectGitDiffDockState = {
   initialFilePath: null,
   projectPath: null,
   projectLabel: null,
+  conversationId: null,
   turnId: null,
   turnFiles: [],
 }
@@ -46,8 +49,10 @@ export function turnFilesFromValue(value: ProjectGitDiffTurnFile[] | null | unde
   return value.flatMap((file) => {
     const path = normalizedProjectGitDockString(file.path)
     if (!path) return []
+    const projectPath = normalizedProjectGitDockString(file.projectPath)
     return [{
       path,
+      ...(projectPath ? { projectPath } : {}),
       additions: Number.isFinite(file.additions) ? file.additions : 0,
       deletions: Number.isFinite(file.deletions) ? file.deletions : 0,
       ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),

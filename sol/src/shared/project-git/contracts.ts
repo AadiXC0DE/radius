@@ -172,6 +172,8 @@ export type ProjectGitErrorType =
   | 'git-command-failed'
   | 'invalid-branch-name'
   | 'not-git-repository'
+  | 'turn-conversation-mismatch'
+  | 'turn-not-found'
 
 export interface ProjectGitBranchDiffEnumerateRequest {
   projectPath: string
@@ -310,6 +312,7 @@ export interface ProjectGitBranchDiffFilesRequest {
 
 export interface ProjectGitTurnDiffEnumerateRequest {
   projectPath: string
+  conversationId: string
   turnId: string
 }
 
@@ -317,6 +320,7 @@ export type ProjectGitTurnDiffEnumerateResponse =
   | {
       success: true
       projectPath: string
+      conversationId: string
       turnId: string
       isGitRepository: true
       files: ProjectGitBranchDiffEnumerateFile[]
@@ -324,6 +328,7 @@ export type ProjectGitTurnDiffEnumerateResponse =
   | {
       success: false
       projectPath: string
+      conversationId: string
       turnId: string
       isGitRepository: boolean
       files: []
@@ -333,6 +338,7 @@ export type ProjectGitTurnDiffEnumerateResponse =
 
 export interface ProjectGitTurnDiffFilesRequest {
   projectPath: string
+  conversationId: string
   turnId: string
   files: ProjectGitBranchDiffFilesItemRequest[]
 }

@@ -376,7 +376,9 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnId: 'turn-1',
+    turnIndex: 1,
     mode: 'staged',
     baseBranch: 'release/next',
   })
@@ -384,7 +386,9 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnId: 'turn-1',
+    turnIndex: 1,
     mode: 'staged',
     baseBranch: 'release/next',
   })
@@ -396,8 +400,10 @@ test('project git diff URLs can carry fallback last-turn files', () => {
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnFiles: [{
       path: 'src/index.ts',
+      projectPath: '/repo/app',
       additions: 2,
       deletions: 1,
       diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',
@@ -409,9 +415,11 @@ test('project git diff URLs can carry fallback last-turn files', () => {
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnId: null,
     turnFiles: [{
       path: 'src/index.ts',
+      projectPath: '/repo/app',
       additions: 2,
       deletions: 1,
       diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',

@@ -4,6 +4,11 @@ import { createRoot } from 'react-dom/client'
 
 import { buildSolCoreProjectGitDiffPageUrl, parseProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import {
+  applyProjectGitDiffLiveTurnUpdate,
+  parseProjectGitDiffLiveTurnUpdate,
+  projectGitDiffLiveTurnStorageKey,
+} from '@shared/internal-pages/project-git-diff-live-turn'
+import {
   PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
 } from '@shared/internal-pages/contracts/diffs'
 import {
@@ -67,10 +72,11 @@ function useInternalPageAppearanceBridge() {
 
 function DiffsPage() {
   useInternalPageAppearanceBridge()
-  const payload = React.useMemo(() => parseProjectGitDiffPageUrl(window.location.href), [])
+  const initialPayload = React.useMemo(() => parseProjectGitDiffPageUrl(window.location.href), [])
+  const [payload, setPayload] = React.useState(initialPayload)
   const initialTurnFiles = React.useMemo(
-    () => turnFilesFromValue(payload?.turnFiles ?? null),
-    [payload],
+    () => turnFilesFromValue(initialPayload?.turnFiles ?? null),
+    [initialPayload],
   )
   const [turnFiles, setTurnFiles] = React.useState<ProjectGitDiffTurnFile[]>(initialTurnFiles)
   React.useEffect(() => {
@@ -80,22 +86,67 @@ function DiffsPage() {
       projectLabel: payload?.projectLabel ?? null,
       mode: payload?.mode ?? null,
       baseBranch: payload?.baseBranch ?? null,
+      conversationId: payload?.conversationId ?? null,
       turnId: payload?.turnId ?? null,
       turnFileCount: initialTurnFiles.length,
     })
   }, [initialTurnFiles.length, payload])
+  React.useEffect(() => {
+    const conversationId = payload?.conversationId?.trim()
+    if (!payload || !conversationId) return undefined
+    const storageKey = projectGitDiffLiveTurnStorageKey(conversationId)
+    if (!storageKey) return undefined
+
+    const applyStoredTurn = (value: string | null) => {
+      const update = parseProjectGitDiffLiveTurnUpdate(value)
+      if (!update) return
+      const nextPayload = applyProjectGitDiffLiveTurnUpdate(payload, update)
+      if (nextPayload === payload) return
+      logDiffsPageDebug('page:live-turn-received', {
+        projectPath: update.projectPath,
+        conversationId: update.conversationId,
+        previousTurnId: payload.turnId ?? null,
+        turnId: update.turnId,
+        turnIndex: update.turnIndex,
+      })
+      setTurnFiles([])
+      setPayload(nextPayload)
+      const nextUrl = buildSolCoreProjectGitDiffPageUrl(nextPayload)
+      if (nextUrl && nextUrl !== window.location.href) {
+        window.history.replaceState(null, '', nextUrl)
+      }
+    }
+
+    try {
+      applyStoredTurn(window.localStorage.getItem(storageKey))
+    } catch (error) {
+      logDiffsPageDebug('page:live-turn-read-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== storageKey) return
+      applyStoredTurn(event.newValue)
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [payload])
   React.useEffect(() => {
     const bridge = window.contentViewPage
     if (!bridge || !payload) return undefined
     return bridge.onMessage(PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL, (rawMessage) => {
       const message = toMessageRecord(rawMessage)
       const projectPath = normalizedNullableString(message.projectPath)
+      const conversationId = normalizedNullableString(message.conversationId)
       const turnId = normalizedNullableString(message.turnId)
       if (projectPath !== payload.projectPath) return
+      if (conversationId !== (payload.conversationId ?? null)) return
       if (turnId !== (payload.turnId ?? null)) return
       const files = turnFilesFromValue(message.files as ProjectGitDiffTurnFile[] | null | undefined)
       logDiffsPageDebug('page:turn-files-received', {
         projectPath,
+        conversationId,
         turnId,
         fileCount: files.length,
       })
@@ -129,6 +180,7 @@ function DiffsPage() {
         initialFilePath={payload.initialFilePath}
         initialDiffMode={payload.mode}
         initialBaseBranch={payload.baseBranch}
+        conversationId={payload.conversationId}
         turnId={payload.turnId}
         turnFiles={turnFiles}
         onSelectionChange={handleSelectionChange}

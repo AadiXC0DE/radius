@@ -1,13 +1,18 @@
 import { createHash } from 'node:crypto'
 
-import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import type { ChatTurnFileChangeRecord } from '@main/lib/chat/chat-turn-journal'
 import type {
   ProjectGitBranchDiffEnumerateFile,
   ProjectGitBranchDiffFilesItemRequest,
+  ProjectGitErrorType,
   ProjectGitTurnDiffEnumerateResponse,
   ProjectGitTurnDiffFilesResponse,
 } from '@shared/project-git/contracts'
+
+export interface TurnDiffDataSource {
+  getConversationIdForTurn(turnId: string): string | null
+  getFileChangesForTurn(turnId: string, projectPath: string): ChatTurnFileChangeRecord[]
+}
 
 type AggregatedTurnFileChange = {
   path: string
@@ -29,6 +34,10 @@ function normalizeProjectPath(projectPath: string): string {
 
 function normalizeTurnId(turnId: string): string {
   return turnId.trim()
+}
+
+function normalizeConversationId(conversationId: string): string {
+  return conversationId.trim()
 }
 
 function normalizeProjectRelativePath(rawPath: string): string | null {
@@ -154,22 +163,20 @@ function toEnumerateFile(file: AggregatedTurnFileChange): ProjectGitBranchDiffEn
   }
 }
 
-function loadAggregatedTurnFiles(projectPath: string, turnId: string): AggregatedTurnFileChange[] {
-  const scopedRecords = chatTurnService.getFileChangesForTurn(turnId, projectPath)
-  const allTurnRecords = scopedRecords.length > 0
-    ? scopedRecords
-    : chatTurnService.getFileChangesForTurn(turnId, null)
-  const usedUnscopedFallback = scopedRecords.length === 0 && allTurnRecords.length > 0
-  const normalizedRecords = normalizeAndDedupeTurnFileChanges(allTurnRecords)
+function loadAggregatedTurnFiles(
+  projectPath: string,
+  turnId: string,
+  dataSource: TurnDiffDataSource,
+): AggregatedTurnFileChange[] {
+  const scopedRecords = dataSource.getFileChangesForTurn(turnId, projectPath)
+  const normalizedRecords = normalizeAndDedupeTurnFileChanges(scopedRecords)
   const aggregated = aggregateNormalizedTurnFileChanges(normalizedRecords)
   logTurnDiffDebug('load-turn-files', {
     projectPath,
     turnId,
     scopedRecordCount: scopedRecords.length,
-    recordCount: allTurnRecords.length,
-    usedUnscopedFallback,
     normalizedRecordCount: normalizedRecords.length,
-    dedupedRecordCount: allTurnRecords.length - normalizedRecords.length,
+    dedupedRecordCount: scopedRecords.length - normalizedRecords.length,
     fileCount: aggregated.length,
     paths: aggregated.map((file) => file.path).slice(0, 25),
     filesWithPatch: aggregated.filter((file) => Boolean(file.patch)).length,
@@ -178,41 +185,124 @@ function loadAggregatedTurnFiles(projectPath: string, turnId: string): Aggregate
   return aggregated
 }
 
-export async function enumerateTurnDiff(
+type ValidatedTurnDiffIdentity =
+  | { success: true; projectPath: string; conversationId: string; turnId: string }
+  | {
+      success: false
+      projectPath: string
+      conversationId: string
+      turnId: string
+      error: string
+      errorType: ProjectGitErrorType
+    }
+
+function validateTurnDiffIdentity(
   rawProjectPath: string,
+  rawConversationId: string,
   rawTurnId: string,
-): Promise<ProjectGitTurnDiffEnumerateResponse> {
+  dataSource: TurnDiffDataSource,
+): ValidatedTurnDiffIdentity {
   const projectPath = normalizeProjectPath(rawProjectPath)
+  const conversationId = normalizeConversationId(rawConversationId)
   const turnId = normalizeTurnId(rawTurnId)
 
-  if (!projectPath || !turnId) {
-    logTurnDiffDebug('enumerate:invalid-request', {
-      projectPath,
-      turnId,
-      missingProjectPath: !projectPath,
-      missingTurnId: !turnId,
-    })
+  if (!projectPath) {
     return {
       success: false,
       projectPath,
+      conversationId,
       turnId,
-      isGitRepository: false,
-      files: [],
-      error: !projectPath ? 'Project folder was not found.' : 'Missing chat turn.',
-      errorType: !projectPath ? 'not-git-repository' : 'git-command-failed',
+      error: 'Project folder was not found.',
+      errorType: 'not-git-repository',
+    }
+  }
+  if (!conversationId) {
+    return {
+      success: false,
+      projectPath,
+      conversationId,
+      turnId,
+      error: 'Missing chat conversation for this turn review.',
+      errorType: 'turn-conversation-mismatch',
+    }
+  }
+  if (!turnId) {
+    return {
+      success: false,
+      projectPath,
+      conversationId,
+      turnId,
+      error: 'Missing chat turn.',
+      errorType: 'turn-not-found',
     }
   }
 
-  const files = loadAggregatedTurnFiles(projectPath, turnId).map(toEnumerateFile)
+  const ownerConversationId = dataSource.getConversationIdForTurn(turnId)
+  if (!ownerConversationId) {
+    return {
+      success: false,
+      projectPath,
+      conversationId,
+      turnId,
+      error: 'The selected chat turn was not found.',
+      errorType: 'turn-not-found',
+    }
+  }
+  if (ownerConversationId !== conversationId) {
+    return {
+      success: false,
+      projectPath,
+      conversationId,
+      turnId,
+      error: 'The selected turn belongs to a different chat conversation.',
+      errorType: 'turn-conversation-mismatch',
+    }
+  }
+
+  return { success: true, projectPath, conversationId, turnId }
+}
+
+export async function enumerateTurnDiff(
+  rawProjectPath: string,
+  rawConversationId: string,
+  rawTurnId: string,
+  dataSource: TurnDiffDataSource,
+): Promise<ProjectGitTurnDiffEnumerateResponse> {
+  const identity = validateTurnDiffIdentity(rawProjectPath, rawConversationId, rawTurnId, dataSource)
+  if (!identity.success) {
+    logTurnDiffDebug('enumerate:invalid-request', {
+      projectPath: identity.projectPath,
+      conversationId: identity.conversationId,
+      turnId: identity.turnId,
+      errorType: identity.errorType,
+    })
+    return {
+      success: false,
+      projectPath: identity.projectPath,
+      conversationId: identity.conversationId,
+      turnId: identity.turnId,
+      isGitRepository: identity.errorType !== 'not-git-repository',
+      files: [],
+      error: identity.error,
+      errorType: identity.errorType,
+    }
+  }
+
+  const { projectPath, conversationId, turnId } = identity
+  const files = loadAggregatedTurnFiles(projectPath, turnId, dataSource).map(toEnumerateFile)
   logTurnDiffDebug('enumerate:success', {
     projectPath,
+    conversationId,
     turnId,
+    source: 'journal',
+    ownershipValidated: true,
     fileCount: files.length,
     paths: files.map((file) => file.path).slice(0, 25),
   })
   return {
     success: true,
     projectPath,
+    conversationId,
     turnId,
     isGitRepository: true,
     files,
@@ -221,28 +311,27 @@ export async function enumerateTurnDiff(
 
 export async function readTurnDiffFiles(
   rawProjectPath: string,
+  rawConversationId: string,
   rawTurnId: string,
   requests: ProjectGitBranchDiffFilesItemRequest[],
+  dataSource: TurnDiffDataSource,
 ): Promise<ProjectGitTurnDiffFilesResponse> {
-  const projectPath = normalizeProjectPath(rawProjectPath)
-  const turnId = normalizeTurnId(rawTurnId)
   const files = Array.isArray(requests) ? requests : []
-
-  if (!projectPath || !turnId) {
-    const error = !projectPath ? 'Project folder was not found.' : 'Missing chat turn.'
+  const identity = validateTurnDiffIdentity(rawProjectPath, rawConversationId, rawTurnId, dataSource)
+  if (!identity.success) {
     logTurnDiffDebug('files:invalid-request', {
-      projectPath,
-      turnId,
+      projectPath: identity.projectPath,
+      conversationId: identity.conversationId,
+      turnId: identity.turnId,
       requestCount: files.length,
-      missingProjectPath: !projectPath,
-      missingTurnId: !turnId,
+      errorType: identity.errorType,
     })
     return {
       success: false,
-      projectPath,
+      projectPath: identity.projectPath,
       files: files.map((file) => ({
         success: false,
-        projectPath,
+        projectPath: identity.projectPath,
         path: file.path,
         mode: file.mode ?? 'branch',
         baseBlobOid: file.baseBlobOid ?? null,
@@ -250,18 +339,22 @@ export async function readTurnDiffFiles(
         baseContent: null,
         currentContent: null,
         isBinary: false,
-        error,
-        errorType: !projectPath ? 'not-git-repository' : 'git-command-failed',
+        error: identity.error,
+        errorType: identity.errorType,
       })),
-      error,
-      errorType: !projectPath ? 'not-git-repository' : 'git-command-failed',
+      error: identity.error,
+      errorType: identity.errorType,
     }
   }
 
-  const byPath = new Map(loadAggregatedTurnFiles(projectPath, turnId).map((file) => [file.path, file]))
+  const { projectPath, conversationId, turnId } = identity
+  const byPath = new Map(loadAggregatedTurnFiles(projectPath, turnId, dataSource).map((file) => [file.path, file]))
   logTurnDiffDebug('files:request', {
     projectPath,
+    conversationId,
     turnId,
+    source: 'journal',
+    ownershipValidated: true,
     requestCount: files.length,
     requestedPaths: files.map((file) => file.path).slice(0, 25),
     availablePaths: Array.from(byPath.keys()).slice(0, 25),
