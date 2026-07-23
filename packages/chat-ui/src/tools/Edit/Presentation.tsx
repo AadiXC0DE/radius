@@ -190,19 +190,21 @@ function PlainPatchFallback({
 
 function getEditStatusLabel({
   active,
+  deletedFile,
   hasError,
   wasCancelled,
   newFile,
 }: {
   active: boolean
+  deletedFile: boolean
   hasError: boolean
   wasCancelled: boolean
   newFile: boolean
 }) {
-  if (active) return newFile ? 'Creating' : 'Editing'
+  if (active) return newFile ? 'Creating' : deletedFile ? 'Deleting' : 'Editing'
   if (hasError) return 'Failed'
   if (wasCancelled) return 'Cancelled'
-  return newFile ? 'Created' : 'Edited'
+  return newFile ? 'Created' : deletedFile ? 'Deleted' : 'Edited'
 }
 
 function splitContentLines(content: string) {
@@ -607,6 +609,10 @@ export function EditToolPresentation({
   const newContent = toolContentToString(rawNewContent)
   const streamingOutput = toolContentToString(rawStreamingOutput)
   const explicitPatch = React.useMemo(() => diffContent.trim(), [diffContent])
+  const deletedFile = !newFile && (
+    Boolean(oldContent && !newContent)
+    || /(^deleted file mode )|(^\+\+\+ \/dev\/null$)/m.test(explicitPatch)
+  )
   const synthesizedNewFilePatch = React.useMemo(() => {
     if (explicitPatch || oldContent || !newContent || !newFile) return ''
     return createNewFilePatch(displayName, newContent)
@@ -691,8 +697,8 @@ export function EditToolPresentation({
       ? replacements
       : displayRemoved
   const hasChangeCounts = !active && !hasError && (effectiveAdded > 0 || effectiveRemoved > 0)
-  const expandedStatusLabel = newFile ? 'Created file' : 'Edited file'
-  const statusLabel = getEditStatusLabel({ active, hasError, wasCancelled, newFile })
+  const expandedStatusLabel = newFile ? 'Created file' : deletedFile ? 'Deleted file' : 'Edited file'
+  const statusLabel = getEditStatusLabel({ active, deletedFile, hasError, wasCancelled, newFile })
   const showStatusLabel = active || hasError || wasCancelled
   const compact = (active && !streamingOutput) || (!active && !showDiff && !diffContent && !hasRenderableFiles)
   const [copiedPatch, setCopiedPatch] = React.useState(false)

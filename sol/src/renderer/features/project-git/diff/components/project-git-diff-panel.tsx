@@ -129,6 +129,7 @@ export function ProjectGitDiffPanel({
   initialDiffMode,
   initialBaseBranch,
   projectPath,
+  conversationId,
   turnId,
   turnFiles,
   onInitialContentReady,
@@ -157,6 +158,7 @@ export function ProjectGitDiffPanel({
     projectPath,
     initialDiffMode,
     initialBaseBranch,
+    conversationId,
     turnId,
     turnFiles,
     onInitialContentReady,
@@ -209,7 +211,7 @@ export function ProjectGitDiffPanel({
   )
   const renderedTargetFiles = selectedTargetFiles
   const diffThemeType = useDiffThemeType()
-  const scrollTargetIdentity = `${state.loadedTarget?.kind ?? 'project'}|${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.loadedTarget?.turnId ?? ''}|${state.baseCommitOid ?? ''}|${selectedFileKey ?? ''}`
+  const scrollTargetIdentity = `${state.loadedTarget?.kind ?? 'project'}|${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.conversationId ?? ''}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.loadedTarget?.turnId ?? ''}|${state.baseCommitOid ?? ''}|${selectedFileKey ?? ''}`
   const previousScrollTargetIdentityRef = React.useRef<string | null>(null)
   const toggleFileCollapsed = React.useCallback((fileKey: string) => {
     if (!collapseTargetKey) return
@@ -453,10 +455,12 @@ export function ProjectGitDiffPanel({
       partialTotals,
       mode: selectedDiffMode,
       baseBranch: isTurnDiff ? null : selectedDiffMode === 'branch' ? displayedBaseBranch ?? null : null,
+      conversationId: isTurnDiff ? conversationId?.trim() || null : null,
       turnId: isTurnDiff ? turnId?.trim() || null : null,
     })
   }, [
     displayedBaseBranch,
+    conversationId,
     isTurnDiff,
     partialTotals,
     projectPath,
@@ -467,7 +471,12 @@ export function ProjectGitDiffPanel({
   ])
 
   return (
-    <section className="browser-shell-diff-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden" aria-label="Diff viewer">
+    <section
+      className="browser-shell-diff-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden"
+      aria-label="Diff viewer"
+      data-project-git-diff-conversation-id={isTurnDiff ? conversationId?.trim() || undefined : undefined}
+      data-project-git-diff-turn-id={isTurnDiff ? turnId?.trim() || undefined : undefined}
+    >
       <header className="relative z-50 flex shrink-0 flex-col overflow-visible border-b" style={{ borderColor: 'var(--window-c-separator, #e5e5e5)' }}>
         <div className="grid h-[37px] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 pl-2 pr-1">
           <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center text-[13px] font-normal text-neutral-800 dark:text-neutral-100">

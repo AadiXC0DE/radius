@@ -183,6 +183,8 @@ export interface AgentToolCallEvent extends AgentEventBase {
   labelAuthoritative?: boolean
   /** Tool arguments */
   args?: Record<string, unknown>
+  /** Project root associated with this tool call, when the host provides one. */
+  projectPath?: string
   /** Tool result (for completed events) */
   result?: unknown
   /** Streaming output delta (for streaming events) */

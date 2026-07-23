@@ -49,6 +49,7 @@ import { useNewtabProjectGitBridge } from '@renderer/features/tabs/hooks/use-new
 import { useNewtabSnapshotBridge } from '@renderer/features/tabs/hooks/use-newtab-snapshot-bridge'
 import { useNewtabStartChatSubscription } from '@renderer/features/tabs/hooks/use-newtab-start-chat-subscription'
 import { usePendingOpenUrlQueue } from '@renderer/features/tabs/hooks/use-pending-open-url-queue'
+import { useProjectGitDiffLiveTurnPublisher } from '@renderer/features/tabs/hooks/use-project-git-diff-live-turn-publisher'
 import { useProfileColorBridge } from '@renderer/features/tabs/hooks/use-profile-color-bridge'
 import { useAgentTabsBridge } from '@renderer/features/tabs/agent-tabs/use-agent-tabs-bridge'
 import {
@@ -1710,6 +1711,10 @@ export function TabsContextProvider({
   usePendingOpenUrlQueue({
     ready: runtime.browser.ready,
     createTab: runtime.createTab,
+  })
+  useProjectGitDiffLiveTurnPublisher({
+    tabs: runtime.browser.tabs,
+    getWebContentsById: runtimeGetWebContentsById,
   })
 
   useAgentTabsBridge(runtime)

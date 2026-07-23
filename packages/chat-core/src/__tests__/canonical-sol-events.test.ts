@@ -9,7 +9,7 @@ import {
   type CanonicalSolAgentEvent,
 } from '../index'
 import type { AgentToolCallEvent } from '../agent/types'
-import type { InterleavedExploreItem } from '../agent/output-types'
+import type { AgentEventItem, InterleavedExploreItem, ToolItem } from '../agent/output-types'
 
 function event(
   seq: number,
@@ -55,6 +55,28 @@ describe('canonical Sol agent events', () => {
 
     expect(projected.map((item) => item.type)).toEqual(['thinking', 'thinking', 'assistant', 'result'])
     expect(projected.every((item) => item.__adapter === 'pi')).toBe(true)
+  })
+
+  it('preserves project identity through canonical tool projection and reduction', () => {
+    const toolCompleted = event(1, 'tool.completed', {
+      projectPath: '/tmp/work',
+      toolId: 'tool-1',
+      toolName: 'CodexApplyPatch',
+      label: 'Applying patch',
+      args: { path: '/tmp/work/test.md' },
+      result: { success: { path: '/tmp/work/test.md', linesAdded: 1, linesRemoved: 0 } },
+      tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+    })
+
+    const [projected] = projectCanonicalSolEventsToAgentEvents([toolCompleted])
+    expect(projected).toMatchObject({ type: 'tool_call', projectPath: '/tmp/work' })
+
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([toolCompleted])
+    const toolItem = state.agentItems.flatMap<AgentEventItem>((item) => (
+      item.kind === 'explore' || item.kind === 'interleaved-explore' ? item.items : [item]
+    )).find((item): item is ToolItem => item.kind === 'tool')
+    expect(toolItem?.payload).toMatchObject({ projectPath: '/tmp/work' })
   })
 
   it('preserves generic error disclosure details through canonical projection', () => {

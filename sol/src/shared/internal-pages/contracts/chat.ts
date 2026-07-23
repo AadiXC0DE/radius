@@ -193,6 +193,7 @@ export interface ChatPageSurfaceSnapshot {
 
 export interface ChatPageReviewDiffFile {
   path: string
+  projectPath?: string | null
   additions: number
   deletions: number
   displayDiffContent?: string | null
@@ -283,6 +284,7 @@ export type ChatPageCommand =
       projectPath: string | null
       projectLabel?: string | null
       turnId?: string | null
+      turnIndex?: number | null
       initialFilePath?: string | null
       files: ChatPageReviewDiffFile[]
     }

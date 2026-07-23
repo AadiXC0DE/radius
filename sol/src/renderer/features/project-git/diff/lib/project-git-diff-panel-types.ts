@@ -12,6 +12,7 @@ export type ProjectGitDiffPanelProps = {
   initialDiffMode?: ProjectGitDiffMode | null
   initialBaseBranch?: string | null
   projectLabel?: string | null
+  conversationId?: string | null
   turnId?: string | null
   turnFiles?: ProjectGitDiffTurnFile[]
   onInitialContentReady?: () => void
@@ -20,6 +21,7 @@ export type ProjectGitDiffPanelProps = {
 
 export type ProjectGitDiffTurnFile = {
   path: string
+  projectPath?: string | null
   additions: number
   deletions: number
   displayDiffContent?: string | null
@@ -69,6 +71,7 @@ export type FileEntry = ProjectGitBranchDiffEnumerateFile & {
 export type DiffTarget = {
   kind: 'project' | 'turn'
   projectPath: string
+  conversationId: string | null
   mode: ProjectGitDiffMode
   baseBranch: string | null
   turnId: string | null

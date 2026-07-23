@@ -340,7 +340,40 @@ function getWorkTiming(items, isActive) {
     }
     return { startedAtMs, completedAtMs };
 }
+const TURN_WORKTREE_DIFF_TOOL_NAME = 'turnworktreediff';
+function isTurnWorktreeDiffTool(item) {
+    return item.toolName?.trim().toLowerCase() === TURN_WORKTREE_DIFF_TOOL_NAME;
+}
+/**
+ * TurnWorktreeDiff is turn-finalization metadata used to build the file summary.
+ * It arrives after the model's final assistant message, so rendering it as later
+ * work would demote that message into the collapsed "Worked" disclosure.
+ */
+function isTurnWorktreeDiffSnapshotSurface(item) {
+    if (item.kind === 'tool')
+        return isTurnWorktreeDiffTool(item);
+    if (item.kind === 'explore') {
+        return item.items.length > 0 && item.items.every(isTurnWorktreeDiffTool);
+    }
+    if (item.kind === 'interleaved-explore') {
+        let hasSnapshotTool = false;
+        for (const child of item.items) {
+            if (child.kind === 'thinking-segment') {
+                if (child.text.trim())
+                    return false;
+                continue;
+            }
+            if (!isTurnWorktreeDiffTool(child))
+                return false;
+            hasSnapshotTool = true;
+        }
+        return hasSnapshotTool;
+    }
+    return false;
+}
 function hasRenderableAgentItemSurface(item) {
+    if (isTurnWorktreeDiffSnapshotSurface(item))
+        return false;
     switch (item.kind) {
         case 'assistant':
             return item.text.trim().length > 0;
@@ -541,10 +574,21 @@ function extractToolPayload(item) {
     return {
         args: isPlainObject(payload.args) ? payload.args : {},
         success: isPlainObject(mergedSuccess) ? mergedSuccess : {},
+        projectPath: typeof payload.projectPath === 'string' && payload.projectPath.trim()
+            ? payload.projectPath.trim()
+            : isPlainObject(mergedSuccess) && typeof mergedSuccess.projectPath === 'string' && mergedSuccess.projectPath.trim()
+                ? mergedSuccess.projectPath.trim()
+                : undefined,
         streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
     };
 }
 function isFileChangeTool(item) {
+    const payload = isPlainObject(item.payload) ? item.payload : {};
+    const result = isPlainObject(payload.result) ? payload.result : {};
+    // Canonical failed tool completions are projected as completed ToolItems
+    // with result.error. Their write arguments are attempted paths, not diffs.
+    if (result.error !== undefined && result.error !== null)
+        return false;
     const toolName = item.toolName?.toLowerCase() ?? '';
     return (item.tool?.kind === 'edit' ||
         item.tool?.kind === 'write' ||
@@ -641,25 +685,49 @@ function collectFileChangeTools(items) {
         visit(item);
     return tools;
 }
-function collectFileChanges(items) {
+function normalizeChatFileChangePath(path, projectPath) {
+    let normalized = path.trim().replace(/\\/g, '/');
+    const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? '';
+    if (normalizedProjectPath) {
+        const comparablePath = normalized.replace(/^\/+/, '');
+        const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '');
+        if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
+            normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '');
+        }
+    }
+    return normalized || path;
+}
+export function collectChatFileChanges(items) {
     const byPath = new Map();
-    const addFile = (file) => {
-        const current = byPath.get(file.path);
-        if (!current) {
-            byPath.set(file.path, file);
+    const addFile = (file, authoritative) => {
+        const normalizedFile = {
+            ...file,
+            path: normalizeChatFileChangePath(file.path, file.projectPath),
+        };
+        const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`;
+        const current = byPath.get(identity);
+        if (!current || authoritative) {
+            byPath.set(identity, { file: normalizedFile, authoritative });
             return;
         }
-        byPath.set(file.path, {
-            path: current.path,
-            additions: current.additions + file.additions,
-            deletions: current.deletions + file.deletions,
-            displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
-            diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
-            firstChangedLine: current.firstChangedLine ?? file.firstChangedLine,
+        if (current.authoritative)
+            return;
+        byPath.set(identity, {
+            authoritative: false,
+            file: {
+                path: current.file.path,
+                ...(current.file.projectPath ? { projectPath: current.file.projectPath } : {}),
+                additions: current.file.additions + normalizedFile.additions,
+                deletions: current.file.deletions + normalizedFile.deletions,
+                displayDiffContent: [current.file.displayDiffContent, normalizedFile.displayDiffContent].filter(Boolean).join('\n'),
+                diffContent: [current.file.diffContent, normalizedFile.diffContent].filter(Boolean).join('\n'),
+                firstChangedLine: current.file.firstChangedLine ?? normalizedFile.firstChangedLine,
+            },
         });
     };
     collectFileChangeTools(items).forEach((tool, toolIndex) => {
-        const { args, success, streamingOutput } = extractToolPayload(tool);
+        const { args, success, projectPath, streamingOutput } = extractToolPayload(tool);
+        const authoritative = isTurnWorktreeDiffTool(tool);
         const files = Array.isArray(success.files)
             ? success.files.filter(isPlainObject)
             : [];
@@ -670,7 +738,15 @@ function collectFileChanges(items) {
                 const displayDiffContent = getFileChangeDisplayDiff(fileSuccess);
                 const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent);
                 const firstChangedLine = typeof fileSuccess.firstChangedLine === 'number' ? fileSuccess.firstChangedLine : undefined;
-                addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
+                addFile({
+                    path,
+                    ...(projectPath ? { projectPath } : {}),
+                    additions,
+                    deletions,
+                    displayDiffContent,
+                    diffContent,
+                    firstChangedLine,
+                }, authoritative);
             });
             return;
         }
@@ -679,9 +755,17 @@ function collectFileChanges(items) {
         const displayDiffContent = getFileChangeDisplayDiff(success);
         const { additions, deletions } = getFileChangeLines(success, diffContent);
         const firstChangedLine = typeof success.firstChangedLine === 'number' ? success.firstChangedLine : undefined;
-        addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
+        addFile({
+            path,
+            ...(projectPath ? { projectPath } : {}),
+            additions,
+            deletions,
+            displayDiffContent,
+            diffContent,
+            firstChangedLine,
+        }, authoritative);
     });
-    return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0);
+    return Array.from(byPath.values(), ({ file }) => file).filter((file) => file.path.trim().length > 0);
 }
 function pluralFiles(count) {
     return `${count} ${count === 1 ? 'file' : 'files'}`;
@@ -760,7 +844,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
     const overflowFiles = files.slice(FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
     const hiddenFileCount = overflowFiles.length;
     const hasOverflowFiles = hiddenFileCount > 0;
-    const renderFileRow = (file, showDivider) => (<div key={file.path} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
+    const renderFileRow = (file, showDivider) => (<div key={`${file.projectPath ?? ''}\0${file.path}`} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
       <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
         <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
           {file.path}
@@ -1085,7 +1169,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0);
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
-    const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items]);
+    const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items]);
     const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
     React.useEffect(() => {
         if (!isLastAgentRun && fileChanges.length === 0)

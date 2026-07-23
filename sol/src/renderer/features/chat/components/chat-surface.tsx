@@ -1020,7 +1020,9 @@ function ShellChatSurfaceControllerHost({
       projectPath: reviewDiffTarget.projectPath,
       projectLabel: reviewDiffTarget.projectLabel,
       initialFilePath: context.selectedFilePath,
+      conversationId: activeConversation.conversation.id,
       turnId,
+      turnIndex: context.run.turnIndex,
       turnFiles: context.files,
     })
     debugChatReviewDiff('review:open-split', {
@@ -1057,6 +1059,7 @@ function ShellChatSurfaceControllerHost({
     chatContext.identity.sourceProjectPath,
     chatContext.identity.workspaceRootPath,
     reviewDiffTarget,
+    activeConversation.conversation.id,
     splitTabWithUrl,
   ])
   const buildTerminalPopoutUrl = React.useCallback((

@@ -179,6 +179,54 @@ function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRun
   }
 }
 
+function assistantRunWithFailedWrite(key: string, turnIndex: number): AgentRunEntry {
+  const filePath = '/Users/test/.sol/worktrees/example/inspector-monorepo/test.md'
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-work`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-write`,
+            runId: key,
+            callId: `${key}-write-call`,
+            label: 'Wrote',
+            status: 'completed',
+            toolName: 'Write',
+            tool: { kind: 'write', protocol: 'native', isExploreLike: false },
+            payload: {
+              args: {
+                file_path: filePath,
+                content: '# Test\n\nThis is a test markdown file.\n',
+              },
+              result: {
+                error: {
+                  message: 'File has not been read yet. Read it first before writing to it.',
+                },
+              },
+            },
+          },
+        ],
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'The file already exists, so nothing changed.',
+        isFinal: true,
+      },
+    ],
+  }
+}
+
 function assistantRunWithPiEditFileList(key: string, turnIndex: number, fileCount: number): AgentRunEntry {
   return {
     key,
@@ -230,6 +278,101 @@ function assistantRunWithPiEditFileList(key: string, turnIndex: number, fileCoun
         segmentId: `${key}-segment`,
         text: `Reply ${turnIndex}`,
         isFinal: true,
+      },
+    ],
+  }
+}
+
+function assistantRunWithTrailingWorktreeDiff(key: string, turnIndex: number): AgentRunEntry {
+  const projectPath = '/Users/test/.sol/worktrees/example/inspector-monorepo'
+  const absoluteFilePath = `${projectPath}/test.md`
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'assistant',
+        key: `${key}-preamble`,
+        runId: key,
+        segmentId: `${key}-preamble-segment`,
+        text: 'I\u2019ll remove test.md from the repository root.',
+        isFinal: true,
+      },
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-edit-work`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-edit`,
+            runId: key,
+            callId: `${key}-edit-call`,
+            label: 'Applying patch',
+            status: 'completed',
+            toolName: 'CodexApplyPatch',
+            tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+            payload: {
+              projectPath,
+              args: { path: absoluteFilePath },
+              result: {
+                success: {
+                  path: absoluteFilePath,
+                  kind: 'add',
+                  patch: '@@ -0,0 +1,3 @@\n+# Test\n+\n+This is a test Markdown file.',
+                  linesAdded: 3,
+                  linesRemoved: 0,
+                },
+              },
+            },
+          },
+        ],
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'Deleted test.md.',
+        isFinal: true,
+      },
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-worktree-diff`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-worktree-diff-tool`,
+            runId: key,
+            callId: `${key}-worktree-diff-call`,
+            label: 'Edited 1 file',
+            status: 'completed',
+            toolName: 'TurnWorktreeDiff',
+            tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+            payload: {
+              projectPath,
+              args: {},
+              result: {
+                success: {
+                  files: [
+                    {
+                      path: 'test.md',
+                      kind: 'delete',
+                      linesAdded: 0,
+                      linesRemoved: 3,
+                      patch: '@@ -1,3 +0,0 @@\n-# Test\n-\n-This is a test Markdown file.',
+                      isBinary: false,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
       },
     ],
   }
@@ -1646,6 +1789,67 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(summary?.textContent).toContain('-3')
     expect(summary?.textContent).not.toContain('+0')
     expect(summary?.textContent).not.toContain('-0')
+  })
+
+  it('does not report a file change when a write tool fails', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 22, 21, 31)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithFailedWrite('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('The file already exists, so nothing changed.')
+    expect(container.querySelector('[data-streaming-style-part="files-changed-summary"]')).toBeNull()
+    expect(container.textContent).not.toContain('Edited 1 file')
+    expect(container.textContent).not.toContain('+0-0')
+  })
+
+  it('keeps the final reply visible when TurnWorktreeDiff arrives after it', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 22, 18, 7)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithTrailingWorktreeDiff('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const transcriptText = container.textContent ?? ''
+    const workedIndex = transcriptText.indexOf('Worked')
+    const finalReplyIndex = transcriptText.indexOf('Deleted test.md.')
+    const summaryIndex = transcriptText.indexOf('Edited 1 file')
+
+    expect(workedIndex).toBeGreaterThanOrEqual(0)
+    expect(finalReplyIndex).toBeGreaterThan(workedIndex)
+    expect(summaryIndex).toBeGreaterThan(finalReplyIndex)
+    expect(container.querySelectorAll('[data-streaming-style-part="worked-disclosure-button"]')).toHaveLength(1)
+
+    const summary = container.querySelector<HTMLElement>('[data-streaming-style-part="files-changed-summary"]')
+    expect(summary).not.toBeNull()
+    expect(summary?.textContent).toContain('Edited 1 file')
+    expect(summary?.textContent).toContain('test.md')
+    expect(summary?.textContent).toContain('+0-3')
+    expect(summary?.textContent).not.toContain('/Users/test/')
+    expect(summary?.textContent).not.toContain('+3-0')
   })
 
   it('limits changed file summary rows to three until expanded', async () => {

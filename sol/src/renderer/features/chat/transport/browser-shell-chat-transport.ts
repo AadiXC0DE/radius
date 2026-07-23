@@ -768,6 +768,8 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       requestId: activeRequestId,
       activeTurnIndex: resolveChatRequestActiveTurnIndex(request),
       sendStartedAt,
+      conversationId: context.identity.conversationId,
+      projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,
     })
     installTurnListeners(turnId)
     startResumePoll()

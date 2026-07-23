@@ -100,6 +100,13 @@ import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
+import {
+  captureTurnWorktreeSnapshot,
+  diffTurnWorktreeSnapshots,
+  disposeTurnWorktreeSnapshot,
+  type TurnWorktreeFileChange,
+  type TurnWorktreeSnapshot,
+} from './turn-worktree-snapshot'
 
 const CHAT_SEND_DEBUG_ENABLED =
   process.env.SOL_CHAT_DEBUG === '1' ||
@@ -311,6 +318,7 @@ interface ActiveTurn {
   phase: ActiveTurnPhase
   controlLease: SolAgentHostBrowserHarnessControlLease
   pendingPermissions: Map<string, { toolId?: string; request?: unknown }>
+  worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
 }
 
@@ -338,6 +346,13 @@ function isTurnSteerable(active: { phase: ActiveTurnPhase }): boolean {
 
 function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTerminalEventKind {
   return kind === 'turn.completed' || kind === 'turn.error'
+}
+
+function eventUsesProjectWorktree(kind: SolAgentEventKind): boolean {
+  return kind === 'file.patch.updated'
+    || kind === 'tool.started'
+    || kind === 'tool.output.delta'
+    || kind === 'tool.completed'
 }
 
 /**
@@ -523,6 +538,7 @@ export class ChatTurnService {
       turnId,
       now,
     })
+    const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId: request.requestId,
       conversationId: request.conversationId,
@@ -541,6 +557,15 @@ export class ChatTurnService {
       phase: 'starting',
       controlLease,
       pendingPermissions: new Map(),
+      worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch((error) => {
+        warnChatSendDebug('chat-turn-service:worktree-baseline-failed', {
+          requestId: request.requestId,
+          turnId,
+          projectPath: snapshotProjectPath,
+          message: error instanceof Error ? error.message : String(error),
+        })
+        return null
+      }),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
       }, HEARTBEAT_INTERVAL_MS),
@@ -633,6 +658,7 @@ export class ChatTurnService {
       request: { ...base.request, messages: [], activeTurnIndex },
     }
     const controlLease = createBrowserHarnessControlLease({ requestId, turnId, now })
+    const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId,
       conversationId: args.conversationId,
@@ -650,6 +676,7 @@ export class ChatTurnService {
       phase: 'running',
       controlLease,
       pendingPermissions: new Map(),
+      worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
       }, HEARTBEAT_INTERVAL_MS),
@@ -907,6 +934,13 @@ export class ChatTurnService {
     return this.journal.getFileChangesForTurn(turnId, projectPath)
   }
 
+  getConversationIdForTurn(turnId: string): string | null {
+    const normalizedTurnId = turnId.trim()
+    if (!normalizedTurnId) return null
+    return this.activeByTurnId.get(normalizedTurnId)?.conversationId
+      ?? this.journal.getTurnConversationId(normalizedTurnId)
+  }
+
   /** Resolve a stored image blob reference back to displayable bytes. */
   readChatBlob(refId: string): { mimeType: string; base64: string } | null {
     if (typeof refId !== 'string' || refId.length === 0) return null
@@ -1109,6 +1143,8 @@ export class ChatTurnService {
   }
 
   private async runAgentTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
+    await active.worktreeBaselinePromise
+    if (!this.activeByTurnId.has(active.turnId) || active.phase !== 'running') return
     const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
       await this.runRuntimeExtensionTurn(active, request, cwd, extension)
@@ -1349,7 +1385,7 @@ export class ChatTurnService {
       parentId: input.parentId,
       eventId: input.eventId,
       raw: input.raw,
-    })).map((solEvent) => solEvent.kind === 'file.patch.updated'
+    })).map((solEvent) => eventUsesProjectWorktree(solEvent.kind)
       ? {
           ...solEvent,
           payload: {
@@ -1403,7 +1439,7 @@ export class ChatTurnService {
       runId: active.runId,
       source: active.source,
       nextSeq: () => active.nextSeq++,
-    }).map((solEvent) => solEvent.kind === 'file.patch.updated'
+    }).map((solEvent) => eventUsesProjectWorktree(solEvent.kind)
       ? {
           ...solEvent,
           payload: {
@@ -1555,7 +1591,7 @@ export class ChatTurnService {
   }
 
   private endTurn(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
-    if (!this.activeByTurnId.has(active.turnId)) {
+    if (!this.activeByTurnId.has(active.turnId) || active.phase === 'ended') {
       warnChatSendDebug('chat-turn-service:end-turn-already-disposed', {
         requestId: active.requestId,
         turnId: active.turnId,
@@ -1565,6 +1601,89 @@ export class ChatTurnService {
       return
     }
     active.phase = 'ended'
+    void this.finalizeTurn(active, payload)
+  }
+
+  private async appendWorktreeSnapshotChanges(active: ActiveTurn): Promise<void> {
+    const before = await active.worktreeBaselinePromise
+    if (!before || !this.activeByTurnId.has(active.turnId)) return
+    let after: TurnWorktreeSnapshot | null = null
+    let snapshotChanges: TurnWorktreeFileChange[] = []
+    try {
+      after = await captureTurnWorktreeSnapshot(before.projectPath)
+      if (!after || !this.activeByTurnId.has(active.turnId)) return
+      snapshotChanges = await diffTurnWorktreeSnapshots(before, after)
+    } finally {
+      await Promise.all([
+        disposeTurnWorktreeSnapshot(before),
+        disposeTurnWorktreeSnapshot(after),
+      ])
+    }
+    if (snapshotChanges.length === 0) return
+
+    const existingPaths = new Set(
+      this.journal
+        .getFileChangesForTurn(active.turnId, before.projectPath)
+        .map((file) => file.path.replace(/\\/g, '/').replace(/^\/+/, '')),
+    )
+    const changes = snapshotChanges.filter((change) => !existingPaths.has(change.path))
+    if (changes.length === 0) return
+
+    const toolId = `turn-worktree:${active.turnId}`
+    const files = changes.map((change) => ({
+      path: change.path,
+      kind: change.kind,
+      linesAdded: change.linesAdded,
+      linesRemoved: change.linesRemoved,
+      patch: change.patch,
+      isBinary: change.isBinary,
+    }))
+    const inputs: RuntimeAgentCanonicalEventInput[] = [
+      {
+        kind: 'tool.completed',
+        status: 'completed',
+        parentId: toolId,
+        payload: {
+          toolId,
+          toolName: 'TurnWorktreeDiff',
+          label: files.length === 1 ? 'Edited 1 file' : `Edited ${files.length} files`,
+          args: {},
+          result: { success: { files } },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        },
+      },
+      ...files.map((file): RuntimeAgentCanonicalEventInput => ({
+        kind: 'file.patch.updated',
+        status: 'completed',
+        parentId: toolId,
+        payload: {
+          toolId,
+          toolName: 'TurnWorktreeDiff',
+          file,
+        },
+      })),
+    ]
+    this.appendCanonicalEventInputs(active, inputs)
+    logChatSendDebug('chat-turn-service:worktree-snapshot-changes', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      projectPath: before.projectPath,
+      fileCount: files.length,
+      paths: files.map((file) => file.path).slice(0, 25),
+    })
+  }
+
+  private async finalizeTurn(active: ActiveTurn, payload: BrowserShellChatEndPayload): Promise<void> {
+    try {
+      await this.appendWorktreeSnapshotChanges(active)
+    } catch (error) {
+      warnChatSendDebug('chat-turn-service:worktree-snapshot-diff-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        projectPath: active.request.context.identity.projectPath ?? active.cwd,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
     const status = turnStatusFromEnd(payload)
     const completedAt = Date.now()
     logChatSendDebug('chat-turn-service:end-turn', {
@@ -1888,6 +2007,9 @@ export class ChatTurnService {
       pendingPermissionCount: active.pendingPermissions.size,
     })
     this.releaseAgentControlledTabsAtTurnEnd(active)
+    void active.worktreeBaselinePromise
+      .then((snapshot) => disposeTurnWorktreeSnapshot(snapshot))
+      .catch(() => undefined)
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)

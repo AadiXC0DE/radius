@@ -63,7 +63,9 @@ export interface ProjectGitDiffPageUrlPayload {
   projectPath: string
   projectLabel?: string | null
   initialFilePath?: string | null
+  conversationId?: string | null
   turnId?: string | null
+  turnIndex?: number | null
   turnFiles?: ProjectGitDiffTurnFileMessage[] | null
   mode?: ProjectGitDiffMode | null
   baseBranch?: string | null
@@ -197,11 +199,13 @@ function normalizeProjectGitDiffTurnFilesForUrl(
   return files.flatMap((file) => {
     const path = typeof file.path === 'string' ? file.path.trim() : ''
     if (!path) return []
+    const projectPath = typeof file.projectPath === 'string' ? file.projectPath.trim() : ''
     const additions = Number(file.additions)
     const deletions = Number(file.deletions)
     const firstChangedLine = Number(file.firstChangedLine)
     return [{
       path,
+      ...(projectPath ? { projectPath } : {}),
       additions: Number.isFinite(additions) ? additions : 0,
       deletions: Number.isFinite(deletions) ? deletions : 0,
       ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),
@@ -345,8 +349,13 @@ export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload
   if (projectLabel) url.searchParams.set('projectLabel', projectLabel)
   const initialFilePath = payload.initialFilePath?.trim()
   if (initialFilePath) url.searchParams.set('initialFilePath', initialFilePath)
+  const conversationId = payload.conversationId?.trim()
+  if (conversationId) url.searchParams.set('conversationId', conversationId)
   const turnId = payload.turnId?.trim()
   if (turnId) url.searchParams.set('turnId', turnId)
+  if (Number.isSafeInteger(payload.turnIndex) && (payload.turnIndex ?? -1) >= 0) {
+    url.searchParams.set('turnIndex', String(payload.turnIndex))
+  }
   const turnFiles = encodeProjectGitDiffTurnFilesForUrl(payload.turnFiles)
   if (turnFiles) url.searchParams.set('turnFiles', turnFiles)
   const mode = normalizeProjectGitDiffMode(payload.mode)
@@ -362,7 +371,11 @@ export function buildSolCoreProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrl
     projectPath: payload.projectPath,
     projectLabel: payload.projectLabel?.trim() || null,
     initialFilePath: payload.initialFilePath?.trim() || null,
+    conversationId: payload.conversationId?.trim() || null,
     turnId: payload.turnId?.trim() || null,
+    turnIndex: Number.isSafeInteger(payload.turnIndex) && (payload.turnIndex ?? -1) >= 0
+      ? String(payload.turnIndex)
+      : null,
     turnFiles,
     mode: normalizeProjectGitDiffMode(payload.mode),
     baseBranch: payload.baseBranch?.trim() || null,
@@ -456,11 +469,19 @@ export function parseProjectGitDiffPageUrl(
     const projectPath = url.searchParams.get('projectPath')?.trim()
     if (!projectPath) return null
     const turnFiles = parseProjectGitDiffTurnFilesFromUrl(url.searchParams.get('turnFiles'))
+    const conversationId = url.searchParams.get('conversationId')?.trim() || null
+    const rawTurnIndex = url.searchParams.get('turnIndex')
+    const parsedTurnIndex = rawTurnIndex === null ? null : Number(rawTurnIndex)
+    const turnIndex = Number.isSafeInteger(parsedTurnIndex) && (parsedTurnIndex ?? -1) >= 0
+      ? parsedTurnIndex
+      : null
     return {
       projectPath,
       projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
       initialFilePath: url.searchParams.get('initialFilePath')?.trim() || null,
+      ...(conversationId ? { conversationId } : {}),
       turnId: url.searchParams.get('turnId')?.trim() || null,
+      ...(turnIndex !== null ? { turnIndex } : {}),
       ...(turnFiles ? { turnFiles } : {}),
       mode: normalizeProjectGitDiffMode(url.searchParams.get('mode')),
       baseBranch: url.searchParams.get('baseBranch')?.trim() || null,

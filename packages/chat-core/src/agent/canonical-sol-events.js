@@ -159,6 +159,9 @@ function inferPatchPathFromToolText(text) {
     return '';
 }
 function normalizePatchKind(value, payload) {
+    const kindRecord = recordPayload(value);
+    if (kindRecord)
+        return normalizePatchKind(kindRecord.type, payload);
     if (value === 'add' || value === 'added' || value === 'new')
         return 'add';
     if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed')
@@ -467,6 +470,9 @@ export function projectCanonicalSolEventToAgentEvents(event) {
                 toolLabel: stringPayload(event.payload.label, stringPayload(event.payload.toolName, 'Running tool')),
                 ...(event.payload.labelAuthoritative === true ? { labelAuthoritative: true } : {}),
                 args: event.payload.args,
+                ...(typeof event.payload.projectPath === 'string' && event.payload.projectPath.trim()
+                    ? { projectPath: event.payload.projectPath.trim() }
+                    : {}),
                 ...(event.kind === 'tool.output.delta'
                     ? { streamingOutput: stringPayload(event.payload.text) }
                     : {}),

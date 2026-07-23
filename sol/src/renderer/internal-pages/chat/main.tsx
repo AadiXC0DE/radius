@@ -386,6 +386,7 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
       projectPath: command.projectPath,
       projectLabel: command.projectLabel ?? null,
       turnId: command.turnId ?? null,
+      turnIndex: command.turnIndex ?? null,
       initialFilePath: command.initialFilePath ?? null,
       fileCount: command.files.length,
       filePaths: command.files.map((file) => file.path).slice(0, 25),
@@ -409,6 +410,7 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
 function reviewDiffFilesForCommand(context: ChatFileChangeSummaryActionContext) {
   return context.files.map((file) => ({
     path: file.path,
+    ...(typeof file.projectPath === 'string' ? { projectPath: file.projectPath } : {}),
     additions: file.additions,
     deletions: file.deletions,
     ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),
@@ -1607,6 +1609,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       projectPath,
       projectLabel: projectLabel ?? null,
       turnId,
+      turnIndex: context.run.turnIndex,
       initialFilePath: context.selectedFilePath ?? null,
       files,
     })

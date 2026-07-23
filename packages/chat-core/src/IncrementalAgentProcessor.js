@@ -782,7 +782,10 @@ export class IncrementalAgentProcessor {
             // the command/path the user is approving.
             item.status = 'pending';
             if (evt.args) {
-                item.payload = { args: evt.args };
+                item.payload = {
+                    args: evt.args,
+                    ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+                };
             }
             if (evt.permissionRequest) {
                 item.permissionRequest = evt.permissionRequest;
@@ -794,7 +797,10 @@ export class IncrementalAgentProcessor {
             // confirms the tool actually started executing.
             this.dispelPermissionRequest(item);
             if (evt.args) {
-                item.payload = { args: evt.args };
+                item.payload = {
+                    args: evt.args,
+                    ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+                };
             }
             // Retroactive bash classification: when a Bash tool's command arrives
             // (after the initial empty-args started event), classify it as
@@ -939,6 +945,9 @@ export class IncrementalAgentProcessor {
             const mergedArgs = { ...existingArgs, ...newArgs };
             item.payload = {
                 args: mergedArgs,
+                ...(evt.projectPath || existingPayload.projectPath
+                    ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+                    : {}),
                 result: evt.result,
                 ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
             };
@@ -955,6 +964,9 @@ export class IncrementalAgentProcessor {
             const mergedArgs = { ...existingArgs, ...newArgs };
             item.payload = {
                 args: mergedArgs,
+                ...(evt.projectPath || existingPayload.projectPath
+                    ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+                    : {}),
                 ...(evt.result !== undefined
                     ? { result: evt.result }
                     : existingPayload.result !== undefined

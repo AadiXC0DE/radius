@@ -6,7 +6,8 @@ import {
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
 
-type CodexFileChange = { path?: string; kind?: string; diff?: string }
+type CodexFileChangeKind = string | { type?: string }
+type CodexFileChange = { path?: string; kind?: CodexFileChangeKind; diff?: string }
 
 type CodexItem = {
   id?: string
@@ -225,6 +226,45 @@ function countContentLines(content?: string): number {
   return content.endsWith('\n') ? content.slice(0, -1).split('\n').length : content.split('\n').length
 }
 
+function codexFileChangeKind(change?: CodexFileChange): string {
+  const kind = change?.kind
+  if (typeof kind === 'string') return kind
+  return typeof kind?.type === 'string' ? kind.type : ''
+}
+
+function splitPatchContentLines(content: string): string[] {
+  if (!content) return []
+  const withoutFinalNewline = content.endsWith('\n') ? content.slice(0, -1) : content
+  return withoutFinalNewline.split('\n')
+}
+
+function patchPathLabel(path: string, prefix: 'a' | 'b'): string {
+  const normalizedPath = path.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\t/g, ' ')
+  return `${prefix}/${normalizedPath || 'unknown'}`
+}
+
+function createFullFilePatch(path: string, kind: 'add' | 'delete', content: string): string {
+  const lines = splitPatchContentLines(content)
+  const oldPath = kind === 'add' ? '/dev/null' : patchPathLabel(path, 'a')
+  const newPath = kind === 'delete' ? '/dev/null' : patchPathLabel(path, 'b')
+  const oldRange = kind === 'add' ? '0,0' : `1,${lines.length}`
+  const newRange = kind === 'delete' ? '0,0' : `1,${lines.length}`
+  const bodyPrefix = kind === 'add' ? '+' : '-'
+  const header = [
+    `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
+    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
+    `--- ${oldPath}`,
+    `+++ ${newPath}`,
+  ]
+  const hunk = lines.length > 0
+    ? [
+        `@@ -${oldRange} +${newRange} @@`,
+        ...lines.map((line) => `${bodyPrefix}${line}`),
+      ]
+    : []
+  return [...header, ...hunk, ''].join('\n')
+}
+
 function summarizeFileChange(change?: CodexFileChange): {
   hasUnifiedPatch: boolean
   contentLikeDiff: string
@@ -235,7 +275,7 @@ function summarizeFileChange(change?: CodexFileChange): {
   const diffString = change?.diff
   const hasUnifiedPatch = isUnifiedPatch(diffString)
   const contentLikeDiff = diffString && !hasUnifiedPatch ? diffString : ''
-  const isDelete = change?.kind === 'delete'
+  const isDelete = codexFileChangeKind(change) === 'delete'
 
   if (hasUnifiedPatch) {
     const { additions, deletions } = summarizeDiff(diffString)
@@ -255,16 +295,23 @@ function normalizeFileChangeForDisplay(change: CodexFileChange) {
   const diffString = change.diff
   const { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions } =
     summarizeFileChange(change)
+  const isNewFile = codexFileChangeKind(change) === 'add' || Boolean(contentLikeDiff && !isDelete)
+  const kind = isDelete ? 'delete' : isNewFile ? 'add' : 'modify'
+  const patch = hasUnifiedPatch
+    ? diffString
+    : contentLikeDiff && kind !== 'modify'
+      ? createFullFilePatch(change.path ?? 'unknown', kind, contentLikeDiff)
+      : undefined
 
   return {
     path: change.path ?? 'unknown',
-    kind: change.kind === 'add' || change.kind === 'delete' ? change.kind : 'modify',
-    ...(hasUnifiedPatch ? { patch: diffString, diffString, diff: diffString } : {}),
+    kind,
+    ...(patch ? { patch, diffString: patch, diff: patch } : {}),
     ...(contentLikeDiff && isDelete ? { beforeFullFileContent: contentLikeDiff } : {}),
     ...(contentLikeDiff && !isDelete ? { afterFullFileContent: contentLikeDiff } : {}),
     linesAdded: additions,
     linesRemoved: deletions,
-    newFile: change.kind === 'add' || Boolean(contentLikeDiff && !isDelete),
+    newFile: isNewFile,
   }
 }
 

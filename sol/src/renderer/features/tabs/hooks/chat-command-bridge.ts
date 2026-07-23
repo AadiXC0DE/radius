@@ -142,6 +142,7 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       projectPath: command.projectPath,
       projectLabel: command.projectLabel ?? null,
       turnId: command.turnId ?? null,
+      turnIndex: command.turnIndex ?? null,
       initialFilePath: command.initialFilePath ?? null,
       fileCount: command.files.length,
       filePaths: command.files.map((file) => file.path).slice(0, 25),
@@ -231,11 +232,13 @@ function toReviewDiffFiles(value: unknown): ChatPageReviewDiffFile[] {
     const record = toMessagePayload(item)
     const path = typeof record.path === 'string' ? record.path.trim() : ''
     if (!path) return []
+    const projectPath = typeof record.projectPath === 'string' ? record.projectPath.trim() : ''
     const additions = Number(record.additions)
     const deletions = Number(record.deletions)
     const firstChangedLine = Number(record.firstChangedLine)
     return [{
       path,
+      ...(projectPath ? { projectPath } : {}),
       additions: Number.isFinite(additions) ? additions : 0,
       deletions: Number.isFinite(deletions) ? deletions : 0,
       ...(typeof record.displayDiffContent === 'string' ? { displayDiffContent: record.displayDiffContent } : {}),
@@ -418,6 +421,9 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       projectPath: typeof message.projectPath === 'string' ? message.projectPath : null,
       projectLabel: typeof message.projectLabel === 'string' ? message.projectLabel : null,
       turnId: typeof message.turnId === 'string' ? message.turnId : null,
+      turnIndex: typeof message.turnIndex === 'number' && Number.isSafeInteger(message.turnIndex) && message.turnIndex >= 0
+        ? message.turnIndex
+        : null,
       initialFilePath: typeof message.initialFilePath === 'string' ? message.initialFilePath : null,
       files: toReviewDiffFiles(message.files),
     }
@@ -1046,6 +1052,7 @@ export function installChatCommandBridge(
     try {
       const hydrated = await hydrateBrowserShellChatTurnJournal({
         conversationId: selected.conversation.id,
+        projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,
         scopeId: context.identity.scopeId,
         sessionId: context.identity.sessionId,
       })
@@ -1685,6 +1692,7 @@ export function installChatCommandBridge(
             logChatSendDebug('chat-bridge:review-diff-turn-files-posted', {
               tabId,
               projectPath: payload.projectPath,
+              conversationId: payload.conversationId ?? null,
               turnId: payload.turnId ?? null,
               fileCount: payload.files.length,
               attempt,
@@ -1699,6 +1707,7 @@ export function installChatCommandBridge(
       warnChatSendDebug('chat-bridge:review-diff-turn-files-post-failed', {
         tabId,
         projectPath: payload.projectPath,
+        conversationId: payload.conversationId ?? null,
         turnId: payload.turnId ?? null,
         fileCount: payload.files.length,
       })
@@ -1938,11 +1947,14 @@ export function installChatCommandBridge(
       const browserTabId = session.identity.browserTabId
       const turnId = command.turnId?.trim() || null
       const initialFilePath = command.initialFilePath?.trim() || null
+      const conversationId = session.identity.conversation.id
       const projectLabel = command.projectLabel ?? session.context.identity.projectLabel ?? null
       const diffUrl = buildSolCoreProjectGitDiffPageUrl({
         projectPath,
         projectLabel,
+        conversationId,
         turnId,
+        turnIndex: command.turnIndex,
         initialFilePath,
         turnFiles: command.files,
       })
@@ -1951,6 +1963,7 @@ export function installChatCommandBridge(
         browserTabId,
         projectPath,
         projectLabel,
+        conversationId,
         turnId,
         initialFilePath,
         diffUrl,
@@ -1963,6 +1976,7 @@ export function installChatCommandBridge(
           browserTabId,
           tabId,
           projectPath,
+          conversationId,
           turnId,
           fileCount: command.files.length,
         })
@@ -1970,6 +1984,7 @@ export function installChatCommandBridge(
         setProjectGitDiffTabStatsFromFiles(tabId, command.files)
         void postReviewDiffTurnFilesToSplit(tabId, {
           projectPath,
+          conversationId,
           turnId,
           files: command.files,
         })
@@ -1978,6 +1993,7 @@ export function installChatCommandBridge(
           chatId: command.chatId,
           browserTabId,
           projectPath,
+          conversationId,
           turnId,
           message: error instanceof Error ? error.message : String(error),
         })

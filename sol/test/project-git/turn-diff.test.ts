@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import type { ChatTurnFileChangeRecord } from '../../src/main/lib/chat/chat-turn-journal.ts'
+import {
+  enumerateTurnDiff,
+  readTurnDiffFiles,
+  type TurnDiffDataSource,
+} from '../../src/main/lib/project-git/turn-diff.ts'
+
+function fileChange({
+  conversationTurnId,
+  projectPath,
+  path,
+  patch,
+  seq = 1,
+  status = 'modified',
+  additions = 1,
+  deletions = 1,
+  toolId,
+}: {
+  conversationTurnId: string
+  projectPath: string
+  path: string
+  patch: string
+  seq?: number
+  status?: ChatTurnFileChangeRecord['status']
+  additions?: number
+  deletions?: number
+  toolId?: string
+}): ChatTurnFileChangeRecord {
+  return {
+    turnId: conversationTurnId,
+    seq,
+    eventId: `${conversationTurnId}:${seq}:${path}`,
+    runId: `run:${conversationTurnId}`,
+    projectPath,
+    toolId: toolId ?? `tool:${seq}`,
+    path,
+    status,
+    additions,
+    deletions,
+    patch,
+    displayDiff: null,
+    firstChangedLine: 1,
+    isBinary: false,
+    createdAt: seq,
+  }
+}
+
+function dataSource({
+  owners,
+  records,
+  requestedProjects = [],
+}: {
+  owners: Record<string, string>
+  records: ChatTurnFileChangeRecord[]
+  requestedProjects?: string[]
+}): TurnDiffDataSource {
+  return {
+    getConversationIdForTurn: (turnId) => owners[turnId] ?? null,
+    getFileChangesForTurn: (turnId, projectPath) => {
+      requestedProjects.push(projectPath)
+      return records.filter((record) => record.turnId === turnId && record.projectPath === projectPath)
+    },
+  }
+}
+
+const PATCH_A = [
+  'diff --git a/src/a.ts b/src/a.ts',
+  '--- a/src/a.ts',
+  '+++ b/src/a.ts',
+  '@@ -1 +1 @@',
+  '-old a',
+  '+new a',
+].join('\n')
+
+const PATCH_B = [
+  'diff --git a/src/b.ts b/src/b.ts',
+  '--- a/src/b.ts',
+  '+++ b/src/b.ts',
+  '@@ -1 +1 @@',
+  '-old b',
+  '+new b',
+].join('\n')
+
+const DELETE_PATCH = [
+  'diff --git a/test.md b/test.md',
+  'deleted file mode 100644',
+  '--- a/test.md',
+  '+++ /dev/null',
+  '@@ -1,2 +0,0 @@',
+  '-# Test',
+  '-Delete me',
+].join('\n')
+
+test('turn diff validates conversation ownership and reads only the requested project', async () => {
+  const requestedProjects: string[] = []
+  const source = dataSource({
+    owners: { 'turn-1': 'conversation-a' },
+    records: [
+      fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/a.ts', patch: PATCH_A }),
+      fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/b', path: 'src/b.ts', patch: PATCH_B }),
+    ],
+    requestedProjects,
+  })
+
+  const response = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-1', source)
+
+  assert.equal(response.success, true)
+  if (!response.success) return
+  assert.equal(response.conversationId, 'conversation-a')
+  assert.equal(response.turnId, 'turn-1')
+  assert.deepEqual(response.files.map((file) => file.path), ['src/a.ts'])
+  assert.deepEqual(requestedProjects, ['/project/a'])
+
+  const bodies = await readTurnDiffFiles('/project/a', 'conversation-a', 'turn-1', [{
+    path: 'src/a.ts',
+    mode: 'branch',
+    baseBlobOid: null,
+    currentBlobOid: null,
+  }], source)
+  assert.equal(bodies.success, true)
+  assert.equal(bodies.files[0]?.success, true)
+  if (bodies.files[0]?.success) assert.equal(bodies.files[0].patch, PATCH_A)
+})
+
+test('turn diff rejects a turn owned by another conversation without reading file changes', async () => {
+  const requestedProjects: string[] = []
+  const source = dataSource({
+    owners: { 'turn-1': 'conversation-a' },
+    records: [
+      fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/a.ts', patch: PATCH_A }),
+    ],
+    requestedProjects,
+  })
+
+  const response = await enumerateTurnDiff('/project/a', 'conversation-b', 'turn-1', source)
+
+  assert.equal(response.success, false)
+  if (response.success) return
+  assert.equal(response.errorType, 'turn-conversation-mismatch')
+  assert.match(response.error, /different chat conversation/i)
+  assert.deepEqual(requestedProjects, [])
+})
+
+test('turn diff remains pinned when the same conversation has a newer turn', async () => {
+  const source = dataSource({
+    owners: {
+      'turn-1': 'conversation-a',
+      'turn-2': 'conversation-a',
+    },
+    records: [
+      fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/a.ts', patch: PATCH_A }),
+      fileChange({ conversationTurnId: 'turn-2', projectPath: '/project/a', path: 'src/b.ts', patch: PATCH_B }),
+    ],
+  })
+
+  const original = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-1', source)
+  const newer = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-2', source)
+
+  assert.equal(original.success, true)
+  assert.equal(newer.success, true)
+  if (!original.success || !newer.success) return
+  assert.deepEqual(original.files.map((file) => file.path), ['src/a.ts'])
+  assert.deepEqual(newer.files.map((file) => file.path), ['src/b.ts'])
+})
+
+test('turn diff renders a terminal-driven deleted file from its captured patch', async () => {
+  const source = dataSource({
+    owners: { 'turn-delete': 'conversation-a' },
+    records: [fileChange({
+      conversationTurnId: 'turn-delete',
+      projectPath: '/project/a',
+      path: 'test.md',
+      patch: DELETE_PATCH,
+      status: 'deleted',
+      additions: 0,
+      deletions: 2,
+    })],
+  })
+
+  const summary = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-delete', source)
+  assert.equal(summary.success, true)
+  if (!summary.success) return
+  assert.deepEqual(summary.files.map((file) => ({
+    path: file.path,
+    status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
+  })), [{ path: 'test.md', status: 'deleted', additions: 0, deletions: 2 }])
+
+  const body = await readTurnDiffFiles('/project/a', 'conversation-a', 'turn-delete', [{
+    path: 'test.md',
+    mode: 'branch',
+    baseBlobOid: null,
+    currentBlobOid: null,
+  }], source)
+  assert.equal(body.files[0]?.success, true)
+  if (body.files[0]?.success) assert.equal(body.files[0].patch, DELETE_PATCH)
+})
+
+test('turn diff prefers the worktree snapshot over a conflicting provider record', async () => {
+  const source = dataSource({
+    owners: { 'turn-delete': 'conversation-a' },
+    records: [
+      fileChange({
+        conversationTurnId: 'turn-delete',
+        projectPath: '/project/a',
+        path: 'test.md',
+        patch: 'diff --git a/test.md b/test.md\nnew file mode 100644\n--- /dev/null\n+++ b/test.md\n+# Test',
+        status: 'added',
+        additions: 1,
+        deletions: 0,
+        seq: 1,
+        toolId: 'provider-tool',
+      }),
+      fileChange({
+        conversationTurnId: 'turn-delete',
+        projectPath: '/project/a',
+        path: 'test.md',
+        patch: DELETE_PATCH,
+        status: 'deleted',
+        additions: 0,
+        deletions: 2,
+        seq: 2,
+        toolId: 'turn-worktree:turn-delete',
+      }),
+    ],
+  })
+
+  const summary = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-delete', source)
+  assert.equal(summary.success, true)
+  if (!summary.success) return
+  assert.deepEqual(summary.files.map((file) => ({
+    path: file.path,
+    status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
+  })), [{ path: 'test.md', status: 'deleted', additions: 0, deletions: 2 }])
+
+  const body = await readTurnDiffFiles('/project/a', 'conversation-a', 'turn-delete', [{
+    path: 'test.md',
+    mode: 'branch',
+    baseBlobOid: null,
+    currentBlobOid: null,
+  }], source)
+  assert.equal(body.files[0]?.success, true)
+  if (body.files[0]?.success) assert.equal(body.files[0].patch, DELETE_PATCH)
+})
+
+test('turn diff reports an unknown persisted turn explicitly', async () => {
+  const source = dataSource({ owners: {}, records: [] })
+  const response = await enumerateTurnDiff('/project/a', 'conversation-a', 'missing-turn', source)
+
+  assert.equal(response.success, false)
+  if (response.success) return
+  assert.equal(response.errorType, 'turn-not-found')
+})

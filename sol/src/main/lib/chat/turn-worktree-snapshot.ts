@@ -1,0 +1,289 @@
+import { execFile } from 'node:child_process'
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+
+import { findGitRoot, isBinaryPatchSection } from '../project-git/iso-git'
+
+const GIT_TIMEOUT_MS = 15_000
+const GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024
+const MAX_TURN_CHANGED_FILES = 500
+
+interface SnapshotWorktreeEntry {
+  present: boolean
+  snapshotPath?: string
+}
+
+export interface TurnWorktreeSnapshot {
+  projectPath: string
+  gitRoot: string
+  scopePrefix: string | null
+  tempDir: string
+  indexPath: string | null
+  worktreeEntries: Map<string, SnapshotWorktreeEntry>
+}
+
+export interface TurnWorktreeFileChange {
+  path: string
+  kind: 'add' | 'modify' | 'delete'
+  linesAdded: number
+  linesRemoved: number
+  patch: string
+  isBinary: boolean
+}
+
+interface GitCommandResult {
+  stdout: Buffer
+  exitCode: number
+}
+
+interface GitCommandOptions {
+  env?: NodeJS.ProcessEnv
+  allowExitCodeOne?: boolean
+}
+
+function runGitBuffer(
+  gitRoot: string,
+  args: string[],
+  options: GitCommandOptions = {},
+): Promise<GitCommandResult> {
+  return new Promise((resolve, reject) => {
+    execFile('git', ['-C', gitRoot, ...args], {
+      encoding: 'buffer',
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: GIT_OUTPUT_MAX_BYTES,
+      env: options.env ?? process.env,
+    }, (error, stdout) => {
+      const exitCode = typeof error?.code === 'number' ? error.code : error ? 1 : 0
+      if (error && !(options.allowExitCodeOne && exitCode === 1)) {
+        reject(error)
+        return
+      }
+      resolve({ stdout: Buffer.from(stdout), exitCode })
+    })
+  })
+}
+
+async function runGitText(
+  gitRoot: string,
+  args: string[],
+  options: GitCommandOptions = {},
+): Promise<string> {
+  return (await runGitBuffer(gitRoot, args, options)).stdout.toString('utf8')
+}
+
+function gitScopePrefix(gitRoot: string, projectPath: string): string | null | undefined {
+  const rawRelative = relative(gitRoot, projectPath)
+  if (rawRelative === '') return null
+  if (isAbsolute(rawRelative) || rawRelative === '..' || rawRelative.startsWith(`..${sep}`)) return undefined
+  return rawRelative.split(sep).join('/')
+}
+
+function toProjectRelativePath(path: string, scopePrefix: string | null): string | null {
+  const normalized = path.replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!normalized || normalized === scopePrefix) return null
+  if (!scopePrefix) return normalized
+  return normalized.startsWith(`${scopePrefix}/`)
+    ? normalized.slice(scopePrefix.length + 1)
+    : null
+}
+
+function toGitPath(path: string, scopePrefix: string | null): string {
+  return scopePrefix ? `${scopePrefix}/${path}` : path
+}
+
+function parseStatusPaths(output: string, scopePrefix: string | null): string[] {
+  const paths: string[] = []
+  for (const record of output.split('\0')) {
+    if (record.length < 4) continue
+    const path = toProjectRelativePath(record.slice(3), scopePrefix)
+    if (path) paths.push(path)
+  }
+  return Array.from(new Set(paths))
+}
+
+async function copyWorktreeEntry(
+  projectPath: string,
+  tempDir: string,
+  path: string,
+): Promise<SnapshotWorktreeEntry> {
+  const sourcePath = join(projectPath, ...path.split('/'))
+  try {
+    const stat = await lstat(sourcePath)
+    if (!stat.isFile() && !stat.isSymbolicLink()) return { present: false }
+    const snapshotPath = join(tempDir, 'worktree', ...path.split('/'))
+    await mkdir(dirname(snapshotPath), { recursive: true })
+    const content = stat.isSymbolicLink()
+      ? Buffer.from(await readlink(sourcePath), 'utf8')
+      : await readFile(sourcePath)
+    await writeFile(snapshotPath, content)
+    return { present: true, snapshotPath }
+  } catch {
+    return { present: false }
+  }
+}
+
+async function copyGitIndex(gitRoot: string, tempDir: string): Promise<string | null> {
+  try {
+    const rawIndexPath = (await runGitText(gitRoot, ['rev-parse', '--git-path', 'index'])).trim()
+    if (!rawIndexPath) return null
+    const sourcePath = isAbsolute(rawIndexPath) ? rawIndexPath : join(gitRoot, rawIndexPath)
+    const indexPath = join(tempDir, 'index')
+    await writeFile(indexPath, await readFile(sourcePath))
+    return indexPath
+  } catch {
+    return null
+  }
+}
+
+export async function captureTurnWorktreeSnapshot(
+  rawProjectPath: string,
+): Promise<TurnWorktreeSnapshot | null> {
+  const projectPath = rawProjectPath.trim()
+  if (!projectPath) return null
+  const gitRoot = await findGitRoot(projectPath)
+  if (!gitRoot) return null
+  const scopePrefix = gitScopePrefix(gitRoot, projectPath)
+  if (scopePrefix === undefined) return null
+
+  const tempDir = await mkdtemp(join(tmpdir(), 'sol-turn-worktree-'))
+  try {
+    const scopePath = scopePrefix ?? '.'
+    const status = await runGitText(gitRoot, [
+      '-c',
+      'status.renames=false',
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--',
+      scopePath,
+    ])
+    const worktreeEntries = new Map<string, SnapshotWorktreeEntry>()
+    const paths = parseStatusPaths(status, scopePrefix).slice(0, MAX_TURN_CHANGED_FILES)
+    for (const path of paths) {
+      worktreeEntries.set(path, await copyWorktreeEntry(projectPath, tempDir, path))
+    }
+    const indexPath = await copyGitIndex(gitRoot, tempDir)
+    return { projectPath, gitRoot, scopePrefix, tempDir, indexPath, worktreeEntries }
+  } catch (error) {
+    await rm(tempDir, { recursive: true, force: true })
+    throw error
+  }
+}
+
+async function snapshotFileContent(
+  snapshot: TurnWorktreeSnapshot,
+  path: string,
+): Promise<Buffer | null | undefined> {
+  const worktreeEntry = snapshot.worktreeEntries.get(path)
+  if (worktreeEntry) {
+    if (!worktreeEntry.present || !worktreeEntry.snapshotPath) return null
+    return await readFile(worktreeEntry.snapshotPath)
+  }
+  if (!snapshot.indexPath) return null
+  try {
+    const result = await runGitBuffer(snapshot.gitRoot, ['show', `:${toGitPath(path, snapshot.scopePrefix)}`], {
+      env: { ...process.env, GIT_INDEX_FILE: snapshot.indexPath, GIT_OPTIONAL_LOCKS: '0' },
+    })
+    return result.stdout
+  } catch {
+    return null
+  }
+}
+
+function countPatchLines(patch: string, prefix: '+' | '-'): number {
+  let count = 0
+  for (const line of patch.split('\n')) {
+    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue
+    if (line.startsWith(prefix)) count += 1
+  }
+  return count
+}
+
+function normalizeNoIndexPatch(patch: string, path: string): string {
+  const escapedPath = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return patch
+    .replace(new RegExp(`^diff --git a/[ab]/${escapedPath} b/[ab]/${escapedPath}$`, 'm'), `diff --git a/${path} b/${path}`)
+    .replace(new RegExp(`^--- a/[ab]/${escapedPath}$`, 'm'), `--- a/${path}`)
+    .replace(new RegExp(`^\\+\\+\\+ b/[ab]/${escapedPath}$`, 'm'), `+++ b/${path}`)
+}
+
+async function createPatch(
+  tempDir: string,
+  path: string,
+  beforeContent: Buffer | null,
+  afterContent: Buffer | null,
+): Promise<string> {
+  const beforePath = join(tempDir, 'a', ...path.split('/'))
+  const afterPath = join(tempDir, 'b', ...path.split('/'))
+  if (beforeContent !== null) {
+    await mkdir(dirname(beforePath), { recursive: true })
+    await writeFile(beforePath, beforeContent)
+  }
+  if (afterContent !== null) {
+    await mkdir(dirname(afterPath), { recursive: true })
+    await writeFile(afterPath, afterContent)
+  }
+  const beforeArg = beforeContent === null ? '/dev/null' : `a/${path}`
+  const afterArg = afterContent === null ? '/dev/null' : `b/${path}`
+  const result = await runGitBuffer(tempDir, [
+    'diff',
+    '--no-index',
+    '--no-ext-diff',
+    '--binary',
+    '--full-index',
+    '--unified=3',
+    '--',
+    beforeArg,
+    afterArg,
+  ], { allowExitCodeOne: true })
+  return normalizeNoIndexPatch(result.stdout.toString('utf8'), path)
+}
+
+export async function diffTurnWorktreeSnapshots(
+  before: TurnWorktreeSnapshot,
+  after: TurnWorktreeSnapshot,
+): Promise<TurnWorktreeFileChange[]> {
+  if (
+    before.gitRoot !== after.gitRoot ||
+    before.projectPath !== after.projectPath ||
+    before.scopePrefix !== after.scopePrefix
+  ) {
+    return []
+  }
+
+  const paths = Array.from(new Set([
+    ...before.worktreeEntries.keys(),
+    ...after.worktreeEntries.keys(),
+  ])).sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }))
+  const compareDir = await mkdtemp(join(tmpdir(), 'sol-turn-worktree-diff-'))
+  try {
+    const changes: TurnWorktreeFileChange[] = []
+    for (const path of paths.slice(0, MAX_TURN_CHANGED_FILES)) {
+      const beforeContent = await snapshotFileContent(before, path)
+      const afterContent = await snapshotFileContent(after, path)
+      if (beforeContent === undefined || afterContent === undefined) continue
+      if (beforeContent !== null && afterContent !== null && beforeContent.equals(afterContent)) continue
+      if (beforeContent === null && afterContent === null) continue
+      const patch = await createPatch(compareDir, path, beforeContent, afterContent)
+      if (!patch) continue
+      changes.push({
+        path,
+        kind: beforeContent === null ? 'add' : afterContent === null ? 'delete' : 'modify',
+        linesAdded: countPatchLines(patch, '+'),
+        linesRemoved: countPatchLines(patch, '-'),
+        patch,
+        isBinary: isBinaryPatchSection(patch),
+      })
+    }
+    return changes
+  } finally {
+    await rm(compareDir, { recursive: true, force: true })
+  }
+}
+
+export async function disposeTurnWorktreeSnapshot(snapshot: TurnWorktreeSnapshot | null): Promise<void> {
+  if (!snapshot) return
+  await rm(snapshot.tempDir, { recursive: true, force: true })
+}
