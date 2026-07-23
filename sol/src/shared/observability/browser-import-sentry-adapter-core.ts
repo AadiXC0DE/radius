@@ -28,6 +28,31 @@ export type BrowserImportTelemetryAttributes = Record<
   string | number | boolean | null | undefined
 >
 
+const REDACTED_IMPORT_PATH = '[redacted browser import path]'
+
+function redactSensitiveValues(value: string, sensitivePaths: readonly string[]): string {
+  return [...new Set(sensitivePaths.filter((path) => path.length > 0))]
+    .sort((left, right) => right.length - left.length)
+    .reduce((redacted, path) => redacted.replaceAll(path, REDACTED_IMPORT_PATH), value)
+}
+
+export function redactBrowserImportError(
+  error: unknown,
+  sensitivePaths: readonly string[],
+): unknown {
+  if (sensitivePaths.length === 0) return error
+  if (!(error instanceof Error)) {
+    return redactSensitiveValues(String(error), sensitivePaths)
+  }
+
+  const redacted = new Error(redactSensitiveValues(error.message, sensitivePaths))
+  redacted.name = error.name
+  if (error.stack) {
+    redacted.stack = redactSensitiveValues(error.stack, sensitivePaths)
+  }
+  return redacted
+}
+
 export function buildBrowserImportTelemetryAttributes(
   sourceBrowser: BrowserImportSource,
   stores: BrowserShellProfileImportStores,
@@ -76,12 +101,13 @@ export function logBrowserImportFailure(
   stage: BrowserImportTelemetryStage,
   error: unknown,
   attributes: BrowserImportTelemetryAttributes,
+  sensitivePaths: readonly string[] = [],
 ): void {
   captureTelemetryError(
     client,
     'browser-import',
     eventName(sourceBrowser, stage, 'failed'),
     attributes,
-    error,
+    redactBrowserImportError(error, sensitivePaths),
   )
 }

@@ -7,6 +7,7 @@ import {
   buildBrowserImportTelemetryAttributes,
   logBrowserImportFailure,
   logBrowserImportStage,
+  redactBrowserImportError,
   type BrowserImportTelemetryStage,
 } from '../../src/shared/observability/browser-import-sentry-adapter-core.ts'
 import type { BrowserImportSource } from '../../src/shared/profiles/types.ts'
@@ -117,6 +118,40 @@ describe('browser import Sentry telemetry', () => {
     assert.deepEqual(calls.messages, [])
   })
 
+  test('redacts sensitive source paths from exception messages and stacks', () => {
+    const archivePath = '/Users/alice/Downloads/Safari Export.zip'
+    const error = new Error(`Safari export archive was not found at ${archivePath}.`)
+    error.stack = `Error: Safari export archive was not found at ${archivePath}.\n    at ${archivePath}:1:1`
+
+    const redacted = redactBrowserImportError(error, [archivePath])
+
+    assert.ok(redacted instanceof Error)
+    assert.equal(redacted.name, 'Error')
+    assert.doesNotMatch(redacted.message, /Users\/alice/)
+    assert.doesNotMatch(redacted.stack ?? '', /Users\/alice/)
+    assert.match(redacted.message, /\[redacted browser import path\]/)
+  })
+
+  test('sends only the redacted Error to Sentry', () => {
+    const { calls, client } = createClient()
+    const archivePath = '/Users/alice/Downloads/Safari Export.zip'
+    const error = new Error(`Could not read ${archivePath}`)
+
+    logBrowserImportFailure(
+      client,
+      'safari',
+      'archive-read',
+      error,
+      { sourceBrowser: 'safari', requestedSurfaces: 'bookmarks' },
+      [archivePath],
+    )
+
+    const captured = calls.exceptions[0] as { error: Error }
+    assert.notEqual(captured.error, error)
+    assert.doesNotMatch(captured.error.message, /Users\/alice/)
+    assert.match(captured.error.message, /\[redacted browser import path\]/)
+  })
+
   test('falls back to a Sentry message when a failure is not an Error object', () => {
     const { calls, client } = createClient()
     const attributes = { sourceBrowser: 'brave', requestedSurfaces: 'extensions' }
@@ -150,7 +185,7 @@ describe('browser import Sentry telemetry', () => {
     const safariArchive = readFileSync(join(importDir, 'safari-archive-import.ts'), 'utf8')
 
     assert.match(orchestrator, /captureBrowserImportStage\(input\.sourceBrowser, importStage, options\)/)
-    assert.match(orchestrator, /captureBrowserImportFailure\(input\.sourceBrowser, importStage, options, error\)/)
+    assert.match(orchestrator, /captureBrowserImportFailure\(input\.sourceBrowser, importStage, options, error/)
     assert.match(orchestrator, /captureBrowserImportStage\(input\.sourceBrowser, 'complete', options/)
     for (const stage of ['archive-read', 'bookmarks-import', 'history-import', 'passwords-import']) {
       assert.match(safariArchive, new RegExp(`['"]${stage}['"]`))

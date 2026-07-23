@@ -489,7 +489,9 @@ export async function importSafariArchiveToProfile(options: {
   try {
     archive = readSafariArchive(options.archivePath)
   } catch (error) {
-    captureBrowserImportFailure('safari', 'archive-read', options.stores, error)
+    captureBrowserImportFailure('safari', 'archive-read', options.stores, error, {
+      sensitivePaths: [options.archivePath],
+    })
     throw error
   }
   const imported: BrowserImportSurface[] = []
@@ -514,7 +516,9 @@ export async function importSafariArchiveToProfile(options: {
       if (result.importedCount > 0) imported.push('passwords')
       warnings.push(...result.warnings)
     } catch (error) {
-      captureBrowserImportFailure('safari', 'passwords-import', options.stores, error)
+      captureBrowserImportFailure('safari', 'passwords-import', options.stores, error, {
+        sensitivePaths: [options.archivePath],
+      })
       counts.passwords = 0
       warnings.push(error instanceof Error ? error.message : String(error))
     }

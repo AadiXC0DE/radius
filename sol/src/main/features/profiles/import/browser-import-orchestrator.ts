@@ -87,6 +87,11 @@ function isChromiumSource(source: BrowserImportSource): source is Extract<Browse
   return source === 'arc' || source === 'dia' || source === 'chrome' || source === 'brave'
 }
 
+function sensitiveImportPaths(input: ImportBrowserProfileInput): string[] {
+  return [input.sourceProfilePath, input.sourceUserDataPath]
+    .filter((path): path is string => typeof path === 'string' && path.length > 0)
+}
+
 function buildInitialSummary(
   input: ImportBrowserProfileInput,
   options: BrowserShellProfileImportStores,
@@ -302,13 +307,7 @@ async function importSafariArchive(
 ): Promise<void> {
   if (input.sourceBrowser !== 'safari') return
 
-  const stores = {
-    ...(summary.stores ?? {}),
-    // Safari archive passwords are already converted from Passwords.csv here.
-    // Avoid the native Safari profile-data password path, which can report all
-    // exported rows as skipped without writing them to Sol's password store.
-    passwords: summary.stores?.passwords === true,
-  }
+  const stores = summary.stores ?? {}
 
   captureBrowserImportStage(input.sourceBrowser, 'archive-import', stores)
   let result: Awaited<ReturnType<typeof importSafariArchiveToProfile>>
@@ -319,7 +318,9 @@ async function importSafariArchive(
       stores,
     })
   } catch (error) {
-    captureBrowserImportFailure(input.sourceBrowser, 'archive-import', stores, error)
+    captureBrowserImportFailure(input.sourceBrowser, 'archive-import', stores, error, {
+      sensitivePaths: sensitiveImportPaths(input),
+    })
     throw error
   }
 
@@ -331,7 +332,9 @@ async function importSafariArchive(
   try {
     await importCookies(input, profile, summary)
   } catch (error) {
-    captureBrowserImportFailure(input.sourceBrowser, 'cookies-import', stores, error)
+    captureBrowserImportFailure(input.sourceBrowser, 'cookies-import', stores, error, {
+      sensitivePaths: sensitiveImportPaths(input),
+    })
     throw error
   }
 }
@@ -468,7 +471,9 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
       summary: mergedSummary,
     }
   } catch (error) {
-    captureBrowserImportFailure(input.sourceBrowser, importStage, options, error)
+    captureBrowserImportFailure(input.sourceBrowser, importStage, options, error, {
+      sensitivePaths: sensitiveImportPaths(input),
+    })
     summary.warnings.push(error instanceof Error ? error.message : String(error))
     return {
       sourceBrowser: input.sourceBrowser,

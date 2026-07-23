@@ -35,7 +35,10 @@ export function captureBrowserImportFailure(
   stage: BrowserImportTelemetryStage,
   stores: BrowserShellProfileImportStores,
   error: unknown,
-  attributes?: BrowserImportTelemetryAttributes,
+  options: {
+    attributes?: BrowserImportTelemetryAttributes
+    sensitivePaths?: readonly string[]
+  } = {},
 ): void {
   if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
     if (reportedErrors.has(error)) return
@@ -48,7 +51,8 @@ export function captureBrowserImportFailure(
       sourceBrowser,
       stage,
       error,
-      buildBrowserImportTelemetryAttributes(sourceBrowser, stores, attributes),
+      buildBrowserImportTelemetryAttributes(sourceBrowser, stores, options.attributes),
+      options.sensitivePaths,
     )
   })
 }
