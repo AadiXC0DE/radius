@@ -9,6 +9,7 @@ import { useDropdownLifecycle } from './use-dropdown-lifecycle'
 
 type ProjectGitBranchMenuPortalProps = Omit<ProjectGitBranchMenuProps, 'inputRef' | 'menuRef' | 'style'> & {
   isOpen: boolean
+  placement?: 'above' | 'below'
   triggerRef: React.RefObject<HTMLButtonElement | null>
 }
 
@@ -18,6 +19,7 @@ const VIEWPORT_PADDING = 8
 
 export function ProjectGitBranchMenuPortal({
   isOpen,
+  placement = 'below',
   triggerRef,
   ...menuProps
 }: ProjectGitBranchMenuPortalProps) {
@@ -36,6 +38,10 @@ export function ProjectGitBranchMenuPortal({
 
   if (!isOpen || !position || typeof document === 'undefined') return null
 
+  const opensAbove = placement === 'above'
+  const triggerTop = triggerRef.current?.getBoundingClientRect().top ?? position.top
+  const menuTop = opensAbove ? triggerTop - DROPDOWN_VERTICAL_GAP : position.top
+
   return createPortal(
     <ProjectGitBranchMenu
       {...menuProps}
@@ -43,11 +49,17 @@ export function ProjectGitBranchMenuPortal({
       menuRef={dropdownRef}
       style={{
         position: 'fixed',
-        top: position.top,
+        top: menuTop,
         left: position.left,
         width: DROPDOWN_WIDTH,
-        maxHeight: Math.max(72, window.innerHeight - position.top - VIEWPORT_PADDING),
+        maxHeight: Math.max(
+          72,
+          opensAbove
+            ? menuTop - VIEWPORT_PADDING
+            : window.innerHeight - menuTop - VIEWPORT_PADDING,
+        ),
         overflow: 'hidden',
+        transform: opensAbove ? 'translateY(-100%)' : undefined,
       }}
     />,
     document.body,
