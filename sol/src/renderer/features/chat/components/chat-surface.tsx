@@ -634,49 +634,42 @@ function ShellChatSurfaceControllerHost({
       ? `sidechat:${activeConversation.browserViewContext.id}`
       : `chat-page:${activeConversation.browserTabId}`
   )
-  const [quoteAttachmentState, setQuoteAttachmentState] = React.useState<{
-    surfaceId: string
-    attachments: ChatSurfaceQuoteAttachment[]
-  }>(() => ({ surfaceId: resolvedSurfaceId, attachments: [] }))
-  const quoteAttachments = quoteAttachmentState.surfaceId === resolvedSurfaceId
-    ? quoteAttachmentState.attachments
-    : []
+  const [quoteAttachmentsBySurfaceId, setQuoteAttachmentsBySurfaceId] = React.useState<
+    Record<string, ChatSurfaceQuoteAttachment[]>
+  >({})
+  const quoteAttachments = quoteAttachmentsBySurfaceId[resolvedSurfaceId] ?? []
 
   React.useEffect(() => subscribeToChatSurfaceQuoteAttachments(
     resolvedSurfaceId,
     (attachment) => {
-      setQuoteAttachmentState((current) => ({
-        surfaceId: resolvedSurfaceId,
-        attachments: current.surfaceId === resolvedSurfaceId
-          ? [...current.attachments, attachment]
-          : [attachment],
+      setQuoteAttachmentsBySurfaceId((current) => ({
+        ...current,
+        [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), attachment],
       }))
     },
   ), [resolvedSurfaceId])
 
   const removeQuoteAttachment = React.useCallback((id: string) => {
-    setQuoteAttachmentState((current) => current.surfaceId === resolvedSurfaceId
-      ? {
-          ...current,
-          attachments: current.attachments.filter((attachment) => attachment.id !== id),
-        }
-      : current)
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: (current[resolvedSurfaceId] ?? [])
+        .filter((attachment) => attachment.id !== id),
+    }))
   }, [resolvedSurfaceId])
 
   const clearQuoteAttachments = React.useCallback(() => {
-    setQuoteAttachmentState((current) => current.surfaceId === resolvedSurfaceId
-      ? { ...current, attachments: [] }
-      : current)
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [],
+    }))
   }, [resolvedSurfaceId])
 
   const addQuoteAttachment = React.useCallback((text: string) => {
     const attachment = createChatSurfaceQuoteAttachment(text)
     if (!attachment) return
-    setQuoteAttachmentState((current) => ({
-      surfaceId: resolvedSurfaceId,
-      attachments: current.surfaceId === resolvedSurfaceId
-        ? [...current.attachments, attachment]
-        : [attachment],
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), attachment],
     }))
   }, [resolvedSurfaceId])
 

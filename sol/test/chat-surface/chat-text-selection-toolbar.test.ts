@@ -223,6 +223,15 @@ test('the shared chat shell owns the selection toolbar for host and internal cha
   assert.match(surfaceSource, /<ChatScrollableTranscript/)
   assert.match(surfaceSource, /handleAddSelectionToChat[\s\S]*addQuoteAttachment\(text\)/)
   assert.match(surfaceSource, /mergeQuoteAttachmentsIntoFeature/)
+  assert.match(
+    surfaceSource,
+    /useState<\s*Record<string, ChatSurfaceQuoteAttachment\[\]>/,
+  )
+  assert.match(
+    surfaceSource,
+    /\[resolvedSurfaceId\]: \[\.\.\.\(current\[resolvedSurfaceId\] \?\? \[\]\), attachment\]/,
+  )
+  assert.doesNotMatch(surfaceSource, /quoteAttachmentState\.surfaceId/)
   assert.match(surfaceSource, /openDockedChat\(\s*undefined,[\s\S]*enqueueChatSurfaceQuoteAttachment/)
   assert.match(internalChatSource, /textSelectionActions: \{[\s\S]*handleAddSelectionToChat[\s\S]*handleAskSelectionInSideChat/)
   assert.match(internalChatSource, /handleAddSelectionToChat[\s\S]*addQuoteAttachment\(text\)/)
