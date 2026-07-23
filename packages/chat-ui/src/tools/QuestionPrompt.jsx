@@ -20,6 +20,16 @@ import { Check, CornerDownLeft } from 'lucide-react';
 import { providerDisplayName } from './PermissionApproval';
 import { useToolHostContext } from './ToolHostContext';
 const EMPTY_DRAFT = { chosen: [], other: '' };
+const OTHER_ANSWER_MIN_HEIGHT_PX = 24;
+const OTHER_ANSWER_MAX_HEIGHT_PX = 144;
+/** Keep multiline free-text answers visible, then scroll after six lines. */
+function resizeOtherAnswerTextarea(element) {
+    element.style.height = 'auto';
+    const contentHeight = Math.max(element.scrollHeight, OTHER_ANSWER_MIN_HEIGHT_PX);
+    const height = Math.min(contentHeight, OTHER_ANSWER_MAX_HEIGHT_PX);
+    element.style.height = `${height}px`;
+    element.style.overflowY = contentHeight > OTHER_ANSWER_MAX_HEIGHT_PX ? 'auto' : 'hidden';
+}
 /** The answer string for one question, or null when unanswered. */
 function draftAnswer(question, draft) {
     const parts = [...draft.chosen];
@@ -66,9 +76,15 @@ function RowMarker({ lit, chosen, number }) {
 }
 /** One question: title, option rows, and the free-text "Other" row. */
 function QuestionPanel({ question, draft, active, highlight, disabled, onPickRow, onHighlightRow, onOtherTextChange, registerOtherTextarea, }) {
+    const otherTextareaRef = React.useRef(null);
     const otherRow = question.options.length;
     const otherHasText = Boolean(draft.other.trim());
     const otherLit = (active && highlight === otherRow) || otherHasText;
+    React.useLayoutEffect(() => {
+        const textarea = otherTextareaRef.current;
+        if (textarea)
+            resizeOtherAnswerTextarea(textarea);
+    }, [draft.other]);
     return (<div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
       <div className="px-2 pb-2">
         <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
@@ -95,10 +111,13 @@ function QuestionPanel({ question, draft, active, highlight, disabled, onPickRow
 
         <label onMouseEnter={() => onHighlightRow(otherRow)} className={answerRowClassName(otherLit, disabled, 'cursor-text')}>
           <RowMarker lit={otherLit} chosen={otherHasText} number={otherRow + 1}/>
-          <textarea ref={registerOtherTextarea} aria-label="Other answer" value={draft.other} onFocus={() => onHighlightRow(otherRow)} onChange={(event) => {
+          <textarea ref={(element) => {
+            otherTextareaRef.current = element;
+            registerOtherTextarea(element);
+        }} aria-label="Other answer" value={draft.other} onFocus={() => onHighlightRow(otherRow)} onChange={(event) => {
             onOtherTextChange(event.target.value);
             onHighlightRow(otherRow);
-        }} disabled={disabled} rows={1} placeholder="Other…" data-permission-guidance-input="" className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
+        }} disabled={disabled} rows={1} placeholder="Other…" data-permission-guidance-input="" className="min-h-6 max-h-36 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
         </label>
       </div>
     </div>);
