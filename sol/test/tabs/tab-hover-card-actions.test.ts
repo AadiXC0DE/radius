@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 
 import {
+  addBookmarkToFolder,
   applySplitWithTabMenuResponse,
   buildSplitWithTabMenuEntries,
   canChatWithTab,
@@ -11,6 +12,7 @@ import {
   HOVER_CARD_SPLIT_BUTTON_ID,
   isSplitHoverCardButtonId,
   LEGACY_HOVER_CARD_SPLIT_BUTTON_ID,
+  listBookmarkFoldersForTab,
   ROOT_BOOKMARKS_BAR_ID,
   shouldDirectSplitOpenNewTab,
   splitTabIdsForSourceTab,
@@ -158,6 +160,48 @@ test('bookmark action removes exact URL matches when already bookmarked', async 
     ['remove', 'exact-a'],
     ['remove', 'exact-b'],
   ])
+})
+
+test('tab context bookmark helpers list folders and move an existing bookmark', async () => {
+  const calls: unknown[][] = []
+  const host: HoverCardBookmarksHost = {
+    bookmarks: {
+      search: async () => [{
+        id: 'bookmark',
+        parentId: ROOT_BOOKMARKS_BAR_ID,
+        url: 'https://example.com/',
+      }],
+      getTree: async () => [{
+        id: '0',
+        children: [
+          {
+            id: ROOT_BOOKMARKS_BAR_ID,
+            title: 'Bookmarks bar',
+            children: [{ id: 'design', title: 'Design' }],
+          },
+          { id: '2', title: 'Other bookmarks' },
+        ],
+      }],
+      create: async (details) => ({ id: 'created', ...details }),
+      move: async (id, destination) => {
+        calls.push(['move', id, destination])
+        return { id }
+      },
+      remove: async () => undefined,
+    },
+  }
+
+  assert.deepEqual(await listBookmarkFoldersForTab(host), [
+    { id: ROOT_BOOKMARKS_BAR_ID, name: 'Bookmarks Bar' },
+    { id: 'design', name: 'Design' },
+    { id: '2', name: 'Other Bookmarks' },
+  ])
+  await addBookmarkToFolder(host, {
+    tabId: 1,
+    title: 'Example',
+    url: 'https://example.com/',
+  }, 'design')
+  assert.deepEqual(calls, [['move', 'bookmark', { parentId: 'design' }]])
 })
 
 test('split click routes canonical and legacy ids to the active-tab split action', async () => {

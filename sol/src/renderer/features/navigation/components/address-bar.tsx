@@ -1269,6 +1269,7 @@ function AddressBar({
   const [visibleZoomIndicator, setVisibleZoomIndicator] = useState<PageZoomIndicatorState | null>(null)
   const [siteMenuOpen, setSiteMenuOpen] = useState(false)
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
+  const [bookmarkPopoverActive, setBookmarkPopoverActive] = useState(false)
   const siteMenuButtonRef = useRef<HTMLButtonElement>(null)
   const splitMenuButtonRef = useRef<HTMLButtonElement>(null)
   const pwaInstallAvailable = showInstallAction && Boolean(pwaInstall?.available)
@@ -3478,7 +3479,10 @@ function AddressBar({
     },
   })
 
-  const addressBarBackgroundClass = 'bg-transparent group-hover:bg-[var(--address-bar-hover-bg)]'
+  const addressBarVisuallyHovered = isHovered || bookmarkPopoverActive
+  const addressBarBackgroundClass = addressBarVisuallyHovered
+    ? 'bg-[var(--address-bar-hover-bg)]'
+    : 'bg-transparent group-hover:bg-[var(--address-bar-hover-bg)]'
 
   const addressBarSurfaceStyle = useMemo<React.CSSProperties>(
     () => ADDRESS_BAR_INACTIVE_HOVER_STYLE,
@@ -3487,7 +3491,7 @@ function AddressBar({
   const showActionIcons =
     !isPagePopupChrome
     && (alwaysShowSiteInfo ||
-      isHovered ||
+      addressBarVisuallyHovered ||
       siteMenuOpen ||
       splitMenuOpen ||
       Boolean(pendingPermission) ||
@@ -3534,6 +3538,8 @@ function AddressBar({
     chromeVariant,
     shortcutsEnabled,
     isHovered,
+    bookmarkPopoverActive,
+    addressBarVisuallyHovered,
     siteMenuOpen,
     splitMenuOpen,
     searchProvider,
@@ -3635,7 +3641,7 @@ function AddressBar({
                     displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
                     url={url}
                     segments={segments}
-                    isHovered={isHovered}
+                    isHovered={addressBarVisuallyHovered}
                     variant={chromeVariant}
                   />
                 </m.div>
@@ -3702,7 +3708,13 @@ function AddressBar({
               </button>
             </Tooltip>
           )}
-          {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
+          {showBookmarkAction && bookmark ? (
+            <BookmarkButton
+              {...bookmark}
+              anchorActive={shortcutsEnabled}
+              onPopoverActiveChange={setBookmarkPopoverActive}
+            />
+          ) : null}
           {showSplitAction ? (
             <Tooltip title="Split with tab" shortcutId="tabs.split">
               <button

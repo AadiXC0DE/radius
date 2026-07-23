@@ -4,11 +4,16 @@ export const TAB_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:tab-context-menu:sho
 
 export type TabContextMenuAction =
   | 'new-tab'
+  | 'new-group'
+  | 'enter-focus-mode'
   | 'new-tab-to-right'
+  | 'chat-with-tab'
+  | 'open-as-split'
   | 'reload-tab'
   | 'duplicate-tab'
   | 'rename-tab'
   | 'bookmark-tab'
+  | 'bookmark-tab-in-folder'
   | 'mute-tab'
   | 'unmute-tab'
   | 'stop-media-capture'
@@ -23,6 +28,7 @@ export type TabContextMenuAction =
   | 'close-other-tabs'
   | 'close-tabs-to-right'
   | 'copy-tab-url'
+  | 'move-tab-to-new-window'
   | 'reopen-closed-tab'
   | 'add-tab-to-group'
   | 'new-tab-in-group'
@@ -50,9 +56,16 @@ export type TabContextMenuAction =
 export type TabContextMenuGroupOption = {
   id: string
   name?: string
+  color?: string
+}
+
+export type TabContextMenuBookmarkFolderOption = {
+  id: string
+  name?: string
 }
 
 export type TabContextMenuShowRequest = {
+  context?: 'sidebar-background'
   tabId?: number
   tabPinned?: boolean
   tabMuted?: boolean
@@ -80,6 +93,7 @@ export type TabContextMenuShowRequest = {
   canMoveGroupLeft?: boolean
   canMoveGroupRight?: boolean
   groups?: TabContextMenuGroupOption[]
+  bookmarkFolders?: TabContextMenuBookmarkFolderOption[]
   canDeleteGroup?: boolean
   canOpenInFinder?: boolean
   canPinGroup?: boolean
@@ -101,4 +115,5 @@ export type TabContextMenuShowResponse = {
   handledInMain?: boolean
   targetGroupId?: string
   targetSavedGroupId?: string
+  targetBookmarkFolderId?: string
 }

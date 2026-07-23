@@ -941,9 +941,10 @@ function summarizeSidebarDebugGroups(groups: readonly { id: string; pinned?: boo
  */
 interface TabsSidebarProps {
   collapsed?: boolean
+  onEnterFocusMode?: () => void
 }
 
-function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
+function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSidebarProps = {}) {
   const {
     tabs,
     tabGroups,
@@ -953,6 +954,7 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     activeTabId,
     activeCellId,
     addTab,
+    addTabToGroup,
     addTabToRight,
     addTabToGroupRight,
     beginTabGroupTearOutPreview,
@@ -981,12 +983,14 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
+    getWebContentsById,
     moveTabToSidebarSlot,
     setTabTitleOverride,
     renameTabGroup,
     reload,
     restoreRecentlyClosedEntry,
     restoreLastRecentlyClosedEntry,
+    hasRecentlyClosedEntry,
     toggleTabGroupCollapsed,
     setTabGroupPinned,
     setTabMuted,
@@ -3618,8 +3622,10 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     rowActions,
   } = useSidebarRowActions({
     addTab,
+    addTabToGroup,
     addTabToRight,
     addTabToGroupRight: addTabToGroupRightForSidebar,
+    beginTabTearOutPreview,
     cancelEditingTabTitle,
     changeEditingTabTitle,
     closeOtherTabs,
@@ -3628,12 +3634,14 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     closeTabsToRightOfGroup,
     commitEditingTabTitle,
     consumeGroupHeaderClickSuppression,
+    commitTabTearOut,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     deleteTabGroup,
     dragSessionRef,
     duplicateTab,
+    getWebContentsById,
     removeTab,
     renameTab: beginEditingTabTitle,
     renameTabGroup,
@@ -3651,6 +3659,7 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     splitTabWithNewTab,
     stopTabMediaCapture,
     tabs,
+    tabGroups: sidebarTabGroups,
     tabById,
     tabHoverCard,
     tabSlots,
@@ -3990,6 +3999,37 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     if (!shouldStartSidebarWindowDrag(event)) return
     handleSidebarWindowDragPointerDown(event)
   }, [handleSidebarWindowDragPointerDown])
+  const handleSidebarContextMenu = useCallback(async (event: ReactMouseEvent<HTMLElement>) => {
+    if (event.defaultPrevented) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button, input, textarea, [contenteditable="true"]')) return
+    event.preventDefault()
+    event.stopPropagation()
+    const point = getScreenPointFromMouse(event)
+    const result = await window.browserShell.showTabContextMenu({
+      context: 'sidebar-background',
+      canReopenClosedEntry: await hasRecentlyClosedEntry(),
+      screenX: point.x,
+      screenY: point.y,
+    })
+    if (result.action === 'new-tab') {
+      void addTab()
+    } else if (result.action === 'reopen-closed-tab') {
+      void restoreLastRecentlyClosedEntry()
+    } else if (result.action === 'new-group') {
+      void addTab().then((tabId) => {
+        if (tabId !== null) createGroupWithTab(tabId)
+      })
+    } else if (result.action === 'enter-focus-mode') {
+      onEnterFocusMode?.()
+    }
+  }, [
+    addTab,
+    createGroupWithTab,
+    hasRecentlyClosedEntry,
+    onEnterFocusMode,
+    restoreLastRecentlyClosedEntry,
+  ])
   const pinnedGroupsSectionStyle = useMemo<SidebarStyle | undefined>(
     () => {
       if (!shouldRenderPinnedGroupsSection) return undefined
@@ -4052,6 +4092,7 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
         data-tab-ghost-landing={sidebarDragGhostLandingActive ? 'true' : 'false'}
       data-tab-dragging={sidebarMotionSuppressed ? 'true' : 'false'}
       aria-hidden={collapsed}
+      onContextMenu={handleSidebarContextMenu}
       onPointerDown={handleSidebarPointerDown}
       style={{
         '--tabs-sidebar-expanded-width': `${sidebarWidth}px`,
