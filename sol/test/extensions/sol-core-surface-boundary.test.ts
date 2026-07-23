@@ -325,4 +325,31 @@ test('chat and newtab surfaces can enumerate workspace files for @ mentions', ()
     )
     assert.ok(requestGroups.includes('fs'), `${surfaceName} must allow fs.list for file mentions`)
   }
+
+  const browserShellShimSource = readSource(resolve(
+    sourceRoot,
+    'renderer/features/sol-core-surfaces/browser-shell-shim.ts',
+  ))
+  assert.match(
+    browserShellShimSource,
+    /listWorkspaceFiles: existingBrowserShell\.listWorkspaceFiles \?\? \(\(request: unknown\) => requestOne\(client, 'fs\.list', request\)\)/,
+    'the Sol Core browser-shell shim must route workspace enumeration through fs.list',
+  )
+
+  for (const entryPath of [
+    'renderer/internal-pages/chat/main.tsx',
+    'renderer/internal-pages/newtab/main.tsx',
+  ]) {
+    const entrySource = readSource(resolve(sourceRoot, entryPath))
+    assert.match(
+      entrySource,
+      /import \{ installSolCoreSurfaceBrowserShellShim \} from '@renderer\/features\/sol-core-surfaces\/browser-shell-shim'/,
+      `${entryPath} must import the browser-shell shim`,
+    )
+    assert.match(
+      entrySource,
+      /installSolCoreSurfaceBrowserShellShim\(\)/,
+      `${entryPath} must install the browser-shell shim before mounting its composer`,
+    )
+  }
 })
