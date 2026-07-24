@@ -9,7 +9,10 @@ import {
   derivePlanProgressState,
   planProgressFromToolItem,
 } from '../../src/renderer/features/chat/plan-progress/plan-progress-model.ts'
-import { PlanProgressPill } from '../../src/renderer/features/chat/plan-progress/plan-progress-pill.tsx'
+import {
+  PlanProgressActivity,
+  PlanProgressPill,
+} from '../../src/renderer/features/chat/plan-progress/plan-progress-pill.tsx'
 
 function planTool(overrides: Partial<ToolItem> = {}): ToolItem {
   return {
@@ -107,6 +110,24 @@ test('reads Claude TodoWrite plans from tool arguments', () => {
   })
 })
 
+test('skips cancelled steps when selecting the next current step', () => {
+  const plan = planProgressFromToolItem(planTool({
+    payload: {
+      result: {
+        success: {
+          todos: [
+            { id: 'one', content: 'Complete setup', status: 'completed' },
+            { id: 'two', content: 'Skip obsolete work', status: 'cancelled' },
+            { id: 'three', content: 'Verify the result', status: 'pending' },
+          ],
+        },
+      },
+    },
+  }))
+
+  assert.equal(plan?.currentStepIndex, 2)
+})
+
 test('does not revive a stale plan from an older turn', () => {
   const state = derivePlanProgressState([
     {
@@ -177,4 +198,19 @@ test('renders the compact progress pill and complete hover list', () => {
   assert.match(html, /Inspect the current flow/)
   assert.match(html, /Build the plan pill/)
   assert.match(html, /Verify both surfaces/)
+})
+
+test('composes existing activity with plan progress', () => {
+  const plan = planProgressFromToolItem(planTool())
+  assert.ok(plan)
+
+  const html = renderToStaticMarkup(
+    <PlanProgressActivity plan={plan}>
+      <div>Background task</div>
+    </PlanProgressActivity>,
+  )
+
+  assert.match(html, /Background task/)
+  assert.match(html, /data-chat-plan-progress="true"/)
+  assert.equal(renderToStaticMarkup(<PlanProgressActivity plan={null} />), '')
 })

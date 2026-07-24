@@ -107,7 +107,7 @@ import { BrowserShellUserMessage } from '@renderer/features/chat/components/brow
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
 import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
-import { PlanProgressPill } from '@renderer/features/chat/plan-progress/plan-progress-pill'
+import { PlanProgressActivity } from '@renderer/features/chat/plan-progress/plan-progress-pill'
 import {
   buildChatQuoteContext,
   createChatSurfaceQuoteAttachment,
@@ -3185,8 +3185,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
-    activityContent: backgroundTaskEntries.length > 0 || planProgressState.activePlan ? (
-      <div className="space-y-1">
+    activityContent: (
+      <PlanProgressActivity plan={planProgressState.activePlan}>
         {backgroundTaskEntries.length > 0 ? (
           <div className="px-2 pb-1">
             <BackgroundTasksStrip
@@ -3195,9 +3195,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             />
           </div>
         ) : null}
-        {planProgressState.activePlan ? <PlanProgressPill plan={planProgressState.activePlan} /> : null}
-      </div>
-    ) : null,
+      </PlanProgressActivity>
+    ),
     input: draft,
     setInput: updateDraft,
     isStreaming,

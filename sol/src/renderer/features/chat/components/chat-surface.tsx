@@ -137,7 +137,7 @@ import type {
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
 import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
-import { PlanProgressPill } from '@renderer/features/chat/plan-progress/plan-progress-pill'
+import { PlanProgressActivity } from '@renderer/features/chat/plan-progress/plan-progress-pill'
 
 // The terminal dock (xterm + addons + framer-motion) renders closed until the
 // user opens it, so it loads as its own lazy chunk instead of weighing down
@@ -1253,12 +1253,11 @@ function ShellChatSurfaceControllerHost({
     [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns],
   )
   const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
-  const composerActivityContent = backgroundTasksContent || planProgressState.activePlan ? (
-    <div className="space-y-1">
+  const composerActivityContent = (
+    <PlanProgressActivity plan={planProgressState.activePlan}>
       {backgroundTasksContent}
-      {planProgressState.activePlan ? <PlanProgressPill plan={planProgressState.activePlan} /> : null}
-    </div>
-  ) : null
+    </PlanProgressActivity>
+  )
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
   React.useEffect(() => {

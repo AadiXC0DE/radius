@@ -21,25 +21,24 @@ export interface PlanProgressState {
   transcriptAgentRuns: AgentRunEntry[]
 }
 
+const PLAN_PROGRESS_STATUS_ALIASES: Readonly<Record<string, PlanProgressStatus>> = {
+  TODO_STATUS_COMPLETED: 'completed',
+  completed: 'completed',
+  TODO_STATUS_IN_PROGRESS: 'in_progress',
+  inProgress: 'in_progress',
+  in_progress: 'in_progress',
+  TODO_STATUS_CANCELLED: 'cancelled',
+  cancelled: 'cancelled',
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function normalizeStatus(value: unknown): PlanProgressStatus {
-  switch (value) {
-    case 'TODO_STATUS_COMPLETED':
-    case 'completed':
-      return 'completed'
-    case 'TODO_STATUS_IN_PROGRESS':
-    case 'inProgress':
-    case 'in_progress':
-      return 'in_progress'
-    case 'TODO_STATUS_CANCELLED':
-    case 'cancelled':
-      return 'cancelled'
-    default:
-      return 'pending'
-  }
+  return typeof value === 'string'
+    ? PLAN_PROGRESS_STATUS_ALIASES[value] ?? 'pending'
+    : 'pending'
 }
 
 function planPayload(item: ToolItem): {
@@ -97,11 +96,11 @@ export function planProgressFromToolItem(item: ToolItem): ActivePlanProgress | n
     : steps.length
   const completedCount = steps.filter((step) => step.status === 'completed').length
   const inProgressIndex = steps.findIndex((step) => step.status === 'in_progress')
-  const nextIncompleteIndex = steps.findIndex((step) => step.status !== 'completed')
+  const nextPendingIndex = steps.findIndex((step) => step.status === 'pending')
   const currentStepIndex = inProgressIndex >= 0
     ? inProgressIndex
-    : nextIncompleteIndex >= 0
-      ? nextIncompleteIndex
+    : nextPendingIndex >= 0
+      ? nextPendingIndex
       : steps.length - 1
 
   return {

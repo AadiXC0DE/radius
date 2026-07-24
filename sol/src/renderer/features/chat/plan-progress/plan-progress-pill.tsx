@@ -138,3 +138,20 @@ export function PlanProgressPill({ plan }: { plan: ActivePlanProgress }) {
     </div>
   )
 }
+
+export function PlanProgressActivity({
+  children,
+  plan,
+}: {
+  children?: React.ReactNode
+  plan: ActivePlanProgress | null
+}) {
+  if (!children && !plan) return null
+
+  return (
+    <div className="space-y-1">
+      {children}
+      {plan ? <PlanProgressPill plan={plan} /> : null}
+    </div>
+  )
+}
