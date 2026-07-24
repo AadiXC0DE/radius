@@ -101,17 +101,15 @@ import {
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
-  WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
-  WARM_NEWTAB_ADOPT_RESULT_CHANNEL,
   WARM_NEWTAB_AVAILABILITY_CHANNEL,
   WARM_NEWTAB_BURST_STARTED_CHANNEL,
   WARM_NEWTAB_BURST_SETTLED_CHANNEL,
+  WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
-  type WarmNewtabAdoptRequestPayload,
-  type WarmNewtabAdoptResultPayload,
   type WarmNewtabAvailabilityPayload,
   type WarmNewtabBurstStartedPayload,
   type WarmNewtabBurstSettledPayload,
+  type WarmNewtabPromotionRejectedPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
@@ -1655,24 +1653,21 @@ export const browserShell = {
   getContentViewKeybindingsPreloadPath: () => {
     return ipcRenderer.sendSync(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL) as string
   },
-  // Warm newtab surface (Cmd+T primary path): availability + adopt handoff
-  // between the main-process shortcut handler and the renderer keeper. See
+  // Warm newtab surface (Cmd+T primary path): prepared identity publication,
+  // native-promotion failure cleanup, and refill burst coordination. See
   // @shared/tabs/warm-newtab-surface for the protocol.
   warmNewtabSurface: {
     isDisabled: () => isWarmNewtabSurfaceDisabled(process.env),
     notifyAvailability: (payload: WarmNewtabAvailabilityPayload) => {
       ipcRenderer.send(WARM_NEWTAB_AVAILABILITY_CHANNEL, payload)
     },
-    notifyAdoptResult: (payload: WarmNewtabAdoptResultPayload) => {
-      ipcRenderer.send(WARM_NEWTAB_ADOPT_RESULT_CHANNEL, payload)
-    },
-    onAdoptRequest: (callback: (payload: WarmNewtabAdoptRequestPayload) => void) => {
-      const handler = (_event: IpcRendererEvent, payload: WarmNewtabAdoptRequestPayload) => {
+    onPromotionRejected: (callback: (payload: WarmNewtabPromotionRejectedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: WarmNewtabPromotionRejectedPayload) => {
         callback(payload)
       }
-      ipcRenderer.on(WARM_NEWTAB_ADOPT_REQUEST_CHANNEL, handler)
+      ipcRenderer.on(WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL, handler)
       return () => {
-        ipcRenderer.removeListener(WARM_NEWTAB_ADOPT_REQUEST_CHANNEL, handler)
+        ipcRenderer.removeListener(WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL, handler)
       }
     },
     onBurstStarted: (callback: (payload: WarmNewtabBurstStartedPayload) => void) => {

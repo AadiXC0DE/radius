@@ -3470,20 +3470,23 @@ export function useContentViewRuntime(options: {
         setPinnedTabIds(forkPinnedTabIds)
       }
       const orderedTabIds = orderedTabs.map((tab) => tab.tabId)
-      setTabSlots((prev) =>
-        benchmarkTime(
-          'syncTabs.setTabSlots.reducer',
-          () => {
-            const next = tabSlotsFromTabIds(
-              orderedTabIds,
-              currentActiveId,
-              prev,
-            )
-            return next
-          },
-          { activeTabId: currentActiveId, tabCount: orderedTabs.length },
+      const nextTabSlots = benchmarkTime(
+        'syncTabs.projectTabSlots',
+        () => tabSlotsFromTabIds(
+          orderedTabIds,
+          currentActiveId,
+          tabSlotsRef.current,
         ),
+        { activeTabId: currentActiveId, tabCount: orderedTabs.length },
       )
+      if (nextTabSlots !== tabSlotsRef.current) {
+        // Slot/cell id allocation is intentionally outside React's state
+        // updater. Development builds may replay updater functions to verify
+        // purity; replaying makeSingleTabSlot() would mint a new presentation
+        // identity on every pass and remount the active content cell forever.
+        tabSlotsRef.current = nextTabSlots
+        setTabSlots(nextTabSlots)
+      }
 
       setBrowser((prev) => {
         return benchmarkTime(
@@ -3592,6 +3595,8 @@ export function useContentViewRuntime(options: {
     }, delayMs)
   }, [])
 
+  const warmNewtabKeeperRef = React.useRef<WarmNewtabSurfaceKeeper<WarmNewtabRuntimeHandle> | null>(null)
+
   const adoptNativeTabMutationAck = React.useCallback((
     ack: BrowserShellElectronWebContentsTabMutationAck,
   ): boolean => {
@@ -3672,11 +3677,17 @@ export function useContentViewRuntime(options: {
     const newlyActiveTabIds = activeTabId !== null && newTabIds.includes(activeTabId)
       ? [activeTabId]
       : []
+    const warmPreparedHandle = activeTabId !== null
+      ? warmNewtabKeeperRef.current?.preparedSurfaceHandle(activeTabId) ?? null
+      : null
+    const knownHandles = warmPreparedHandle
+      ? [...beforeHandles, warmPreparedHandle]
+      : beforeHandles
     const resolveActiveHandleStartedAtMs = window.performance.now()
     const activeHandles = newlyActiveTabIds.length > 0
       ? getCurrentWindowWebContentsHandlesById(
           newlyActiveTabIds,
-          beforeHandles,
+          knownHandles,
           new Map(newlyActiveTabIds.map((id) => [id, {
             ...initialObservedState,
             id,
@@ -3729,6 +3740,10 @@ export function useContentViewRuntime(options: {
       materializedCreatedCount: activeHandles?.length ?? 0,
       orderedCount: orderedTabIds.length,
     })
+    const warmPromotion = activeTabId !== null
+      ? warmNewtabKeeperRef.current?.claimPromotedSurface(activeTabId) ?? null
+      : null
+    warmPromotion?.commit()
 
     const activeHandleById = new Map((activeHandles ?? []).map((handle) => [handle.id, handle]))
     const projectTabsStartedAtMs = window.performance.now()
@@ -8496,7 +8511,6 @@ export function useContentViewRuntime(options: {
     ],
   )
 
-  const warmNewtabKeeperRef = React.useRef<WarmNewtabSurfaceKeeper<WarmNewtabRuntimeHandle> | null>(null)
   const createOrAdoptActiveTab = React.useCallback(
     async (
       rawValue?: string,
@@ -8557,8 +8571,8 @@ export function useContentViewRuntime(options: {
   // first request of a burst via the reset-identity handshake. Latest-ref the
   // volatile callbacks so the keeper's lifetime is the runtime's, not any
   // callback identity's.
-  const warmNewtabDepsRef = React.useRef({ adoptWarmNewtabSurfaceNow, createOrAdoptActiveTab })
-  warmNewtabDepsRef.current = { adoptWarmNewtabSurfaceNow, createOrAdoptActiveTab }
+  const warmNewtabDepsRef = React.useRef({ adoptWarmNewtabSurfaceNow })
+  warmNewtabDepsRef.current = { adoptWarmNewtabSurfaceNow }
   React.useEffect(() => {
     if (!enabled || !webContentsReady || !newtabPresentationSeed) return
     const warmSurfaceApi = window.browserShell?.warmNewtabSurface
@@ -8585,12 +8599,13 @@ export function useContentViewRuntime(options: {
         handle as Parameters<typeof installSolCoreSurfaceHostApiBridge>[0],
       ),
       presentationGeneration: newtabPresentationSeed.generation,
-      onAvailabilityChanged: (ready) => {
+      onAvailabilityChanged: (ready, webContentsId) => {
         warmSurfaceApi.notifyAvailability?.({
           ready,
+          ...(ready && webContentsId ? { webContentsId } : {}),
           presentationSeed: newtabPresentationSeed,
         })
-        recordBenchmarkEvent('warmNewtab.availability.changed', { ready })
+        recordBenchmarkEvent('warmNewtab.availability.changed', { ready, webContentsId })
       },
     })
     warmNewtabKeeperRef.current = keeper
@@ -8602,38 +8617,14 @@ export function useContentViewRuntime(options: {
         requestId: requestId || null,
       })
     })
-    const unsubscribeAdoptRequest = warmSurfaceApi.onAdoptRequest?.(async (request) => {
-      const requestId = request?.requestId ?? ''
-      recordBenchmarkEvent('warmNewtab.adoptRequest.received', {
-        requestId: requestId || null,
+    const unsubscribePromotionRejected = warmSurfaceApi.onPromotionRejected?.((payload) => {
+      const webContentsId = Number(payload?.webContentsId)
+      if (!Number.isInteger(webContentsId) || webContentsId <= 0) return
+      const rejected = keeper.rejectPromotedSurface(webContentsId)
+      recordBenchmarkEvent('warmNewtab.promotionRejected', {
+        rejected,
+        webContentsId,
       })
-      try {
-        await warmNewtabDepsRef.current.createOrAdoptActiveTab('', {
-          source: 'main-shortcut',
-          onAccepted: () => {
-            warmSurfaceApi.notifyAdoptResult?.({
-              requestId: request?.requestId ?? '',
-              outcome: 'accepted',
-            })
-            recordBenchmarkEvent('warmNewtab.adoptRequest.accepted', {
-              requestId: request?.requestId ?? null,
-            })
-          },
-          onOutcome: (outcome) => {
-            const adopted = outcome === 'adopted'
-            warmSurfaceApi.notifyAdoptResult?.({
-              requestId: request?.requestId ?? '',
-              outcome: adopted ? 'adopted' : 'fallback',
-            })
-            recordBenchmarkEvent('warmNewtab.adoptRequest.handled', {
-              adopted,
-              requestId: request?.requestId ?? null,
-            })
-          },
-        })
-      } catch (error) {
-        console.warn('[browser-shell] warm newtab request failed after choosing its create path', error)
-      }
     })
     const unsubscribeBurstSettled = warmSurfaceApi.onBurstSettled?.((payload) => {
       const requestId = payload?.requestId ?? ''
@@ -8644,7 +8635,7 @@ export function useContentViewRuntime(options: {
     })
     return () => {
       unsubscribeBurstStarted?.()
-      unsubscribeAdoptRequest?.()
+      unsubscribePromotionRejected?.()
       unsubscribeBurstSettled?.()
       if (warmNewtabKeeperRef.current === keeper) {
         warmNewtabKeeperRef.current = null

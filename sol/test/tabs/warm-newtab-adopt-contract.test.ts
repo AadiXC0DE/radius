@@ -23,11 +23,11 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
 }
 
 // ---------------------------------------------------------------------------
-// 1. Main: the first press of a Cmd+T burst hands off to the warm surface
-//    BEFORE the native immediate-load create; burst extras stay native.
+// 1. Main: the first press synchronously promotes one exact prepared identity
+//    or synchronously creates one cold tab; burst extras stay native.
 // ---------------------------------------------------------------------------
 
-test('main first press adopts the warm surface, native create is the fallback', () => {
+test('main first press promotes the warm surface, native create is the fallback', () => {
   const source = readRepoFile('src/main/index.ts')
   const scheduler = sliceBetween(
     source,
@@ -36,10 +36,10 @@ test('main first press adopts the warm surface, native create is the fallback', 
   )
   const leading = sliceBetween(scheduler, 'const leadingTimer = setTimeout', 'const repeatTimer = setTimeout')
 
-  // Warm handoff strictly precedes the native leading create.
-  assert.match(leading, /const warmAdoptRequestId = tryAdoptWarmNewtabSurfaceForShortcut\(window\)/)
-  assert.match(leading, /pending\.warmAdoptRequestId = warmAdoptRequestId/)
+  // Exact-ID native promotion strictly precedes the native leading create.
+  assert.match(leading, /tryPromoteWarmNewtabSurfaceForShortcut\(window\)/)
   assert.match(leading, /createNativeBlankBrowserTabs\(window, 1\)/)
+  assert.doesNotMatch(leading, /setTimeout[\s\S]*warm-newtab/)
   // Burst extras (flush) never consume a second warm surface. They remain one
   // deferred native background batch after renderer ownership is accepted.
   const flush = sliceBetween(
@@ -47,44 +47,46 @@ test('main first press adopts the warm surface, native create is the fallback', 
     'function flushPendingNewTabShortcutBurst',
     'function scheduleNativeBlankBrowserTabShortcut',
   )
-  assert.doesNotMatch(flush, /tryAdoptWarmNewtabSurfaceForShortcut/)
+  assert.doesNotMatch(flush, /tryPromoteWarmNewtabSurfaceForShortcut/)
   assert.match(flush, /createNativeBlankBrowserTabsForBurst\(window, count/)
 })
 
-test('main warm handoff is env-gated, availability-gated, and can never swallow a press', () => {
+test('main warm promotion is exact-ID, single-owner, and has no renderer timeout creator', () => {
   const source = readRepoFile('src/main/index.ts')
   const handoff = sliceBetween(
     source,
-    'function tryAdoptWarmNewtabSurfaceForShortcut',
-    'function createNativeBlankBrowserTab(',
+    'function tryPromoteWarmNewtabSurfaceForShortcut',
+    'function newtabPresentationSeedForWindow',
   )
 
-  assert.match(handoff, /if \(isWarmNewtabSurfaceDisabled\(\)\) return null/)
+  assert.match(handoff, /if \(isWarmNewtabSurfaceDisabled\(\)\) return false/)
   assert.match(handoff, /warmNewtabStateByShellWebContentsId\.get\(shellWebContents\.id\)/)
-  assert.match(handoff, /state\?\.ready !== true/)
+  assert.match(handoff, /state\?\.ready !== true \|\| !state\.webContentsId/)
+  assert.match(handoff, /const webContentsId = state\.webContentsId/)
   // Availability is consumed optimistically so a burst's later presses go native.
-  assert.match(handoff, /warmNewtabStateByShellWebContentsId\.set\(shellWebContents\.id,[\s\S]*ready: false/)
-  // Safety net: no renderer confirmation within the budget -> native create.
-  assert.match(handoff, /WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS/)
-  assert.match(handoff, /createNativeBlankBrowserTabs\(window, 1\)/)
-  assert.match(handoff, /WARM_NEWTAB_ADOPT_REQUEST_CHANNEL/)
+  assert.match(handoff, /warmNewtabStateByShellWebContentsId\.set\(shellWebContents\.id,[\s\S]*ready: false,[\s\S]*webContentsId: null/)
+  assert.match(handoff, /promoteDetachedWebContents\?\.\(webContentsId/)
+  assert.match(handoff, /if \(result\?\.promoted === true\) return true/)
+  assert.match(handoff, /WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL/)
+  assert.doesNotMatch(handoff, /setTimeout/)
+  assert.doesNotMatch(handoff, /createNativeBlankBrowserTabs/)
   const burstFlush = sliceBetween(
     source,
     'function flushPendingNewTabShortcutBurst',
     'function scheduleNativeBlankBrowserTabShortcut',
   )
-  assert.match(burstFlush, /if \(pending\.warmAdoptRequestId !== null\) return/)
+  assert.doesNotMatch(burstFlush, /warmAdoptRequestId/)
 
-  // Availability + adopt-result IPC is registered with the other handlers.
+  // Availability publishes an exact live identity; no adopt-result handshake remains.
   assert.match(source, /registerWarmNewtabSurfaceHandlers\(\)/)
   const handlers = sliceBetween(
     source,
     'function registerWarmNewtabSurfaceHandlers',
-    'let warmNewtabAdoptRequestSequence',
+    'let newTabShortcutBurstSequence',
   )
   assert.match(handlers, /WARM_NEWTAB_AVAILABILITY_CHANNEL/)
-  assert.match(handlers, /WARM_NEWTAB_ADOPT_RESULT_CHANNEL/)
-  assert.match(handlers, /payload\.outcome === 'accepted'[\s\S]*pending\.warmAdoptRequestId = null[\s\S]*flushPendingNewTabShortcutBurst/)
+  assert.match(handlers, /webContentsId: payload\?\.ready === true && Number\.isInteger\(payload\?\.webContentsId\)/)
+  assert.doesNotMatch(handlers, /ADOPT_RESULT|payload\.outcome/)
   assert.match(handlers, /parseNewtabPresentationSeed\(payload\?\.presentationSeed\)/)
   // A reloading/destroyed shell drops its stale readiness.
   assert.match(handlers, /sender\.once\('destroyed'/)
@@ -112,11 +114,11 @@ test('runtime installs the singleton keeper gated on fork API + chat newtab targ
   assert.match(effect, /createDetachedWarmNewtabSurface\(newtabTarget\)/)
   assert.match(effect, /presentationSeed: newtabPresentationSeed/)
   assert.match(effect, /keeper\.ensureWarmSurface\(\)/)
-  // Warm unavailable/timeout -> the centralized create-or-adopt command uses
-  // the unchanged immediate-load newtab create.
-  assert.match(effect, /warmNewtabDepsRef\.current\.createOrAdoptActiveTab\(''/)
-  // The renderer always confirms so main's safety timer stands down.
-  assert.match(effect, /notifyAdoptResult/)
+  assert.match(effect, /onAvailabilityChanged: \(ready, webContentsId\)/)
+  assert.match(effect, /ready && webContentsId \? \{ webContentsId \} : \{\}/)
+  assert.match(effect, /onPromotionRejected/)
+  assert.match(effect, /keeper\.rejectPromotedSurface\(webContentsId\)/)
+  assert.doesNotMatch(effect, /notifyAdoptResult|onAdoptRequest/)
   assert.match(effect, /keeper\.holdRefill\(requestId\)/)
   assert.match(effect, /onBurstSettled/)
   assert.match(effect, /keeper\.releaseRefill\(requestId\)/)
@@ -301,10 +303,10 @@ test('runtime activation is delta-projected once and left to the canonical obser
 })
 
 // ---------------------------------------------------------------------------
-// 4. Page-side handshake: reset + ack, commit -> re-ready + editor focus.
+// 4. Page-side preparation: hidden reset + ack, commit -> re-ready + focus.
 // ---------------------------------------------------------------------------
 
-test('chat page resets synchronously and acks before the shell presents it', () => {
+test('chat page resets synchronously and acks before native promotion', () => {
   const source = readRepoFile('src/renderer/internal-pages/chat/main.tsx')
   const adopt = sliceBetween(
     source,
@@ -360,8 +362,7 @@ test('adopt handshake channels are declared in the CHAT_PAGE contract and capabi
 })
 
 // ---------------------------------------------------------------------------
-// 6. Fork: promoteDetachedTab keeps the event pipe live and is mirrored in
-//    the published typings.
+// 6. Fork: renderer and main-process promotion share one browser commit.
 // ---------------------------------------------------------------------------
 
 test('fork promoteDetachedTab promotes via native binding and re-arms the event client', () => {
@@ -388,6 +389,32 @@ test('fork promoteDetachedTab promotes via native binding and re-arms the event 
   assert.match(solTypes, /promoteDetachedTab\?\(/)
 })
 
+test('fork BrowserWindow promotion shares the atomic promote + ACK + canonical helper', () => {
+  const browserWindow = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
+  )
+  const promote = sliceBetween(
+    browserWindow,
+    'v8::Local<v8::Value> BrowserWindow::PromoteDetachedWebContents(',
+    'v8::Local<v8::Value> BrowserWindow::MoveBrowserTab(',
+  )
+  assert.match(promote, /CommitPromoteDetachedCurrentWindowTab/)
+  assert.match(browserWindow, /\.SetMethod\("promoteDetachedWebContents"/)
+
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  const commit = sliceBetween(
+    service,
+    'WebContentsServiceImpl::CommitPromoteDetachedCurrentWindowTab(',
+    'void WebContentsServiceImpl::PromoteToCurrentWindow(',
+  )
+  assert.match(commit, /PromoteDetachedIntoEmbedder/)
+  assert.match(commit, /NotifyCurrentWindowTabMutationAck/)
+  assert.match(commit, /NotifyCurrentWindowWebContentsChanged/)
+  assert.match(commit, /PostTask/)
+})
+
 // ---------------------------------------------------------------------------
 // 7. Preload bridge + opt-out parity with the chat-surface warmup.
 // ---------------------------------------------------------------------------
@@ -398,8 +425,9 @@ test('preload exposes the generation-aware warm-surface bridge and env opt-out',
   assert.match(preload, /isDisabled: \(\) => isWarmNewtabSurfaceDisabled\(process\.env\)/)
   assert.match(preload, /notifyAvailability/)
   assert.match(preload, /WarmNewtabAvailabilityPayload/)
-  assert.match(preload, /notifyAdoptResult/)
-  assert.match(preload, /onAdoptRequest/)
+  assert.match(preload, /onPromotionRejected/)
+  assert.match(preload, /WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL/)
+  assert.doesNotMatch(preload, /notifyAdoptResult|onAdoptRequest/)
   assert.match(preload, /onBurstStarted/)
   assert.match(preload, /onBurstSettled/)
 
@@ -423,12 +451,15 @@ test('preload exposes the generation-aware warm-surface bridge and env opt-out',
   assert.match(shared, /WARM_NEWTAB_BURST_STARTED_CHANNEL/)
   assert.match(shared, /WARM_NEWTAB_SURFACE_DISABLE_ENV = 'SOL_DISABLE_WARM_NEWTAB_SURFACE'/)
   assert.match(shared, /=== '1'/)
-  // ~100ms readiness-ack budget before the cold-path fallback.
+  // ~100ms hidden preparation budget; never a Cmd+T fallback timer.
   assert.match(shared, /WARM_NEWTAB_ADOPT_ACK_TIMEOUT_MS = 100/)
+  assert.doesNotMatch(shared, /ADOPT_REQUEST_FALLBACK_TIMEOUT/)
 
   const keeper = readRepoFile('src/renderer/features/tabs/runtime/warm-newtab-surface.ts')
   assert.match(keeper, /IDLE_REFILL_QUIET_MS = 2_000/)
   assert.match(keeper, /INITIAL_PREWARM_IDLE_TIMEOUT_MS = 1_500/)
+  assert.match(keeper, /private prepareRecord/)
+  assert.match(keeper, /claimPromotedSurface/)
   const replacementScheduler = sliceBetween(
     keeper,
     'function defaultScheduleIdle',

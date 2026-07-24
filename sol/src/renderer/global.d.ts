@@ -1913,14 +1913,11 @@ declare global {
         isDisabled?: () => boolean
         notifyAvailability?: (payload: {
           ready: boolean
+          webContentsId?: number
           presentationSeed?: NewtabPresentationSeed
         }) => void
-        notifyAdoptResult?: (payload: {
-          requestId: string
-          outcome: 'accepted' | 'adopted' | 'fallback'
-        }) => void
-        onAdoptRequest?: (
-          callback: (payload: { requestId: string }) => void,
+        onPromotionRejected?: (
+          callback: (payload: { webContentsId: number }) => void,
         ) => () => void
         onBurstStarted?: (
           callback: (payload: { requestId: string }) => void,
