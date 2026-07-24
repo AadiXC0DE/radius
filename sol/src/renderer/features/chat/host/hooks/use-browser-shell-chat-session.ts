@@ -41,6 +41,8 @@ const INITIAL_HYDRATE_RECENT_TURNS = 60
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
     chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
+    activeTurnId: string | null
+    activeTurnIndex: number | null
     lastTurnEnd: BrowserShellChatEndPayload | null
     steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
     sendMessageWithPreflight: (
@@ -421,6 +423,8 @@ function useBoundChatSession(
     agentItems,
     agentRuns,
     contextState: solTurnSnapshot.state.contextState ?? baseSession.contextState,
+    activeTurnId: solTurnSnapshot.activeTurnId,
+    activeTurnIndex: solTurnSnapshot.activeTurnIndex,
     lastTurnEnd: solTurnSnapshot.end,
     sendMessage,
     sendMessageWithPreflight,
