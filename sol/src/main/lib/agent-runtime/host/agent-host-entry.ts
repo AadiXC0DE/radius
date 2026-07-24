@@ -1256,28 +1256,28 @@ function steerPiTurn(
     return
   }
   const { session, run } = active
-  try {
-    sendToPiSession(session, {
-      id: `${run.commandId}-steer-${++session.nextCommand}`,
-      type: 'steer',
-      message: message.message,
-      images: message.images,
-    })
+  const commandId = `${run.commandId}-steer-${++session.nextCommand}`
+  void sendPiRpcCommand(session, {
+    id: commandId,
+    type: 'steer',
+    message: message.message,
+    images: message.images,
+  }).then(() => {
     send({
       type: 'pi_turn_steered',
       requestId: message.requestId,
       steerId: message.steerId,
     })
-    if (run.pendingFinalization) {
-      deferPiRunFinalization(session, run, PI_CONTINUATION_FALLBACK_MS)
-    }
-  } catch (error) {
+  }).catch((error) => {
     send({
       type: 'pi_turn_steer_failed',
       requestId: message.requestId,
       steerId: message.steerId,
       message: error instanceof Error ? error.message : String(error),
     })
+  })
+  if (run.pendingFinalization) {
+    deferPiRunFinalization(session, run, PI_CONTINUATION_FALLBACK_MS)
   }
 }
 

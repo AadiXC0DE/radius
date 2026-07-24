@@ -1554,10 +1554,9 @@ const WorkedActivityDisclosure: React.FC<{
       )}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer
-          (shared toggle); pinned segments — the steer user bubbles — stay
-          top-level and visible even when the work collapses, so a steer reads as
-          an inline message within one continuous "Worked for Xs" region (the
-          Codex steering model: an "invisible" continuation tied to one header). */}
+          (shared toggle); pinned segments — steer bubbles and their steering
+          boundary labels — stay visible, so the boundary always sits between
+          the user message and the disclosure's footer divider. */}
       {segments.map((segment) =>
         segment.kind === 'pinned' ? (
           <div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
@@ -1991,6 +1990,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   type PendingWorkSegment =
     | { kind: 'work'; entry: (typeof renderedEntries)[number] }
     | { kind: 'pinned'; key: string; node: React.ReactNode }
+    | { kind: 'boundary'; entry: (typeof renderedEntries)[number] }
   const pendingSegments: PendingWorkSegment[] = []
   let workBlockIndex = 0
   let nextIntraTurnUserEntryIndex = 0
@@ -2001,7 +2001,8 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const flushWorkEntries = (hasFollowingContent: boolean) => {
     if (pendingSegments.length === 0) return
     const segs = pendingSegments.splice(0, pendingSegments.length)
-    const workEntriesInBlock = segs.flatMap((seg) => (seg.kind === 'work' ? [seg.entry] : []))
+    const workEntriesInBlock = segs.flatMap((seg) =>
+      seg.kind === 'work' || seg.kind === 'boundary' ? [seg.entry] : [])
 
     if (workEntriesInBlock.length === 0) {
       // Only pinned steer bubbles accumulated (no work yet) — render top-level.
@@ -2045,7 +2046,9 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         workRun.push(seg.entry)
       } else {
         flushWorkRun()
-        disclosureSegments.push({ kind: 'pinned', key: seg.key, node: seg.node })
+        disclosureSegments.push(seg.kind === 'boundary'
+          ? { kind: 'pinned', key: `boundary-${seg.entry.key}`, node: seg.entry.content }
+          : { kind: 'pinned', key: seg.key, node: seg.node })
       }
     }
     flushWorkRun()
@@ -2104,10 +2107,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     return entry
   }
 
-  // Codex steering model: the steer user bubble is pinned inline (always visible)
-  // right before its "Steered conversation" notice, inside one continuous work
-  // region — the notice + surrounding tools collapse into "Worked for Xs" while
-  // the bubble stays top-level.
+  // Codex steering model: pin both the steer bubble and its boundary label
+  // inside one continuous work region. Surrounding tools still collapse into
+  // "Worked for Xs", but the bubble + "Steered conversation" remain visible in
+  // that order above the region's footer divider.
   for (const entry of renderedEntries) {
     if (entry.isWorkItem) {
       if (isSteeringTranscriptStatusItem(entry.agentItem)) {
@@ -2119,6 +2122,8 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
             node: renderIntraTurnUserEntry(bubble),
           })
         }
+        pendingSegments.push({ kind: 'boundary', entry })
+        continue
       }
       pendingSegments.push({ kind: 'work', entry })
       continue

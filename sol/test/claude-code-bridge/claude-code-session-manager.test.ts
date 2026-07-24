@@ -197,6 +197,7 @@ test('steering forwards image blocks and rejects a closed input stream', async (
   assert.deepEqual(clients[0].sent[1], {
     text: 'Inspect this image.',
     images: [{ mimeType: 'image/png', data: 'aW1hZ2U=' }],
+    priority: 'now',
   })
 
   clients[0].closed = true
@@ -205,8 +206,21 @@ test('steering forwards image blocks and rejects a closed input stream', async (
     /input stream rejected/,
   )
   clients[0].closed = false
+  // Claude emits a result for the interrupted query before it starts the
+  // replacement answer. That boundary must not finish the visible Sol turn.
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(recorder.ends, [])
+
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-steer-answer', content: [{ type: 'text', text: 'The image contains a screenshot.' }] },
+    parent_tool_use_id: null,
+  })
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await turn
+  assert.ok(recorder.events.some((event) =>
+    event.kind === 'message.completed' && String(event.payload.text).includes('screenshot')))
   await manager.closeAll()
 })
 

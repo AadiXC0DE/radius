@@ -40,6 +40,7 @@ import {
   ClaudeCodeSdkClient,
   type ClaudeCodeSdkClientOptions,
   type ClaudeCodeUserInputImage,
+  type ClaudeCodeUserMessagePriority,
 } from './sdk-client.ts'
 import {
   CLAUDE_CODE_BROWSER_MCP_SERVER,
@@ -114,6 +115,13 @@ interface ClaudeCodeSession {
   lastStartRequest: BrowserShellChatStartRequest
   backgroundTasks: Map<string, TaskRegistryEntry>
   /**
+   * Immediate Claude inputs interrupt the active SDK query, which emits its
+   * own result before Claude starts answering the steer. Keep the same Sol
+   * turn attached across one such result per accepted steer so the replacement
+   * answer cannot race turn teardown and disappear.
+   */
+  pendingSteerInterruptions: number
+  /**
    * Set on user stop: task traffic already queued in the pump (including a
    * genuine completed-notification) must not mint agent-initiated turns.
    * Cleared when the next human turn attaches.
@@ -138,7 +146,11 @@ export interface ClaudeCodeAgentTurnHandle {
 /** The slice of the SDK client the manager drives (fakeable in tests). */
 export interface ClaudeCodeSdkClientLike {
   start(): AsyncIterable<SDKMessage>
-  sendUserMessage(text: string, images?: readonly ClaudeCodeUserInputImage[]): boolean
+  sendUserMessage(
+    text: string,
+    images?: readonly ClaudeCodeUserInputImage[],
+    priority?: ClaudeCodeUserMessagePriority,
+  ): boolean
   interrupt(): Promise<void>
   stopTask(taskId: string): Promise<void>
   setModel(model: string): Promise<void>
@@ -615,6 +627,7 @@ export class ClaudeCodeSessionManager {
 
     const turn = session.currentTurn
     if (!turn || turn.requestId !== requestId) return
+    session.pendingSteerInterruptions = 0
     turn.aborted = true
     // User stop is total: the turn's background tasks are its unfinished work
     // items, so they stop with it, and nothing queued in the pump may mint a
@@ -701,9 +714,10 @@ export class ClaudeCodeSessionManager {
     const inputImages: ClaudeCodeUserInputImage[] = (images ?? [])
       .filter((image): image is SolAgentHostImage => Boolean(image?.data && image.mimeType))
       .map((image) => ({ mimeType: image.mimeType, data: image.data }))
-    if (!session.client.sendUserMessage(message, inputImages)) {
+    if (!session.client.sendUserMessage(message, inputImages, 'now')) {
       throw new Error('Claude Code input stream rejected the steer.')
     }
+    if (!session.currentTurn?.holding) session.pendingSteerInterruptions += 1
   }
 
   /** Hard-stop one conversation's session (deletion, watchdog, restart). */
@@ -968,6 +982,7 @@ export class ClaudeCodeSessionManager {
       harnessContext,
       lastStartRequest: args.request,
       backgroundTasks: new Map(),
+      pendingSteerInterruptions: 0,
       suppressAgentTurns: false,
       idleTimer: null,
       abortWatchdog: null,
@@ -1140,6 +1155,11 @@ export class ClaudeCodeSessionManager {
 
   private handleResult(session: ClaudeCodeSession, message: SDKMessage): void {
     this.clearAbortWatchdog(session)
+    const bridgesSteerInterruption = session.pendingSteerInterruptions > 0
+    if (bridgesSteerInterruption) {
+      session.pendingSteerInterruptions -= 1
+      return
+    }
     const turn = session.currentTurn
     if (turn) {
       const isError = (message as { is_error?: boolean }).is_error === true
