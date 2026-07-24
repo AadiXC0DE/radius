@@ -56,6 +56,10 @@ Thumbs.db
 !.agents/skills/sol-newtab-presentation-prewarm-resolver/**
 !.agents/skills/sol-packaged-chat-newtab-resolver/
 !.agents/skills/sol-packaged-chat-newtab-resolver/**
+!.agents/skills/sol-native-tab-mutation-performance-resolver/
+!.agents/skills/sol-native-tab-mutation-performance-resolver/**
+!.agents/skills/sol-new-window-tab-creation-resolver/
+!.agents/skills/sol-new-window-tab-creation-resolver/**
 !.agents/skills/sol-agent-harnesses/
 !.agents/skills/sol-agent-harnesses/**
 !.agents/skills/macos-isolated-drag-capture/

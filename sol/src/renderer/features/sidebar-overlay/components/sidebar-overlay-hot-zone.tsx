@@ -1,7 +1,7 @@
 import * as React from 'react'
 
 import { useProfiles } from '@renderer/features/profiles/hooks/use-profiles'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 
 import { useSidebarOverlayDragBridge } from '../hooks/use-sidebar-overlay-drag-bridge'
@@ -51,7 +51,7 @@ export function SidebarOverlayHotZone({ enabled }: { enabled: boolean }) {
     updateTabTearOutPreview,
     primeTabTearOutPreview,
     discardTabTearOutPrime,
-  } = useTabs()
+  } = useTabsBar()
 
   const show = useSidebarOverlayShow({
     enabled,

@@ -19,7 +19,10 @@ test('Sol declares its fixed product scheme synchronously before app readiness',
   assert.ok(callIndex >= 0, 'main must register the Sol scheme')
   assert.ok(readyIndex > callIndex, 'scheme registration must precede app.whenReady')
   assert.match(startup, /if \(app\.isReady\(\)\)/)
-  assert.match(startup, /protocol\.registerSchemesAsPrivileged\(\[SOL_WEBUI_PRIVILEGED_SCHEME\]\)/)
+  assert.match(
+    startup,
+    /protocol\.registerSchemesAsPrivileged\(\[[\s\S]*SOL_WEBUI_PRIVILEGED_SCHEME[\s\S]*BROWSER_SHELL_FILE_PREVIEW_SCHEME/,
+  )
 })
 
 test('early registration and generated manifests share one scheme definition', () => {
@@ -48,4 +51,10 @@ test('normal Sol development no longer injects the production scheme contract', 
     makefile.indexOf('dev-sol-local-electron:'),
   )
   assert.doesNotMatch(devTarget, /ELECTRON_EARLY_REGISTER_SCHEMES/)
+})
+
+test('Sol performance harnesses use application-owned scheme registration', () => {
+  const multitabBenchmark = readSol('scripts/sol-multitab-benchmark.mjs')
+
+  assert.doesNotMatch(multitabBenchmark, /ELECTRON_EARLY_REGISTER_SCHEMES/)
 })

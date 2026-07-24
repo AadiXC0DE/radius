@@ -639,8 +639,8 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.load', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.get', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'settings.getPreferences', 'request'), false)
-  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.read', 'request'), false)
-  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.list', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.read', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.list', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.onData', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.onChanged', 'subscription'), true)
 

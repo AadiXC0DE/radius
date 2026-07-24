@@ -8,7 +8,7 @@ import '@main/lib/swallow-stdio-epipe'
 import '@main/lib/observability/fatal-signal-guard-install'
 
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 // #region DEBUG
 import { appendFileSync } from 'node:fs'
@@ -18,7 +18,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
   registerFilePreviewProtocolForProfile,
@@ -505,16 +505,23 @@ import {
   type BrowserShellProfileWindowSession,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
-import type { BrowserShellRecentlyClosedWindowEntry } from '@shared/tabs/recently-closed'
+import type {
+  BrowserShellRecentlyClosedTabRecordRequest,
+  BrowserShellRecentlyClosedWindowEntry,
+} from '@shared/tabs/recently-closed'
 import {
   WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
   WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS,
   WARM_NEWTAB_ADOPT_RESULT_CHANNEL,
   WARM_NEWTAB_AVAILABILITY_CHANNEL,
+  WARM_NEWTAB_BURST_STARTED_CHANNEL,
+  WARM_NEWTAB_BURST_SETTLED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
   type WarmNewtabAdoptRequestPayload,
   type WarmNewtabAdoptResultPayload,
   type WarmNewtabAvailabilityPayload,
+  type WarmNewtabBurstStartedPayload,
+  type WarmNewtabBurstSettledPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   OPEN_URL_IN_TAB_EVENT,
@@ -546,9 +553,12 @@ import {
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
 import {
+  isNewtabUrl,
+  isPrintPreviewUrl,
   NEWTAB_URL,
   metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   resolveInternalPageAlias,
+  toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
 import {
   parseNewtabPresentationSeed,
@@ -825,6 +835,7 @@ import { registerTabHoverCardHandlers } from '@main/features/tabs/tab-hover-card
 import { registerTabContextMenuHandlers } from '@main/features/tabs/tab-context-menu'
 import { registerTabSearchHandlers } from '@main/features/tabs/tab-search'
 import {
+  recordRecentlyClosedTab,
   recordRecentlyClosedWindow,
   registerRecentlyClosedTabHandlers,
 } from '@main/features/tabs/recently-closed-store'
@@ -890,6 +901,13 @@ import {
   type BrowserShortcutId,
   type BrowserTabShortcutFocusState,
 } from '@shared/shortcuts/contracts'
+import {
+  NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT,
+  NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL,
+  type NativeActiveTabCloseCommittedPayload,
+  type NativeActiveTabCloseFastRequest,
+  type NativeActiveTabCloseFastResult,
+} from '@shared/tabs/native-active-close'
 import {
   getBrowserKeybindingsSnapshot,
   onKeybindingsChanged,
@@ -971,21 +989,271 @@ type BrowserWindowNativeCreateTabOptions = {
   count?: number
   currentWindowCauseJson?: string
   highlighted?: boolean
+  index?: number
   lazyBrowserTabs?: boolean
   metadata?: unknown
   partition?: string
   pinned?: boolean
   preloadPath?: string
   emitCreatedEvents?: boolean
+  deferCurrentWindowNotification?: boolean
   resultMode?: 'details' | 'webContentsHandleIds' | 'none'
   title?: string
   url?: string
   webPreferences?: string
 }
 
+type BrowserWindowNativeTabSnapshot = {
+  active?: boolean
+  autoDiscardable?: boolean
+  browserSurfaceHosted?: boolean
+  discarded?: boolean
+  focused?: boolean
+  frozen?: boolean
+  groupId?: number
+  highlighted?: boolean
+  id?: number
+  index?: number
+  muted?: boolean
+  openerTabId?: number
+  pinned?: boolean
+  title?: string
+  url?: string
+  webContentsHandleId?: number
+}
+
 type BrowserWindowWithNativeTabs = BrowserWindow & {
   createBrowserTab?: (options: BrowserWindowNativeCreateTabOptions) => unknown
   createBrowserTabs?: (options: BrowserWindowNativeCreateTabOptions) => unknown[]
+  getBrowserTabs?: () => BrowserWindowNativeTabSnapshot[]
+  moveBrowserTab?: (tabId: number, toIndex: number) => unknown
+  closeBrowserTabFastIfNoBeforeUnload?: (
+    tabId: number,
+    options: {
+      activateTabId?: number
+      causeJson: string
+      restoreToken?: string
+    },
+  ) => NativeActiveTabCloseFastResult
+}
+
+function closeNativeActiveTabFastForSender(
+  sender: WebContents,
+  request: NativeActiveTabCloseFastRequest,
+): NativeActiveTabCloseFastResult {
+  const window = BrowserWindow.fromWebContents(sender) as BrowserWindowWithNativeTabs | null
+  if (!window || window.isDestroyed()) {
+    return {
+      closed: false,
+      reason: 'browser-window-unavailable',
+      activeTabId: -1,
+      revision: 0,
+      layoutRevision: 0,
+    }
+  }
+  const closeFast = window.closeBrowserTabFastIfNoBeforeUnload
+  if (typeof closeFast !== 'function') {
+    return {
+      closed: false,
+      reason: 'native-fast-close-unavailable',
+      activeTabId: -1,
+      revision: 0,
+      layoutRevision: 0,
+    }
+  }
+  return closeFast.call(window, request.tabId, {
+    ...(typeof request.activateTabId === 'number'
+      ? { activateTabId: request.activateTabId }
+      : {}),
+    causeJson: request.causeJson,
+    ...(request.restoreToken ? { restoreToken: request.restoreToken } : {}),
+  })
+}
+
+function nativeTabsForCloseShortcut(
+  window: BrowserWindowWithNativeTabs,
+): BrowserWindowNativeTabSnapshot[] {
+  try {
+    return (window.getBrowserTabs?.() ?? [])
+      .filter((tab) => (
+        Number.isInteger(tab.webContentsHandleId) && Number(tab.webContentsHandleId) > 0
+      ))
+      .sort((left, right) => Number(left.index ?? 0) - Number(right.index ?? 0))
+  } catch (error) {
+    console.warn('[browser-shell] failed to inspect native tabs for Cmd+W', error)
+    return []
+  }
+}
+
+function nativeTabHandleId(tab: BrowserWindowNativeTabSnapshot | undefined): number {
+  const id = Number(tab?.webContentsHandleId)
+  return Number.isInteger(id) && id > 0 ? id : -1
+}
+
+function nativeCloseShortcutRecentlyClosedRequest(
+  window: BrowserWindow,
+  tab: BrowserWindowNativeTabSnapshot,
+  orderedTabs: readonly BrowserWindowNativeTabSnapshot[],
+  restoreToken: string | undefined,
+): BrowserShellRecentlyClosedTabRecordRequest {
+  const url = toUserFacingInternalPageUrl(tab.url) || 'about:blank'
+  const title = tab.title?.trim() ?? ''
+  const openerTabIndex = Number.isInteger(tab.openerTabId) && Number(tab.openerTabId) > 0
+    ? orderedTabs.findIndex((candidate) => candidate.id === tab.openerTabId)
+    : -1
+  return {
+    url,
+    active: true,
+    tabIndex: Math.max(0, orderedTabs.findIndex((candidate) => candidate.id === tab.id)),
+    navigationHistory: {
+      activeIndex: 0,
+      entries: [{
+        url,
+        ...(title ? { title } : {}),
+      }],
+    },
+    pinned: tab.pinned === true,
+    muted: tab.muted === true,
+    frozen: tab.frozen === true,
+    discarded: tab.discarded === true,
+    ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}),
+    ...(title ? { title } : {}),
+    ...(openerTabIndex >= 0 ? { openerTabIndex } : {}),
+    ...(restoreToken ? { restoreToken } : {}),
+    ...(getTabSessionWindowId(window.id)
+      ? { windowId: getTabSessionWindowId(window.id) ?? undefined }
+      : {}),
+  }
+}
+
+/**
+ * Commit the common Cmd+W case entirely in main/native code. Renderer-owned
+ * policy cases deliberately return false so the existing compatibility path
+ * still handles terminal focus, pinned tabs, groups, last-tab replacement,
+ * and beforeunload UI.
+ */
+function closeNativeActiveTabForShortcut(window: BrowserWindow): boolean {
+  const fallback = (
+    _reason: string,
+    _detail: Record<string, unknown> = {},
+  ): false => false
+  if (window.isDestroyed()) return fallback('window-destroyed')
+  const nativeWindow = window as BrowserWindowWithNativeTabs
+  const closeFast = nativeWindow.closeBrowserTabFastIfNoBeforeUnload
+  if (typeof closeFast !== 'function') return fallback('api-unavailable')
+
+  const orderedTabs = nativeTabsForCloseShortcut(nativeWindow)
+  if (orderedTabs.length <= 1) return fallback('last-tab', { tabCount: orderedTabs.length })
+  // This fork's BrowserWindow snapshot currently exposes the authoritative
+  // TabStripModel active row as `focused`; `active` remains the holder
+  // highlight mirror for Chrome-extension compatibility. Prefer native model
+  // selection so rapid closes cannot walk a stale highlighted projection.
+  const activeTab = orderedTabs.find((tab) => tab.focused === true)
+    ?? orderedTabs.find((tab) => tab.active === true)
+    ?? orderedTabs.find((tab) => tab.highlighted === true)
+  const activeTabId = nativeTabHandleId(activeTab)
+  if (!activeTab || !Number.isInteger(activeTabId) || activeTabId <= 0) {
+    return fallback('missing-native-active', {
+      tabs: orderedTabs.map((tab) => ({
+        active: tab.active === true,
+        focused: tab.focused === true,
+        highlighted: tab.highlighted === true,
+        id: tab.id ?? null,
+        webContentsHandleId: tab.webContentsHandleId ?? null,
+      })),
+    })
+  }
+  // Pinned tabs use Sol's "select an unpinned neighbor" policy. Grouped and
+  // surface-hosted tabs need renderer-owned group/surface bookkeeping.
+  if (
+    activeTab.pinned === true ||
+    Number(activeTab.groupId ?? -1) >= 0 ||
+    activeTab.browserSurfaceHosted === true
+  ) {
+    return fallback('renderer-policy', {
+      activeTabId,
+      browserSurfaceHosted: activeTab.browserSurfaceHosted === true,
+      groupId: activeTab.groupId ?? null,
+      pinned: activeTab.pinned === true,
+    })
+  }
+
+  const activeIndex = orderedTabs.findIndex((tab) => nativeTabHandleId(tab) === activeTabId)
+  const opener = Number.isInteger(activeTab.openerTabId) && Number(activeTab.openerTabId) > 0
+    ? orderedTabs.find((tab) => tab.id === activeTab.openerTabId)
+    : undefined
+  const successor = opener
+    ?? orderedTabs[activeIndex + 1]
+    ?? orderedTabs[activeIndex - 1]
+  const successorTabId = nativeTabHandleId(successor)
+  if (!Number.isInteger(successorTabId) || successorTabId <= 0) {
+    return fallback('missing-successor', { activeTabId })
+  }
+
+  const profileId = profileWindowManager.getWindowProfileId(window.id)
+  const shouldPersist = profileIdShouldPersistBrowserState(profileId)
+  const userFacingUrl = toUserFacingInternalPageUrl(activeTab.url) || 'about:blank'
+  const restoreToken = shouldPersist &&
+    userFacingUrl !== 'about:blank' &&
+    !isNewtabUrl(userFacingUrl)
+      ? `sol-live-restore:${activeTabId}:${randomUUID()}`
+      : undefined
+  const cause = {
+    source: 'sol',
+    label: 'main.shortcut.tabs.close',
+    operationId: `main.shortcut.tabs.close:${Date.now()}:${activeTabId}`,
+  } satisfies BrowserWindowNativeTabOperationCause
+  const request: NativeActiveTabCloseFastRequest = {
+    tabId: activeTabId,
+    activateTabId: successorTabId,
+    causeJson: JSON.stringify(cause),
+    ...(restoreToken ? { restoreToken } : {}),
+  }
+
+  let result: NativeActiveTabCloseFastResult
+  try {
+    result = closeFast.call(nativeWindow, activeTabId, {
+      activateTabId: successorTabId,
+      causeJson: request.causeJson,
+      ...(restoreToken ? { restoreToken } : {}),
+    })
+  } catch (error) {
+    console.warn('[browser-shell] native Cmd+W transaction failed', error)
+    return fallback('native-transaction-threw', {
+      activeTabId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+  if (!result.closed) {
+    return fallback('native-transaction-blocked', {
+      activeTabId,
+      nativeReason: result.reason ?? null,
+    })
+  }
+
+  const orderedTabIds = nativeTabsForCloseShortcut(nativeWindow)
+    .map((tab) => nativeTabHandleId(tab))
+    .filter((id): id is number => Number.isInteger(id) && id > 0)
+  const payload: NativeActiveTabCloseCommittedPayload = {
+    request,
+    result,
+    orderedTabIds,
+  }
+  if (!window.webContents.isDestroyed()) {
+    window.webContents.send(NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT, payload)
+  }
+  if (shouldPersist && !isPrintPreviewUrl(activeTab.url)) {
+    recordRecentlyClosedTab(
+      profileId,
+      nativeCloseShortcutRecentlyClosedRequest(
+        window,
+        activeTab,
+        orderedTabs,
+        restoreToken,
+      ),
+    )
+  }
+  return true
 }
 
 type BrowserTabShortcutFocusBySource = {
@@ -1002,6 +1270,9 @@ const pendingNewTabShortcutBurstsByWindowId = new Map<
     count: number
     leadingTimer: NodeJS.Timeout | null
     repeatTimer: NodeJS.Timeout
+    repeatElapsed: boolean
+    warmAdoptRequestId: string | null
+    warmRefillHoldId: string | null
   }
 >()
 
@@ -1259,7 +1530,10 @@ type WarmNewtabRendererState = {
 
 const warmNewtabStateByShellWebContentsId = new Map<number, WarmNewtabRendererState>()
 const warmNewtabCleanupInstalledShellWebContentsIds = new Set<number>()
-const pendingWarmNewtabAdoptRequests = new Map<string, NodeJS.Timeout>()
+const pendingWarmNewtabAdoptRequests = new Map<
+  string,
+  { timer: NodeJS.Timeout | null; windowId: number }
+>()
 
 function registerWarmNewtabSurfaceHandlers(): void {
   ipcMain.on(WARM_NEWTAB_AVAILABILITY_CHANNEL, (event, payload: WarmNewtabAvailabilityPayload) => {
@@ -1290,28 +1564,48 @@ function registerWarmNewtabSurfaceHandlers(): void {
   })
   ipcMain.on(WARM_NEWTAB_ADOPT_RESULT_CHANNEL, (_event, payload: WarmNewtabAdoptResultPayload) => {
     const requestId = typeof payload?.requestId === 'string' ? payload.requestId : ''
-    const timer = pendingWarmNewtabAdoptRequests.get(requestId)
-    if (timer === undefined) return
+    const request = pendingWarmNewtabAdoptRequests.get(requestId)
+    if (!request) return
+    if (request.timer !== null) {
+      clearTimeout(request.timer)
+      request.timer = null
+    }
+    if (payload.outcome === 'accepted') {
+      const pending = pendingNewTabShortcutBurstsByWindowId.get(request.windowId)
+      if (pending?.warmAdoptRequestId === requestId) {
+        // Reservation transfers ownership of the leading tab to the renderer.
+        // Native repeat tabs can begin now; they do not wait for page reset,
+        // promotion, or the final adopted/fallback outcome.
+        pending.warmAdoptRequestId = null
+        if (pending.repeatElapsed) flushPendingNewTabShortcutBurst(request.windowId)
+      }
+      return
+    }
+
     pendingWarmNewtabAdoptRequests.delete(requestId)
-    clearTimeout(timer)
+    const pending = pendingNewTabShortcutBurstsByWindowId.get(request.windowId)
+    if (!pending || pending.warmAdoptRequestId !== requestId) return
+    pending.warmAdoptRequestId = null
+    if (pending.repeatElapsed) flushPendingNewTabShortcutBurst(request.windowId)
   })
 }
 
 let warmNewtabAdoptRequestSequence = 0
+let newTabShortcutBurstSequence = 0
 
 /**
  * Hand the first press of a Cmd+T burst to the renderer's warm-surface
- * keeper. Returns true when the press was handed off (the renderer then
- * guarantees a tab: adopt, or its own immediate-load fallback); false means
- * the caller must create natively. A safety timer creates natively if the
- * renderer never confirms (reloading/hung), so Cmd+T can never be swallowed.
+ * keeper. Returns the request ID when the press was handed off (the renderer
+ * then guarantees a tab: adopt, or its own immediate-load fallback); null
+ * means the caller must create natively. A safety timer creates natively if
+ * the renderer never confirms, so Cmd+T can never be swallowed.
  */
-function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): boolean {
-  if (isWarmNewtabSurfaceDisabled()) return false
-  if (window.isDestroyed()) return false
+function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): string | null {
+  if (isWarmNewtabSurfaceDisabled()) return null
+  if (window.isDestroyed()) return null
   const shellWebContents = window.webContents
   const state = warmNewtabStateByShellWebContentsId.get(shellWebContents.id)
-  if (state?.ready !== true) return false
+  if (state?.ready !== true) return null
   // Consume optimistically: the keeper re-reports availability after the
   // adopt/refill, so a burst's later presses use the native path.
   warmNewtabStateByShellWebContentsId.set(shellWebContents.id, {
@@ -1322,6 +1616,10 @@ function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): boolean {
   const requestId = `warm-newtab:${window.id}:${warmNewtabAdoptRequestSequence}:${Date.now()}`
   const timer = setTimeout(() => {
     pendingWarmNewtabAdoptRequests.delete(requestId)
+    const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
+    if (pending?.warmAdoptRequestId === requestId) {
+      pending.warmAdoptRequestId = null
+    }
     if (window.isDestroyed()) return
     // Should never fire on a healthy run: the renderer confirms every
     // handed-off press ('adopted' or its own fallback create) well inside
@@ -1338,14 +1636,15 @@ function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): boolean {
     } catch (error) {
       dispatchNewTabShortcutBurstFallback(window, 1, error)
     }
+    if (pending?.repeatElapsed) flushPendingNewTabShortcutBurst(window.id)
   }, WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS)
   timer.unref()
-  pendingWarmNewtabAdoptRequests.set(requestId, timer)
+  pendingWarmNewtabAdoptRequests.set(requestId, { timer, windowId: window.id })
   shellWebContents.send(
     WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
     { requestId } satisfies WarmNewtabAdoptRequestPayload,
   )
-  return true
+  return requestId
 }
 
 function newtabPresentationSeedForWindow(window: BrowserWindow): NewtabPresentationSeed | null {
@@ -1395,7 +1694,15 @@ function createNativeBlankBrowserTab(
   return created !== null && created !== undefined
 }
 
-function createNativeBlankBrowserTabs(window: BrowserWindow, count: number): boolean {
+function createNativeBlankBrowserTabs(
+  window: BrowserWindow,
+  count: number,
+  options: {
+    active?: boolean
+    cause?: BrowserWindowNativeTabOperationCause
+    index?: number
+  } = {},
+): boolean {
   if (window.isDestroyed()) return false
   const profile = resolveBrowserShellProfileForWindow(window)
   if (!profile) return false
@@ -1411,14 +1718,15 @@ function createNativeBlankBrowserTabs(window: BrowserWindow, count: number): boo
     newtabPresentationSeedForWindow(window),
   )
   const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(undefined, targetUrl)
-  const cause = newTabShortcutCause('main.shortcut.tabs.new-burst', normalizedCount)
+  const cause = options.cause ?? newTabShortcutCause('main.shortcut.tabs.new-burst', normalizedCount)
+  const active = options.active !== false
   // Every burst tab is created at its real newtab URL. The ACTIVE tab loads
   // immediately at birth (native load_immediately = active). Burst BACKGROUND
   // tabs stay deferred: lazyBrowserTabs keeps them as real holder/model tabs
   // with deferred navigation, which load natively when first shown.
   const created = nativeWindow.createBrowserTabs({
-    active: true,
-    activeIndex: normalizedCount - 1,
+    active,
+    activeIndex: active ? normalizedCount - 1 : -1,
     allowChromeHistory: profile.allowChromeHistory !== false,
     allowChromeSettings: profile.allowChromeSettings !== false,
     allowChromeWebUI: profile.allowChromeWebUI !== false,
@@ -1427,8 +1735,10 @@ function createNativeBlankBrowserTabs(window: BrowserWindow, count: number): boo
     cause,
     count: normalizedCount,
     currentWindowCauseJson: newTabShortcutCauseJson(cause),
+    deferCurrentWindowNotification: true,
     emitCreatedEvents: false,
     highlighted: false,
+    ...(typeof options.index === 'number' ? { index: options.index } : {}),
     lazyBrowserTabs: true,
     metadata,
     partition: profile.partition,
@@ -1438,7 +1748,48 @@ function createNativeBlankBrowserTabs(window: BrowserWindow, count: number): boo
     url: targetUrl,
     webPreferences: solContentWebPreferencesForNewTab(),
   })
-  return Array.isArray(created) && created.length > 0
+  const createdTabIds = Array.isArray(created)
+    ? created.filter((id): id is number => Number.isInteger(id) && id > 0)
+    : []
+  if (createdTabIds.length === 0) return false
+  return true
+}
+
+function currentNativeBrowserTab(window: BrowserWindow): { id: number; index: number } | null {
+  const nativeWindow = window as BrowserWindowWithNativeTabs
+  const tabs = nativeWindow.getBrowserTabs?.() ?? []
+  const active = tabs.find((tab) => tab.active === true)
+  if (!active || !Number.isInteger(active.id) || !Number.isInteger(active.index)) return null
+  return { id: Number(active.id), index: Number(active.index) }
+}
+
+/**
+ * Keep one presentation edge per shortcut burst. The leading press creates or
+ * adopts the active tab; all coalesced repeats then enter one optimized native
+ * batch, producing one compact ACK and one canonical snapshot.
+ */
+function createNativeBlankBrowserTabsForBurst(
+  window: BrowserWindow,
+  count: number,
+  options: { activeTabAlreadyCreated: boolean },
+): void {
+  const requestedCount = Math.max(0, Math.floor(count))
+  if (requestedCount <= 0 || window.isDestroyed()) return
+  const cause = newTabShortcutCause('main.shortcut.tabs.new-burst', requestedCount)
+  const leadingActiveTab = options.activeTabAlreadyCreated
+    ? currentNativeBrowserTab(window)
+    : null
+  try {
+    if (!createNativeBlankBrowserTabs(window, requestedCount, {
+      active: !options.activeTabAlreadyCreated,
+      cause,
+      ...(leadingActiveTab ? { index: leadingActiveTab.index } : {}),
+    })) {
+      throw new Error('Native new-tab batch returned no tabs.')
+    }
+  } catch (error) {
+    dispatchNewTabShortcutBurstFallback(window, requestedCount, error)
+  }
 }
 
 let nativeNewTabShortcutFallbackLogged = false
@@ -1470,22 +1821,39 @@ function dispatchNewTabShortcutBurstFallback(
 function flushPendingNewTabShortcutBurst(windowId: number): void {
   const pending = pendingNewTabShortcutBurstsByWindowId.get(windowId)
   if (!pending) return
+  pending.repeatElapsed = true
+  if (pending.warmAdoptRequestId !== null) return
   pendingNewTabShortcutBurstsByWindowId.delete(windowId)
+  const warmRefillHoldId = pending.warmRefillHoldId
   let count = Math.max(0, pending.count)
+  let activeTabAlreadyCreated = true
   if (pending.leadingTimer) {
     clearTimeout(pending.leadingTimer)
     pending.leadingTimer = null
     count += 1
+    activeTabAlreadyCreated = false
   }
   const window = BrowserWindow.fromId(windowId)
   if (!window || window.isDestroyed()) return
 
+  const releaseWarmRefill = (): void => {
+    if (!warmRefillHoldId || window.isDestroyed()) return
+    window.webContents.send(
+      WARM_NEWTAB_BURST_SETTLED_CHANNEL,
+      { requestId: warmRefillHoldId } satisfies WarmNewtabBurstSettledPayload,
+    )
+  }
+
   if (count > 0) {
     try {
-      createNativeBlankBrowserTabs(window, count)
-    } catch (error) {
-      dispatchNewTabShortcutBurstFallback(window, count, error)
+      createNativeBlankBrowserTabsForBurst(window, count, {
+        activeTabAlreadyCreated,
+      })
+    } finally {
+      releaseWarmRefill()
     }
+  } else {
+    releaseWarmRefill()
   }
 }
 
@@ -1496,6 +1864,10 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
     return
   }
 
+  newTabShortcutBurstSequence += 1
+  const warmRefillHoldId =
+    `warm-newtab-burst:${window.id}:${newTabShortcutBurstSequence}:${Date.now()}`
+
   const leadingTimer = setTimeout(() => {
     const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
     if (!pending) return
@@ -1503,7 +1875,11 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
     // PRIMARY path: hand the first press to the renderer's warm-surface
     // keeper (already-navigated, already-painted chat surface — real editor,
     // no boot shell). Warm unavailable → the unchanged immediate-load path.
-    if (tryAdoptWarmNewtabSurfaceForShortcut(window)) return
+    const warmAdoptRequestId = tryAdoptWarmNewtabSurfaceForShortcut(window)
+    if (warmAdoptRequestId) {
+      pending.warmAdoptRequestId = warmAdoptRequestId
+      return
+    }
     try {
       createNativeBlankBrowserTabs(window, 1)
     } catch (error) {
@@ -1518,7 +1894,14 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
     count: 0,
     leadingTimer,
     repeatTimer,
+    repeatElapsed: false,
+    warmAdoptRequestId: null,
+    warmRefillHoldId,
   })
+  window.webContents.send(
+    WARM_NEWTAB_BURST_STARTED_CHANNEL,
+    { requestId: warmRefillHoldId } satisfies WarmNewtabBurstStartedPayload,
+  )
   if (!pendingNewTabShortcutBurstCleanupWindowIds.has(window.id)) {
     pendingNewTabShortcutBurstCleanupWindowIds.add(window.id)
     window.once('closed', () => {
@@ -1526,6 +1909,11 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
       if (pending) {
         if (pending.leadingTimer) clearTimeout(pending.leadingTimer)
         clearTimeout(pending.repeatTimer)
+        if (pending.warmAdoptRequestId) {
+          const request = pendingWarmNewtabAdoptRequests.get(pending.warmAdoptRequestId)
+          if (request?.timer) clearTimeout(request.timer)
+          pendingWarmNewtabAdoptRequests.delete(pending.warmAdoptRequestId)
+        }
       }
       pendingNewTabShortcutBurstsByWindowId.delete(window.id)
       pendingNewTabShortcutBurstCleanupWindowIds.delete(window.id)
@@ -3980,6 +4368,12 @@ function registerSettingsHandlers(): void {
     return true
   })
 
+  ipcMain.handle(
+    NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL,
+    (event, request: NativeActiveTabCloseFastRequest): NativeActiveTabCloseFastResult =>
+      closeNativeActiveTabFastForSender(event.sender, request),
+  )
+
   ipcMain.on(BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL, (event, rawState) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || window.isDestroyed()) return
@@ -4955,6 +5349,19 @@ app.whenReady().then(async () => {
           return
         }
         scheduleNativeBlankBrowserTabShortcut(window)
+      },
+      'tabs.close': (options) => {
+        const window = focusedBrowserShellWindowForShortcut(options)
+        if (!window) return
+        if (
+          isBrowserTabShortcutTerminalFocused(window.id) ||
+          !closeNativeActiveTabForShortcut(window)
+        ) {
+          dispatchBrowserShortcut('tabs.close', {
+            source: options.source,
+            targetWindow: window,
+          })
+        }
       },
       'app.open-settings': () => {
         openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })

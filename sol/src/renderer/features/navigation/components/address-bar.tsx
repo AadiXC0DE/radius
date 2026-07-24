@@ -64,6 +64,12 @@ import {
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { FIND_COMMAND_EVENT } from '@renderer/features/shell/lib/find-in-page-result'
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import {
+  clearAddressBarFocusIntent,
+  consumeAddressBarFocusIntent,
+  peekAddressBarFocusIntent,
+  subscribeAddressBarFocusIntent,
+} from '@renderer/features/navigation/lib/address-bar-focus-intent'
 
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const FOCUS_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:focus-active-address-bar'
@@ -1723,6 +1729,7 @@ function AddressBar({
 
   useEffect(() => {
     const handleCancelActiveAddressBar = (event: Event) => {
+      clearAddressBarFocusIntent()
       // Every address bar instance hears this event; only the one that owns
       // an open native omnibar session may clear suggest state and hide it.
       if (!nativeOmnibarOpenRef.current || !nativeOmnibarPromptRef.current) return
@@ -2762,6 +2769,14 @@ function AddressBar({
       retargetOpenBlankNewtabOmnibar('focus-existing')
       return true
     }
+    if (typeof window.browserShell?.isOmnibarOverlayAvailable === 'function') {
+      const availabilityStartedAtMs = window.performance.now()
+      const available = await window.browserShell.isOmnibarOverlayAvailable()
+      recordBenchmarkDuration('addressBar.nativeOmnibar.availability', availabilityStartedAtMs, {
+        available,
+      })
+      if (!available) return false
+    }
     const node = addressBarRootRef.current
     if (!node || !window.browserShell?.showOmnibarOverlay) {
       recordBenchmarkDuration('addressBar.nativeOmnibar.skipped', omnibarStartedAtMs, {
@@ -3417,12 +3432,22 @@ function AddressBar({
     webContents,
   ])
 
-  const handleFocus = useCallback(() => {
-    if (isPagePopupChrome) return
-    void (async () => {
-      await handleNativeOmnibar({ selectInitialText: true })
-    })()
-  }, [handleNativeOmnibar, isPagePopupChrome])
+  const handleFocus = useCallback(async (): Promise<boolean> => {
+    if (isPagePopupChrome) return false
+    const openedNativeOmnibar = await handleNativeOmnibar({ selectInitialText: true })
+    if (openedNativeOmnibar) return true
+    const input = inputRef.current
+    if (!input) return false
+    input.focus({ preventScroll: true })
+    input.select()
+    const focused = document.activeElement === input
+    recordBenchmarkEvent('addressBar.htmlFallback.focused', {
+      activeTabId,
+      focused,
+      webContentsId: webContents?.id ?? null,
+    })
+    return focused
+  }, [activeTabId, handleNativeOmnibar, isPagePopupChrome, webContents?.id])
   const focusActiveAddressBarStateRef = useRef({
     activeTabId,
     handleFocus,
@@ -3448,13 +3473,38 @@ function AddressBar({
       const targetTabId = (event as CustomEvent<{ targetTabId?: number }>).detail
         ?.targetTabId
       if (typeof targetTabId === 'number' && currentActiveTabId !== targetTabId) return
-      focusAddressBar()
+      void focusAddressBar()
     }
     window.addEventListener(FOCUS_ACTIVE_ADDRESS_BAR_EVENT, handleFocusActiveAddressBar)
     return () => {
       window.removeEventListener(FOCUS_ACTIVE_ADDRESS_BAR_EVENT, handleFocusActiveAddressBar)
     }
   }, [])
+
+  const consumePendingAddressBarFocus = useCallback(() => {
+    const {
+      activeTabId: currentActiveTabId,
+      handleFocus: focusAddressBar,
+      shortcutsEnabled: currentShortcutsEnabled,
+    } = focusActiveAddressBarStateRef.current
+    if (!currentShortcutsEnabled) return
+    const intent = peekAddressBarFocusIntent()
+    if (!intent || intent.targetTabId !== currentActiveTabId) return
+    void focusAddressBar().then((focused) => {
+      if (!focused) return
+      consumeAddressBarFocusIntent(currentActiveTabId, intent.requestId)
+    })
+  }, [])
+
+  // The new active AddressBar may mount after the tab mutation ack. Keeping
+  // one durable intent lets that mount consume focus exactly once without a
+  // retry timer array or duplicate native omnibox sessions.
+  useEffect(() => subscribeAddressBarFocusIntent(consumePendingAddressBarFocus), [
+    consumePendingAddressBarFocus,
+  ])
+  useLayoutEffect(() => {
+    consumePendingAddressBarFocus()
+  }, [activeTabId, consumePendingAddressBarFocus, shortcutsEnabled])
 
   const handleBlur = useCallback(() => {
     clearNativeSuggestState()

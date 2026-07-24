@@ -169,6 +169,7 @@ function createSolCoreTabsHarness() {
       groups: groups.map((group) => ({ ...group })),
       handles: states.map((state) => handleForState(state)),
       ids: states.map((state) => state.id),
+      membershipComplete: true,
       layout: {
         activeSlotId: null,
         focusedCellId: null,

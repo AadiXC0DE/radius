@@ -11,7 +11,7 @@ import {
   ProjectGitDiffDockProvider,
 } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsFrame } from '@renderer/features/tabs/context/tabs-context'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import {
   WEBSITE_KEYBINDING_EVENT,
@@ -40,7 +40,7 @@ import { HeaderActionButton } from './header-action-button'
  */
 export function ChatSidePanel() {
   const { mode, activeBrowserTabId, activeConversation, close } = useChatPanel()
-  const { activeBrowserViewContext, openChatSplit } = useTabs()
+  const { activeBrowserViewContext, openChatSplit } = useTabsFrame()
   const {
     projectsById,
     tabExtrasById,

@@ -252,6 +252,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Close Tab',
     description: 'Close the active tab.',
     category: 'file',
+    target: 'main',
     menu: { menuId: 'file', order: 20 },
   },
   {

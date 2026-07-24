@@ -80,6 +80,11 @@ import type {
   TabSwitcherUpdateRequest,
 } from '@shared/tabs/tab-switcher'
 import type {
+  NativeActiveTabCloseCommittedPayload,
+  NativeActiveTabCloseFastRequest,
+  NativeActiveTabCloseFastResult,
+} from '@shared/tabs/native-active-close'
+import type {
   BrowserKeybindingsSnapshot,
   BrowserShortcutConflictPolicy,
   BrowserShortcutId,
@@ -727,6 +732,38 @@ declare global {
     snapshot: BrowserShellBenchmarkLifecycleSnapshot[]
   }
 
+  type BrowserShellBenchmarkNewTabFocusResult = {
+    beforeTabCount: number
+    afterTabCount: number
+    activeTabId: number | null
+    focusedAddressBar: boolean
+    immediateTypingAttempted: boolean
+    immediateTypingPreserved: boolean
+    typedValue: string
+    elapsedMs: number
+  }
+
+  type BrowserShellBenchmarkCloseStressStep = {
+    index: number
+    elapsedMs: number
+    beforeTabCount: number
+    afterTabCount: number
+    closedTabId: number | null
+    activeTabId: number | null
+    acknowledgedSuccessorTabId: number | null
+    exactCardinality: boolean
+    closedTabAbsent: boolean
+    successorMatches: boolean
+  }
+
+  type BrowserShellBenchmarkCloseStressResult = {
+    requestedCount: number
+    completedCount: number
+    correctnessFailures: number
+    steps: BrowserShellBenchmarkCloseStressStep[]
+    snapshot: BrowserShellBenchmarkTabSnapshot[]
+  }
+
   type BrowserShellBenchmarkPageDiagnosticsRequest = {
     script: string
     pageVisibleOnly?: boolean
@@ -790,6 +827,8 @@ declare global {
     focusSplitCell: (cellId: string) => Promise<BrowserShellBenchmarkSplitResponse>
     closeTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     closeActiveTabs: (count: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    probeNewTabFocus: (typingText?: string) => Promise<BrowserShellBenchmarkNewTabFocusResult>
+    stressCloseActiveTabs: (count: number) => Promise<BrowserShellBenchmarkCloseStressResult>
     lifecycleSnapshot: () => BrowserShellBenchmarkLifecycleSnapshot[]
     collectPageDiagnostics: (
       request: BrowserShellBenchmarkPageDiagnosticsRequest,
@@ -861,6 +900,8 @@ declare global {
   interface BrowserShellElectronWebContentsCloseActiveTabOptions
     extends BrowserShellElectronWebContentsCloseTabsOptions {
     activeTab?: BrowserShellElectronWebContentsRef
+    /** Opaque live-restore token registered atomically with the native close. */
+    restoreToken?: string
   }
 
   interface BrowserShellElectronWebContentsCreateActiveTabOptions
@@ -907,6 +948,11 @@ declare global {
       queueWaitMs?: number
       beforeUnloadPrecheckMs?: number
       chromeCommitMs?: number
+      nativeCloseMs?: number
+      serviceTotalMs?: number
+      restoreRegistrationMs?: number
+      nativeMutationMs?: number
+      ackStateMs?: number
       snapshotMs?: number
       totalMs?: number
     }
@@ -1133,6 +1179,7 @@ declare global {
     revision: number
     cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
     ids: number[]
+    membershipComplete: boolean
     activeTabId: number | null
     handles: ElectronWebContents[]
     states: Array<ElectronWebContentsObservedState & { id: number }>
@@ -1150,6 +1197,14 @@ declare global {
     states?: Array<Partial<ElectronWebContentsObservedState> & { id: number }>
     /** Native active/focus-owner tab when captured; null = unknown. */
     activeTabId?: number | null
+  }
+
+  interface BrowserShellElectronWebContentsTabMutationAck {
+    mutation: 'create' | 'close' | 'promote' | string
+    affectedTabIds: number[]
+    orderedTabIds: number[]
+    activeTabId: number | null
+    cause: BrowserShellElectronWebContentsCurrentWindowOperationCause
   }
 
   interface BrowserShellElectronWebContentsSetTabPinnedOptions {
@@ -1453,6 +1508,7 @@ declare global {
         adopt?: boolean
         assumeInCurrentWindow?: boolean
         hydrate?: boolean
+        rebindEventClient?: boolean
         initialHydration?: 'full' | 'identity' | 'none'
         initialObservedStates?:
           | ReadonlyMap<number, Partial<ElectronWebContentsObservedState>>
@@ -1523,6 +1579,9 @@ declare global {
         webContentsIds: number[],
         details: BrowserShellElectronWebContentsCurrentWindowChangedDetails,
       ) => void,
+    ): () => void
+    onCurrentWindowTabMutationAck(
+      callback: (ack: BrowserShellElectronWebContentsTabMutationAck) => void,
     ): () => void
     /** Chrome-tuple store (ids/active/pinned); useSyncExternalStore contract. */
     readonly tabStripStore: {
@@ -1831,6 +1890,12 @@ declare global {
         id: BrowserShortcutId,
         options?: { source?: 'keyboard' | 'menu' },
       ) => Promise<boolean>
+      closeNativeActiveTabFast?: (
+        request: NativeActiveTabCloseFastRequest,
+      ) => Promise<NativeActiveTabCloseFastResult>
+      onNativeActiveTabCloseCommitted?: (
+        callback: (payload: NativeActiveTabCloseCommittedPayload) => void,
+      ) => () => void
       onRestoreRecentlyClosedEntry: (
         callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void,
       ) => () => void
@@ -1850,8 +1915,17 @@ declare global {
           ready: boolean
           presentationSeed?: NewtabPresentationSeed
         }) => void
-        notifyAdoptResult?: (payload: { requestId: string; outcome: 'adopted' | 'fallback' }) => void
+        notifyAdoptResult?: (payload: {
+          requestId: string
+          outcome: 'accepted' | 'adopted' | 'fallback'
+        }) => void
         onAdoptRequest?: (
+          callback: (payload: { requestId: string }) => void,
+        ) => () => void
+        onBurstStarted?: (
+          callback: (payload: { requestId: string }) => void,
+        ) => () => void
+        onBurstSettled?: (
           callback: (payload: { requestId: string }) => void,
         ) => () => void
       }
@@ -2115,6 +2189,7 @@ declare global {
       showOmnibarOverlay: (
         request: OmnibarOverlayShowRequest,
       ) => Promise<OmnibarOverlayShowResponse>
+      isOmnibarOverlayAvailable: () => Promise<boolean>
       updateOmnibarOverlay: (request: OmnibarOverlayUpdateRequest) => Promise<boolean>
       hideOmnibarOverlay: (request: OmnibarOverlayHideRequest) => Promise<boolean>
       onOmnibarOverlayInput: (

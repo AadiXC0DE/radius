@@ -96,6 +96,7 @@ function installWebContentsCreate() {
   const snapshot = (): BrowserShellElectronWebContentsCurrentWindowSnapshot => ({
     revision,
     ids: created.map((tab) => tab.id),
+    membershipComplete: true,
     handles: [...created] as unknown as ElectronWebContents[],
     states: created.map((tab) => ({
       id: tab.id,

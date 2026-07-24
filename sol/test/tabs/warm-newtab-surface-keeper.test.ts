@@ -242,6 +242,55 @@ test('adopt handshake: reset request -> ack -> promote -> commit, then idle refi
   assert.deepEqual(harness.availability, [true, false, true])
 })
 
+test('reservation is acknowledged synchronously before the page handshake settles', async () => {
+  const harness = createHarness()
+  harness.keeper.ensureWarmSurface()
+  harness.runIdle()
+  const surface = harness.handles[0]
+  hydrate(surface)
+
+  let reserved = false
+  const adoption = harness.keeper.adopt({
+    onReserved: () => {
+      reserved = true
+    },
+  })
+  assert.equal(reserved, true)
+  assert.equal(harness.adopted.length, 0)
+
+  const adoptId = (surface.posted[0]?.payload as { adoptId?: string })?.adoptId
+  surface.emit(WARM_NEWTAB_PAGE_ADOPT_ACK_CHANNEL, { adoptId })
+  assert.equal(await adoption, true)
+  assert.deepEqual(harness.adopted, [surface])
+})
+
+test('replacement prewarm waits until the owning native burst settles', async () => {
+  const harness = createHarness()
+  harness.keeper.ensureWarmSurface()
+  harness.runIdle()
+  const surface = harness.handles[0]
+  hydrate(surface)
+  surface.autoAckAdopt = true
+
+  harness.keeper.holdRefill('burst:1')
+  assert.equal(await harness.keeper.adopt(), true)
+  assert.equal(harness.pendingIdle.length, 0)
+
+  harness.keeper.releaseRefill('burst:1')
+  assert.equal(harness.pendingIdle.length, 1)
+  // A new burst cancels a queued refill before it can enter surface creation.
+  harness.keeper.holdRefill('burst:2')
+  assert.equal(harness.pendingIdle.length, 0)
+  harness.keeper.releaseRefill('burst:2')
+  assert.equal(harness.pendingIdle.length, 1)
+  harness.runIdle()
+  assert.equal(harness.handles.length, 2)
+  harness.handles[1].autoAckAdopt = true
+  hydrate(harness.handles[1])
+  assert.equal(await harness.keeper.adopt(), true)
+  assert.deepEqual(harness.adopted, [surface, harness.handles[1]])
+})
+
 test('ack timeout falls back to the cold path and destroys the stale surface', async () => {
   const harness = createHarness({ ackTimeoutMs: 10 })
   harness.keeper.ensureWarmSurface()

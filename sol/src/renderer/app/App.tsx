@@ -13,7 +13,11 @@ import { ChatSidePanel } from '@renderer/features/chat/components/chat-side-pane
 import { TwoPaneLayout } from '@renderer/features/shell/components/two-pane-layout'
 import { TabsBar } from '@renderer/features/tabs/components/tabs-bar'
 import { TabsSidebar } from '@renderer/features/tabs/components/tabs-sidebar'
-import { TabsContextProvider, useTabs } from '@renderer/features/tabs/context/tabs-context'
+import {
+  TabsContextProvider,
+  useTabsBar,
+  useTabsFrame,
+} from '@renderer/features/tabs/context/tabs-context'
 import {
   ensureFaviconDataUri,
   getCachedFaviconDataUri,
@@ -306,14 +310,13 @@ const ACTIVE_PAGE_TINT_FRAME_VARS = [
 ] as const
 
 function ActivePageTintFrameSync({ enabled }: { enabled: boolean }) {
-  const { activeTab, activeWebContents, tabs } = useTabs()
-  const activeWebContentsTab = React.useMemo(
-    () =>
-      activeWebContents
-        ? tabs.find((tab) => tab.tabId === activeWebContents.id) ?? null
-        : null,
-    [activeWebContents, tabs],
+  const { activeTabId, getWebContentsById, tabs } = useTabsFrame()
+  const activeWebContents = getWebContentsById(activeTabId)
+  const activeTab = React.useMemo(
+    () => tabs.find((tab) => tab.tabId === activeTabId) ?? null,
+    [activeTabId, tabs],
   )
+  const activeWebContentsTab = activeWebContents ? activeTab : null
   const tintTab = activeWebContentsTab ?? activeTab
   const activePageTintUrl = activeWebContents?.url || tintTab?.url || null
   const activeWebContentsTopEdgeColor =
@@ -384,7 +387,7 @@ function SidebarOverlayHotZoneInner() {
     updateTabTearOutPreview,
     primeTabTearOutPreview,
     discardTabTearOutPrime,
-  } = useTabs()
+  } = useTabsBar()
   const promptIdRef = React.useRef(SIDEBAR_OVERLAY_PROMPT_ID)
   const overlayVisibleRef = React.useRef(false)
   const showInFlightRef = React.useRef(false)

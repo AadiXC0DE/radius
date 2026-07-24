@@ -1066,7 +1066,10 @@ test('fork lazy restore placeholders enter the model as deferred holders', () =>
   )
   assert.match(modelOrder, /holder->embedder_web_contents\(\) != embedder/)
   assert.doesNotMatch(modelOrder, /CountLiveTabsForEmbedder\(embedder\)/)
-  assert.match(materialize, /if \(HolderIsLive\(FromId\(wc_id\)\)\)\s*return true/)
+  assert.match(materialize, /auto\* holder = FromId\(wc_id\)/)
+  assert.match(materialize, /if \(!HolderIsLive\(holder\)\)/)
+  assert.match(materialize, /holder->embedder_web_contents\(\) != embedder/)
+  assert.match(materialize, /holder->EnsureBrowserTabServicesInitialized\(\)/)
   assert.doesNotMatch(materialize, /std::make_unique<WebContentsHolder>/)
 })
 
@@ -1081,7 +1084,7 @@ test('fork restore insertion reuses tabs already inserted by the shadow model', 
     'target_model->GetIndexOfWebContents(',
   )
   const detachedTabCreation = insertHolderTab.indexOf(
-    'std::make_unique<tabs::TabModel>(holder->web_contents(), target_model)',
+    'detached_tab_model = std::make_unique<tabs::TabModel>(',
   )
 
   assert.notEqual(existingIndexCheck, -1)
