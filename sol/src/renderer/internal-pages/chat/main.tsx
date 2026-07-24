@@ -106,6 +106,8 @@ import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
+import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
+import { PlanProgressActivity } from '@renderer/features/chat/plan-progress/plan-progress-pill'
 import {
   buildChatQuoteContext,
   createChatSurfaceQuoteAttachment,
@@ -1523,6 +1525,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const transcriptIsStreaming = isInternalChatPageVisible ? isStreaming : false
+  const activePlanTurn = isStreaming && pendingPermissionSurface.pendingPermissionItem === null
+    ? {
+        turnId: snapshot?.session?.activeTurnId ?? null,
+        turnIndex: snapshot?.session?.activeTurnIndex ?? null,
+      }
+    : null
+  const planProgressState = React.useMemo(
+    () => derivePlanProgressState(
+      transcriptAgentRuns,
+      activePlanTurn?.turnIndex ?? null,
+      activePlanTurn?.turnId ?? null,
+    ),
+    [activePlanTurn?.turnId, activePlanTurn?.turnIndex, transcriptAgentRuns],
+  )
+  const visibleTranscriptAgentRuns = planProgressState.transcriptAgentRuns
   const transcriptRenderWindow = !isInternalChatPageVisible &&
     userMessageEntries.length > INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS
     ? {
@@ -3168,14 +3185,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
-    activityContent: backgroundTaskEntries.length > 0 ? (
-      <div className="px-2 pb-1">
-        <BackgroundTasksStrip
-          tasks={backgroundTaskEntries}
-          onStopTask={handleStopBackgroundTask}
-        />
-      </div>
-    ) : null,
+    activityContent: (
+      <PlanProgressActivity plan={planProgressState.activePlan}>
+        {backgroundTaskEntries.length > 0 ? (
+          <div className="px-2 pb-1">
+            <BackgroundTasksStrip
+              tasks={backgroundTaskEntries}
+              onStopTask={handleStopBackgroundTask}
+            />
+          </div>
+        ) : null}
+      </PlanProgressActivity>
+    ),
     input: draft,
     setInput: updateDraft,
     isStreaming,
@@ -3218,6 +3239,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     modelsFeature,
     modesFeature,
     permissionsFeature,
+    planProgressState.activePlan,
     postChatCommand,
     projectContextFeature,
     queueFeature,
@@ -3503,7 +3525,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     <CitationSourceProvider sources={citationSources}>
       <ChatScrollableTranscript<UserMessageEntry>
         userMessageEntries={userMessageEntries}
-        agentRunEntries={transcriptAgentRuns}
+        agentRunEntries={visibleTranscriptAgentRuns}
         modelChangeEvents={modelChangeEvents}
         renderUserMessage={renderUserMessage}
         renderAgentItem={renderAgentItem}

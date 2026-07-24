@@ -136,6 +136,8 @@ import type {
   ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
+import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
+import { PlanProgressActivity } from '@renderer/features/chat/plan-progress/plan-progress-pill'
 
 // The terminal dock (xterm + addons + framer-motion) renders closed until the
 // user opens it, so it loads as its own lazy chunk instead of weighing down
@@ -1236,6 +1238,26 @@ function ShellChatSurfaceControllerHost({
   const isSyntheticMarkdownStreaming = Boolean(syntheticMarkdownStream.agentRuns)
   const displayedIsStreaming = isSyntheticMarkdownStreaming ? syntheticMarkdownStream.isStreaming : isStreaming
   const transcriptIsStreaming = isDocumentVisible ? displayedIsStreaming : false
+  const activePlanTurn = displayedIsStreaming && pendingPermissionSurface.pendingPermissionItem === null
+    ? {
+        turnId: session.activeTurnId,
+        turnIndex: session.activeTurnIndex,
+      }
+    : null
+  const planProgressState = React.useMemo(
+    () => derivePlanProgressState(
+      displayedAgentRuns,
+      activePlanTurn?.turnIndex ?? null,
+      activePlanTurn?.turnId ?? null,
+    ),
+    [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns],
+  )
+  const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
+  const composerActivityContent = (
+    <PlanProgressActivity plan={planProgressState.activePlan}>
+      {backgroundTasksContent}
+    </PlanProgressActivity>
+  )
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
   React.useEffect(() => {
@@ -1302,7 +1324,7 @@ function ShellChatSurfaceControllerHost({
     <CitationSourceProvider sources={citationSources}>
       <ChatScrollableTranscript<(typeof userMessageEntries)[number]>
         userMessageEntries={displayedUserMessageEntries}
-        agentRunEntries={displayedAgentRuns}
+        agentRunEntries={displayedTranscriptAgentRuns}
         modelChangeEvents={syntheticMarkdownStream.userMessageEntries ? [] : modelChangeEvents}
         renderUserMessage={renderUserMessage}
         renderAgentItem={renderAgentItem}
@@ -1442,7 +1464,7 @@ function ShellChatSurfaceControllerHost({
           : (
               <ShellChatComposerControllerHost
                 activeConversation={activeConversation}
-                activityContent={backgroundTasksContent}
+                activityContent={composerActivityContent}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}
