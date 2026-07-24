@@ -105,6 +105,7 @@ import {
 import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import { normalizeTabTitleOverride } from '@renderer/features/tabs/lib/tab-title-override-metadata'
+import { shouldBypassTabsBarStateCoalescingForReorder } from '@renderer/features/tabs/lib/tabs-bar-state-coalescing'
 import {
   createProjectRecord,
   projectIdForRootPath,
@@ -1261,7 +1262,17 @@ function useCoalescedContextValue<T>(
 function useCoalescedTabsBarState(
   state: TabsBarContextStateProps,
 ): TabsBarContextStateProps {
-  return useCoalescedContextValue(state, TABS_BAR_NATIVE_MUTATION_COALESCE_MS)
+  const coalescedState = useCoalescedContextValue(state, TABS_BAR_NATIVE_MUTATION_COALESCE_MS)
+  const publishReorderImmediately = shouldBypassTabsBarStateCoalescingForReorder(
+    coalescedState.tabs.map((tab) => tab.tabId),
+    state.tabs.map((tab) => tab.tabId),
+  )
+
+  // The delay protects Cmd+T/Cmd+W from rendering a large sidebar in the
+  // active-content frame. A drag reorder has unchanged membership and already
+  // owns compositor transforms, so delaying its keyed DOM order leaves those
+  // transforms without a matching commit and can expose a blank paint frame.
+  return publishReorderImmediately ? state : coalescedState
 }
 
 function createBrowserViewContext(

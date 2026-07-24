@@ -554,8 +554,8 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /const sidebarMotionSuppressed =\s*sidebarDragVisualActive \|\| sidebarMotionReleaseHold/,
-    'active drag visuals should synchronously suppress motion before effects run',
+    /const sidebarMotionHoldSourceActive =\s*sidebarDragVisualActive \|\|\s*sidebarDragGhostLandingActive[\s\S]*?const sidebarMotionSuppressed =\s*sidebarMotionHoldSourceActive \|\|\s*sidebarMotionReleaseHold/,
+    'active drag visuals and ghost landing should synchronously suppress motion before effects run',
   )
   assert.doesNotMatch(
     tabsSidebar,
@@ -1035,8 +1035,13 @@ test('sidebar reorder preview keeps rows stable and projects transforms', async 
   )
   assert.match(
     tabsSidebar,
-    /const preparedSidebarRenderRows = useMemo\([\s\S]*?prepareSidebarRenderRows\(renderRows\)/,
+    /const preparedSidebarRenderRows = useMemo\([\s\S]*?prepareSidebarRenderRows\(renderRows, normalRowsListPaddingTopPx\)/,
     'sidebar insertion geometry should be prepared from render rows instead of rebuilt during pointer frames',
+  )
+  assert.match(
+    tabsSidebar,
+    /alignSidebarLayoutTopToRenderedList\([\s\S]*?targetLayout\.top,[\s\S]*?normalRowsListPaddingTopPx/,
+    'runtime landing targets should map canonical layout coordinates through the rendered list padding',
   )
   assert.match(
     tabsSidebar,
