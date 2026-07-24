@@ -45,7 +45,7 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererReg
             case 'tool':
                 return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading}/>;
             case 'system':
-                return <SystemNoticeView item={item}/>;
+                return <SystemNoticeView item={item} isStreaming={isStreaming}/>;
             case 'error':
                 return <SharedErrorNoticeView item={item}/>;
             case 'log':

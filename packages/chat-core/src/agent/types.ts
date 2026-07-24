@@ -251,7 +251,7 @@ export interface AgentSystemEvent extends AgentEventBase {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped' | 'provider-backoff' | 'steering'
+  presentation?: 'stopped' | 'provider-backoff' | 'reconnecting' | 'steering'
   details?: Record<string, unknown>
 }
 

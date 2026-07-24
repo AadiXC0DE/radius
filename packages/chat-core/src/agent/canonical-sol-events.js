@@ -46,7 +46,10 @@ function recordPayload(value) {
         : undefined;
 }
 function systemPresentationPayload(value) {
-    return value === 'stopped' || value === 'provider-backoff' || value === 'steering'
+    return value === 'stopped'
+        || value === 'provider-backoff'
+        || value === 'reconnecting'
+        || value === 'steering'
         ? value
         : undefined;
 }

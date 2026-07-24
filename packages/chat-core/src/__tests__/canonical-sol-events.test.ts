@@ -182,6 +182,28 @@ describe('canonical Sol agent events', () => {
     })
   })
 
+  it('preserves reconnecting status metadata on system notices', () => {
+    const details = { attempt: 1, maxAttempts: 5 }
+    const [projected] = projectCanonicalSolEventsToAgentEvents([
+      event(1, 'system.notice', {
+        level: 'info',
+        message: 'Reconnecting... 1/5',
+        display: 'status',
+        presentation: 'reconnecting',
+        details,
+      }),
+    ])
+
+    expect(projected).toMatchObject({
+      type: 'system',
+      level: 'info',
+      message: 'Reconnecting... 1/5',
+      display: 'status',
+      presentation: 'reconnecting',
+      details,
+    })
+  })
+
   it('splits active assistant text around steering status events in canonical runs', () => {
     const reducer = new SolAgentEventReducer()
     const state = reducer.apply([
