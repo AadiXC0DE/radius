@@ -226,6 +226,7 @@ export function compactModelLabel(label: string): string {
 }
 
 export function intelligenceLabelForId(id: IntelligenceOption): string {
+  if (id === 'max') return 'Max'
   return INTELLIGENCE_OPTIONS.find((option) => option.id === id)?.label ?? 'Extra High'
 }
 

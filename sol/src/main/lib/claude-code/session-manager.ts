@@ -18,7 +18,10 @@ import type {
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import type { PermissionMode, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import { claudeCodeSdkModelFromRuntimeModel } from '@shared/claude-code/claude-code-runtime'
+import {
+  CLAUDE_CODE_DEFAULT_MODEL_ID,
+  claudeCodeSdkModelFromRuntimeModel,
+} from '@shared/claude-code/claude-code-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
 import {
   attachmentScratchRoot,
@@ -567,7 +570,8 @@ export class ClaudeCodeSessionManager {
       return
     }
 
-    const modelId = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model) ?? 'claude-opus-4-8'
+    const modelId = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model)
+      ?? `claude-${CLAUDE_CODE_DEFAULT_MODEL_ID}`
     const planMode = request.context.runtime.chatMode === 'plan'
     const runtimePermissionMode = request.context.runtime.permissionMode
     const autoApprove = runtimePermissionMode === 'auto-approve' || runtimePermissionMode === 'bypass'

@@ -50,7 +50,7 @@ agents:
   claude-code:
     source: npm
     package: "@anthropic-ai/claude-agent-sdk"
-    version: "0.3.197"
+    version: "0.3.219"
     outputResource: claude-code
     platforms:
       darwin-arm64:

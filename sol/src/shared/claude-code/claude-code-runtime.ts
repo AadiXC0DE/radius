@@ -9,7 +9,7 @@ import {
 } from '../pi/codex-runtime-settings.ts'
 
 export const CLAUDE_CODE_PROVIDER_ID = 'claude-code' as const
-export const CLAUDE_CODE_DEFAULT_MODEL_ID = 'opus-4-8' as const
+export const CLAUDE_CODE_DEFAULT_MODEL_ID = 'opus-5' as const
 export const CLAUDE_CODE_RUNTIME_MODEL_PREFIX = `${CLAUDE_CODE_PROVIDER_ID}/`
 export const CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID =
   `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}${CLAUDE_CODE_DEFAULT_MODEL_ID}` as const
@@ -35,18 +35,29 @@ export interface ClaudeCodeModelDefinition {
   supportsPrioritySpeed?: boolean
   /** false ⇒ the 'off' level is not offered; the model rejects explicit thinking-disabled. */
   supportsThinkingOff?: boolean
+  /** Model-specific effort ladder; defaults to the pre-Opus-5 Claude ladder. */
+  supportedIntelligenceLevels?: readonly PiCodexIntelligenceLevel[]
   /** SDK `Options.fallbackModel` used when the primary model declines or is unavailable. */
   fallbackSdkModel?: string
 }
 
 export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
   {
+    modelId: 'opus-5',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}opus-5`,
+    sdkModel: 'claude-opus-5',
+    label: 'Opus 5',
+    description: 'Use Claude Opus 5 for complex agentic coding and long-horizon work through the Claude Code harness.',
+    rank: 'Default',
+    supportsPrioritySpeed: true,
+    supportedIntelligenceLevels: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  {
     modelId: 'opus-4-8',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}opus-4-8`,
     sdkModel: 'claude-opus-4-8',
     label: 'Opus 4.8',
     description: 'Use Claude Opus 4.8 through the Claude Code harness with your native Claude auth and config.',
-    rank: 'Default',
     supportsPrioritySpeed: true,
   },
   {
@@ -57,7 +68,7 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     description: 'Use Claude Fable 5, the most capable Claude model, through the Claude Code harness with your native Claude auth and config.',
     rank: 'Featured',
     supportsThinkingOff: false,
-    fallbackSdkModel: 'claude-opus-4-8',
+    fallbackSdkModel: 'claude-opus-5',
   },
   {
     modelId: 'sonnet-5',
@@ -140,7 +151,7 @@ export function claudeCodeCredentialSourceFromRuntimeModel(
 }
 
 /**
- * The short model id (`opus-4-8`) for the given runtime model, or undefined for
+ * The short model id (`opus-5`) for the given runtime model, or undefined for
  * the default. Kept for parity with the codex helper naming.
  */
 export function claudeCodeModelFromRuntimeModel(
@@ -182,9 +193,10 @@ export function supportedIntelligenceLevelsForClaudeCodeRuntimeModel(
   if (!isClaudeCodeRuntimeModel(runtimeModelId)) return [CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL]
   const modelId = parseClaudeCodeRuntimeModel(runtimeModelId).modelId ?? CLAUDE_CODE_DEFAULT_MODEL_ID
   const definition = CLAUDE_CODE_MODEL_BY_ID.get(modelId)
+  const levels = definition?.supportedIntelligenceLevels ?? CLAUDE_CODE_REASONING_LEVELS
   return definition?.supportsThinkingOff === false
-    ? CLAUDE_CODE_REASONING_LEVELS.filter((level) => level !== 'off')
-    : CLAUDE_CODE_REASONING_LEVELS
+    ? levels.filter((level) => level !== 'off')
+    : levels
 }
 
 export function intelligenceOptionsForClaudeCodeRuntimeModel(runtimeModelId?: string | null) {

@@ -19,6 +19,7 @@ const INTELLIGENCE_BAR_COUNTS: Readonly<Record<string, number>> = {
   medium: 2,
   high: 3,
   xhigh: 4,
+  max: 4,
 }
 
 export function buildNewtabPresentationSeed(

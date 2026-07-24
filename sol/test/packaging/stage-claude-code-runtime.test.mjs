@@ -11,7 +11,7 @@ const testDir = path.dirname(fileURLToPath(import.meta.url))
 const solRoot = path.resolve(testDir, '../..')
 const scriptPath = path.join(solRoot, 'scripts', 'stage-claude-code-runtime.mjs')
 const manifestPath = path.join(solRoot, 'resources', 'agent-binaries.yaml')
-const claudeCodeVersion = '0.3.197'
+const claudeCodeVersion = '0.3.219'
 
 /**
  * The staging script resolves the SDK from sol's node_modules (unlike the
@@ -62,7 +62,7 @@ test('stages the pinned native Claude Code binary for the host architecture', {
   skip: claudeAgentSdkInstalled() ? false : 'requires an installed sol workspace (zero-install CI runs source contracts only)',
 }, () => {
   const output = execFileSync(process.execPath, [scriptPath], { encoding: 'utf8' })
-  assert.match(output, /Staged @anthropic-ai\/claude-agent-sdk 0\.3\.197 for/)
+  assert.match(output, /Staged @anthropic-ai\/claude-agent-sdk 0\.3\.219 for/)
 
   const target = `${process.platform}-${process.arch}`
   const binaryName = process.platform === 'win32' ? 'claude.exe' : 'claude'
@@ -73,4 +73,7 @@ test('stages the pinned native Claude Code binary for the host architecture', {
   if (process.platform !== 'win32') {
     assert.notEqual(stat.mode & 0o111, 0)
   }
+
+  const versionOutput = execFileSync(stagedBinary, ['--version'], { encoding: 'utf8' })
+  assert.match(versionOutput, /2\.1\.219/)
 })
