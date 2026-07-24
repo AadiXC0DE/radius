@@ -9,6 +9,7 @@ dist/
 out/
 .next/
 build/
+/sol/dist-local-*/
 
 # Agent-harness run artifacts (large, generated locally; ~10GB)
 tools/agent-harness/artifacts/
