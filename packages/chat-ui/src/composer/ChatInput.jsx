@@ -47,6 +47,7 @@ const THINKING_LEVEL_BAR_COUNTS = {
     medium: 2,
     high: 3,
     xhigh: 4,
+    max: 4,
 };
 const THINKING_LEVEL_TOTAL_BARS = 4;
 function isThinkingLevelShortcut(event) {
