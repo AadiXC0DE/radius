@@ -1426,7 +1426,7 @@ const FileChangesSummaryCard: React.FC<{
 
 type WorkDisclosureSegment =
   | { kind: 'work'; key: string; node: React.ReactNode }
-  | { kind: 'pinned'; key: string; node: React.ReactNode }
+  | { kind: 'pinned'; key: string; node: React.ReactNode; className?: string }
 
 const WorkedActivityDisclosure: React.FC<{
   workItems: AgentEventItem[]
@@ -1559,7 +1559,11 @@ const WorkedActivityDisclosure: React.FC<{
           the user message and the disclosure's footer divider. */}
       {segments.map((segment) =>
         segment.kind === 'pinned' ? (
-          <div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
+          <div
+            key={segment.key}
+            data-streaming-style-part="worked-disclosure-pinned"
+            className={segment.className}
+          >
             {segment.node}
           </div>
         ) : (
@@ -2047,7 +2051,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
       } else {
         flushWorkRun()
         disclosureSegments.push(seg.kind === 'boundary'
-          ? { kind: 'pinned', key: `boundary-${seg.entry.key}`, node: seg.entry.content }
+          ? {
+              kind: 'pinned',
+              key: `boundary-${seg.entry.key}`,
+              node: seg.entry.content,
+              // The disclosure shell already supplies the transcript inset;
+              // cancel the boundary item's nested AgentItemContentShell inset.
+              className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+            }
           : { kind: 'pinned', key: seg.key, node: seg.node })
       }
     }

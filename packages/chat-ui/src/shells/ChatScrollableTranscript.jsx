@@ -979,7 +979,7 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
             (shared toggle); pinned segments — steer bubbles and their steering
             boundary labels — stay visible, so the boundary always sits between
             the user message and the disclosure's footer divider. */}
-      {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
+      {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
           </div>) : (<AnimatePresence key={segment.key} initial={false}>
             {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }} style={{ overflow: 'hidden' }}>
@@ -1273,7 +1273,14 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
             else {
                 flushWorkRun();
                 disclosureSegments.push(seg.kind === 'boundary'
-                    ? { kind: 'pinned', key: `boundary-${seg.entry.key}`, node: seg.entry.content }
+                    ? {
+                        kind: 'pinned',
+                        key: `boundary-${seg.entry.key}`,
+                        node: seg.entry.content,
+                        // The disclosure shell already supplies the transcript inset;
+                        // cancel the boundary item's nested AgentItemContentShell inset.
+                        className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+                    }
                     : { kind: 'pinned', key: seg.key, node: seg.node });
             }
         }

@@ -688,6 +688,8 @@ describe('ChatScrollableTranscript assistant actions', () => {
       'Please steer this turn',
       'Steered conversation',
     ])
+    expect(pinnedSegments?.[0]?.className).not.toContain('-ml-3.5')
+    expect(pinnedSegments?.[1]?.className).toContain('-ml-3.5')
 
     await act(async () => {
       disclosureButton?.click()
