@@ -85,6 +85,7 @@ interface Harness {
   handles: FakeSurfaceHandle[]
   adopted: FakeSurfaceHandle[]
   availability: boolean[]
+  availableIds: Array<number | null>
   hostBridgeInstalls: FakeSurfaceHandle[]
   hostBridgeCleanups: FakeSurfaceHandle[]
   pendingIdle: Array<() => void>
@@ -97,6 +98,7 @@ function createHarness(options: { ackTimeoutMs?: number; adoptSurfaceError?: Err
     handles: FakeSurfaceHandle[]
     adopted: FakeSurfaceHandle[]
     availability: boolean[]
+    availableIds: Array<number | null>
     hostBridgeInstalls: FakeSurfaceHandle[]
     hostBridgeCleanups: FakeSurfaceHandle[]
     pendingIdle: Array<() => void>
@@ -104,6 +106,7 @@ function createHarness(options: { ackTimeoutMs?: number; adoptSurfaceError?: Err
     handles: [],
     adopted: [],
     availability: [],
+    availableIds: [],
     hostBridgeInstalls: [],
     hostBridgeCleanups: [],
     pendingIdle: [],
@@ -125,8 +128,9 @@ function createHarness(options: { ackTimeoutMs?: number; adoptSurfaceError?: Err
       }
     },
     presentationGeneration: PRESENTATION_GENERATION,
-    onAvailabilityChanged: (ready) => {
+    onAvailabilityChanged: (ready, webContentsId) => {
       harness.availability.push(ready)
+      harness.availableIds.push(webContentsId)
     },
     scheduleIdle: (callback) => {
       harness.pendingIdle.push(callback)
@@ -153,7 +157,12 @@ function hydrate(handle: FakeSurfaceHandle): void {
   })
 }
 
-test('spawns off the interaction path and reports availability only after page hydration', () => {
+function prepare(handle: FakeSurfaceHandle): void {
+  handle.autoAckAdopt = true
+  hydrate(handle)
+}
+
+test('spawns off path and reports the exact identity only after hidden reset ACK', () => {
   const harness = createHarness()
   harness.keeper.ensureWarmSurface()
   // Creation is idle-deferred: nothing happens synchronously.
@@ -165,9 +174,10 @@ test('spawns off the interaction path and reports availability only after page h
   assert.equal(harness.keeper.isReady(), false)
   assert.deepEqual(harness.availability, [])
 
-  hydrate(harness.handles[0])
+  prepare(harness.handles[0])
   assert.equal(harness.keeper.isReady(), true)
   assert.deepEqual(harness.availability, [true])
+  assert.deepEqual(harness.availableIds, [harness.handles[0].id])
 })
 
 test('does not expose a hydrated surface carrying a stale presentation generation', () => {
@@ -185,7 +195,7 @@ test('does not expose a hydrated surface carrying a stale presentation generatio
   assert.equal(harness.keeper.isReady(), false)
   assert.deepEqual(harness.availability, [])
 
-  hydrate(surface)
+  prepare(surface)
   assert.equal(harness.keeper.isReady(), true)
   assert.deepEqual(harness.availability, [true])
 })
@@ -215,10 +225,9 @@ test('adopt handshake: reset request -> ack -> promote -> commit, then idle refi
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
-  hydrate(surface)
+  prepare(surface)
   assert.deepEqual(harness.availability, [true])
 
-  surface.autoAckAdopt = true
   const adopted = await harness.keeper.adopt()
   assert.equal(adopted, true)
   assert.deepEqual(harness.adopted, [surface])
@@ -238,16 +247,16 @@ test('adopt handshake: reset request -> ack -> promote -> commit, then idle refi
   assert.equal(harness.pendingIdle.length, 1)
   harness.runIdle()
   assert.equal(harness.handles.length, 2)
-  hydrate(harness.handles[1])
+  prepare(harness.handles[1])
   assert.deepEqual(harness.availability, [true, false, true])
 })
 
-test('reservation is acknowledged synchronously before the page handshake settles', async () => {
+test('adopt reserves and promotes synchronously without a press-time page round trip', async () => {
   const harness = createHarness()
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
-  hydrate(surface)
+  prepare(surface)
 
   let reserved = false
   const adoption = harness.keeper.adopt({
@@ -256,12 +265,12 @@ test('reservation is acknowledged synchronously before the page handshake settle
     },
   })
   assert.equal(reserved, true)
-  assert.equal(harness.adopted.length, 0)
-
-  const adoptId = (surface.posted[0]?.payload as { adoptId?: string })?.adoptId
-  surface.emit(WARM_NEWTAB_PAGE_ADOPT_ACK_CHANNEL, { adoptId })
-  assert.equal(await adoption, true)
   assert.deepEqual(harness.adopted, [surface])
+  assert.equal(await adoption, true)
+  assert.deepEqual(
+    surface.posted.map((entry) => entry.channel),
+    [WARM_NEWTAB_PAGE_ADOPT_CHANNEL, WARM_NEWTAB_PAGE_ADOPT_COMMIT_CHANNEL],
+  )
 })
 
 test('replacement prewarm waits until the owning native burst settles', async () => {
@@ -269,8 +278,7 @@ test('replacement prewarm waits until the owning native burst settles', async ()
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
-  hydrate(surface)
-  surface.autoAckAdopt = true
+  prepare(surface)
 
   harness.keeper.holdRefill('burst:1')
   assert.equal(await harness.keeper.adopt(), true)
@@ -285,23 +293,23 @@ test('replacement prewarm waits until the owning native burst settles', async ()
   assert.equal(harness.pendingIdle.length, 1)
   harness.runIdle()
   assert.equal(harness.handles.length, 2)
-  harness.handles[1].autoAckAdopt = true
-  hydrate(harness.handles[1])
+  prepare(harness.handles[1])
   assert.equal(await harness.keeper.adopt(), true)
   assert.deepEqual(harness.adopted, [surface, harness.handles[1]])
 })
 
-test('ack timeout falls back to the cold path and destroys the stale surface', async () => {
+test('hidden prepare timeout destroys the stale surface before it can be advertised', async () => {
   const harness = createHarness({ ackTimeoutMs: 10 })
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
   hydrate(surface)
 
-  const adopted = await harness.keeper.adopt()
-  assert.equal(adopted, false)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(harness.keeper.isReady(), false)
   assert.equal(harness.adopted.length, 0)
   assert.equal(surface.isDestroyed, true)
+  assert.deepEqual(harness.availability, [])
   // A replacement is queued off the interaction path.
   assert.equal(harness.pendingIdle.length, 1)
 })
@@ -311,8 +319,7 @@ test('promote failure resolves false and destroys the surface', async () => {
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
-  hydrate(surface)
-  surface.autoAckAdopt = true
+  prepare(surface)
 
   const adopted = await harness.keeper.adopt()
   assert.equal(adopted, false)
@@ -324,8 +331,7 @@ test('a burst second press can never race the consumed singleton', async () => {
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
-  hydrate(surface)
-  surface.autoAckAdopt = true
+  prepare(surface)
 
   const [first, second] = await Promise.all([harness.keeper.adopt(), harness.keeper.adopt()])
   assert.equal(first, true)
@@ -338,7 +344,7 @@ test('a crashed hidden renderer drops readiness immediately and refills off-path
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
-  hydrate(surface)
+  prepare(surface)
   assert.deepEqual(harness.availability, [true])
 
   surface.crashRenderer()
@@ -357,7 +363,7 @@ test('dispose destroys the warm surface and reports unavailability', () => {
   harness.keeper.ensureWarmSurface()
   harness.runIdle()
   const surface = harness.handles[0]
-  hydrate(surface)
+  prepare(surface)
   assert.deepEqual(harness.availability, [true])
 
   harness.keeper.dispose()
@@ -366,4 +372,48 @@ test('dispose destroys the warm surface and reports unavailability', () => {
   // Disposed keepers never respawn.
   harness.keeper.ensureWarmSurface()
   assert.equal(harness.pendingIdle.length, 0)
+})
+
+test('main-process promotion claims the exact prepared identity and commits after attach', () => {
+  const harness = createHarness()
+  harness.keeper.ensureWarmSurface()
+  harness.runIdle()
+  const surface = harness.handles[0]
+  prepare(surface)
+
+  assert.equal(harness.keeper.preparedSurfaceHandle(surface.id + 1), null)
+  assert.equal(harness.keeper.preparedSurfaceHandle(surface.id), surface)
+  assert.equal(harness.keeper.claimPromotedSurface(surface.id + 1), null)
+  const claimed = harness.keeper.claimPromotedSurface(surface.id)
+  assert.ok(claimed)
+  assert.equal(claimed.handle, surface)
+  assert.equal(surface.isDestroyed, false)
+  assert.deepEqual(harness.hostBridgeCleanups, [surface])
+  assert.deepEqual(harness.availability, [true, false])
+  assert.deepEqual(
+    surface.posted.map((entry) => entry.channel),
+    [WARM_NEWTAB_PAGE_ADOPT_CHANNEL],
+  )
+
+  claimed.commit()
+  claimed.commit()
+  assert.deepEqual(
+    surface.posted.map((entry) => entry.channel),
+    [WARM_NEWTAB_PAGE_ADOPT_CHANNEL, WARM_NEWTAB_PAGE_ADOPT_COMMIT_CHANNEL],
+  )
+})
+
+test('rejected native promotion discards only the matching prepared identity', () => {
+  const harness = createHarness()
+  harness.keeper.ensureWarmSurface()
+  harness.runIdle()
+  const surface = harness.handles[0]
+  prepare(surface)
+
+  assert.equal(harness.keeper.rejectPromotedSurface(surface.id + 1), false)
+  assert.equal(surface.isDestroyed, false)
+  assert.equal(harness.keeper.rejectPromotedSurface(surface.id), true)
+  assert.equal(surface.isDestroyed, true)
+  assert.deepEqual(harness.availability, [true, false])
+  assert.equal(harness.pendingIdle.length, 1)
 })

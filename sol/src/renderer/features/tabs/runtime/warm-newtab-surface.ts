@@ -13,12 +13,11 @@ import {
  * beats pool lifecycle management. The keeper owns exactly one hidden,
  * detached, already-navigated chat surface at a time:
  *
- *   spawn (idle) → page hydrates (chat:command {type:'ready'}) → READY
- *   adopt(): 'newtab:adopt' {adoptId} → page resets synchronously →
- *   'newtab:adopt-ack' → promote/attach/activate (adoptSurface seam) →
+ *   spawn (idle) → page hydrates → reset while hidden → reset ACK → READY
+ *   adopt(): promote/attach/activate (adoptSurface seam) →
  *   'newtab:adopt-commit' → refill on idle.
  *
- * Every failure mode (no surface, not hydrated yet, ack timeout, promote
+ * Every failure mode (no surface, not prepared yet, prepare timeout, promote
  * throw) resolves adopt() to false so the caller can run the unchanged
  * immediate-load + boot-shell cold path. The consumed/failed surface is
  * never reused; refill happens off the interaction path via idle callback.
@@ -54,8 +53,8 @@ export interface WarmNewtabSurfaceKeeperOptions<H extends WarmNewtabSurfaceHandl
   installHostBridge?: (handle: H) => () => void
   /** Presentation generation the hidden page must prove before adoption. */
   presentationGeneration: string
-  /** Reports READY transitions so main can gate the Cmd+T handoff. */
-  onAvailabilityChanged?: (ready: boolean) => void
+  /** Reports the exact prepared identity so main can promote it directly. */
+  onAvailabilityChanged?: (ready: boolean, webContentsId: number | null) => void
   /**
    * Defer work off the interaction path. Returns a cancel function.
    * Used for replacement surfaces and never forced through an idle timeout.
@@ -70,7 +69,15 @@ export interface WarmNewtabSurfaceKeeperOptions<H extends WarmNewtabSurfaceHandl
 interface WarmSurfaceRecord<H extends WarmNewtabSurfaceHandle> {
   handle: H
   hydrated: boolean
+  prepared: boolean
+  preparing: boolean
+  adoptId: string | null
   cleanups: Array<() => void>
+}
+
+export interface ClaimedWarmNewtabSurface<H extends WarmNewtabSurfaceHandle> {
+  handle: H
+  commit: () => void
 }
 
 const IDLE_REFILL_QUIET_MS = 2_000
@@ -154,9 +161,9 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
 
   constructor(private readonly options: WarmNewtabSurfaceKeeperOptions<H>) {}
 
-  /** True when a hydrated warm surface is waiting to be adopted. */
+  /** True when a hydrated and reset warm surface is waiting to be adopted. */
   isReady(): boolean {
-    return this.record !== null && this.record.hydrated && !this.record.handle.isDestroyed
+    return this.record !== null && this.record.prepared && !this.record.handle.isDestroyed
   }
 
   /** Schedule the (re)creation of the singleton surface off the hot path. */
@@ -191,12 +198,13 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
 
   /**
    * Adopt the warm surface for a Cmd+T press. Resolves true when the REAL
-   * page was presented; false means the caller must run the cold path.
-   * Fast-fails (no timers) when no hydrated surface is available.
+   * page was presented; false means the caller must run the cold path. The
+   * reset ACK happened while hidden, so this path contains no timer or page
+   * round trip.
    */
   async adopt(options: { onReserved?: () => void } = {}): Promise<boolean> {
     const record = this.record
-    if (this.disposed || !record || !record.hydrated || record.handle.isDestroyed) {
+    if (this.disposed || !record || !record.prepared || !record.adoptId || record.handle.isDestroyed) {
       // Correct any stale readiness (e.g. the hidden renderer died between
       // the last report and this press) and start rebuilding.
       if (record && record.handle.isDestroyed) {
@@ -217,12 +225,73 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
       ;(this.options.log ?? console).warn('[warm-newtab] reservation callback failed', error)
     }
 
-    const adopted = await this.runAdoptHandshake(record)
-    if (!adopted) {
+    this.cleanupRecord(record)
+    let adopted = false
+    try {
+      this.options.adoptSurface(record.handle)
+      this.commitRecord(record)
+      adopted = true
+    } catch (error) {
+      ;(this.options.log ?? console).warn('[warm-newtab] promote/attach failed; falling back to cold path', error)
       this.teardownRecord(record)
     }
     this.ensureWarmSurface()
     return adopted
+  }
+
+  /** Return the exact prepared handle without transferring keeper ownership. */
+  preparedSurfaceHandle(webContentsId: number): H | null {
+    const record = this.record
+    if (
+      this.disposed ||
+      !record ||
+      !record.prepared ||
+      record.handle.isDestroyed ||
+      record.handle.id !== webContentsId
+    ) return null
+    return record.handle
+  }
+
+  /**
+   * Consume a prepared record after main promoted its exact native identity.
+   * The caller attaches/projects the returned handle, then calls commit once
+   * its tab-lifetime bridge is installed.
+   */
+  claimPromotedSurface(webContentsId: number): ClaimedWarmNewtabSurface<H> | null {
+    const record = this.record
+    if (
+      this.disposed ||
+      !record ||
+      !record.prepared ||
+      !record.adoptId ||
+      record.handle.isDestroyed ||
+      record.handle.id !== webContentsId
+    ) return null
+
+    this.record = null
+    this.cleanupRecord(record)
+    this.reportAvailability(false)
+    this.ensureWarmSurface()
+    let committed = false
+    return {
+      handle: record.handle,
+      commit: () => {
+        if (committed) return
+        committed = true
+        this.commitRecord(record)
+      },
+    }
+  }
+
+  /** Discard a record whose main-process native promotion was rejected. */
+  rejectPromotedSurface(webContentsId: number): boolean {
+    const record = this.record
+    if (!record || record.handle.id !== webContentsId) return false
+    this.record = null
+    this.teardownRecord(record)
+    this.reportAvailability(false)
+    this.ensureWarmSurface()
+    return true
   }
 
   dispose(): void {
@@ -247,7 +316,14 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
       log.warn('[warm-newtab] failed to create warm surface', error)
       return
     }
-    const record: WarmSurfaceRecord<H> = { handle, hydrated: false, cleanups: [] }
+    const record: WarmSurfaceRecord<H> = {
+      handle,
+      hydrated: false,
+      prepared: false,
+      preparing: false,
+      adoptId: null,
+      cleanups: [],
+    }
     this.record = record
     try {
       const cleanupHostBridge = this.options.installHostBridge?.(handle)
@@ -262,11 +338,11 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
       if (!isReadyChatCommand(payload, this.options.presentationGeneration)) return
       if (this.record !== record || record.handle.isDestroyed) return
       record.hydrated = true
-      this.reportAvailability(true)
+      this.prepareRecord(record)
     })
     if (unsubscribeReady) record.cleanups.push(unsubscribeReady)
-    // A dead hidden renderer must drop readiness immediately (main would
-    // otherwise hand a press to a corpse until its safety timer fires).
+    // A dead hidden renderer must drop readiness immediately so main never
+    // attempts to promote a stale native identity.
     if (typeof handle.addEventListener === 'function') {
       const onGone = (): void => {
         if (this.record !== record) return
@@ -280,79 +356,80 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
     }
   }
 
-  private runAdoptHandshake(record: WarmSurfaceRecord<H>): Promise<boolean> {
+  private prepareRecord(record: WarmSurfaceRecord<H>): void {
+    if (
+      this.disposed ||
+      this.record !== record ||
+      !record.hydrated ||
+      record.prepared ||
+      record.preparing ||
+      record.handle.isDestroyed
+    ) return
     const log = this.options.log ?? console
     const ackTimeoutMs = this.options.ackTimeoutMs ?? WARM_NEWTAB_ADOPT_ACK_TIMEOUT_MS
     this.adoptSequence += 1
     const adoptId = `warm-newtab-adopt:${this.adoptSequence}:${Date.now()}`
-
-    return new Promise<boolean>((resolve) => {
-      let settled = false
-      let unsubscribeAck: (() => void) | undefined
-      let timeoutId: ReturnType<typeof setTimeout> | null = null
-      const settle = (adopted: boolean): void => {
-        if (settled) return
-        settled = true
-        if (timeoutId !== null) clearTimeout(timeoutId)
-        try {
-          unsubscribeAck?.()
-        } catch {
-          // Handle teardown raced the unsubscribe.
-        }
-        resolve(adopted)
+    record.preparing = true
+    let settled = false
+    let unsubscribeAck: (() => void) | undefined
+    let timeoutId: ReturnType<typeof setTimeout> | null = null
+    const settle = (prepared: boolean): void => {
+      if (settled) return
+      settled = true
+      if (timeoutId !== null) clearTimeout(timeoutId)
+      try {
+        unsubscribeAck?.()
+      } catch {
+        // Handle teardown raced the unsubscribe.
       }
-
-      unsubscribeAck = record.handle.internalPages?.onMessage?.(
-        WARM_NEWTAB_PAGE_ADOPT_ACK_CHANNEL,
-        (payload) => {
-          if (settled || payloadAdoptId(payload) !== adoptId) return
-          if (record.handle.isDestroyed) {
-            settle(false)
-            return
-          }
-          // The page reset synchronously before acking: presenting now can
-          // never show a half-reset page. Drop the keeper's boot-time host
-          // bridge first — tab-manager attach installs the tab-lifetime one.
-          for (const cleanup of record.cleanups.splice(0)) {
-            try {
-              cleanup()
-            } catch {
-              // Already gone.
-            }
-          }
-          try {
-            this.options.adoptSurface(record.handle)
-          } catch (error) {
-            log.warn('[warm-newtab] promote/attach failed; falling back to cold path', error)
-            settle(false)
-            return
-          }
-          record.handle.internalPages?.postMessage?.(WARM_NEWTAB_PAGE_ADOPT_COMMIT_CHANNEL, {
-            adoptId,
-            browserTabId: record.handle.id,
-          })
-          settle(true)
-        },
-      )
-      if (!unsubscribeAck) {
-        settle(false)
+      record.preparing = false
+      if (prepared && this.record === record && !record.handle.isDestroyed) {
+        record.prepared = true
+        record.adoptId = adoptId
+        this.reportAvailability(true, record.handle.id)
         return
       }
+      if (this.record === record) {
+        this.record = null
+        this.teardownRecord(record)
+        this.reportAvailability(false)
+        if (!this.disposed) this.ensureWarmSurface()
+      }
+    }
 
-      timeoutId = setTimeout(() => {
-        log.warn('[warm-newtab] adopt ack timed out; falling back to cold path', {
-          adoptId,
-          ackTimeoutMs,
-          webContentsId: record.handle.isDestroyed ? null : record.handle.id,
-        })
-        settle(false)
-      }, ackTimeoutMs)
+    unsubscribeAck = record.handle.internalPages?.onMessage?.(
+      WARM_NEWTAB_PAGE_ADOPT_ACK_CHANNEL,
+      (payload) => {
+        if (settled || payloadAdoptId(payload) !== adoptId) return
+        settle(!record.handle.isDestroyed)
+      },
+    )
+    if (!unsubscribeAck) {
+      settle(false)
+      return
+    }
 
-      record.handle.internalPages?.postMessage?.(WARM_NEWTAB_PAGE_ADOPT_CHANNEL, { adoptId })
+    timeoutId = setTimeout(() => {
+      log.warn('[warm-newtab] hidden prepare ack timed out; rebuilding warm surface', {
+        adoptId,
+        ackTimeoutMs,
+        webContentsId: record.handle.isDestroyed ? null : record.handle.id,
+      })
+      settle(false)
+    }, ackTimeoutMs)
+
+    record.handle.internalPages?.postMessage?.(WARM_NEWTAB_PAGE_ADOPT_CHANNEL, { adoptId })
+  }
+
+  private commitRecord(record: WarmSurfaceRecord<H>): void {
+    if (!record.adoptId || record.handle.isDestroyed) return
+    record.handle.internalPages?.postMessage?.(WARM_NEWTAB_PAGE_ADOPT_COMMIT_CHANNEL, {
+      adoptId: record.adoptId,
+      browserTabId: record.handle.id,
     })
   }
 
-  private teardownRecord(record: WarmSurfaceRecord<H>): void {
+  private cleanupRecord(record: WarmSurfaceRecord<H>): void {
     for (const cleanup of record.cleanups.splice(0)) {
       try {
         cleanup()
@@ -360,6 +437,10 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
         // Already gone.
       }
     }
+  }
+
+  private teardownRecord(record: WarmSurfaceRecord<H>): void {
+    this.cleanupRecord(record)
     if (!record.handle.isDestroyed) {
       try {
         record.handle.destroy()
@@ -369,11 +450,11 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
     }
   }
 
-  private reportAvailability(ready: boolean): void {
+  private reportAvailability(ready: boolean, webContentsId: number | null = null): void {
     if (this.lastReportedAvailability === ready) return
     this.lastReportedAvailability = ready
     try {
-      this.options.onAvailabilityChanged?.(ready)
+      this.options.onAvailabilityChanged?.(ready, ready ? webContentsId : null)
     } catch {
       // Availability reporting must never break the tab path.
     }

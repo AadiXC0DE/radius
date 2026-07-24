@@ -894,6 +894,24 @@ test('promote replies are payload-only when native model observers cover inserti
     'batch model-backed promote observer coverage flag',
   )
 
+  const singlePromoteCommit = sliceBetween(
+    service,
+    'WebContentsServiceImpl::CommitPromoteDetachedCurrentWindowTab(',
+    'void WebContentsServiceImpl::PromoteToCurrentWindow(',
+  )
+  assertOrder(
+    singlePromoteCommit,
+    [
+      'bool observer_covered = false;',
+      '&observer_covered,',
+      '/*suppress_current_window_notifications=*/true',
+      'if (!observer_covered) {',
+      'NotifyCurrentWindowTabMutationAck(',
+      'NotifyCurrentWindowWebContentsChanged(',
+    ],
+    'shared single promote commit emits a compact create acknowledgement before deferred canonical publication',
+  )
+
   const singleServicePromote = sliceBetween(
     service,
     'void WebContentsServiceImpl::PromoteToCurrentWindow(',
@@ -902,16 +920,11 @@ test('promote replies are payload-only when native model observers cover inserti
   assertOrder(
     singleServicePromote,
     [
-      'bool observer_covered = false;',
-      '&observer_covered,',
-      '/*suppress_current_window_notifications=*/true',
-      'if (success && !observer_covered) {',
-      'NotifyCurrentWindowTabMutationAck(',
-      'NotifyCurrentWindowWebContentsChanged(',
+      'CommitPromoteDetachedCurrentWindowTab(',
       'wc_ids = WebContentsHolder::GetIdsForEmbedder(embedder);',
       'layout_json = WebContentsHolder::PeekTabLayoutJsonForEmbedder(',
     ],
-    'single promote emits a compact create acknowledgement before deferred canonical publication',
+    'renderer single promote delegates to the shared atomic commit before returning payload state',
   )
 
   const multiServicePromote = sliceBetween(

@@ -3,47 +3,35 @@
  *
  * The shell renderer keeps ONE hidden, detached, already-navigated chat
  * surface per window (the singleton "warm surface"). The main-process Cmd+T
- * handler hands the first press of a burst to the renderer, which adopts the
- * warm surface via the fork's `webContents.promoteDetachedTab` after a
- * reset-identity handshake with the page:
+ * handler promotes the exact prepared WebContents directly through the
+ * BrowserWindow native API:
  *
- *   main --[WARM_NEWTAB_ADOPT_REQUEST_CHANNEL]--> shell renderer
- *   shell --('newtab:adopt' {adoptId})--> hidden chat page
+ *   shell --('newtab:adopt' {adoptId})--> hidden chat page (while hidden)
  *   page: reset composer/conversation/scroll synchronously, then
  *   page --('newtab:adopt-ack' {adoptId})--> shell
- *   shell: promote + attach + activate + focus editor,
+ *   shell --(availability {ready, webContentsId})--> main
+ *   main: atomically promote + activate the exact detached WebContents,
+ *   native mutation ACK: shell attaches/projects/focuses the promoted tab,
  *   shell --('newtab:adopt-commit' {adoptId, browserTabId})--> page
  *   page: re-announce chat:command {type:'ready'} so the freshly installed
  *   chat bridge delivers identity/snapshot, then focus the editor.
  *
- * Ack timeout (~100ms) or any failure falls back to the existing
- * immediate-load newtab create (boot-shell cold path) — never a worse UX
- * than before. The renderer reports warm-surface availability to main over
- * WARM_NEWTAB_AVAILABILITY_CHANNEL so main can decide synchronously.
+ * The page ACK timeout belongs to hidden preparation, never the Cmd+T hot
+ * path. Native promotion failure falls back synchronously to exactly one
+ * immediate-load newtab create.
  */
 
 /** Renderer -> main: warm surface availability for the sending window. */
 export const WARM_NEWTAB_AVAILABILITY_CHANNEL = 'browser-shell:warm-newtab:availability'
 
-/** Main -> shell renderer: adopt the warm surface for the first Cmd+T press. */
-export const WARM_NEWTAB_ADOPT_REQUEST_CHANNEL = 'browser-shell:warm-newtab:adopt-request'
-
-/**
- * Renderer -> main: the adopt request was handled ('adopted' or renderer-side
- * 'fallback' create). Main arms a safety timer per request — if no result
- * lands (renderer reloading/hung), it creates the tab natively so Cmd+T can
- * never be swallowed.
- */
-export const WARM_NEWTAB_ADOPT_RESULT_CHANNEL = 'browser-shell:warm-newtab:adopt-result'
+/** Main -> shell renderer: native promotion failed; discard this warm record. */
+export const WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL = 'browser-shell:warm-newtab:promotion-rejected'
 
 /** Main -> shell renderer: a Cmd+T burst now owns the interaction window. */
 export const WARM_NEWTAB_BURST_STARTED_CHANNEL = 'browser-shell:warm-newtab:burst-started'
 
 /** Main -> shell renderer: the native repeat-tab burst no longer owns the UI thread. */
 export const WARM_NEWTAB_BURST_SETTLED_CHANNEL = 'browser-shell:warm-newtab:burst-settled'
-
-/** Main-side safety net for a handed-off press (adopt ack budget + margin). */
-export const WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS = 450
 
 /** Shell -> chat page: reset state + rebind identity before adoption. */
 export const WARM_NEWTAB_PAGE_ADOPT_CHANNEL = 'newtab:adopt'
@@ -66,16 +54,12 @@ export const WARM_NEWTAB_ADOPT_ACK_TIMEOUT_MS = 100
 
 export interface WarmNewtabAvailabilityPayload {
   ready: boolean
+  webContentsId?: number
   presentationSeed?: NewtabPresentationSeed
 }
 
-export interface WarmNewtabAdoptRequestPayload {
-  requestId: string
-}
-
-export interface WarmNewtabAdoptResultPayload {
-  requestId: string
-  outcome: 'accepted' | 'adopted' | 'fallback'
+export interface WarmNewtabPromotionRejectedPayload {
+  webContentsId: number
 }
 
 export interface WarmNewtabBurstStartedPayload {

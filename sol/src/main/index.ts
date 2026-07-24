@@ -510,18 +510,15 @@ import type {
   BrowserShellRecentlyClosedWindowEntry,
 } from '@shared/tabs/recently-closed'
 import {
-  WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
-  WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS,
-  WARM_NEWTAB_ADOPT_RESULT_CHANNEL,
   WARM_NEWTAB_AVAILABILITY_CHANNEL,
   WARM_NEWTAB_BURST_STARTED_CHANNEL,
   WARM_NEWTAB_BURST_SETTLED_CHANNEL,
+  WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
-  type WarmNewtabAdoptRequestPayload,
-  type WarmNewtabAdoptResultPayload,
   type WarmNewtabAvailabilityPayload,
   type WarmNewtabBurstStartedPayload,
   type WarmNewtabBurstSettledPayload,
+  type WarmNewtabPromotionRejectedPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   OPEN_URL_IN_TAB_EVENT,
@@ -1025,6 +1022,20 @@ type BrowserWindowNativeTabSnapshot = {
 type BrowserWindowWithNativeTabs = BrowserWindow & {
   createBrowserTab?: (options: BrowserWindowNativeCreateTabOptions) => unknown
   createBrowserTabs?: (options: BrowserWindowNativeCreateTabOptions) => unknown[]
+  promoteDetachedWebContents?: (
+    webContentsId: number,
+    options: {
+      currentWindowCauseJson: string
+      highlighted: boolean
+      index?: number
+      pinned?: boolean
+    },
+  ) => {
+    promoted?: boolean
+    reason?: string
+    activeTabId?: number
+    index?: number
+  }
   getBrowserTabs?: () => BrowserWindowNativeTabSnapshot[]
   moveBrowserTab?: (tabId: number, toIndex: number) => unknown
   closeBrowserTabFastIfNoBeforeUnload?: (
@@ -1271,7 +1282,6 @@ const pendingNewTabShortcutBurstsByWindowId = new Map<
     leadingTimer: NodeJS.Timeout | null
     repeatTimer: NodeJS.Timeout
     repeatElapsed: boolean
-    warmAdoptRequestId: string | null
     warmRefillHoldId: string | null
   }
 >()
@@ -1525,16 +1535,12 @@ function focusedBrowserShellWindowForShortcut(options: { targetWindow?: BrowserW
 
 type WarmNewtabRendererState = {
   ready: boolean
+  webContentsId: number | null
   presentationSeed: NewtabPresentationSeed | null
 }
 
 const warmNewtabStateByShellWebContentsId = new Map<number, WarmNewtabRendererState>()
 const warmNewtabCleanupInstalledShellWebContentsIds = new Set<number>()
-const pendingWarmNewtabAdoptRequests = new Map<
-  string,
-  { timer: NodeJS.Timeout | null; windowId: number }
->()
-
 function registerWarmNewtabSurfaceHandlers(): void {
   ipcMain.on(WARM_NEWTAB_AVAILABILITY_CHANNEL, (event, payload: WarmNewtabAvailabilityPayload) => {
     const sender = event.sender
@@ -1544,6 +1550,9 @@ function registerWarmNewtabSurfaceHandlers(): void {
       ?? null
     warmNewtabStateByShellWebContentsId.set(sender.id, {
       ready: payload?.ready === true,
+      webContentsId: payload?.ready === true && Number.isInteger(payload?.webContentsId)
+        ? Number(payload.webContentsId)
+        : null,
       presentationSeed,
     })
     if (!warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) {
@@ -1562,89 +1571,56 @@ function registerWarmNewtabSurfaceHandlers(): void {
       })
     }
   })
-  ipcMain.on(WARM_NEWTAB_ADOPT_RESULT_CHANNEL, (_event, payload: WarmNewtabAdoptResultPayload) => {
-    const requestId = typeof payload?.requestId === 'string' ? payload.requestId : ''
-    const request = pendingWarmNewtabAdoptRequests.get(requestId)
-    if (!request) return
-    if (request.timer !== null) {
-      clearTimeout(request.timer)
-      request.timer = null
-    }
-    if (payload.outcome === 'accepted') {
-      const pending = pendingNewTabShortcutBurstsByWindowId.get(request.windowId)
-      if (pending?.warmAdoptRequestId === requestId) {
-        // Reservation transfers ownership of the leading tab to the renderer.
-        // Native repeat tabs can begin now; they do not wait for page reset,
-        // promotion, or the final adopted/fallback outcome.
-        pending.warmAdoptRequestId = null
-        if (pending.repeatElapsed) flushPendingNewTabShortcutBurst(request.windowId)
-      }
-      return
-    }
-
-    pendingWarmNewtabAdoptRequests.delete(requestId)
-    const pending = pendingNewTabShortcutBurstsByWindowId.get(request.windowId)
-    if (!pending || pending.warmAdoptRequestId !== requestId) return
-    pending.warmAdoptRequestId = null
-    if (pending.repeatElapsed) flushPendingNewTabShortcutBurst(request.windowId)
-  })
 }
 
-let warmNewtabAdoptRequestSequence = 0
 let newTabShortcutBurstSequence = 0
 
 /**
- * Hand the first press of a Cmd+T burst to the renderer's warm-surface
- * keeper. Returns the request ID when the press was handed off (the renderer
- * then guarantees a tab: adopt, or its own immediate-load fallback); null
- * means the caller must create natively. A safety timer creates natively if
- * the renderer never confirms, so Cmd+T can never be swallowed.
+ * Atomically promote the exact prepared warm WebContents from the main
+ * process. Returns true only after native membership/activation committed;
+ * false means the caller must synchronously create exactly one cold tab.
  */
-function tryAdoptWarmNewtabSurfaceForShortcut(window: BrowserWindow): string | null {
-  if (isWarmNewtabSurfaceDisabled()) return null
-  if (window.isDestroyed()) return null
+function tryPromoteWarmNewtabSurfaceForShortcut(window: BrowserWindow): boolean {
+  if (isWarmNewtabSurfaceDisabled()) return false
+  if (window.isDestroyed()) return false
   const shellWebContents = window.webContents
   const state = warmNewtabStateByShellWebContentsId.get(shellWebContents.id)
-  if (state?.ready !== true) return null
+  if (state?.ready !== true || !state.webContentsId) return false
+  const webContentsId = state.webContentsId
   // Consume optimistically: the keeper re-reports availability after the
   // adopt/refill, so a burst's later presses use the native path.
   warmNewtabStateByShellWebContentsId.set(shellWebContents.id, {
     ...state,
     ready: false,
+    webContentsId: null,
   })
-  warmNewtabAdoptRequestSequence += 1
-  const requestId = `warm-newtab:${window.id}:${warmNewtabAdoptRequestSequence}:${Date.now()}`
-  const timer = setTimeout(() => {
-    pendingWarmNewtabAdoptRequests.delete(requestId)
-    const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
-    if (pending?.warmAdoptRequestId === requestId) {
-      pending.warmAdoptRequestId = null
-    }
-    if (window.isDestroyed()) return
-    // Should never fire on a healthy run: the renderer confirms every
-    // handed-off press ('adopted' or its own fallback create) well inside
-    // the budget. Firing means the shell renderer was reloading or hung —
-    // and if it was merely slow, this native create can DOUBLE a renderer
-    // fallback. Log loudly so any double-tab report is attributable.
-    console.warn('[browser-shell:tabs] warm newtab adopt request unconfirmed; creating natively', {
-      requestId,
-      timeoutMs: WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS,
+  const nativeWindow = window as BrowserWindowWithNativeTabs
+  const cause = newTabShortcutCause('main.shortcut.tabs.new')
+  let result: ReturnType<NonNullable<BrowserWindowWithNativeTabs['promoteDetachedWebContents']>> | null = null
+  try {
+    result = nativeWindow.promoteDetachedWebContents?.(webContentsId, {
+      currentWindowCauseJson: newTabShortcutCauseJson(cause),
+      highlighted: true,
+    }) ?? null
+  } catch (error) {
+    console.warn('[browser-shell:tabs] warm newtab native promotion threw; using cold path', {
+      error,
+      webContentsId,
       windowId: window.id,
     })
-    try {
-      createNativeBlankBrowserTabs(window, 1)
-    } catch (error) {
-      dispatchNewTabShortcutBurstFallback(window, 1, error)
-    }
-    if (pending?.repeatElapsed) flushPendingNewTabShortcutBurst(window.id)
-  }, WARM_NEWTAB_ADOPT_REQUEST_FALLBACK_TIMEOUT_MS)
-  timer.unref()
-  pendingWarmNewtabAdoptRequests.set(requestId, { timer, windowId: window.id })
+  }
+  if (result?.promoted === true) return true
+
   shellWebContents.send(
-    WARM_NEWTAB_ADOPT_REQUEST_CHANNEL,
-    { requestId } satisfies WarmNewtabAdoptRequestPayload,
+    WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL,
+    { webContentsId } satisfies WarmNewtabPromotionRejectedPayload,
   )
-  return requestId
+  console.warn('[browser-shell:tabs] warm newtab native promotion rejected; using cold path', {
+    reason: result?.reason ?? 'native-promote-api-unavailable',
+    webContentsId,
+    windowId: window.id,
+  })
+  return false
 }
 
 function newtabPresentationSeedForWindow(window: BrowserWindow): NewtabPresentationSeed | null {
@@ -1822,7 +1798,6 @@ function flushPendingNewTabShortcutBurst(windowId: number): void {
   const pending = pendingNewTabShortcutBurstsByWindowId.get(windowId)
   if (!pending) return
   pending.repeatElapsed = true
-  if (pending.warmAdoptRequestId !== null) return
   pendingNewTabShortcutBurstsByWindowId.delete(windowId)
   const warmRefillHoldId = pending.warmRefillHoldId
   let count = Math.max(0, pending.count)
@@ -1872,14 +1847,9 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
     const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
     if (!pending) return
     pending.leadingTimer = null
-    // PRIMARY path: hand the first press to the renderer's warm-surface
-    // keeper (already-navigated, already-painted chat surface — real editor,
-    // no boot shell). Warm unavailable → the unchanged immediate-load path.
-    const warmAdoptRequestId = tryAdoptWarmNewtabSurfaceForShortcut(window)
-    if (warmAdoptRequestId) {
-      pending.warmAdoptRequestId = warmAdoptRequestId
-      return
-    }
+    // PRIMARY path: main atomically promotes the exact prepared detached
+    // surface. There is no renderer ownership timeout or second creator.
+    if (tryPromoteWarmNewtabSurfaceForShortcut(window)) return
     try {
       createNativeBlankBrowserTabs(window, 1)
     } catch (error) {
@@ -1895,7 +1865,6 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
     leadingTimer,
     repeatTimer,
     repeatElapsed: false,
-    warmAdoptRequestId: null,
     warmRefillHoldId,
   })
   window.webContents.send(
@@ -1909,11 +1878,6 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
       if (pending) {
         if (pending.leadingTimer) clearTimeout(pending.leadingTimer)
         clearTimeout(pending.repeatTimer)
-        if (pending.warmAdoptRequestId) {
-          const request = pendingWarmNewtabAdoptRequests.get(pending.warmAdoptRequestId)
-          if (request?.timer) clearTimeout(request.timer)
-          pendingWarmNewtabAdoptRequests.delete(pending.warmAdoptRequestId)
-        }
       }
       pendingNewTabShortcutBurstsByWindowId.delete(window.id)
       pendingNewTabShortcutBurstCleanupWindowIds.delete(window.id)
