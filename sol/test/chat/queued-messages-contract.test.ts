@@ -46,6 +46,14 @@ test('one store, one drain loop, for every conversation and surface', async () =
   assert.match(storeSource, /private maybeDrain\(key: string\): void/)
   assert.doesNotMatch(storeSource, /if \(this\.composerRegistrations\.has\(key\)\) return/)
   assert.match(storeSource, /beginDrain\(scopeId: string, conversationId: string\): boolean/)
+  assert.match(storeSource, /private readonly steerReservations = new Set<string>\(\)/)
+  assert.match(storeSource, /beginSteerReservation\(scopeId: string, conversationId: string\): boolean/)
+  assert.match(storeSource, /if \(this\.steerReservations\.has\(key\)\) return/)
+  const steerReservationSource = storeSource.slice(
+    storeSource.indexOf('beginSteerReservation('),
+    storeSource.indexOf('endSteerReservation('),
+  )
+  assert.doesNotMatch(steerReservationSource, /this\.draining/)
 
   // Wakes on streaming-session state changes, drains fresh enqueues onto an
   // idle session immediately, and sends through the session service directly.
@@ -96,6 +104,8 @@ test('host composers enqueue with interactive extras and render chips from the s
   assert.match(surfaceSource, /quoteAttachments: \[\.\.\.quoteAttachments\]/)
   assert.match(surfaceSource, /onRestoreQuoteAttachments\(queuedMessage\.quoteAttachments\)/)
   assert.doesNotMatch(surfaceSource, /browserShellQueuedMessagesStore\.beginDrain/)
+  assert.match(surfaceSource, /browserShellQueuedMessagesStore\.beginSteerReservation\(scopeId, conversationId\)/)
+  assert.match(surfaceSource, /\.finally\(finishSteerReservation\)/)
   assert.match(surfaceSource, /browserShellQueuedMessagesStore\.registerComposer\(/)
 })
 
@@ -160,16 +170,18 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   // acknowledges delivery. If the active turn settles during that window,
   // the watcher cannot drain the following entry ahead of rejection recovery.
   const queueSteerIndex = bridgeSource.indexOf('const handleQueueSteerCommand =')
-  const reservationIndex = bridgeSource.indexOf('browserShellQueuedMessagesStore.beginDrain(', queueSteerIndex)
+  const reservationIndex = bridgeSource.indexOf('browserShellQueuedMessagesStore.beginSteerReservation(', queueSteerIndex)
   const removalIndex = bridgeSource.indexOf('browserShellQueuedMessagesStore.remove(', reservationIndex)
   const steerIndex = bridgeSource.indexOf('return handleSteerCommand({', removalIndex)
   assert.ok(queueSteerIndex > 0)
   assert.ok(reservationIndex > queueSteerIndex, 'queue drain is reserved before queue-steer mutates the queue')
   assert.ok(removalIndex > reservationIndex, 'selected entry is removed only after the drain reservation')
   assert.ok(steerIndex > removalIndex, 'steer starts after the queue is safely reserved')
-  assert.match(bridgeSource, /const settleQueueSteerReservation = \(\): void => \{[\s\S]*?\.endDrain\([\s\S]*?\.requestDrain\(/)
+  assert.match(bridgeSource, /const settleQueueSteerReservation = \(\): void => \{[\s\S]*?\.endSteerReservation\([\s\S]*?\.requestDrain\(/)
   assert.match(bridgeSource, /restoreFallbackQueuedMessage\(\)[\s\S]*?return \{ handled: true \}/)
   assert.match(bridgeSource, /injectUserMessage\([\s\S]*?settleQueueSteerReservation\(\)/)
+  const queueSteerSource = bridgeSource.slice(queueSteerIndex, bridgeSource.indexOf('const commandHandlers:', queueSteerIndex))
+  assert.doesNotMatch(queueSteerSource, /browserShellQueuedMessagesStore\.beginDrain\(/)
 
   // An explicit per-message model pick survives leaving the queue: the queue
   // command carries `runtime` only for explicit picks, the bridge stamps it

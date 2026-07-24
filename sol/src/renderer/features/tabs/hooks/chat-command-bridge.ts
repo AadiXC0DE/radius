@@ -1436,7 +1436,7 @@ export function installChatCommandBridge(
     const settleQueueSteerReservation = (): void => {
       if (!fallbackQueuedMessage || queueSteerReservationSettled) return
       queueSteerReservationSettled = true
-      browserShellQueuedMessagesStore.endDrain(
+      browserShellQueuedMessagesStore.endSteerReservation(
         fallbackQueuedMessage.scopeId,
         fallbackQueuedMessage.conversationId,
       )
@@ -1964,11 +1964,11 @@ export function installChatCommandBridge(
       return { handled: true }
     }
 
-    // Reserve the queue's single-flight drain before exposing the following
-    // entry. The active turn can settle while steer acknowledgement is in
-    // flight; without this guard, the session watcher would drain the next
-    // message before a rejected steer is restored to the front.
-    if (!browserShellQueuedMessagesStore.beginDrain(
+    // Reserve FIFO ordering before exposing the following entry. This must be
+    // independent from the normal drain lock: a background send holds that
+    // lock for its active turn, but the user still needs to click Steer while
+    // that turn is running.
+    if (!browserShellQueuedMessagesStore.beginSteerReservation(
       scopeId,
       session.identity.conversation.id,
     )) {
@@ -1991,7 +1991,7 @@ export function installChatCommandBridge(
       }, queued)
     } catch (error) {
       browserShellQueuedMessagesStore.requeueFront(queued)
-      browserShellQueuedMessagesStore.endDrain(scopeId, session.identity.conversation.id)
+      browserShellQueuedMessagesStore.endSteerReservation(scopeId, session.identity.conversation.id)
       browserShellQueuedMessagesStore.requestDrain(scopeId, session.identity.conversation.id)
       throw error
     }
