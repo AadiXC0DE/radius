@@ -479,6 +479,9 @@ test('performance harness verifies replacement prewarm before a follow-up Cmd+T'
 
 test('performance harness enforces resolver frame gates and tab-command correctness', () => {
   const benchmark = readRepoFile('scripts/sol-multitab-benchmark.mjs')
+  assert.match(benchmark, /async function availablePort\(\)/)
+  assert.match(benchmark, /server\.listen\(0, '127\.0\.0\.1'/)
+  assert.doesNotMatch(benchmark, /function uniquePort\(/)
   assert.match(benchmark, /TAB_COMMAND_FRAME_P95_BUDGET_MS = 50/)
   assert.match(benchmark, /TAB_COMMAND_FRAME_P99_BUDGET_MS = 80/)
   assert.match(benchmark, /maxBlankCreateFrameP95Ms \?\?= TAB_COMMAND_FRAME_P95_BUDGET_MS/)
@@ -494,4 +497,7 @@ test('performance harness enforces resolver frame gates and tab-command correctn
   assert.match(benchmark, /stressCloseActiveTabs/)
   assert.match(benchmark, /macos-omnibox-overlay-probe\.swift/)
   assert.match(benchmark, /addressBar\.nativeOmnibar\.start/)
+
+  const tabsContext = readRepoFile('src/renderer/features/tabs/context/tabs-context.tsx')
+  assert.match(tabsContext, /cardinalitySettled && closedTabSettled && successorSettled/)
 })

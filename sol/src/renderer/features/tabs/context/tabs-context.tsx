@@ -655,30 +655,40 @@ function useBrowserShellBenchmarkBridge(
           await window.browserShell.runBrowserShortcut('tabs.close', { source: 'keyboard' })
           const settleDeadlineMs = window.performance.now() + 5_000
           let after = benchmarkTabSnapshots(runtimeRef.current)
-          while (
-            (
-              after.length !== expectedTabCount ||
-              (
-                before.length <= 1 &&
-                closedTabId !== null &&
-                after.some((tab) => tab.tabId === closedTabId)
-              )
-            ) &&
-            window.performance.now() < settleDeadlineMs
-          ) {
+          let acknowledgedSuccessorTabId: number | null = null
+          while (window.performance.now() < settleDeadlineMs) {
+            const events = getBenchmarkDiagnostics().events.filter(
+              (event) => event.atMs >= startedAtMs,
+            )
+            const successorEvent = [...events].reverse().find(
+              (event) => event.name === 'closeActiveTab.nativeSuccessor',
+            )
+            const acknowledgedSuccessor = Number(successorEvent?.detail?.acknowledgedSuccessorTabId)
+            acknowledgedSuccessorTabId = Number.isInteger(acknowledgedSuccessor) && acknowledgedSuccessor > 0
+              ? acknowledgedSuccessor
+              : null
+            const activeTabId = after.find((tab) => tab.active)?.tabId ?? null
+            const cardinalitySettled = after.length === expectedTabCount
+            const closedTabSettled = closedTabId === null || !after.some((tab) => tab.tabId === closedTabId)
+            const successorSettled = before.length <= 1
+              ? activeTabId !== null && activeTabId !== closedTabId
+              : acknowledgedSuccessorTabId !== null && activeTabId === acknowledgedSuccessorTabId
+            if (cardinalitySettled && closedTabSettled && successorSettled) break
             await benchmarkSleep(16)
             after = benchmarkTabSnapshots(runtimeRef.current)
           }
           const events = getBenchmarkDiagnostics().events.filter(
             (event) => event.atMs >= startedAtMs,
           )
-          const successorEvent = [...events].reverse().find(
-            (event) => event.name === 'closeActiveTab.nativeSuccessor',
-          )
-          const acknowledgedSuccessor = Number(successorEvent?.detail?.acknowledgedSuccessorTabId)
-          const acknowledgedSuccessorTabId = Number.isInteger(acknowledgedSuccessor) && acknowledgedSuccessor > 0
-            ? acknowledgedSuccessor
-            : null
+          if (acknowledgedSuccessorTabId === null) {
+            const successorEvent = [...events].reverse().find(
+              (event) => event.name === 'closeActiveTab.nativeSuccessor',
+            )
+            const acknowledgedSuccessor = Number(successorEvent?.detail?.acknowledgedSuccessorTabId)
+            acknowledgedSuccessorTabId = Number.isInteger(acknowledgedSuccessor) && acknowledgedSuccessor > 0
+              ? acknowledgedSuccessor
+              : null
+          }
           const activeTabId = after.find((tab) => tab.active)?.tabId ?? null
           const exactCardinality = after.length === expectedTabCount
           const closedTabAbsent = closedTabId === null || !after.some((tab) => tab.tabId === closedTabId)
