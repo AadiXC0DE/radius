@@ -43,6 +43,19 @@ export const SIDEBAR_LAYOUT_METRICS = {
 
 export type SidebarLayoutMetrics = typeof SIDEBAR_LAYOUT_METRICS
 
+export function resolveSidebarListPaddingTop(hasPinnedContentBeforeList: boolean): number {
+  return hasPinnedContentBeforeList
+    ? SIDEBAR_LAYOUT_METRICS.listPaddingTopAfterPinned
+    : SIDEBAR_LAYOUT_METRICS.listPaddingTop
+}
+
+export function alignSidebarLayoutTopToRenderedList(
+  layoutTop: number,
+  renderedListPaddingTop: number,
+): number {
+  return layoutTop - SIDEBAR_LAYOUT_METRICS.listPaddingTop + renderedListPaddingTop
+}
+
 export function resolveSidebarTabHorizontalGeometry(input: {
   base: 'group-row' | 'section'
   baseWidth: number

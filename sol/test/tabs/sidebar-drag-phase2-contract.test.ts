@@ -272,13 +272,41 @@ test('normal sidebar release starts ghost landing before native commit and hands
     normalReleaseSource,
     /if \(!authoritativePresentationHandoffApplied\) \{[\s\S]*?flushSync/,
   )
+  const handoffSource = sliceBetween(
+    flowSource,
+    'const handOffCommittedSidebarPresentation =',
+    'const finishCommittedSidebarGhostLanding =',
+  )
+  assert.doesNotMatch(
+    handoffSource,
+    /settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
+    'the pre-fold presentation callback must not clear neighbor transforms before keyed rows reorder',
+  )
+  assert.match(
+    normalReleaseSource,
+    /const committed = await commitPendingGroupDrop[\s\S]*?if \(!authoritativePresentationHandoffApplied\)[\s\S]*?settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
+    'normal release should clear runtime transforms only after the authoritative fold resolves',
+  )
   assert.match(
     normalReleaseSource,
     /if \(releasePlan\.shouldUnpinSourcePinnedTab\) \{[\s\S]*?clearPendingGroupDrop\(\)[\s\S]*?setTabPinned\(current\.tabId, false, \{[\s\S]*?anchorPosition:[\s\S]*?index: targetOrderIndex,[\s\S]*?\}\)[\s\S]*?\} else \{\s*const ghostLanding = settleSidebarDragGhostToTarget/,
   )
 })
 
-test('sidebar ghost landing releases generic drag suppression while preserving the hidden row', () => {
+test('same-membership reorders bypass the create-close sidebar coalescing delay', () => {
+  const coalescingSource = sliceBetween(
+    tabsContextSource,
+    'function useCoalescedTabsBarState(',
+    'function createBrowserViewContext(',
+  )
+  assert.match(
+    coalescingSource,
+    /shouldBypassTabsBarStateCoalescingForReorder\([\s\S]*?coalescedState\.tabs[\s\S]*?state\.tabs/,
+  )
+  assert.match(coalescingSource, /return publishReorderImmediately \? state : coalescedState/)
+})
+
+test('sidebar ghost landing preserves motion suppression while preserving the hidden row', () => {
   const sidebarSource = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
   const sidebarTabStyle = sliceBetween(
     browserShellStyles,
@@ -297,6 +325,20 @@ test('sidebar ghost landing releases generic drag suppression while preserving t
   assert.match(
     sidebarSource,
     /const sidebarTabDragVisualActive =[\s\S]*?\(reorderingTabId !== null && !sidebarDragGhostLandingActive\)/,
+  )
+  assert.match(
+    sidebarSource,
+    /const sidebarMotionHoldSourceActive =\s*sidebarDragVisualActive \|\|\s*sidebarDragGhostLandingActive/,
+    'ghost landing must keep generic row FLIP disabled until the authoritative handoff',
+  )
+  assert.match(
+    sidebarSource,
+    /const sidebarMotionSuppressed =\s*sidebarMotionHoldSourceActive \|\|\s*sidebarMotionReleaseHold/,
+  )
+  assert.match(
+    sidebarSource,
+    /if \(sidebarMotionHoldSourceActive\) \{[\s\S]*?setSidebarMotionReleaseHold\(true\)[\s\S]*?\}, \[sidebarMotionHoldSourceActive\]\)/,
+    'the post-release latch must not begin expiring until ghost landing ends',
   )
   assert.match(
     sidebarSource,

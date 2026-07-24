@@ -2321,7 +2321,6 @@ export async function handleSidebarTabPointerEnd(
         setRendererDragGhost(null)
       }
     }
-    settleSidebarRuntimeReorderPreviewAfterCommit()
   }
   const finishCommittedSidebarGhostLanding = async (landing: Promise<boolean>) => {
     await landing
@@ -2743,6 +2742,11 @@ export async function handleSidebarTabPointerEnd(
           })
         })
       }
+      // The pre-fold callback only queues presentation state into the native
+      // transaction's flushSync. Clear neighbor transforms after that flush
+      // has physically reordered the keyed rows, otherwise a transformed
+      // neighbor can snap back over the hidden source for one paint.
+      settleSidebarRuntimeReorderPreviewAfterCommit()
       clearSidebarDragScene()
       sourceHoverActiveRef.current = false
     }
@@ -2823,6 +2827,9 @@ export async function handleSidebarTabPointerEnd(
         handOffCommittedSidebarPresentation({ clearTearOutVisuals: false })
       })
     }
+    if (releaseStillOwnsGlobalCleanup()) {
+      settleSidebarRuntimeReorderPreviewAfterCommit()
+    }
     clearSidebarDragScene()
   } else {
     const ghostLanding = settleSidebarDragGhostToTarget(
@@ -2844,6 +2851,9 @@ export async function handleSidebarTabPointerEnd(
           preserveDragGhost: committed,
         })
       })
+    }
+    if (releaseStillOwnsGlobalCleanup()) {
+      settleSidebarRuntimeReorderPreviewAfterCommit()
     }
     clearSidebarDragScene()
     await finishCommittedSidebarGhostLanding(ghostLanding)

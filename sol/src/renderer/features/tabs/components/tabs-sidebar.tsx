@@ -57,6 +57,8 @@ import {
   buildSidebarLayoutSnapshot,
   buildSidebarSlotsWithPlaceholder,
   coalesceRepeatedSidebarSectionSlots,
+  alignSidebarLayoutTopToRenderedList,
+  resolveSidebarListPaddingTop,
   SIDEBAR_LAYOUT_METRICS,
   resolveSidebarTabHorizontalGeometry,
   type SidebarBlockReorderPreviewState,
@@ -167,9 +169,6 @@ const SIDEBAR_VIRTUALIZATION_THRESHOLD_ROWS = 24
 const SIDEBAR_VIRTUALIZATION_OVERSCAN_PX = 160
 // Mirrors browser-shell.css: `.tabs-sidebar__list` spacing. Keep this tied to
 // the layout model so virtual spacers and row layout drift together.
-const SIDEBAR_VIRTUALIZATION_LIST_PADDING_TOP_PX = SIDEBAR_LAYOUT_METRICS.listPaddingTop
-const SIDEBAR_VIRTUALIZATION_LIST_PADDING_TOP_AFTER_PINNED_PX =
-  SIDEBAR_LAYOUT_METRICS.listPaddingTopAfterPinned
 const SIDEBAR_VIRTUALIZATION_LIST_GAP_PX = SIDEBAR_LAYOUT_METRICS.listGap
 // How long virtualization stays disabled after a drag gesture (and its
 // two-frame motion-suppression latch) ends. The post-drop FLIP settle runs
@@ -867,11 +866,14 @@ function setRuntimePreviewGroupBackground(
   }
 }
 
-function prepareSidebarRenderRows(rows: SidebarRenderRows): PreparedSidebarRenderRows {
+function prepareSidebarRenderRows(
+  rows: SidebarRenderRows,
+  listPaddingTopPx: number,
+): PreparedSidebarRenderRows {
   const rowsWithoutPhantom = rows.filter((row) => row.kind !== 'phantom')
   const groupHeaderIndexById = new Map<string, number>()
-  const insertionTopByIndex: number[] = [SIDEBAR_TAB_GEOMETRY.listPaddingTop]
-  let localTop = SIDEBAR_TAB_GEOMETRY.listPaddingTop
+  const insertionTopByIndex: number[] = [listPaddingTopPx]
+  let localTop = listPaddingTopPx
 
   for (let index = 0; index < rowsWithoutPhantom.length; index += 1) {
     const row = rowsWithoutPhantom[index]
@@ -1300,11 +1302,16 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   // Direct manipulation must suppress CSS/WAAPI motion in the same render that
   // exposes the drag visual. Waiting for an effect leaves the ghost's transform
   // on the new grouped inset while its width is still allowed to transition
-  // from the normal-row width. Keep a separate latch only for the two-frame
-  // post-drag settle window.
-  const sidebarMotionSuppressed = sidebarDragVisualActive || sidebarMotionReleaseHold
+  // from the normal-row width. Ghost landing remains the visual owner until
+  // its handoff completes, so the generic FLIP controller must keep absorbing
+  // committed layouts without animating during that interval. Start the
+  // two-frame post-drag latch only after both direct manipulation owners end.
+  const sidebarMotionHoldSourceActive =
+    sidebarDragVisualActive || sidebarDragGhostLandingActive
+  const sidebarMotionSuppressed =
+    sidebarMotionHoldSourceActive || sidebarMotionReleaseHold
   useEffect(() => {
-    if (sidebarDragVisualActive) {
+    if (sidebarMotionHoldSourceActive) {
       recordSidebarDragPerformanceCounter('cssSuppressionFrames')
       setSidebarMotionReleaseHold(true)
       return
@@ -1323,7 +1330,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       if (firstFrameId !== null) window.cancelAnimationFrame(firstFrameId)
       if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
     }
-  }, [sidebarDragVisualActive])
+  }, [sidebarMotionHoldSourceActive])
   // Virtualization must outlast the motion-suppression latch: the FLIP settle
   // only starts once `sidebarMotionSuppressed` clears, and re-virtualizing at
   // that instant would both unmount settling rows into spacers and trip the
@@ -1466,10 +1473,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     tabs,
     tabSlots,
   })
-  const preparedSidebarRenderRows = useMemo(
-    () => prepareSidebarRenderRows(renderRows),
-    [renderRows],
-  )
   const draggedOutPinnedTabId =
     pendingGroupDrop?.tabId !== undefined &&
     pinnedTabSlotEntries.some((entry) =>
@@ -1727,6 +1730,16 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   const pinnedGroupRows = pinnedGroupLayout.rows
   const renderedPinnedGroupRows = pinnedGroupRows
   const renderedPinnedGroupLayout = pinnedGroupLayout
+  // This predicate mirrors browser-shell.css. The layout model uses the
+  // unpinned list's 8px origin as its canonical coordinate space, while the
+  // rendered list moves to 4px when pinned content precedes it.
+  const normalRowsListPaddingTopPx = resolveSidebarListPaddingTop(
+    pinnedTabSlotEntries.length > 0 || pinnedGroupRows.length > 0,
+  )
+  const preparedSidebarRenderRows = useMemo(
+    () => prepareSidebarRenderRows(renderRows, normalRowsListPaddingTopPx),
+    [normalRowsListPaddingTopPx, renderRows],
+  )
   const pinnedGroupMotionContext = useMemo(() => {
     const pendingTargetGroupId =
       renderPendingGroupDrop?.previewState?.kind === 'insideGroup'
@@ -3449,7 +3462,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       const clampedInsertionIndex = Math.max(0, Math.min(insertionIndex, rows.length))
       const localTop =
         preparedSidebarRenderRows.insertionTopByIndex[clampedInsertionIndex] ??
-        SIDEBAR_TAB_GEOMETRY.listPaddingTop
+        normalRowsListPaddingTopPx
       const grouped = shape === 'grouped'
       const horizontalGeometry = resolveSidebarTabHorizontalGeometry({
         base: 'section',
@@ -3468,7 +3481,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         height,
       ))
     },
-    [preparedSidebarRenderRows, readSidebarListClientRect],
+    [normalRowsListPaddingTopPx, preparedSidebarRenderRows, readSidebarListClientRect],
   )
   const readSidebarRuntimePendingDropTargetScreenRect = useCallback(
     (
@@ -3508,12 +3521,17 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
 
       return getScreenRect(new DOMRect(
         horizontalGeometry.x,
-        listRect.top + targetLayout.top,
+        listRect.top + (targetsPinnedGroup
+          ? targetLayout.top
+          : alignSidebarLayoutTopToRenderedList(
+              targetLayout.top,
+              normalRowsListPaddingTopPx,
+            )),
         horizontalGeometry.width,
         targetLayout.height,
       ))
     },
-    [readSidebarListClientRect, sidebarTabGroups],
+    [normalRowsListPaddingTopPx, readSidebarListClientRect, sidebarTabGroups],
   )
 
   const {
@@ -3765,14 +3783,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     pinnedGroupReorderPreview !== null ||
     rendererDragGhost !== null ||
     activeEditingTabTitle !== null
-  // Same predicate as the browser-shell.css padding-top rules: a non-empty
-  // pinned section or a visible pinned-group boundary before the list shrinks
-  // its padding-top to 4px, and the virtual spacer math must follow so rows
-  // don't shift when virtualization toggles.
-  const normalRowsListPaddingTopPx =
-    pinnedTabSlotEntries.length > 0 || pinnedGroupRows.length > 0
-      ? SIDEBAR_VIRTUALIZATION_LIST_PADDING_TOP_AFTER_PINNED_PX
-      : SIDEBAR_VIRTUALIZATION_LIST_PADDING_TOP_PX
   const normalRowsForRender = useMemo(
     () => benchmarkTime(
       'tabsSidebar.projection.normalRowsForRender',
