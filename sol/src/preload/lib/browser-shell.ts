@@ -127,7 +127,9 @@ import {
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 import {
   PRODUCT_ANALYTICS_CAPTURE_CHANNEL,
+  type ProductAnalyticsCapture,
   type ProductAnalyticsEvent,
+  type ProductAnalyticsProperties,
 } from '@shared/product-analytics/contracts'
 import {
   PERMISSIONS_HIDE_PROMPT_CHANNEL,
@@ -1372,6 +1374,13 @@ function getOmnibarOverlayAvailability(): Promise<boolean> {
 // not pay module discovery/loading on the focus-critical path.
 void getOmnibarOverlayAvailability()
 
+const captureProductAnalyticsEvent: ProductAnalyticsCapture = (
+  event: ProductAnalyticsEvent,
+  properties?: ProductAnalyticsProperties,
+) => {
+  ipcRenderer.send(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, event, properties)
+}
+
 export const browserShell = {
   platform: {
     os: process.platform,
@@ -1380,9 +1389,7 @@ export const browserShell = {
       : null,
   },
   productAnalytics: {
-    capture: (event: ProductAnalyticsEvent) => {
-      ipcRenderer.send(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, event)
-    },
+    capture: captureProductAnalyticsEvent,
   },
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
