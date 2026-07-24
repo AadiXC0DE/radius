@@ -14,6 +14,7 @@ import {
 } from '../../src/renderer/features/tabs/hooks/use-sidebar-row-transform-projection.ts'
 import {
   appendSidebarEntriesForMissingTabIds,
+  alignSidebarLayoutTopToRenderedList,
   buildPreparedSidebarDragGeometry,
   buildSidebarLayoutSnapshot,
   buildSidebarRowTransformProjection,
@@ -25,6 +26,7 @@ import {
   resolvePreparedSidebarBlockDragComparison,
   resolvePreparedSidebarBlockTargetIndex,
   resolvePreparedSidebarSlotDropTarget,
+  resolveSidebarListPaddingTop,
   resolveSidebarTabHorizontalGeometry,
   SIDEBAR_LAYOUT_METRICS,
   sidebarSlotKey,
@@ -169,6 +171,22 @@ test('normal ghost geometry remains the full regular tab border box', () => {
     width: 210,
     x: 8,
   })
+})
+
+test('rendered list padding keeps canonical drag targets aligned after pinned content', () => {
+  const unpinnedListPaddingTop = resolveSidebarListPaddingTop(false)
+  const afterPinnedListPaddingTop = resolveSidebarListPaddingTop(true)
+
+  assert.equal(unpinnedListPaddingTop, 8)
+  assert.equal(afterPinnedListPaddingTop, 4)
+  assert.equal(
+    alignSidebarLayoutTopToRenderedList(122, unpinnedListPaddingTop),
+    122,
+  )
+  assert.equal(
+    alignSidebarLayoutTopToRenderedList(122, afterPinnedListPaddingTop),
+    118,
+  )
 })
 
 function fakeTransformElement() {
