@@ -1187,6 +1187,8 @@ test('codex runtime extension sends model overrides without provider config', ()
   assert.deepEqual(config.turn.collaborationMode, {
     mode: 'plan',
     settings: {
+      model: 'gpt-5.1-codex',
+      reasoning_effort: 'medium',
       developer_instructions: config.thread.developerInstructions,
     },
   })

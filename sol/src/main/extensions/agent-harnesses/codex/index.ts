@@ -87,11 +87,16 @@ function runtimeWorkspaceRoots(
 
 function collaborationModeForRequest(
   request: BrowserShellChatStartRequest,
+  settings: { model: string; effort?: string | null },
 ): Record<string, unknown> | undefined {
   if (request.context.runtime.chatMode !== 'plan') return undefined
+  // The app-server requires settings.model on collaboration modes; without it
+  // turn/start fails deserialization with "missing field `model`".
   return {
     mode: 'plan',
     settings: {
+      model: settings.model,
+      ...(settings.effort ? { reasoning_effort: settings.effort } : {}),
       developer_instructions: solCodexDeveloperInstructions(),
     },
   }
@@ -191,12 +196,12 @@ export function createCodexRuntimeConfiguration(args: {
   const { request, cwd } = args
   const approvalPolicy = permissionModeToApprovalPolicy(request.context.runtime.permissionMode)
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd, args.extraWorkspaceRoots)
-  const collaborationMode = collaborationModeForRequest(request)
   const model = codexModelFromRuntimeModel(
     request.context.runtime.model,
     request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource,
   ) ?? CODEX_BRIDGE_DEFAULT_MODEL_ID
   const effort = codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
+  const collaborationMode = collaborationModeForRequest(request, { model, effort })
   const serviceTier = codexServiceTierFromSpeed(request.context.runtime.speed)
   const shared = {
     cwd,
