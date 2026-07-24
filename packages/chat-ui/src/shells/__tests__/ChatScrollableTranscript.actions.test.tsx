@@ -688,7 +688,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(row?.className).toContain('pointer-events-none')
   })
 
-  it('keeps steered turns in order when multiple agent runs share a turn', async () => {
+  it('keeps the steering boundary below its message when Worked is collapsed or expanded', async () => {
     const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
       if (item.kind === 'assistant') return <p>{item.text}</p>
       if (item.kind === 'system') return <span>{item.message}</span>
@@ -719,21 +719,34 @@ describe('ChatScrollableTranscript assistant actions', () => {
       )
     })
 
-    const transcriptText = container.textContent ?? ''
-    const initialReplyIndex = transcriptText.indexOf('Reply 0')
-    const providerStatusIndex = transcriptText.indexOf('Waiting for model capacity.')
-    const steerMarkerIndex = transcriptText.indexOf('Steered conversation')
-    const postSteerWorkedIndex = transcriptText.indexOf('Worked', steerMarkerIndex)
-    const steerBubbleIndex = transcriptText.indexOf('Please steer this turn')
-    const postSteerReplyIndex = transcriptText.indexOf('Reply after steer')
+    const disclosure = Array.from(container.querySelectorAll<HTMLElement>(
+      '[data-streaming-style-part="worked-disclosure"]',
+    )).find((candidate) => candidate.textContent?.includes('Please steer this turn'))
+    const disclosureButton = disclosure?.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="worked-disclosure-button"]',
+    )
+    const pinnedSegments = disclosure?.querySelectorAll<HTMLElement>(
+      '[data-streaming-style-part="worked-disclosure-pinned"]',
+    )
+    expect(disclosureButton?.getAttribute('aria-expanded')).toBe('false')
+    expect(Array.from(pinnedSegments ?? []).map((segment) => segment.textContent)).toEqual([
+      'Please steer this turn',
+      'Steered conversation',
+    ])
+    expect(pinnedSegments?.[0]?.className).not.toContain('-ml-3.5')
+    expect(pinnedSegments?.[1]?.className).toContain('-ml-3.5')
 
-    expect(initialReplyIndex).toBeGreaterThanOrEqual(0)
-    expect(providerStatusIndex).toBeGreaterThanOrEqual(0)
-    expect(providerStatusIndex).toBeGreaterThan(initialReplyIndex)
-    expect(steerMarkerIndex).toBeGreaterThan(providerStatusIndex)
-    expect(postSteerWorkedIndex).toBeGreaterThan(steerMarkerIndex)
-    expect(steerBubbleIndex).toBeGreaterThan(postSteerWorkedIndex)
-    expect(postSteerReplyIndex).toBeGreaterThan(steerBubbleIndex)
+    await act(async () => {
+      disclosureButton?.click()
+    })
+
+    expect(disclosureButton?.getAttribute('aria-expanded')).toBe('true')
+    expect(Array.from(disclosure?.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-pinned"]',
+    ) ?? []).map((segment) => segment.textContent)).toEqual([
+      'Please steer this turn',
+      'Steered conversation',
+    ])
   })
 
   it('renders model change dividers before the message that switched models', async () => {

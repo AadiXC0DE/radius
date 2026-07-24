@@ -166,9 +166,11 @@ function imageAttachmentToSteerImage(attachment: ChatAttachment): SolSteerImage 
   if (!dataUrl) return null
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
   if (!match) return null
+  const mimeType = attachment.mimeType || match[1]
+  if (!mimeType.toLowerCase().startsWith('image/') || !match[1].toLowerCase().startsWith('image/')) return null
   return {
     type: 'image',
-    mimeType: attachment.mimeType || match[1],
+    mimeType,
     data: match[2],
   }
 }

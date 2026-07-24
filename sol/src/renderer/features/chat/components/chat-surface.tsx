@@ -2273,6 +2273,13 @@ function ShellChatComposerControllerHost({
       }
       const scopeId = activeConversation.scopeId
       const conversationId = activeConversation.conversation.id
+      if (!browserShellQueuedMessagesStore.beginSteerReservation(scopeId, conversationId)) {
+        return
+      }
+      const finishSteerReservation = () => {
+        browserShellQueuedMessagesStore.endSteerReservation(scopeId, conversationId)
+        browserShellQueuedMessagesStore.requestDrain(scopeId, conversationId)
+      }
       browserShellQueuedMessagesStore.remove(scopeId, conversationId, id)
       if (isStreaming) {
         void handleSteerPrepared(queuedMessage.prepared)
@@ -2283,6 +2290,7 @@ function ShellChatComposerControllerHost({
           .catch(() => {
             browserShellQueuedMessagesStore.requeueFront(queuedMessage)
           })
+          .finally(finishSteerReservation)
         return
       }
 
@@ -2294,6 +2302,7 @@ function ShellChatComposerControllerHost({
         .catch(() => {
           browserShellQueuedMessagesStore.requeueFront(queuedMessage)
         })
+        .finally(finishSteerReservation)
     },
     [
       activeConversation.conversation.id,

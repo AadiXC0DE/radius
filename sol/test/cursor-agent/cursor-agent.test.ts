@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -822,6 +822,35 @@ test('cursor user messages include file mentions and exclude browser context pat
 
   assert.match(message.text, /- File: send\.ts \(\/workspace\/src\/send\.ts\)/)
   assert.doesNotMatch(message.text, /browser-tab/)
+})
+
+test('cursor user messages materialize inline pasted files before referencing them', async () => {
+  const { buildCursorUserMessage } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  const pastedText = 'Cursor must be able to read this inline attachment.'
+  const message = await buildCursorUserMessage({
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+      attachments: [{
+        id: `cursor-paste-${Date.now()}`,
+        source: 'paste',
+        attachmentKind: 'text',
+        originalName: 'pasted-text.txt',
+        mimeType: 'text/plain',
+        size: Buffer.byteLength(pastedText),
+        createdAt: Date.now(),
+        dataUrl: `data:text/plain;base64,${Buffer.from(pastedText).toString('base64')}`,
+      }],
+    },
+  } as unknown as import('../../src/shared/chat/contracts.ts').BrowserShellChatStartRequest)
+
+  const referenced = /- File: pasted-text\.txt \(([^)]+)\)/.exec(message.text)
+  assert.ok(referenced?.[1])
+  try {
+    assert.equal(await readFile(referenced[1], 'utf8'), pastedText)
+    assert.match(message.text, /\[Attached Files\]/)
+  } finally {
+    await rm(dirname(referenced[1]), { recursive: true, force: true })
+  }
 })
 
 test('cursor auto-review follows the session permission mode', async () => {

@@ -43,6 +43,7 @@ import {
 import {
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { chatSteerBlockReason } from '@renderer/features/chat/host/chat-steer-policy'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import type { BrowserShellChatConversationLabelUpdateOptions } from '../../context/chat-conversations-state'
@@ -435,6 +436,10 @@ export function useChatSend(options: UseChatSendOptions): {
 
   const handleSteerPrepared = React.useCallback(
     async (prepared: PreparedChatSend): Promise<boolean> => {
+      // Files, mentions, and page snapshots cannot be added safely to an
+      // already-running native harness turn. Report "not steered" so the
+      // caller keeps the complete prepared payload in the host queue.
+      if (chatSteerBlockReason(prepared.body)) return false
       const opts = optionsRef.current
       const {
         session: { steerMessage },

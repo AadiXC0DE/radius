@@ -142,8 +142,9 @@ export interface ChatPageSeedSnapshot {
 /**
  * A host-queued composer message, projected for chip rendering and
  * edit-restore. `text` is the chip display text; `inputText`/`html` restore
- * the composer on edit. Attachments stay host-side (the queued send delivers
- * them). `runtime` is present only when the message was queued with an
+ * the composer on edit. Attachments stay host-side; `queue-steer` asks the
+ * host to use the original prepared payload instead of reserializing it
+ * through this projection. `runtime` is present only when the message was queued with an
  * explicit per-message model pick — edit restores it to the model picker and
  * steer re-stamps it, so the pick survives leaving the queue.
  */
@@ -162,7 +163,7 @@ export interface ChatPageComposerSnapshot {
   /**
    * Host-owned queued messages for this conversation. Present (possibly
    * empty) whenever the host owns queueing — the page renders chips from
-   * this list and posts queue/queue-remove/queue-clear commands instead of
+   * this list and posts queue/queue-steer/queue-remove/queue-clear commands instead of
    * keeping a local queue. Absent on older hosts, which tells the page to
    * fall back to its legacy page-local queue.
    */
@@ -272,6 +273,7 @@ export type ChatPageCommand =
       quoteAttachments?: BrowserShellChatQuoteAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
+  | { type: 'queue-steer'; chatId: string; queuedMessageId: string }
   | { type: 'queue-remove'; chatId: string; queuedMessageId: string }
   | { type: 'queue-clear'; chatId: string }
   | { type: 'cancel'; chatId: string }
