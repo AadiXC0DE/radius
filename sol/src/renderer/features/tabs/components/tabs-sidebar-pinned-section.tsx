@@ -563,7 +563,6 @@ function TabsSidebarPinnedSectionComponent({
                 data-switcher-highlighted={isSwitcherHighlighted ? 'true' : undefined}
                 data-torn-out={isTornOut ? 'true' : 'false'}
                 aria-label={tabTitle}
-                title={tabTitle}
                 style={activePinnedStyle}
                 onMouseEnter={(event) =>
                   actions.tabMouseEnter(event.currentTarget, tab, {

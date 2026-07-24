@@ -4073,7 +4073,6 @@ export const TabsBar = memo(function TabsBar() {
         data-reordering={isReordering ? 'true' : 'false'}
         data-torn-out={isTornOut ? 'true' : 'false'}
         style={activePinnedStyle}
-        title={tabTitle}
         aria-label={tabTitle}
         onMouseEnter={(event) => {
           if (dragSessionRef.current) return
