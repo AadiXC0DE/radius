@@ -578,6 +578,57 @@ function parseToolResultPayload(content: unknown, isError: boolean): { success?:
   return { success: typeof parsed === 'string' ? { text: parsed } : parsed }
 }
 
+interface ClaudePlanMutation {
+  operation: 'upsert' | 'remove'
+  id: string
+  content?: string
+  status?: string
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function createdTaskId(result: unknown): string | undefined {
+  const resultRecord = result && typeof result === 'object' && !Array.isArray(result)
+    ? result as Record<string, unknown>
+    : undefined
+  const success = resultRecord?.success
+  const successRecord = success && typeof success === 'object' && !Array.isArray(success)
+    ? success as Record<string, unknown>
+    : undefined
+  for (const candidate of [successRecord?.taskId, successRecord?.task_id, successRecord?.id]) {
+    const id = nonEmptyString(candidate)
+    if (id) return id
+  }
+  const text = nonEmptyString(successRecord?.text) ?? nonEmptyString(success)
+  return text?.match(/Task #([^\s]+) created successfully/i)?.[1]
+}
+
+function claudePlanMutation(
+  toolName: string,
+  args: Record<string, unknown>,
+  result?: unknown,
+): ClaudePlanMutation | undefined {
+  if (toolName === 'TaskCreate') {
+    const id = result === undefined ? undefined : createdTaskId(result)
+    const content = nonEmptyString(args.subject) ?? nonEmptyString(args.description)
+    return id && content
+      ? { operation: 'upsert', id, content, status: 'pending' }
+      : undefined
+  }
+  if (toolName !== 'TaskUpdate') return undefined
+
+  const id = nonEmptyString(args.taskId) ?? nonEmptyString(args.task_id)
+  if (!id) return undefined
+  const status = nonEmptyString(args.status)
+  if (status === 'deleted') return { operation: 'remove', id }
+  const content = nonEmptyString(args.subject) ?? nonEmptyString(args.description)
+  return status || content
+    ? { operation: 'upsert', id, ...(content ? { content } : {}), ...(status ? { status } : {}) }
+    : undefined
+}
+
 function toolEvent(args: {
   kind: RuntimeAgentCanonicalEventInput['kind']
   status?: RuntimeAgentCanonicalEventInput['status']
@@ -588,6 +639,7 @@ function toolEvent(args: {
   args?: Record<string, unknown>
   result?: unknown
   text?: string
+  planMutation?: ClaudePlanMutation
   tool: ToolMetadata
   raw: unknown
 }): RuntimeAgentCanonicalEventInput {
@@ -604,6 +656,7 @@ function toolEvent(args: {
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
+      ...(args.planMutation ? { planMutation: args.planMutation } : {}),
       tool: args.tool,
       kind: args.tool.kind,
       protocol: args.tool.protocol,
@@ -945,6 +998,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     raw: unknown,
   ): RuntimeAgentCanonicalEventInput {
     const kind = claudeToolKind(toolName)
+    const planMutation = claudePlanMutation(toolName, args)
     return toolEvent({
       kind: 'tool.started',
       status: 'running',
@@ -952,6 +1006,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolName: displayToolName(toolName),
       label: withSubagentDescription(claudeToolLabel(toolName, kind, false), toolName, args),
       ...(Object.keys(args).length ? { args } : {}),
+      ...(planMutation ? { planMutation } : {}),
       tool: claudeToolMetadata(toolName, args),
       raw,
     })
@@ -1088,6 +1143,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         : resultPayload
       const completedToolName = displayToolName(toolName)
       const completedLabel = withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args)
+      const planMutation = claudePlanMutation(toolName, info?.args ?? {}, result)
       events.push(toolEvent({
         kind: 'tool.completed',
         status: isError ? 'failed' : 'completed',
@@ -1096,6 +1152,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         label: completedLabel,
         ...(info?.args ? { args: info.args } : {}),
         result,
+        ...(planMutation ? { planMutation } : {}),
         tool: claudeToolMetadata(toolName, info?.args),
         raw,
       }))

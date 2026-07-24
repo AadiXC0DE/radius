@@ -44,6 +44,46 @@ test('normalizer maps refreshed tool names to non-generic labels', () => {
   }
 })
 
+test('TaskCreate and TaskUpdate emit provider-neutral plan mutations', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'create-1',
+    toolName: 'TaskCreate',
+    input: {
+      subject: 'Inspect the current flow',
+      description: 'Inspect the current flow',
+      activeForm: 'Inspecting the current flow',
+    },
+  }))
+  const created = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'create-1',
+        content: 'Task #1 created successfully: Inspect the current flow',
+      }],
+    },
+  } as unknown as SDKMessage)
+  assert.deepEqual(created[0].payload.planMutation, {
+    operation: 'upsert',
+    id: '1',
+    content: 'Inspect the current flow',
+    status: 'pending',
+  })
+
+  const [updated] = normalizer.normalize(assistantToolUse({
+    toolId: 'update-1',
+    toolName: 'TaskUpdate',
+    input: { taskId: '1', status: 'in_progress' },
+  }))
+  assert.deepEqual(updated.payload.planMutation, {
+    operation: 'upsert',
+    id: '1',
+    status: 'in_progress',
+  })
+})
+
 test('task_started flips the spawning tool row to a background label', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   normalizer.normalize(assistantToolUse({ toolId: 'bash-1', toolName: 'Bash', input: { command: 'sleep 90', run_in_background: true } }))

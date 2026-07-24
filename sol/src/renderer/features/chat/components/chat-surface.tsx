@@ -1252,8 +1252,9 @@ function ShellChatSurfaceControllerHost({
       displayedAgentRuns,
       activePlanTurn?.turnIndex ?? null,
       activePlanTurn?.turnId ?? null,
+      session.planProgress,
     ),
-    [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns],
+    [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns, session.planProgress],
   )
   const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
   const composerActivityContent = (

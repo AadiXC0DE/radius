@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { AgentRunEntry, ToolItem } from '@inspector/chat-core'
+import type {
+  AgentRunEntry,
+  CanonicalSolAgentEvent,
+  SolReducedPlanProgress,
+  ToolItem,
+} from '@inspector/chat-core'
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import * as canonicalSolEventsModule from '../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+import * as solEventReducerModule from '../../../packages/chat-core/src/agent/sol-event-reducer.ts'
 
 import {
   derivePlanProgressState,
@@ -13,6 +20,16 @@ import {
   PlanProgressActivity,
   PlanProgressPill,
 } from '../../src/renderer/features/chat/plan-progress/plan-progress-pill.tsx'
+
+function resolveModuleNamespace<T extends object>(module: T): T {
+  const moduleExports = Reflect.get(module, 'module.exports')
+  if (moduleExports && typeof moduleExports === 'object') return moduleExports as T
+  const defaultExport = Reflect.get(module, 'default')
+  return defaultExport && typeof defaultExport === 'object' ? defaultExport as T : module
+}
+
+const { createCanonicalSolAgentEvent } = resolveModuleNamespace(canonicalSolEventsModule)
+const { SolAgentEventReducer } = resolveModuleNamespace(solEventReducerModule)
 
 function planTool(overrides: Partial<ToolItem> = {}): ToolItem {
   return {
@@ -42,6 +59,64 @@ function planTool(overrides: Partial<ToolItem> = {}): ToolItem {
     },
     ...overrides,
   }
+}
+
+function canonicalEvent(
+  seq: number,
+  kind: CanonicalSolAgentEvent['kind'],
+  payload: Record<string, unknown> = {},
+): CanonicalSolAgentEvent {
+  return createCanonicalSolAgentEvent({
+    conversationId: 'conversation-1',
+    turnId: 'turn-claude',
+    seq,
+    kind,
+    source: 'claude-code',
+    runId: 'run-claude',
+    payload,
+    createdAt: seq,
+  })
+}
+
+function claudePlanEvents(): CanonicalSolAgentEvent[] {
+  return [
+    canonicalEvent(1, 'turn.started'),
+    canonicalEvent(2, 'tool.completed', {
+      toolId: 'create-1',
+      toolName: 'TaskCreate',
+      planMutation: {
+        operation: 'upsert',
+        id: '1',
+        content: 'Inspect the current flow',
+        status: 'pending',
+      },
+    }),
+    canonicalEvent(3, 'tool.completed', {
+      toolId: 'create-2',
+      toolName: 'TaskCreate',
+      planMutation: {
+        operation: 'upsert',
+        id: '2',
+        content: 'Verify the result',
+        status: 'pending',
+      },
+    }),
+    canonicalEvent(4, 'tool.started', {
+      toolId: 'update-1',
+      toolName: 'TaskUpdate',
+      planMutation: { operation: 'upsert', id: '1', status: 'in_progress' },
+    }),
+    canonicalEvent(5, 'tool.started', {
+      toolId: 'update-2',
+      toolName: 'TaskUpdate',
+      planMutation: { operation: 'upsert', id: '1', status: 'completed' },
+    }),
+    canonicalEvent(6, 'tool.started', {
+      toolId: 'update-3',
+      toolName: 'TaskUpdate',
+      planMutation: { operation: 'upsert', id: '2', status: 'in_progress' },
+    }),
+  ]
 }
 
 test('derives Codex plan progress and removes plan updates from transcript runs', () => {
@@ -126,6 +201,111 @@ test('skips cancelled steps when selecting the next current step', () => {
   }))
 
   assert.equal(plan?.currentStepIndex, 2)
+})
+
+test('reduces Claude task mutations into active plan progress', () => {
+  const state = new SolAgentEventReducer().apply(claudePlanEvents(), { isStreaming: true })
+
+  assert.deepEqual(state.planProgress, [{
+    turnId: 'turn-claude',
+    key: 'plan:turn-claude',
+    steps: [
+      { id: '1', content: 'Inspect the current flow', status: 'completed' },
+      { id: '2', content: 'Verify the result', status: 'in_progress' },
+    ],
+    totalCount: 2,
+    completedCount: 1,
+    currentStepIndex: 1,
+    lastSeq: 6,
+  }])
+})
+
+test('reduces the total when Claude deletes a task', () => {
+  const state = new SolAgentEventReducer().apply([
+    ...claudePlanEvents(),
+    canonicalEvent(7, 'tool.started', {
+      toolId: 'delete-2',
+      toolName: 'TaskUpdate',
+      planMutation: { operation: 'remove', id: '2' },
+    }),
+  ], { isStreaming: true })
+
+  assert.deepEqual(state.planProgress, [{
+    turnId: 'turn-claude',
+    key: 'plan:turn-claude',
+    steps: [
+      { id: '1', content: 'Inspect the current flow', status: 'completed' },
+    ],
+    totalCount: 1,
+    completedCount: 1,
+    currentStepIndex: 0,
+    lastSeq: 7,
+  }])
+})
+
+test('rebuilds the same Claude plan from out-of-order journal events', () => {
+  const events = claudePlanEvents()
+  const reference = new SolAgentEventReducer().apply(events, { isStreaming: true })
+  const replay = new SolAgentEventReducer()
+
+  replay.apply([events[events.length - 1]], { isStreaming: true })
+  const replayed = replay.apply(events.slice(0, -1), { isStreaming: true })
+
+  assert.deepEqual(replayed.planProgress, reference.planProgress)
+})
+
+test('uses reduced Claude progress and removes task mutations from nested work groups', () => {
+  const reducedPlan: SolReducedPlanProgress = {
+    turnId: 'turn-claude',
+    key: 'plan:turn-claude',
+    steps: [
+      { id: '1', content: 'Inspect the current flow', status: 'in_progress' },
+      { id: '2', content: 'Verify the result', status: 'pending' },
+    ],
+    totalCount: 2,
+    completedCount: 0,
+    currentStepIndex: 0,
+    lastSeq: 4,
+  }
+  const taskCreate = planTool({
+    key: 'task-create',
+    callId: 'task-create',
+    toolName: 'TaskCreate',
+    payload: { args: { subject: 'Inspect the current flow' } },
+  })
+  const bash = planTool({
+    key: 'bash',
+    callId: 'bash',
+    toolName: 'Bash',
+    tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false },
+    payload: { args: { command: 'sleep 1' } },
+  })
+  const state = derivePlanProgressState([{
+    key: 'run-entry',
+    turnIndex: 2,
+    turnId: 'turn-claude',
+    runId: 'run-claude',
+    items: [{
+      kind: 'interleaved-explore',
+      key: 'work',
+      runId: 'run-claude',
+      items: [taskCreate, bash],
+      isActive: true,
+    }],
+  }], 2, 'turn-claude', [reducedPlan])
+
+  assert.deepEqual(state.activePlan, {
+    key: 'plan:turn-claude',
+    steps: reducedPlan.steps,
+    totalCount: 2,
+    completedCount: 0,
+    currentStepIndex: 0,
+  })
+  assert.deepEqual(
+    state.transcriptAgentRuns[0].items.flatMap((item) =>
+      item.kind === 'interleaved-explore' ? item.items.map((nested) => nested.key) : [item.key]),
+    ['bash'],
+  )
 })
 
 test('does not revive a stale plan from an older turn', () => {
