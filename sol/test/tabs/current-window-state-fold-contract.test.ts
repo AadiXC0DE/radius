@@ -1549,6 +1549,22 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
     ],
     'syncTabs prefers accepted transaction snapshots over older tabStripStore revisions',
   )
+  assertOrder(
+    syncTabs,
+    [
+      "'syncTabs.projectTabSlots'",
+      '() => tabSlotsFromTabIds(',
+      'tabSlotsRef.current,',
+      'tabSlotsRef.current = nextTabSlots',
+      'setTabSlots(nextTabSlots)',
+    ],
+    'syncTabs allocates presentation identities once against the current ref before publishing React state',
+  )
+  assertNotIncludes(
+    syncTabs,
+    'setTabSlots((prev)',
+    'syncTabs must not allocate slot/cell identities inside a replayable React state updater',
+  )
 
   const runtimeBlockReorder = sliceBetween(
     contentviewRuntime,

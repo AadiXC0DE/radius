@@ -3470,20 +3470,23 @@ export function useContentViewRuntime(options: {
         setPinnedTabIds(forkPinnedTabIds)
       }
       const orderedTabIds = orderedTabs.map((tab) => tab.tabId)
-      setTabSlots((prev) =>
-        benchmarkTime(
-          'syncTabs.setTabSlots.reducer',
-          () => {
-            const next = tabSlotsFromTabIds(
-              orderedTabIds,
-              currentActiveId,
-              prev,
-            )
-            return next
-          },
-          { activeTabId: currentActiveId, tabCount: orderedTabs.length },
+      const nextTabSlots = benchmarkTime(
+        'syncTabs.projectTabSlots',
+        () => tabSlotsFromTabIds(
+          orderedTabIds,
+          currentActiveId,
+          tabSlotsRef.current,
         ),
+        { activeTabId: currentActiveId, tabCount: orderedTabs.length },
       )
+      if (nextTabSlots !== tabSlotsRef.current) {
+        // Slot/cell id allocation is intentionally outside React's state
+        // updater. Development builds may replay updater functions to verify
+        // purity; replaying makeSingleTabSlot() would mint a new presentation
+        // identity on every pass and remount the active content cell forever.
+        tabSlotsRef.current = nextTabSlots
+        setTabSlots(nextTabSlots)
+      }
 
       setBrowser((prev) => {
         return benchmarkTime(
