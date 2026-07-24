@@ -139,4 +139,6 @@ test('renderer queues non-image steer context without clearing it as delivered',
   assert.match(pageSource, /type: 'queue-steer',[\s\S]*?queuedMessageId: id/)
   assert.match(bridgeSource, /const blockReason = chatSteerBlockReason\(queued\.prepared\.body\)/)
   assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(fallbackQueuedMessage\)/)
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.beginDrain\([\s\S]*?browserShellQueuedMessagesStore\.remove\([\s\S]*?return handleSteerCommand\(/)
+  assert.match(bridgeSource, /const settleQueueSteerReservation = \(\): void => \{[\s\S]*?browserShellQueuedMessagesStore\.endDrain\([\s\S]*?browserShellQueuedMessagesStore\.requestDrain\(/)
 })

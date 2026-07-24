@@ -1432,6 +1432,24 @@ export function installChatCommandBridge(
     command: Extract<ChatPageCommand, { type: 'steer' }>,
     fallbackQueuedMessage?: QueuedConversationMessage,
   ): CommandOutcome => {
+    let queueSteerReservationSettled = false
+    const settleQueueSteerReservation = (): void => {
+      if (!fallbackQueuedMessage || queueSteerReservationSettled) return
+      queueSteerReservationSettled = true
+      browserShellQueuedMessagesStore.endDrain(
+        fallbackQueuedMessage.scopeId,
+        fallbackQueuedMessage.conversationId,
+      )
+      browserShellQueuedMessagesStore.requestDrain(
+        fallbackQueuedMessage.scopeId,
+        fallbackQueuedMessage.conversationId,
+      )
+    }
+    const restoreFallbackQueuedMessage = (): void => {
+      if (!fallbackQueuedMessage) return
+      browserShellQueuedMessagesStore.requeueFront(fallbackQueuedMessage)
+      settleQueueSteerReservation()
+    }
     // The bridge receives each chat:command twice (internalPages.onMessage +
     // the raw-IPC listener). handleSendCommand dedupes by clientMessageId;
     // steer must too, or one steer becomes two chatTurnSteer calls (two
@@ -1447,9 +1465,15 @@ export function installChatCommandBridge(
       handledClientMessageIds.add(command.clientMessageId)
     }
     const session = ensureCommandSession(command.chatId, command.runtime, 'steer')
-    if (!session) return { handled: false, reason: 'steer: no session for chat' }
+    if (!session) {
+      restoreFallbackQueuedMessage()
+      return { handled: false, reason: 'steer: no session for chat' }
+    }
     const trimmed = command.text.trim()
-    if (!trimmed) return { handled: false, reason: 'steer: empty text' }
+    if (!trimmed) {
+      restoreFallbackQueuedMessage()
+      return { handled: false, reason: 'steer: empty text' }
+    }
     // An undeliverable steer stays in the host queue until the active turn
     // settles. Sending it immediately would route through startTurn's
     // send-while-active shortcut and attempt the same rejected steer again.
@@ -1460,7 +1484,7 @@ export function installChatCommandBridge(
         reason,
       })
       if (fallbackQueuedMessage) {
-        browserShellQueuedMessagesStore.requeueFront(fallbackQueuedMessage)
+        restoreFallbackQueuedMessage()
         return { handled: true }
       }
       getDeps().markConversationMessageActivity(
@@ -1538,6 +1562,7 @@ export function installChatCommandBridge(
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         },
       })
+      settleQueueSteerReservation()
     }).catch((error) => {
       warnChatSendDebug('chat-bridge:steer-failed', {
         chatId: command.chatId,
@@ -1939,20 +1964,37 @@ export function installChatCommandBridge(
       return { handled: true }
     }
 
+    // Reserve the queue's single-flight drain before exposing the following
+    // entry. The active turn can settle while steer acknowledgement is in
+    // flight; without this guard, the session watcher would drain the next
+    // message before a rejected steer is restored to the front.
+    if (!browserShellQueuedMessagesStore.beginDrain(
+      scopeId,
+      session.identity.conversation.id,
+    )) {
+      return { handled: true }
+    }
     browserShellQueuedMessagesStore.remove(
       scopeId,
       session.identity.conversation.id,
       queued.id,
     )
-    return handleSteerCommand({
-      type: 'steer',
-      chatId: command.chatId,
-      clientMessageId: `queue-steer-${queued.id}-${Date.now()}`,
-      ...(queued.prepared.runtime ? { runtime: queued.prepared.runtime } : {}),
-      text: queued.prepared.text,
-      ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
-      imageAttachments: nativeSteerImageAttachments(queued.prepared.body),
-    }, queued)
+    try {
+      return handleSteerCommand({
+        type: 'steer',
+        chatId: command.chatId,
+        clientMessageId: `queue-steer-${queued.id}-${Date.now()}`,
+        ...(queued.prepared.runtime ? { runtime: queued.prepared.runtime } : {}),
+        text: queued.prepared.text,
+        ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+        imageAttachments: nativeSteerImageAttachments(queued.prepared.body),
+      }, queued)
+    } catch (error) {
+      browserShellQueuedMessagesStore.requeueFront(queued)
+      browserShellQueuedMessagesStore.endDrain(scopeId, session.identity.conversation.id)
+      browserShellQueuedMessagesStore.requestDrain(scopeId, session.identity.conversation.id)
+      throw error
+    }
   }
 
   const commandHandlers: {

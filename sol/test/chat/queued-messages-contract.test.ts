@@ -156,6 +156,21 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(bridgeSource, /nativeSteerImageAttachments\(queued\.prepared\.body\)/)
   assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(fallbackQueuedMessage\)/)
 
+  // Queue-steer owns the queue's single-flight reservation until the harness
+  // acknowledges delivery. If the active turn settles during that window,
+  // the watcher cannot drain the following entry ahead of rejection recovery.
+  const queueSteerIndex = bridgeSource.indexOf('const handleQueueSteerCommand =')
+  const reservationIndex = bridgeSource.indexOf('browserShellQueuedMessagesStore.beginDrain(', queueSteerIndex)
+  const removalIndex = bridgeSource.indexOf('browserShellQueuedMessagesStore.remove(', reservationIndex)
+  const steerIndex = bridgeSource.indexOf('return handleSteerCommand({', removalIndex)
+  assert.ok(queueSteerIndex > 0)
+  assert.ok(reservationIndex > queueSteerIndex, 'queue drain is reserved before queue-steer mutates the queue')
+  assert.ok(removalIndex > reservationIndex, 'selected entry is removed only after the drain reservation')
+  assert.ok(steerIndex > removalIndex, 'steer starts after the queue is safely reserved')
+  assert.match(bridgeSource, /const settleQueueSteerReservation = \(\): void => \{[\s\S]*?\.endDrain\([\s\S]*?\.requestDrain\(/)
+  assert.match(bridgeSource, /restoreFallbackQueuedMessage\(\)[\s\S]*?return \{ handled: true \}/)
+  assert.match(bridgeSource, /injectUserMessage\([\s\S]*?settleQueueSteerReservation\(\)/)
+
   // An explicit per-message model pick survives leaving the queue: the queue
   // command carries `runtime` only for explicit picks, the bridge stamps it
   // onto the entry and the projection exposes it, and the page restores it on
