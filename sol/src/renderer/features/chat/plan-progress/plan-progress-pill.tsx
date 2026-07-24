@@ -92,7 +92,6 @@ export function PlanProgressPill({ plan }: { plan: ActivePlanProgress }) {
       className="relative h-8 w-full min-w-0"
     >
       <div className="absolute inset-x-0 bottom-1 flex min-h-7 items-center justify-center gap-2 pb-1">
-        <div className="pointer-events-none absolute inset-x-0 -bottom-1 h-7 bg-gradient-to-t from-[var(--chat-surface-bg,var(--theme-bg-primary))] to-transparent" />
         <div className="group/plan-progress relative z-10 max-w-full min-w-0">
           <div
             aria-label={`Plan progress: step ${currentStepNumber} of ${plan.totalCount}`}

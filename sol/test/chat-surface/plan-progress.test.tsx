@@ -101,17 +101,17 @@ function claudePlanEvents(): CanonicalSolAgentEvent[] {
         status: 'pending',
       },
     }),
-    canonicalEvent(4, 'tool.started', {
+    canonicalEvent(4, 'tool.completed', {
       toolId: 'update-1',
       toolName: 'TaskUpdate',
       planMutation: { operation: 'upsert', id: '1', status: 'in_progress' },
     }),
-    canonicalEvent(5, 'tool.started', {
+    canonicalEvent(5, 'tool.completed', {
       toolId: 'update-2',
       toolName: 'TaskUpdate',
       planMutation: { operation: 'upsert', id: '1', status: 'completed' },
     }),
-    canonicalEvent(6, 'tool.started', {
+    canonicalEvent(6, 'tool.completed', {
       toolId: 'update-3',
       toolName: 'TaskUpdate',
       planMutation: { operation: 'upsert', id: '2', status: 'in_progress' },
@@ -223,7 +223,7 @@ test('reduces Claude task mutations into active plan progress', () => {
 test('reduces the total when Claude deletes a task', () => {
   const state = new SolAgentEventReducer().apply([
     ...claudePlanEvents(),
-    canonicalEvent(7, 'tool.started', {
+    canonicalEvent(7, 'tool.completed', {
       toolId: 'delete-2',
       toolName: 'TaskUpdate',
       planMutation: { operation: 'remove', id: '2' },
@@ -271,7 +271,10 @@ test('uses reduced Claude progress and removes task mutations from nested work g
     key: 'task-create',
     callId: 'task-create',
     toolName: 'TaskCreate',
-    payload: { args: { subject: 'Inspect the current flow' } },
+    payload: {
+      args: { subject: 'Inspect the current flow' },
+      result: { success: { text: 'Task #1 created successfully' } },
+    },
   })
   const bash = planTool({
     key: 'bash',
@@ -306,6 +309,91 @@ test('uses reduced Claude progress and removes task mutations from nested work g
       item.kind === 'interleaved-explore' ? item.items.map((nested) => nested.key) : [item.key]),
     ['bash'],
   )
+})
+
+test('retains failed and planless Claude task rows in the transcript', () => {
+  const failedUpdate = planTool({
+    key: 'failed-update',
+    callId: 'failed-update',
+    toolName: 'TaskUpdate',
+    payload: {
+      args: { taskId: '1', status: 'completed' },
+      result: { error: { message: 'Task update rejected' } },
+    },
+  })
+  const planlessCreate = planTool({
+    key: 'planless-create',
+    callId: 'planless-create',
+    toolName: 'TaskCreate',
+    payload: {
+      args: { subject: 'Create an unavailable task' },
+      result: { success: { text: 'No task id returned' } },
+    },
+  })
+
+  const withExistingPlan = derivePlanProgressState([{
+    key: 'run-with-plan',
+    turnIndex: 2,
+    turnId: 'turn-claude',
+    runId: 'run-claude',
+    items: [failedUpdate],
+  }], 2, 'turn-claude', [{
+    turnId: 'turn-claude',
+    key: 'plan:turn-claude',
+    steps: [{ id: '1', content: 'Inspect the flow', status: 'in_progress' }],
+    totalCount: 1,
+    completedCount: 0,
+    currentStepIndex: 0,
+    lastSeq: 2,
+  }])
+  const withoutPlan = derivePlanProgressState([{
+    key: 'run-without-plan',
+    turnIndex: 3,
+    turnId: 'turn-planless',
+    runId: 'run-planless',
+    items: [planlessCreate],
+  }], 3, 'turn-planless')
+
+  assert.deepEqual(withExistingPlan.transcriptAgentRuns[0].items.map((item) => item.key), ['failed-update'])
+  assert.deepEqual(withoutPlan.transcriptAgentRuns[0].items.map((item) => item.key), ['planless-create'])
+})
+
+test('ignores speculative and failed canonical plan mutations', () => {
+  const reducer = new SolAgentEventReducer()
+  const state = reducer.apply([
+    canonicalEvent(1, 'tool.started', {
+      toolId: 'create-started',
+      toolName: 'TaskCreate',
+      planMutation: {
+        operation: 'upsert',
+        id: '1',
+        content: 'Speculative task',
+        status: 'pending',
+      },
+    }),
+    createCanonicalSolAgentEvent({
+      conversationId: 'conversation-1',
+      turnId: 'turn-claude',
+      seq: 2,
+      kind: 'tool.completed',
+      status: 'failed',
+      source: 'claude-code',
+      runId: 'run-claude',
+      payload: {
+        toolId: 'update-failed',
+        toolName: 'TaskUpdate',
+        planMutation: {
+          operation: 'upsert',
+          id: '1',
+          content: 'Failed task',
+          status: 'completed',
+        },
+      },
+      createdAt: 2,
+    }),
+  ], { isStreaming: true })
+
+  assert.deepEqual(state.planProgress, [])
 })
 
 test('does not revive a stale plan from an older turn', () => {
@@ -370,7 +458,7 @@ test('renders the compact progress pill and complete hover list', () => {
   assert.match(html, /animate-spin/)
   assert.match(html, /max-w-80/)
   assert.match(html, /absolute inset-x-0 bottom-1 flex min-h-7/)
-  assert.match(html, /bg-gradient-to-t/)
+  assert.doesNotMatch(html, /bg-gradient-to-t/)
   assert.match(html, /group-hover\/plan-progress:visible/)
   assert.doesNotMatch(html, /group-focus-within/)
   assert.doesNotMatch(html, /shadow-/)

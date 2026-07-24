@@ -998,7 +998,6 @@ export class ClaudeCodeCanonicalEventNormalizer {
     raw: unknown,
   ): RuntimeAgentCanonicalEventInput {
     const kind = claudeToolKind(toolName)
-    const planMutation = claudePlanMutation(toolName, args)
     return toolEvent({
       kind: 'tool.started',
       status: 'running',
@@ -1006,7 +1005,6 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolName: displayToolName(toolName),
       label: withSubagentDescription(claudeToolLabel(toolName, kind, false), toolName, args),
       ...(Object.keys(args).length ? { args } : {}),
-      ...(planMutation ? { planMutation } : {}),
       tool: claudeToolMetadata(toolName, args),
       raw,
     })
@@ -1143,7 +1141,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
         : resultPayload
       const completedToolName = displayToolName(toolName)
       const completedLabel = withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args)
-      const planMutation = claudePlanMutation(toolName, info?.args ?? {}, result)
+      const planMutation = isError
+        ? undefined
+        : claudePlanMutation(toolName, info?.args ?? {}, result)
       events.push(toolEvent({
         kind: 'tool.completed',
         status: isError ? 'failed' : 'completed',

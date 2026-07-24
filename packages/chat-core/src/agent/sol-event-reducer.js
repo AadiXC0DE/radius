@@ -460,6 +460,14 @@ function planSnapshotFromEvent(event) {
     };
 }
 function planMutationFromEvent(event) {
+    // Incremental mutations describe confirmed provider state. Never apply
+    // speculative starts or terminal failures, even if an adapter accidentally
+    // attached a mutation payload to them.
+    if (event.kind !== 'tool.completed'
+        || event.status === 'failed'
+        || event.status === 'cancelled') {
+        return null;
+    }
     const mutation = objectValue(event.payload.planMutation);
     if (!mutation)
         return null;

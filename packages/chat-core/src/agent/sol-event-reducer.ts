@@ -569,6 +569,16 @@ function planMutationFromEvent(event: CanonicalSolAgentEvent): {
   content?: string
   status?: SolReducedPlanStepStatus
 } | null {
+  // Incremental mutations describe confirmed provider state. Never apply
+  // speculative starts or terminal failures, even if an adapter accidentally
+  // attached a mutation payload to them.
+  if (
+    event.kind !== 'tool.completed'
+    || event.status === 'failed'
+    || event.status === 'cancelled'
+  ) {
+    return null
+  }
   const mutation = objectValue(event.payload.planMutation)
   if (!mutation) return null
   const id = stringValue(mutation.id)

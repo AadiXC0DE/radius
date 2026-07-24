@@ -44,7 +44,7 @@ test('normalizer maps refreshed tool names to non-generic labels', () => {
   }
 })
 
-test('TaskCreate and TaskUpdate emit provider-neutral plan mutations', () => {
+test('successful TaskCreate and TaskUpdate completions emit provider-neutral plan mutations', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   normalizer.normalize(assistantToolUse({
     toolId: 'create-1',
@@ -72,16 +72,53 @@ test('TaskCreate and TaskUpdate emit provider-neutral plan mutations', () => {
     status: 'pending',
   })
 
-  const [updated] = normalizer.normalize(assistantToolUse({
+  const [updateStarted] = normalizer.normalize(assistantToolUse({
     toolId: 'update-1',
     toolName: 'TaskUpdate',
     input: { taskId: '1', status: 'in_progress' },
   }))
+  assert.equal(updateStarted.payload.planMutation, undefined)
+
+  const [updated] = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'update-1',
+        content: 'Task #1 updated successfully',
+      }],
+    },
+  } as unknown as SDKMessage)
   assert.deepEqual(updated.payload.planMutation, {
     operation: 'upsert',
     id: '1',
     status: 'in_progress',
   })
+})
+
+test('failed TaskUpdate completions do not emit plan mutations', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const [started] = normalizer.normalize(assistantToolUse({
+    toolId: 'update-failed',
+    toolName: 'TaskUpdate',
+    input: { taskId: '1', status: 'completed' },
+  }))
+  assert.equal(started.payload.planMutation, undefined)
+
+  const [failed] = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'update-failed',
+        content: 'Task update rejected',
+        is_error: true,
+      }],
+    },
+  } as unknown as SDKMessage)
+
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.payload.planMutation, undefined)
 })
 
 test('task_started flips the spawning tool row to a background label', () => {
