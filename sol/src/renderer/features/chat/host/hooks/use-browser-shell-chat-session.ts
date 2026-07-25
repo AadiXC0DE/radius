@@ -6,7 +6,12 @@ import {
 } from '@inspector/chat-ui'
 import type { ResubmitMessageRequest } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
-import type { MessageInput, SendMessageOptions, SendMessageWithPreflightOptions } from '@inspector/chat-core'
+import type {
+  MessageInput,
+  SendMessageOptions,
+  SendMessageWithPreflightOptions,
+  SolReducedPlanProgress,
+} from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import type { BrowserShellChatPersistenceState } from '@shared/chat/history-contracts'
 
@@ -44,6 +49,7 @@ export type BrowserShellUseChatSessionReturn =
     chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
     activeTurnId: string | null
     activeTurnIndex: number | null
+    planProgress: SolReducedPlanProgress[]
     lastTurnEnd: BrowserShellChatEndPayload | null
     steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
     sendMessageWithPreflight: (
@@ -429,6 +435,7 @@ function useBoundChatSession(
     contextState: solTurnSnapshot.state.contextState ?? baseSession.contextState,
     activeTurnId: solTurnSnapshot.activeTurnId,
     activeTurnIndex: solTurnSnapshot.activeTurnIndex,
+    planProgress: solTurnSnapshot.state.planProgress,
     lastTurnEnd: solTurnSnapshot.end,
     sendMessage,
     sendMessageWithPreflight,

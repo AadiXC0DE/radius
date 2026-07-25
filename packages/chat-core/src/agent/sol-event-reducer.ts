@@ -17,6 +17,7 @@ export interface SolAgentEventReducerState {
   agentRuns: AgentRunEntry[]
   assistantText: string
   tools: SolReducedToolState[]
+  planProgress: SolReducedPlanProgress[]
   permissions: SolReducedPermissionState[]
   fileChanges: SolReducedFileChange[]
   fileChangeSummary: SolReducedFileChangeSummary
@@ -35,6 +36,26 @@ export interface SolReducedToolState {
   result?: unknown
   lastSeq: number
   lastEventId: string
+}
+
+export type SolReducedPlanStepStatus = 'completed' | 'pending' | 'in_progress' | 'cancelled'
+
+export interface SolReducedPlanStep {
+  id: string
+  content: string
+  status: SolReducedPlanStepStatus
+}
+
+export interface SolReducedPlanProgress {
+  turnId: string
+  key: string
+  /** Tool calls whose applied mutations are represented by this plan. */
+  contributingToolIds: string[]
+  steps: SolReducedPlanStep[]
+  totalCount: number
+  completedCount: number
+  currentStepIndex: number
+  lastSeq: number
 }
 
 export interface SolReducedPermissionState {
@@ -74,6 +95,7 @@ export function createSolAgentEventReducerState(): SolAgentEventReducerState {
     agentRuns: [],
     assistantText: '',
     tools: [],
+    planProgress: [],
     permissions: [],
     fileChanges: [],
     fileChangeSummary: {
@@ -97,6 +119,7 @@ export class SolAgentEventReducer {
   private readonly assistantDeltaTextBySegment = new Map<string, string[]>()
   private readonly assistantFinalTextBySegment = new Map<string, string>()
   private readonly toolsById = new Map<string, SolReducedToolState>()
+  private readonly planProgressByTurnId = new Map<string, SolReducedPlanProgress>()
   private readonly permissionsById = new Map<string, SolReducedPermissionState>()
   private readonly fileChangesByEventId = new Map<string, SolReducedFileChange>()
   private latestContextState: ContextWindowState | null = null
@@ -121,6 +144,11 @@ export class SolAgentEventReducer {
       agentItems: this.state.agentItems.slice(),
       agentRuns: this.state.agentRuns.map((run) => ({ ...run, items: run.items.slice() })),
       tools: this.state.tools.map((tool) => ({ ...tool })),
+      planProgress: this.state.planProgress.map((plan) => ({
+        ...plan,
+        contributingToolIds: plan.contributingToolIds.slice(),
+        steps: plan.steps.map((step) => ({ ...step })),
+      })),
       permissions: this.state.permissions.map((permission) => ({ ...permission })),
       fileChanges: this.state.fileChanges.map((file) => ({ ...file })),
       fileChangeSummary: { ...this.state.fileChangeSummary },
@@ -181,6 +209,7 @@ export class SolAgentEventReducer {
     })
     const assistantText = this.reduceAssistantText()
     const tools = Array.from(this.toolsById.values()).sort((a, b) => a.lastSeq - b.lastSeq)
+    const planProgress = Array.from(this.planProgressByTurnId.values()).sort((a, b) => a.lastSeq - b.lastSeq)
     const permissions = Array.from(this.permissionsById.values()).sort((a, b) => a.lastSeq - b.lastSeq)
     const pendingPermissionIds = permissions
       .filter((permission) => permission.status === 'blocked')
@@ -198,6 +227,7 @@ export class SolAgentEventReducer {
       agentRuns: processed.runs,
       assistantText,
       tools,
+      planProgress,
       permissions,
       fileChanges,
       fileChangeSummary,
@@ -215,6 +245,7 @@ export class SolAgentEventReducer {
     this.assistantDeltaTextBySegment.clear()
     this.assistantFinalTextBySegment.clear()
     this.toolsById.clear()
+    this.planProgressByTurnId.clear()
     this.permissionsById.clear()
     this.fileChangesByEventId.clear()
     this.latestContextState = null
@@ -272,6 +303,7 @@ export class SolAgentEventReducer {
       case 'tool.output.delta':
       case 'tool.completed':
         this.applyToolEvent(event)
+        this.applyPlanProgressEvent(event)
         return
       case 'file.patch.updated': {
         const fileChange = reduceFileChangeEvent(event)
@@ -380,6 +412,67 @@ export class SolAgentEventReducer {
     this.toolsById.set(toolId, next)
   }
 
+  private applyPlanProgressEvent(event: CanonicalSolAgentEvent): void {
+    const snapshot = planSnapshotFromEvent(event)
+    if (snapshot) {
+      const toolId = stringValue(event.payload.toolId, event.parentId ?? event.eventId)
+      const existing = this.planProgressByTurnId.get(event.turnId)
+      this.planProgressByTurnId.set(event.turnId, buildPlanProgress({
+        turnId: event.turnId,
+        key: toolId,
+        contributingToolIds: appendUnique(existing?.contributingToolIds ?? [], toolId),
+        steps: snapshot.steps,
+        totalCount: snapshot.totalCount,
+        lastSeq: event.seq,
+      }))
+    }
+
+    const mutation = planMutationFromEvent(event)
+    if (!mutation) return
+
+    const existing = this.planProgressByTurnId.get(event.turnId)
+    const toolId = stringValue(event.payload.toolId, event.parentId ?? event.eventId)
+    const steps = existing?.steps.map((step) => ({ ...step })) ?? []
+    const stepIndex = steps.findIndex((step) => step.id === mutation.id)
+
+    if (mutation.operation === 'remove') {
+      if (stepIndex < 0) return
+      steps.splice(stepIndex, 1)
+    } else if (stepIndex >= 0) {
+      const current = steps[stepIndex]
+      steps[stepIndex] = {
+        ...current,
+        ...(mutation.content ? { content: mutation.content } : {}),
+        ...(mutation.status ? { status: mutation.status } : {}),
+      }
+    } else {
+      if (!mutation.content) return
+      steps.push({
+        id: mutation.id,
+        content: mutation.content,
+        status: mutation.status ?? 'pending',
+      })
+    }
+
+    if (steps.length === 0) {
+      this.planProgressByTurnId.delete(event.turnId)
+      return
+    }
+
+    this.planProgressByTurnId.set(event.turnId, buildPlanProgress({
+      turnId: event.turnId,
+      key: existing?.key ?? `plan:${event.turnId}`,
+      contributingToolIds: appendUnique(existing?.contributingToolIds ?? [], toolId),
+      steps,
+      totalCount: mutation.operation === 'remove'
+        ? steps.length
+        : existing
+          ? Math.max(existing.totalCount, steps.length)
+          : steps.length,
+      lastSeq: event.seq,
+    }))
+  }
+
   private reduceAssistantText(): string {
     return this.assistantSegmentOrder
       .map((segmentId) =>
@@ -409,6 +502,135 @@ function objectValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
+}
+
+const PLAN_PROGRESS_STATUS_ALIASES: Readonly<Record<string, SolReducedPlanStepStatus>> = {
+  TODO_STATUS_COMPLETED: 'completed',
+  completed: 'completed',
+  TODO_STATUS_IN_PROGRESS: 'in_progress',
+  inProgress: 'in_progress',
+  in_progress: 'in_progress',
+  TODO_STATUS_CANCELLED: 'cancelled',
+  cancelled: 'cancelled',
+}
+
+function planStepStatus(value: unknown): SolReducedPlanStepStatus {
+  return typeof value === 'string'
+    ? PLAN_PROGRESS_STATUS_ALIASES[value] ?? 'pending'
+    : 'pending'
+}
+
+function planStepContent(value: Record<string, unknown>): string {
+  for (const candidate of [value.content, value.step, value.subject]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim()
+  }
+  return ''
+}
+
+function planSnapshotFromEvent(event: CanonicalSolAgentEvent): {
+  steps: SolReducedPlanStep[]
+  totalCount: number
+} | null {
+  const args = objectValue(event.payload.args)
+  const result = objectValue(event.payload.result)
+  const success = objectValue(result?.success)
+  const todos = Array.isArray(success?.todos)
+    ? success.todos
+    : Array.isArray(args?.todos)
+      ? args.todos
+      : null
+  if (!todos || todos.length === 0) return null
+
+  const toolName = stringValue(event.payload.toolName).toLowerCase()
+  const tool = objectValue(event.payload.tool)
+  const isPlanTool = tool?.kind === 'todos'
+    || toolName === 'codexplan'
+    || toolName === 'todowrite'
+    || toolName === 'todoread'
+  if (!isPlanTool) return null
+
+  const steps = todos.flatMap<SolReducedPlanStep>((value, index) => {
+    const record = objectValue(value)
+    if (!record) return []
+    const content = planStepContent(record)
+    if (!content) return []
+    return [{
+      id: stringValue(record.id, `${stringValue(event.payload.toolId, event.eventId)}-step-${index}`),
+      content,
+      status: planStepStatus(record.status),
+    }]
+  })
+  if (steps.length === 0) return null
+
+  const explicitTotal = Number(success?.totalCount ?? args?.totalCount)
+  return {
+    steps,
+    totalCount: Number.isFinite(explicitTotal) && explicitTotal > 0
+      ? Math.max(steps.length, explicitTotal)
+      : steps.length,
+  }
+}
+
+function planMutationFromEvent(event: CanonicalSolAgentEvent): {
+  operation: 'upsert' | 'remove'
+  id: string
+  content?: string
+  status?: SolReducedPlanStepStatus
+} | null {
+  // Incremental mutations describe confirmed provider state. Never apply
+  // speculative starts or terminal failures, even if an adapter accidentally
+  // attached a mutation payload to them.
+  if (
+    event.kind !== 'tool.completed'
+    || event.status === 'failed'
+    || event.status === 'cancelled'
+  ) {
+    return null
+  }
+  const mutation = objectValue(event.payload.planMutation)
+  if (!mutation) return null
+  const id = stringValue(mutation.id)
+  if (!id) return null
+  const operation = mutation.operation === 'remove' ? 'remove' : 'upsert'
+  const content = typeof mutation.content === 'string' && mutation.content.trim()
+    ? mutation.content.trim()
+    : undefined
+  const status = typeof mutation.status === 'string'
+    ? planStepStatus(mutation.status)
+    : undefined
+  return { operation, id, content, status }
+}
+
+function buildPlanProgress(args: {
+  turnId: string
+  key: string
+  contributingToolIds: string[]
+  steps: SolReducedPlanStep[]
+  totalCount: number
+  lastSeq: number
+}): SolReducedPlanProgress {
+  const completedCount = args.steps.filter((step) => step.status === 'completed').length
+  const inProgressIndex = args.steps.findIndex((step) => step.status === 'in_progress')
+  const nextPendingIndex = args.steps.findIndex((step) => step.status === 'pending')
+  const currentStepIndex = inProgressIndex >= 0
+    ? inProgressIndex
+    : nextPendingIndex >= 0
+      ? nextPendingIndex
+      : args.steps.length - 1
+  return {
+    turnId: args.turnId,
+    key: args.key,
+    contributingToolIds: args.contributingToolIds,
+    steps: args.steps,
+    totalCount: args.totalCount,
+    completedCount,
+    currentStepIndex,
+    lastSeq: args.lastSeq,
+  }
+}
+
+function appendUnique(values: string[], value: string): string[] {
+  return values.includes(value) ? values.slice() : [...values, value]
 }
 
 function contextStateFromEvent(event: CanonicalSolAgentEvent): ContextWindowState {

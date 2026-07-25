@@ -146,6 +146,45 @@ test('discovers the live turn from the session, streams it, then ends cleanly', 
   assert.equal(api.isSubscribed('turn-1'), false)
 })
 
+test('publishes reduced plan progress and clears it when the surface changes conversations', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-plan' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+  api.emitEvents('turn-plan', [
+    event('turn-plan', 1, 'turn.started'),
+    event('turn-plan', 2, 'tool.completed', {
+      toolId: 'create-1',
+      toolName: 'TaskCreate',
+      planMutation: {
+        operation: 'upsert',
+        id: '1',
+        content: 'Verify the Claude flow',
+        status: 'in_progress',
+      },
+    }),
+  ])
+  await flushCoalescedCommit()
+
+  assert.deepEqual(runtime.getSnapshot().planProgress, [{
+    turnId: 'turn-plan',
+    key: 'plan:turn-plan',
+    contributingToolIds: ['create-1'],
+    steps: [{ id: '1', content: 'Verify the Claude flow', status: 'in_progress' }],
+    totalCount: 1,
+    completedCount: 0,
+    currentStepIndex: 0,
+    lastSeq: 2,
+  }])
+
+  runtime.beginConversation('conversation-2')
+  assert.deepEqual(runtime.getSnapshot().planProgress, [])
+  runtime.endConversation()
+})
+
 test('does not resurrect a stopped turn when a stale hint points back to it', async () => {
   const api = new FakeChatTurnApi()
   api.activeResponse = { ok: true, turnId: 'turn-1' }

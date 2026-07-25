@@ -1,6 +1,7 @@
 import type {
   AgentRunEntry,
   CanonicalSolAgentEvent,
+  SolReducedPlanProgress,
 } from '@inspector/chat-core'
 import * as solEventReducerModule from '../../../../../packages/chat-core/src/agent/sol-event-reducer.ts'
 import type {
@@ -58,6 +59,7 @@ const RESUME_POLL_INTERVAL_MS = 2_000
 
 export interface SurfaceChatTurns {
   agentRuns: AgentRunEntry[]
+  planProgress: SolReducedPlanProgress[]
   isStreaming: boolean
   end: BrowserShellChatEndPayload | null
 }
@@ -164,8 +166,10 @@ function projectAgentRunsWithTurnMetadata(
 }
 
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
+const EMPTY_PLAN_PROGRESS: SolReducedPlanProgress[] = []
 const EMPTY_SNAPSHOT: SurfaceChatTurns = {
   agentRuns: EMPTY_AGENT_RUNS,
+  planProgress: EMPTY_PLAN_PROGRESS,
   isStreaming: false,
   end: null,
 }
@@ -207,6 +211,7 @@ export class SurfaceChatTurnRuntime {
   // Local reduction of the current conversation.
   private reducer = new SolAgentEventReducer()
   private agentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
+  private planProgress: SolReducedPlanProgress[] = EMPTY_PLAN_PROGRESS
   private readonly turnIndexByTurnId = new Map<string, number>()
   private discoveredTurnId: string | null = null
   // The last turn we observed end for. Used to (a) stop the resume poll once a
@@ -253,6 +258,7 @@ export class SurfaceChatTurnRuntime {
     this.endedTurnId = null
     this.end = null
     this.agentRuns = EMPTY_AGENT_RUNS
+    this.planProgress = EMPTY_PLAN_PROGRESS
     // Drop the previous conversation's hint. The hook forwards the new hint via
     // setVolatileInputs in a later effect of the same commit, so reconciling
     // here against the stale value would briefly attach to the old
@@ -582,6 +588,7 @@ export class SurfaceChatTurnRuntime {
       state.events,
       this.turnIndexByTurnId,
     )
+    this.planProgress = state.planProgress
   }
 
   private scheduleCommit(): void {
@@ -608,11 +615,17 @@ export class SurfaceChatTurnRuntime {
     const prev = this.store.getSnapshot()
     if (
       prev.agentRuns === this.agentRuns &&
+      prev.planProgress === this.planProgress &&
       prev.isStreaming === isStreaming &&
       prev.end === this.end
     ) {
       return
     }
-    this.store.setState({ agentRuns: this.agentRuns, isStreaming, end: this.end })
+    this.store.setState({
+      agentRuns: this.agentRuns,
+      planProgress: this.planProgress,
+      isStreaming,
+      end: this.end,
+    })
   }
 }

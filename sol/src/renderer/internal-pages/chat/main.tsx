@@ -1537,8 +1537,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       transcriptAgentRuns,
       activePlanTurn?.turnIndex ?? null,
       activePlanTurn?.turnId ?? null,
+      surfaceTurns.planProgress,
     ),
-    [activePlanTurn?.turnId, activePlanTurn?.turnIndex, transcriptAgentRuns],
+    [activePlanTurn?.turnId, activePlanTurn?.turnIndex, surfaceTurns.planProgress, transcriptAgentRuns],
   )
   const visibleTranscriptAgentRuns = planProgressState.transcriptAgentRuns
   const transcriptRenderWindow = !isInternalChatPageVisible &&

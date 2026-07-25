@@ -90,6 +90,9 @@ export type {
 
 export type {
   SolAgentEventReducerState,
+  SolReducedPlanProgress,
+  SolReducedPlanStep,
+  SolReducedPlanStepStatus,
 } from './sol-event-reducer'
 
 export type {
