@@ -1,12 +1,12 @@
 import * as React from 'react';
 import { WifiOff } from 'lucide-react';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
-export function SystemNoticeView({ item, isStreaming = false }) {
+export function SystemNoticeView({ item, isStreaming = false, }) {
     if (item.display === 'status') {
         if (item.presentation === 'stopped') {
             return (<output className="block border-b border-neutral-200/80 pb-2 text-right text-[15px] font-normal leading-6 text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">
           {item.message}
-            </output>);
+        </output>);
         }
         if (item.presentation === 'reconnecting') {
             return (<div role="status" data-streaming-style-part="reconnecting-status" className="inline-flex max-w-full items-center gap-1 text-sm leading-5 text-neutral-400 dark:text-neutral-500">
