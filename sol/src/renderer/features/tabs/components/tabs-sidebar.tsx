@@ -16,7 +16,9 @@ import {
 import {
   TabsSidebarFooter,
   TabsSidebarHeader,
+  TabsSidebarProjectsHeader,
   TabsSidebarResizeHandle,
+  TabsSidebarTabsHeader,
 } from '@renderer/features/tabs/components/tabs-sidebar-chrome'
 import { TabsSidebarRows } from '@renderer/features/tabs/components/tabs-sidebar-rows'
 import {
@@ -54,13 +56,13 @@ import {
 import { useSidebarWidth } from '@renderer/features/tabs/hooks/use-sidebar-width'
 import {
   appendSidebarEntriesForMissingTabIds,
+  alignSidebarLayoutTopToRenderedList,
   buildSidebarLayoutSnapshot,
   buildSidebarSlotsWithPlaceholder,
   coalesceRepeatedSidebarSectionSlots,
-  alignSidebarLayoutTopToRenderedList,
   resolveSidebarListPaddingTop,
-  SIDEBAR_LAYOUT_METRICS,
   resolveSidebarTabHorizontalGeometry,
+  SIDEBAR_LAYOUT_METRICS,
   type SidebarBlockReorderPreviewState,
   type SidebarSourceGroupPlaceholder,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
@@ -139,6 +141,7 @@ import {
 } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import {
   isProjectFolderTabGroup,
+  type TabGroup,
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import {
@@ -178,6 +181,14 @@ const SIDEBAR_VIRTUALIZATION_LIST_GAP_PX = SIDEBAR_LAYOUT_METRICS.listGap
 // animation plus a two-frame margin.
 const SIDEBAR_VIRTUALIZATION_SETTLE_HOLD_MS = 240
 const SIDEBAR_SECTION_COLLAPSE_STORAGE_KEY = 'browser-shell:sidebar-sections:collapsed:v1'
+const PROJECTS_EMPTY_ROW_HEIGHT_PX = SIDEBAR_TAB_GEOMETRY.normalHeight
+const PROJECTS_EMPTY_SECTION_BOTTOM_GUTTER_PX = 8
+const PROJECTS_PINNED_GROUP_BOUNDARY_HEIGHT_PX = 8
+const TABS_SECTION_HEADER_HEIGHT_PX = 30
+const TABS_SECTION_CHROME_AFTER_PROJECTS_PX =
+  PROJECTS_PINNED_GROUP_BOUNDARY_HEIGHT_PX +
+  TABS_SECTION_HEADER_HEIGHT_PX +
+  SIDEBAR_LAYOUT_METRICS.listGap * 2
 
 const SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR = [
   'button',
@@ -384,6 +395,98 @@ function projectPinnedTabGroupsForReorder<T extends { id: string }>(
   const targetIndex = Math.max(0, Math.min(preview.targetGroupIndex, next.length))
   next.splice(targetIndex, 0, draggedGroup)
   return next
+}
+
+function orderPinnedGroupsBySidebarSection<T extends Pick<TabGroup, 'kind' | 'projectId'>>(
+  groups: readonly T[],
+): T[] {
+  const projectGroups: T[] = []
+  const ordinaryGroups: T[] = []
+  for (const group of groups) {
+    if (isProjectFolderTabGroup(group)) {
+      projectGroups.push(group)
+    } else {
+      ordinaryGroups.push(group)
+    }
+  }
+  return [...projectGroups, ...ordinaryGroups]
+}
+
+function pinnedGroupRowBelongsTo(
+  row: SidebarRenderRows[number],
+  groupIds: ReadonlySet<string>,
+): boolean {
+  if (row.kind === 'group-spacer') return groupIds.has(row.groupId)
+  if (
+    row.kind === 'group-header' ||
+    row.kind === 'group-empty' ||
+    row.kind === 'group-tab'
+  ) {
+    return groupIds.has(row.group.id)
+  }
+  return false
+}
+
+function separatePinnedGroupLayout(input: {
+  layout: { rows: SidebarRenderRows; totalHeight: number }
+  ordinaryGroupIds: ReadonlySet<string>
+  projectsCollapsed: boolean
+  projectsEmpty: boolean
+}): {
+  layout: { rows: SidebarRenderRows; totalHeight: number }
+  ordinaryRows: SidebarRenderRows
+  projectRows: SidebarRenderRows
+} {
+  const firstOrdinaryRowIndex = input.layout.rows.findIndex((row) =>
+    pinnedGroupRowBelongsTo(row, input.ordinaryGroupIds)
+  )
+  if (firstOrdinaryRowIndex < 0) {
+    const totalHeight = input.layout.rows.length > 0
+      ? input.layout.totalHeight + TABS_SECTION_CHROME_AFTER_PROJECTS_PX
+      : input.projectsEmpty && !input.projectsCollapsed
+        ? PROJECTS_EMPTY_ROW_HEIGHT_PX +
+          PROJECTS_PINNED_GROUP_BOUNDARY_HEIGHT_PX +
+          TABS_SECTION_HEADER_HEIGHT_PX +
+          SIDEBAR_LAYOUT_METRICS.listGap * 2 +
+          PROJECTS_EMPTY_SECTION_BOTTOM_GUTTER_PX
+        : PROJECTS_PINNED_GROUP_BOUNDARY_HEIGHT_PX +
+          TABS_SECTION_HEADER_HEIGHT_PX +
+          SIDEBAR_LAYOUT_METRICS.listGap +
+          PROJECTS_EMPTY_SECTION_BOTTOM_GUTTER_PX
+    return {
+      layout: {
+        rows: input.layout.rows,
+        totalHeight,
+      },
+      ordinaryRows: [],
+      projectRows: input.layout.rows,
+    }
+  }
+
+  const projectRows = input.layout.rows.slice(0, firstOrdinaryRowIndex)
+  const ordinaryRows = input.layout.rows.slice(firstOrdinaryRowIndex)
+  const ordinaryRowOffset = input.projectsEmpty && !input.projectsCollapsed
+    ? PROJECTS_EMPTY_ROW_HEIGHT_PX +
+      PROJECTS_PINNED_GROUP_BOUNDARY_HEIGHT_PX +
+      TABS_SECTION_HEADER_HEIGHT_PX +
+      SIDEBAR_LAYOUT_METRICS.listGap * 3
+    : TABS_SECTION_CHROME_AFTER_PROJECTS_PX
+  const shiftedOrdinaryRows = ordinaryRows.map((row) => ({
+    ...row,
+    layout: {
+      ...row.layout,
+      top: row.layout.top + ordinaryRowOffset,
+    },
+  }))
+
+  return {
+    layout: {
+      rows: [...projectRows, ...shiftedOrdinaryRows],
+      totalHeight: input.layout.totalHeight + ordinaryRowOffset,
+    },
+    ordinaryRows: shiftedOrdinaryRows,
+    projectRows,
+  }
 }
 
 function resolvePinnedGroupEntryOrder(
@@ -964,6 +1067,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     addTabToGroup,
     addTabToRight,
     addTabToGroupRight,
+    attachProjectToBrowserTabAndGroup,
     beginTabGroupTearOutPreview,
     beginTabTearOutLift,
     beginTabTearOutPreview,
@@ -1163,6 +1267,8 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   const [normalTabsScrolledUnderPinned, setNormalTabsScrolledUnderPinned] = useState(false)
   const [normalTabsScrolledUnderFooter, setNormalTabsScrolledUnderFooter] = useState(false)
   const [editingTabTitle, setEditingTabTitle] = useState<TabsSidebarEditingTabTitle | null>(null)
+  const [addingProject, setAddingProject] = useState(false)
+  const [clearingTabs, setClearingTabs] = useState(false)
   useLayoutEffect(() => {
     markSidebarDragFrameBenchmarkReactCommit(pinnedDropPreviewIndex)
   }, [pinnedDropPreviewIndex])
@@ -1225,6 +1331,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       return next
     })
   }, [])
+  const projectsSectionCollapsed = collapsedSectionIds.has('pinned-tab-groups')
+  const toggleProjectsSectionCollapsed = useCallback(() => {
+    toggleSidebarSectionCollapsed('pinned-tab-groups')
+  }, [toggleSidebarSectionCollapsed])
   const closeProjectSection = useCallback((section: SidebarGroupSectionModel) => {
     void (async () => {
       if (section.groupIds.length > 0) {
@@ -1282,6 +1392,34 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     },
     [normalGroupDragPreviewGroupId, pinnedGroupDragPreviewGroupId, sidebarTabGroups],
   )
+  const clearableTabsSectionTabIds = useMemo(() => {
+    const excludedTabIds = new Set<number>()
+    for (const tab of tabs) {
+      if (tab.pinned) excludedTabIds.add(tab.tabId)
+    }
+    for (const group of sidebarTabGroups) {
+      if (!group.pinned) continue
+      for (const tabId of group.tabIds) excludedTabIds.add(tabId)
+    }
+    const tabIds: number[] = []
+    for (const tab of tabs) {
+      if (!excludedTabIds.has(tab.tabId)) tabIds.push(tab.tabId)
+    }
+    return tabIds
+  }, [sidebarTabGroups, tabs])
+  const handleClearTabs = useCallback(() => {
+    if (clearingTabs || clearableTabsSectionTabIds.length === 0) return
+    const tabIds = [...clearableTabsSectionTabIds]
+    setClearingTabs(true)
+    void (async () => {
+      for (const tabId of tabIds) {
+        const closed = await removeTab(tabId)
+        if (!closed) break
+      }
+    })().finally(() => {
+      setClearingTabs(false)
+    })
+  }, [clearableTabsSectionTabIds, clearingTabs, removeTab])
   const normalGroupSectionByGroupId = useMemo(
     () => buildSidebarGroupSectionMap({
       collapsedSectionIds,
@@ -1503,6 +1641,21 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     () => sidebarTabGroups.filter((group) => group.pinned),
     [sidebarTabGroups],
   )
+  const orderedStatePinnedTabGroups = useMemo(
+    () => orderPinnedGroupsBySidebarSection(statePinnedTabGroups),
+    [statePinnedTabGroups],
+  )
+  const stateProjectPinnedTabGroups = useMemo(
+    () => orderedStatePinnedTabGroups.filter((group) => isProjectFolderTabGroup(group)),
+    [orderedStatePinnedTabGroups],
+  )
+  const stateOrdinaryPinnedTabGroups = useMemo(
+    () => orderedStatePinnedTabGroups.filter((group) => !isProjectFolderTabGroup(group)),
+    [orderedStatePinnedTabGroups],
+  )
+  const statePinnedTabGroupsForLayout = projectsSectionCollapsed
+    ? stateOrdinaryPinnedTabGroups
+    : orderedStatePinnedTabGroups
   const pinnedGroupBaseTabMetadata = useMemo(() => {
     return benchmarkTime(
       'tabsSidebar.projection.pinnedGroupBaseTabMetadata',
@@ -1510,7 +1663,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         const tabIds = new Set<number>()
         const tabOrderById = new Map<number, number>()
         let orderIndex = 0
-        for (const group of statePinnedTabGroups) {
+        for (const group of statePinnedTabGroupsForLayout) {
           for (const tabId of group.tabIds) {
             tabIds.add(tabId)
             tabOrderById.set(tabId, orderIndex)
@@ -1520,10 +1673,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         return { tabIds, tabOrderById }
       },
       {
-        groupCount: statePinnedTabGroups.length,
+        groupCount: statePinnedTabGroupsForLayout.length,
       },
     )
-  }, [statePinnedTabGroups])
+  }, [statePinnedTabGroupsForLayout])
   const pinnedGroupBaseTabIds = pinnedGroupBaseTabMetadata.tabIds
   const pinnedGroupBaseTabOrderById = pinnedGroupBaseTabMetadata.tabOrderById
   const pinnedGroupBaseTabSlotEntries = useMemo(
@@ -1550,33 +1703,33 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       'tabsSidebar.projection.pinnedGroupBaseSidebarSlots',
       () => buildSidebarSlotsWithPlaceholder(
         pinnedGroupBaseTabSlotEntries,
-        statePinnedTabGroups,
+        statePinnedTabGroupsForLayout,
         (entry) => entry.tab.tabId,
         (entry) => entry.leaves.map((leaf) => leaf.tabId),
         null,
       ),
       {
-        groupCount: statePinnedTabGroups.length,
+        groupCount: statePinnedTabGroupsForLayout.length,
         tabSlotEntryCount: pinnedGroupBaseTabSlotEntries.length,
       },
     ),
-    [pinnedGroupBaseTabSlotEntries, statePinnedTabGroups],
+    [pinnedGroupBaseTabSlotEntries, statePinnedTabGroupsForLayout],
   )
   const pinnedGroupBaseSectionByGroupId = useMemo(
     () => benchmarkTime(
       'tabsSidebar.projection.pinnedGroupBaseSectionByGroupId',
       () => buildSidebarGroupSectionMap({
         collapsedSectionIds,
-        groups: statePinnedTabGroups,
+        groups: statePinnedTabGroupsForLayout,
         projectsById,
       }),
       {
-        groupCount: statePinnedTabGroups.length,
+        groupCount: statePinnedTabGroupsForLayout.length,
       },
     ),
-    [collapsedSectionIds, projectsById, statePinnedTabGroups],
+    [collapsedSectionIds, projectsById, statePinnedTabGroupsForLayout],
   )
-  const pinnedGroupBaseLayout = useMemo(
+  const rawPinnedGroupBaseLayout = useMemo(
     () => benchmarkTime(
       'tabsSidebar.projection.pinnedGroupBaseLayout',
       () => buildSidebarLayoutSnapshot({
@@ -1588,6 +1741,20 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       },
     ),
     [pinnedGroupBaseSectionByGroupId, pinnedGroupBaseSidebarSlots],
+  )
+  const pinnedGroupBaseLayout = useMemo(
+    () => separatePinnedGroupLayout({
+      layout: rawPinnedGroupBaseLayout,
+      ordinaryGroupIds: new Set(stateOrdinaryPinnedTabGroups.map((group) => group.id)),
+      projectsCollapsed: projectsSectionCollapsed,
+      projectsEmpty: stateProjectPinnedTabGroups.length === 0,
+    }).layout,
+    [
+      projectsSectionCollapsed,
+      rawPinnedGroupBaseLayout,
+      stateOrdinaryPinnedTabGroups,
+      stateProjectPinnedTabGroups.length,
+    ],
   )
   const previewPinnedTabGroups = useMemo(() => {
     return benchmarkTime(
@@ -1616,50 +1783,70 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     [pinnedGroupReorderPreview, previewPinnedTabGroups],
   )
   const visualPinnedTabGroups = useMemo(
-    () => projectSidebarTabGroupsForPreview(reorderedPreviewPinnedTabGroups, renderPendingGroupDrop),
+    () => orderPinnedGroupsBySidebarSection(
+      projectSidebarTabGroupsForPreview(reorderedPreviewPinnedTabGroups, renderPendingGroupDrop),
+    ),
     [reorderedPreviewPinnedTabGroups, renderPendingGroupDrop],
   )
+  const projectPinnedTabGroups = useMemo(
+    () => visualPinnedTabGroups.filter((group) => isProjectFolderTabGroup(group)),
+    [visualPinnedTabGroups],
+  )
+  const ordinaryPinnedTabGroups = useMemo(
+    () => visualPinnedTabGroups.filter((group) => !isProjectFolderTabGroup(group)),
+    [visualPinnedTabGroups],
+  )
+  const projectsSectionEmpty = projectPinnedTabGroups.length === 0
+  const pinnedTabGroupsForLayout = projectsSectionCollapsed
+    ? ordinaryPinnedTabGroups
+    : visualPinnedTabGroups
   const pinnedGroupSectionByGroupId = useMemo(
     () => benchmarkTime(
       'tabsSidebar.projection.pinnedGroupSectionByGroupId',
       () => buildSidebarGroupSectionMap({
         collapsedSectionIds,
-        groups: visualPinnedTabGroups,
+        groups: pinnedTabGroupsForLayout,
         projectsById,
       }),
       {
-        groupCount: visualPinnedTabGroups.length,
+        groupCount: pinnedTabGroupsForLayout.length,
       },
     ),
-    [collapsedSectionIds, projectsById, visualPinnedTabGroups],
+    [collapsedSectionIds, pinnedTabGroupsForLayout, projectsById],
   )
   const pinnedGroupTabIds = useMemo(
-    () => new Set(visualPinnedTabGroups.flatMap((group) => group.tabIds)),
-    [visualPinnedTabGroups],
+    () => new Set(pinnedTabGroupsForLayout.flatMap((group) => group.tabIds)),
+    [pinnedTabGroupsForLayout],
   )
   const pinnedGroupTabOrderById = useMemo(
-    () => new Map(
-      visualPinnedTabGroups
-        .flatMap((group) => group.tabIds)
-        .map((tabId, index) => [tabId, index] as const),
-    ),
-    [visualPinnedTabGroups],
+    () => {
+      const orderById = new Map<number, number>()
+      let orderIndex = 0
+      for (const group of pinnedTabGroupsForLayout) {
+        for (const tabId of group.tabIds) {
+          orderById.set(tabId, orderIndex)
+          orderIndex += 1
+        }
+      }
+      return orderById
+    },
+    [pinnedTabGroupsForLayout],
   )
   const pendingPinnedGroupTabId = useMemo(() => {
     if (!renderPendingGroupDrop?.targetGroupId) return null
-    return visualPinnedTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId)
+    return pinnedTabGroupsForLayout.some((group) => group.id === renderPendingGroupDrop.targetGroupId)
       ? renderPendingGroupDrop.tabId
       : null
-  }, [renderPendingGroupDrop, visualPinnedTabGroups])
+  }, [pinnedTabGroupsForLayout, renderPendingGroupDrop])
   const pinnedSourceGroupPlaceholder = useMemo(
     () =>
       renderPendingGroupDrop &&
       dragSourceGroupPlaceholder?.group.pinned &&
       dragSourceGroupPlaceholder.group.id === renderPendingGroupDrop.sourceGroupId &&
-      !visualPinnedTabGroups.some((group) => group.id === dragSourceGroupPlaceholder.group.id)
+      !pinnedTabGroupsForLayout.some((group) => group.id === dragSourceGroupPlaceholder.group.id)
         ? dragSourceGroupPlaceholder
         : null,
-    [dragSourceGroupPlaceholder, renderPendingGroupDrop, visualPinnedTabGroups],
+    [dragSourceGroupPlaceholder, pinnedTabGroupsForLayout, renderPendingGroupDrop],
   )
   const pinnedGroupTabSlotEntries = useMemo(
     () => benchmarkTime(
@@ -1686,14 +1873,14 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         'tabsSidebar.projection.pinnedGroupSidebarSlots',
         () => buildSidebarSlotsWithPlaceholder(
           pinnedGroupTabSlotEntries,
-          visualPinnedTabGroups,
+          pinnedTabGroupsForLayout,
           (entry) => entry.tab.tabId,
           (entry) => entry.leaves.map((leaf) => leaf.tabId),
           pinnedSourceGroupPlaceholder,
           renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
         ),
         {
-          groupCount: visualPinnedTabGroups.length,
+          groupCount: pinnedTabGroupsForLayout.length,
           tabSlotEntryCount: pinnedGroupTabSlotEntries.length,
         },
       )
@@ -1710,10 +1897,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       pinnedGroupSectionByGroupId,
       pinnedSourceGroupPlaceholder,
       renderPendingGroupDrop?.sourceGroupPlaceholderSide,
-      visualPinnedTabGroups,
+      pinnedTabGroupsForLayout,
     ],
   )
-  const pinnedGroupLayout = useMemo(
+  const rawPinnedGroupLayout = useMemo(
     () => benchmarkTime(
       'tabsSidebar.projection.pinnedGroupLayout',
       () => buildSidebarLayoutSnapshot({
@@ -1727,9 +1914,26 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     ),
     [pinnedGroupSectionByGroupId, pinnedGroupSidebarSlots, renderPendingGroupDrop],
   )
+  const separatedPinnedGroupLayout = useMemo(
+    () => separatePinnedGroupLayout({
+      layout: rawPinnedGroupLayout,
+      ordinaryGroupIds: new Set(ordinaryPinnedTabGroups.map((group) => group.id)),
+      projectsCollapsed: projectsSectionCollapsed,
+      projectsEmpty: projectsSectionEmpty,
+    }),
+    [
+      ordinaryPinnedTabGroups,
+      projectsSectionCollapsed,
+      projectsSectionEmpty,
+      rawPinnedGroupLayout,
+    ],
+  )
+  const pinnedGroupLayout = separatedPinnedGroupLayout.layout
   const pinnedGroupRows = pinnedGroupLayout.rows
-  const renderedPinnedGroupRows = pinnedGroupRows
   const renderedPinnedGroupLayout = pinnedGroupLayout
+  const renderedPinnedGroupRows = renderedPinnedGroupLayout.rows
+  const renderedProjectPinnedGroupRows = separatedPinnedGroupLayout.projectRows
+  const renderedOrdinaryPinnedGroupRows = separatedPinnedGroupLayout.ordinaryRows
   // This predicate mirrors browser-shell.css. The layout model uses the
   // unpinned list's 8px origin as its canonical coordinate space, while the
   // rendered list moves to 4px when pinned content precedes it.
@@ -2724,21 +2928,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   const groupDragPreviewFloating =
     pinnedGroupDragPreviewGroupId !== null ||
     normalGroupDragPreviewGroupId !== null
-  const keepPinnedGroupsSectionMountedForGroupDrag =
-    draggingGroupVisual !== null ||
-    groupDragPreviewFloating
-  const shouldRenderPinnedGroupsSection =
-    pinnedGroupRows.length > 0 ||
-    keepPinnedGroupsSectionMountedForGroupDrag
-  const pinnedGroupsRowsHeight =
-    renderedPinnedGroupRows.length > 0
-      ? renderedPinnedGroupLayout.totalHeight
-      : 0
+  const shouldRenderPinnedGroupsSection = true
+  const pinnedGroupsRowsHeight = renderedPinnedGroupLayout.totalHeight
   const pinnedGroupsSectionHeight = pinnedGroupsRowsHeight
-  const pinnedGroupBaseRowsHeight =
-    pinnedGroupBaseLayout.rows.length > 0
-      ? pinnedGroupBaseLayout.totalHeight
-      : 0
+  const pinnedGroupBaseRowsHeight = pinnedGroupBaseLayout.totalHeight
   const pinnedGroupBaseSectionHeight = pinnedGroupBaseRowsHeight
   // Both preview directions take real space immediately: the section reserves
   // the projected target band in normal layout flow, while FLIP/WAAPI animates
@@ -2752,7 +2945,9 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   const runtimePinnedGroupHeight = pinnedGroupsRuntimeHeightRef.current
   pinnedGroupsModelGeometryRef.current = {
     heightPx: pinnedGroupsSectionHeight,
-    rowsLength: pinnedGroupRows.length,
+    rowsLength: projectsSectionEmpty || projectsSectionCollapsed
+      ? 1
+      : pinnedGroupRows.length,
   }
   const resolvedPinnedGroupGeometry = resolveSidebarPinnedGroupGeometry({
     model: pinnedGroupsModelGeometryRef.current,
@@ -2761,7 +2956,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   pinnedGroupSectionBoundaryModelStateRef.current = {
     baseBoundaryTop: resolveSidebarPinnedGroupBoundaryTop({
       pinnedGroupHeight: pinnedGroupBaseSectionHeight,
-      pinnedGroupRowsLength: pinnedGroupBaseLayout.rows.length,
+      pinnedGroupRowsLength: Math.max(1, pinnedGroupBaseLayout.rows.length),
     }),
     currentBoundaryTop: resolvedPinnedGroupGeometry.boundaryTop,
   }
@@ -4065,7 +4260,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     groupDragPreviewActive: groupDragPreviewFloating,
     normalRowsLength: renderRows.length,
     pendingDropTargetsPinnedGroup,
+    pinnedGroupEmptyStateVisible:
+      projectsSectionEmpty || (projectsSectionCollapsed && pinnedGroupRows.length === 0),
     pinnedGroupHeight: pinnedGroupsRowsHeight,
+    pinnedGroupCollapsed: false,
     pinnedGroupRowsLength: pinnedGroupRows.length,
     pinnedGroupSectionMounted: shouldRenderPinnedGroupsSection,
   }), [
@@ -4073,6 +4271,8 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     pendingDropTargetsPinnedGroup,
     pinnedGroupRows.length,
     pinnedGroupsRowsHeight,
+    projectsSectionCollapsed,
+    projectsSectionEmpty,
     renderRows.length,
     shouldRenderPinnedGroupsSection,
   ])
@@ -4091,6 +4291,28 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       : undefined,
     [groupDragPreviewFloating],
   )
+  const handleAddProject = useCallback(() => {
+    if (addingProject) return
+    setAddingProject(true)
+    void window.browserShell.pickAgentProjectDirectory()
+      .then(async (result) => {
+        if (!result.success || !result.path) return
+        const normalizedPath = result.path.replace(/[\\/]+$/, '')
+        const projectLabel = normalizedPath.split(/[\\/]/).pop() || result.path
+        const tabId = await addTab()
+        if (tabId === null) return
+        attachProjectToBrowserTabAndGroup(tabId, result.path, projectLabel, {
+          workspaceKind: 'project',
+        })
+      })
+      .catch((error: unknown) => {
+        console.warn('[browser-shell] failed to add sidebar project:', error)
+      })
+      .finally(() => {
+        setAddingProject(false)
+      })
+  }, [addTab, addingProject, attachProjectToBrowserTabAndGroup])
+
   return (
     <aside
         ref={sidebarCaptureElementRef}
@@ -4148,6 +4370,13 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         tornOutTabId={tornOutTabId}
       />
 
+      <TabsSidebarProjectsHeader
+        addingProject={addingProject}
+        collapsed={projectsSectionCollapsed}
+        onAddProject={handleAddProject}
+        onToggleCollapsed={toggleProjectsSectionCollapsed}
+      />
+
       <div
         ref={setScrollAreaElement}
         className="tabs-sidebar__scroll-area"
@@ -4165,6 +4394,35 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
             data-title-visible={sidebarSections.pinnedTabGroups.titleVisible ? 'true' : 'false'}
             style={pinnedGroupsSectionStyle}
           >
+            {projectsSectionCollapsed ? null : projectsSectionEmpty ? (
+              <li className="tabs-sidebar__projects-empty-row">
+                <span className="tabs-sidebar__group-empty-label">No projects</span>
+              </li>
+            ) : (
+              <TabsSidebarRows
+                actions={sidebarRowActions}
+                dragHandlers={pinnedGroupRowDragHandlers}
+                hoverInsertionState={null}
+                hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+                creatingWorktreeRootPath={creatingWorktreeRootPath}
+                onCreateWorktreeInSection={createWorktreeFromProjectSection}
+                onShowSectionMenu={showProjectSectionMenu}
+                onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
+                refs={sidebarRowRefs}
+                renderRows={renderedProjectPinnedGroupRows}
+                state={sidebarRowState}
+              />
+            )}
+            <li
+              className="tabs-sidebar__projects-pinned-groups-boundary"
+              data-projects-collapsed={projectsSectionCollapsed ? 'true' : 'false'}
+              aria-hidden="true"
+            />
+            <TabsSidebarTabsHeader
+              clearDisabled={clearingTabs || clearableTabsSectionTabIds.length === 0}
+              clearingTabs={clearingTabs}
+              onClear={handleClearTabs}
+            />
             <TabsSidebarRows
               actions={sidebarRowActions}
               dragHandlers={pinnedGroupRowDragHandlers}
@@ -4175,7 +4433,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
               onShowSectionMenu={showProjectSectionMenu}
               onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
               refs={sidebarRowRefs}
-              renderRows={renderedPinnedGroupRows}
+              renderRows={renderedOrdinaryPinnedGroupRows}
               state={sidebarRowState}
             />
           </ul>
@@ -4184,6 +4442,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         <TabsSidebarSectionBoundary
           boundary={sidebarSections.pinnedGroupBoundary}
           boundaryRef={pinnedGroupsBoundaryRef}
+          lineVisible={renderedOrdinaryPinnedGroupRows.length > 0}
         />
 
         <ul ref={stripRef} className="tabs-sidebar__list">

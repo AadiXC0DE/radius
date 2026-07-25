@@ -828,7 +828,7 @@ interface TabsContextProps {
   addTab: (url?: string) => Promise<number | null>
   addTabToRight: (tabId: number) => Promise<number | null>
   duplicateTab: (tabId: number) => Promise<number | null>
-  removeTab: (tabId: number) => Promise<void>
+  removeTab: (tabId: number) => Promise<boolean>
   closeOtherTabs: (tabId: number) => Promise<void>
   closeTabsToRight: (tabId: number) => Promise<void>
   closeTabsOutsideGroup: (groupTabIds: readonly number[]) => Promise<void>
@@ -886,7 +886,12 @@ interface TabsContextProps {
     projectId?: string
     workspaceKind?: TabGroup['workspaceKind']
   }) => string | null
-  addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => void
+  addTabToGroup: (
+    tabId: number,
+    groupId: string,
+    tabIndex?: number,
+    options?: { pinned?: boolean },
+  ) => void
   addTabToGroupRight: (groupId: string) => Promise<number | null>
   attachProjectToBrowserTabAndGroup: (
     browserTabId: number,
@@ -1582,9 +1587,21 @@ export function TabsContextProvider({
       group.kind === 'project-chat' &&
       group.projectId === project.id
     )
-    if (existingGroup?.tabIds.includes(tabId)) return existingGroup.id
     if (existingGroup) {
-      runtime.addTabToGroup(tabId, existingGroup.id, existingGroup.tabIds.length)
+      if (existingGroup.tabIds.includes(tabId)) {
+        if (existingGroup.pinned !== options.pinned) {
+          runtime.setTabGroupPinned(existingGroup.id, options.pinned)
+        }
+        return existingGroup.id
+      }
+      // Pinning is part of the native membership mutation so the metadata
+      // written after groupTabs cannot restore a stale unpinned snapshot.
+      runtime.addTabToGroup(
+        tabId,
+        existingGroup.id,
+        existingGroup.tabIds.length,
+        { pinned: options.pinned },
+      )
       return existingGroup.id
     }
     const pinned = options.pinned

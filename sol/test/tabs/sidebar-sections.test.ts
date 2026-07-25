@@ -55,7 +55,7 @@ test('sidebar sections expose a preview boundary while a group crosses into pinn
   assert.equal(sections.pinnedGroupBoundary.to, 'normal-tabs')
   assert.equal(sections.pinnedGroupBoundary.state, 'preview')
   assert.equal(sections.pinnedGroupBoundary.previewActive, true)
-  assert.equal(sections.pinnedGroupBoundary.top, 96)
+  assert.equal(sections.pinnedGroupBoundary.top, 88)
   assert.equal(sections.pinnedGroupBoundary.visible, true)
 })
 
@@ -80,10 +80,10 @@ test('sidebar sections do not show aggregate pinned group header chrome', () => 
   assert.equal(sections.pinnedTabGroups.height, 88)
   assert.equal(sections.pinnedTabGroups.title, 'Projects')
   assert.equal(sections.pinnedTabGroups.titleVisible, false)
-  assert.equal(sections.pinnedGroupBoundary.top, 96)
+  assert.equal(sections.pinnedGroupBoundary.top, 88)
 })
 
-test('sidebar sections ignore stale pinned group collapsed state without a header', () => {
+test('sidebar sections collapse pinned project groups from the aggregate header', () => {
   const headerChromeHeight = resolveSidebarSectionHeaderChromeHeight({
     contentVisible: false,
     headerVisible: true,
@@ -100,12 +100,50 @@ test('sidebar sections ignore stale pinned group collapsed state without a heade
   })
 
   assert.equal(headerChromeHeight, 42)
-  assert.equal(sections.pinnedTabGroups.collapsed, false)
+  assert.equal(sections.pinnedTabGroups.collapsed, true)
   assert.equal(sections.pinnedTabGroups.chromeHeight, 0)
-  assert.equal(sections.pinnedTabGroups.contentVisible, true)
-  assert.equal(sections.pinnedTabGroups.height, 88)
+  assert.equal(sections.pinnedTabGroups.contentVisible, false)
+  assert.equal(sections.pinnedTabGroups.height, 0)
   assert.equal(sections.pinnedTabGroups.titleVisible, false)
-  assert.equal(sections.pinnedGroupBoundary.top, 96)
+  assert.equal(sections.pinnedGroupBoundary.top, 0)
+})
+
+test('sidebar sections include the Projects empty row in the lower boundary', () => {
+  const sections = buildSidebarSectionsModel({
+    groupDragPreviewActive: false,
+    normalRowsLength: 5,
+    pendingDropTargetsPinnedGroup: false,
+    pinnedGroupEmptyStateVisible: true,
+    pinnedGroupHeight: 42,
+    pinnedGroupRowsLength: 0,
+    pinnedGroupSectionMounted: true,
+  })
+
+  assert.equal(sections.pinnedTabGroups.empty, true)
+  assert.equal(sections.pinnedTabGroups.contentVisible, true)
+  assert.equal(sections.pinnedTabGroups.height, 42)
+  assert.equal(sections.pinnedGroupBoundary.top, 42)
+  assert.equal(sections.pinnedGroupBoundary.visible, true)
+})
+
+test('sidebar Projects empty row can collapse behind the aggregate header', () => {
+  const sections = buildSidebarSectionsModel({
+    groupDragPreviewActive: false,
+    normalRowsLength: 5,
+    pendingDropTargetsPinnedGroup: false,
+    pinnedGroupCollapsed: true,
+    pinnedGroupEmptyStateVisible: true,
+    pinnedGroupHeight: 0,
+    pinnedGroupRowsLength: 0,
+    pinnedGroupSectionMounted: true,
+  })
+
+  assert.equal(sections.pinnedTabGroups.collapsed, true)
+  assert.equal(sections.pinnedTabGroups.empty, true)
+  assert.equal(sections.pinnedTabGroups.contentVisible, false)
+  assert.equal(sections.pinnedTabGroups.height, 0)
+  assert.equal(sections.pinnedGroupBoundary.top, 0)
+  assert.equal(sections.pinnedGroupBoundary.visible, true)
 })
 
 test('sidebar sections hide pinned group titles when no rows render', () => {
@@ -185,7 +223,7 @@ test('sidebar sections prioritize pending-drop boundary state over passive visib
 
   assert.equal(sections.pinnedGroupBoundary.state, 'pending-drop')
   assert.equal(sections.pinnedGroupBoundary.pendingDropActive, true)
-  assert.equal(sections.pinnedGroupBoundary.top, 96)
+  assert.equal(sections.pinnedGroupBoundary.top, 88)
   assert.equal(sections.pinnedGroupBoundary.visible, true)
 })
 
@@ -201,7 +239,7 @@ test('sidebar sections keep committed pinned groups behind an idle visible bound
 
   assert.equal(sections.pinnedGroupBoundary.state, 'idle')
   assert.equal(sections.pinnedGroupBoundary.previewActive, false)
-  assert.equal(sections.pinnedGroupBoundary.top, 96)
+  assert.equal(sections.pinnedGroupBoundary.top, 88)
   assert.equal(sections.pinnedGroupBoundary.visible, true)
 })
 
@@ -212,7 +250,7 @@ test('pinned group boundary top collapses to the section origin when no rows ren
   )
   assert.equal(
     resolveSidebarPinnedGroupBoundaryTop({ pinnedGroupHeight: 88, pinnedGroupRowsLength: 3 }),
-    96,
+    88,
   )
 })
 
@@ -297,9 +335,9 @@ test('pinned group section exit requires downward motion past the current bounda
 
 test('pinned group section enter and exit boundaries are mutually consistent', () => {
   // Repro geometry from /tmp/sol-drag-debug.ndjson: base boundary at the
-  // scroll content top (empty base section), preview boundary ~96px lower.
+  // scroll content top (empty base section), preview boundary ~88px lower.
   const baseBoundaryY = 40
-  const currentBoundaryYWithPreview = 136
+  const currentBoundaryYWithPreview = 128
   const enteredBounds = { bottom: 111.5, top: 39.5 }
 
   assert.equal(

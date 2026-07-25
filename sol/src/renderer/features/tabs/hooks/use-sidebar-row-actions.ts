@@ -73,7 +73,7 @@ type UseSidebarRowActionsOptions = {
   dragSessionRef: SidebarDragSessionRef
   duplicateTab: (tabId: number) => void | Promise<unknown>
   getWebContentsById: (tabId: number) => unknown
-  removeTab: (tabId: number) => void | Promise<void>
+  removeTab: (tabId: number) => void | Promise<boolean>
   renameTab: (tabId: number) => void
   renameTabGroup: (groupId: string, name: string) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void

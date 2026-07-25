@@ -11448,15 +11448,23 @@ export function useContentViewRuntime(options: {
     setTabGroups((prev) => renameTabGroupModel(prev, groupId, name))
   }, [applyNativeTabTransactionAndSync, tabGroups])
 
-  const addTabToGroup = React.useCallback((tabId: number, groupId: string, tabIndex?: number) => {
+  const addTabToGroup = React.useCallback((
+    tabId: number,
+    groupId: string,
+    tabIndex?: number,
+    options: { pinned?: boolean } = {},
+  ) => {
     const liveTabIds = manager.list().map((handle) => handle.id)
     const liveTabIdSet = new Set(liveTabIds)
     const groupTabIds = expandTabIdsToContainingSplitSlots(tabSlots, [tabId], liveTabIds)
       .filter((candidate) => liveTabIdSet.has(candidate))
     if (groupTabIds.length === 0) groupTabIds.push(tabId)
-    const sourceGroups = tabGroups.filter((group) =>
+    const targetTabGroups = options.pinned === undefined
+      ? tabGroups
+      : setTabGroupPinnedModel(tabGroups, groupId, options.pinned)
+    const sourceGroups = targetTabGroups.filter((group) =>
       group.id !== groupId && group.tabIds.some((candidate) => groupTabIds.includes(candidate)))
-    const existing = tabGroups.find((candidate) => candidate.id === groupId)
+    const existing = targetTabGroups.find((candidate) => candidate.id === groupId)
     logSidebarDragDebug('runtime:add-tab-to-group:start', {
       existingGroup: existing ? summarizeRuntimeTabGroupsDetailed([existing])[0] : null,
       groupId,
@@ -11564,7 +11572,9 @@ export function useContentViewRuntime(options: {
     tabSlotsRef.current = nextSlotsState
     setTabSlots(nextSlotsState)
     setTabGroups((prev) => {
-      let next = prev
+      let next = options.pinned === undefined
+        ? prev
+        : setTabGroupPinnedModel(prev, groupId, options.pinned)
       groupTabIds.forEach((memberTabId, memberIndex) => {
         next = addTabToGroupModel(
           next,

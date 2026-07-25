@@ -10,13 +10,16 @@ import {
   applySidebarPinnedGroupRuntimeGeometry,
   resolveSidebarPinnedGroupGeometry,
 } from '../../src/renderer/features/tabs/lib/sidebar-pinned-group-geometry.ts'
+import {
+  SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX,
+} from '../../src/renderer/features/tabs/lib/sidebar-sections.ts'
 
 test('pinned group geometry resolves runtime overrides without losing the structural model', () => {
   assert.deepEqual(resolveSidebarPinnedGroupGeometry({
     model: { heightPx: 484, rowsLength: 15 },
     runtimeHeightPx: 362,
   }), {
-    boundaryTop: 370,
+    boundaryTop: 362 + SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX,
     heightPx: 362,
     rowsLength: 1,
   })
@@ -25,7 +28,7 @@ test('pinned group geometry resolves runtime overrides without losing the struct
     model: { heightPx: 484, rowsLength: 15 },
     runtimeHeightPx: null,
   }), {
-    boundaryTop: 492,
+    boundaryTop: 484 + SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX,
     heightPx: 484,
     rowsLength: 15,
   })
@@ -40,7 +43,10 @@ test('clearing runtime geometry reveals the latest React-owned height and bounda
     assert.ok(boundary)
 
     section.style.setProperty(SIDEBAR_PINNED_GROUP_MODEL_HEIGHT_PROPERTY, '484px')
-    boundary.style.setProperty('--tabs-sidebar-section-boundary-y', '492px')
+    boundary.style.setProperty(
+      '--tabs-sidebar-section-boundary-y',
+      `${484 + SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX}px`,
+    )
 
     const runtimeGeometry = applySidebarPinnedGroupRuntimeGeometry({
       boundaryElement: boundary,
@@ -55,7 +61,7 @@ test('clearing runtime geometry reveals the latest React-owned height and bounda
     )
     assert.equal(
       boundary.style.getPropertyValue(SIDEBAR_SECTION_BOUNDARY_RUNTIME_Y_PROPERTY),
-      '370px',
+      `${362 + SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX}px`,
     )
 
     const structuralGeometry = applySidebarPinnedGroupRuntimeGeometry({
@@ -65,7 +71,10 @@ test('clearing runtime geometry reveals the latest React-owned height and bounda
       sectionElement: section,
     })
     assert.equal(structuralGeometry.heightPx, 484)
-    assert.equal(structuralGeometry.boundaryTop, 492)
+    assert.equal(
+      structuralGeometry.boundaryTop,
+      484 + SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX,
+    )
     assert.equal(
       section.style.getPropertyValue(SIDEBAR_PINNED_GROUP_RUNTIME_HEIGHT_PROPERTY),
       '',
@@ -80,7 +89,7 @@ test('clearing runtime geometry reveals the latest React-owned height and bounda
     )
     assert.equal(
       boundary.style.getPropertyValue('--tabs-sidebar-section-boundary-y'),
-      '492px',
+      `${484 + SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX}px`,
     )
     assert.equal(section.style.height, '')
   } finally {
