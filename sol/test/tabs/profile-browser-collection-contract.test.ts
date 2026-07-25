@@ -11648,7 +11648,7 @@ test('Electron keeps Chrome popunder prevention on canonical tab/window owners',
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
   )
   assertIncludes(webContentsHolderHeader, 'WebContentsDelegate — popups (window.open / target=_blank).')
-  assertIncludes(webContentsHolderHeader, "fire a `'new-window'` event")
+  assertIncludes(webContentsHolderHeader, "receives a narrow `'new-window'` handoff event")
 
   const webContentsHolder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
@@ -11663,7 +11663,10 @@ test('Electron keeps Chrome popunder prevention on canonical tab/window owners',
   assertIncludes(holderPopupOwner, 'auto holder = std::make_unique<WebContentsHolder>(')
   assertIncludes(holderPopupOwner, 'holder->opener_wc_id_ = wc_id_;')
   assertIncludes(holderPopupOwner, 'Registry()[popup_wc_id] = std::move(holder);')
-  assertIncludes(holderPopupOwner, 'auto& order = TabOrderByEmbedder()[embedder];')
+  assertIncludes(holderPopupOwner, 'InsertHolderTabIntoModel(')
+  assertIncludes(holderPopupOwner, 'MirrorTabStripModelStateToHolders(')
+  assertIncludes(holderPopupOwner, 'holder_ptr->pending_new_window_handoff_ = true;')
+  assertIncludes(holderPopupOwner, 'holder_ptr->SetEmbedderWebContents(nullptr);')
   assertIncludes(holderPopupOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);')
   assertIncludes(holderPopupOwner, 'NotifyWebNavigationCreatedNavigationTarget(source, popup_contents,')
   assertIncludes(holderPopupOwner, 'client_->OnNewWindow(')
@@ -12280,7 +12283,10 @@ test('Electron keeps Chrome framebust block helper split from contentview popup 
   assertIncludes(holderPopupOwner, 'CreatePopupBlockedPromptPayload(')
   assertIncludes(holderPopupOwner, 'auto holder = std::make_unique<WebContentsHolder>(')
   assertIncludes(holderPopupOwner, 'Registry()[popup_wc_id] = std::move(holder);')
-  assertIncludes(holderPopupOwner, 'auto& order = TabOrderByEmbedder()[embedder];')
+  assertIncludes(holderPopupOwner, 'InsertHolderTabIntoModel(')
+  assertIncludes(holderPopupOwner, 'MirrorTabStripModelStateToHolders(')
+  assertIncludes(holderPopupOwner, 'holder_ptr->pending_new_window_handoff_ = true;')
+  assertIncludes(holderPopupOwner, 'holder_ptr->SetEmbedderWebContents(nullptr);')
   assertIncludes(holderPopupOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);')
   assertIncludes(holderPopupOwner, 'client_->OnNewWindow(')
   assertIncludes(holderPopupOwner, 'api_wc->Emit("new-window", target_url.spec(),')

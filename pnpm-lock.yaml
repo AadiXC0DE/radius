@@ -738,13 +738,13 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@43.0.6)
+        version: 3.0.2(@sandbox-technologies/electron@43.0.7)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@43.0.6)
+        version: 4.0.0(@sandbox-technologies/electron@43.0.7)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
@@ -752,8 +752,8 @@ importers:
         specifier: 0.144.0
         version: 0.144.0
       '@sandbox-technologies/electron':
-        specifier: 43.0.6
-        version: 43.0.6
+        specifier: 43.0.7
+        version: 43.0.7
       '@sentry/cli':
         specifier: 2.58.5
         version: 2.58.5(encoding@0.1.13)
@@ -782,8 +782,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0))
       electron:
-        specifier: npm:@sandbox-technologies/electron@43.0.6
-        version: '@sandbox-technologies/electron@43.0.6'
+        specifier: npm:@sandbox-technologies/electron@43.0.7
+        version: '@sandbox-technologies/electron@43.0.7'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -4846,8 +4846,8 @@ packages:
   '@rushstack/eslint-patch@1.16.1':
     resolution: {integrity: sha512-TvZbIpeKqGQQ7X0zSCvPH9riMSFQFSggnfBjFZ1mEoILW+UuXCKwOoPcgjMwiUtRqFZ8jWhPJc4um14vC6I4ag==}
 
-  '@sandbox-technologies/electron@43.0.6':
-    resolution: {integrity: sha512-l0NcUOmZTEpy9Iznz4QuHM74CuAnTy1SEwjLYzruP7+HUeSB1vOpGEXgWbTL0WNnlMgi3NUIRZSakVzCfOpE9Q==}
+  '@sandbox-technologies/electron@43.0.7':
+    resolution: {integrity: sha512-tRvNPQsz4PxZfYLBsW+zZiILB/q3OJQkU6NxAL0NX1Hxm9vlGYA9R0ZG2+oI0ttN0p7aEEVd9a5tvr+5tsVRDQ==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -13318,17 +13318,17 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.4': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@43.0.6)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@43.0.7)':
     dependencies:
-      electron: '@sandbox-technologies/electron@43.0.6'
+      electron: '@sandbox-technologies/electron@43.0.7'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@43.0.6)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@43.0.7)':
     dependencies:
-      electron: '@sandbox-technologies/electron@43.0.6'
+      electron: '@sandbox-technologies/electron@43.0.7'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -16570,7 +16570,7 @@ snapshots:
 
   '@rushstack/eslint-patch@1.16.1': {}
 
-  '@sandbox-technologies/electron@43.0.6':
+  '@sandbox-technologies/electron@43.0.7':
     dependencies:
       '@electron-internal/extract-zip': 1.0.4
       '@electron/get': 5.0.0

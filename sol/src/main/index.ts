@@ -3624,44 +3624,55 @@ function openPagePopupWindow(
     : null
   const popupTitle = pagePopupTitleForUrl(url)
   const completionTarget = pagePopupCompletionTargetForUrl(url)
+  const browserWindowPresentation = request.presentation === 'browser-window'
   const popupBounds = getPagePopupWindowBounds(sourceWindow, request.windowFeatures)
   const popupWindow = createAndRegisterManagedWindow({
-    bounds: popupBounds,
-    chromeStyle: 'page-popup',
+    bounds: browserWindowPresentation ? undefined : popupBounds,
+    chromeStyle: browserWindowPresentation ? 'browser' : 'page-popup',
     profileId: sourceProfileId ?? undefined,
     show: true,
     beforeLoad: (createdWindow) => {
-      pwaWindowContexts.set(createdWindow.id, {
-        completionTarget: completionTarget ?? undefined,
-        mode: 'page-popup',
-        openerTabId: normalizedSourceTabId,
-        openerWindowId: sourceWindowId ?? undefined,
-        title: popupTitle,
-        url,
-        windowFeatures: request.windowFeatures,
-      })
+      if (!browserWindowPresentation) {
+        pwaWindowContexts.set(createdWindow.id, {
+          completionTarget: completionTarget ?? undefined,
+          mode: 'page-popup',
+          openerTabId: normalizedSourceTabId,
+          openerWindowId: sourceWindowId ?? undefined,
+          title: popupTitle,
+          url,
+          windowFeatures: request.windowFeatures,
+        })
+      }
       createdWindow.setTitle(popupTitle)
-      applyTrafficLightPositionForPagePopup(createdWindow)
+      if (!browserWindowPresentation) {
+        applyTrafficLightPositionForPagePopup(createdWindow)
+      }
       createdWindow.once('closed', () => {
         pwaWindowContexts.delete(createdWindow.id)
       })
     },
   })
-  applyTrafficLightPositionForPagePopup(popupWindow)
-  popupWindow.setMinimumSize(PAGE_POPUP_MIN_WIDTH, PAGE_POPUP_MIN_HEIGHT)
-  popupWindow.setBounds(popupBounds)
-  installPagePopupCompletionMonitor({
-    completionTarget,
-    popupWindow,
-    sourceTabId: normalizedSourceTabId,
-    sourceWindowId,
-    targetWebContentsId: webContentsId,
-  })
-  installPagePopupTitleMonitor({
-    fallbackTitle: popupTitle,
-    popupWindow,
-    targetWebContentsId: webContentsId,
-  })
+  if (!browserWindowPresentation) {
+    applyTrafficLightPositionForPagePopup(popupWindow)
+    popupWindow.setMinimumSize(PAGE_POPUP_MIN_WIDTH, PAGE_POPUP_MIN_HEIGHT)
+  }
+  if (!browserWindowPresentation) {
+    popupWindow.setBounds(popupBounds)
+  }
+  if (!browserWindowPresentation) {
+    installPagePopupCompletionMonitor({
+      completionTarget,
+      popupWindow,
+      sourceTabId: normalizedSourceTabId,
+      sourceWindowId,
+      targetWebContentsId: webContentsId,
+    })
+    installPagePopupTitleMonitor({
+      fallbackTitle: popupTitle,
+      popupWindow,
+      targetWebContentsId: webContentsId,
+    })
+  }
   queuePendingTabAdoption(popupWindow, {
     transferToken: `page-popup:${webContentsId}:${Date.now()}`,
     tab: {
