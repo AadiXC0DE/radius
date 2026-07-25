@@ -63,6 +63,7 @@ function installFakeWebContentsNamespace(options: {
   let nextId = 1
   const created: FakeWebContents[] = []
   const pwaRequests: Array<{ action: string; request: Record<string, unknown> }> = []
+  const pagePopupRequests: Record<string, unknown>[] = []
   const fileDialogRequests: BrowserShellFileDialogRequest[] = []
   let fileDialogResponse = options.fileDialogResponse ?? { action: 'cancel' }
   const currentWindowSnapshot = () => ({
@@ -97,6 +98,10 @@ function installFakeWebContentsNamespace(options: {
         async openPwaAppWindow(request: Record<string, unknown>) {
           pwaRequests.push({ action: 'open', request })
           return { opened: true, windowId: 123 }
+        },
+        async openPagePopupWindow(request: Record<string, unknown>) {
+          pagePopupRequests.push(request)
+          return { opened: true, windowId: 456 }
         },
       },
       webContents: {
@@ -246,6 +251,7 @@ function installFakeWebContentsNamespace(options: {
   return {
     created,
     fileDialogRequests,
+    pagePopupRequests,
     pwaRequests,
     setFileDialogResponse(response: FileDialogResponder) {
       fileDialogResponse = response
@@ -257,6 +263,7 @@ test('TabManager opens handle-backed popup events as tabs', () => {
   const { created } = installFakeWebContentsNamespace()
   const manager = new TabManager({ defaultUrl: 'about:blank' })
   const source = manager.open('https://source.example/')
+  const nativeTarget = window.webContents.create({ url: 'https://popup.example/' })
   let popup: { id: number; url: string; disposition: string } | null = null
   manager.setPopupOpenHandler(({ webContents, url, disposition }) => {
     popup = { id: webContents.id, url, disposition }
@@ -265,19 +272,65 @@ test('TabManager opens handle-backed popup events as tabs', () => {
   const event = new Event('new-window') as Event & {
     url?: string
     disposition?: string
+    targetWebContentsId?: number
   }
   event.url = 'https://popup.example/'
   event.disposition = 'foreground-tab'
+  event.targetWebContentsId = nativeTarget.id
   source.dispatchEvent(event)
 
   assert.equal(manager.size(), 2)
   assert.equal(created.length, 2)
-  assert.equal(created[1].url, 'https://popup.example/')
+  assert.equal(manager.list()[1], nativeTarget)
   assert.deepEqual(popup, {
-    id: created[1].id,
+    id: nativeTarget.id,
     url: 'https://popup.example/',
     disposition: 'foreground-tab',
   })
+})
+
+test('TabManager routes native new-window targets to a browser window', async () => {
+  const { pagePopupRequests } = installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://source.example/')
+  const nativeTarget = window.webContents.create({ url: 'https://window.example/' })
+  const event = new Event('new-window') as Event & {
+    url?: string
+    disposition?: string
+    targetWebContentsId?: number
+  }
+  event.url = 'https://window.example/'
+  event.disposition = 'new-window'
+  event.targetWebContentsId = nativeTarget.id
+  source.dispatchEvent(event)
+  await Promise.resolve()
+
+  assert.equal(manager.size(), 1)
+  assert.deepEqual(pagePopupRequests, [{
+    presentation: 'browser-window',
+    webContentsId: nativeTarget.id,
+    sourceTabId: source.id,
+    url: 'https://window.example/',
+    windowFeatures: undefined,
+  }])
+})
+
+test('TabManager does not create a replacement tab when native adoption fails', () => {
+  const { created } = installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://source.example/')
+  const event = new Event('new-window') as Event & {
+    url?: string
+    disposition?: string
+    targetWebContentsId?: number
+  }
+  event.url = 'https://missing.example/'
+  event.disposition = 'foreground-tab'
+  event.targetWebContentsId = 9999
+  source.dispatchEvent(event)
+
+  assert.equal(manager.size(), 1)
+  assert.equal(created.length, 1)
 })
 
 test('TabManager ignores malformed popup events without a URL', () => {

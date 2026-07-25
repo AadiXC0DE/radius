@@ -2759,26 +2759,29 @@ export class TabManager {
         targetUrl || url,
         disposition,
       )
+      const shouldOpenInNewWindow = disposition === 'new-window'
       if (
-        shouldOpenAsPagePopup &&
+        (shouldOpenAsPagePopup || shouldOpenInNewWindow) &&
         Number.isInteger(targetWebContentsId) &&
         targetWebContentsId > 0
       ) {
-        permissionSiteTrace('sol.renderer.tab-manager', 'new-window routed to page popup', {
+        const presentation = shouldOpenAsPagePopup ? 'page-popup' : 'browser-window'
+        permissionSiteTrace('sol.renderer.tab-manager', 'new-window routed to standalone window', {
           sourceWebContentsId: wc.id,
           targetWebContentsId,
           disposition,
           url: targetUrl || url,
-          authLike: disposition !== 'popup',
+          presentation,
           windowFeatures,
         })
         void window.browserShell.openPagePopupWindow({
+          presentation,
           webContentsId: targetWebContentsId,
           sourceTabId: wc.id,
           url: targetUrl || url,
           windowFeatures,
         }).catch((error) => {
-          console.warn('[browser-shell] failed to open page popup window', error)
+          console.warn('[browser-shell] failed to open standalone window', error)
         })
         return
       }
@@ -2793,14 +2796,19 @@ export class TabManager {
       if (opened && targetUrl && targetUrl !== url) {
         opened.loadURL?.(targetUrl)
       }
-      const webContents = opened ?? (targetUrl ? this.open(targetUrl) : null)
-      if (!webContents) return
-      if (opened) {
-        this.adopt(opened, { index: popupIndex })
+      if (!opened) {
+        console.error('[tab-manager] native new-window target could not be adopted', {
+          disposition,
+          sourceWebContentsId: wc.id,
+          targetWebContentsId,
+          url: targetUrl || url,
+        })
+        return
       }
+      this.adopt(opened, { index: popupIndex })
       this.popupOpenHandler?.({
         source: wc,
-        webContents,
+        webContents: opened,
         url: targetUrl || url,
         disposition,
       })
