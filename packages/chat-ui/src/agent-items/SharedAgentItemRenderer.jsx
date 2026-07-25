@@ -21,8 +21,17 @@ import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdown
 import { bytesWrittenFromToolContent, commandOutputToString, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, mergeToolResultDetails, toolContentToString, } from '../helpers/toolViewUtils';
 import { normalizeLanguage } from '../helpers/diffUtils';
 import { getSetiIconData } from './setiFileIcon';
-const assistantMarkdownComponents = createAssistantMarkdownComponents();
+import { useToolHostContext } from '../tools/ToolHostContext';
+const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
+    const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext();
+    const assistantMarkdownComponents = React.useMemo(() => normalizeMarkdownHref || fileLinkFromMarkdownHref || openMarkdownFileHref
+        ? createAssistantMarkdownComponents({
+            normalizeHref: normalizeMarkdownHref,
+            fileLinkFromHref: fileLinkFromMarkdownHref,
+            openFileHref: openMarkdownFileHref,
+        })
+        : defaultAssistantMarkdownComponents, [fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref]);
     const renderDefault = () => {
         switch (item.kind) {
             case 'assistant':
@@ -156,7 +165,7 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
     if (extractPlanDocumentPayload(item, payload)) {
         return <PlanDocumentTool item={item} payload={payload}/>;
     }
-    if (toolName === 'todowrite' || toolName === 'todoread' || toolName === 'codexplan') {
+    if (item.tool?.kind === 'todos' || toolName === 'todowrite' || toolName === 'todoread' || toolName === 'codexplan') {
         const todos = (success.todos ?? args.todos ?? []);
         const totalCount = Number(success.totalCount ?? (Array.isArray(todos) ? todos.length : 0));
         const hasExplicitMerge = args.merge !== undefined;
@@ -170,7 +179,9 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
             commandOutputToString(success.output);
         return <TerminalToolPresentation active={active} wasCancelled={wasCancelled} hasError={hasError} command={command} output={output}/>;
     }
-    if (/(?:^|_)(write|create|edit|patch)(?:$|_)/.test(toolName) ||
+    if (item.tool?.kind === 'edit' ||
+        item.tool?.kind === 'write' ||
+        /(?:^|_)(write|create|edit|patch)(?:$|_)/.test(toolName) ||
         toolName === 'str_replace' ||
         toolName === 'str_replace_editor' ||
         toolName === 'apply_diff') {

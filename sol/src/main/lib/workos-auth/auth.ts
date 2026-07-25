@@ -20,7 +20,7 @@ import {
 import { WORKOS_AUTH_REDIRECT_URI } from './protocol'
 import { captureMainException } from '../observability/sentry-platform'
 import { SecureJsonStore } from '../storage/secure-json-store'
-import { SecureJsonStoreTimeoutError } from '../storage/secure-json-store-timeout'
+import { SecureJsonStoreTransientCryptoError } from '../storage/secure-json-store-errors'
 import type {
   AccessTokenPayload,
   StoredWorkOSAuthPkce,
@@ -76,15 +76,25 @@ const workOSAuthStore = new SecureJsonStore<WorkOSAuthStoreSchema>({
       { scope: 'workos-auth:store-discarded', ...detail },
     )
   },
-  onReadTimedOut: (detail) => {
-    // Decrypting the session file timed out — a slow/stuck keychain, classically
-    // the first launch after an auto-update while macOS re-verifies the bundle
-    // signature before honoring the Keychain ACL. The session is NOT lost: the
-    // file stays on disk and the next load retries the decrypt. Reported here
-    // (once per attempt) rather than per-awaiter in getSession().
+  onReadTransientFailure: (detail) => {
+    // Reading the session file failed transiently — a slow, stuck, or denying
+    // keychain, classically the first launch after an auto-update while macOS
+    // re-verifies the bundle signature before honoring the Keychain ACL. The
+    // session is NOT lost: the file stays on disk and the next load retries
+    // the decrypt. Reported here (once per attempt) rather than per-awaiter
+    // in getSession().
     captureMainException(
-      new Error('WorkOS auth store read timed out; keeping stored session for retry'),
-      { scope: 'workos-auth:store-read-timeout', transient: true, sessionCleared: false, ...detail },
+      new Error(detail.kind === 'timeout'
+        ? 'WorkOS auth store read timed out; keeping stored session for retry'
+        : 'WorkOS auth store decrypt blocked by unhealthy keychain; keeping stored session for retry'),
+      {
+        scope: detail.kind === 'timeout'
+          ? 'workos-auth:store-read-timeout'
+          : 'workos-auth:store-decrypt-blocked',
+        transient: true,
+        sessionCleared: false,
+        ...detail,
+      },
     )
   },
 })
@@ -235,7 +245,7 @@ export async function getSessionId(): Promise<string | null> {
   try {
     session = (await loadWorkOSAuthStore()).session
   } catch (error) {
-    if (error instanceof SecureJsonStoreTimeoutError) return null
+    if (error instanceof SecureJsonStoreTransientCryptoError) return null
     throw error
   }
   if (!session?.accessToken) return null
@@ -638,11 +648,11 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
   }
 }
 
-// Sign-in flows read/write the secure session store, so a stuck keychain
-// (SecureJsonStoreTimeoutError) can surface here. Translate it for the
-// renderer instead of leaking the internal timeout wording.
+// Sign-in flows read/write the secure session store, so a stuck or unhealthy
+// keychain (SecureJsonStoreTransientCryptoError) can surface here. Translate
+// it for the renderer instead of leaking the internal wording.
 export function workOSAuthUserFacingErrorMessage(error: unknown): string {
-  if (error instanceof SecureJsonStoreTimeoutError) {
+  if (error instanceof SecureJsonStoreTransientCryptoError) {
     return 'Sol could not access the macOS keychain to read your sign-in state. Please try again in a moment.'
   }
   return error instanceof Error ? error.message : String(error)
@@ -664,13 +674,14 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
   try {
     session = (await loadWorkOSAuthStore()).session
   } catch (error) {
-    if (error instanceof SecureJsonStoreTimeoutError) {
-      // The keychain was too slow to decrypt the stored session (Sentry:
-      // workos-auth:store-read-timeout, reported by the store hook). Answer
-      // "signed out" for THIS call only — nothing is cached or cleared, so a
-      // later getSession() retries the decrypt and recovers the session
-      // without the user re-authenticating.
-      authDebug('session:get', { authenticated: false, storeReadTimedOut: true })
+    if (error instanceof SecureJsonStoreTransientCryptoError) {
+      // The keychain was too slow or too unhealthy to decrypt the stored
+      // session (Sentry: workos-auth:store-read-timeout /
+      // workos-auth:store-decrypt-blocked, reported by the store hook).
+      // Answer "signed out" for THIS call only — nothing is cached or
+      // cleared, so a later getSession() retries the decrypt and recovers
+      // the session without the user re-authenticating.
+      authDebug('session:get', { authenticated: false, storeReadTransientFailure: true })
       return toPublicSession(null)
     }
     throw error

@@ -107,6 +107,7 @@ export type BrowserShortcutId =
   // Chat
   | 'chat.toggle-side-panel'
   | 'chat.close-side-panel'
+  | 'chat.focus-composer'
   | 'chat.attach-project'
   | 'chat.copy-branch'
   // Bookmarks
@@ -183,7 +184,17 @@ export interface BrowserShortcutTriggerEvent {
   id: BrowserShortcutId
 }
 
+export interface BrowserTabShortcutFocusState {
+  /**
+   * Which focus tracker reported the state. Calls without a source predate
+   * per-source tracking and are treated as 'content-terminal'.
+   */
+  source?: 'content-terminal' | 'local-terminal'
+  terminal?: boolean
+}
+
 export const BROWSER_SHORTCUT_TRIGGER_CHANNEL = 'browser-shell:shortcut:trigger'
+export const BROWSER_SHORTCUT_RUN_CHANNEL = 'browser-shell:shortcut:run'
 export const BROWSER_KEYBINDINGS_UPDATED_CHANNEL = 'browser-shell:keybindings:updated'
 export const BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL = 'browser-shell:keybindings:get-snapshot'
 export const BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL = 'browser-shell:keybindings:set-shortcut'
@@ -193,6 +204,7 @@ export const BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL = 'browser-shell:ke
 export const BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL = 'browser-shell:keybindings:get-contentview-preload-path'
 export const BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL = 'browser-shell:chat-escape-shortcut:set'
 export const BROWSER_SHELL_FOCUS_HOST_CHANNEL = 'browser-shell:focus-host'
+export const BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL = 'browser-shell:tab-shortcut-focus:set'
 
 const profileSwitchEntries: BrowserShortcutDefinition[] = Array.from(
   { length: 9 },
@@ -215,6 +227,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'New Tab',
     description: 'Create a new tab.',
     category: 'file',
+    target: 'main',
     menu: { menuId: 'file', order: 10 },
   },
   {
@@ -239,6 +252,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Close Tab',
     description: 'Close the active tab.',
     category: 'file',
+    target: 'main',
     menu: { menuId: 'file', order: 20 },
   },
   {
@@ -342,6 +356,14 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Open or close the side chat for the active tab.',
     category: 'view',
     menu: { menuId: 'view', order: 37 },
+  },
+  {
+    id: 'chat.focus-composer',
+    accelerator: 'CommandOrControl+E',
+    label: 'Focus Chat Input',
+    description: 'Focus the chat input on the active chat tab.',
+    category: 'view',
+    menu: { menuId: 'view', order: 38 },
   },
   {
     id: 'chat.copy-branch',

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'path'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -52,6 +52,67 @@ const alias = buildSolViteAliases({
   includeChatUiSrcRegex: true,
 })
 
+/**
+ * Pages that split a heavy `main` module behind a tiny boot entry (currently
+ * the chat surface) get <link rel="modulepreload"> hints for the dynamic
+ * main chunk and its static dependency chain, so the browser starts fetching
+ * the app while the boot chunk is still parsing — hydration begins right
+ * behind first paint without blocking it.
+ */
+function preloadDynamicMainChunk(): Plugin {
+  return {
+    name: 'sol:preload-dynamic-main-chunk',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const html = bundle['index.html']
+      if (!html || html.type !== 'asset' || typeof html.source !== 'string') return
+
+      const chunks = Object.values(bundle).filter((item) => item.type === 'chunk')
+      const entryFileNames = new Set(
+        chunks.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName),
+      )
+      // Match by facade module (not chunk name): rollup can merge the app
+      // facade with another dynamic entry and name the chunk after it.
+      const mainChunk = chunks.find(
+        (chunk) =>
+          chunk.isDynamicEntry
+          && (chunk.facadeModuleId?.endsWith(`/internal-pages/${PAGE}/main.tsx`)
+            || chunk.moduleIds.some((id) => id.endsWith(`/internal-pages/${PAGE}/main.tsx`))),
+      )
+      if (!mainChunk) return
+
+      const byFileName = new Map(chunks.map((chunk) => [chunk.fileName, chunk]))
+      const preloadFiles: string[] = []
+      const styleFiles: string[] = []
+      const queue: string[] = [mainChunk.fileName]
+      const seen = new Set<string>()
+      while (queue.length > 0) {
+        const fileName = queue.shift() as string
+        if (seen.has(fileName) || entryFileNames.has(fileName)) continue
+        seen.add(fileName)
+        preloadFiles.push(fileName)
+        const chunk = byFileName.get(fileName)
+        for (const css of chunk?.viteMetadata?.importedCss ?? []) {
+          if (!styleFiles.includes(css)) styleFiles.push(css)
+        }
+        for (const dep of chunk?.imports ?? []) queue.push(dep)
+      }
+      if (preloadFiles.length === 0) return
+
+      const links = [
+        ...preloadFiles.map(
+          (fileName) => `    <link rel="modulepreload" crossorigin href="./${fileName}">`,
+        ),
+        ...styleFiles.map(
+          (fileName) => `    <link rel="preload" as="style" crossorigin href="./${fileName}">`,
+        ),
+      ].join('\n')
+      html.source = html.source.replace('</head>', `${links}\n  </head>`)
+    },
+  }
+}
+
 export default defineConfig({
   root: resolve(__dirname, `src/renderer/internal-pages/${PAGE}`),
   // Use relative asset URLs so the built HTML works under any scheme/host.
@@ -62,7 +123,12 @@ export default defineConfig({
     dedupe: [...SOL_VITE_DEDUPE],
   },
   define: rendererSentryDefines,
-  plugins: [react(), tailwindcss(), createSentrySourceMapPlugin(packageVersion)].filter(Boolean),
+  plugins: [
+    react(),
+    tailwindcss(),
+    preloadDynamicMainChunk(),
+    createSentrySourceMapPlugin(packageVersion),
+  ].filter(Boolean),
   worker: {
     format: 'es',
   },

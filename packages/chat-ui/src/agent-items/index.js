@@ -1,4 +1,5 @@
 export { AgentEventPayloadWrapper } from './AgentEventPayloadWrapper';
+export { BackgroundTasksStrip, } from './BackgroundTasksStrip';
 export { ContextCompactionDivider } from './ContextCompactionDivider';
 export { FileTreeView, isFileTreeContent } from './FileTreeView';
 export { LanguageIcon, detectLanguageFromPath, getLanguageIconComponent, getLanguageIconData, } from './languageIcon';

@@ -22,8 +22,10 @@ import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation
 import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { buildProfilePartition } from '@main/features/profiles/registry/partition'
 import { registerDownloadsForSession } from '@main/features/downloads/session'
+import { registerFilePreviewProtocolForProfile } from '@main/features/files/file-preview-protocol'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
 import { loadSolCoreExtensionForProfile } from '@main/features/sol-core-surfaces/loader'
+import { registerSolWebUiResourceBundlesForProfile } from '@main/features/sol-webui-resource-bundles/loader'
 import { writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
 import { writeImportedTabsArchive } from './imported-tabs-archive-store'
 
@@ -90,6 +92,20 @@ const BROWSER_IMPORT_SOURCE_LABELS: Record<BrowserImportSource, string> = {
   brave: 'Brave',
   safari: 'Safari',
   firefox: 'Firefox',
+}
+
+export async function prepareProfileBuiltIns(
+  profile: BrowserShellProfileRecord,
+): Promise<void> {
+  await registerFilePreviewProtocolForProfile(profile)
+  await registerSolWebUiResourceBundlesForProfile(profile)
+  await loadSolCoreExtensionForProfile(profile)
+}
+
+function startPreparingProfileBuiltIns(profile: BrowserShellProfileRecord): void {
+  void prepareProfileBuiltIns(profile).catch((error) => {
+    console.warn('[browser-shell:profiles] failed to prepare built-in Sol pages', error)
+  })
 }
 
 function normalizeProfileName(name?: string, fallback = 'Profile'): string {
@@ -399,7 +415,7 @@ function createOrImportProfileInternal(
     searchProvider,
   })
   registerDownloadsForSession(browserSession, record)
-  void loadSolCoreExtensionForProfile(record)
+  startPreparingProfileBuiltIns(record)
 
   const persistedProfile = registry.upsertProfile(record)
   writeImportedTabsArchive(persistedProfile.id, importedTabsPlan.archiveSnapshot)
@@ -423,7 +439,7 @@ export function enableChromeInternalPagesForProfile(
   const browserSession = session.fromPartition(profile.partition) as BrowserProfileSession
   const metadata = enableChromeInternalPages(browserSession, profile)
   registerDownloadsForSession(browserSession, profile)
-  void loadSolCoreExtensionForProfile(profile)
+  startPreparingProfileBuiltIns(profile)
   return registry.upsertProfile({
     ...profile,
     allowChromeHistory: metadata.allowChromeHistory ?? true,

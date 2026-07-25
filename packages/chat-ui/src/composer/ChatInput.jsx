@@ -12,6 +12,7 @@ import { ModelSelector } from './ModelSelector';
 import { PermissionSelector } from './PermissionSelector';
 import { PlanModeToggle } from './PlanModeToggle';
 import { ProviderSelector } from './ProviderSelector';
+import { PreSendNoticePanel } from './PreSendNoticePanel';
 import { QueuedMessagesPanel } from './QueuedMessagesPanel';
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
 import { TipTapEditor } from './TipTapEditor';
@@ -114,18 +115,46 @@ function nextSpeedToggleValue(value, options) {
         return null;
     return value === fastOption.id ? standardOption.id : fastOption.id;
 }
+/**
+ * Local mirror of a feature-driven value that resyncs during render whenever
+ * `syncKey` changes (render-phase state adjustment — React re-renders before
+ * committing). `next` is the value to sync to, or null to keep the local
+ * value (feature absent). Mirrors synced in effects land one commit after
+ * the props and paint stale values for a frame.
+ */
+function useFeatureMirroredValue(syncKey, next) {
+    const [value, setValue] = React.useState(next ?? '');
+    const [prevKey, setPrevKey] = React.useState(syncKey);
+    if (prevKey !== syncKey) {
+        setPrevKey(syncKey);
+        if (next !== null)
+            setValue(next);
+    }
+    return [value, setValue];
+}
 function RuntimeCycleLabel({ value, label, }) {
-    const [exitingLabel, setExitingLabel] = React.useState(null);
-    const previousLabelRef = React.useRef({ value, label });
+    const [current, setCurrent] = React.useState({ value, label });
+    const [exiting, setExiting] = React.useState(null);
+    // Derive the exiting label during render (not in an effect) so the old
+    // label's exit span and the new label's enter span land in the same
+    // commit. The enter animation starts at opacity 0, so an effect-driven
+    // exit painted one frame late reads as: blank slot, then the PREVIOUS
+    // value popping back at full opacity before rolling out.
+    if (current.value !== value) {
+        // Render-phase state adjustment; React re-renders before committing.
+        setExiting(current);
+        setCurrent({ value, label });
+    }
+    else if (current.label !== label) {
+        setCurrent({ value, label });
+    }
+    const exitingLabel = exiting?.label ?? null;
     React.useEffect(() => {
-        const previous = previousLabelRef.current;
-        previousLabelRef.current = { value, label };
-        if (previous.value === value)
+        if (!exiting)
             return undefined;
-        setExitingLabel(previous.label);
-        const timeoutId = window.setTimeout(() => setExitingLabel(null), 190);
+        const timeoutId = window.setTimeout(() => setExiting(null), 190);
         return () => window.clearTimeout(timeoutId);
-    }, [label, value]);
+    }, [exiting]);
     return (<span className="chat-input-thinking-level-label-slot">
       <span className="chat-input-thinking-level-label-sizer" aria-hidden="true">
         {label}
@@ -257,7 +286,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
+export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const lastEditorMutationAtRef = React.useRef(0);
@@ -272,6 +301,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const projectContextFeature = projectContext || undefined;
     const reviewFeature = review || undefined;
     const queueFeature = queue || undefined;
+    const preSendNoticeFeature = (preSendNotice && preSendNotice.visible) ? preSendNotice : undefined;
     const hasModelFeature = Boolean(modelFeature);
     const modelFeatureValue = modelFeature
         ? modelFeature.value ?? modelFeature.defaultValue ?? modelFeature.options[0]?.id ?? ''
@@ -284,18 +314,35 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             icon: option.icon ?? getProviderIcon(option.id),
         }));
     }, [providerFeature]);
-    const [providerValue, setProviderValue] = React.useState(providerFeature
+    // Feature-driven values mirror into local state so the controls can update
+    // optimistically on click; the mirrors resync DURING RENDER (render-phase
+    // state adjustment), not in effects. Effect-based mirrors update one commit
+    // after the props, which paints stale values for a frame whenever the
+    // runtime changes from outside — e.g. the thinking-level chip falling back
+    // to its first option ("Off") and the model chip rendering an empty label
+    // for a frame when the features first materialize on a new tab.
+    const [providerValue, setProviderValue] = useFeatureMirroredValue(providerFeature, providerFeature
         ? providerFeature.value ?? providerFeature.defaultValue ?? providerOptions.find((option) => !option.hidden)?.id ?? ''
-        : '');
-    const [permissionValue, setPermissionValue] = React.useState(permissionFeature
+        : null);
+    const [permissionValue, setPermissionValue] = useFeatureMirroredValue(permissionFeature, permissionFeature
         ? permissionFeature.value ?? permissionFeature.defaultValue ?? permissionFeature.options[0]?.id ?? ''
-        : '');
+        : null);
     const [modelValue, setModelValue] = React.useState(modelFeatureValue);
     const modelSelectionRef = React.useRef(null);
-    const [intelligenceValue, setIntelligenceValue] = React.useState(intelligenceFeature
+    const [prevModelSync, setPrevModelSync] = React.useState({ hasModelFeature, modelFeatureValue });
+    if (prevModelSync.hasModelFeature !== hasModelFeature || prevModelSync.modelFeatureValue !== modelFeatureValue) {
+        setPrevModelSync({ hasModelFeature, modelFeatureValue });
+        if (hasModelFeature) {
+            if (modelSelectionRef.current && modelSelectionRef.current.model !== modelFeatureValue) {
+                modelSelectionRef.current = null;
+            }
+            setModelValue(modelFeatureValue);
+        }
+    }
+    const [intelligenceValue, setIntelligenceValue] = useFeatureMirroredValue(intelligenceFeature, intelligenceFeature
         ? intelligenceFeature.value ?? intelligenceFeature.defaultValue ?? intelligenceFeature.options[0]?.id ?? ''
-        : '');
-    const [speedValue, setSpeedValue] = React.useState(speedFeature ? speedFeature.value ?? speedFeature.defaultValue ?? speedFeature.options[0]?.id ?? '' : '');
+        : null);
+    const [speedValue, setSpeedValue] = useFeatureMirroredValue(speedFeature, speedFeature ? speedFeature.value ?? speedFeature.defaultValue ?? speedFeature.options[0]?.id ?? '' : null);
     const [isEditorFocused, setIsEditorFocused] = React.useState(false);
     const [shortProviderText, setShortProviderText] = React.useState(true);
     const [hideElementPicker, setHideElementPicker] = React.useState(false);
@@ -304,38 +351,6 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const [hideAgentText, setHideAgentText] = React.useState(false);
     const [compactRuntimeControls, setCompactRuntimeControls] = React.useState(false);
     const [dismissedPlanPromptValue, setDismissedPlanPromptValue] = React.useState(null);
-    React.useEffect(() => {
-        if (!providerFeature)
-            return;
-        const nextProviderValue = providerFeature.value ?? providerFeature.defaultValue ?? providerOptions.find((option) => !option.hidden)?.id ?? '';
-        setProviderValue(nextProviderValue);
-    }, [providerFeature, providerOptions]);
-    React.useEffect(() => {
-        if (!permissionFeature)
-            return;
-        const nextPermissionValue = permissionFeature.value ?? permissionFeature.defaultValue ?? permissionFeature.options[0]?.id ?? '';
-        setPermissionValue(nextPermissionValue);
-    }, [permissionFeature]);
-    React.useEffect(() => {
-        if (!hasModelFeature)
-            return;
-        if (modelSelectionRef.current && modelSelectionRef.current.model !== modelFeatureValue) {
-            modelSelectionRef.current = null;
-        }
-        setModelValue(modelFeatureValue);
-    }, [hasModelFeature, modelFeatureValue]);
-    React.useEffect(() => {
-        if (!intelligenceFeature)
-            return;
-        const nextValue = intelligenceFeature.value ?? intelligenceFeature.defaultValue ?? intelligenceFeature.options[0]?.id ?? '';
-        setIntelligenceValue(nextValue);
-    }, [intelligenceFeature]);
-    React.useEffect(() => {
-        if (!speedFeature)
-            return;
-        const nextValue = speedFeature.value ?? speedFeature.defaultValue ?? speedFeature.options[0]?.id ?? '';
-        setSpeedValue(nextValue);
-    }, [speedFeature]);
     React.useEffect(() => {
         const element = containerRef.current;
         if (!element)
@@ -664,14 +679,14 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     };
     const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature}/> : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
-    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator);
+    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
         : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150';
     const runtimeControls = (<>
       {modelFeature && modelFeature.options.length >= 1 ? (<div className="min-w-0 shrink-0">
-          <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} intelligence={intelligenceFeature && !groupedModelPicker
+          <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} defaultModel={modelFeature.defaultModel} intelligence={intelligenceFeature && !groupedModelPicker
                 ? {
                     value: intelligenceValue,
                     options: intelligenceFeature.options,
@@ -683,7 +698,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                     options: speedFeature.options,
                     onChange: handleSpeedChange,
                 }
-                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
+                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onDefaultModelChange={modelFeature.onDefaultModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
         </div>) : null}
       {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed}/>) : null}
       {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon bars={thinkingLevelBarCount(intelligenceValue, intelligenceFeature.options)}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}
@@ -693,6 +708,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
       {hasComposerOverlay ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
           <div className="flex flex-col">
             {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}
+            {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature}/> : null}
             {queuedMessagesPanel}
             {showGeneratingIndicator ? (<GeneratingIndicator isStreaming={isStreaming} onStop={onStop}/>) : null}
           </div>

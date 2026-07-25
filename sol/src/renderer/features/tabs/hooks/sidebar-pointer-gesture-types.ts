@@ -33,6 +33,7 @@ export type MutableRef<T> = {
 }
 
 export type SidebarPointerMoveFrame = {
+  benchmarkSample: import('@renderer/features/tabs/lib/sidebar-drag-frame-benchmark').SidebarDragFrameBenchmarkSample | null
   clientX: number
   clientY: number
   pointerId: number
@@ -69,6 +70,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   ) => Promise<void>
   clearSidebarBlockReorderPreview: () => void
   clearSidebarDragScene: () => void
+  clearSidebarDragGhostLanding: () => void
   clearSidebarPinnedRuntimePreview: () => void
   clearSidebarRuntimeReorderPreview: () => void
   clearPendingGroupDrop: () => void
@@ -78,7 +80,10 @@ export type UseSidebarPointerGestureControllerOptions = {
     pointerId: number
     timeoutId: number
   } | null>
-  commitPendingGroupDrop: (tabId: number) => void
+  commitPendingGroupDrop: (
+    tabId: number,
+    options?: { onBeforeAuthoritativeSnapshotFold?: () => void },
+  ) => Promise<boolean>
   commitTabGroupTearOut: (previewSessionId: string, groupId: string) => Promise<void>
   commitTabTearOut: (previewSessionId: string, tabId: number) => Promise<void>
   computeSidebarBlockTargetIndex: (
@@ -123,6 +128,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   discardTabTearOutPrime: () => Promise<void>
   holdNormalRowsForPinnedTabHandoff: () => void
   dragBoundaryLineCacheRef: MutableRef<Map<string, number>>
+  dragGestureGenerationRef: MutableRef<number>
   dragSessionRef: MutableRef<SidebarTabDragSession | null>
   findCollapsedGroupTitleAtPointer: (clientY: number) => string | null
   groupDragSessionRef: MutableRef<SidebarGroupDragSession | null>
@@ -219,6 +225,7 @@ export type UseSidebarPointerGestureControllerOptions = {
     },
   ) => void
   settleSidebarRuntimeReorderPreviewAfterCommit: () => void
+  settleSidebarDragGhostToTarget: (targetRect: ScreenRect | null) => Promise<boolean>
   setActiveTab: (tabId: number) => Promise<void>
   setDragSourceGroupPlaceholder: Dispatch<SetStateAction<SidebarSourceGroupPlaceholder | null>>
   setDraggingGroupVisual: Dispatch<SetStateAction<{ groupId: string; offsetY: number } | null>>
@@ -232,7 +239,13 @@ export type UseSidebarPointerGestureControllerOptions = {
   setTabPinned: (
     tabId: number,
     pinned: boolean,
-    options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
+    options?: {
+      anchorPosition?: 'after' | 'before'
+      anchorTabId?: number | null
+      index?: number | null
+      order?: readonly number[]
+      preserveOrder?: boolean
+    },
   ) => void
   setRendererDragGhost: Dispatch<SetStateAction<SidebarRendererDragGhost | null>>
   setReorderingTabId: Dispatch<SetStateAction<number | null>>

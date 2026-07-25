@@ -19,10 +19,8 @@ import {
   createMacNativeSettingsBridge,
 } from '@main/features/settings/native-settings-bridge'
 
-import {
-  discoverBrowserImports,
-  refreshDiaPinnedTabsForSelectedProfiles,
-} from './browser-import-discovery'
+import { refreshDiaPinnedTabsForSelectedProfiles } from './browser-import-discovery'
+import { discoverBrowserImportsInBackground } from './browser-import-discovery-background.ts'
 import { runBrowserImport } from './browser-import-orchestrator'
 import { prepareBrowserSecretImportAccess } from './browser-secret-import'
 import {
@@ -244,6 +242,21 @@ function importedProfileForSource(
   )?.profile ?? null
 }
 
+async function showBrowserImportFailureIfNeeded(result: BrowserImportRunResult): Promise<void> {
+  const failedCount = result.profiles.filter((entry) => entry.profile === null).length
+  if (failedCount === 0) return
+
+  const succeededCount = result.profiles.length - failedCount
+  const allFailed = succeededCount === 0
+  await dialog.showMessageBox({
+    type: allFailed ? 'error' : 'warning',
+    message: allFailed ? 'Browser import failed' : 'Some browser profiles could not be imported',
+    detail: allFailed
+      ? 'Sol could not import the selected browser data. Verify the selected browser profile or Safari export and try again.'
+      : `${failedCount} of ${result.profiles.length} selected browser profiles could not be imported. The remaining profiles were imported successfully.`,
+  })
+}
+
 function prioritizeImportedProfiles(
   profiles: readonly BrowserShellProfileRecord[],
   preferredProfile: BrowserShellProfileRecord | null,
@@ -440,7 +453,7 @@ export async function runChromeBrowserImportWizard(
 export async function runBrowserImportWizard(
   options: BrowserImportWizardOptions = {},
 ): Promise<BrowserShellProfileRecord[]> {
-  const discovered = options.discovered ?? discoverBrowserImports()
+  const discovered = options.discovered ?? await discoverBrowserImportsInBackground()
   if (discovered.profiles.length === 0) {
     await dialog.showMessageBox({
       type: 'info',
@@ -628,6 +641,7 @@ export async function runBrowserImportWizard(
   const importedProfiles = importResult.profiles
     .map((entry) => entry.profile)
     .filter((profile): profile is BrowserShellProfileRecord => profile !== null)
+  await showBrowserImportFailureIfNeeded(importResult)
   const preferredImportedProfile = importedProfileForSource(
     importResult,
     preferredSelectedProfile,

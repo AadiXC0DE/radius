@@ -1,0 +1,503 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+const workspaceRoot = resolve(repoRoot, '..')
+
+function readRepoFile(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+function readWorkspaceFile(path: string): string {
+  return readFileSync(resolve(workspaceRoot, path), 'utf8')
+}
+
+function sliceBetween(source: string, startMarker: string, endMarker: string): string {
+  const start = source.indexOf(startMarker)
+  assert.notEqual(start, -1, `missing start marker: ${startMarker}`)
+  const end = source.indexOf(endMarker, start)
+  assert.notEqual(end, -1, `missing end marker: ${endMarker}`)
+  return source.slice(start, end)
+}
+
+test('native stream returns a compact create ack before the deferred canonical notification', () => {
+  const main = readRepoFile('src/main/index.ts')
+  const create = sliceBetween(
+    main,
+    'function createNativeBlankBrowserTabs',
+    'let nativeNewTabShortcutFallbackLogged',
+  )
+  assert.match(create, /deferCurrentWindowNotification: true/)
+  assert.match(create, /resultMode: 'webContentsHandleIds'/)
+
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  assert.match(holder, /options\.defer_current_window_notification/)
+  assert.match(holder, /NotifyCurrentWindowTabMutationAck\([\s\S]{0,180}"create"/)
+  assert.match(holder, /PostTask\([\s\S]{0,180}notify_current_window/)
+  assert.match(holder, /const bool batch_lazy_model_mirror =/)
+  assert.match(holder, /batch_lazy_model_mirror_wc_ids\.push_back\(wc_id\)/)
+  assert.match(holder, /if \(!batch_lazy_model_mirror_wc_ids\.empty\(\)\)[\s\S]{0,1800}MirrorTabStripModelStateToHolders/)
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  assert.match(service, /IsAckCoveredCompactCurrentWindowCause/)
+  assert.match(service, /CurrentWindowPayloadDetailMode::kCompactAckCoveredCanonical/)
+  assert.match(service, /if \(!compact_ack_covered_canonical\) \{[\s\S]{0,180}CurrentWindowTabStatesJson/)
+  const mojom = readWorkspaceFile(
+    'electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom',
+  )
+  assert.match(mojom, /affected_wc_ids,[\s\S]{0,80}ordered_wc_ids/)
+  assert.ok(
+    mojom.indexOf('OnCurrentWindowTabMutationAck') <
+      mojom.indexOf('OnCurrentWindowWebContentsChanged'),
+    'compact ack and canonical snapshot share one ordered associated event stream',
+  )
+})
+
+test('Sol create ack projection is incremental and the observer echo only converges revisions', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const ack = sliceBetween(
+    runtime,
+    'const adoptNativeTabMutationAck = React.useCallback',
+    'const adoptNativeNewTabShortcutAppend = React.useCallback',
+  )
+  assert.match(ack, /projectCreatedTabs\(/)
+  assert.match(ack, /ack\.orderedTabIds/)
+  assert.match(ack, /acceptedBeforeIds = nativeSnapshotKnownRef\.current/)
+  assert.match(ack, /tabSlotsFromTabIds\(orderedTabIds/)
+  assert.match(ack, /resolveMissing: false/)
+  assert.match(ack, /newlyActiveTabIds/)
+  assert.match(ack, /tabFromNativeSnapshotState\(/)
+  assert.match(ack, /onCurrentWindowTabMutationAck/)
+  assert.match(ack, /nativeTabMutationAck\.create\.activeCommitEnqueued/)
+  assert.match(ack, /nativeTabMutationAck\.create\.commitEnqueued/)
+  assert.doesNotMatch(ack, /syncTabs\(/)
+  assert.doesNotMatch(ack, /flushSync\(/)
+  assert.doesNotMatch(ack, /React\.startTransition\(/)
+  assert.doesNotMatch(ack, /getCurrentWindowWebContentsHandlesById\(\s*newTabIds/)
+
+  const observer = sliceBetween(
+    runtime,
+    'const adoptNativeNewTabShortcutAppend = React.useCallback',
+    'const scheduleDeferredNativeLayoutSync = React.useCallback',
+  )
+  assert.match(observer, /pendingNativeCreateAckTabIdsRef/)
+  assert.match(observer, /nativeWindowChanged\.createAckConverged/)
+  assert.match(runtime, /nativeWindowSnapshot\.createAckCanonicalFolded/)
+})
+
+test('blank newtab focus uses one durable intent instead of retry timers', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const focus = sliceBetween(
+    runtime,
+    'const scheduleBlankTabAddressBarFocus = React.useCallback',
+    'const managerConfig = {',
+  )
+  assert.match(focus, /requestAddressBarFocus\(targetTabId\)/)
+  assert.doesNotMatch(focus, /setTimeout/)
+  assert.doesNotMatch(focus, /RETRY_DELAYS/)
+  assert.doesNotMatch(runtime, /scheduleWarmNewtabGuestFocus/)
+
+  const warmAdopt = sliceBetween(
+    runtime,
+    'const adoptWarmNewtabSurfaceNow = React.useCallback',
+    'const createTab = React.useCallback',
+  )
+  assert.match(warmAdopt, /scheduleBlankTabAddressBarFocus\(handle\.id, \{ traceId: 'warm-newtab-adopt' \}\)/)
+  assert.doesNotMatch(warmAdopt, /cancelActiveAddressBarForTabLifecycle\('warm-newtab-adopt'\)/)
+  assert.doesNotMatch(warmAdopt, /focusContentViewGuest/)
+
+  const addressBar = readRepoFile('src/renderer/features/navigation/components/address-bar.tsx')
+  assert.match(addressBar, /consumeAddressBarFocusIntent\(currentActiveTabId, intent\.requestId\)/)
+  assert.match(addressBar, /subscribeAddressBarFocusIntent/)
+  assert.match(addressBar, /peekAddressBarFocusIntent\(\)/)
+  assert.match(addressBar, /focusAddressBar\(\)\.then\(\(focused\)/)
+  assert.match(addressBar, /const openedNativeOmnibar = await handleNativeOmnibar/)
+  assert.match(addressBar, /isOmnibarOverlayAvailable/)
+  assert.match(addressBar, /input\.focus\(\{ preventScroll: true \}\)/)
+
+  const nativeBridge = readRepoFile('src/main/features/navigation/native-omnibar-overlay-bridge.ts')
+  assert.match(nativeBridge, /join\(process\.cwd\(\), moduleRelativePath\)/)
+})
+
+test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const close = sliceBetween(
+    runtime,
+    'const closeActiveTab = React.useCallback',
+    'closeBrowserTabFromInternalPageRef.current',
+  )
+  assert.match(runtime, /const CLOSE_ACTIVE_BURST_ENABLED = false/)
+  assert.match(close, /manager\.requestCloseActiveTab\(/)
+  assert.match(close, /closeActiveTab\.nativeSuccessor/)
+
+  const adoption = sliceBetween(
+    runtime,
+    'const adoptNativeCloseSnapshot = React.useCallback',
+    'const closeTab = React.useCallback',
+  )
+  assert.match(adoption, /projectClosedTabs\(/)
+  assert.match(adoption, /removeTabFromSlots\(/)
+  assert.doesNotMatch(adoption, /syncTabs\(/)
+  assert.doesNotMatch(adoption, /tabSlotsFromTabIds\(/)
+  assert.doesNotMatch(adoption, /flushSync\(/)
+
+  const mojom = readWorkspaceFile(
+    'electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom',
+  )
+  const nativeContract = sliceBetween(
+    mojom,
+    'CloseFastIfNoBeforeUnload',
+    '[Sync] CloseTabsFastIfNoBeforeUnload',
+  )
+  assert.doesNotMatch(nativeContract, /\[Sync\]/)
+  assert.match(nativeContract, /active_wc_id,[\s\S]*revision,[\s\S]*layout_revision/)
+  assert.match(nativeContract, /service_total_ms,[\s\S]*native_mutation_ms,[\s\S]*ack_state_ms/)
+  assert.doesNotMatch(nativeContract, /array<int32> wc_ids/)
+  assert.doesNotMatch(nativeContract, /layout_json/)
+  assert.doesNotMatch(nativeContract, /tab_states_json/)
+
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  const nativeClose = sliceBetween(
+    service,
+    'WebContentsServiceImpl::CommitFastCurrentWindowTabClose',
+    'void WebContentsServiceImpl::CloseTabsFastIfNoBeforeUnload',
+  )
+  assert.match(nativeClose, /IncrementCurrentWindowRevisionForEmbedder/)
+  assert.match(nativeClose, /ScheduleCompactMutationCanonicalSnapshot/)
+  assert.match(nativeClose, /service_total_ms/)
+  assert.match(nativeClose, /native_mutation_ms/)
+  assert.doesNotMatch(nativeClose, /EmitCurrentWindowWebContentsChanged/)
+  assert.doesNotMatch(nativeClose, /CollectCurrentWindowWebContentsPayload/)
+
+  const compactCanonical = sliceBetween(
+    service,
+    'void ScheduleCompactMutationCanonicalSnapshot',
+    '}  // namespace',
+  )
+  assert.match(compactCanonical, /PostDelayedTask/)
+  assert.match(compactCanonical, /kCurrentWindowStateCoalesceDelay/)
+  assert.match(compactCanonical, /ScheduledCurrentWindowNotificationTokens/)
+
+  const nativeBinding = readWorkspaceFile(
+    'electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc',
+  )
+  const closeBinding = sliceBetween(
+    nativeBinding,
+    'v8::Local<v8::Promise> CloseFastIfNoBeforeUnload_',
+    'v8::Local<v8::Value> CloseTabsFastIfNoBeforeUnload_',
+  )
+  assert.match(closeBinding, /service_->CloseFastIfNoBeforeUnload\(/)
+  assert.match(closeBinding, /ResolveWithValue\(/)
+
+  const browserWindow = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
+  )
+  assert.match(browserWindow, /closeBrowserTabFastIfNoBeforeUnload/)
+  assert.match(browserWindow, /CommitFastCurrentWindowTabClose/)
+
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  const release = sliceBetween(
+    holder,
+    'void WebContentsHolder::Release(',
+    'void WebContentsHolder::Destroy(',
+  )
+  assert.match(release, /!holder->stashed_for_live_restore_/)
+  const liveRestoreStash = sliceBetween(
+    holder,
+    'bool WebContentsHolder::StashForLiveRestoreClose(',
+    'void WebContentsHolder::ResolveCloseRequest(',
+  )
+  assert.doesNotMatch(liveRestoreStash, /refcount_ = 0/)
+  const restoreWindowSession = sliceBetween(
+    holder,
+    'WebContentsHolder::RestoreWindowSession(',
+    'void WebContentsHolder::ResolveCloseRequest(',
+  )
+  assert.match(holder, /BrowserContextForPartition\(/)
+  assert.match(restoreWindowSession, /restore_browser_context/)
+  assert.match(restoreWindowSession, /GetBrowserContext\(\) !=\s*restore_browser_context/)
+
+  const tabManager = readRepoFile('src/renderer/features/tabs/runtime/tab-manager.ts')
+  assert.match(tabManager, /closeNativeActiveTabFast/)
+  assert.match(tabManager, /browser-window-ipc/)
+  assert.match(tabManager, /projectCompactNativeCloseAck/)
+
+  const preload = readRepoFile('src/preload/lib/browser-shell.ts')
+  assert.match(preload, /NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL/)
+  assert.match(preload, /ipcRenderer\.invoke/)
+  assert.match(preload, /NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT/)
+  assert.doesNotMatch(preload, /native-active-tab:close-fast-sync/)
+
+  const shortcuts = readRepoFile('src/shared/shortcuts/contracts.ts')
+  assert.match(shortcuts, /id: 'tabs\.close'[\s\S]*?target: 'main'/)
+
+  const main = readRepoFile('src/main/index.ts')
+  assert.match(main, /closeNativeActiveTabForShortcut/)
+  assert.match(main, /main\.shortcut\.tabs\.close/)
+  assert.match(main, /tab\.focused === true/)
+  assert.match(main, /webContentsHandleId/)
+  assert.match(main, /NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT/)
+
+  const runtimeSource = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  assert.match(runtimeSource, /adoptMainNativeCloseCommit/)
+  assert.match(runtimeSource, /main-native-close-shortcut/)
+})
+
+test('tab mutation benchmark applies identical gates to dev and packaged runtimes', () => {
+  const benchmark = readRepoFile('scripts/sol-multitab-benchmark.mjs')
+  assert.match(benchmark, /--packaged-app <path>/)
+  assert.match(benchmark, /seedPackagedBenchmarkUserData/)
+  assert.match(benchmark, /SOL_SECURE_JSON_STORE_ALLOW_PACKAGED_PLAINTEXT_READ/)
+  assert.match(benchmark, /runtimeKind: packagedExecutable \? 'package' : 'diagnostic'/)
+  assert.match(benchmark, /target\.url\.startsWith\('file:'\)/)
+  assert.match(benchmark, /maxNewtabFocusFrameP95Ms \?\?= TAB_COMMAND_FRAME_P95_BUDGET_MS/)
+  assert.match(benchmark, /maxCloseFrameP95Ms \?\?= TAB_COMMAND_FRAME_P95_BUDGET_MS/)
+  assert.match(benchmark, /maxBlockedCloseFailures \?\?= 0/)
+})
+
+test('print-preview polling does not hydrate every native tab', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const poller = sliceBetween(
+    runtime,
+    'const hostNativePrintPreviewSurfaces = React.useCallback',
+    'React.useEffect(() => {\n    if (!enabled || !webContentsReady) return\n    const idleTimer',
+  )
+  assert.match(poller, /nativeSnapshotObservedStatesByIdRef\.current/)
+  assert.match(poller, /getCurrentWindowWebContentsHandlesById\(/)
+  assert.doesNotMatch(poller, /getCurrentWindowWebContentsHandles\(\)/)
+})
+
+test('deferred canonical snapshots cannot overwrite a newer accepted create order', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const scheduler = sliceBetween(
+    runtime,
+    'const scheduleDeferredSyncTabs = React.useCallback',
+    'const adoptNativeTabMutationAck = React.useCallback',
+  )
+  assert.match(scheduler, /deferredSnapshot\.revision < nativeSnapshotRevisionRef\.current/)
+  assert.match(scheduler, /orderedNumberListsEqual\([\s\S]*deferredSnapshot\.ids,[\s\S]*nativeSnapshotIdsRef\.current/)
+  assert.match(scheduler, /syncTabs\.deferredNativeSnapshotSuperseded/)
+})
+
+test('native membership resolves the tab model in the holder BrowserContext', () => {
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  const contextResolver = sliceBetween(
+    holder,
+    'BrowserWindowInterface* FindBrowserWindowInterfaceForEmbedderTabContext',
+    'std::optional<std::vector<int32_t>> ComputeTabStripModelOrderForEmbedder',
+  )
+  assert.match(contextResolver, /ComputeTabOrderForEmbedder\(embedder\)/)
+  assert.match(contextResolver, /candidate_contents->GetBrowserContext\(\)/)
+  assert.match(contextResolver, /FindRegisteredBrowserWindowsForContext/)
+  assert.match(contextResolver, /browser_window->GetSessionID\(\) == session_id/)
+
+  const resolver = sliceBetween(
+    holder,
+    'BrowserWindowInterface* GetBrowserWindowInterfaceForEmbedder',
+    'bool IsTabStripModelAuthoritativeForEmbedder',
+  )
+  assert.match(resolver, /FindBrowserWindowInterfaceForEmbedderTabContext/)
+  assert.doesNotMatch(resolver, /BrowserWindowInterface::FromSessionID/)
+})
+
+test('native create bursts batch extension projection without coalescing tab events', () => {
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  assert.match(
+    holder,
+    /PostTask\([\s\S]{0,1200}NotifyTabsCreated\(\s*restored_web_contents\)/,
+  )
+  assert.doesNotMatch(
+    holder,
+    /for \(int32_t wc_id : result\.restored_ids\)[\s\S]{0,500}NotifyTabCreated/,
+  )
+
+  const router = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/extensions/electron_extension_tab_event_router.cc',
+  )
+  const singleton = sliceBetween(
+    router,
+    'void ElectronExtensionTabEventRouter::NotifyTabCreated',
+    'void ElectronExtensionTabEventRouter::NotifyTabsCreated',
+  )
+  assert.match(singleton, /NotifyTabsCreated\(\{web_contents\}\)/)
+
+  const batch = sliceBetween(
+    router,
+    'void ElectronExtensionTabEventRouter::NotifyTabsCreated',
+    'void ElectronExtensionTabEventRouter::NotifyTabUpdated',
+  )
+  assert.equal(
+    batch.match(/GetExtensionTabsForBrowserContext/g)?.length,
+    1,
+    'each BrowserContext inventory is built once per create burst',
+  )
+  assert.equal(
+    batch.match(/RefreshExtensionWindowControllers/g)?.length,
+    1,
+    'window controllers are refreshed once per create burst',
+  )
+  assert.match(
+    batch,
+    /for \(content::WebContents\* contents : web_contents\)[\s\S]{0,1800}DispatchEvent\(browser_context, events::TABS_ON_CREATED/,
+  )
+  assert.match(batch, /WillDispatchTabCreatedEvent, info/)
+
+  const extensionObserver = readWorkspaceFile(
+    'electron-dev/src/extensions/browser/extension_web_contents_observer.cc',
+  )
+  assert.match(
+    extensionObserver,
+    /SessionTabHelper::FromWebContents\(web_contents\(\)\)[\s\S]{0,120}ListenToWindowIdChangesFrom\(helper\)/,
+  )
+  const chromiumPatchList = readWorkspaceFile(
+    'electron-dev/src/electron/patches/chromium/.patches',
+  )
+  assert.match(
+    chromiumPatchList,
+    /refactor_allow_extension_webcontentsobserver_after_sessiontabhelper\.patch/,
+  )
+})
+
+test('BrowserWindow snapshot serialization reads attached native identity in O(1)', () => {
+  const browserWindow = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
+  )
+  const identity = sliceBetween(
+    browserWindow,
+    'BrowserTabIdentity GetBrowserTabIdentity',
+    'BrowserTabMediaCaptureSnapshot BrowserTabMediaCaptureSnapshotFromWebContents',
+  )
+  assert.match(identity, /EnsureExtensionTabIdentity/)
+  assert.match(identity, /SessionTabHelper::FromWebContents/)
+  assert.match(identity, /helper->session_id\(\)/)
+  assert.match(identity, /helper->window_id\(\)/)
+  assert.doesNotMatch(identity, /GetExtensionTabInfoForWebContents/)
+  assert.doesNotMatch(identity, /GetExtensionTabsForBrowserContext/)
+})
+
+test('new-tab canonical reconciliation keeps native membership separate from sparse handles', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const handleResolver = sliceBetween(
+    runtime,
+    'function getCurrentWindowWebContentsHandlesById',
+    'function findPrintPreviewHandle',
+  )
+  assert.match(handleResolver, /rebindEventClient: options\.rebindEventClient \?\? false/)
+
+  const observer = sliceBetween(
+    runtime,
+    'const adoptNativeNewTabShortcutAppend = React.useCallback',
+    'const scheduleDeferredNativeLayoutSync = React.useCallback',
+  )
+  assert.match(observer, /Native IDs\/states define strip membership/)
+  assert.match(observer, /visibleCapabilityIds/)
+  assert.match(observer, /resolveVisibleHandles/)
+  assert.match(observer, /resolveMissing: false/)
+  assert.doesNotMatch(
+    observer,
+    /getCurrentWindowWebContentsHandlesById\(nativeIds, beforeHandles/,
+  )
+  assert.doesNotMatch(observer, /for \(const handle of nativeHandles\)/)
+})
+
+test('full snapshots can replace membership only from a complete native state tuple', () => {
+  const electronRuntime = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  const snapshotBuilder = sliceBetween(
+    electronRuntime,
+    'function createCurrentWindowSnapshot',
+    'function emitCurrentWindowSnapshot',
+  )
+  assert.match(snapshotBuilder, /const membershipComplete = Boolean\(/)
+  assert.match(snapshotBuilder, /nativeStatesById\.size === ids\.length/)
+  assert.match(snapshotBuilder, /ids\.every\(\(id\) => nativeStatesById\.has\(id\)\)/)
+
+  const storeProjection = sliceBetween(
+    electronRuntime,
+    'function updateTabStripStoreFromSnapshot',
+    'const tabStripStore =',
+  )
+  assert.match(storeProjection, /!snapshot\.membershipComplete/)
+  assert.match(storeProjection, /orderedCurrentWindowIdsEqual/)
+
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const snapshotObserver = sliceBetween(
+    runtime,
+    'const acceptSnapshotRevision =',
+    'const unsubscribe = getWebContentsNamespace().onCurrentWindowSnapshotChanged',
+  )
+  assert.match(snapshotObserver, /membershipSnapshotIncomplete/)
+  assert.match(snapshotObserver, /membershipSnapshotTooOld/)
+  assert.match(snapshotObserver, /nativeWindowSnapshot\.membershipReplacementRejected/)
+})
+
+test('manager snapshot sync cannot overwrite a create ACK that the native mirror has not observed', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const managerEffect = sliceBetween(
+    runtime,
+    'React.useEffect(() => {\n    const previousSnapshot = previousManagerSnapshotRef.current',
+    "React.useEffect(() => {\n    const activeDeferredNewtab",
+  )
+  assert.match(managerEffect, /pendingNativeCreateAckTabIdsRef\.current/)
+  assert.match(managerEffect, /tabStripStore\?\.getSnapshot\(\)\.ids/)
+  assert.match(managerEffect, /nativeCreateAckMirrorBehind/)
+  assert.match(managerEffect, /managerSnapshot\.nativeCreateAckMirrorBehindSkipped/)
+  assert.match(managerEffect, /requestAnimationFrame\(\(\) => \{[\s\S]*skipSyncForBehindNativeCreateAckMirror\('animation-frame'\)/)
+  assert.match(managerEffect, /return undefined/)
+
+  const metadataEffect = sliceBetween(
+    runtime,
+    'React.useEffect(() => {\n    const pendingCreateAckIds = pendingNativeCreateAckTabIdsRef.current',
+    'const setTabTitleOverride = React.useCallback',
+  )
+  assert.match(metadataEffect, /tabDisplayMetadata\.nativeCreateAckMirrorBehindSkipped/)
+  assert.match(metadataEffect, /reason: 'tab-display-metadata-version'/)
+})
+
+test('performance harness verifies replacement prewarm before a follow-up Cmd+T', () => {
+  const benchmark = readRepoFile('scripts/sol-multitab-benchmark.mjs')
+  assert.match(benchmark, /--blank-create-followup-delay-ms/)
+  assert.match(benchmark, /warmNewtab\.availability\.changed/)
+  assert.match(benchmark, /refillReadyBeforeCreate/)
+  assert.match(benchmark, /keeperReady/)
+  assert.match(benchmark, /outcome === 'adopted'/)
+})
+
+test('performance harness enforces resolver frame gates and tab-command correctness', () => {
+  const benchmark = readRepoFile('scripts/sol-multitab-benchmark.mjs')
+  assert.match(benchmark, /async function availablePort\(\)/)
+  assert.match(benchmark, /server\.listen\(0, '127\.0\.0\.1'/)
+  assert.doesNotMatch(benchmark, /function uniquePort\(/)
+  assert.match(benchmark, /TAB_COMMAND_FRAME_P95_BUDGET_MS = 50/)
+  assert.match(benchmark, /TAB_COMMAND_FRAME_P99_BUDGET_MS = 80/)
+  assert.match(benchmark, /maxBlankCreateFrameP95Ms \?\?= TAB_COMMAND_FRAME_P95_BUDGET_MS/)
+  assert.match(benchmark, /hostBlankCreate\.frameSummary\.p95Ms/)
+  assert.match(benchmark, /hostBlankCreate\.frameSummary\.p99Ms/)
+  assert.match(benchmark, /hostCloseActive\.frameSummary\.p95Ms/)
+  assert.match(benchmark, /hostCloseActive\.correctnessFailures/)
+  assert.match(benchmark, /hostNewTabFocus\.correctnessFailures/)
+  assert.match(benchmark, /--probe-recently-closed-restore/)
+  assert.match(benchmark, /hostRecentlyClosedRestore\.correctnessFailures/)
+  assert.match(benchmark, /restoredSameTabId/)
+  assert.match(benchmark, /missing required sample/)
+  assert.match(benchmark, /stressCloseActiveTabs/)
+  assert.match(benchmark, /macos-omnibox-overlay-probe\.swift/)
+  assert.match(benchmark, /addressBar\.nativeOmnibar\.start/)
+
+  const tabsContext = readRepoFile('src/renderer/features/tabs/context/tabs-context.tsx')
+  assert.match(tabsContext, /cardinalitySettled && closedTabSettled && successorSettled/)
+})

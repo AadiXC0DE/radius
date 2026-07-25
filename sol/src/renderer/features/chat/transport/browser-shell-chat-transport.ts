@@ -166,9 +166,11 @@ function imageAttachmentToSteerImage(attachment: ChatAttachment): SolSteerImage 
   if (!dataUrl) return null
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
   if (!match) return null
+  const mimeType = attachment.mimeType || match[1]
+  if (!mimeType.toLowerCase().startsWith('image/') || !match[1].toLowerCase().startsWith('image/')) return null
   return {
     type: 'image',
-    mimeType: attachment.mimeType || match[1],
+    mimeType,
     data: match[2],
   }
 }
@@ -734,7 +736,6 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
           textLength: text.length,
           imageCount: images?.length ?? 0,
         })
-        queue.push({ type: 'append-message', message })
         const steerStartedAt = nowMs()
         const response = await window.browserShell.chatTurnSteer({
           turnId: activeTurnId,
@@ -752,6 +753,10 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
         if (!response.ok) {
           throw new Error(response.error ?? 'Failed to steer chat turn')
         }
+        // Append the steer bubble only after the backend accepted the steer, so
+        // a rejected steer (turn ended; harness refused) leaves no orphan bubble
+        // when the caller re-delivers the message as a queued/next-turn send.
+        queue.push({ type: 'append-message', message })
       },
     })
     if (finished || options?.signal?.aborted) {
@@ -765,6 +770,8 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       requestId: activeRequestId,
       activeTurnIndex: resolveChatRequestActiveTurnIndex(request),
       sendStartedAt,
+      conversationId: context.identity.conversationId,
+      projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,
     })
     installTurnListeners(turnId)
     startResumePoll()

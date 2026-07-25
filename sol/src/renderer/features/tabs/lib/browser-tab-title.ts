@@ -24,7 +24,7 @@ export function getBrowserTabChromeDiffStats(
   tab: BrowserTabChromeDiffTitleLike | null | undefined,
 ): BrowserTabChromeDiffTitleLike['diffStats'] | undefined {
   if (tab?.displayTitleSource !== 'diff') return undefined
-  return tab.diffStats ?? null
+  return tab.diffStats ?? undefined
 }
 
 export function normalizeChatChromeTitle(label: string | null | undefined): string {

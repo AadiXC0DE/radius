@@ -94,7 +94,7 @@ test('page-popup renderer shell uses compact browser chrome without using sideba
   )
   assert.match(
     readSolSource('src/renderer/features/navigation/components/address-bar.tsx'),
-    /if \(isPagePopupChrome\) return false[\s\S]*nativeOmnibarOpenRef\.current/,
+    /if \(isPagePopupChrome\) \{[\s\S]*?return false[\s\S]*?\}[\s\S]*nativeOmnibarOpenRef\.current/,
   )
   assert.match(
     readSolSource('src/renderer/features/navigation/components/address-bar.tsx'),

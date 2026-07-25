@@ -58,6 +58,13 @@ function renderCommandWithBoldKeywords(command: string): React.ReactNode {
   })
 }
 
+/**
+ * Standalone command row. Collapsed it is a one-line row in the shared tool
+ * recipe (see Write/Subagent presentations: text-sm/leading-5, neutral gray,
+ * size-3.5 glyph at opacity-75, shimmer only while active) — the bordered
+ * card chrome exists only while the output disclosure is open. Clicking the
+ * row toggles the terminal output panel beneath it.
+ */
 export function TerminalToolPresentation({
   active,
   wasCancelled,
@@ -95,44 +102,45 @@ export function TerminalToolPresentation({
 
   const renderIcon = () => {
     if (isHovered && isExpanded) {
-      return <ChevronDown className="size-3.5 shrink-0 text-(--browser-chrome-icon)" />
+      return <ChevronDown className="size-3.5 shrink-0 text-current opacity-75" />
     }
 
     if (isHovered && !isExpanded) {
-      return <ChevronRight className="size-3.5 shrink-0 text-(--browser-chrome-icon)" />
+      return <ChevronRight className="size-3.5 shrink-0 text-current opacity-75" />
     }
 
     if (active) {
       return <GradientSpinner size={14} className="shrink-0 text-(--chat-browser-accent)" />
     }
     if (wasCancelled || hasError) {
-      return <CircleX className="size-3.5 shrink-0 text-(--browser-chrome-icon)" />
+      return <CircleX className="size-3.5 shrink-0 text-current opacity-75" />
     }
-    return <SquareTerminal className="size-3.5 shrink-0 text-(--browser-chrome-icon)" />
+    return <SquareTerminal className="size-3.5 shrink-0 text-current opacity-75" />
   }
 
   return (
     <div
-      className="overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs"
+      className="flex w-full flex-col text-neutral-400 dark:text-neutral-500"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
-      <header
-        className="flex cursor-pointer items-center gap-1.5 px-2 py-1.5 leading-3.5"
+      <button
+        type="button"
+        className="inline-flex w-fit max-w-full cursor-pointer items-center gap-1 self-start text-left leading-5"
         onClick={() => setIsExpanded(!isExpanded)}
       >
         {renderIcon()}
         <span
-          className="flex min-w-0 items-center gap-1 font-medium leading-3.5"
+          className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1 overflow-hidden truncate text-sm leading-5"
           style={active ? shimmerStyle : undefined}
         >
-          <span className="shrink-0 text-(--browser-chrome-icon)">{headerTitle}</span>
-          <span className="truncate font-normal text-(--browser-chrome-icon)">{command}</span>
+          <span className="shrink-0">{headerTitle}</span>
+          <span className="min-w-0 truncate">{command}</span>
         </span>
-      </header>
+      </button>
 
       {isExpanded && (
-        <div className="border-t border-(--chat-surface-border)">
+        <div className="mt-1 overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs">
           {active ? (
             <BoundedStreamView active maxHeight={200} className="px-2 py-1.5 scrollbar-hide">
               <div className="flex items-start gap-1.5 text-xs leading-snug">

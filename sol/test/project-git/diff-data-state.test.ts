@@ -89,7 +89,7 @@ function makeSuccessResponse(
 test('diff targets normalize branch state and create stable keys', () => {
   const branchTarget = createDiffTarget('/repo', 'branch', ' main ')
   const stagedTarget = createDiffTarget('/repo', 'staged', 'main')
-  const turnTarget = createDiffTarget('/repo', 'unstaged', 'main', ' turn-1 ')
+  const turnTarget = createDiffTarget('/repo', 'unstaged', 'main', ' turn-1 ', ' conversation-a ')
 
   assert.equal(branchTarget.kind, 'project')
   assert.equal(branchTarget.baseBranch, 'main')
@@ -97,12 +97,14 @@ test('diff targets normalize branch state and create stable keys', () => {
   assert.equal(turnTarget.kind, 'turn')
   assert.equal(turnTarget.mode, 'branch')
   assert.equal(turnTarget.baseBranch, null)
+  assert.equal(turnTarget.conversationId, 'conversation-a')
   assert.equal(turnTarget.turnId, 'turn-1')
   assert.equal(diffTargetsEqual(branchTarget, createDiffTarget('/repo', 'branch', 'main')), true)
   assert.equal(diffTargetsEqual(branchTarget, stagedTarget), false)
-  assert.equal(diffTargetsEqual(turnTarget, createDiffTarget('/repo', 'branch', null, 'turn-1')), true)
-  assert.equal(makeTargetKey(branchTarget), JSON.stringify(['project', '/repo', 'branch', 'main', '']))
-  assert.equal(makeTargetKey(turnTarget), JSON.stringify(['turn', '/repo', 'branch', '', 'turn-1']))
+  assert.equal(diffTargetsEqual(turnTarget, createDiffTarget('/repo', 'branch', null, 'turn-1', 'conversation-a')), true)
+  assert.equal(diffTargetsEqual(turnTarget, createDiffTarget('/repo', 'branch', null, 'turn-1', 'conversation-b')), false)
+  assert.equal(makeTargetKey(branchTarget), JSON.stringify(['project', '/repo', '', 'branch', 'main', '']))
+  assert.equal(makeTargetKey(turnTarget), JSON.stringify(['turn', '/repo', 'conversation-a', 'branch', '', 'turn-1']))
 })
 
 test('summary success materializes selected files and totals', () => {

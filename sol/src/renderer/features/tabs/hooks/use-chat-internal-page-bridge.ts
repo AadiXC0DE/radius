@@ -9,6 +9,7 @@ import {
   type InternalPageProfileStatePayload,
   type ProfileStateWebContents,
 } from '@renderer/features/tabs/hooks/use-profile-color-bridge'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useAppearance } from '@renderer/shared/hooks/use-appearance'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
@@ -29,6 +30,7 @@ type AppearanceWebContents = (InternalPageThemeWebContents & ProfileStateWebCont
 export function useChatInternalPageBridge({
   activeTab,
   activeWebContents,
+  tabs = [],
   browserTabs = [],
   openChatInCurrentTab,
   openChatSplit,
@@ -38,6 +40,8 @@ export function useChatInternalPageBridge({
 }: {
   activeTab: BrowserTab | null
   activeWebContents: WebContentsHandle | null
+  /** Every tab in the window — chat-page tabs get bridges even when inactive. */
+  tabs?: readonly BrowserTab[]
   browserTabs?: readonly BrowserShellHostBrowserTab[]
   openChatInCurrentTab: (
     options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
@@ -95,6 +99,8 @@ export function useChatInternalPageBridge({
   const deps: ChatCommandBridgeDeps = {
     openChatInCurrentTab,
     openChatSplit,
+    openDocked: host.openDocked,
+    activeBrowserViewContext: host.activeBrowserViewContext,
     openUrlInSplit,
     getWebContentsById,
     selectConversationForTab: host.selectConversationForTab,
@@ -120,26 +126,92 @@ export function useChatInternalPageBridge({
   }
   const depsRef = useLatestRef(deps)
 
-  const webContentsId = activeWebContents?.id ?? null
-  React.useEffect(() => {
-    debugHarnessSelection('chat-bridge:runtime-revision-refresh', {
-      webContentsId,
-      runtimeSelectionRevision: host.runtimeSelectionRevision,
+  const tabsRef = useLatestRef(tabs)
+
+  // Desired bridge set: the active tab's webContents (any internal page — the
+  // start composer lives on non-chat URLs too) PLUS every backgrounded tab
+  // hosting a chat page. A backgrounded chat page keeps queueing, draining,
+  // sending, and steering through its own bridge; tearing the bridge down on
+  // tab switch silently dropped every command those pages posted.
+  type DesiredBridge = { wc: ChatBridgeWebContents; tabId: number | null }
+  const desiredBridges: DesiredBridge[] = []
+  const seenWebContentsIds = new Set<number>()
+  if (activeWebContents) {
+    desiredBridges.push({
+      wc: activeWebContents as ChatBridgeWebContents,
+      tabId: activeTab?.tabId ?? null,
     })
-    refreshInstalledChatBridgeSnapshot(webContentsId)
-  }, [webContentsId, host.runtimeSelectionRevision])
+    seenWebContentsIds.add(activeWebContents.id)
+  }
+  for (const tab of tabs) {
+    const wc = getWebContentsById(tab.tabId)
+    if (!wc || seenWebContentsIds.has(wc.id)) continue
+    const wcUrl = (wc as { url?: string }).url ?? null
+    if (!isChatPageUrl(wcUrl) && !isChatPageUrl(tab.url)) continue
+    seenWebContentsIds.add(wc.id)
+    desiredBridges.push({ wc: wc as ChatBridgeWebContents, tabId: tab.tabId })
+  }
+  const desiredSignature = desiredBridges
+    .map((entry) => `${entry.wc.id}:${entry.tabId ?? ''}`)
+    .sort()
+    .join('|')
+  const desiredBridgesRef = useLatestRef(desiredBridges)
+
+  const installedBridgesRef = React.useRef(
+    new Map<number, { tabId: number | null; cleanup: () => void }>(),
+  )
 
   React.useEffect(() => {
-    const wc = activeWebContents as ChatBridgeWebContents | null
-    if (!wc) return
-    return installChatCommandBridge(
-      wc,
-      () => activeTabRef.current,
-      () => depsRef.current,
-    )
-    // The bridge lifetime is the webContents: re-install only on a tab switch.
-    // All volatile data is read via refs, so it must NOT depend on activeTab,
-    // the host maps, or the routing callbacks.
+    debugHarnessSelection('chat-bridge:runtime-revision-refresh', {
+      webContentsIds: [...installedBridgesRef.current.keys()],
+      runtimeSelectionRevision: host.runtimeSelectionRevision,
+    })
+    for (const webContentsId of installedBridgesRef.current.keys()) {
+      refreshInstalledChatBridgeSnapshot(webContentsId)
+    }
+  }, [desiredSignature, host.runtimeSelectionRevision])
+
+  React.useEffect(() => {
+    const installed = installedBridgesRef.current
+    const desired = desiredBridgesRef.current
+    const desiredIds = new Set(desired.map((entry) => entry.wc.id))
+    for (const [webContentsId, entry] of [...installed]) {
+      if (desiredIds.has(webContentsId)) continue
+      installed.delete(webContentsId)
+      entry.cleanup()
+    }
+    for (const { wc, tabId } of desired) {
+      const existing = installed.get(wc.id)
+      if (existing) {
+        // Same webContents, possibly a fresher tab mapping (e.g. the active
+        // entry learned its tab id after a null start).
+        existing.tabId = tabId ?? existing.tabId
+        continue
+      }
+      const entry: { tabId: number | null; cleanup: () => void } = {
+        tabId,
+        cleanup: () => {},
+      }
+      // Each bridge resolves ITS OWN tab fresh on every read: session
+      // resolution, snapshots, and seeds must follow this page's tab even
+      // when another tab is active.
+      const getTabForBridge = (): BrowserTab | null => {
+        if (entry.tabId !== null) {
+          return tabsRef.current.find((tab) => tab.tabId === entry.tabId) ?? null
+        }
+        return activeTabRef.current
+      }
+      entry.cleanup = installChatCommandBridge(wc, getTabForBridge, () => depsRef.current)
+      installed.set(wc.id, entry)
+    }
+    // Install/teardown diffs against the desired set; volatile data flows via
+    // refs, so this effect keys ONLY on the set signature — render churn and
+    // conversation switches never touch existing connections.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [webContentsId])
+  }, [desiredSignature])
+
+  React.useEffect(() => () => {
+    for (const entry of installedBridgesRef.current.values()) entry.cleanup()
+    installedBridgesRef.current.clear()
+  }, [])
 }

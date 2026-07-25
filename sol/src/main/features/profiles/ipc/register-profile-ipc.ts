@@ -13,13 +13,14 @@ import type {
   SetProfileColorInput,
 } from '@shared/profiles/contracts'
 
-import { discoverBrowserImports } from '@main/features/profiles/import/browser-import-discovery'
+import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { runBrowserImport } from '@main/features/profiles/import/browser-import-orchestrator'
 import {
   consumePendingImportedTabs,
   createProfile,
   importBrowserProfile,
   importChromeProfile,
+  prepareProfileBuiltIns,
 } from '@main/features/profiles/import/create-or-import-profile'
 import { pickBrowserProfileDirectory, pickChromeProfileDirectory } from '@main/features/profiles/import/chrome-profile-picker'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
@@ -67,18 +68,20 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
     return { profile: deps.decorateProfile?.(profile) ?? profile }
   })
 
-  ipcMain.handle(PROFILE_CREATE_CHANNEL, (_event, input?: CreateProfileInput): BrowserShellProfileRecord => {
+  ipcMain.handle(PROFILE_CREATE_CHANNEL, async (_event, input?: CreateProfileInput): Promise<BrowserShellProfileRecord> => {
     const profile = createProfile(input ?? {})
+    await prepareProfileBuiltIns(profile)
     deps.onProfilesChanged?.()
     return profile
   })
 
-  ipcMain.handle(PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL, (): DiscoverBrowserImportsResult => {
-    return discoverBrowserImports()
+  ipcMain.handle(PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL, (): Promise<DiscoverBrowserImportsResult> => {
+    return discoverBrowserImportsInBackground()
   })
 
-  ipcMain.handle(PROFILE_IMPORT_BROWSER_CHANNEL, (_event, input: ImportBrowserProfileInput): BrowserShellProfileRecord => {
+  ipcMain.handle(PROFILE_IMPORT_BROWSER_CHANNEL, async (_event, input: ImportBrowserProfileInput): Promise<BrowserShellProfileRecord> => {
     const profile = importBrowserProfile(input)
+    await prepareProfileBuiltIns(profile)
     deps.onProfilesChanged?.()
     return profile
   })
@@ -89,8 +92,9 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
     return result
   })
 
-  ipcMain.handle(PROFILE_IMPORT_CHANNEL, (_event, input: ImportChromeProfileInput): BrowserShellProfileRecord => {
+  ipcMain.handle(PROFILE_IMPORT_CHANNEL, async (_event, input: ImportChromeProfileInput): Promise<BrowserShellProfileRecord> => {
     const profile = importChromeProfile(input)
+    await prepareProfileBuiltIns(profile)
     deps.onProfilesChanged?.()
     return profile
   })

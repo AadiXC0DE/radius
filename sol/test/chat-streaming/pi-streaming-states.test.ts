@@ -182,8 +182,9 @@ test('Pi steering uses the active Sol turn and emits a visible steering event', 
   assert.match(mainSource, /ipcMain\.handle\(\s*CHAT_TURN_STEER_CHANNEL/)
   assert.match(preloadSource, /chatTurnSteer: \(request/)
   assert.match(turnServiceSource, /steerTurn\(request: BrowserShellChatTurnSteerRequest\)/)
-  // Steer emits the "Steered conversation" marker at submission; the renderer
-  // treats it as a collapsible work item (Codex steering model).
+  // Steer emits the "Steered conversation" marker once the harness accepted
+  // the message (steer-delivery contract); the renderer treats it as a
+  // collapsible work item (Codex steering model).
   assert.match(turnServiceSource, /appendServiceEvent\(active, 'system\.notice', \{\s*level: 'info',\s*message: 'Steered conversation',\s*display: 'status',\s*presentation: 'steering',\s*\}\)/)
   assert.doesNotMatch(turnServiceSource, /pendingSteerPivot/)
   assert.doesNotMatch(turnServiceSource, /steer-anchor/)
@@ -192,10 +193,22 @@ test('Pi steering uses the active Sol turn and emits a visible steering event', 
   assert.match(turnServiceSource, /!message && !request\.images\?\.length/)
   assert.match(turnServiceSource, /normalizeProviderImagesForPi\(request\.images\)/)
   assert.match(turnServiceSource, /const steeredMessage = \[message, \.\.\.normalizedImages\.sourceTextParts\]/)
-  assert.match(turnServiceSource, /steerPiRun\(active\.requestId, steeredMessage, normalizedImages\.images\)/)
-  assert.match(runnerSource, /export function steerPiRun/)
+  // Pi steers dispatch through the shared per-provider hook.
+  assert.match(turnServiceSource, /await this\.dispatchSteerToHarness\(active, steeredMessage, normalizedImages\.images\)/)
+  assert.match(turnServiceSource, /steerPiRun\(active\.requestId, message, images\)/)
+  assert.match(runnerSource, /export async function steerPiRun/)
   assert.match(managerSource, /type: 'steer_pi_turn'/)
+  assert.match(managerSource, /case 'pi_turn_steered'/)
+  assert.match(hostEntrySource, /type: 'pi_turn_steered'/)
   assert.match(hostEntrySource, /type: 'steer'/)
+  const steerFunctionStart = hostEntrySource.indexOf('function steerPiTurn(')
+  const steerFunctionEnd = hostEntrySource.indexOf('\nfunction resetIdlePiSessions(', steerFunctionStart)
+  const steerFunctionSource = hostEntrySource.slice(steerFunctionStart, steerFunctionEnd)
+  const rpcDispatchIndex = steerFunctionSource.indexOf('sendPiRpcCommand(session, {')
+  const acceptedAckIndex = steerFunctionSource.indexOf("type: 'pi_turn_steered'", rpcDispatchIndex)
+  assert.ok(rpcDispatchIndex > 0, 'Pi steer uses the response-tracked RPC command path')
+  assert.ok(acceptedAckIndex > rpcDispatchIndex, 'Pi reports acceptance only after the RPC resolves')
+  assert.match(steerFunctionSource, /sendPiRpcCommand\(session, \{[\s\S]*?\}\)\.then\(\(\) => \{[\s\S]*?type: 'pi_turn_steered'/)
   assert.match(hostEntrySource, /if \(run\.pendingFinalization\) \{[\s\S]*deferPiRunFinalization\(session, run, PI_CONTINUATION_FALLBACK_MS\)/)
   assert.match(transportSource, /type: 'append-message'/)
   assert.match(transportSource, /window\.browserShell\.chatTurnSteer/)

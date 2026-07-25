@@ -9,6 +9,7 @@ import type { WebContentsHandle } from '../runtime/tab-manager'
 export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
   executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
   internalPages?: {
+    getInfo?: () => unknown
     onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
     postMessage?: (channel: string, payload?: unknown) => void
     send?: (channel: string, payload?: unknown) => void

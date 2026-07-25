@@ -16,15 +16,19 @@ export const SIDEBAR_LAYOUT_METRICS = {
   groupBackgroundBottomPadding: 8,
   groupedHeight: 34,
   groupEmptyHeight: 34,
-  groupedLeftInset: 32,
+  groupedLeftInset: 40,
   groupedRightInset: 8,
+  groupedRowLeftInset: 32,
+  groupedRowRightInset: 6,
   groupedRowGap: 4,
-  groupListPaddingX: 8,
   groupSpacerHeight: 4,
   itemGap: 8,
   listGap: 4,
   listPaddingTop: 8,
+  listPaddingTopAfterPinned: 4,
   normalHeight: 34,
+  normalLeftInset: 8,
+  normalRightInset: 2,
   paddingX: 8,
   radius: 8,
   splitFaviconSize: 14,
@@ -38,6 +42,50 @@ export const SIDEBAR_LAYOUT_METRICS = {
 } as const
 
 export type SidebarLayoutMetrics = typeof SIDEBAR_LAYOUT_METRICS
+
+export function resolveSidebarListPaddingTop(hasPinnedContentBeforeList: boolean): number {
+  return hasPinnedContentBeforeList
+    ? SIDEBAR_LAYOUT_METRICS.listPaddingTopAfterPinned
+    : SIDEBAR_LAYOUT_METRICS.listPaddingTop
+}
+
+export function alignSidebarLayoutTopToRenderedList(
+  layoutTop: number,
+  renderedListPaddingTop: number,
+): number {
+  return layoutTop - SIDEBAR_LAYOUT_METRICS.listPaddingTop + renderedListPaddingTop
+}
+
+export function resolveSidebarTabHorizontalGeometry(input: {
+  base: 'group-row' | 'section'
+  baseWidth: number
+  baseX: number
+  shape: 'grouped' | 'normal'
+}): {
+  leftInset: number
+  rightInset: number
+  width: number
+  x: number
+} {
+  const usesGroupedRowBase = input.shape === 'grouped' && input.base === 'group-row'
+  const leftInset = input.shape === 'grouped'
+    ? usesGroupedRowBase
+      ? SIDEBAR_LAYOUT_METRICS.groupedRowLeftInset
+      : SIDEBAR_LAYOUT_METRICS.groupedLeftInset
+    : SIDEBAR_LAYOUT_METRICS.normalLeftInset
+  const rightInset = input.shape === 'grouped'
+    ? usesGroupedRowBase
+      ? SIDEBAR_LAYOUT_METRICS.groupedRowRightInset
+      : SIDEBAR_LAYOUT_METRICS.groupedRightInset
+    : SIDEBAR_LAYOUT_METRICS.normalRightInset
+
+  return {
+    leftInset,
+    rightInset,
+    width: Math.max(1, input.baseWidth - leftInset - rightInset),
+    x: input.baseX + leftInset,
+  }
+}
 
 export type SidebarRowLayout = {
   height: number

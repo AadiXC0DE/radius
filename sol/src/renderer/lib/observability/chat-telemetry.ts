@@ -52,6 +52,7 @@ const captureError = (
 
 export const browserShellChatTelemetry: ChatTelemetry = {
   onMessageSent(payload) {
+    window.browserShell.productAnalytics?.capture('sol_message_sent')
     counter('chat.message_sent', {
       hasAttachments: payload.hasAttachments,
       hasMentions: payload.hasMentions,

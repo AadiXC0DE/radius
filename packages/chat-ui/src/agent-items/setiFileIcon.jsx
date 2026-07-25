@@ -1,5 +1,5 @@
 import React from 'react';
-export const createSetiIcon = (char, baseScale = 1.5) => ({ className, size, fontSize: fontSizeOverride }) => {
+export const createSetiIcon = (char, baseScale = 1.5) => ({ className, color, size, fontSize: fontSizeOverride }) => {
     let fontSize = fontSizeOverride ?? `${baseScale}em`;
     if (fontSizeOverride !== undefined) {
         fontSize = fontSizeOverride;
@@ -19,6 +19,7 @@ export const createSetiIcon = (char, baseScale = 1.5) => ({ className, size, fon
         justifyContent: 'center',
         fontFamily: 'seti',
         fontSize,
+        color,
         lineHeight: 1,
         fontStyle: 'normal',
     };
@@ -90,8 +91,8 @@ const setiExtensionMap = {
     sql: { glyph: '\uE022', color: SETI_PINK },
     graphql: { glyph: '\uE03E', color: SETI_PINK },
     gql: { glyph: '\uE03E', color: SETI_PINK },
-    md: { glyph: '\uE060', color: SETI_BLUE },
-    mdx: { glyph: '\uE060', color: SETI_BLUE },
+    md: { glyph: '\uE04D', color: SETI_BLUE },
+    mdx: { glyph: '\uE04D', color: SETI_BLUE },
     txt: { glyph: '\uE04D', color: SETI_WHITE },
     csv: { glyph: '\uE01E', color: SETI_GREEN },
     toml: { glyph: '\uE019', color: SETI_GREY },
@@ -208,21 +209,34 @@ function getOrCreateSetiIcon(glyph) {
     return icon;
 }
 export function getSetiIconData(path) {
-    const defaultResult = { component: getOrCreateSetiIcon('\uE023'), colorClass: SETI_WHITE };
+    const defaultEntry = { glyph: '\uE023', color: SETI_WHITE };
+    const defaultResult = {
+        component: getOrCreateSetiIcon(defaultEntry.glyph),
+        colorClass: defaultEntry.color,
+        glyph: defaultEntry.glyph,
+    };
     if (!path)
         return defaultResult;
     const lower = path.toLowerCase();
     const fileName = lower.split(/[/\\]/).pop() || '';
     const filenameEntry = setiFilenameMap[fileName];
     if (filenameEntry) {
-        return { component: getOrCreateSetiIcon(filenameEntry.glyph), colorClass: filenameEntry.color };
+        return {
+            component: getOrCreateSetiIcon(filenameEntry.glyph),
+            colorClass: filenameEntry.color,
+            glyph: filenameEntry.glyph,
+        };
     }
     const lastDot = fileName.lastIndexOf('.');
     if (lastDot !== -1) {
         const extension = fileName.substring(lastDot + 1);
         const extensionEntry = setiExtensionMap[extension];
         if (extensionEntry) {
-            return { component: getOrCreateSetiIcon(extensionEntry.glyph), colorClass: extensionEntry.color };
+            return {
+                component: getOrCreateSetiIcon(extensionEntry.glyph),
+                colorClass: extensionEntry.color,
+                glyph: extensionEntry.glyph,
+            };
         }
     }
     return defaultResult;

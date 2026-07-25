@@ -1,3 +1,8 @@
+import {
+  enqueueRendererDebugLog,
+  serializeRendererDebugPayload,
+} from './renderer-debug-log-queue'
+
 const TAB_FLICKER_DEBUG_ENDPOINT =
   import.meta.env.VITE_SOL_TAB_FLICKER_DEBUG_URL?.trim() || 'http://127.0.0.1:7433/tab-flicker'
 const TAB_FLICKER_DEBUG_STORAGE_KEY = 'browser-shell:tab-flicker-debug'
@@ -33,12 +38,23 @@ export function logTabFlickerDebug(event: string, data: Record<string, unknown> 
     wallTime: new Date().toISOString(),
   }
 
-  console.info(`[tab-flicker-debug] ${JSON.stringify(payload)}`)
-
-  void fetch(TAB_FLICKER_DEBUG_ENDPOINT, {
-    body: JSON.stringify(payload),
-    headers: { 'content-type': 'text/plain' },
-    keepalive: true,
-    method: 'POST',
-  }).catch(() => undefined)
+  enqueueRendererDebugLog(() => {
+    const serialized = serializeRendererDebugPayload(payload)
+    if (!serialized) return
+    try {
+      console.info(`[tab-flicker-debug] ${serialized.json}`)
+    } catch {
+      // Debug logging must not affect tab presentation.
+    }
+    try {
+      void fetch(TAB_FLICKER_DEBUG_ENDPOINT, {
+        body: serialized.json,
+        headers: { 'content-type': 'text/plain' },
+        keepalive: true,
+        method: 'POST',
+      }).catch(() => undefined)
+    } catch {
+      // Debug transport failures are intentionally ignored.
+    }
+  })
 }

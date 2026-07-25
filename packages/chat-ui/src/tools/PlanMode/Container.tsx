@@ -8,9 +8,12 @@ export const PlanModeTool: React.FC<{ item: ToolItem; payload: any }> = ({ item 
   const { isGlobalStreaming, shimmerStyle } = useToolHostContext()
   const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming
 
+  // Enter/ExitPlanMode keep their canonical labels; a kind-declared plan row
+  // from another harness falls back to whatever label its normalizer stamped.
   const isEntering = item.toolName === 'EnterPlanMode'
-  const activeLabel = isEntering ? 'Entering plan mode' : 'Exiting plan mode'
-  const completedLabel = isEntering ? 'Entered plan mode' : 'Exited plan mode'
+  const isExiting = item.toolName === 'ExitPlanMode'
+  const activeLabel = isEntering ? 'Entering plan mode' : isExiting ? 'Exiting plan mode' : (item.label || 'Planning')
+  const completedLabel = isEntering ? 'Entered plan mode' : isExiting ? 'Exited plan mode' : (item.label || 'Planned')
 
   return (
     <InlineToolStatusView

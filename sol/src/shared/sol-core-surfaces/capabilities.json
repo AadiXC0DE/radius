@@ -27,9 +27,11 @@
       "newtab:ready",
       "newtab:clipboard-read-request",
       "newtab:open-url",
+      "newtab:open-url-in-tab",
       "newtab:open-url-in-split",
       "terminal:focus-changed",
       "terminal:command-running-changed",
+      "terminal:display-changed",
       "newtab:start-chat",
       "newtab:attach-files",
       "newtab:attach-project",
@@ -44,7 +46,8 @@
       "newtab:project-branch-checkout",
       "newtab:project-branch-create-checkout",
       "newtab:project-branch-commit-checkout",
-      "newtab:select-recent-project"
+      "newtab:select-recent-project",
+      "newtab:adopt-ack"
     ],
     "chatHost": [
       "chat:snapshot",
@@ -62,14 +65,20 @@
       "terminal:new-tab",
       "terminal:close-tab",
       "terminal:interrupt-command",
-      "newtab:clipboard-read-response"
+      "newtab:clipboard-read-response",
+      "newtab:adopt",
+      "newtab:adopt-commit"
     ],
     "terminalPage": [
       "newtab:open-url",
       "newtab:open-url-in-split",
       "terminal:focus-changed",
       "terminal:command-running-changed",
+      "terminal:display-changed",
       "terminal:close-browser-tab"
+    ],
+    "openUrlInTabPage": [
+      "newtab:open-url-in-tab"
     ],
     "terminalHost": [
       "terminal:focus",
@@ -161,6 +170,10 @@
         "workspace.removeRecent",
         "workspace.clearRecent"
       ],
+      "fs": [
+        "fs.read",
+        "fs.list"
+      ],
       "agent": [
         "agent.start",
         "agent.send",
@@ -168,7 +181,11 @@
         "agent.stop",
         "agent.resumeTurn",
         "agent.activeTurnForConversation",
-        "agent.hydrateConversation"
+        "agent.hydrateConversation",
+        "agent.resumeAdvice",
+        "agent.dismissResumeWarning",
+        "agent.getBackgroundTasks",
+        "agent.stopBackgroundTask"
       ],
       "projectGit": [
         "projectGit.status",
@@ -210,7 +227,10 @@
       "chat": [
         "chat.resumeTurn",
         "chat.activeTurnForConversation",
-        "chat.hydrateConversation"
+        "chat.hydrateConversation",
+        "chat.resumeAdvice",
+        "chat.dismissResumeWarning",
+        "chat.stopBackgroundTask"
       ]
     },
     "subscription": {
@@ -239,6 +259,7 @@
         "agent.turnEvents",
         "agent.turnEnd",
         "agent.turnStarted",
+        "agent.backgroundTasksChanged",
         "agent.onChanged"
       ],
       "projectGit": [
@@ -285,6 +306,50 @@
         "profilesMutate",
         "commands",
         "workspace",
+        "fs",
+        "agent",
+        "chat",
+        "terminal",
+        "skills"
+      ],
+      "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "tabs",
+        "windows",
+        "profiles",
+        "commands",
+        "workspace",
+        "agent",
+        "chat",
+        "terminal",
+        "skills"
+      ]
+    },
+    "newtab": {
+      "pageChannelGroups": [
+        "chatPage",
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "chatHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "views",
+        "tabsRead",
+        "tabsMutate",
+        "credentials",
+        "windowsRead",
+        "windowsMutate",
+        "profilesRead",
+        "profilesMutate",
+        "commands",
+        "workspace",
+        "fs",
         "agent",
         "chat",
         "terminal",
@@ -334,7 +399,8 @@
     },
     "diffs": {
       "pageChannelGroups": [
-        "solCoreApiPage"
+        "solCoreApiPage",
+        "openUrlInTabPage"
       ],
       "hostChannelGroups": [
         "baseHost",
@@ -366,6 +432,32 @@
         "workspace",
         "projectGit",
         "settings"
+      ]
+    },
+    "files": {
+      "pageChannelGroups": [
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "views",
+        "tabsRead",
+        "windowsMutate",
+        "windowsRead",
+        "fs",
+        "projectGit"
+      ],
+      "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "tabs",
+        "windows"
       ]
     }
   }

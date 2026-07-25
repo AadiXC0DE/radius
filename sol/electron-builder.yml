@@ -14,6 +14,18 @@ fileAssociations:
     name: PDF Document
     role: Viewer
     mimeType: application/pdf
+  - ext: png
+    name: PNG Image
+    role: Viewer
+    mimeType: image/png
+  - ext: mp4
+    name: MPEG-4 Video
+    role: Viewer
+    mimeType: video/mp4
+  - ext: m4v
+    name: M4V Video
+    role: Viewer
+    mimeType: video/x-m4v
 afterPack: scripts/normalize-mac-frameworks.cjs
 files:
   - out/**
@@ -102,6 +114,9 @@ asarUnpack:
   # first-party Sol core extension outside app.asar so session.extensions can
   # load its manifest, sol.json, and page assets in packaged builds.
   - 'out/sol-core-extension/**'
+  # The Electron fork serves first-party Sol WebUI pages through
+  # session.contentViewPages from normal filesystem paths.
+  - 'out/sol-webui-resources/**'
 mac:
   icon: resources/build/icons/sol-prod.icns
   target:

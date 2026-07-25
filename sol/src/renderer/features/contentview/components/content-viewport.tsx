@@ -93,6 +93,18 @@ export interface ContentViewRetainedPreviewHiddenDetail {
 }
 
 const SOL_CONTENTVIEW_BRANDING = resolveSolWebUiBranding()
+const CLEANSHOT_FOCUS_DEBUG_RUN_ID = 'cleanshot-input-focus-r1'
+
+function shouldLogContentViewportDebug(): boolean {
+  if (import.meta.env.VITE_SOL_VERBOSE_CONTENTVIEW_FOCUS_DEBUG === '1') {
+    return true
+  }
+  try {
+    return window.localStorage.getItem('sol:verbose-contentview-focus-debug') === '1'
+  } catch {
+    return false
+  }
+}
 
 function rectForDebug(element: Element | null | undefined) {
   if (!element) return null
@@ -129,7 +141,48 @@ function rendererViewportForDebug() {
   }
 }
 
-function logContentViewportDebug(_event: string, _data: Record<string, unknown> = {}) {}
+function summarizeElementForFocusDebug(element: Element | EventTarget | null | undefined) {
+  if (!element || !(element instanceof Element)) return null
+  return {
+    tag: element.tagName,
+    id: element.id || '',
+    className: typeof element.className === 'string' ? element.className.slice(0, 120) : '',
+  }
+}
+
+function focusDebugHypothesisForEvent(event: string): string {
+  if (event.includes('guest-page') || event.includes('console')) return 'H4'
+  if (event.includes('native') || event.includes('guest-')) return 'H2'
+  return 'H1'
+}
+
+function logContentViewportDebug(
+  event: string,
+  data: Record<string, unknown> = {},
+  hypothesisId = focusDebugHypothesisForEvent(event),
+) {
+  if (!shouldLogContentViewportDebug()) return
+  const payload = {
+    ...data,
+    activeElement: summarizeElementForFocusDebug(document.activeElement),
+    documentHasFocus: document.hasFocus(),
+    event,
+    href: window.location.href,
+    nowMs: Math.round(window.performance.now()),
+  }
+  try {
+    console.info(`[CV][${hypothesisId}] contentViewport.${event}`, payload)
+  } catch {
+    // Debug logging must not affect focus.
+  }
+  void window.browserShell?.debugLog?.({
+    runId: CLEANSHOT_FOCUS_DEBUG_RUN_ID,
+    hypothesisId,
+    location: `contentViewport.${event}`,
+    message: 'ContentViewport focus debug event',
+    data: payload,
+  }).catch(() => {})
+}
 
 type NativeContentViewProps = Omit<
   React.JSX.IntrinsicElements['contentview'],
@@ -140,6 +193,7 @@ export interface ContentViewportHandle {
   readonly element: BoundContentViewElement | null
   focus: () => boolean
   isBoundTo: (webContentsId: number) => boolean
+  syncViewportRect: () => boolean
 }
 
 export interface ContentViewportProps extends NativeContentViewProps {
@@ -160,6 +214,7 @@ export interface ContentViewportProps extends NativeContentViewProps {
     element: BoundContentViewElement,
     webContents: WebContentsLike,
   ) => void
+  bindDelayMs?: number
   onNativeRetainedPreviewHidden?: (
     detail: ContentViewRetainedPreviewHiddenDetail,
     element: BoundContentViewElement,
@@ -181,8 +236,20 @@ export function focusBoundContentViewport(
   webContentsId: number,
 ): boolean {
   const view = findBoundContentViewport(container, webContentsId)
-  if (!view || typeof view.focusGuest !== 'function') return false
-  return view.focusGuest()
+  if (!view || typeof view.focusGuest !== 'function') {
+    logContentViewportDebug('focusBoundContentViewport:unavailable', {
+      webContentsId,
+      hasView: Boolean(view),
+    }, 'H1')
+    return false
+  }
+  const focused = view.focusGuest()
+  logContentViewportDebug('focusBoundContentViewport:result', {
+    focused,
+    rect: rectForDebug(view),
+    webContentsId,
+  }, 'H1')
+  return focused
 }
 
 type ContentViewNativeAttributes = NativeContentViewProps & {
@@ -200,6 +267,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       onGuestFocus,
       onHtmlFullscreenChange,
       onNativeRetainedPreviewHidden,
+      bindDelayMs = 0,
       browserLogo = SOL_CONTENTVIEW_BRANDING.browserLogo,
       browserName = SOL_CONTENTVIEW_BRANDING.browserName,
       inputMode,
@@ -230,19 +298,41 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       setElement(elementRef.current)
     }, [])
 
+    useEffect(() => {
+      if (!element) return
+      element.setFirstMouseBehavior?.('focus-and-forward')
+    }, [element])
+
     useImperativeHandle(forwardedRef, () => ({
       get element() {
         return elementRef.current
       },
       focus: () => {
         const view = elementRef.current
-        if (!view || typeof view.focusGuest !== 'function') return false
-        return view.focusGuest()
+        if (!view || typeof view.focusGuest !== 'function') {
+          logContentViewportDebug('imperative-focus:unavailable', {
+            webContentsId: webContents.id,
+            hasView: Boolean(view),
+          }, 'H1')
+          return false
+        }
+        const focused = view.focusGuest()
+        logContentViewportDebug('imperative-focus:result', {
+          focused,
+          rect: rectForDebug(view),
+          webContentsId: webContents.id,
+        }, 'H1')
+        return focused
       },
       isBoundTo: (webContentsId: number) =>
         elementRef.current?.getBoundWebContentsId?.() === webContentsId ||
         elementRef.current?.webContents?.id === webContentsId,
-    }), [])
+      syncViewportRect: () => {
+        const view = elementRef.current
+        if (!view || typeof view.syncViewportRect !== 'function') return false
+        return view.syncViewportRect()
+      },
+    }), [webContents.id])
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
@@ -367,11 +457,17 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             rect: rectForDebug(view),
             currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
           })
-          recordBenchmarkEvent('contentViewport.bind.start', { webContentsId: webContents.id })
+          recordBenchmarkEvent('contentViewport.bind.start', {
+            currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            rect: rectForDebug(view),
+            webContentsId: webContents.id,
+            webContentsUrl: (webContents as { url?: string }).url ?? null,
+          })
           const startedAtMs = window.performance.now()
           const result = view.bindWebContents(webContents)
           recordBenchmarkDuration('contentViewport.bindWebContents', startedAtMs, {
             webContentsId: webContents.id,
+            webContentsUrl: (webContents as { url?: string }).url ?? null,
           })
           logContentViewportDebug('bind:returned', {
             webContentsId: webContents.id,
@@ -379,11 +475,22 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             hasPromise: Boolean(result && typeof result.then === 'function'),
             boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
           })
+          recordBenchmarkEvent('contentViewport.bind.returned', {
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            elapsedMs: window.performance.now() - startedAtMs,
+            hasPromise: Boolean(result && typeof result.then === 'function'),
+            webContentsId: webContents.id,
+          })
           if (cancelled || webContents.isDestroyed) {
             logContentViewportDebug('bind:cancelled-after-return', {
               webContentsId: webContents.id,
               cancelled,
               isDestroyed: webContents.isDestroyed,
+            })
+            recordBenchmarkEvent('contentViewport.bind.cancelledAfterReturn', {
+              cancelled,
+              isDestroyed: webContents.isDestroyed,
+              webContentsId: webContents.id,
             })
             unbind(view)
             return
@@ -393,6 +500,11 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             webContentsId: webContents.id,
             rect: rectForDebug(view),
             boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
+          recordBenchmarkEvent('contentViewport.bind.onBoundCallback', {
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            rect: rectForDebug(view),
+            webContentsId: webContents.id,
           })
           if (result && typeof result.then === 'function') {
             void result.then(
@@ -414,6 +526,11 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
                   cancelled,
                   error: error instanceof Error ? error.message : String(error),
                 })
+                recordBenchmarkEvent('contentViewport.bind.promiseError', {
+                  cancelled,
+                  error: error instanceof Error ? error.message : String(error),
+                  webContentsId: webContents.id,
+                })
                 if (!cancelled) onBindErrorRef.current?.(error)
               },
             )
@@ -430,10 +547,33 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         }
       }
 
-      bind()
+      let bindTimerId: number | null = null
+      const normalizedBindDelayMs = Number.isFinite(bindDelayMs)
+        ? Math.max(0, Math.min(1000, Math.trunc(bindDelayMs)))
+        : 0
+      if (normalizedBindDelayMs > 0) {
+        recordBenchmarkEvent('contentViewport.bind.deferred', {
+          bindDelayMs: normalizedBindDelayMs,
+          webContentsId: webContents.id,
+        })
+        bindTimerId = window.setTimeout(() => {
+          bindTimerId = null
+          bind()
+        }, normalizedBindDelayMs)
+      } else {
+        bind()
+      }
 
       return () => {
         cancelled = true
+        if (bindTimerId !== null) {
+          window.clearTimeout(bindTimerId)
+          bindTimerId = null
+          recordBenchmarkEvent('contentViewport.bind.cancelledBeforeStart', {
+            bindDelayMs: normalizedBindDelayMs,
+            webContentsId: webContents.id,
+          })
+        }
         const view = element
         const boundWebContentsId = view.getBoundWebContentsId?.() ?? view.webContents?.id
         logContentViewportDebug('bind:cleanup', {
@@ -446,7 +586,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           unbind(view)
         }
       }
-    }, [element, webContents])
+    }, [bindDelayMs, element, webContents])
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
@@ -650,7 +790,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
-      const handleGuestFocus = (event: Event) => {
+      const handleGuestFocusChange = (event: Event) => {
         // The native `guest-focus` event surfaces the originating
         // contents id either as a direct property on the event (older
         // builds) or as `detail.webContentsId` on a CustomEvent (newer
@@ -660,15 +800,98 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         }
         const eventWebContentsId = Number(ev.webContentsId ?? ev.detail?.webContentsId)
         if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
+        logContentViewportDebug(`native-${event.type}`, {
+          eventWebContentsId: Number.isFinite(eventWebContentsId) ? eventWebContentsId : null,
+          rect: rectForDebug(element),
+          webContentsId: webContents.id,
+          webContentsUrl: (webContents as { url?: string }).url ?? null,
+        }, event.type === 'guest-blur' ? 'H2' : 'H2')
         recordBenchmarkEvent('[CV][H2][H3] contentViewport.guestFocus', {
           eventWebContentsId: Number.isFinite(eventWebContentsId) ? eventWebContentsId : null,
           webContentsId: webContents.id,
         })
-        onGuestFocusRef.current?.(element, webContents)
+        if (event.type === 'guest-focus') onGuestFocusRef.current?.(element, webContents)
       }
-      element.addEventListener('guest-focus', handleGuestFocus)
+      element.addEventListener('guest-focus', handleGuestFocusChange)
+      element.addEventListener('guest-blur', handleGuestFocusChange)
       return () => {
-        element.removeEventListener('guest-focus', handleGuestFocus)
+        element.removeEventListener('guest-focus', handleGuestFocusChange)
+        element.removeEventListener('guest-blur', handleGuestFocusChange)
+      }
+    }, [element, webContents])
+
+    useEffect(() => {
+      if (!element || webContents.isDestroyed) return
+      const logElementFocusEvent = (event: Event) => {
+        logContentViewportDebug(`element-${event.type}`, {
+          rect: rectForDebug(element),
+          target: summarizeElementForFocusDebug(event.target as Element | null),
+          webContentsId: webContents.id,
+          webContentsUrl: (webContents as { url?: string }).url ?? null,
+        }, 'H1')
+      }
+      const handleNavigationEvent = (event: Event) => {
+        const ev = event as CustomEvent<{ url?: string }> & { url?: string }
+        recordBenchmarkEvent(`contentViewport.navigation.${event.type}`, {
+          eventUrl: ev.url ?? ev.detail?.url ?? null,
+          loading: Boolean((webContents as { loading?: boolean }).loading),
+          loadProgress: (webContents as { loadProgress?: number }).loadProgress ?? null,
+          webContentsId: webContents.id,
+          webContentsUrl: (webContents as { url?: string }).url ?? null,
+        })
+        logContentViewportDebug(`navigation-${event.type}`, {
+          eventUrl: ev.url ?? ev.detail?.url ?? null,
+          webContentsId: webContents.id,
+          webContentsUrl: (webContents as { url?: string }).url ?? null,
+        }, 'H4')
+      }
+      const handleGuestConsoleMessage = (event: Event) => {
+        const ev = event as CustomEvent<{
+          level?: number
+          line?: number
+          message?: string
+          sourceId?: string
+        }> & {
+          level?: number
+          line?: number
+          message?: string
+          sourceId?: string
+        }
+        const message = ev.message ?? ev.detail?.message ?? ''
+        if (!message.includes('[CV][H4]')) return
+        logContentViewportDebug('guest-console-message', {
+          level: ev.level ?? ev.detail?.level ?? null,
+          line: ev.line ?? ev.detail?.line ?? null,
+          message,
+          sourceId: ev.sourceId ?? ev.detail?.sourceId ?? null,
+          webContentsId: webContents.id,
+          webContentsUrl: (webContents as { url?: string }).url ?? null,
+        }, 'H4')
+      }
+      element.addEventListener('focus', logElementFocusEvent, true)
+      element.addEventListener('blur', logElementFocusEvent, true)
+      element.addEventListener('focusin', logElementFocusEvent, true)
+      element.addEventListener('focusout', logElementFocusEvent, true)
+      element.addEventListener('dom-ready', handleNavigationEvent)
+      element.addEventListener('did-navigate', handleNavigationEvent)
+      element.addEventListener('did-navigate-in-page', handleNavigationEvent)
+      element.addEventListener('did-finish-load', handleNavigationEvent)
+      element.addEventListener('console-message', handleGuestConsoleMessage)
+      logContentViewportDebug('guest-page-probe:disabled', {
+        reason: 'executeJavaScript can DCHECK before the guest renderer remote is bound',
+        webContentsId: webContents.id,
+        webContentsUrl: (webContents as { url?: string }).url ?? null,
+      }, 'H4')
+      return () => {
+        element.removeEventListener('focus', logElementFocusEvent, true)
+        element.removeEventListener('blur', logElementFocusEvent, true)
+        element.removeEventListener('focusin', logElementFocusEvent, true)
+        element.removeEventListener('focusout', logElementFocusEvent, true)
+        element.removeEventListener('dom-ready', handleNavigationEvent)
+        element.removeEventListener('did-navigate', handleNavigationEvent)
+        element.removeEventListener('did-navigate-in-page', handleNavigationEvent)
+        element.removeEventListener('did-finish-load', handleNavigationEvent)
+        element.removeEventListener('console-message', handleGuestConsoleMessage)
       }
     }, [element, webContents])
 
@@ -721,6 +944,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       <contentview
         ref={setElementRef}
         webcontents-only=""
+        firstmousebehavior="focus-and-forward"
         inputMode={inputMode}
         {...contentViewAttributes}
         style={{

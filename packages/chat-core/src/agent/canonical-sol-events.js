@@ -1,4 +1,5 @@
 import { SOL_AGENT_EVENT_PROTOCOL, SOL_AGENT_EVENT_VERSION, } from './sol-events';
+import { upgradeLegacyToolMetadata } from './legacy-harness-compat';
 export function createCanonicalSolAgentEvent(input) {
     return {
         protocol: SOL_AGENT_EVENT_PROTOCOL,
@@ -71,11 +72,10 @@ function normalizeToolResult(result, status) {
         return { error: result };
     return { success: result };
 }
-function isFileEditTool(event) {
-    const kind = event.tool?.kind;
-    if (kind === 'edit' || kind === 'write')
+function isFileEditToolCompletion(input) {
+    if (input.toolKind === 'edit' || input.toolKind === 'write')
         return true;
-    const haystack = `${event.toolName} ${event.toolLabel}`.toLowerCase();
+    const haystack = `${input.toolName} ${input.toolLabel ?? ''}`.toLowerCase();
     return haystack.includes('applypatch')
         || haystack.includes('apply_patch')
         || /\b(edit|write|patch)\b/.test(haystack);
@@ -159,6 +159,9 @@ function inferPatchPathFromToolText(text) {
     return '';
 }
 function normalizePatchKind(value, payload) {
+    const kindRecord = recordPayload(value);
+    if (kindRecord)
+        return normalizePatchKind(kindRecord.type, payload);
     if (value === 'add' || value === 'added' || value === 'new')
         return 'add';
     if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed')
@@ -206,6 +209,50 @@ function createFullFilePatch(path, kind, content) {
 function normalizeFirstChangedLine(value) {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
 }
+const REPLACEMENT_PATCH_CONTEXT_LINES = 3;
+/**
+ * Build a single-hunk unified patch from before/after content of a changed
+ * region. The region may be an edit snippet rather than the whole file (Claude
+ * Code's Edit sends only old_string/new_string), so hunk offsets are anchored
+ * at `firstChangedLine` when the caller knows where the region starts and are
+ * best-effort (line 1) otherwise.
+ */
+function createReplacementPatch(path, before, after, firstChangedLine) {
+    if (before === after)
+        return undefined;
+    const oldLines = splitPatchContentLines(before);
+    const newLines = splitPatchContentLines(after);
+    let prefix = 0;
+    while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix])
+        prefix += 1;
+    let suffix = 0;
+    while (suffix < oldLines.length - prefix
+        && suffix < newLines.length - prefix
+        && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix])
+        suffix += 1;
+    const removed = oldLines.slice(prefix, oldLines.length - suffix);
+    const added = newLines.slice(prefix, newLines.length - suffix);
+    if (removed.length === 0 && added.length === 0)
+        return undefined;
+    const contextBefore = oldLines.slice(Math.max(0, prefix - REPLACEMENT_PATCH_CONTEXT_LINES), prefix);
+    const contextAfter = oldLines.slice(oldLines.length - suffix, oldLines.length - suffix + REPLACEMENT_PATCH_CONTEXT_LINES);
+    const oldStart = Math.max(1, normalizeFirstChangedLine(firstChangedLine) + prefix - contextBefore.length);
+    const oldCount = contextBefore.length + removed.length + contextAfter.length;
+    const newCount = contextBefore.length + added.length + contextAfter.length;
+    const header = [
+        `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
+        `--- ${patchPathLabel(path, 'a')}`,
+        `+++ ${patchPathLabel(path, 'b')}`,
+        `@@ -${oldStart},${oldCount} +${oldStart},${newCount} @@`,
+    ];
+    const body = [
+        ...contextBefore.map((line) => ` ${line}`),
+        ...removed.map((line) => `-${line}`),
+        ...added.map((line) => `+${line}`),
+        ...contextAfter.map((line) => ` ${line}`),
+    ];
+    return [...header, ...body, ''].join('\n');
+}
 function lineNumberedDisplayDiffBody(displayDiff) {
     const lines = [];
     let firstOldLine;
@@ -227,7 +274,7 @@ function lineNumberedDisplayDiffBody(displayDiff) {
     }
     return lines.length > 0 ? { lines, firstOldLine, firstNewLine } : null;
 }
-function createPatchFromDisplayDiff(path, kind, displayDiff, firstChangedLine) {
+export function createPatchFromDisplayDiff(path, kind, displayDiff, firstChangedLine) {
     if (!displayDiff || isUnifiedPatch(displayDiff))
         return undefined;
     const body = lineNumberedDisplayDiffBody(displayDiff);
@@ -267,12 +314,13 @@ function countPatchLines(patch, prefix) {
 function isUnifiedPatch(value) {
     return Boolean(value?.trim() && /(^diff --git )|(^--- )|(^@@ )/m.test(value));
 }
-function filePatchFromPayload(payload) {
+export function filePatchFromPayload(payload) {
     const mergedPayload = mergeToolDetails(payload);
     const explicitPatch = stringPayload(mergedPayload.patch)
         || (isUnifiedPatch(stringPayload(mergedPayload.diffString)) ? stringPayload(mergedPayload.diffString) : '')
         || (isUnifiedPatch(stringPayload(mergedPayload.diff)) ? stringPayload(mergedPayload.diff) : '');
-    const displayDiff = stringPayload(mergedPayload.diff)
+    const displayDiff = stringPayload(mergedPayload.displayDiff)
+        || stringPayload(mergedPayload.diff)
         || stringPayload(mergedPayload.diffString);
     const path = normalizePatchPath(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath)
         || inferPatchPathFromUnifiedPatch(explicitPatch)
@@ -291,6 +339,9 @@ function filePatchFromPayload(payload) {
         || createPatchFromDisplayDiff(path, kind, displayDiff, firstChangedLine)
         || (afterContent !== undefined && kind === 'add' ? createFullFilePatch(path, 'add', afterContent) : '')
         || (beforeContent !== undefined && kind === 'delete' ? createFullFilePatch(path, 'delete', beforeContent) : '')
+        || (beforeContent !== undefined && afterContent !== undefined && kind === 'modify'
+            ? createReplacementPatch(path, beforeContent, afterContent, firstChangedLine)
+            : '')
         || undefined;
     const linesAdded = numberPayload(mergedPayload.linesAdded)
         ?? numberPayload(mergedPayload.additions)
@@ -308,21 +359,33 @@ function filePatchFromPayload(payload) {
         ...(firstChangedLine !== undefined ? { firstChangedLine } : {}),
         ...(linesAdded !== undefined ? { linesAdded } : {}),
         ...(linesRemoved !== undefined ? { linesRemoved } : {}),
+        ...(mergedPayload.isBinary === true ? { isBinary: true } : {}),
     };
 }
-function filePatchesFromToolEvent(event) {
-    if (event.subtype !== 'completed' || !isFileEditTool(event))
+export function filePatchesFromToolCompletion(input) {
+    if (!isFileEditToolCompletion(input))
         return [];
-    const success = toolSuccessPayload(event.result);
+    const success = toolSuccessPayload(input.result);
     if (!success)
         return [];
-    const args = recordPayload(event.args) ?? {};
+    const args = recordPayload(input.args) ?? {};
     const files = Array.isArray(success.files)
         ? success.files.map(recordPayload).filter((file) => Boolean(file))
-        : [{ ...args, ...success }];
+        : [{ ...args, ...success, ...(input.text !== undefined ? { text: input.text } : {}) }];
     return files
         .map(filePatchFromPayload)
         .filter((file) => file !== null);
+}
+function filePatchesFromToolEvent(event) {
+    if (event.subtype !== 'completed')
+        return [];
+    return filePatchesFromToolCompletion({
+        toolName: event.toolName,
+        toolLabel: event.toolLabel,
+        toolKind: event.tool?.kind,
+        args: event.args,
+        result: event.result,
+    });
 }
 export function projectCanonicalSolEventToAgentEvents(event) {
     const base = {
@@ -386,7 +449,12 @@ export function projectCanonicalSolEventToAgentEvents(event) {
         case 'tool.started':
         case 'tool.output.delta':
         case 'tool.completed': {
-            const tool = payloadToolMetadata(event.payload);
+            // THE legacy-compat chokepoint: journaled-era events carry no
+            // row-semantics kind and no provider, so every projected tool event —
+            // live or replayed — passes through the upgrade. Kind-declared
+            // metadata from current normalizers flows through untouched (bar the
+            // provider backfill from the event source).
+            const tool = upgradeLegacyToolMetadata(stringPayload(event.payload.toolName, 'tool'), payloadToolMetadata(event.payload), event.source, event.payload.args);
             const toolCall = {
                 ...base,
                 type: 'tool_call',
@@ -402,6 +470,9 @@ export function projectCanonicalSolEventToAgentEvents(event) {
                 toolLabel: stringPayload(event.payload.label, stringPayload(event.payload.toolName, 'Running tool')),
                 ...(event.payload.labelAuthoritative === true ? { labelAuthoritative: true } : {}),
                 args: event.payload.args,
+                ...(typeof event.payload.projectPath === 'string' && event.payload.projectPath.trim()
+                    ? { projectPath: event.payload.projectPath.trim() }
+                    : {}),
                 ...(event.kind === 'tool.output.delta'
                     ? { streamingOutput: stringPayload(event.payload.text) }
                     : {}),

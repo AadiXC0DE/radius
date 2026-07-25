@@ -100,6 +100,13 @@ test('native omnibar input font matches collapsed address bar text size', () => 
   assert.doesNotMatch(nativeOmnibarOverlay, /kOmnibarInputFontSize = 15\.0;/)
 })
 
+test('native omnibar reasserts text field focus after show', () => {
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(nativeOmnibarOverlay, /- \(void\)focusTextFieldAfterShow \{[\s\S]*\[self\.panel makeKeyAndOrderFront:nil\];[\s\S]*\[self\.panel makeFirstResponder:self\.textField\];[\s\S]*\[self selectInitialEditorText\];[\s\S]*\[self placeCaretAtInitialSelection\];/)
+  assert.match(nativeOmnibarOverlay, /\[self focusTextFieldAfterShow\];\s*dispatch_async\(dispatch_get_main_queue\(\), \^\{\s*BSOmnibarOverlay\* strongSelf = weakSelf;[\s\S]*\[strongSelf focusTextFieldAfterShow\];\s*\}\);/)
+})
+
 test('native omnibar recommendations use the same regular 13pt typography', () => {
   const nativeOmnibarOverlay = readNativeOverlaySource()
 
@@ -142,11 +149,12 @@ test('address bar does not portal a non-native suggestions dropdown', () => {
   assert.doesNotMatch(source, /SuggestionsDropdown/)
 })
 
-test('address bar sends up to six WebContents omnibox suggestions to native overlay', () => {
+test('address bar sends up to eight WebContents omnibox suggestions to native overlay (Chrome parity)', () => {
   const source = readAddressBarSource()
 
   assert.match(source, /webContents\?: WebContentsHandle \| null/)
-  assert.match(source, /MAX_OMNIBAR_SUGGESTION_ROWS = 6/)
+  // Chromium desktop result sets carry eight matches: the default plus seven.
+  assert.match(source, /MAX_OMNIBAR_SUGGESTION_ROWS = 8/)
   assert.match(source, /maxResults: MAX_OMNIBAR_SUGGESTION_ROWS/)
   assert.match(source, /preferKeyword/)
   assert.match(source, /allowExactKeywordMatch: true/)

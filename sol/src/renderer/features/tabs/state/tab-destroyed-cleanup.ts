@@ -32,7 +32,16 @@ export function registerTabDestroyedCleanup(
 
   const fromId = window.webContents?.fromId
   if (!fromId) return
-  const handle = fromId(tabId)
+  // This registry needs stable handle identity plus the global `destroyed`
+  // dispatch only. A default fromId lookup hydrates browser-tab, media, and
+  // document state synchronously; callers register every projected tab after
+  // a create/close, turning one passive effect into O(tab count) sync IPC.
+  // Native snapshots/event streams already own state hydration, so keep this
+  // listener-only lookup completely off the mutation-to-frame path.
+  const handle = fromId(tabId, {
+    hydrate: false,
+    initialHydration: 'none',
+  })
   if (!handle || handle.isDestroyed) {
     // The tab is already gone; run the cleanup now rather than never.
     cleanup()

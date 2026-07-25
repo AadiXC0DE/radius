@@ -11,6 +11,7 @@ import {
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
   resolveInitialRuntimeSelection,
+  resolveRuntimeSelectionForConversation,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
   CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
@@ -150,6 +151,61 @@ test('permission mode follows provider switches: chat pick, then declared settin
   assert.equal(switched.provider, 'codex-bridge')
   assert.equal(switched.permissionMode, 'ask')
   assert.deepEqual(switched.permissionModeByProvider, { 'claude-code': 'bypass' })
+})
+
+test('conversation runtime resolution seeds unpicked chats from declared defaults', () => {
+  const declared = {
+    model: 'codex-bridge/gpt-5.5',
+    agentPermissions: { 'codex-bridge': 'full' as const },
+  }
+
+  // No stored patch at all: the side-chat composer and send path track the
+  // declared settings default, not the hardcoded bundled default.
+  const unpicked = resolveRuntimeSelectionForConversation(undefined, declared)
+  assert.equal(unpicked.provider, 'codex-bridge')
+  assert.equal(unpicked.model, 'codex-bridge/gpt-5.5')
+  assert.equal(unpicked.permissionMode, 'auto-approve')
+
+  // A partial patch without a harness/model pick wins field-wise while the
+  // rest keeps tracking the declared default.
+  const permissionTweak = resolveRuntimeSelectionForConversation(
+    { permissionMode: 'ask' },
+    declared,
+  )
+  assert.equal(permissionTweak.provider, 'codex-bridge')
+  assert.equal(permissionTweak.model, 'codex-bridge/gpt-5.5')
+  assert.equal(permissionTweak.permissionMode, 'ask')
+
+  // Same for an effort-only tweak (reducer-shaped: tweak + revision only):
+  // model and permissions keep tracking settings.
+  const effortTweak = resolveRuntimeSelectionForConversation(
+    { intelligenceLevel: 'high', revision: 2 },
+    declared,
+  )
+  assert.equal(effortTweak.model, 'codex-bridge/gpt-5.5')
+  assert.equal(effortTweak.intelligenceLevel, 'high')
+  assert.equal(effortTweak.permissionMode, 'auto-approve')
+  assert.equal(effortTweak.revision, 2)
+
+  // An explicit harness/model pick resolves alone; declared defaults stop
+  // applying so the conversation's own identity is stable.
+  const picked = resolveRuntimeSelectionForConversation(
+    {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+      permissionMode: 'bypass',
+    },
+    declared,
+  )
+  assert.equal(picked.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(picked.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(picked.permissionMode, 'bypass')
+
+  // No declaration degrades to the bundled default, exactly as before.
+  const bare = resolveRuntimeSelectionForConversation(undefined, null)
+  assert.equal(bare.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(bare.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(bare.permissionMode, 'default')
 })
 
 test('settings preferences store validates declared agent permissions', () => {
@@ -503,7 +559,10 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(inputSource, /const groupedModelPicker = Boolean\(modelFeature\?\.groups\?\.length\)/)
   assert.match(inputSource, /const modelFeatureValue = modelFeature/)
   assert.match(inputSource, /setModelValue\(modelFeatureValue\)/)
-  assert.match(inputSource, /\[hasModelFeature, modelFeatureValue\]/)
+  // The model mirror resyncs during render (not in an effect) so outside
+  // runtime changes paint in the same commit; keyed on the same pair the
+  // old effect used as deps.
+  assert.match(inputSource, /prevModelSync\.hasModelFeature !== hasModelFeature \|\| prevModelSync\.modelFeatureValue !== modelFeatureValue/)
   assert.match(inputSource, /const modelSelectionRef = React\.useRef<ChatInputModelSelection \| null>\(null\)/)
   assert.match(inputSource, /modelSelectionRef\.current = nextSelection/)
   assert.match(inputSource, /const modelSelection = explicitSelection \?\? visibleSelection/)
@@ -797,7 +856,10 @@ test('browser-shell chat host no longer reads a default inference provider prefe
   ])
 
   assert.doesNotMatch(hostSource, /defaultInferenceProvider/)
-  assert.match(hostSource, /resolveBrowserShellRuntimeSelection\(\{ patch \}\)/)
+  // Unpicked conversations (the side chat) resolve against the declared
+  // settings defaults, not the hardcoded bundled default.
+  assert.match(hostSource, /resolveRuntimeSelectionForConversation\(patch, declaredChatDefaults\)/)
+  assert.match(hostSource, /useSettingsPreferencesSnapshot\(\)\.declaredChatDefaults/)
   // New-chat identity comes from ~/.sol/settings.toml, not host-remembered state.
   assert.doesNotMatch(hostSource, /lastUsedRuntimeSelection/)
   assert.doesNotMatch(hostSource, /getSettingsPreferences\(\)/)

@@ -35,7 +35,7 @@ export interface ProjectGitDiffDockContextValue {
   canOpen: boolean
   projectPath: string | null
   projectLabel: string | null
-  open: (options?: { initialFilePath?: string | null; turnId?: string | null; turnFiles?: ProjectGitDiffTurnFile[] }) => void
+  open: (options?: { initialFilePath?: string | null; conversationId?: string | null; turnId?: string | null; turnFiles?: ProjectGitDiffTurnFile[] }) => void
   toggle: () => void
   close: () => void
 }
@@ -43,6 +43,7 @@ export interface ProjectGitDiffDockContextValue {
 interface ProjectGitDiffDockLayoutContextValue extends ProjectGitDiffDockContextValue {
   isOpen: boolean
   initialFilePath: string | null
+  conversationId: string | null
   turnId: string | null
   turnFiles: ProjectGitDiffTurnFile[]
   widthPx: number
@@ -121,7 +122,7 @@ export function ProjectGitDiffDockProvider({
     updateEntry((current) => ({ ...current, dockState: CLOSED_PROJECT_GIT_DIFF_DOCK_STATE }))
   }, [updateEntry])
 
-  const open = React.useCallback((options?: { initialFilePath?: string | null; turnId?: string | null; turnFiles?: ProjectGitDiffTurnFile[] }) => {
+  const open = React.useCallback((options?: { initialFilePath?: string | null; conversationId?: string | null; turnId?: string | null; turnFiles?: ProjectGitDiffTurnFile[] }) => {
     if (!attachedProjectPath) return
     updateEntry((current) => ({
       ...current,
@@ -130,6 +131,7 @@ export function ProjectGitDiffDockProvider({
         initialFilePath: initialFilePathFromValue(options?.initialFilePath),
         projectPath: attachedProjectPath,
         projectLabel: attachedProjectLabel,
+        conversationId: normalizedProjectGitDockString(options?.conversationId),
         turnId: turnIdFromValue(options?.turnId),
         turnFiles: turnFilesFromValue(options?.turnFiles),
       },
@@ -149,6 +151,7 @@ export function ProjectGitDiffDockProvider({
           initialFilePath: null,
           projectPath: attachedProjectPath,
           projectLabel: attachedProjectLabel,
+          conversationId: null,
           turnId: null,
           turnFiles: [],
         },
@@ -163,7 +166,7 @@ export function ProjectGitDiffDockProvider({
         : null
       if (!shouldAcceptProjectGitDiffToggle(detail, { browserTabId, projectPath: attachedProjectPath })) return
       if (detail?.action === 'open') {
-        open({ initialFilePath: detail.initialFilePath, turnId: detail.turnId, turnFiles: detail.turnFiles })
+        open({ initialFilePath: detail.initialFilePath, conversationId: detail.conversationId, turnId: detail.turnId, turnFiles: detail.turnFiles })
         return
       }
       toggle()
@@ -183,6 +186,7 @@ export function ProjectGitDiffDockProvider({
       projectLabel: attachedProjectLabel,
       isOpen: stateMatchesAttachedProject,
       initialFilePath: stateMatchesAttachedProject ? dockState.initialFilePath : null,
+      conversationId: stateMatchesAttachedProject ? dockState.conversationId : null,
       turnId: stateMatchesAttachedProject ? dockState.turnId : null,
       turnFiles: stateMatchesAttachedProject ? dockState.turnFiles : [],
       widthPx,
@@ -197,6 +201,7 @@ export function ProjectGitDiffDockProvider({
     canOpen,
     close,
     dockState.initialFilePath,
+    dockState.conversationId,
     dockState.turnId,
     dockState.turnFiles,
     dockState.open,
@@ -321,6 +326,7 @@ export function ProjectGitDiffDockLayout({
             initialFilePath={dock.initialFilePath}
             projectPath={dock.projectPath}
             projectLabel={dock.projectLabel}
+            conversationId={dock.conversationId}
             turnId={dock.turnId}
             turnFiles={dock.turnFiles}
           />

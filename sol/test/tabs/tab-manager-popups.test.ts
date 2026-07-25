@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict'
+import module from 'node:module'
 import test from 'node:test'
 import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
 } from '../../src/shared/files/contracts.ts'
-import { TabManager } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+
+// The TabManager import chain reaches browser-branding.ts, whose `.png?inline` asset
+// import only loads under Vite. Stub png modules before importing tab-manager.
+module.registerHooks({
+  load(url, context, nextLoad) {
+    if (/\.png(\?|$)/.test(url)) {
+      return { format: 'module', source: 'export default ""', shortCircuit: true }
+    }
+    return nextLoad(url, context)
+  },
+})
+
+const { TabManager } = await import('../../src/renderer/features/tabs/runtime/tab-manager.ts')
 
 type PwaLaunchTarget = {
   appId: string
@@ -52,9 +65,20 @@ function installFakeWebContentsNamespace(options: {
   const pwaRequests: Array<{ action: string; request: Record<string, unknown> }> = []
   const fileDialogRequests: BrowserShellFileDialogRequest[] = []
   let fileDialogResponse = options.fileDialogResponse ?? { action: 'cancel' }
+  const currentWindowSnapshot = () => ({
+    revision: 1,
+    layoutRevision: 1,
+    ids: created.map((wc) => wc.id),
+    handles: [...created],
+    states: created.map((wc) => ({ id: wc.id, url: wc.url })),
+    groups: [],
+    layout: { slots: [], activeSlotId: null, focusedCellId: null },
+    validation: { valid: true, errors: [] },
+  })
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
+      performance: { now: () => 0 },
       browserShell: {
         async showFileDialog(request: BrowserShellFileDialogRequest) {
           fileDialogRequests.push(request)
@@ -86,11 +110,124 @@ function installFakeWebContentsNamespace(options: {
           created.push(wc)
           return wc
         },
+        createActiveTab(options: { url?: string }) {
+          const wc = new FakeWebContents(nextId++, options.url || 'about:blank')
+          created.push(wc)
+          return {
+            tab: wc,
+            acceptedRevision: 1,
+            acceptedLayoutRevision: 1,
+            snapshot: currentWindowSnapshot(),
+            ids: created.map((handle) => handle.id),
+            index: created.length - 1,
+          }
+        },
+        closeTabs(tabs: FakeWebContents[]) {
+          const closedTabIds = tabs.map((wc) => wc.id)
+          for (const wc of tabs) {
+            if (!wc.isDestroyed) wc.destroy()
+          }
+          return {
+            acceptedRevision: 1,
+            acceptedLayoutRevision: 1,
+            snapshot: currentWindowSnapshot(),
+            closedTabIds,
+            blockedTabIds: [],
+            results: Object.fromEntries(closedTabIds.map((id) => [id, { closed: true }])),
+          }
+        },
+        prewarmBlankTabs() {},
+        getCurrentWindowSnapshot() {
+          return currentWindowSnapshot()
+        },
         moveTabs() {},
+        performTabTransaction<T>(operation: () => T): T {
+          return operation()
+        },
+        applyTabTransaction(transaction: {
+          operations?: Array<{
+            type: string
+            options?: { url?: string }
+            source?: FakeWebContents
+            ref?: string
+          }>
+        }) {
+          const createdTabs: Record<string, FakeWebContents> = {}
+          const createdTabIds: Record<string, number> = {}
+          for (const operation of transaction.operations ?? []) {
+            if (operation.type === 'createTab') {
+              const wc = new FakeWebContents(nextId++, operation.options?.url || 'about:blank')
+              created.push(wc)
+              if (operation.ref) {
+                createdTabs[operation.ref] = wc
+                createdTabIds[operation.ref] = wc.id
+              }
+            }
+            if (operation.type === 'duplicateTab' && operation.source) {
+              const wc = new FakeWebContents(nextId++, operation.source.url)
+              created.push(wc)
+              if (operation.ref) {
+                createdTabs[operation.ref] = wc
+                createdTabIds[operation.ref] = wc.id
+              }
+            }
+          }
+          return {
+            acceptedRevision: 1,
+            acceptedLayoutRevision: 1,
+            snapshot: {
+              revision: 1,
+              layoutRevision: 1,
+              ids: created.map((wc) => wc.id),
+              handles: [...created],
+              states: created.map((wc) => ({ id: wc.id, url: wc.url })),
+              groups: [],
+              layout: { slots: [], activeSlotId: null, focusedCellId: null },
+              validation: { valid: true, errors: [] },
+            },
+            createdTabs,
+            createdTabIds,
+            groupIds: {},
+          }
+        },
         duplicateTab(source: FakeWebContents) {
           const wc = new FakeWebContents(nextId++, source.url)
           created.push(wc)
           return wc
+        },
+        moveSplitTab() {
+          return {
+            moved: true,
+            layout: { slots: [], activeSlotId: null, focusedCellId: null },
+            snapshot: {
+              revision: 1,
+              layoutRevision: 1,
+              ids: created.map((wc) => wc.id),
+              handles: [...created],
+              states: created.map((wc) => ({ id: wc.id, url: wc.url })),
+              groups: [],
+              layout: { slots: [], activeSlotId: null, focusedCellId: null },
+              validation: { valid: true, errors: [] },
+            },
+          }
+        },
+        splitTabWithNewTab() {
+          const wc = new FakeWebContents(nextId++, 'about:blank')
+          created.push(wc)
+          return {
+            tab: wc,
+            layout: { slots: [], activeSlotId: null, focusedCellId: null },
+            snapshot: {
+              revision: 1,
+              layoutRevision: 1,
+              ids: created.map((handle) => handle.id),
+              handles: [...created],
+              states: created.map((handle) => ({ id: handle.id, url: handle.url })),
+              groups: [],
+              layout: { slots: [], activeSlotId: null, focusedCellId: null },
+              validation: { valid: true, errors: [] },
+            },
+          }
         },
         setTabPinned() {},
         groupTabs() {

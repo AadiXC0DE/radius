@@ -6,7 +6,7 @@ import {
   useChatHostActions,
   useChatHostState,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 
 import { BrowserShellTabFavicon } from './browser-shell-tab-favicon'
 import {
@@ -122,7 +122,7 @@ export function useBrowserShellPageAttachment({
 }: UseBrowserShellPageAttachmentArgs): UseBrowserShellPageAttachmentResult {
   const hostActions = useChatHostActions()
   const { dismissedCurrentTabByConversationId } = useChatHostState()
-  const { tabs } = useTabs()
+  const { tabs } = useTabsBar()
 
   const trackedBrowserTabIds = React.useMemo(
     () => dedupeTabIds(browserTabIds?.length ? browserTabIds : browserTabId == null ? [] : [browserTabId]),

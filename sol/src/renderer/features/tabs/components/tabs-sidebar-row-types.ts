@@ -35,6 +35,13 @@ export type TabsSidebarRowState = {
   activeTabId: number | null
   agentClaimedGroupIds: ReadonlySet<string>
   agentClaimedTabIds: ReadonlySet<number>
+  /**
+   * Leaf tab ids carried by the active tab drag (from the renderer drag
+   * ghost). For split rows this distinguishes a whole-row drag (hide the
+   * whole origin row) from a partial-leaf drag (hide only the dragged
+   * segment; residual leaves stay visible at origin).
+   */
+  draggedLeafTabIds: ReadonlySet<number> | null
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null
   editingTabGroupId: string | null

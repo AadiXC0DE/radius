@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 
 import {
+  isSidebarPinnedGroupDropGeometryCacheValid,
   prepareSidebarPinnedTargetTable,
   resolvePreparedSidebarPinnedTarget,
   resolveSidebarPinnedSectionAnchorMarginPx,
@@ -122,6 +123,10 @@ export function useSidebarPinnedSectionLayout({
   }, [])
   const setPinnedGroupsSectionElement = useCallback((element: HTMLUListElement | null) => {
     pinnedGroupsSectionRef.current = element
+    cachedPinnedDropGeometryRef.current = {
+      geometry: null,
+      signature: '',
+    }
   }, [])
 
   const readPinnedBaseClientRects = useCallback(() => ({
@@ -129,6 +134,12 @@ export function useSidebarPinnedSectionLayout({
     pinnedGroupsRect: pinnedGroupsSectionRef.current?.getBoundingClientRect() ?? null,
     sectionRect: pinnedSectionRef.current?.getBoundingClientRect() ?? null,
   }), [stripRef])
+
+  const hasRenderedPinnedGroupRows = useCallback(() => {
+    return pinnedGroupsSectionRef.current?.querySelector(
+      '[data-row-kind="group-header"], [data-row-kind="group-tab"], [data-row-kind="group-empty"]',
+    ) !== null
+  }, [])
 
   const refreshPinnedDropGeometryClientRects = useCallback((): SidebarPinnedDropGeometryClientRects => {
     const {
@@ -205,7 +216,10 @@ export function useSidebarPinnedSectionLayout({
             Math.max(1, zoneRect.bottom - zoneRect.top),
           )
         : null,
-      groupDropZoneRect: pinnedGroupRowsLength === 0 ? null : pinnedGroupsRect,
+      groupDropZoneRect:
+        pinnedGroupsRect && hasRenderedPinnedGroupRows()
+          ? pinnedGroupsRect
+          : null,
     }
     preparedPinnedTargetTablesRef.current = {
       sourcePinned: sourcePinnedTargetTable,
@@ -223,7 +237,7 @@ export function useSidebarPinnedSectionLayout({
     return geometry
   }, [
     geometrySignature,
-    pinnedGroupRowsLength,
+    hasRenderedPinnedGroupRows,
     pinnedTabSlotEntriesLength,
     readPinnedBaseClientRects,
     shouldCollapseSinglePinnedDragOut,
@@ -231,11 +245,18 @@ export function useSidebarPinnedSectionLayout({
 
   const readPinnedDropGeometryClientRects = useCallback((): SidebarPinnedDropGeometryClientRects => {
     const cached = cachedPinnedDropGeometryRef.current
-    if (cached.geometry && cached.signature === geometrySignature) {
+    if (
+      cached.geometry &&
+      cached.signature === geometrySignature &&
+      isSidebarPinnedGroupDropGeometryCacheValid({
+        hasCachedGroupDropZoneRect: cached.geometry.groupDropZoneRect !== null,
+        hasRenderedPinnedGroupRows: hasRenderedPinnedGroupRows(),
+      })
+    ) {
       return cached.geometry
     }
     return refreshPinnedDropGeometryClientRects()
-  }, [geometrySignature, refreshPinnedDropGeometryClientRects])
+  }, [geometrySignature, hasRenderedPinnedGroupRows, refreshPinnedDropGeometryClientRects])
 
   const readPinnedDropZoneClientRect = useCallback((): DOMRect | null => {
     return readPinnedDropGeometryClientRects().dropZoneRect

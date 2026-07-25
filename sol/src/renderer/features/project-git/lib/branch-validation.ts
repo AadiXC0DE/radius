@@ -6,7 +6,7 @@ function isControlBranchInputCharacter(character: string): boolean {
 }
 
 export function sanitizeProjectGitBranchInput(value: string): string {
-  return Array.from(value)
+  return Array.from(value.replaceAll(' ', '-'))
     .filter((character) => !/\s/u.test(character) && !FORBIDDEN_BRANCH_INPUT_CHARACTERS.has(character))
     .join('')
 }

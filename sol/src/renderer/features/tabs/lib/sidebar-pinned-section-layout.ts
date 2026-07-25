@@ -38,6 +38,13 @@ export type SidebarPinnedPreviewMetrics = {
   paddingTop: number
 }
 
+export function isSidebarPinnedGroupDropGeometryCacheValid(input: {
+  hasCachedGroupDropZoneRect: boolean
+  hasRenderedPinnedGroupRows: boolean
+}): boolean {
+  return input.hasCachedGroupDropZoneRect === input.hasRenderedPinnedGroupRows
+}
+
 export type SidebarPinnedTargetClientRect = {
   height: number
   left: number
@@ -545,6 +552,18 @@ export function resolveSidebarPinnedGroupBottomDropTarget({
   }
 }
 
+export function shouldPreferSidebarPinnedGroupBottomDropTarget(input: {
+  direction: 'down' | 'up'
+  pendingTargetGroupId: string | null
+  sourcePinned: boolean
+  sourcePinnedGroup: boolean
+}): boolean {
+  return input.direction === 'up' &&
+    input.pendingTargetGroupId === null &&
+    !input.sourcePinned &&
+    !input.sourcePinnedGroup
+}
+
 function pendingPinnedGroupDropTarget(
   pending: SidebarPinnedGroupPendingDrop,
 ): SidebarPinnedGroupDropTarget {
@@ -560,6 +579,7 @@ function pendingPinnedGroupDropTarget(
 }
 
 export function stabilizeSidebarPinnedGroupDropTarget({
+  direction,
   dropTarget,
   isPinnedGroupId,
   pendingMembership,
@@ -568,6 +588,7 @@ export function stabilizeSidebarPinnedGroupDropTarget({
   readGroupedDropSlotClientRect,
   slotHysteresisPx = SIDEBAR_PINNED_GROUP_SLOT_HYSTERESIS_PX,
 }: {
+  direction?: 'down' | 'up'
   dropTarget: SidebarPinnedGroupDropTarget
   isPinnedGroupId: (groupId: string) => boolean
   pendingMembership: SidebarPinnedGroupPendingDrop | null
@@ -582,22 +603,35 @@ export function stabilizeSidebarPinnedGroupDropTarget({
   const nextIndex = dropTarget.targetGroup?.tabIndex ?? 0
   const samePinnedGroupTarget =
     dropTarget.targetGroup?.groupId === pendingMembership.targetGroupId
-  if (preservePendingTarget) {
-    if (!samePinnedGroupTarget) {
+  if (!samePinnedGroupTarget) {
+    if (preservePendingTarget) {
       return pendingPinnedGroupDropTarget(pendingMembership)
     }
-    if (nextIndex === previousIndex) {
-      return pendingPinnedGroupDropTarget(pendingMembership)
+    const nextGroupId = dropTarget.targetGroup?.groupId ?? null
+    if (direction && nextGroupId && isPinnedGroupId(nextGroupId)) {
+      const previousGroupRect = readGroupedDropSlotClientRect(
+        pendingMembership.targetGroupId,
+        0,
+      )
+      const nextGroupRect = readGroupedDropSlotClientRect(nextGroupId, 0)
+      if (
+        previousGroupRect &&
+        nextGroupRect &&
+        (
+          (direction === 'up' && nextGroupRect.y > previousGroupRect.y) ||
+          (direction === 'down' && nextGroupRect.y < previousGroupRect.y)
+        )
+      ) {
+        return pendingPinnedGroupDropTarget(pendingMembership)
+      }
     }
-    if (Math.abs(nextIndex - previousIndex) !== 1) {
-      return dropTarget
-    }
-  } else if (!samePinnedGroupTarget) {
     return dropTarget
   }
 
-  if (nextIndex === previousIndex || Math.abs(nextIndex - previousIndex) !== 1) {
-    return dropTarget
+  if (nextIndex === previousIndex) {
+    return preservePendingTarget
+      ? pendingPinnedGroupDropTarget(pendingMembership)
+      : dropTarget
   }
 
   const boundaryTabIndex = nextIndex > previousIndex ? nextIndex - 1 : nextIndex
@@ -605,7 +639,11 @@ export function stabilizeSidebarPinnedGroupDropTarget({
     pendingMembership.targetGroupId,
     boundaryTabIndex,
   )
-  if (!boundaryRect) return dropTarget
+  if (!boundaryRect) {
+    return preservePendingTarget
+      ? pendingPinnedGroupDropTarget(pendingMembership)
+      : dropTarget
+  }
 
   const boundaryMidpoint = boundaryRect.y + boundaryRect.height / 2
   const hasClearedBoundary = nextIndex > previousIndex

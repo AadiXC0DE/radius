@@ -35,6 +35,27 @@ test('chrome Chat button opens the docked panel instead of a split chat tab', ()
   assert.doesNotMatch(topBarSource, /Open chat split/)
 })
 
+test('selected internal-chat text asks in a separate sidechat surface', () => {
+  const internalChatSource = readBrowserShellSource('src/renderer/internal-pages/chat/main.tsx')
+  const commandBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+  const bridgeHookSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+
+  assert.match(internalChatSource, /type: 'ask-in-side-chat'/)
+  assert.match(commandBridgeSource, /handleAskInSideChat/)
+  assert.match(commandBridgeSource, /getDeps\(\)\.openDocked\(undefined, activeTab\.tabId/)
+  assert.match(commandBridgeSource, /enqueueChatSurfaceQuoteAttachment/)
+  assert.match(bridgeHookSource, /openDocked: host\.openDocked/)
+  assert.match(bridgeHookSource, /activeBrowserViewContext: host\.activeBrowserViewContext/)
+  const askHandlerSource = commandBridgeSource.match(
+    /const handleAskInSideChat = [\s\S]*?(?=\n {2}const ensureCommandSession)/,
+  )?.[0]
+  assert.ok(askHandlerSource)
+  assert.match(askHandlerSource, /const activeTab = getTab\(\)/)
+  assert.doesNotMatch(askHandlerSource, /getActiveTab/)
+  assert.doesNotMatch(askHandlerSource, /sendMessage|handleSend|pendingSeed/)
+  assert.doesNotMatch(commandBridgeSource, /setActiveConversation[\s\S]*handleAskInSideChat/)
+})
+
 test('chrome Chat button renders for the visible right pane on every page', () => {
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
   const sessionSource = readBrowserShellSource('src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts')
@@ -126,7 +147,7 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   const chatContextSource = readBrowserShellSource('src/renderer/features/chat/context/chat-conversations-context.tsx')
   const chatSelectorsSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host-selectors.ts')
   const chatChromeStateSource = readBrowserShellSource('src/renderer/features/chat/host/hooks/use-chat-chrome-state.ts')
-  const chatBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const chatCommandBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
 
   assert.match(cellTopBarSource, /useChatChromeState/)
   assert.match(cellTopBarSource, /chatChromeState=\{chatChromeState\}/)
@@ -151,11 +172,11 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   assert.match(chatContextSource, /markConversationMessageActivity: host\.markConversationMessageActivity/)
   assert.match(chatSelectorsSource, /export function conversationHasMessageActivity/)
   assert.match(chatSelectorsSource, /return typeof found\?\.conversation\.lastMessageAt === 'number'/)
-  assert.match(chatBridgeSource, /existingMessages\.length > 0\) \{[\s\S]*markConversationMessageActivity\(context\.identity\.scopeId, selected\.conversation\.id\)/)
-  assert.match(chatBridgeSource, /markConversationMessageActivity\([\s\S]*session\.context\.identity\.scopeId,[\s\S]*session\.identity\.conversation\.id,[\s\S]*\)[\s\S]*BrowserShellStreamingSessionService\.sendMessage/)
+  assert.match(chatCommandBridgeSource, /existingMessages\.length > 0\) \{[\s\S]*markConversationMessageActivity\(context\.identity\.scopeId, selected\.conversation\.id\)/)
+  assert.match(chatCommandBridgeSource, /markConversationMessageActivity\([\s\S]*session\.context\.identity\.scopeId,[\s\S]*session\.identity\.conversation\.id,[\s\S]*\)[\s\S]*BrowserShellStreamingSessionService\.sendMessage/)
   assert.doesNotMatch(cellTopBarSource, /useBookmarksBarItems\(newtab \? cell\.webContents : null\)/)
   assert.doesNotMatch(cellTopBarSource, /const showNewtabBookmarks = newtab && chatAddressBarDisplay === null/)
-  assert.equal(isNewtabUrl('sol://chat/'), true)
+  assert.equal(isNewtabUrl('sol://chat/?id=chat-1'), false)
 })
 
 test('terminal popout URLs render through the Sol Core extension contentview', () => {
@@ -178,7 +199,6 @@ test('project diff button lives in the Sol browser top bar', () => {
   const cellContentSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
   const frameContextSource = readBrowserShellSource('src/renderer/features/shell/contexts/browser-shell-frame-context.tsx')
-  const panelSource = readBrowserShellSource('src/renderer/features/project-git/diff/components/project-git-diff-panel.tsx')
   const diffDockSource = readBrowserShellSource('src/renderer/features/project-git/diff/components/project-git-diff-dock.tsx')
   const diffDockStateSource = readBrowserShellSource('src/renderer/features/project-git/diff/lib/project-git-diff-dock-state.ts')
   const drawerSource = readBrowserShellSource('src/renderer/features/project-git/diff/components/project-git-diff-drawer.tsx')
@@ -205,7 +225,7 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.match(cellTopBarSource, /frame\.openUrlInSplit\(buildSolCoreProjectGitDiffPageUrl/)
   assert.doesNotMatch(cellTopBarSource, /addTab\(buildSolCoreProjectGitDiffPageUrl/)
   assert.doesNotMatch(cellTopBarSource, /diffDock\.toggle\(\)/)
-  assert.match(cellContentSource, /isSolCoreExtensionSurfaceUrl/)
+  assert.match(cellContentSource, /isSolCoreSurfaceUrl/)
   assert.match(cellContentSource, /function rendererPreviewDecisionForUrl\(rawUrl: string \| undefined\): \{/)
   assert.match(
     cellContentSource,
@@ -217,8 +237,8 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.doesNotMatch(cellContentSource, /parseSolCoreExtensionSurfaceUrl/)
   assert.match(frameContextSource, /openUrlInSplit: \(url: string\) => Promise<number \| null>/)
   assert.match(runtimeSource, /const splitTabWithUrl = React\.useCallback/)
-  assert.match(runtimeSource, /createInactiveTabForSplit\(buildSplitTabUrl\(rawValue\)\)/)
-  assert.match(runtimeSource, /setNativeTabLayout\(nextLayout, anchorTabId\)/)
+  assert.match(runtimeSource, /const splitUrl = buildSplitTabUrl\(rawValue\)/)
+  assert.match(runtimeSource, /manager\.splitWithNewTab\(anchor, splitUrl, \{ active: true, direction \}\)/)
   assert.doesNotMatch(runtimeSource, /data-contentview-layout-transition/)
   assert.doesNotMatch(runtimeSource, /flushSync\(\(\) => setTabSlots\(layout\)\)/)
   assert.doesNotMatch(
@@ -236,8 +256,7 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.doesNotMatch(cellTopBarSource, /project-git-diff-close/)
   assert.doesNotMatch(cellTopBarSource, /frame\.diffPanelOpen/)
   assert.doesNotMatch(frameContextSource, /diffPanelOpen: boolean/)
-  assert.match(panelSource, /aria-label="Close diff viewer"/)
-  assert.match(panelSource, /<X className="size-4" \/>/)
+  assert.match(drawerSource, /aria-label="Project diff drawer"/)
   assert.match(diffDockSource, /browser-shell:project-git-diff-toggle/)
   assert.match(diffDockSource, /shouldAcceptProjectGitDiffToggle/)
   assert.match(diffDockStateSource, /detail\?\.browserTabId !== context\.browserTabId/)
@@ -248,8 +267,9 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.match(diffDockSource, /aria-label="Resize diff viewer"/)
   assert.doesNotMatch(chatSurfaceSource, /ProjectGitDiffDrawer/)
   assert.doesNotMatch(chatSurfaceSource, /rightDockOpen:\s*diffDrawer\.open && Boolean\(diffDrawer\.projectPath\)/)
-  assert.match(chatSurfaceSource, /useOptionalProjectGitDiffDock/)
-  assert.match(chatSurfaceSource, /diffDock\.open\(\{[\s\S]*initialFilePath: context\.selectedFilePath,[\s\S]*turnId: context\.turnId \?\? context\.run\.turnId,[\s\S]*turnFiles: context\.files,[\s\S]*\}\)/)
+  assert.match(chatSurfaceSource, /const reviewDiffTarget = React\.useMemo\(\(\) => resolveChatReviewDiffTarget/)
+  assert.match(chatSurfaceSource, /const diffUrl = buildSolCoreProjectGitDiffPageUrl\(\{[\s\S]*initialFilePath: context\.selectedFilePath,[\s\S]*turnId,[\s\S]*turnFiles: context\.files,[\s\S]*\}\)/)
+  assert.match(chatSurfaceSource, /splitTabWithUrl\(diffUrl, 'right'\)/)
   assert.match(chatSidePanelSource, /ProjectGitDiffDockProvider/)
   assert.match(chatSidePanelSource, /ProjectGitDiffDockLayout/)
   assert.match(chatSidePanelSource, /activeConversation\.browserTabId/)

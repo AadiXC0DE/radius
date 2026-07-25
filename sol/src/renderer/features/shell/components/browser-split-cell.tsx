@@ -6,7 +6,6 @@ import { usePermissionPrompts } from '@renderer/features/permissions/use-permiss
 import { type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
-import type { SplitContentViewClickThroughRequest } from '@shared/tabs/split-contentview-input'
 
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import {
@@ -25,11 +24,6 @@ import {
   ProjectGitDiffDockLayout,
   ProjectGitDiffDockProvider,
 } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
-import {
-  guestPointForClient,
-  type PendingSplitContentViewPointerReplay,
-  resolveSplitContentViewPointerReplay,
-} from '@renderer/features/shell/lib/split-contentview-pointer-replay'
 
 interface BrowserSplitCellProps {
   leaf: TabSlotLeaf
@@ -37,19 +31,60 @@ interface BrowserSplitCellProps {
 
 type BrowserSplitCellRenderCauseInputs = Record<string, unknown>
 
-type PendingContentViewClickReplay = PendingSplitContentViewPointerReplay & {
-  webContents: ElectronWebContents | null
-}
-
 type SplitDebugWindow = Window & {
   __browserShellSplitDebugLogRunId?: string
 }
 
+const CLEANSHOT_FOCUS_DEBUG_RUN_ID = 'cleanshot-input-focus-r1'
+
+function shouldLogSplitInputDebug(): boolean {
+  if (import.meta.env.VITE_SOL_VERBOSE_CONTENTVIEW_FOCUS_DEBUG === '1') {
+    return true
+  }
+  try {
+    return window.localStorage.getItem('sol:verbose-contentview-focus-debug') === '1'
+  } catch {
+    return false
+  }
+}
+
 function logSplitInputDebug(
-  _location: string,
-  _message: string,
-  _data: BrowserSplitCellRenderCauseInputs = {},
-): void {}
+  location: string,
+  message: string,
+  data: BrowserSplitCellRenderCauseInputs = {},
+): void {
+  if (!shouldLogSplitInputDebug()) return
+  const hypothesisId = location.includes('Replay') || location.includes('replay')
+    ? 'H2'
+    : 'H1'
+  const payload = {
+    ...data,
+    activeElement: document.activeElement instanceof Element
+      ? {
+          tag: document.activeElement.tagName,
+          id: document.activeElement.id || '',
+          className: typeof document.activeElement.className === 'string'
+            ? document.activeElement.className.slice(0, 120)
+            : '',
+        }
+      : null,
+    documentHasFocus: document.hasFocus(),
+    href: window.location.href,
+    nowMs: Math.round(window.performance.now()),
+  }
+  try {
+    console.info(`[CV][${hypothesisId}] browserSplitCell.${location}`, payload)
+  } catch {
+    // Debug logging must not affect focus.
+  }
+  void window.browserShell?.debugLog?.({
+    runId: splitDebugRunId() || CLEANSHOT_FOCUS_DEBUG_RUN_ID,
+    hypothesisId,
+    location: `browserSplitCell.${location}`,
+    message,
+    data: payload,
+  }).catch(() => {})
+}
 
 function useBrowserSplitCellRenderCauseDiagnostics(
   inputs: BrowserSplitCellRenderCauseInputs,
@@ -86,210 +121,8 @@ function getContentViewEventTarget(target: EventTarget | null): Element | null {
   return getSplitCellEventTarget(target)?.closest('contentview') ?? null
 }
 
-function focusContentViewEventTarget(target: Element | null): boolean {
-  const contentView = target as (Element & { focusGuest?: () => boolean }) | null
-  if (typeof contentView?.focusGuest !== 'function') return false
-  return contentView.focusGuest()
-}
-
 function splitDebugRunId(): string | undefined {
   return (window as SplitDebugWindow).__browserShellSplitDebugLogRunId
-}
-
-function guestClickPoint(request: PendingContentViewClickReplay): { x: number; y: number } {
-  return guestPointForClient(request, request.clientX, request.clientY)
-}
-
-function buildGuestClickReplayScript(request: PendingContentViewClickReplay): string {
-  const { x: guestX, y: guestY } = guestClickPoint(request)
-  const init = {
-    altKey: request.altKey,
-    button: request.button,
-    clientX: guestX,
-    clientY: guestY,
-    ctrlKey: request.ctrlKey,
-    metaKey: request.metaKey,
-    shiftKey: request.shiftKey,
-  }
-  return `(() => {
-    const init = ${JSON.stringify(init)};
-    const target = document.elementFromPoint(init.clientX, init.clientY);
-    if (!target) return { delivered: false, reason: 'missing-target', x: init.clientX, y: init.clientY };
-    const summarize = (node) => {
-      if (!(node instanceof Element)) return null;
-      return {
-        tag: node.tagName,
-        id: node.id || '',
-        className: typeof node.className === 'string' ? node.className : '',
-        text: (node.textContent || '').trim().slice(0, 80),
-      };
-    };
-    const common = {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      view: window,
-      clientX: init.clientX,
-      clientY: init.clientY,
-      screenX: init.clientX,
-      screenY: init.clientY,
-      button: init.button,
-      ctrlKey: init.ctrlKey,
-      metaKey: init.metaKey,
-      shiftKey: init.shiftKey,
-      altKey: init.altKey,
-    };
-    const fireMouse = (type, buttons, detail = 0) => {
-      target.dispatchEvent(new MouseEvent(type, { ...common, buttons, detail }));
-    };
-    const firePointer = (type, buttons, pressure) => {
-      if (typeof PointerEvent !== 'function') return;
-      target.dispatchEvent(new PointerEvent(type, {
-        ...common,
-        buttons,
-        pointerId: 1,
-        pointerType: 'mouse',
-        isPrimary: true,
-        width: 1,
-        height: 1,
-        pressure,
-      }));
-    };
-    firePointer('pointerover', 0, 0);
-    fireMouse('mouseover', 0);
-    firePointer('pointermove', 0, 0);
-    fireMouse('mousemove', 0);
-    firePointer('pointerdown', 1, 0.5);
-    fireMouse('mousedown', 1);
-    if (target instanceof HTMLElement && typeof target.focus === 'function') {
-      try { target.focus({ preventScroll: true }); } catch {}
-    }
-    firePointer('pointerup', 0, 0);
-    fireMouse('mouseup', 0);
-    fireMouse('click', 0, 1);
-    return {
-      delivered: true,
-      x: init.clientX,
-      y: init.clientY,
-      target: summarize(target),
-      activeElement: summarize(document.activeElement),
-    };
-  })()`
-}
-
-function replayGuestClick(request: PendingContentViewClickReplay): void {
-  if (typeof request.webContents?.executeJavaScript !== 'function') return
-  logSplitInputDebug('domReplay.start', 'Falling back to renderer DOM click replay', {
-    cellId: request.cellId,
-    guestPoint: guestClickPoint(request),
-    targetWebContentsId: request.webContents?.id ?? null,
-  })
-  void request.webContents.executeJavaScript(buildGuestClickReplayScript(request))
-    .then((result) => {
-      recordBenchmarkEvent('[CV][H8][H9] browserSplitCell.clickReplay.result', {
-        cellId: request.cellId,
-        result: result as BrowserSplitCellRenderCauseInputs,
-      })
-      logSplitInputDebug('domReplay.result', 'Renderer DOM click replay completed', {
-        cellId: request.cellId,
-        result: result as BrowserSplitCellRenderCauseInputs,
-      })
-    })
-    .catch((error: unknown) => {
-      recordBenchmarkEvent('[CV][H8][H9] browserSplitCell.clickReplay.error', {
-        cellId: request.cellId,
-        error: error instanceof Error ? error.message : String(error),
-      })
-      logSplitInputDebug('domReplay.error', 'Renderer DOM click replay failed', {
-        cellId: request.cellId,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    })
-}
-
-async function dispatchNativeGuestPointerReplay(
-  request: PendingContentViewClickReplay,
-  replayRequest: SplitContentViewClickThroughRequest,
-): Promise<boolean> {
-  const dispatchClickThrough = window.browserShell?.dispatchSplitContentViewClickThrough
-  const targetWebContentsId = request.webContents?.id
-  logSplitInputDebug('nativeReplay.prepare', 'Preparing native split contentview pointer replay', {
-    cellId: request.cellId,
-    hasApi: typeof dispatchClickThrough === 'function',
-    replayRequest,
-    targetWebContentsId: targetWebContentsId ?? null,
-  })
-  if (typeof dispatchClickThrough !== 'function' || typeof targetWebContentsId !== 'number') {
-    recordBenchmarkEvent('[CV][H13] browserSplitCell.nativeClickReplay.unavailable', {
-      cellId: request.cellId,
-      hasApi: typeof dispatchClickThrough === 'function',
-      hasTargetWebContentsId: typeof targetWebContentsId === 'number',
-      targetWebContentsId,
-    })
-    logSplitInputDebug('nativeReplay.unavailable', 'Native click-through API was unavailable', {
-      cellId: request.cellId,
-      hasApi: typeof dispatchClickThrough === 'function',
-      hasTargetWebContentsId: typeof targetWebContentsId === 'number',
-      targetWebContentsId: targetWebContentsId ?? null,
-    })
-    return false
-  }
-
-  logSplitInputDebug('nativeReplay.invoke', 'Invoking preload/native split pointer replay bridge', {
-    cellId: request.cellId,
-    request: replayRequest,
-  })
-  const response = await dispatchClickThrough(replayRequest)
-  recordBenchmarkEvent('[CV][H13] browserSplitCell.nativeClickReplay.result', {
-    cellId: request.cellId,
-    dragEndHostX: replayRequest.dragEndHostX ?? null,
-    dragEndHostY: replayRequest.dragEndHostY ?? null,
-    guestX: replayRequest.guestX,
-    guestY: replayRequest.guestY,
-    hostX: replayRequest.hostX,
-    hostY: replayRequest.hostY,
-    response,
-    targetWebContentsId,
-  })
-  logSplitInputDebug('nativeReplay.result', 'Native split pointer replay bridge returned', {
-    cellId: request.cellId,
-    response,
-    targetWebContentsId,
-  })
-  return response.ok
-}
-
-function replayGuestPointerThrough(
-  request: PendingContentViewClickReplay,
-  replayRequest: SplitContentViewClickThroughRequest,
-  kind: 'click' | 'drag',
-): void {
-  void dispatchNativeGuestPointerReplay(request, replayRequest)
-    .then((dispatched) => {
-      if (dispatched) return
-      recordBenchmarkEvent('[CV][H13] browserSplitCell.nativeClickReplay.fallback', {
-        cellId: request.cellId,
-        kind,
-      })
-      logSplitInputDebug('nativeReplay.fallback', 'Native replay did not dispatch', {
-        cellId: request.cellId,
-        kind,
-      })
-      if (kind === 'click') replayGuestClick(request)
-    })
-    .catch((error: unknown) => {
-      recordBenchmarkEvent('[CV][H13] browserSplitCell.nativeClickReplay.error', {
-        cellId: request.cellId,
-        error: error instanceof Error ? error.message : String(error),
-        kind,
-      })
-      logSplitInputDebug('nativeReplay.error', 'Native replay threw', {
-        cellId: request.cellId,
-        error: error instanceof Error ? error.message : String(error),
-        kind,
-      })
-      if (kind === 'click') replayGuestClick(request)
-    })
 }
 
 function summarizeSplitCellEventTarget(target: Element | null) {
@@ -344,6 +177,10 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   const { tabExtrasById } = useChatConversations()
   const tab = tabs.find((candidate) => candidate.tabId === leaf.tabId) ?? null
   const tabExtras = tabExtrasById[leaf.tabId]
+  // Bind the contentview immediately, including for newtab tabs: tabs are at
+  // their real URL from birth (or load it in the same native task chain), and
+  // webPreferences.backgroundColor pre-paints the pane background, so there is
+  // no placeholder/deferred-binding window anymore.
   const webContents = getWebContentsById(leaf.tabId)
   const isHtmlFullscreen = Boolean(
     webContents && htmlFullscreenWebContentsId === webContents.id,
@@ -375,6 +212,8 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
 
   const latestLeafIdRef = React.useRef(leaf.id)
   latestLeafIdRef.current = leaf.id
+  const latestLeafTabIdRef = React.useRef(leaf.tabId)
+  latestLeafTabIdRef.current = leaf.tabId
   const latestActiveCellIdRef = React.useRef(activeCellId)
   latestActiveCellIdRef.current = activeCellId
   const latestActiveTabIdRef = React.useRef(activeTabId)
@@ -383,11 +222,24 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   focusCellRef.current = focusCell
   const closeCellRef = React.useRef(closeCell)
   closeCellRef.current = closeCell
-  const latestWebContentsRef = React.useRef(webContents)
-  latestWebContentsRef.current = webContents
-  const pendingContentViewClickReplayRef = React.useRef<PendingContentViewClickReplay | null>(null)
 
   const focusLatestCell = React.useCallback((source: string) => {
+    if (latestActiveCellIdRef.current === latestLeafIdRef.current) {
+      recordBenchmarkEvent('[CV][H1][H3] browserSplitCell.focusCell.skipAlreadyFocused', {
+        activeCellId: latestActiveCellIdRef.current,
+        activeTabId: latestActiveTabIdRef.current,
+        cellId: latestLeafIdRef.current,
+        source,
+      })
+      logSplitInputDebug('focusLatestCell:skip-already-focused', 'Split cell is already focused', {
+        activeCellId: latestActiveCellIdRef.current,
+        activeTabId: latestActiveTabIdRef.current,
+        cellId: latestLeafIdRef.current,
+        leafTabId: latestLeafTabIdRef.current,
+        source,
+      })
+      return
+    }
     recordBenchmarkEvent('[CV][H1][H3] browserSplitCell.focusCell', {
       activeCellId: latestActiveCellIdRef.current,
       activeTabId: latestActiveTabIdRef.current,
@@ -429,66 +281,15 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     })
     if (contentViewTarget) {
       const cellAlreadyFocused = latestActiveCellIdRef.current === latestLeafIdRef.current
-      const shouldFocusForClickThrough = event.button === 0 && !cellAlreadyFocused
-      const focusedGuest = shouldFocusForClickThrough
-        ? focusContentViewEventTarget(contentViewTarget)
-        : false
-      const rect = contentViewTarget.getBoundingClientRect()
-      if (shouldFocusForClickThrough) {
-        pendingContentViewClickReplayRef.current = {
-          altKey: event.altKey,
-          button: event.button,
-          cellId: latestLeafIdRef.current,
-          clientX: event.clientX,
-          clientY: event.clientY,
-          contentViewLeft: rect.left,
-          contentViewTop: rect.top,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          pointerId: event.pointerId,
-          shiftKey: event.shiftKey,
-          webContents: latestWebContentsRef.current,
-        }
-        if ('setPointerCapture' in contentViewTarget) {
-          try {
-            contentViewTarget.setPointerCapture(event.pointerId)
-          } catch {
-            // Pointer capture is best-effort; native replay still works without it.
-          }
-        }
-        logSplitInputDebug('pendingReplay.set', 'Stored inactive split pointer replay request', {
-          cellId: latestLeafIdRef.current,
-          clientX: event.clientX,
-          clientY: event.clientY,
-          contentViewRect: {
-            height: Math.round(rect.height),
-            left: Math.round(rect.left),
-            top: Math.round(rect.top),
-            width: Math.round(rect.width),
-          },
-          guestPoint: {
-            x: Math.round(event.clientX - rect.left),
-            y: Math.round(event.clientY - rect.top),
-          },
-          targetWebContentsId: latestWebContentsRef.current?.id ?? null,
-        })
-      } else {
-        pendingContentViewClickReplayRef.current = null
-        logSplitInputDebug('pendingReplay.clear', 'No inactive split click-through needed for pointerdown', {
-          cellAlreadyFocused,
-          cellId: latestLeafIdRef.current,
-          shouldFocusForClickThrough,
-        })
-      }
+      const shouldPromoteCell = !cellAlreadyFocused
       recordBenchmarkEvent('[CV][H8][H9] browserSplitCell.contentViewPointerDownFocus', {
         activeCellId: latestActiveCellIdRef.current,
         activeTabId: latestActiveTabIdRef.current,
         button: event.button,
         cellAlreadyFocused,
         cellId: latestLeafIdRef.current,
-        focusedGuest,
         pointerType: event.pointerType,
-        shouldFocusForClickThrough,
+        shouldPromoteCell,
         ...summarizeSplitCellEventTarget(target),
       })
       logSplitInputDebug('contentViewPointerDownFocus', 'Evaluated contentview pointerdown focus/click-through', {
@@ -497,89 +298,16 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
         button: event.button,
         cellAlreadyFocused,
         cellId: latestLeafIdRef.current,
-        focusedGuest,
-        shouldFocusForClickThrough,
-        targetWebContentsId: latestWebContentsRef.current?.id ?? null,
+        nativeFirstMouseBehavior: (contentViewTarget as ContentViewElement).getFirstMouseBehavior?.() ?? null,
+        shouldPromoteCell,
       })
-      if (shouldFocusForClickThrough) {
+      if (shouldPromoteCell) {
         focusLatestCell('contentview-pointer-down-capture')
       }
       return
     }
     focusLatestCell('pointer-down-capture')
   }, [focusLatestCell])
-
-  const handlePointerUpCapture = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const pending = pendingContentViewClickReplayRef.current
-    pendingContentViewClickReplayRef.current = null
-    const target = getSplitCellEventTarget(event.target)
-    const contentViewTarget = getContentViewEventTarget(event.target)
-    if (contentViewTarget && 'releasePointerCapture' in contentViewTarget) {
-      try {
-        contentViewTarget.releasePointerCapture(event.pointerId)
-      } catch {
-        // The browser may already have released capture for this pointer.
-      }
-    }
-    logSplitInputDebug('pointerUpCapture.entry', 'Host renderer captured pointerup in split cell', {
-      button: event.button,
-      cellId: latestLeafIdRef.current,
-      clientX: event.clientX,
-      clientY: event.clientY,
-      hasContentViewTarget: Boolean(contentViewTarget),
-      hasPendingReplay: Boolean(pending),
-      pointerId: event.pointerId,
-      targetSummary: summarizeSplitCellEventTarget(target),
-    })
-    if (!pending) return
-    const replay = resolveSplitContentViewPointerReplay(
-      pending,
-      {
-        button: event.button,
-        cellId: latestLeafIdRef.current,
-        clientX: event.clientX,
-        clientY: event.clientY,
-        pointerId: event.pointerId,
-      },
-      pending.webContents?.id,
-      splitDebugRunId(),
-    )
-    recordBenchmarkEvent('[CV][H8][H9] browserSplitCell.clickReplay.pointerUp', {
-      activeCellId: latestActiveCellIdRef.current,
-      activeTabId: latestActiveTabIdRef.current,
-      button: event.button,
-      cellId: latestLeafIdRef.current,
-      kind: replay.kind,
-      movementX: replay.movementX,
-      movementY: replay.movementY,
-      shouldReplay: replay.shouldReplay,
-      ...summarizeSplitCellEventTarget(target),
-    })
-    logSplitInputDebug('pointerUpCapture.decision', 'Evaluated inactive split pointer replay on pointerup', {
-      activeCellId: latestActiveCellIdRef.current,
-      activeTabId: latestActiveTabIdRef.current,
-      button: event.button,
-      cellId: latestLeafIdRef.current,
-      kind: replay.kind,
-      movementX: replay.movementX,
-      movementY: replay.movementY,
-      pending: {
-        button: pending.button,
-        cellId: pending.cellId,
-        clientX: pending.clientX,
-        clientY: pending.clientY,
-        pointerId: pending.pointerId,
-        targetWebContentsId: pending.webContents?.id ?? null,
-      },
-      replayRequest: replay.request,
-      shouldReplay: replay.shouldReplay,
-    })
-    if (replay.shouldReplay && replay.request && replay.kind) {
-      const replayRequest = replay.request
-      const replayKind = replay.kind
-      window.setTimeout(() => replayGuestPointerThrough(pending, replayRequest, replayKind), 0)
-    }
-  }, [])
 
   const handleFocusCapture = React.useCallback((event: React.FocusEvent<HTMLDivElement>) => {
     const target = getSplitCellEventTarget(event.target)
@@ -716,7 +444,6 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
             data-last-visible={isLastVisible ? 'true' : 'false'}
             data-split={isSplit ? 'true' : 'false'}
             onPointerDownCapture={handlePointerDownCapture}
-            onPointerUpCapture={handlePointerUpCapture}
             onFocusCapture={handleFocusCapture}
           >
             <ProjectGitDiffDockLayout>

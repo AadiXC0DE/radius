@@ -19,6 +19,7 @@ import type {
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
@@ -71,6 +72,7 @@ interface RunOptions {
   runId?: string
   sink: CodexBridgeChatSink
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
 }
 
 interface ActiveCodexRun {
@@ -307,7 +309,7 @@ function mentionName(label: string | undefined, path: string): string {
 function addMentionInput(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
-  type: 'mention' | 'skill',
+  type: 'skill',
   name: string,
   path: string | null,
 ): void {
@@ -316,6 +318,19 @@ function addMentionInput(
   if (seen.has(key)) return
   seen.add(key)
   input.push({ type, name, path })
+}
+
+function addFileReference(
+  references: string[],
+  seen: Set<string>,
+  name: string,
+  path: string | null,
+): void {
+  if (!path) return
+  const key = `file\0${path}`
+  if (seen.has(key)) return
+  seen.add(key)
+  references.push(`- ${path} (${name})`)
 }
 
 function addWorkspaceRoot(roots: string[], filePath: string): void {
@@ -327,6 +342,7 @@ function addWorkspaceRoot(roots: string[], filePath: string): void {
 function appendMentionContextInputs(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
+  fileReferences: string[],
   mentionContexts: readonly MentionContextDescriptor[] | undefined,
 ): void {
   for (const mention of mentionContexts ?? []) {
@@ -337,7 +353,7 @@ function appendMentionContextInputs(
       continue
     }
     if (kind === 'file') {
-      addMentionInput(input, seen, 'mention', mentionName(mention.label, path ?? mention.label ?? 'file'), path)
+      addFileReference(fileReferences, seen, mentionName(mention.label, path ?? mention.label ?? 'file'), path)
     }
   }
 }
@@ -345,6 +361,7 @@ function appendMentionContextInputs(
 async function appendAttachmentInputs(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
+  fileReferences: string[],
   request: BrowserShellChatStartRequest,
 ): Promise<string[]> {
   const attachments = collectCurrentTurnAttachments(request)
@@ -379,10 +396,9 @@ async function appendAttachmentInputs(
   for (const file of preparedFiles.files) {
     if (!file.filePath) continue
     addWorkspaceRoot(extraWorkspaceRoots, file.filePath)
-    addMentionInput(
-      input,
+    addFileReference(
+      fileReferences,
       seen,
-      'mention',
       mentionName(file.attachment.originalName, file.filePath),
       file.filePath,
     )
@@ -403,8 +419,19 @@ export async function buildCodexTurnInput(args: {
 }): Promise<PreparedCodexTurnInput> {
   const input = userInputFromTextAndImages(extractCurrentUserText(args.request))
   const seenMentions = new Set<string>()
-  appendMentionContextInputs(input, seenMentions, args.request.request.mentionContexts)
-  const extraWorkspaceRoots = await appendAttachmentInputs(input, seenMentions, args.request)
+  const fileReferences: string[] = []
+  appendMentionContextInputs(input, seenMentions, fileReferences, args.request.request.mentionContexts)
+  const extraWorkspaceRoots = await appendAttachmentInputs(input, seenMentions, fileReferences, args.request)
+  if (fileReferences.length > 0) {
+    const referenceInput = {
+      type: 'text',
+      text: `Referenced files:\n${fileReferences.join('\n')}`,
+      text_elements: [],
+    }
+    const firstImageIndex = input.findIndex((item) => item.type === 'image')
+    if (firstImageIndex >= 0) input.splice(firstImageIndex, 0, referenceInput)
+    else input.push(referenceInput)
+  }
   return { input, extraWorkspaceRoots }
 }
 
@@ -610,7 +637,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
   const normalizer = new CodexCanonicalEventNormalizer(runId)
   const browserHarness = toSolBrowserHarnessContext(request, opts.browserHarnessControlLease)
-  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness)
+  // This runner executes in the external agent-harness worker: browser tools must go
+  // through the RPC endpoint, not the in-process (electron-importing) service.
+  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'
   let modelId = codexModelFromRuntimeModel(
@@ -660,7 +689,18 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         active.turnId = turnId
       }
       if (method === 'turn/completed') {
-        turnCompleted = true
+        // The current app-server protocol has no turn/failed notification:
+        // failures arrive as turn/completed with turn.status === 'failed'.
+        const params = message.params as { turn?: { status?: string; error?: { message?: string } } } | undefined
+        if (params?.turn?.status === 'failed') {
+          finish({
+            ok: false,
+            reason: active.aborted ? 'aborted' : 'error',
+            message: params.turn.error?.message,
+          })
+        } else {
+          turnCompleted = true
+        }
         resolve()
       }
       if (method === 'turn/failed') {
@@ -831,21 +871,32 @@ export function abortCodexBridgeRun(requestId: string): void {
   active.client.close()
 }
 
-export function steerCodexBridgeRun(
+export async function steerCodexBridgeRun(
   requestId: string,
   message: string,
   images?: SolAgentHostImage[],
-): void {
+): Promise<void> {
   const active = activeRuns.get(requestId)
-  if (!active?.threadId || !active.turnId) return
+  // The app-server only accepts turn/steer for the in-flight turn
+  // (expectedTurnId must match); there is no server-side queue. Throw instead
+  // of silently dropping so the caller can queue the message as the next turn.
+  if (!active?.threadId || !active.turnId) {
+    throw new Error('No active Codex turn to steer.')
+  }
   const input = userInputFromTextAndImages(message, images ?? [])
-  if (input.length === 0) return
-  void active.client.request('turn/steer', {
-    threadId: active.threadId,
-    expectedTurnId: active.turnId,
-    clientUserMessageId: `sol-steer-${randomUUID()}`,
-    input,
-  }).catch((error) => {
-    console.warn('[codex-bridge] failed to steer Codex turn:', error instanceof Error ? error.message : String(error))
-  })
+  if (input.length === 0) {
+    throw new Error('Cannot steer a Codex turn with empty input.')
+  }
+  try {
+    await active.client.request('turn/steer', {
+      threadId: active.threadId,
+      expectedTurnId: active.turnId,
+      clientUserMessageId: `sol-steer-${randomUUID()}`,
+      input,
+    })
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    console.warn('[codex-bridge] failed to steer Codex turn:', detail)
+    throw new Error(`Codex app-server rejected the steer: ${detail}`)
+  }
 }

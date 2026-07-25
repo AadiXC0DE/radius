@@ -15,6 +15,7 @@ import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-r
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
+import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
 import { CopyChatHistoryButton } from './CopyChatHistoryButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
@@ -338,7 +339,40 @@ function getWorkTiming(items, isActive) {
     }
     return { startedAtMs, completedAtMs };
 }
+const TURN_WORKTREE_DIFF_TOOL_NAME = 'turnworktreediff';
+function isTurnWorktreeDiffTool(item) {
+    return item.toolName?.trim().toLowerCase() === TURN_WORKTREE_DIFF_TOOL_NAME;
+}
+/**
+ * TurnWorktreeDiff is turn-finalization metadata used to build the file summary.
+ * It arrives after the model's final assistant message, so rendering it as later
+ * work would demote that message into the collapsed "Worked" disclosure.
+ */
+function isTurnWorktreeDiffSnapshotSurface(item) {
+    if (item.kind === 'tool')
+        return isTurnWorktreeDiffTool(item);
+    if (item.kind === 'explore') {
+        return item.items.length > 0 && item.items.every(isTurnWorktreeDiffTool);
+    }
+    if (item.kind === 'interleaved-explore') {
+        let hasSnapshotTool = false;
+        for (const child of item.items) {
+            if (child.kind === 'thinking-segment') {
+                if (child.text.trim())
+                    return false;
+                continue;
+            }
+            if (!isTurnWorktreeDiffTool(child))
+                return false;
+            hasSnapshotTool = true;
+        }
+        return hasSnapshotTool;
+    }
+    return false;
+}
 function hasRenderableAgentItemSurface(item) {
+    if (isTurnWorktreeDiffSnapshotSurface(item))
+        return false;
     switch (item.kind) {
         case 'assistant':
             return item.text.trim().length > 0;
@@ -362,6 +396,14 @@ function hasRenderableAgentItemSurface(item) {
         case 'tool':
             return true;
     }
+}
+/**
+ * Compaction tool rows (Pi's PiCompaction, Claude Code's Compaction) are
+ * context markers, not work: like the ContextCompactionDivider they stay
+ * visible in the transcript instead of collapsing into "Worked for Xs".
+ */
+function isCompactionToolItem(item) {
+    return item.kind === 'tool' && isCompactionTool(item);
 }
 function isContextCompactionItem(item) {
     if (item.kind !== 'system')
@@ -414,10 +456,9 @@ function mergeAgentRunIntoTurn(existing, next) {
     return {
         kind: 'agent',
         entry: {
-            key: next.entry.key,
-            runId: next.entry.runId,
+            ...existing.entry,
+            ...next.entry,
             ...(turnId ? { turnId } : {}),
-            turnIndex: next.entry.turnIndex,
             items: [...existing.entry.items, ...next.entry.items],
         },
     };
@@ -505,6 +546,7 @@ function hasRenderableWorkSurface(item) {
     return (hasRenderableAgentItemSurface(item) &&
         !isTranscriptStatusItem(item) &&
         !isContextCompactionItem(item) &&
+        !isCompactionToolItem(item) &&
         !isPlanDocumentItem(item) &&
         item.kind !== 'assistant');
 }
@@ -530,10 +572,21 @@ function extractToolPayload(item) {
     return {
         args: isPlainObject(payload.args) ? payload.args : {},
         success: isPlainObject(mergedSuccess) ? mergedSuccess : {},
+        projectPath: typeof payload.projectPath === 'string' && payload.projectPath.trim()
+            ? payload.projectPath.trim()
+            : isPlainObject(mergedSuccess) && typeof mergedSuccess.projectPath === 'string' && mergedSuccess.projectPath.trim()
+                ? mergedSuccess.projectPath.trim()
+                : undefined,
         streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
     };
 }
 function isFileChangeTool(item) {
+    const payload = isPlainObject(item.payload) ? item.payload : {};
+    const result = isPlainObject(payload.result) ? payload.result : {};
+    // Canonical failed tool completions are projected as completed ToolItems
+    // with result.error. Their write arguments are attempted paths, not diffs.
+    if (result.error !== undefined && result.error !== null)
+        return false;
     const toolName = item.toolName?.toLowerCase() ?? '';
     return (item.tool?.kind === 'edit' ||
         item.tool?.kind === 'write' ||
@@ -630,25 +683,49 @@ function collectFileChangeTools(items) {
         visit(item);
     return tools;
 }
-function collectFileChanges(items) {
+function normalizeChatFileChangePath(path, projectPath) {
+    let normalized = path.trim().replace(/\\/g, '/');
+    const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? '';
+    if (normalizedProjectPath) {
+        const comparablePath = normalized.replace(/^\/+/, '');
+        const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '');
+        if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
+            normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '');
+        }
+    }
+    return normalized || path;
+}
+export function collectChatFileChanges(items) {
     const byPath = new Map();
-    const addFile = (file) => {
-        const current = byPath.get(file.path);
-        if (!current) {
-            byPath.set(file.path, file);
+    const addFile = (file, authoritative) => {
+        const normalizedFile = {
+            ...file,
+            path: normalizeChatFileChangePath(file.path, file.projectPath),
+        };
+        const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`;
+        const current = byPath.get(identity);
+        if (!current || authoritative) {
+            byPath.set(identity, { file: normalizedFile, authoritative });
             return;
         }
-        byPath.set(file.path, {
-            path: current.path,
-            additions: current.additions + file.additions,
-            deletions: current.deletions + file.deletions,
-            displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
-            diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
-            firstChangedLine: current.firstChangedLine ?? file.firstChangedLine,
+        if (current.authoritative)
+            return;
+        byPath.set(identity, {
+            authoritative: false,
+            file: {
+                path: current.file.path,
+                ...(current.file.projectPath ? { projectPath: current.file.projectPath } : {}),
+                additions: current.file.additions + normalizedFile.additions,
+                deletions: current.file.deletions + normalizedFile.deletions,
+                displayDiffContent: [current.file.displayDiffContent, normalizedFile.displayDiffContent].filter(Boolean).join('\n'),
+                diffContent: [current.file.diffContent, normalizedFile.diffContent].filter(Boolean).join('\n'),
+                firstChangedLine: current.file.firstChangedLine ?? normalizedFile.firstChangedLine,
+            },
         });
     };
     collectFileChangeTools(items).forEach((tool, toolIndex) => {
-        const { args, success, streamingOutput } = extractToolPayload(tool);
+        const { args, success, projectPath, streamingOutput } = extractToolPayload(tool);
+        const authoritative = isTurnWorktreeDiffTool(tool);
         const files = Array.isArray(success.files)
             ? success.files.filter(isPlainObject)
             : [];
@@ -659,7 +736,15 @@ function collectFileChanges(items) {
                 const displayDiffContent = getFileChangeDisplayDiff(fileSuccess);
                 const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent);
                 const firstChangedLine = typeof fileSuccess.firstChangedLine === 'number' ? fileSuccess.firstChangedLine : undefined;
-                addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
+                addFile({
+                    path,
+                    ...(projectPath ? { projectPath } : {}),
+                    additions,
+                    deletions,
+                    displayDiffContent,
+                    diffContent,
+                    firstChangedLine,
+                }, authoritative);
             });
             return;
         }
@@ -668,9 +753,17 @@ function collectFileChanges(items) {
         const displayDiffContent = getFileChangeDisplayDiff(success);
         const { additions, deletions } = getFileChangeLines(success, diffContent);
         const firstChangedLine = typeof success.firstChangedLine === 'number' ? success.firstChangedLine : undefined;
-        addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
+        addFile({
+            path,
+            ...(projectPath ? { projectPath } : {}),
+            additions,
+            deletions,
+            displayDiffContent,
+            diffContent,
+            firstChangedLine,
+        }, authoritative);
     });
-    return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0);
+    return Array.from(byPath.values(), ({ file }) => file).filter((file) => file.path.trim().length > 0);
 }
 function pluralFiles(count) {
     return `${count} ${count === 1 ? 'file' : 'files'}`;
@@ -749,7 +842,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
     const overflowFiles = files.slice(FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
     const hiddenFileCount = overflowFiles.length;
     const hasOverflowFiles = hiddenFileCount > 0;
-    const renderFileRow = (file, showDivider) => (<div key={file.path} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
+    const renderFileRow = (file, showDivider) => (<div key={`${file.projectPath ?? ''}\0${file.path}`} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
       <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
         <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
           {file.path}
@@ -881,11 +974,10 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
       {shouldShowHeaderDivider && (<div data-streaming-style-part="worked-disclosure-divider" className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"/>)}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer
-            (shared toggle); pinned segments — the steer user bubbles — stay
-            top-level and visible even when the work collapses, so a steer reads as
-            an inline message within one continuous "Worked for Xs" region (the
-            Codex steering model: an "invisible" continuation tied to one header). */}
-      {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
+            (shared toggle); pinned segments — steer bubbles and their steering
+            boundary labels — stay visible, so the boundary always sits between
+            the user message and the disclosure's footer divider. */}
+      {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
           </div>) : (<AnimatePresence key={segment.key} initial={false}>
             {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }} style={{ overflow: 'hidden' }}>
@@ -1061,6 +1153,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 agentItem: orderedAgentItem,
                 isWorkItem: !isFinalAssistantText &&
                     !isPlanDocumentItem(orderedAgentItem) &&
+                    !isCompactionToolItem(orderedAgentItem) &&
                     // The steering notice collapses into "Worked for Xs" like a tool call;
                     // other status notices (stopped, provider-backoff) stay top-level.
                     (!isTranscriptStatusItem(orderedAgentItem) ||
@@ -1072,8 +1165,8 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem);
     const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0);
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
-    const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem));
-    const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items]);
+    const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
+    const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items]);
     const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
     React.useEffect(() => {
         if (!isLastAgentRun && fileChanges.length === 0)
@@ -1124,7 +1217,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         if (pendingSegments.length === 0)
             return;
         const segs = pendingSegments.splice(0, pendingSegments.length);
-        const workEntriesInBlock = segs.flatMap((seg) => (seg.kind === 'work' ? [seg.entry] : []));
+        const workEntriesInBlock = segs.flatMap((seg) => seg.kind === 'work' || seg.kind === 'boundary' ? [seg.entry] : []);
         if (workEntriesInBlock.length === 0) {
             // Only pinned steer bubbles accumulated (no work yet) — render top-level.
             for (const seg of segs) {
@@ -1139,12 +1232,14 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         // turn actually ends — interim assistant text streaming in below it must not
         // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
         // collapse once their successor block exists — unless they still contain a
-        // live tool (a background subagent keeps its block "Working" even from a
-        // prior position or a prior run). The isStreaming gate protects against
-        // stuck-started items on history rehydration.
+        // live tool (a background subagent keeps its block "Working" from a prior
+        // position within the current run). Only the last run can be active: a
+        // background row left 'started' by a cancelled turn must not re-expand its
+        // block whenever a later turn streams. The isStreaming gate protects
+        // against stuck-started items on history rehydration.
         const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry);
         const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem));
-        const isActiveWorkBlock = isStreaming && ((isLastAgentRun && containsLastWorkEntry) || blockHasLiveToolChild);
+        const isActiveWorkBlock = isStreaming && isLastAgentRun && (containsLastWorkEntry || blockHasLiveToolChild);
         // Coalesce consecutive work entries into one collapsible body; a pinned steer
         // bubble breaks the run but keeps the single shared header/toggle.
         const disclosureSegments = [];
@@ -1165,7 +1260,16 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
             }
             else {
                 flushWorkRun();
-                disclosureSegments.push({ kind: 'pinned', key: seg.key, node: seg.node });
+                disclosureSegments.push(seg.kind === 'boundary'
+                    ? {
+                        kind: 'pinned',
+                        key: `boundary-${seg.entry.key}`,
+                        node: seg.entry.content,
+                        // The disclosure shell already supplies the transcript inset;
+                        // cancel the boundary item's nested AgentItemContentShell inset.
+                        className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+                    }
+                    : { kind: 'pinned', key: seg.key, node: seg.node });
             }
         }
         flushWorkRun();
@@ -1197,10 +1301,10 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         nextIntraTurnUserEntryIndex += 1;
         return entry;
     };
-    // Codex steering model: the steer user bubble is pinned inline (always visible)
-    // right before its "Steered conversation" notice, inside one continuous work
-    // region — the notice + surrounding tools collapse into "Worked for Xs" while
-    // the bubble stays top-level.
+    // Codex steering model: pin both the steer bubble and its boundary label
+    // inside one continuous work region. Surrounding tools still collapse into
+    // "Worked for Xs", but the bubble + "Steered conversation" remain visible in
+    // that order above the region's footer divider.
     for (const entry of renderedEntries) {
         if (entry.isWorkItem) {
             if (isSteeringTranscriptStatusItem(entry.agentItem)) {
@@ -1212,6 +1316,8 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                         node: renderIntraTurnUserEntry(bubble),
                     });
                 }
+                pendingSegments.push({ kind: 'boundary', entry });
+                continue;
             }
             pendingSegments.push({ kind: 'work', entry });
             continue;
@@ -1536,6 +1642,12 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const scrollContainerRef = React.useRef(null);
     const shouldAutoScrollRef = React.useRef(true);
     const isAutoScrollingRef = React.useRef(false);
+    // Position written by the last programmatic scroll while isAutoScrollingRef
+    // was raised. A scroll event only counts as programmatic when the flag is up
+    // AND the position matches this value — a coalesced event that also includes
+    // user input lands elsewhere, so a user gesture is never mistaken for our own
+    // write even while the streaming loop scrolls every frame.
+    const lastProgrammaticScrollTopRef = React.useRef(null);
     const prevScrollTopRef = React.useRef(0);
     const scrollInitializedRef = React.useRef(false);
     const lastRefreshKeyRef = React.useRef(refreshKey);
@@ -1666,7 +1778,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const renderedTurnIndexes = new Set(renderedTopLevelEntries.map((entry) => entry.turnIndex));
         return {
             groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
-            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
+            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.origin === 'agent'
+                ? entry.parentTurnIndex ?? entry.turnIndex
+                : entry.turnIndex)),
             hiddenTurnGroupCount: topLevelUserEntries.length - renderedTopLevelEntries.length,
             hiddenTurnGroupKeys: hiddenTopLevelEntries.map((entry) => entry.key),
         };
@@ -1755,11 +1869,26 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 });
             }
             else if (item.kind === 'agent') {
+                const targetTurnIndex = item.entry.origin === 'agent'
+                    ? item.entry.parentTurnIndex
+                    : item.entry.turnIndex;
                 let existingGroup;
-                for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
-                    if (groups[groupIndex].userEntry.turnIndex === item.entry.turnIndex) {
-                        existingGroup = groups[groupIndex];
-                        break;
+                if (targetTurnIndex !== undefined) {
+                    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+                        if (groups[groupIndex].userEntry.turnIndex === targetTurnIndex) {
+                            existingGroup = groups[groupIndex];
+                            break;
+                        }
+                    }
+                }
+                // Older journaled agent turns predate parentTurnIndex. They still belong
+                // to the latest user turn before their own synthetic turn index.
+                if (!existingGroup && item.entry.origin === 'agent') {
+                    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+                        if (groups[groupIndex].userEntry.turnIndex < item.entry.turnIndex) {
+                            existingGroup = groups[groupIndex];
+                            break;
+                        }
                     }
                 }
                 if (existingGroup) {
@@ -1900,15 +2029,22 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const currentScrollTop = container.scrollTop;
         const prevScrollTop = prevScrollTopRef.current;
         prevScrollTopRef.current = currentScrollTop;
-        // Cheap per-event bookkeeping stays inline. (shouldAutoScroll mirrors what
-        // captureTranscriptScrollAnchor set before: anchor.kind === 'bottom' === isAtBottom.)
+        const isProgrammaticScroll = isAutoScrollingRef.current &&
+            lastProgrammaticScrollTopRef.current !== null &&
+            Math.abs(currentScrollTop - lastProgrammaticScrollTopRef.current) <= 1;
         if (currentScrollTop < prevScrollTop) {
-            pinnedScrollTopRef.current = null;
-            shouldAutoScrollRef.current =
-                renderWindowTurnCountRef.current === null ? isAtBottom(container) : false;
+            // A user scroll up breaks follow mode unconditionally — no isAtBottom
+            // re-check. While streaming, the auto-scroll loop keeps the viewport
+            // inside the at-bottom threshold every frame, so a positional re-check
+            // would discard slow upward gestures and pin the user to the bottom.
+            // Re-arming is positional: scroll back down to the bottom (below).
+            if (!isProgrammaticScroll) {
+                pinnedScrollTopRef.current = null;
+                shouldAutoScrollRef.current = false;
+            }
         }
         else {
-            if (isAutoScrollingRef.current)
+            if (isProgrammaticScroll)
                 return;
             shouldAutoScrollRef.current = isAtBottom(container);
         }
@@ -1923,6 +2059,40 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container);
         }
     }, []);
+    // Wheel-up is unambiguous user intent to leave the bottom: it fires before
+    // the scroll position changes and is never produced by the programmatic
+    // scrollers, so it can break follow mode without any position bookkeeping —
+    // even while the streaming loop is writing scrollTop every frame.
+    const handleWheel = React.useCallback((event) => {
+        if (event.deltaY >= 0)
+            return;
+        // Pinch-zoom and ctrl+wheel zoom arrive as wheel events with ctrlKey set;
+        // they express zoom intent, not scroll intent.
+        if (event.ctrlKey)
+            return;
+        if (Math.abs(event.deltaY) <= Math.abs(event.deltaX))
+            return;
+        const container = scrollContainerRef.current;
+        if (!container)
+            return;
+        // With no scrollable overflow there is nothing to disengage from, and no
+        // scroll event would ever fire to re-arm follow mode.
+        if (container.scrollHeight - container.clientHeight <= 1)
+            return;
+        // A wheel-up consumed by a nested scrollable (an expanded terminal/diff/task
+        // pane mid-scroll) does not move the transcript. Only when every scrollable
+        // between the target and the container is already at its top does scroll
+        // chaining reach the transcript and express intent to leave the bottom.
+        for (let node = event.target instanceof Element ? event.target : null; node && node !== container; node = node.parentElement) {
+            if (node.scrollTop > 0) {
+                const { overflowY } = getComputedStyle(node);
+                if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay')
+                    return;
+            }
+        }
+        pinnedScrollTopRef.current = null;
+        shouldAutoScrollRef.current = false;
+    }, []);
     const hasScrollContent = allItems.length > 0;
     React.useEffect(() => {
         const container = scrollContainerRef.current;
@@ -1930,10 +2100,12 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             return;
         prevScrollTopRef.current = container.scrollTop;
         container.addEventListener('scroll', handleScroll, { passive: true });
+        container.addEventListener('wheel', handleWheel, { passive: true });
         return () => {
             container.removeEventListener('scroll', handleScroll);
+            container.removeEventListener('wheel', handleWheel);
         };
-    }, [handleScroll, hasScrollContent]);
+    }, [handleScroll, handleWheel, hasScrollContent]);
     // ----- Scroll: initial scroll to bottom on mount / refresh -----
     React.useLayoutEffect(() => {
         if (!scrollToBottomOnMount)
@@ -1963,6 +2135,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                         return;
                     isAutoScrollingRef.current = true;
                     container.scrollTop = container.scrollHeight;
+                    lastProgrammaticScrollTopRef.current = container.scrollTop;
                     transcriptScrollAnchorRef.current = { kind: 'bottom' };
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
@@ -2085,6 +2258,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     container.scrollTop = container.scrollHeight;
                     pinnedScrollTopRef.current = null;
                 }
+                lastProgrammaticScrollTopRef.current = container.scrollTop;
                 isPinningRef.current = false;
                 shouldAutoScrollRef.current = true;
                 requestAnimationFrame(() => {
@@ -2115,6 +2289,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     setLastGroupState((prev) => ({ minHeight: 0, seq: prev.seq + 1 }));
                     isAutoScrollingRef.current = true;
                     container.scrollTop = container.scrollHeight - container.clientHeight;
+                    lastProgrammaticScrollTopRef.current = container.scrollTop;
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
                     });
@@ -2127,6 +2302,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 if (distance > 0.5) {
                     isAutoScrollingRef.current = true;
                     container.scrollTop = current + distance * 0.25;
+                    lastProgrammaticScrollTopRef.current = container.scrollTop;
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
                     });
@@ -2184,10 +2360,16 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         return `agent-${lastRun.key}`;
     }, [agentRunEntries, userMessageEntries, isAwaitingAgentEvent, isCompacting, isStreaming, sessionLifecycle]);
     const planningStatusOverride = React.useMemo(() => computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries), [isStreaming, isCompacting, agentRunEntries]);
+    // A pending user /compact turn can only compact: the planning gap (which is
+    // long when the session must respawn on a resumed conversation) renders the
+    // compaction divider the real row will replace, never the "Thinking" shimmer.
+    const isAwaitingCompaction = (isAwaitingAgentEvent || isStreaming) &&
+        userMessageEntries[userMessageEntries.length - 1]?.text.trim() === '/compact';
     const agentStreamingContextValue = React.useMemo(() => ({
         isAwaitingAgentEvent,
         isStreaming,
         isCompacting,
+        isAwaitingCompaction,
         lastAgentRunKey,
         userMessageEntries,
         agentRunEntries,
@@ -2196,6 +2378,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         isAwaitingAgentEvent,
         isStreaming,
         isCompacting,
+        isAwaitingCompaction,
         lastAgentRunKey,
         userMessageEntries,
         agentRunEntries,

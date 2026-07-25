@@ -288,7 +288,6 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       runtimeSettings,
       browserHarness,
       prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
-      memoryContext: preparedRequest.memoryContext,
       images: toPiImages(preparedRequest),
       telemetryEnabled,
       telemetryUser,
@@ -346,8 +345,8 @@ export function abortPiRun(requestId: string): void {
   solAgentHostManager.abortPiTurn(requestId)
 }
 
-export function steerPiRun(requestId: string, message: string, images?: SolAgentHostImage[]): void {
-  solAgentHostManager.steerPiTurn(requestId, message, images)
+export async function steerPiRun(requestId: string, message: string, images?: SolAgentHostImage[]): Promise<void> {
+  await solAgentHostManager.steerPiTurn(requestId, message, images)
 }
 
 export function resetIdlePiSessions(): void {

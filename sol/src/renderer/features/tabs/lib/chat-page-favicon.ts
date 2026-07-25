@@ -1,5 +1,7 @@
 import { isChatPageUrl } from '../../../../shared/chat/chat-url.ts'
-import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/urls.ts'
+import { parseFileViewerPageUrl } from '../../../../shared/internal-pages/urls.ts'
+import { parseSolCoreSurfaceUrl } from '../../../../shared/sol-core-surfaces/urls.ts'
+import type { TerminalCliAppId } from '../../../../shared/terminal/cli-apps.ts'
 
 const SOL_INTERNAL_PAGE_FAVICON_LIGHT_COLOR = '#22201A'
 const SOL_INTERNAL_PAGE_FAVICON_DARK_COLOR = '#FFFFFF'
@@ -101,6 +103,24 @@ export function getTerminalPageFaviconDataUri(theme?: BrowserTabFaviconTheme | n
     : TERMINAL_PAGE_FAVICON_DATA_URI
 }
 
+// Claude Code mark from @lobehub/icons (`ClaudeCode.Color`, claudecode-color.svg),
+// inlined like the other tab favicons. The brand orange reads on both themes.
+const CLAUDE_CODE_FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>'
+
+export const CLAUDE_CODE_TAB_FAVICON_DATA_URI = encodeSvgDataUri(CLAUDE_CODE_FAVICON_SVG)
+
+// Tab favicon per known terminal CLI app (see shared/terminal/cli-apps.ts).
+// Adding a provider means one descriptor there plus one entry here.
+const TERMINAL_CLI_APP_FAVICON_DATA_URIS: Record<TerminalCliAppId, string> = {
+  'claude-code': CLAUDE_CODE_TAB_FAVICON_DATA_URI,
+}
+
+export function getTerminalCliAppFaviconDataUri(
+  cliAppId: TerminalCliAppId | null | undefined,
+): string | null {
+  return cliAppId ? TERMINAL_CLI_APP_FAVICON_DATA_URIS[cliAppId] ?? null : null
+}
+
 // This is used by React chrome to mark legacy dark artwork that should be
 // inverted in dark contexts. Theme-specific white artwork intentionally does not
 // match here, because they are already the final rendered color.
@@ -112,6 +132,85 @@ export function isSolInternalPageFavicon(favicon: string | null | undefined): bo
 
 export const DIFFS_PAGE_FAVICON_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAACXBIWXMAAAPoAAAD6AG1e1JrAAABQklEQVR4nO2YsY3CMBiF3wgZIaNkhIzAJrDBlae4oTkluqRIMoFHYARKpBDJHQUURo5+R1bwcTmwERx+0pMby/+XZzcvQNBtigAsAXAA0oM3ABYvCxQD2HoCkRNvad5VaRi1JpSWa6WTOdYZC/K46WNXxKwredZXgvWVdOGs+64/d0VMEBpqZQPakNWGVMFkFhCtu6D2pSCohOapt3oh826RdVVtO8wF0OCu5JTSOPMq0E8Had19dftSTObOA5qjW6ECEPOREPP1qANQ/6CEmEP/CeiBkgHISUKnvJW+HYBOb5HQHL0n0PGrEU91Zc8GFB3zlvuEOeRN8xsQN5pqItZF7Cslda5cD60jNZrshVbksZeJAaqtXUEMzltOMGYvs9bqaLJJreoLXCuiPmbOea1ur6Vi1E3WtTk9Dx//DfC/dQYPvxW8Y+T3cAAAAABJRU5ErkJggg=='
 
+const FILE_PAGE_FAVICON_EXTENSION_COLORS: Record<string, string> = {
+  bash: '#627379',
+  c: '#498ba7',
+  cc: '#498ba7',
+  cjs: '#b7b73b',
+  conf: '#627379',
+  cpp: '#498ba7',
+  css: '#498ba7',
+  csv: '#7fae42',
+  go: '#498ba7',
+  h: '#9068b0',
+  hpp: '#9068b0',
+  html: '#cc6d2e',
+  java: '#b8383d',
+  js: '#b7b73b',
+  json: '#b7b73b',
+  jsx: '#498ba7',
+  kt: '#cc6d2e',
+  lock: '#627379',
+  md: '#498ba7',
+  mdx: '#498ba7',
+  mjs: '#b7b73b',
+  php: '#9068b0',
+  py: '#498ba7',
+  rb: '#b8383d',
+  rs: '#627379',
+  scss: '#dd4b78',
+  sh: '#627379',
+  sql: '#dd4b78',
+  svg: '#9068b0',
+  swift: '#cc6d2e',
+  ts: '#498ba7',
+  tsx: '#498ba7',
+  txt: '#627379',
+  vue: '#7fae42',
+  xml: '#cc6d2e',
+  yaml: '#9068b0',
+  yml: '#9068b0',
+  zsh: '#627379',
+}
+
+function getFilePageFaviconExtension(path: string | null | undefined): string {
+  const fileName = path?.trim().split(/[\\/]/).pop()?.toLowerCase() ?? ''
+  if (!fileName) return ''
+  const lastDot = fileName.lastIndexOf('.')
+  if (lastDot <= 0 || lastDot === fileName.length - 1) return ''
+  return fileName.slice(lastDot + 1)
+}
+
+function getFilePageFaviconLabel(extension: string): string {
+  const label = extension.replace(/[^a-z0-9]/g, '').slice(0, 3).toUpperCase()
+  return label || 'TXT'
+}
+
+function createFilePageFaviconSvg(path: string | null | undefined): string {
+  const extension = getFilePageFaviconExtension(path)
+  const label = getFilePageFaviconLabel(extension)
+  const accentColor = FILE_PAGE_FAVICON_EXTENSION_COLORS[extension] ?? '#627379'
+  const fontSize = label.length > 2 ? 8 : 9
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" data-sol-file-favicon="true"><path d="M8 3.5h11.2L26 10.3V28.5H8Z" fill="${accentColor}"/><path d="M19.2 3.5v7h6.8Z" fill="#FFFFFF" opacity="0.42"/><path d="M8 3.5h11.2L26 10.3V28.5H8Z" fill="none" stroke="rgba(0,0,0,0.18)" stroke-width="1"/><text x="17" y="22.2" text-anchor="middle" fill="#FFFFFF" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="${fontSize}" font-weight="700" letter-spacing="0">${label}</text></svg>`
+}
+
+export function getFilePageFaviconDataUri(path: string | null | undefined): string {
+  return encodeSvgDataUri(createFilePageFaviconSvg(path))
+}
+
+function isFilePageFaviconDataUri(favicon: string): boolean {
+  if (!favicon.startsWith('data:image/svg+xml')) return false
+  try {
+    return decodeURIComponent(favicon.split(',')[1] ?? '').includes('data-sol-file-favicon="true"')
+  } catch {
+    return false
+  }
+}
+
+function isRenderedFilePageFaviconDataUri(favicon: string): boolean {
+  return favicon.startsWith('data:image/png')
+}
+
 function isDiffsPageProtocol(url: URL): boolean {
   return url.protocol === 'sol:' || url.protocol === 'browser-shell:'
 }
@@ -119,7 +218,7 @@ function isDiffsPageProtocol(url: URL): boolean {
 function isDiffsPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
   try {
-    if (parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName === 'diffs') return true
+    if (parseSolCoreSurfaceUrl(rawUrl)?.surfaceName === 'diffs') return true
     const url = new URL(rawUrl)
     return isDiffsPageProtocol(url) && url.hostname === 'diffs'
   } catch {
@@ -168,6 +267,14 @@ export function getBrowserTabFaviconsForUrl(
 
   if (isDiffsPageUrl(url)) {
     return [DIFFS_PAGE_FAVICON_DATA_URI]
+  }
+
+  const filePage = parseFileViewerPageUrl(url)
+  if (filePage) {
+    const pageFavicons = normalizeFavicons(favicons, fallback)
+    const renderedFileFavicon = pageFavicons.find(isRenderedFilePageFaviconDataUri)
+    const fileFavicon = pageFavicons.find(isFilePageFaviconDataUri)
+    return [renderedFileFavicon ?? fileFavicon ?? getFilePageFaviconDataUri(filePage.filePath)]
   }
 
   if (isBrowserShellInternalPageUrl(url)) {

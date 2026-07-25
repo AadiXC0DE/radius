@@ -23,6 +23,9 @@ import {
   parseAgentHarnessManifest,
   readAgentHarnessManifestFile,
 } from '../../src/main/lib/agent-runtime/extensions/loader.ts'
+// Namespace import + unwrap: chat-core value imports only link reliably via
+// subpath + CJS default-interop unwrapping under the node:test tsx loader.
+import * as canonicalEventGrammarModule from '@inspector/chat-core/agent/canonical-event-grammar'
 import { createRuntimeManagedAgentExtensionRegistry } from '../../src/main/lib/agent-runtime/extensions/registry.ts'
 import {
   codexVendorTriple,
@@ -42,7 +45,7 @@ import {
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { getRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/service.ts'
-import { buildCodexTurnInput, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { buildCodexTurnInput, runCodexBridgeChat, steerCodexBridgeRun } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
@@ -52,6 +55,16 @@ import {
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+
+type CanonicalEventGrammarModule = typeof import('@inspector/chat-core/agent/canonical-event-grammar')
+
+function unwrapModuleNamespace<T extends object>(module: T): T {
+  const defaultExport = Reflect.get(module, 'default')
+  return defaultExport && typeof defaultExport === 'object' ? defaultExport as T : module
+}
+
+const { canonicalEventGrammarErrors, validateCanonicalEventStream } =
+  unwrapModuleNamespace(canonicalEventGrammarModule) as CanonicalEventGrammarModule
 
 const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
   new URL('../../src/main/extensions/agent-harnesses/codex/manifest.yaml', import.meta.url),
@@ -820,6 +833,53 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal(filePatchPayload?.toolId, 'file-1')
   assert.equal((filePatchPayload?.file as { path?: string } | undefined)?.path, 'src/app.ts')
 
+  const createdFileEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'file-2',
+        type: 'file_change',
+        status: 'completed',
+        changes: [{
+          path: '/tmp/work/test.md',
+          kind: 'modify',
+          diff: '# Test Markdown File\n\nCreated by Codex.\n',
+        }],
+      },
+    },
+  })
+  const createdFile = (createdFileEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
+  assert.equal(createdFile?.kind, 'add')
+  assert.equal(createdFile?.newFile, true)
+  assert.equal(createdFile?.linesAdded, 3)
+  assert.match(String(createdFile?.patch), /new file mode 100644/)
+  assert.match(String(createdFile?.patch), /--- \/dev\/null/)
+  assert.match(String(createdFile?.patch), /\+# Test Markdown File/)
+
+  const deletedFileEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'file-3',
+        type: 'fileChange',
+        status: 'completed',
+        changes: [{
+          path: '/tmp/work/test.md',
+          kind: { type: 'delete' },
+          diff: '# Test Markdown File\n\nDeleted by Codex.\n',
+        }],
+      },
+    },
+  })
+  const deletedFile = (deletedFileEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
+  assert.equal(deletedFile?.kind, 'delete')
+  assert.equal(deletedFile?.newFile, false)
+  assert.equal(deletedFile?.linesAdded, 0)
+  assert.equal(deletedFile?.linesRemoved, 3)
+  assert.match(String(deletedFile?.patch), /deleted file mode 100644/)
+  assert.match(String(deletedFile?.patch), /\+\+\+ \/dev\/null/)
+  assert.match(String(deletedFile?.patch), /-# Test Markdown File/)
+
   const webEvents = normalizer.normalize({
     method: 'item/completed',
     params: {
@@ -1127,6 +1187,8 @@ test('codex runtime extension sends model overrides without provider config', ()
   assert.deepEqual(config.turn.collaborationMode, {
     mode: 'plan',
     settings: {
+      model: 'gpt-5.1-codex',
+      reasoning_effort: 'medium',
       developer_instructions: config.thread.developerInstructions,
     },
   })
@@ -1171,7 +1233,33 @@ test('codex runtime extension includes prepared attachment roots', () => {
   assert.deepEqual(config.turn.runtimeWorkspaceRoots, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
 })
 
-test('codex turn input materializes pasted text attachments into readable scoped mentions', async () => {
+test('codex turn input encodes file mentions as readable text, not app-server mention inputs', async () => {
+  const request = {
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+      mentionContexts: [
+        { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+        { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+        { kind: 'skill', path: '/skills/review/SKILL.md', label: 'review' },
+      ],
+    },
+  } as unknown as BrowserShellChatStartRequest
+
+  const prepared = await buildCodexTurnInput({ request })
+
+  assert.deepEqual(prepared.input, [
+    { type: 'text', text: 'Inspect this.', text_elements: [] },
+    { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+    {
+      type: 'text',
+      text: 'Referenced files:\n- /workspace/src/send.ts (send.ts)',
+      text_elements: [],
+    },
+  ])
+  assert.equal(prepared.input.some((item) => item.type === 'mention'), false)
+})
+
+test('codex turn input materializes pasted text attachments into readable scoped references', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sol-codex-pasted-text-'))
   const pastedText = [
     'out/main/chunks/browser-shell.js',
@@ -1229,12 +1317,13 @@ test('codex turn input materializes pasted text attachments into readable scoped
   let materializedDir: string | null = null
   try {
     const prepared = await buildCodexTurnInput({ request })
-    const mention = prepared.input.find((item) =>
-      item.type === 'mention' && item.name === 'pasted-text.txt',
-    ) as { path?: string } | undefined
-    assert.ok(mention?.path)
-    materializedDir = dirname(mention.path)
-    assert.equal(await readFile(mention.path, 'utf8'), pastedText)
+    const references = prepared.input.find((item) =>
+      item.type === 'text' && typeof item.text === 'string' && item.text.startsWith('Referenced files:'),
+    ) as { text?: string } | undefined
+    const referencedPath = /^- (.+) \(pasted-text\.txt\)$/m.exec(references?.text ?? '')?.[1]
+    assert.ok(referencedPath)
+    materializedDir = dirname(referencedPath)
+    assert.equal(await readFile(referencedPath, 'utf8'), pastedText)
     assert.deepEqual(prepared.extraWorkspaceRoots, [materializedDir])
 
     const preview = prepared.input.find((item) =>
@@ -1548,6 +1637,13 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.deepEqual(canonicalEvents.map((event) => [event.kind, event.source, event.payload?.text]), [
       ['message.delta', 'codex-bridge', 'Canonical hello'],
     ])
+    // Conformance: the adapter's canonical event stream must be grammar-legal.
+    assert.deepEqual(
+      canonicalEventGrammarErrors(validateCanonicalEventStream(
+        canonicalEvents as Parameters<typeof validateCanonicalEventStream>[0],
+      )),
+      [],
+    )
     const captured = (await readFile(capturePath, 'utf8'))
       .trim()
       .split('\n')
@@ -1574,7 +1670,11 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
 
     assert.deepEqual(turnStart.input, [
       { type: 'text', text: 'Fix the send button', text_elements: [] },
-      { type: 'mention', name: 'notes.txt', path: fileAttachmentPath },
+      {
+        type: 'text',
+        text: `Referenced files:\n- ${fileAttachmentPath} (notes.txt)`,
+        text_elements: [],
+      },
       { type: 'image', url: 'data:image/png;base64,QUJD' },
     ])
     assert.equal(JSON.stringify(turnStart.input).includes('PI SYSTEM SHOULD NOT BE SENT'), false)
@@ -1591,4 +1691,113 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     else process.env.SOL_CODEX_TEST_CAPTURE_PATH = previousCapturePath
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('codex bridge reports failed turns from turn/completed status', async () => {
+  // The current app-server protocol has no turn/failed notification; failures
+  // arrive as turn/completed with turn.status === 'failed' and turn.error.
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-turn-failed-'))
+  const serverPath = join(dir, 'fake-codex-turn-failed-server.mjs')
+  const codexHome = join(dir, 'codex-home')
+  await mkdir(codexHome, { recursive: true })
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+
+    const rl = readline.createInterface({ input: process.stdin })
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
+        return
+      }
+      if (message.method === 'thread/start') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: { thread: { id: 'thread-turn-failed' } } }) + '\\n')
+        return
+      }
+      if (message.method === 'turn/start') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: { turn: { id: 'turn-failed', status: 'running' } } }) + '\\n')
+        setTimeout(() => {
+          process.stdout.write(JSON.stringify({ method: 'turn/started', params: { threadId: 'thread-turn-failed', turnId: 'turn-failed' } }) + '\\n')
+          process.stdout.write(JSON.stringify({
+            method: 'turn/completed',
+            params: {
+              threadId: 'thread-turn-failed',
+              turn: { id: 'turn-failed', items: [], status: 'failed', error: { message: 'model overloaded' } },
+            },
+          }) + '\\n')
+        }, 0)
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+  const previousCodexHome = process.env.CODEX_HOME
+
+  try {
+    process.env.CODEX_HOME = codexHome
+    const endPayloads: unknown[] = []
+    await runCodexBridgeChat({
+      requestId: 'request-turn-failed',
+      chatId: 'chat-turn-failed',
+      cwd: dir,
+      request: {
+        requestId: 'request-turn-failed',
+        // Unique per run: the codex thread store persists conversation->thread
+        // mappings globally, and a reused id makes the runner send
+        // thread/resume, which this fake server does not implement.
+        conversationId: `conversation-turn-failed-${Date.now()}`,
+        sessionId: 'chat-turn-failed',
+        context: {
+          identity: {
+            browserTabId: 1,
+            conversationId: 'conversation-turn-failed',
+            sessionId: 'chat-turn-failed',
+            scopeId: 'scope-turn-failed',
+            projectPath: dir,
+            persistenceRootPath: join(dir, 'persist'),
+          },
+          runtime: {
+            provider: 'codex-bridge',
+            model: 'codex-bridge/gpt-5.6-sol',
+            intelligenceLevel: 'medium',
+            speed: 'standard',
+            agentExecutionMode: 'project',
+            permissionMode: 'ask',
+          },
+          openBrowserTabs: [],
+        },
+        request: {
+          scopeId: 'scope-turn-failed',
+          messages: [
+            { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Fail this turn' }] },
+          ],
+        },
+      },
+      sink: {
+        emitCanonicalEvents: () => {},
+        authFallback: () => {},
+        end: (payload) => endPayloads.push(payload),
+      },
+    })
+
+    assert.deepEqual(endPayloads, [{ ok: false, reason: 'error', message: 'model overloaded' }])
+  } finally {
+    restoreResourcesPath()
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previousCodexHome
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge steer rejects when there is no active run', async () => {
+  // The app-server has no queue: turn/steer only lands on the in-flight turn.
+  // A steer with no active run must reject (not silently drop) so the chat
+  // turn service reports ok:false and the renderer queues the message as the
+  // next turn.
+  await assert.rejects(
+    steerCodexBridgeRun('codex-steer-request-without-active-run', 'follow up'),
+    /No active Codex turn to steer/,
+  )
 })

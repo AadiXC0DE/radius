@@ -117,6 +117,7 @@ export function useBrowserShellFrameSession({
     splitTabWithTab,
     splitTabWithNewTab,
     splitTabWithUrl,
+    moveSplitTab,
     separateTabFromSplit,
     setSplitSizes,
     bindContentView,
@@ -127,7 +128,13 @@ export function useBrowserShellFrameSession({
   const chatPanelOpen = chatPanelMode !== 'closed'
   const [htmlFullscreenWebContentsId, setHtmlFullscreenWebContentsId] = React.useState<number | null>(null)
 
-  const activeSlot = tabSlots.find((slot) => slot.active) ?? tabSlots[0] ?? null
+  const activeSlot = (
+    activeTabId === null
+      ? null
+      : tabSlots.find((slot) =>
+          flattenLeaves(slot.root).some((leaf) => leaf.tabId === activeTabId),
+        )
+  ) ?? tabSlots.find((slot) => slot.active) ?? tabSlots[0] ?? null
   const visibleLeaves = React.useMemo<TabSlotLeaf[]>(
     () => (activeSlot ? flattenLeaves(activeSlot.root) : []),
     [activeSlot],
@@ -272,14 +279,14 @@ export function useBrowserShellFrameSession({
     const targetTabId = resolveSplitCommandTabId(tabId)
     if (targetTabId === null || !isSplit) return
     await focusSplitCommandTab(targetTabId)
-    await splitTabWithTab(targetTabId, 'left')
-  }, [focusSplitCommandTab, isSplit, resolveSplitCommandTabId, splitTabWithTab])
+    await moveSplitTab(targetTabId, 'left')
+  }, [focusSplitCommandTab, isSplit, moveSplitTab, resolveSplitCommandTabId])
   const moveSplitRight = React.useCallback(async (tabId?: number | null) => {
     const targetTabId = resolveSplitCommandTabId(tabId)
     if (targetTabId === null || !isSplit) return
     await focusSplitCommandTab(targetTabId)
-    await splitTabWithTab(targetTabId, 'right')
-  }, [focusSplitCommandTab, isSplit, resolveSplitCommandTabId, splitTabWithTab])
+    await moveSplitTab(targetTabId, 'right')
+  }, [focusSplitCommandTab, isSplit, moveSplitTab, resolveSplitCommandTabId])
   const addLeftSplit = React.useCallback(async (tabId?: number | null) => {
     const targetTabId = resolveSplitCommandTabId(tabId)
     if (targetTabId !== null) {

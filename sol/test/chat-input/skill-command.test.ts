@@ -103,26 +103,78 @@ test('browser-shell skill mentions use the same blue token as file links', () =>
     mentionNodeSource,
     /browser-shell-file-mention text-\[var\(--chat-browser-link\)\]/,
   )
+  assert.match(
+    mentionNodeSource,
+    /browser-shell-tab-mention text-\[var\(--chat-browser-link\)\]/,
+  )
+  assert.match(
+    mentionNodeSource,
+    /groupedMentionClassName = .*text-\[var\(--chat-browser-link\)\]/,
+  )
 
   const skillMentionRule = cssRule(
     stylesSource,
     '.ProseMirror .mention.browser-shell-skill-mention {',
   )
-  const skillMentionButtonRule = cssRule(
-    stylesSource,
-    '.ProseMirror .mention.browser-shell-skill-mention button {',
-  )
-  const skillMentionIconRule = cssRule(
-    stylesSource,
-    '.ProseMirror .mention.browser-shell-skill-mention svg {',
-  )
 
   assert.match(skillMentionRule, /color: var\(--chat-browser-link\);/)
-  assert.match(skillMentionButtonRule, /color: inherit;/)
-  assert.match(skillMentionIconRule, /color: inherit;/)
   assert.doesNotMatch(skillMentionRule, /#007aff|#4da2ff/)
-  assert.doesNotMatch(skillMentionButtonRule, /#007aff|#4da2ff/)
-  assert.doesNotMatch(skillMentionIconRule, /#007aff|#4da2ff/)
+  assert.deepEqual(
+    [...stylesSource.matchAll(/--chat-browser-link:\s*([^;]+);/g)].map((match) => match[1]),
+    ['#339CFF', '#339CFF', '#339CFF'],
+  )
+})
+
+test('browser-shell file and skill mentions share one baseline-aligned token layout', () => {
+  const mentionNodeSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-mention-node.tsx',
+  )
+  const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
+  const inlineMentionRule = cssRule(
+    stylesSource,
+    '.ProseMirror .mention.browser-shell-inline-mention {',
+  )
+  const inlineMentionButtonRule = cssRule(
+    stylesSource,
+    '.ProseMirror .mention.browser-shell-inline-mention > button {',
+  )
+  const inlineMentionTextRule = cssRule(
+    stylesSource,
+    '.ProseMirror .mention.browser-shell-inline-mention .browser-shell-mention-text {',
+  )
+
+  assert.match(mentionNodeSource, /skillClassName = `\$\{inlineMentionClassName\} browser-shell-skill-mention/)
+  assert.match(mentionNodeSource, /className="browser-shell-mention-label min-w-0"/)
+  assert.match(inlineMentionRule, /display: inline-flex !important;/)
+  assert.match(inlineMentionRule, /align-items: baseline;/)
+  assert.match(inlineMentionRule, /vertical-align: baseline;/)
+  assert.match(inlineMentionRule, /transform: none;/)
+  assert.match(inlineMentionRule, /font-weight: inherit !important;/)
+  assert.doesNotMatch(mentionNodeSource, /browser-shell-inline-mention[^'\n]*font-medium/)
+  assert.match(mentionNodeSource, /const \[isShimmering, setIsShimmering\] = React\.useState\(shimmer\)/)
+  assert.match(mentionNodeSource, /onAnimationEnd=\{isShimmering \? \(\) => setIsShimmering\(false\)/)
+  assert.match(inlineMentionButtonRule, /align-self: center;/)
+  assert.match(inlineMentionButtonRule, /flex: 0 0 0\.875rem;/)
+  assert.match(inlineMentionButtonRule, /transform: none;/)
+  assert.match(inlineMentionTextRule, /transform: none;/)
+  assert.doesNotMatch(stylesSource, /browser-shell-skill-mention button\s*\{/)
+})
+
+test('browser-shell file mentions reuse Seti icons in the menu and mention chip', () => {
+  const fileIconSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-file-icon.tsx',
+  )
+  const mentionNodeSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-mention-node.tsx',
+  )
+  const mentionSuggestionSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-tab-mention-suggestion.tsx',
+  )
+
+  assert.match(fileIconSource, /getSetiIconData\(path\)/)
+  assert.match(fileIconSource, /colorClass/)
+  assert.match(mentionNodeSource, /<BrowserShellFileIcon path=\{attrs\.path \?\? attrs\.id \?\? label\} \/>/)
+  assert.match(mentionSuggestionSource, /<BrowserShellFileIcon path=\{file\.path\} \/>/)
 })
 
 test('browser-shell skill menu preserves the last hovered selection after mouse leave', () => {
@@ -185,8 +237,9 @@ test('browser-shell empty skill suggestions can submit as literal text', () => {
 
   assert.match(skillSuggestionSource, /export function isBrowserShellSkillSuggestionSendBlocked/)
   assert.match(skillSuggestionSource, /return itemsSnapshot\.itemCount > 0/)
-  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(editor, query, items\.length\)/)
-  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(props\.editor, props\.query, props\.items\.length\)/)
+  // Disabled harness-command rows must not count toward the Enter block.
+  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(editor, query, countSelectableSuggestionItems\(items\)\)/)
+  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(props\.editor, props\.query, countSelectableSuggestionItems\(props\.items\)\)/)
   assert.match(chatSurfaceSource, /return isBrowserShellSkillSuggestionSendBlocked\(editor\)/)
   assert.match(internalChatSource, /return isBrowserShellSkillSuggestionSendBlocked\(editor\)/)
   assert.match(newtabSource, /isBrowserShellSkillSuggestionSendBlocked\(inputRef\.current\)/)

@@ -6,6 +6,7 @@ import test from 'node:test'
 import {
   TerminalCommandOscTracker,
   TerminalCwdOscTracker,
+  TerminalTitleOscTracker,
 } from '../../src/main/lib/terminal/terminal-cwd-integration.ts'
 
 const servicePath = join(
@@ -225,12 +226,12 @@ test('terminal session tracks active foreground commands from shell integration 
   )
   assert.match(
     source,
-    /commandOscTracker\.consume\(data[\s\S]*setCommandRunning\(running\)/,
+    /commandOscTracker\.consume\(data[\s\S]*setCommandRunning\(running, commandName\)/,
     'terminal session should update commandRunning from shell integration data',
   )
   assert.match(
     source,
-    /private setCommandRunning\(commandRunning: boolean\)[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
+    /private setCommandRunning\(commandRunning: boolean, commandName: string \| null[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
     'commandRunning changes should broadcast terminal state snapshots',
   )
 
@@ -249,6 +250,46 @@ test('terminal session tracks active foreground commands from shell integration 
     ' done',
   )
   assert.deepEqual(commandStates, [true, false])
+})
+
+test('terminal session tracks the foreground command name and OSC title', async () => {
+  const source = await readFile(sessionPath, 'utf8')
+
+  assert.match(
+    source,
+    /titleOscTracker\.consume\(dataWithoutCommandOsc[\s\S]*updateTitle\(title\)/,
+    'terminal session should track OSC 0/2 titles from PTY data',
+  )
+  assert.match(
+    source,
+    /this\.snapshot\.title = title[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
+    'title changes should update the snapshot and broadcast terminal state',
+  )
+
+  const commands: Array<[boolean, string | null]> = []
+  const commandTracker = new TerminalCommandOscTracker()
+  assert.equal(
+    commandTracker.consume(
+      '\x1b]777;sol-command:start;claude\x07run',
+      (running, commandName) => commands.push([running, commandName]),
+    ),
+    'run',
+  )
+  assert.equal(
+    commandTracker.consume(
+      '\x1b]777;sol-command:end\x07',
+      (running, commandName) => commands.push([running, commandName]),
+    ),
+    '',
+  )
+  assert.deepEqual(commands, [[true, 'claude'], [false, null]])
+
+  const titles: string[] = []
+  const titleTracker = new TerminalTitleOscTracker()
+  titleTracker.consume('\x1b]0;✳ Fix logout issue\x07', (title) => titles.push(title))
+  titleTracker.consume('\x1b]2;split ti', (title) => titles.push(title))
+  titleTracker.consume('tle\x1b\\', (title) => titles.push(title))
+  assert.deepEqual(titles, ['✳ Fix logout issue', 'split title'])
 })
 
 test('terminal toggle shortcut is registered', async () => {

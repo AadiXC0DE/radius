@@ -1,7 +1,6 @@
 import { executeHostedWebSearch } from '../web-search/execute.ts'
 import { clampWebSearchMaxResults } from '../web-search/results.ts'
-import { WebSearchParams } from './parameter-schemas.ts'
-import { prepareWebSearchArguments } from './prepare-arguments.ts'
+import { WebSearchParams, prepareWebSearchArguments } from './web-search-params.ts'
 import type { ToolDefinition } from '../types.ts'
 
 export const HOSTED_WEB_SEARCH_TOOL_DEFINITION: ToolDefinition = {

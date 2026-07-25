@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsFrame } from '@renderer/features/tabs/context/tabs-context'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import { useFindInPageSession } from '@renderer/features/shell/hooks/use-find-in-page-session'
 
@@ -22,7 +22,7 @@ const FOCUSED_CONTENT_SELECTOR = '.browser-split-cell[data-focused="true"] .brow
  */
 export function FindInPageSessionController() {
   const frame = useBrowserShellFrame()
-  const { getContentViewElement, subscribeContentViewChange } = useTabs()
+  const { getContentViewElement, subscribeContentViewChange } = useTabsFrame()
 
   const contentViewElement = React.useSyncExternalStore(
     subscribeContentViewChange,

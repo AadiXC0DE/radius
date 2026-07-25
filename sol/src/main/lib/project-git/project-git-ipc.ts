@@ -1,5 +1,6 @@
 import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
 
+import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
@@ -51,13 +52,18 @@ import {
   openProjectGitFile,
 } from './project-git.ts'
 import { enumerateBranchDiff, readBranchDiffFile, readBranchDiffFiles, summarizeBranchDiffPaths } from './branch-diff.ts'
-import { enumerateTurnDiff, readTurnDiffFiles } from './turn-diff.ts'
+import { enumerateTurnDiff, readTurnDiffFiles, type TurnDiffDataSource } from './turn-diff.ts'
 import {
   onProjectGitChanged,
   unwatchProjectGitChanges,
   watchProjectGitChanges,
 } from './project-git-change-service.ts'
 import { appendUtf8File } from '../encoding/safe-utf8.ts'
+
+const TURN_DIFF_DATA_SOURCE: TurnDiffDataSource = {
+  getConversationIdForTurn: (turnId) => chatTurnService.getConversationIdForTurn(turnId),
+  getFileChangesForTurn: (turnId, projectPath) => chatTurnService.getFileChangesForTurn(turnId, projectPath),
+}
 
 const watchIdsByWebContentsId = new Map<number, Set<string>>()
 let changeBroadcasterRegistered = false
@@ -154,15 +160,22 @@ export function registerProjectGitHandlers(): void {
   ipcMain.handle(
     PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
     (_event, request: ProjectGitTurnDiffEnumerateRequest): Promise<ProjectGitTurnDiffEnumerateResponse> =>
-      enumerateTurnDiff(request?.projectPath ?? '', request?.turnId ?? ''),
+      enumerateTurnDiff(
+        request?.projectPath ?? '',
+        request?.conversationId ?? '',
+        request?.turnId ?? '',
+        TURN_DIFF_DATA_SOURCE,
+      ),
   )
   ipcMain.handle(
     PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
     (_event, request: ProjectGitTurnDiffFilesRequest): Promise<ProjectGitTurnDiffFilesResponse> =>
       readTurnDiffFiles(
         request?.projectPath ?? '',
+        request?.conversationId ?? '',
         request?.turnId ?? '',
         Array.isArray(request?.files) ? request.files : [],
+        TURN_DIFF_DATA_SOURCE,
       ),
   )
   ipcMain.handle(

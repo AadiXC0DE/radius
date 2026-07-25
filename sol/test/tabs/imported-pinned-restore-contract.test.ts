@@ -132,7 +132,7 @@ test('all browser providers with pending tab snapshots convert through the same 
   }
 })
 
-test('imported pinned tab snapshots override native unpinned restore state', () => {
+test('imported pinned tab snapshots are consumed through native restore snapshots', () => {
   const source = readFileSync(
     resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
     'utf8',
@@ -140,9 +140,10 @@ test('imported pinned tab snapshots override native unpinned restore state', () 
 
   assert.match(source, /readNativeBoolean\(allowNativeRead, \(\) => typed\.pinned, fallbackPinned\)/)
   assert.match(source, /pinnedTabIdSetRef\.current\.has\(wc\.id\) \|\| typed\.pinned === true/)
-  assert.match(source, /function syncRestoredPinnedStateToHandles/)
-  assert.match(source, /syncRestoredPinnedStateToHandles\(nativeWindowHandles, restoredPinnedTabIds, manager\)/)
-  assert.match(source, /syncRestoredPinnedStateToHandles\(restored\.handles, restoredPinnedTabIds, manager\)/)
+  assert.match(source, /function pinnedTabIdsFromNativeSnapshot/)
+  assert.match(source, /pinnedTabIdsFromNativeSnapshot\(nativeWindowSnapshot\)/)
+  assert.match(source, /pinnedTabIdsFromNativeSnapshot\(restored\.snapshot\)/)
+  assert.doesNotMatch(source, /syncRestoredPinnedStateToHandles/)
 })
 
 test('imported browser tab restore uses the normal persisted session handoff', () => {

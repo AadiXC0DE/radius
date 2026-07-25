@@ -32,7 +32,12 @@ export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
 export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
 export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
+export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
+export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
 export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
+export const CHAT_BACKGROUND_TASKS_GET_CHANNEL = 'browser-shell:chat.background-tasks.get'
+export const CHAT_BACKGROUND_TASKS_CHANGED_EVENT = 'browser-shell:chat.background-tasks.changed'
+export const CHAT_BACKGROUND_TASK_STOP_CHANNEL = 'browser-shell:chat.background-task.stop'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
@@ -91,6 +96,11 @@ export type BrowserShellRuntimeProvider =
   | typeof CURSOR_RUNTIME_PROVIDER_ID
   | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
+
+export interface BrowserShellChatQuoteAttachment {
+  id: string
+  text: string
+}
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
 /**
@@ -124,6 +134,12 @@ export interface BrowserShellPermissionReplyPayload {
   decision: BrowserShellPermissionDecision
   /** Optional user guidance for deny flows, when the provider supports it. */
   guidance?: string
+  /**
+   * Question-card replies (`AgentPermissionRequest.kind === 'question'`):
+   * exact question text → chosen answer. Multi-select answers are joined
+   * with `', '`, matching the Claude Code SDK's answers contract.
+   */
+  answers?: Record<string, string>
 }
 
 export interface BrowserShellSaveTextFileRequest {
@@ -324,6 +340,85 @@ export interface BrowserShellChatTurnHydrateResponse {
   error?: string
 }
 
+export interface BrowserShellChatResumeAdviceRequest {
+  conversationId: string
+  /** Runtime provider the send would use (e.g. 'claude-code'). */
+  provider: BrowserShellRuntimeProvider
+}
+
+/** Live Claude Agent SDK task state. This is runtime truth, not transcript history. */
+export interface BrowserShellChatBackgroundTask {
+  taskId: string
+  provider: 'claude-code'
+  description: string
+  kind?: string
+  isSubagent: boolean
+  startedAt: number
+  lastActivity?: string
+}
+
+export interface BrowserShellChatBackgroundTasksGetRequest {
+  conversationId: string
+}
+
+export interface BrowserShellChatBackgroundTasksSnapshot {
+  conversationId: string
+  tasks: BrowserShellChatBackgroundTask[]
+}
+
+export interface BrowserShellChatBackgroundTasksGetResponse extends BrowserShellChatBackgroundTasksSnapshot {
+  ok: boolean
+  error?: string
+}
+
+export interface BrowserShellChatBackgroundTaskStopRequest {
+  conversationId: string
+  /** SDK task id (the row's `backgroundTaskId` arg), not the tool_use id. */
+  taskId: string
+}
+
+/**
+ * Outcome of a per-task stop from the live background-tasks tray.
+ * 'stopped'/'completed'/'failed' are the registry's terminal truth (a task
+ * finishing on its own while the stop was in flight reports what actually
+ * happened); 'unreachable' means no live session tracks the task (restarted
+ * since launch); 'timeout' means the stop was sent but never confirmed.
+ */
+export interface BrowserShellChatBackgroundTaskStopResponse {
+  status: 'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'
+  error?: string
+}
+
+/**
+ * Pre-send advice for resuming a stale conversation. Mirrors the Claude Code
+ * CLI's stale-session warning: `warn` is true when the conversation has been
+ * idle past the harness's staleness threshold, the estimated transcript size
+ * crosses the token threshold, and the harness would bill the resume against
+ * subscription usage limits.
+ */
+export interface BrowserShellChatResumeAdviceResponse {
+  warn: boolean
+  /** Minutes since the conversation's last message; present when `warn`. */
+  idleMinutes?: number
+  /** Rough transcript token estimate; present when `warn`. */
+  estimatedTokens?: number
+  /**
+   * Slash command that compacts the session before resuming (e.g. '/compact').
+   * Absent when the harness has no summarize-first affordance.
+   */
+  summarizeCommand?: string
+  error?: string
+}
+
+export interface BrowserShellChatResumeWarningDismissRequest {
+  provider: BrowserShellRuntimeProvider
+}
+
+export interface BrowserShellChatResumeWarningDismissResponse {
+  ok: boolean
+  error?: string
+}
+
 export interface BrowserShellChatBlobGetRequest {
   refId: string
 }
@@ -363,6 +458,10 @@ export interface BrowserShellChatTurnSteerRequest {
   turnId: string
   requestId: string
   message: string
+  /**
+   * Native steer input is text plus images. Files, mentions, and page context
+   * stay in the host queue and are delivered by the next normal turn.
+   */
   images?: Array<{ type: 'image'; data: string; mimeType: string }>
 }
 

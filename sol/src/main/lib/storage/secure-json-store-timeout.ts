@@ -1,3 +1,5 @@
+import { SecureJsonStoreTransientCryptoError } from './secure-json-store-errors.ts'
+
 type SecureJsonStoreCryptoOperation = 'availability' | 'encrypt' | 'decrypt'
 
 // Decrypt (reading persisted state back) gets a much longer budget than
@@ -20,7 +22,7 @@ type SecureJsonStoreTimeoutOptions = {
   timeoutMs?: number
 }
 
-export class SecureJsonStoreTimeoutError extends Error {
+export class SecureJsonStoreTimeoutError extends SecureJsonStoreTransientCryptoError {
   constructor(operation: SecureJsonStoreCryptoOperation, fileName: string, timeoutMs: number) {
     super(`Secure JSON store ${operation} timed out after ${timeoutMs}ms for ${fileName}`)
     this.name = 'SecureJsonStoreTimeoutError'

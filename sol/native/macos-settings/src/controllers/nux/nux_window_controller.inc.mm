@@ -87,7 +87,7 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   SolNuxAuthLayoutMetrics metrics = {};
 
   CGFloat formX = floor((NSWidth(paneBounds) - SolNuxAuthFormWidth) / 2.0);
-  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 364.0 : 296.0)) / 2.0);
+  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 428.0 : 360.0)) / 2.0);
 
   metrics.titleFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 34.0);
   y += 54.0;
@@ -102,7 +102,13 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   if (signupMode) y += 68.0;
 
   metrics.submitFrame = NSMakeRect(formX, y + 4.0, SolNuxAuthFormWidth, 40.0);
-  y += 60.0;
+  y += 52.0;
+
+  // Fixed slot between the submit button and the OR divider so errors never
+  // shift the social buttons or switch row when they appear. Four lines at
+  // 13pt — the account-exists message with a long email needs the room.
+  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 64.0);
+  y += 72.0;
 
   CGFloat dividerLabelWidth = 28.0;
   CGFloat dividerGap = 12.0;
@@ -126,9 +132,7 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   CGFloat switchX = formX + floor((SolNuxAuthFormWidth - switchTotalWidth) / 2.0);
   metrics.switchPromptFrame = NSMakeRect(switchX, y, promptWidth, 20.0);
   metrics.switchButtonFrame = NSMakeRect(switchX + promptWidth + 4.0, y - 1.0, actionWidth + 2.0, 22.0);
-  y += 34.0;
 
-  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 58.0);
   return metrics;
 }
 
@@ -1661,6 +1665,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (NSButton*)activeForwardActionButton;
 - (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event;
+- (void)connectAuthFieldKeyViewLoop;
 - (BOOL)handleEmbeddedImportTabKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleBottomNavigationArrowKeyEquivalent:(NSEvent*)event;
 - (void)appendEmbeddedImportKeyboardNavigationViewsFromView:(NSView*)view toArray:(NSMutableArray<NSView*>*)keyViews;
@@ -1706,6 +1711,8 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)confirmDefaultBrowserChoice:(id)sender;
 @end
 
+static BOOL SolNuxWindowHasTextEntryFocus(NSWindow* window);
+
 @interface SolNuxAuthFormPaneView : FlippedView
 @property(nonatomic, weak) SolNuxWindowController* controller;
 @end
@@ -1719,6 +1726,11 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)mouseDown:(NSEvent*)event {
   if ([self.controller focusAuthFieldForEvent:event]) {
     return;
+  }
+  // Clicking empty form space blurs whichever field was being edited so the
+  // caret stops blinking.
+  if (SolNuxWindowHasTextEntryFocus(self.window)) {
+    [self.window makeFirstResponder:nil];
   }
   [super mouseDown:event];
 }
@@ -1893,6 +1905,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.panel.titlebarAppearsTransparent = YES;
     self.panel.movableByWindowBackground = YES;
     self.panel.becomesKeyOnlyIfNeeded = NO;
+    // Keep the manually wired auth-field key-view loop; automatic recalculation
+    // would overwrite nextKeyView with a geometry-derived loop.
+    self.panel.autorecalculatesKeyViewLoop = NO;
     self.panel.releasedWhenClosed = NO;
     self.panel.hidesOnDeactivate = NO;
     self.panel.delegate = self;
@@ -1913,8 +1928,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   SolNuxApplyLightAppearance(self.panel);
   [self configureBackdropFromAssets];
 
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   [self.panel center];
+  SolAgentApplyWindowPlacement(self.panel);
   [self.panel makeKeyAndOrderFront:nil];
   if ([requestedPhase isEqualToString:@"import"]) {
     [self renderImportLoadingScene];
@@ -2042,7 +2058,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
 - (BOOL)focus {
   if (!self.panel) return NO;
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   if (self.panel.isMiniaturized) {
     [self.panel deminiaturize:nil];
   }
@@ -2159,7 +2175,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     });
   }
 
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   [self.panel makeKeyAndOrderFront:nil];
   [self addBottomNavigationToScene:scene];
   return panelContent;
@@ -2618,9 +2634,34 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (void)appendAuthKeyboardNavigationField:(NSTextField*)field toArray:(NSMutableArray<NSTextField*>*)fields {
+  if ([field.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+    field = ((SolNuxAuthFieldHost*)field.superview).activeInputField ?: field;
+  }
   if (!field || !field.enabled || !field.editable) return;
   if (!SolNuxViewTreeIsVisibleForPrimaryReturn(field, self.panel)) return;
   [fields addObject:field];
+}
+
+// Fallback path for Tab: even when handleAuthTabKeyEquivalent declines an
+// event, the AppKit key-view loop should land on the next auth field instead of
+// re-selecting the current one (which eats whatever the user just typed).
+- (void)connectAuthFieldKeyViewLoop {
+  NSMutableArray<NSTextField*>* loop = [NSMutableArray array];
+  void (^appendWithTwin)(NSTextField*) = ^(NSTextField* canonical) {
+    if (!canonical) return;
+    [loop addObject:canonical];
+    if ([canonical.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+      NSTextField* twin = ((SolNuxAuthFieldHost*)canonical.superview).revealedInputField;
+      if (twin) [loop addObject:twin];
+    }
+  };
+  appendWithTwin(self.authEmailField);
+  appendWithTwin(self.authPasswordField);
+  appendWithTwin(self.authConfirmField);
+  if (loop.count < 2) return;
+  for (NSUInteger index = 0; index < loop.count; index += 1) {
+    loop[index].nextKeyView = loop[(index + 1) % loop.count];
+  }
 }
 
 - (NSArray<NSTextField*>*)authKeyboardNavigationFields {
@@ -2636,7 +2677,14 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
 - (BOOL)authField:(NSTextField*)field matchesFirstResponder:(id)firstResponder {
   if (!field) return NO;
-  return firstResponder == field || firstResponder == field.currentEditor;
+  if (firstResponder == field || firstResponder == field.currentEditor) return YES;
+  // The shared field editor's delegate is the control being edited; match on it
+  // as well so a stale/missing currentEditor can never make Tab fall back to
+  // "focus the first field and select all" while the user is mid-form.
+  if ([firstResponder isKindOfClass:NSTextView.class]) {
+    return (id)((NSTextView*)firstResponder).delegate == (id)field;
+  }
+  return NO;
 }
 
 - (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event {
@@ -3196,9 +3244,10 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.authSignupMode = nextSignupMode;
   [self updateAuthModeCopyForSignupMode:nextSignupMode busy:busy];
   if (previousSignupMode != nextSignupMode) {
-    self.authConfirmField.stringValue = @"";
     if ([self.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
-      [(SolNuxAuthFieldHost*)self.authConfirmHost updateLabelAnimated:NO];
+      [(SolNuxAuthFieldHost*)self.authConfirmHost setInputStringValue:@""];
+    } else {
+      self.authConfirmField.stringValue = @"";
     }
   }
   [self updateAuthFormWithEmail:email error:error busy:busy];
@@ -3341,6 +3390,28 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.authConfirmHost.alphaValue = self.authSignupMode ? 1.0 : 0.0;
     self.authConfirmHost.wantsLayer = YES;
     self.authConfirmHost.layer.masksToBounds = YES;
+
+    // Both secure fields share one reveal state, matching the sign-in gate where
+    // toggling either eye shows or hides both password inputs together.
+    __weak __typeof__(self) weakSelf = self;
+    void (^applySharedReveal)(BOOL) = ^(BOOL reveals) {
+      __typeof__(self) strongSelf = weakSelf;
+      if (!strongSelf) return;
+      if ([strongSelf.authPasswordHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+        [(SolNuxAuthFieldHost*)strongSelf.authPasswordHost applyRevealsSecureText:reveals];
+      }
+      if ([strongSelf.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+        [(SolNuxAuthFieldHost*)strongSelf.authConfirmHost applyRevealsSecureText:reveals];
+      }
+    };
+    if ([self.authPasswordHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+      ((SolNuxAuthFieldHost*)self.authPasswordHost).onRevealToggled = applySharedReveal;
+    }
+    if ([self.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+      ((SolNuxAuthFieldHost*)self.authConfirmHost).onRevealToggled = applySharedReveal;
+    }
+
+    [self connectAuthFieldKeyViewLoop];
 
     self.authSubmitButton = [self authButtonWithTitle:SolNuxAuthSubmitText(self.authSignupMode, busy)
                                                 frame:layout.submitFrame
@@ -4012,7 +4083,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     [card addSubview:heroFallback];
   }
 
-  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Skip the ads and trackers.")];
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Skip the ads and trackers")];
   title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);

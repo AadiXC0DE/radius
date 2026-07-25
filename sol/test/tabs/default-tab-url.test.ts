@@ -2,56 +2,65 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  buildSolCoreFileViewerPageUrl,
   buildSolCoreProjectGitDiffPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
   CHROME_DOWNLOADS_URL,
   DOWNLOADS_URL,
   metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   NEWTAB_URL,
+  parseFileViewerPageUrl,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
 import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
 import {
-  buildSolCoreExtensionSurfaceUrl,
+  buildSolCoreSurfaceUrl,
   readSolCoreSurfaceInstanceFromMetadata,
 } from '../../src/shared/sol-core-surfaces'
 
-test('default browser tab URL opens the Sol newtab page', () => {
+test('default browser tab URL opens the Sol chat start page', () => {
   assert.equal(NEWTAB_URL, 'sol://chat/')
 })
 
-test('newtab aliases execute as the Sol Core chat extension page', () => {
-  const solCoreNewtabUrl = buildSolCoreExtensionSurfaceUrl('chat')
-  assert.equal(resolveInternalPageAlias('chrome://newtab'), solCoreNewtabUrl)
-  assert.equal(resolveInternalPageAlias('chrome://new-tab-page/'), solCoreNewtabUrl)
+test('newtab aliases execute as the Sol Core chat start surface', () => {
+  const solCoreChatUrl = buildSolCoreSurfaceUrl('chat')
+  assert.equal(resolveInternalPageAlias('chrome://newtab'), solCoreChatUrl)
+  assert.equal(resolveInternalPageAlias('chrome://new-tab-page/'), solCoreChatUrl)
   assert.equal(
     resolveInternalPageAlias('sol://newtab/?projectAttached=1#ready'),
-    buildSolCoreExtensionSurfaceUrl('chat', {
+    buildSolCoreSurfaceUrl('chat', {
       query: { projectAttached: '1' },
       hash: 'ready',
     }),
   )
   assert.equal(
     resolveInternalPageAlias('browser-shell://newtab/?projectAttached=1#ready'),
-    buildSolCoreExtensionSurfaceUrl('chat', {
+    buildSolCoreSurfaceUrl('chat', {
       query: { projectAttached: '1' },
       hash: 'ready',
     }),
   )
-  assert.equal(toUserFacingInternalPageUrl(solCoreNewtabUrl), 'sol://chat/')
+  assert.equal(toUserFacingInternalPageUrl(solCoreChatUrl), 'sol://chat/')
+  assert.equal(toUserFacingInternalPageUrl(buildSolCoreSurfaceUrl('newtab')), 'sol://newtab/')
 })
 
-test('newtab command URLs execute on the Sol Core chat extension page', () => {
+test('newtab command URLs execute on the Sol Core surface that owns their route', () => {
+  assert.equal(
+    resolveInternalPageAlias('sol://newtab/?startChat=1&prompt=hello'),
+    buildSolCoreSurfaceUrl('chat', {
+      query: { startChat: '1', prompt: 'hello' },
+    }),
+  )
   assert.equal(
     resolveInternalPageAlias('sol://chat/?startChat=1&prompt=hello'),
-    buildSolCoreExtensionSurfaceUrl('chat', {
+    buildSolCoreSurfaceUrl('chat', {
       query: { startChat: '1', prompt: 'hello' },
     }),
   )
   assert.equal(
     resolveInternalPageAlias('sol://chat/#start-chat-123?prompt=hello'),
-    buildSolCoreExtensionSurfaceUrl('chat', {
+    buildSolCoreSurfaceUrl('chat', {
       hash: 'start-chat-123?prompt=hello',
     }),
   )
@@ -81,7 +90,7 @@ test('removed direct Sol pages fall back to Chrome-owned routes', () => {
   assert.equal(toUserFacingInternalPageUrl('browser-shell://chat/?id=abc'), 'sol://chat/?id=abc')
 })
 
-test('Sol Core surface aliases execute as extension pages and display as sol routes', () => {
+test('Sol Core surface aliases execute as WebUI resource pages and display as sol routes', () => {
   const chatUrl = buildSolCoreChatPageUrl('chat:abc')
   const terminalUrl = buildSolCoreTerminalPopoutPageUrl({
     scopeId: 'scope-1',
@@ -93,6 +102,10 @@ test('Sol Core surface aliases execute as extension pages and display as sol rou
     projectLabel: 'App',
     mode: 'branch',
     baseBranch: 'release/next',
+  })
+  const filesUrl = buildSolCoreFileViewerPageUrl({
+    filePath: '/repo/app/page.jsx',
+    line: 7,
   })
 
   assert.equal(resolveInternalPageAlias('sol://chat/?id=chat%3Aabc'), chatUrl)
@@ -110,15 +123,55 @@ test('Sol Core surface aliases execute as extension pages and display as sol rou
 
   assert.equal(
     resolveInternalPageAlias('sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
-    buildSolCoreProjectGitDiffPageUrl({
-      projectPath: '/repo/app',
-      projectLabel: 'App',
-    }),
+    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App',
   )
   assert.equal(
     toUserFacingInternalPageUrl(diffsUrl),
     'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch&baseBranch=release%2Fnext',
   )
+
+  assert.equal(
+    resolveInternalPageAlias('sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7'),
+    filesUrl,
+  )
+  assert.equal(
+    resolveInternalPageAlias('chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/repo/app/page.jsx:7'),
+    filesUrl,
+  )
+  assert.equal(
+    toUserFacingInternalPageUrl(filesUrl),
+    'sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7',
+  )
+})
+
+test('encoded absolute file paths decode once before file viewer routing', () => {
+  const filesUrl = resolveInternalPageAlias(
+    '/Users/dev/Desktop/Sol%20File%20Viewer%20Test%20Files/02-sample-image.png',
+  )
+
+  assert.doesNotMatch(filesUrl, /%2520/u)
+  assert.deepEqual(parseFileViewerPageUrl(filesUrl), {
+    filePath: '/Users/dev/Desktop/Sol File Viewer Test Files/02-sample-image.png',
+    line: null,
+    column: null,
+    workspacePath: null,
+  })
+
+  const encodedColonUrl = resolveInternalPageAlias('/Users/dev/Desktop/recording%3A123')
+  assert.deepEqual(parseFileViewerPageUrl(encodedColonUrl), {
+    filePath: '/Users/dev/Desktop/recording:123',
+    line: null,
+    column: null,
+    workspacePath: null,
+  })
+
+  const encodedColonWithLineUrl = resolveInternalPageAlias('/Users/dev/Desktop/recording%3A123:7')
+  assert.deepEqual(parseFileViewerPageUrl(encodedColonWithLineUrl), {
+    filePath: '/Users/dev/Desktop/recording:123',
+    line: 7,
+    column: null,
+    workspacePath: null,
+  })
 })
 
 test('Sol Core internal page metadata is stamped from user-facing aliases', () => {

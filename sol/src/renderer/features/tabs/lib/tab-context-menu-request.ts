@@ -1,4 +1,5 @@
 import type { TabContextMenuShowRequest } from '@shared/tabs/tab-context-menu'
+import { isBookmarkableUrl } from '@renderer/features/bookmarks/lib/url'
 
 import {
   resolveFinderTargetForGroup,
@@ -43,10 +44,6 @@ function hasMediaCapture(tab: FinderTargetTabLike | null): boolean {
   )
 }
 
-function canRenameTab(tab: FinderTargetTabLike | null, pinned: boolean): boolean {
-  return Boolean(tab && !pinned)
-}
-
 function canCreateWorktreeFromGroup(group: TabGroup | null): boolean {
   return group?.kind === 'project-chat' && typeof group.projectId === 'string' && group.projectId.length > 0
 }
@@ -76,6 +73,8 @@ export function buildTabContextMenuShowRequest({
   tab,
   tabs = [],
   tabSlots = [],
+  groups = [],
+  bookmarkFolders = [],
   group,
   finderTargetState,
   screenX,
@@ -85,6 +84,8 @@ export function buildTabContextMenuShowRequest({
   tab: FinderTargetTabLike | null
   tabs?: readonly FinderTargetTabLike[]
   tabSlots?: readonly TabSlotView[]
+  groups?: readonly TabGroup[]
+  bookmarkFolders?: readonly { id: string; name?: string }[]
   group: TabGroup | null
   finderTargetState: TabFinderTargetState
 } & ScreenPoint): TabContextMenuShowRequest {
@@ -102,8 +103,8 @@ export function buildTabContextMenuShowRequest({
     tabPinned,
     tabMuted: tab?.muted === true,
     tabMediaCapture: hasMediaCapture(tab),
-    tabBookmarkable: true,
-    canRenameTab: canRenameTab(tab, tabPinned),
+    tabBookmarkable: isBookmarkableUrl(tab?.url ?? ''),
+    canRenameTab: Boolean(tab),
     canPinTab: !tabIsPinnedByGroup || groupIsEditable,
     canMoveTabLeft: tabIsInSplit ? splitLeafIndex > 0 : tabIndex > 0,
     canMoveTabRight: tabIsInSplit
@@ -123,6 +124,12 @@ export function buildTabContextMenuShowRequest({
     canCreateWorktree: canCreateWorktreeFromGroup(group),
     canDeleteWorktree: canDeleteWorktreeFromGroup(group),
     canUngroupTab: groupIsEditable,
+    groups: groups.map((candidate) => ({
+      id: candidate.id,
+      name: candidate.name,
+      ...(candidate.color ? { color: candidate.color } : {}),
+    })),
+    bookmarkFolders,
     finderTargetPath,
     screenX,
     screenY,

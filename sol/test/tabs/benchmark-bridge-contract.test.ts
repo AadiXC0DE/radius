@@ -6,10 +6,10 @@ const tabsContextSource = readFileSync(
   new URL('../../src/renderer/features/tabs/context/tabs-context.tsx', import.meta.url),
   'utf8',
 )
-const tabsContextRuntimeSource = readFileSync(
-  new URL('../../src/renderer/features/tabs/context/tabs-context.jsx', import.meta.url),
-  'utf8',
+const packageJson = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 )
+const tabsContextRuntimeSource = tabsContextSource
 const globalsSource = readFileSync(
   new URL('../../src/renderer/global.d.ts', import.meta.url),
   'utf8',
@@ -78,8 +78,20 @@ const contentviewRuntimeSource = readFileSync(
   new URL('../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts', import.meta.url),
   'utf8',
 )
+const benchmarkDiagnosticsSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/lib/benchmark-diagnostics.ts', import.meta.url),
+  'utf8',
+)
+const benchmarkPermissionPolicySource = readFileSync(
+  new URL('../../src/renderer/features/tabs/lib/benchmark-permission-policy.ts', import.meta.url),
+  'utf8',
+)
 const tabsBarSource = readFileSync(
   new URL('../../src/renderer/features/tabs/components/tabs-bar.tsx', import.meta.url),
+  'utf8',
+)
+const tabsSidebarSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/components/tabs-sidebar.tsx', import.meta.url),
   'utf8',
 )
 const tabHoverCardActionsSource = readFileSync(
@@ -132,13 +144,25 @@ test('Sol multitab benchmark bridge is gated behind the test bridge flag', () =>
   assert.match(tabsContextSource, /window\.__browserShellBenchmark = bridge/)
   assert.match(tabsContextSource, /delete window\.__browserShellBenchmark/)
   assert.match(tabsContextSource, /openTabSet/)
+  assert.match(tabsContextSource, /applyBenchmarkPermissionPolicy/)
+  assert.match(tabsContextSource, /permissionPolicyResult/)
+  assert.match(tabsContextSource, /forceNewActive/)
+  assert.match(tabsContextSource, /openBlankTabs/)
+  assert.match(tabsContextSource, /runShortcut/)
   assert.match(tabsContextSource, /focusTab/)
+  assert.match(tabsContextSource, /attachProjectToNewtab/)
+  assert.match(tabsContextSource, /attachProjectToBrowserTabAndGroupRef/)
   assert.match(tabsContextSource, /splitActiveWithTabs/)
   assert.match(tabsContextSource, /focusSplitCell/)
+  assert.match(tabsContextSource, /closeActiveTabs/)
+  assert.match(tabsContextSource, /before\.length <= 1[\s\S]*after\.some\(\(tab\) => tab\.tabId === closedTabId\)/)
   assert.match(tabsContextSource, /benchmarkActiveSplitLeaves/)
   assert.match(tabsContextSource, /flattenLeaves/)
   assert.match(tabsContextSource, /clearDiagnostics/)
   assert.match(tabsContextSource, /diagnostics/)
+  assert.match(tabsContextSource, /beginInteractionTrace/)
+  assert.match(tabsContextSource, /endInteractionTrace/)
+  assert.match(tabsContextSource, /setProfilerEnabled/)
   assert.match(tabsContextRuntimeSource, /window\.browserShell\.isTestBridgeEnabled/)
   assert.match(tabsContextRuntimeSource, /window\.__browserShellBenchmark = bridge/)
   assert.match(tabsContextRuntimeSource, /delete window\.__browserShellBenchmark/)
@@ -147,16 +171,117 @@ test('Sol multitab benchmark bridge is gated behind the test bridge flag', () =>
 test('Sol multitab benchmark bridge has a typed global contract', () => {
   assert.match(globalsSource, /interface BrowserShellBenchmarkBridge/)
   assert.match(globalsSource, /openTabSet/)
+  assert.match(globalsSource, /permissionPolicy\?: 'default' \| 'block'/)
+  assert.match(globalsSource, /forceNewActive/)
+  assert.match(globalsSource, /openBlankTabs/)
+  assert.match(globalsSource, /runShortcut/)
   assert.match(globalsSource, /BrowserShellBenchmarkSplitLeafSnapshot/)
   assert.match(globalsSource, /BrowserShellBenchmarkSplitResponse/)
   assert.match(globalsSource, /splitActiveWithTabs/)
   assert.match(globalsSource, /focusSplitCell/)
+  assert.match(globalsSource, /attachProjectToNewtab/)
+  assert.match(globalsSource, /closeActiveTabs/)
   assert.match(globalsSource, /BrowserShellBenchmarkDiagnosticEvent/)
   assert.match(globalsSource, /clearDiagnostics/)
   assert.match(globalsSource, /diagnostics/)
+  assert.match(globalsSource, /beginInteractionTrace/)
+  assert.match(globalsSource, /endInteractionTrace/)
+  assert.match(globalsSource, /setProfilerEnabled/)
   assert.match(globalsSource, /interface Window/)
   assert.match(globalsSource, /__browserShellBenchmark\?: BrowserShellBenchmarkBridge/)
   assert.match(globalsSource, /__browserShellBenchmarkDiagnostics\?: BrowserShellBenchmarkDiagnosticsStore/)
+  assert.match(globalsSource, /__browserShellBenchmarkDiagnosticsEnabled\?: boolean/)
+  assert.match(globalsSource, /__browserShellBenchmarkDebugLogEnabled\?: boolean/)
+  assert.match(globalsSource, /__browserShellBenchmarkDebugLogRunId\?: string/)
+  assert.match(benchmarkPermissionPolicySource, /BENCHMARK_BLOCKED_PERMISSION_TYPES/)
+  assert.match(benchmarkPermissionPolicySource, /contentSettings\.setDefault/)
+  assert.match(benchmarkPermissionPolicySource, /contentSettings\.getDefault/)
+  assert.match(benchmarkPermissionPolicySource, /requires native webContents\.contentSettings/)
+})
+
+test('tab performance diagnostics are automatic in local dev and stream high-value interaction events', () => {
+  assert.match(benchmarkDiagnosticsSource, /import\.meta\.env\.DEV === true/)
+  assert.match(benchmarkDiagnosticsSource, /TAB_PERFORMANCE_DEBUG_LOG_RUN_ID = 'sol-tab-performance'/)
+  assert.match(benchmarkDiagnosticsSource, /TAB_PERFORMANCE_DEBUG_LOG_FLUSH_DELAY_MS = 25/)
+  assert.match(benchmarkDiagnosticsSource, /window\.__browserShellBenchmarkProfilerEnabled = true/)
+  assert.match(benchmarkDiagnosticsSource, /location: 'tab-performance'/)
+  assert.match(benchmarkDiagnosticsSource, /message: 'tab-performance\.events'/)
+  assert.match(benchmarkDiagnosticsSource, /pendingTabPerformanceDebugLogEvents\.push/)
+  assert.match(benchmarkDiagnosticsSource, /name\.startsWith\('shortcut\.tabs\.'\)/)
+  assert.match(benchmarkDiagnosticsSource, /name\.startsWith\('createActiveTab\.'\)/)
+  assert.match(benchmarkDiagnosticsSource, /name\.startsWith\('closeActiveTab\.'\)/)
+  assert.match(benchmarkDiagnosticsSource, /name\.startsWith\('tabManager\.createActiveTab\.'\)/)
+  assert.match(benchmarkDiagnosticsSource, /name\.startsWith\('tabManager\.closeActiveTab\.'\)/)
+  assert.match(benchmarkDiagnosticsSource, /recordTabPerformanceDebugLog\(name, atMs, eventDetail\)/)
+  assert.match(benchmarkDiagnosticsSource, /recordTabPerformanceDebugLog\(name, startedAtMs, eventDetail, durationMs\)/)
+  assert.match(permissionPromptsSource, /permissionPrompt\.requested/)
+  assert.match(permissionPromptsSource, /permissionPrompt\.requestToPending/)
+  assert.match(permissionPromptsSource, /permissionPrompt\.requestToPopover/)
+  assert.match(permissionPromptsSource, /permissionPrompt\.resolved/)
+})
+
+test('native new-tab shortcut paints from deferred native state without full snapshot reconciliation', () => {
+  assert.match(contentviewRuntimeSource, /adoptNativeNewTabShortcutAppend/)
+  assert.match(contentviewRuntimeSource, /typeof namespace\.fromIds === 'function'/)
+  assert.match(contentviewRuntimeSource, /namespace\.fromIds\(webContentsIds, \{/)
+  assert.match(contentviewRuntimeSource, /assumeInCurrentWindow: true/)
+  assert.doesNotMatch(contentviewRuntimeSource, /for \(const id of webContentsIds\)[\s\S]{0,800}namespace\.fromId\(id/)
+  assert.match(contentviewRuntimeSource, /isNativeTabMaterializedCause/)
+  assert.match(contentviewRuntimeSource, /nativeWindowChanged\.event\.nativeTabMaterialized/)
+  assert.match(contentviewRuntimeSource, /const adoptedNewTabAppend = adoptNativeNewTabShortcutAppend\(webContentsIds, details\)/)
+  assert.match(contentviewRuntimeSource, /if \(adoptedNewTabAppend\) return/)
+  assert.match(contentviewRuntimeSource, /nativeWindowChanged\.awaitingCompleteSnapshot/)
+  assert.doesNotMatch(
+    contentviewRuntimeSource,
+    /if \(!adoptedNewTabAppend\) \{[\s\S]{0,400}reconcileNativeWindowHandles\(/,
+  )
+  assert.match(contentviewRuntimeSource, /nativeWindowChanged\.fastNewTabAppend\.total/)
+  assert.match(contentviewRuntimeSource, /flushSync\(\(\) => \{/)
+  assert.match(contentviewRuntimeSource, /scheduleBlankTabAddressBarFocus\(nextActiveId, \{\s*immediate: true,/)
+  assert.match(contentviewRuntimeSource, /nativeDeferredNewtabFocusTabIdRef\.current = nextActiveId/)
+  assert.match(contentviewRuntimeSource, /const baselineIdsForCreate = nativeSnapshotKnownRef\.current/)
+  assert.match(contentviewRuntimeSource, /orderedNumberListContainsSubsequence\(nativeIds, baselineIdsForCreate\)/)
+  assert.match(contentviewRuntimeSource, /const createdNativeIds = nativeIds\.filter\(\(id\) => !baselineIdSet\.has\(id\)\)/)
+  assert.match(contentviewRuntimeSource, /activeWebContentsIdFromCause\(details\?\.cause, nativeIds\)/)
+  assert.match(contentviewRuntimeSource, /\[\.\.\.createdNativeIds\]\.reverse\(\)\.find\(\(id\) => eventStatesById\.get\(id\)\?\.highlighted === true\)/)
+  assert.match(contentviewRuntimeSource, /createdNativeIds\[createdNativeIds\.length - 1\]/)
+  assert.match(contentviewRuntimeSource, /\[\.\.\.nativeIds\]\.reverse\(\)\.find\(\(id\) => eventStatesById\.get\(id\)\?\.highlighted === true\)/)
+  assert.match(contentviewRuntimeSource, /const immediateIdSet = isBulkShortcutAppend[\s\S]*\.\.\.beforeIds,[\s\S]*nextActiveId !== null/)
+  assert.match(contentviewRuntimeSource, /const immediateTabIds = immediateIdSet[\s\S]*nativeIds\.filter\(\(id\) => immediateIdSet\.has\(id\)\)/)
+  assert.match(globalsSource, /activeWebContentsId\?: number/)
+  assert.match(contentviewRuntimeSource, /nativeWindowSnapshot\.alreadyFoldedSkipped/)
+  assert.match(contentviewRuntimeSource, /foldedNativeSnapshotRevisionRef/)
+  assert.doesNotMatch(contentviewRuntimeSource, /nativeWindowSnapshot\.acceptedIdsEchoSkipped/)
+  assert.doesNotMatch(contentviewRuntimeSource, /orderedNumberListsEqual\(snapshot\.ids, acceptedIds\)/)
+  assert.match(contentviewRuntimeSource, /requestAddressBarFocus/)
+  const forkWebContentsSource = readFileSync(
+    new URL('../../../electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts', import.meta.url),
+    'utf8',
+  )
+  const forkHolderSource = readFileSync(
+    new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
+    'utf8',
+  )
+  assert.doesNotMatch(forkWebContentsSource, /shouldSuppressCurrentWindowSnapshotForCause/)
+  assert.doesNotMatch(forkWebContentsSource, /currentWindowLastDispatchedIds/)
+  assert.doesNotMatch(forkWebContentsSource, /shouldSuppressUnchangedNativeCurrentWindowSnapshot/)
+  assert.match(forkWebContentsSource, /tabGroupsJson: typeof event\.tabGroupsJson === 'string'/)
+  assert.match(forkWebContentsSource, /nativeGroups \?\? \(handles\.length > 0/)
+  assert.match(forkWebContentsSource, /activeWebContentsIdValue = record\.activeWebContentsId \?\? record\.activeTabId/)
+  assert.match(forkHolderSource, /CurrentWindowCauseJsonWithActiveWebContentsId/)
+  assert.match(forkHolderSource, /cause\.Set\("source", "restore"\)/)
+  assert.match(forkHolderSource, /cause\.Set\("activeWebContentsId", active_web_contents_id\)/)
+  assert.match(forkHolderSource, /const int32_t acknowledged_active_wc_id[\s\S]*CurrentWindowCauseJsonWithActiveWebContentsId\(\s*options\.current_window_cause_json, acknowledged_active_wc_id\)/)
+  const materializeStart = forkHolderSource.indexOf('bool WebContentsHolder::MaterializeLightweightTab')
+  assert.notEqual(materializeStart, -1)
+  const materializeEnd = forkHolderSource.indexOf('std::string WebContentsHolder::GetTabLayoutJsonForEmbedder', materializeStart)
+  assert.notEqual(materializeEnd, -1)
+  const materializeSource = forkHolderSource.slice(materializeStart, materializeEnd)
+  assert.match(materializeSource, /auto\* holder = FromId\(wc_id\)[\s\S]*if \(!HolderIsLive\(holder\)\)/)
+  assert.match(materializeSource, /holder->EnsureBrowserTabServicesInitialized\(\)/)
+  assert.doesNotMatch(materializeSource, /ScopedCurrentWindowNotificationSuppression/)
+  assert.doesNotMatch(materializeSource, /"label":"tab\.materialized"/)
+  assert.doesNotMatch(materializeSource, /std::make_unique<WebContentsHolder>/)
 })
 
 test('active tab switching batches renderer-shell state updates', () => {
@@ -297,6 +422,14 @@ test('active tab switching batches renderer-shell state updates', () => {
   assert.match(benchmarkSource, /collectProcessPressure/)
   assert.match(benchmarkSource, /processPressure/)
   assert.match(benchmarkSource, /rendererCpu/)
+  assert.match(benchmarkSource, /--workload <deterministic\|real-web>/)
+  assert.match(benchmarkSource, /startDeterministicFixtureServer/)
+  assert.match(benchmarkSource, /permissionPolicy: args\.permissionPolicy/)
+  assert.match(benchmarkSource, /window\.__browserShellBenchmarkDebugLogEnabled = false/)
+  assert.match(benchmarkSource, /summarizePermissionDiagnostics/)
+  assert.match(benchmarkSource, /openPermissionDiagnostics/)
+  assert.match(benchmarkSource, /permissionDiagnostics\.totalRequested/)
+  assert.match(benchmarkSource, /classifyRendererProcesses/)
   assert.match(tabsContextSource, /lifecycleSnapshot/)
   assert.match(tabsContextSource, /setBackgroundTabsFrozen/)
   assert.match(benchmarkSource, /collectNativeLifecycleSnapshot/)
@@ -308,24 +441,78 @@ test('active tab switching batches renderer-shell state updates', () => {
   assert.match(benchmarkSource, /diagnostics = await runInPageSwitchLoop\(hostClient, sequence, args\)/)
 })
 
-test('collapsing an active tab group writes the new focus to native layout first', () => {
+test('Sol multitab benchmark enforces explicit performance budgets', () => {
+  const budgetScript = packageJson.scripts['benchmark:sol-multitab:budgets'] ?? ''
+  const stressScript = packageJson.scripts['benchmark:sol-multitab:stress'] ?? ''
+  assert.match(budgetScript, /--workload deterministic/)
+  assert.match(budgetScript, /--permission-policy block/)
+  assert.match(budgetScript, /--max-switch-p95-ms 80/)
+  assert.match(budgetScript, /--max-switch-long50 20/)
+  assert.match(budgetScript, /--max-native-activation-p95-ms 10/)
+  assert.match(budgetScript, /--max-stale-accepted-snapshot-events 0/)
+  assert.match(budgetScript, /--max-sol-window-change-events 0/)
+  assert.match(budgetScript, /--max-typing-frame-p95-ms 35/)
+  assert.match(budgetScript, /--max-typing-long50 0/)
+  assert.match(budgetScript, /--max-host-typing-frame-p95-ms 35/)
+  assert.match(budgetScript, /--max-native-fresh-p95-ms 140/)
+  assert.match(budgetScript, /--max-native-fresh-count 12/)
+  assert.match(budgetScript, /--max-primary-renderer-count 14/)
+  assert.match(budgetScript, /--max-non-tab-renderer-count 3/)
+  assert.match(budgetScript, /--max-permission-prompts 0/)
+  assert.match(budgetScript, /--max-background-page-visible-unfocused 0/)
+  assert.match(budgetScript, /--max-visible-unfocused-renderers 0/)
+  assert.match(budgetScript, /--max-ssl-handshakes 0/)
+  assert.match(budgetScript, /--max-load-unsettled 0/)
+  assert.match(stressScript, /--workload real-web/)
+  assert.match(stressScript, /--permission-policy default/)
+
+  assert.match(benchmarkSource, /function evaluateRunBudgets\(run, budgets\)/)
+  assert.match(benchmarkSource, /run\.budgetFailures = evaluateRunBudgets\(run, args\.budgets\)/)
+  assert.match(benchmarkSource, /budget-fail: metric=/)
+  assert.match(benchmarkSource, /SOL_MULTITAB_BENCHMARK_BUDGET_FAILURES/)
+  assert.match(benchmarkSource, /process\.exitCode = 1/)
+  assert.match(benchmarkSource, /hostSwitch\?\.frameSummary\?\.p95Ms/)
+  assert.match(benchmarkSource, /hostSwitch\?\.frameSummary\?\.long50/)
+  assert.match(benchmarkSource, /switchTab\.nativeActivation/)
+  assert.match(benchmarkSource, /nativeWindowSnapshot\.staleAcceptedSkipped/)
+  assert.match(benchmarkSource, /nativeWindowChanged\.event\.source\.sol/)
+  assert.match(benchmarkSource, /typing\?\.frameSummary\?\.p95Ms/)
+  assert.match(benchmarkSource, /typing\?\.frameSummary\?\.long50/)
+  assert.match(benchmarkSource, /hostTyping\?\.frameSummary\?\.p95Ms/)
+  assert.match(benchmarkSource, /nativePreview\?\.elapsedP95Ms/)
+  assert.match(benchmarkSource, /nativePreview\?\.freshFrameCount/)
+  assert.match(benchmarkSource, /processPressure\?\.afterTyping/)
+  assert.match(benchmarkSource, /processAfterTyping\?\.renderer\?\.count/)
+  assert.match(benchmarkSource, /rendererClassification\?\.primaryMainFrame/)
+  assert.match(benchmarkSource, /rendererClassification\?\.nonTab/)
+  assert.match(benchmarkSource, /permissionDiagnostics\?\.totalRequested/)
+  assert.match(benchmarkSource, /nativeLifecycle\?\.afterTyping/)
+  assert.match(benchmarkSource, /lifecycleAfterTyping\?\.backgroundPageVisibleUnfocused/)
+  assert.match(benchmarkSource, /lifecycleAfterTyping\?\.visibleUnfocusedRendererProcesses/)
+  assert.match(benchmarkSource, /stderrCounts\?\.sslHandshake/)
+  assert.match(benchmarkSource, /openResult\?\.loadResults\?\.filter\(\(load\) => load\.status === 'settled'\)/)
+})
+
+test('collapsing an active tab group commits group collapse and layout through one native transaction', () => {
   const match = contentviewRuntimeSource.match(
-    /const toggleTabGroupCollapsed = React\.useCallback\(\(groupId: string\) => \{[\s\S]*?\n  const setTabGroupPinned/,
+    /const toggleTabGroupCollapsed = React\.useCallback\(\(groupId: string\) => \{[\s\S]*?\n {2}const setTabGroupPinned/,
   )
   assert.ok(match)
   const collapseSource = match[0]
 
   assert.match(collapseSource, /tabToActivateAfterTabGroupCollapse/)
-  assert.match(collapseSource, /const collapsingTabIds = group && !group\.collapsed \? group\.tabIds : \[\]/)
+  assert.match(collapseSource, /const collapsingTabIds = effectiveGroup && !effectiveGroup\.collapsed \? effectiveGroup\.tabIds : \[\]/)
   assert.match(collapseSource, /detachTabsPreservingSplitSlots\(tabSlots, collapsingTabIds, orderedTabIds, targetActiveTabId\)/)
   assert.match(collapseSource, /const nextLayout = targetActiveTabId !== null/)
-  assert.match(collapseSource, /setNativeTabLayout\(nextLayout, targetActiveTabId\)/)
+  assert.match(collapseSource, /label: 'runtime\.toggle-tab-group-collapsed'/)
+  assert.match(collapseSource, /type: 'updateTabGroup'/)
+  assert.match(collapseSource, /type: 'setLayout'/)
+  assert.match(collapseSource, /result\.snapshot\.layout/)
   assert.match(collapseSource, /reason: 'collapse-tab-group-layout-prune'/)
   assert.match(collapseSource, /syncNativeHighlight: true/)
-  assert.match(collapseSource, /getWebContentsNamespace\(\)\.updateTabGroup/)
   assert.ok(
-    collapseSource.indexOf('setNativeTabLayout(nextLayout, targetActiveTabId)') <
-      collapseSource.indexOf('getWebContentsNamespace().updateTabGroup'),
+    collapseSource.indexOf("type: 'updateTabGroup'") <
+      collapseSource.indexOf("type: 'setLayout'"),
   )
 })
 
@@ -346,12 +533,18 @@ test('tab strip switch renders preserve unchanged slot entries', () => {
   assert.match(tabsContextSource, /useMemo<TabsBarContextActionProps>/)
   assert.match(tabsContextSource, /currentActions\(\)\.removeTab/)
   assert.match(tabsContextSource, /function tabSlotViewsHaveSameTabsBarStructure/)
+  assert.match(tabsContextSource, /function tabSlotNodesHaveSameTabsBarStructure/)
+  assert.doesNotMatch(tabsContextSource, /slot\.root === other\.root/)
   assert.match(tabsContextSource, /function useStableTabsBarTabSlots/)
-  assert.match(tabsContextSource, /const tabsBarTabSlots = useStableTabsBarTabSlots\(runtime\.tabSlots\)/)
-  assert.match(tabsContextSource, /tabSlots: tabsBarTabSlots/)
+  assert.match(tabsContextSource, /const stableTabSlots = useStableTabsBarTabSlots\(runtime\.tabSlots\)/)
+  assert.match(tabsContextSource, /function tabsHaveSameTabsBarPresentation/)
+  assert.match(tabsContextSource, /function useStableTabsBarTabs/)
+  assert.match(tabsContextSource, /const tabsBarTabs = useStableTabsBarTabs\(runtime\.browser\.tabs\)/)
+  assert.match(tabsContextSource, /tabs: tabsBarTabs/)
+  assert.match(tabsContextSource, /tabSlots: stableTabSlots/)
   assert.match(
     tabsContextSource,
-    /const tabsFrameContextValue = useMemo<TabsFrameContextProps>\(\(\) => \(\{[\s\S]*?tabSlots: runtime\.tabSlots/,
+    /const tabsFrameContextValue = useMemo<TabsFrameContextProps>\(\(\) => \(\{[\s\S]*?tabSlots: stableTabSlots/,
   )
   assert.match(tabsContextSource, /\.\.\.tabsBarActions/)
   assert.match(tabsBarSource, /allTabSlotEntriesRef/)
@@ -379,6 +572,12 @@ test('tab strip switch renders preserve unchanged slot entries', () => {
   assert.match(horizontalDragGeometrySource, /for \(const item of horizontalTabItemsRef\.current\)/)
   assert.doesNotMatch(horizontalDragGeometrySource, /refreshPreparedHorizontalGeometry = useCallback\(\(\)[\s\S]*?\}, \[horizontalTabItems\]\)/)
   assert.match(tabsContextSource, /getWebContentsById: runtime\.getWebContentsById/)
+  assert.match(tabsSidebarSource, /useTabsBar\(\)/)
+  assert.doesNotMatch(tabsSidebarSource, /useTabs\(\)/)
+  assert.match(tabsSidebarSource, /export const TabsSidebar = memo\(TabsSidebarComponent\)/)
+  assert.match(tabsContextSource, /createWorktreeFromProjectSection: \(\.\.\.args\) => currentActions\(\)\.createWorktreeFromProjectSection/)
+  assert.match(tabsContextSource, /const tabsBarState = useMemo[\s\S]*projectsById,[\s\S]*creatingWorktreeRootPath,[\s\S]*tabSwitcherHighlightedTabId/)
+  assert.match(tabsContextSource, /\.\.\.deferredTabsBarState,[\s\S]*\.\.\.tabsBarActions/)
   assert.match(tabHoverCardActionsSource, /useTabsBar\(\)/)
   assert.match(tabHoverCardActionsSource, /useChatHostActions\(\)/)
   assert.match(tabHoverCardActionsSource, /latestActionsRef/)
@@ -431,7 +630,7 @@ test('native viewport geometry diagnostics catch duplicate and stale rect sync',
   )
   assert.match(
     electronContentViewElementSource,
-    /if \(\(this as any\)\.__viewportHasSyncedRect !== true\) {\s*const syncRect = \(this as any\)\.__viewportSyncRect;\s*if \(typeof syncRect === 'function'\) {\s*syncRect\(\);/s,
+    /if \(\(this as any\)\.__viewportHasSyncedRect !== true\) {\s*const syncRect = \(this as any\)\.__viewportSyncRect;\s*if \(typeof syncRect === 'function'\) {[\s\S]*?syncRect\(\);/s,
   )
   assert.match(electronContentViewElementSource, /__viewportHasSyncedRect/)
   assert.match(electronContentViewElementSource, /__viewportLastElementRect/)

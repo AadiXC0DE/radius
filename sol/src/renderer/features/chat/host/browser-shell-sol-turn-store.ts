@@ -24,6 +24,7 @@ const { createCanonicalSolAgentEvent } = resolveModuleNamespace(canonicalSolEven
 const { createSolAgentEventReducerState, SolAgentEventReducer } = resolveModuleNamespace(solEventReducerModule)
 
 type Listener = () => void
+type TurnCompletedListener = (completion: BrowserShellSolTurnCompletion) => void
 
 export interface SolChatLatencyMetrics {
   sendStartedAt: number | null
@@ -68,6 +69,16 @@ export interface SolChatSessionSnapshot {
 export type BrowserShellSolTurnMetrics = SolChatLatencyMetrics
 export type BrowserShellSolTurnSnapshot = SolChatSessionSnapshot
 
+export interface BrowserShellSolTurnCompletion {
+  scopeId: string
+  sessionId: string
+  conversationId: string
+  projectPath: string | null
+  turnId: string
+  turnIndex: number
+  events: CanonicalSolAgentEvent[]
+}
+
 // Free an idle conversation's retained reducer state (events[], agentItems[],
 // agentRuns[] — base64 + large text) shortly after its surface unmounts, so a
 // long browsing session of many conversations does not ratchet renderer memory
@@ -87,6 +98,7 @@ interface SessionStore {
   publishPending: boolean
   evictTimer: ReturnType<typeof setTimeout> | null
   turnIndexByTurnId: Map<string, number>
+  turnContextByTurnId: Map<string, { conversationId: string; projectPath: string | null }>
   version: number
   activeTurnId: string | null
   activeRequestId: string | null
@@ -104,6 +116,8 @@ export interface BeginBrowserShellSolTurnInput {
   requestId: string
   activeTurnIndex: number
   sendStartedAt: number
+  conversationId: string
+  projectPath: string | null
 }
 
 export interface ApplyBrowserShellSolTurnEventsInput {
@@ -124,6 +138,8 @@ export interface EndBrowserShellSolTurnInput {
 export interface HydrateBrowserShellSolTurnInput {
   scopeId: string
   sessionId: string
+  conversationId: string
+  projectPath: string | null
   turns: Array<{
     turnId: string
     requestId: string
@@ -170,6 +186,7 @@ function createSnapshot(
   const state = session.reducer.getState()
   const runTurnIndex = new Map<string, number>()
   const runTurnId = new Map<string, string>()
+  const agentRunParentTurnIndex = new Map<string, number>()
   for (const event of state.events) {
     const turnIndex = session.turnIndexByTurnId.get(event.turnId)
     if (turnIndex !== undefined && !runTurnIndex.has(event.runId)) {
@@ -178,11 +195,23 @@ function createSnapshot(
     if (!runTurnId.has(event.runId)) {
       runTurnId.set(event.runId, event.turnId)
     }
+    if (event.kind === 'turn.started' && event.payload.origin === 'agent') {
+      const rawParentTurnIndex = event.payload.parentTurnIndex
+      if (typeof rawParentTurnIndex === 'number' && Number.isFinite(rawParentTurnIndex)) {
+        agentRunParentTurnIndex.set(event.runId, Math.max(0, Math.floor(rawParentTurnIndex)))
+      }
+    }
   }
   const agentRuns = state.agentRuns.map((run) => ({
     ...run,
     turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
     turnId: runTurnId.get(run.runId) ?? run.turnId,
+    ...(agentRunParentTurnIndex.has(run.runId)
+      ? {
+          origin: 'agent' as const,
+          parentTurnIndex: agentRunParentTurnIndex.get(run.runId),
+        }
+      : {}),
     items: run.items.slice(),
   }))
   const activeTurnIndex = session.activeTurnId
@@ -225,6 +254,12 @@ function createEmptySnapshot(scopeId: string, sessionId: string): BrowserShellSo
 class BrowserShellSolTurnStore {
   private readonly sessions = new Map<string, SessionStore>()
   private readonly emptySnapshots = new Map<string, BrowserShellSolTurnSnapshot>()
+  private readonly turnCompletedListeners = new Set<TurnCompletedListener>()
+
+  subscribeTurnCompleted(listener: TurnCompletedListener): () => void {
+    this.turnCompletedListeners.add(listener)
+    return () => this.turnCompletedListeners.delete(listener)
+  }
 
   subscribe(scopeId: string, sessionId: string, listener: Listener): () => void {
     const session = this.getOrCreateSession(scopeId, sessionId)
@@ -257,6 +292,10 @@ class BrowserShellSolTurnStore {
     const session = this.getOrCreateSession(input.scopeId, input.sessionId)
     this.pruneFromTurnIndex(session, input.activeTurnIndex)
     session.turnIndexByTurnId.set(input.turnId, input.activeTurnIndex)
+    session.turnContextByTurnId.set(input.turnId, {
+      conversationId: input.conversationId,
+      projectPath: input.projectPath,
+    })
     session.activeTurnId = input.turnId
     session.activeRequestId = input.requestId
     session.activeTurnHydrated = false
@@ -306,6 +345,7 @@ class BrowserShellSolTurnStore {
       session.activeTurnHydrated = false
       session.end = input.end
       this.publish(session, { immediate: true })
+      this.emitTurnCompleted(session, input.turnId)
     }
   }
 
@@ -344,6 +384,7 @@ class BrowserShellSolTurnStore {
       ...(durationMs !== undefined ? { durationMs } : {}),
     }
     this.publish(session, { immediate: true })
+    this.emitTurnCompleted(session, activeTurnId)
   }
 
   resetSession(scopeId: string, sessionId: string): void {
@@ -351,6 +392,7 @@ class BrowserShellSolTurnStore {
     if (!session) return
     session.reducer.reset()
     session.turnIndexByTurnId.clear()
+    session.turnContextByTurnId.clear()
     session.activeTurnId = null
     session.activeRequestId = null
     session.activeTurnHydrated = false
@@ -366,6 +408,7 @@ class BrowserShellSolTurnStore {
 
     session.reducer.reset()
     session.turnIndexByTurnId.clear()
+    session.turnContextByTurnId.clear()
     session.activeTurnId = null
     session.activeRequestId = null
     session.activeTurnHydrated = false
@@ -378,6 +421,10 @@ class BrowserShellSolTurnStore {
     for (const turn of input.turns) {
       const activeTurnIndex = Math.max(0, Math.floor(turn.activeTurnIndex))
       session.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
+      session.turnContextByTurnId.set(turn.turnId, {
+        conversationId: input.conversationId,
+        projectPath: input.projectPath,
+      })
       events.push(...turn.events)
       if (turn.status === 'running' && !turn.end) {
         runningTurn = { turnId: turn.turnId, requestId: turn.requestId }
@@ -418,6 +465,7 @@ class BrowserShellSolTurnStore {
       publishPending: false,
       evictTimer: null,
       turnIndexByTurnId: new Map(),
+      turnContextByTurnId: new Map(),
       version: 0,
       activeTurnId: null,
       activeRequestId: null,
@@ -452,6 +500,7 @@ class BrowserShellSolTurnStore {
     }
     session.reducer.reset()
     session.turnIndexByTurnId.clear()
+    session.turnContextByTurnId.clear()
     session.listeners.clear()
     this.sessions.delete(this.getKey(session.scopeId, session.sessionId))
   }
@@ -479,7 +528,9 @@ class BrowserShellSolTurnStore {
 
     const retainedTurnIds = new Set(retainedEvents.map((event) => event.turnId))
     for (const turnId of session.turnIndexByTurnId.keys()) {
-      if (!retainedTurnIds.has(turnId)) session.turnIndexByTurnId.delete(turnId)
+      if (retainedTurnIds.has(turnId)) continue
+      session.turnIndexByTurnId.delete(turnId)
+      session.turnContextByTurnId.delete(turnId)
     }
     session.reducer.reset()
     if (retainedEvents.length > 0) {
@@ -518,6 +569,32 @@ class BrowserShellSolTurnStore {
     session.version += 1
     session.snapshot = createSnapshot(session)
     for (const listener of session.listeners) listener()
+  }
+
+  private emitTurnCompleted(session: SessionStore, turnId: string): void {
+    const turnIndex = session.turnIndexByTurnId.get(turnId)
+    const context = session.turnContextByTurnId.get(turnId)
+    if (turnIndex === undefined || !context) return
+    const events = session.snapshot.state.events.filter((event) => event.turnId === turnId)
+    const completion: BrowserShellSolTurnCompletion = {
+      scopeId: session.scopeId,
+      sessionId: session.sessionId,
+      conversationId: context.conversationId,
+      projectPath: context.projectPath,
+      turnId,
+      turnIndex,
+      events,
+    }
+    for (const listener of this.turnCompletedListeners) {
+      try {
+        listener(completion)
+      } catch (error) {
+        console.warn(
+          '[browser-shell:sol-turn-store] completed-turn listener failed:',
+          error instanceof Error ? error.message : String(error),
+        )
+      }
+    }
   }
 }
 

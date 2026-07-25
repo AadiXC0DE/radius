@@ -7,6 +7,8 @@ import type {
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type {
+  BrowserShellChatBackgroundTask,
+  BrowserShellChatBackgroundTasksSnapshot,
   BrowserShellChatEndPayload,
   BrowserShellChatStartRequest,
 } from '@shared/chat/contracts'
@@ -18,6 +20,15 @@ import type {
 import type { PermissionMode, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeCodeSdkModelFromRuntimeModel } from '@shared/claude-code/claude-code-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import {
+  attachmentScratchRoot,
+  buildAttachedFilesPromptBlock,
+  prepareFileAttachmentsForAgent,
+} from '@main/lib/chat/file-attachment-processing.ts'
+import {
+  classifyChatAttachmentKind,
+  isImageAttachmentKind,
+} from '@shared/chat/attachment-kinds'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import { createClaudeCodeCanUseTool } from './permissions.ts'
 import type {
@@ -31,6 +42,7 @@ import {
   ClaudeCodeSdkClient,
   type ClaudeCodeSdkClientOptions,
   type ClaudeCodeUserInputImage,
+  type ClaudeCodeUserMessagePriority,
 } from './sdk-client.ts'
 import {
   CLAUDE_CODE_BROWSER_MCP_SERVER,
@@ -76,8 +88,20 @@ interface TaskRegistryEntry {
   taskId: string
   status: 'running' | 'completed' | 'failed' | 'stopped'
   description: string
+  startedAt: number
+  lastActivity?: string
+  /** Launch-time SDK visibility. Terminal frames may set skip_transcript independently. */
+  skipTranscript: boolean
   /** SDK task kind (`task_type`/`subagent_type`), for kind-aware hold policy. */
   kind?: string
+  /**
+   * Whether this task keeps the Sol turn open after the SDK result (agent
+   * kinds: subagents, workflows, remote agents). Plain background commands
+   * (`local_bash`) never hold — a dev server or `while true` watcher never
+   * exits, and "will this shell end?" is undecidable, so any hold on it is
+   * unbounded. Their completions re-enter via agent-initiated turns instead.
+   */
+  holdsTurn: boolean
 }
 
 interface ClaudeCodeSession {
@@ -97,6 +121,13 @@ interface ClaudeCodeSession {
   lastStartRequest: BrowserShellChatStartRequest
   backgroundTasks: Map<string, TaskRegistryEntry>
   /**
+   * Immediate Claude inputs interrupt the active SDK query, which emits its
+   * own result before Claude starts answering the steer. Keep the same Sol
+   * turn attached across one such result per accepted steer so the replacement
+   * answer cannot race turn teardown and disappear.
+   */
+  pendingSteerInterruptions: number
+  /**
    * Set on user stop: task traffic already queued in the pump (including a
    * genuine completed-notification) must not mint agent-initiated turns.
    * Cleared when the next human turn attaches.
@@ -104,6 +135,7 @@ interface ClaudeCodeSession {
   suppressAgentTurns: boolean
   idleTimer: NodeJS.Timeout | null
   abortWatchdog: NodeJS.Timeout | null
+  holdReleaseTimer: NodeJS.Timeout | null
   closed: boolean
 }
 
@@ -120,7 +152,11 @@ export interface ClaudeCodeAgentTurnHandle {
 /** The slice of the SDK client the manager drives (fakeable in tests). */
 export interface ClaudeCodeSdkClientLike {
   start(): AsyncIterable<SDKMessage>
-  sendUserMessage(text: string, images?: readonly ClaudeCodeUserInputImage[]): void
+  sendUserMessage(
+    text: string,
+    images?: readonly ClaudeCodeUserInputImage[],
+    priority?: ClaudeCodeUserMessagePriority,
+  ): boolean
   interrupt(): Promise<void>
   stopTask(taskId: string): Promise<void>
   setModel(model: string): Promise<void>
@@ -145,11 +181,47 @@ export interface ClaudeCodeSessionManagerHooks {
   }) => Promise<ClaudeCodeAgentTurnHandle | null> | ClaudeCodeAgentTurnHandle | null
   idleReapMs?: number
   abortWatchdogMs?: number
+  holdReleaseGraceMs?: number
+  stopSettleTimeoutMs?: number
   subagentPermissionTimeoutMs?: number
 }
 
 const IDLE_SESSION_REAP_MS = 10 * 60 * 1000
 const ABORT_WATCHDOG_MS = 10 * 1000
+const HOLD_RELEASE_GRACE_MS = 30 * 1000
+const STOP_SETTLE_TIMEOUT_MS = 10 * 1000
+const STOP_SETTLE_POLL_MS = 150
+
+/**
+ * Free-text frame fields that can carry command output or session content
+ * (hook stdout/stderr, informational banners, task summaries/prompts). The
+ * SOL_CLAUDE_CODE_DEBUG frame dump strips them so lifecycle diagnosis never
+ * routes command output into shared logs.
+ */
+const DEBUG_FRAME_REDACTED_FIELDS = [
+  'stdout',
+  'stderr',
+  'output',
+  'content',
+  'text',
+  'summary',
+  'description',
+  'prompt',
+  'message',
+] as const
+
+function redactDebugFrame(message: SDKMessage): Record<string, unknown> {
+  const frame: Record<string, unknown> = { ...(message as Record<string, unknown>) }
+  for (const field of DEBUG_FRAME_REDACTED_FIELDS) {
+    const value = frame[field]
+    if (typeof value === 'string' && value) {
+      frame[field] = `[redacted ${value.length} chars]`
+    } else if (value && typeof value === 'object') {
+      frame[field] = '[redacted]'
+    }
+  }
+  return frame
+}
 
 function emitCanonicalEvents(
   sink: RuntimeAgentTurnSink,
@@ -263,16 +335,12 @@ function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): C
   return result
 }
 
-function attachmentPath(attachment: ChatAttachment): string | null {
-  const candidate = attachment.materializedPath ?? attachment.absolutePath
-  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
-}
-
 function mentionPathsFromContexts(
   mentionContexts: readonly MentionContextDescriptor[] | undefined,
 ): string[] {
   const paths: string[] = []
   for (const mention of mentionContexts ?? []) {
+    if ((mention.kind ?? 'file') !== 'file') continue
     const path = typeof mention.path === 'string' && mention.path.trim() ? mention.path.trim() : null
     if (path) paths.push(path)
   }
@@ -293,26 +361,52 @@ interface ClaudeCodeTurnInput {
 /**
  * Build the initial Claude Code turn: current user text plus image blocks, with
  * file mentions and non-image attachments appended as reference paths the model
- * can open with its Read tool.
+ * can open with its Read tool. Attachments that only exist as inline data
+ * (pasted text has no path until then) are materialized to disk first, and
+ * pasted-text previews are inlined so the model can read them without a tool
+ * round-trip.
  */
-async function buildClaudeCodeTurnInput(
+export async function buildClaudeCodeTurnInput(
   request: BrowserShellChatStartRequest,
 ): Promise<ClaudeCodeTurnInput> {
   const images: ClaudeCodeUserInputImage[] = []
   const referencePaths = new Set<string>(mentionPathsFromContexts(request.request.mentionContexts))
 
+  const fileAttachments: ChatAttachment[] = []
+  const imageAttachments: ChatAttachment[] = []
   for (const attachment of collectCurrentTurnAttachments(request)) {
-    const normalized = await normalizeChatAttachmentForProvider(attachment)
-    if (normalized?.image) {
-      const image = imageFromDataUrl(normalized.image.dataUrl)
-      if (image) images.push(image)
-      continue
+    const kind = classifyChatAttachmentKind({
+      originalName: attachment.originalName,
+      mimeType: attachment.mimeType,
+      attachmentKind: attachment.attachmentKind,
+    })
+    if (isImageAttachmentKind(kind, attachment.mimeType)) {
+      imageAttachments.push(attachment)
+    } else {
+      fileAttachments.push(attachment)
     }
-    const path = attachmentPath(attachment)
-    if (path) referencePaths.add(path)
+  }
+
+  const preparedFiles = await prepareFileAttachmentsForAgent(fileAttachments)
+  for (const file of preparedFiles.files) {
+    if (file.filePath) referencePaths.add(file.filePath)
+  }
+  const pastedTextPreviews = preparedFiles.files.filter((file) =>
+    file.attachment.source === 'paste' &&
+    file.attachment.attachmentKind === 'text' &&
+    Boolean(file.extraction?.text),
+  )
+  const attachedFilesPrompt = buildAttachedFilesPromptBlock(pastedTextPreviews)
+
+  for (const attachment of imageAttachments) {
+    const normalized = await normalizeChatAttachmentForProvider(attachment)
+    if (!normalized?.image) continue
+    const image = imageFromDataUrl(normalized.image.dataUrl)
+    if (image) images.push(image)
   }
 
   const parts = [extractCurrentUserText(request)]
+  if (attachedFilesPrompt) parts.push('', attachedFilesPrompt)
   if (referencePaths.size > 0) {
     parts.push('', 'Referenced files:')
     for (const path of referencePaths) parts.push(`- ${path} (${basename(path)})`)
@@ -331,7 +425,10 @@ function taskFieldsFromMessage(message: SDKMessage): {
   taskId?: string
   status?: string
   description?: string
+  summary?: string
   kind?: string
+  subagentType?: string
+  taskType?: string
   skipTranscript?: boolean
 } | null {
   const evt = message as {
@@ -340,24 +437,43 @@ function taskFieldsFromMessage(message: SDKMessage): {
     task_id?: unknown
     status?: unknown
     description?: unknown
+    summary?: unknown
     task_type?: unknown
     subagent_type?: unknown
     skip_transcript?: unknown
-    patch?: { status?: unknown }
+    patch?: { status?: unknown; description?: unknown }
   }
   if (evt.type !== 'system' || typeof evt.subtype !== 'string' || !evt.subtype.startsWith('task_')) return null
+  const subagentType = typeof evt.subagent_type === 'string' && evt.subagent_type ? evt.subagent_type : undefined
+  const taskType = typeof evt.task_type === 'string' && evt.task_type ? evt.task_type : undefined
   return {
     subtype: evt.subtype,
     taskId: typeof evt.task_id === 'string' ? evt.task_id : undefined,
     status: typeof evt.status === 'string'
       ? evt.status
       : typeof evt.patch?.status === 'string' ? evt.patch.status : undefined,
-    description: typeof evt.description === 'string' ? evt.description : undefined,
-    kind: typeof evt.subagent_type === 'string' && evt.subagent_type
-      ? evt.subagent_type
-      : typeof evt.task_type === 'string' && evt.task_type ? evt.task_type : undefined,
+    description: typeof evt.description === 'string'
+      ? evt.description
+      : typeof evt.patch?.description === 'string' ? evt.patch.description : undefined,
+    summary: typeof evt.summary === 'string' ? evt.summary : undefined,
+    kind: subagentType ?? taskType,
+    subagentType,
+    taskType,
     skipTranscript: evt.skip_transcript === true,
   }
+}
+
+/**
+ * Agent-kind tasks (Task-tool subagents, workflow scripts, remote CCR agents)
+ * hold the Sol turn open: they are bounded delegated work with reliable
+ * terminal notifications. Everything else — `local_bash` foremost, and any
+ * unknown future kind — must not hold: a background command can be a daemon
+ * that never exits, so holding on it leaves the composer's stop square and
+ * the Working ticker running until app teardown (observed live at 245m).
+ */
+function taskHoldsTurn(task: { subagentType?: string; taskType?: string }): boolean {
+  if (task.subagentType) return true
+  return task.taskType === 'local_workflow' || task.taskType === 'remote_agent'
 }
 
 /**
@@ -368,13 +484,20 @@ function taskFieldsFromMessage(message: SDKMessage): {
  * row-label updates, never turn openers; user-stopped tasks never follow up.
  * Task progress/bookkeeping without a turn only updates the registry.
  */
-function messageStartsAgentTurn(message: SDKMessage): boolean {
+function messageStartsAgentTurn(message: SDKMessage, session: ClaudeCodeSession): boolean {
   const parentToolUseId = (message as { parent_tool_use_id?: unknown }).parent_tool_use_id
   if (typeof parentToolUseId === 'string' && parentToolUseId.trim()) return false
   const type = (message as { type?: string }).type
   if (type === 'assistant' || type === 'stream_event' || type === 'user') return true
   const task = taskFieldsFromMessage(message)
-  return task?.subtype === 'task_notification' && !task.skipTranscript && task.status !== 'stopped'
+  if (task?.subtype !== 'task_notification' || task.status === 'stopped') return false
+  // A visible local_bash launch can finish with skip_transcript=true on the
+  // terminal notification. The notification flag controls that frame, not
+  // whether the already-visible task deserves a follow-up turn. Use the
+  // launch-time classification retained in the registry; only fall back to
+  // the terminal frame for an untracked ambient task.
+  const entry = task.taskId ? session.backgroundTasks.get(task.taskId) : undefined
+  return entry ? !entry.skipTranscript : !task.skipTranscript
 }
 
 /**
@@ -388,8 +511,44 @@ function messageStartsAgentTurn(message: SDKMessage): boolean {
  */
 export class ClaudeCodeSessionManager {
   private readonly sessions = new Map<string, ClaudeCodeSession>()
+  private readonly backgroundTaskListeners = new Set<(snapshot: BrowserShellChatBackgroundTasksSnapshot) => void>()
 
   constructor(private readonly hooks: ClaudeCodeSessionManagerHooks = {}) {}
+
+  getBackgroundTasks(conversationId: string): BrowserShellChatBackgroundTask[] {
+    const session = this.sessions.get(conversationId)
+    if (!session || session.closed) return []
+    return [...session.backgroundTasks.values()]
+      .filter((entry) => entry.status === 'running')
+      .map((entry) => ({
+        taskId: entry.taskId,
+        provider: 'claude-code' as const,
+        description: entry.description,
+        ...(entry.kind ? { kind: entry.kind } : {}),
+        isSubagent: entry.holdsTurn || (entry.kind !== undefined && entry.kind !== 'local_bash'),
+        startedAt: entry.startedAt,
+        ...(entry.lastActivity ? { lastActivity: entry.lastActivity } : {}),
+      }))
+  }
+
+  subscribeBackgroundTasks(listener: (snapshot: BrowserShellChatBackgroundTasksSnapshot) => void): () => void {
+    this.backgroundTaskListeners.add(listener)
+    return () => this.backgroundTaskListeners.delete(listener)
+  }
+
+  private emitBackgroundTasksChanged(conversationId: string): void {
+    const snapshot: BrowserShellChatBackgroundTasksSnapshot = {
+      conversationId,
+      tasks: this.getBackgroundTasks(conversationId),
+    }
+    for (const listener of this.backgroundTaskListeners) {
+      try {
+        listener(snapshot)
+      } catch (error) {
+        console.warn('[claude-code] background task listener failed:', error)
+      }
+    }
+  }
 
   private store(): Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'getClaudeSessionId' | 'setClaudeSessionId'> {
     return this.hooks.sessionStore ? this.hooks.sessionStore() : getClaudeCodeSessionStore()
@@ -418,7 +577,14 @@ export class ClaudeCodeSessionManager {
       : runtimePermissionMode === 'bypass'
         ? 'bypassPermissions'
         : 'default'
-    const configuration = createClaudeCodeRuntimeConfiguration({ request, cwd })
+    // Options are fixed at session creation and later turns reuse the session,
+    // so grant the stable attachment scratch root rather than per-file dirs:
+    // it covers attachments materialized on any turn of this conversation.
+    const configuration = createClaudeCodeRuntimeConfiguration({
+      request,
+      cwd,
+      extraWorkspaceRoots: [attachmentScratchRoot()],
+    })
 
     const input = await buildClaudeCodeTurnInput(request)
     if (!input.text && input.images.length === 0) {
@@ -428,6 +594,7 @@ export class ClaudeCodeSessionManager {
 
     let session: ClaudeCodeSession
     let restarted = false
+    let restartReason: string | undefined
     try {
       const ensured = await this.ensureSession({
         conversationId: request.conversationId,
@@ -441,6 +608,7 @@ export class ClaudeCodeSessionManager {
       })
       session = ensured.session
       restarted = ensured.restarted
+      restartReason = ensured.restartReason
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (/ENOENT|not found/i.test(message)) {
@@ -482,10 +650,16 @@ export class ClaudeCodeSessionManager {
         return
       }
       this.attachTurn(session, turn)
-      if (restarted) {
+      // No reason means the restart was imperceptible (see restartNotice):
+      // console diagnostics only, nothing in the transcript.
+      if (restarted && restartReason) {
+        // Status display: a housekeeping line, not work — it must not grow a
+        // "Worked" block around an otherwise tool-less turn (e.g. /compact).
         emitCanonicalEvents(sink, [session.normalizer.systemNotice(
-          'Restarted the Claude Code session for a new working directory.',
+          restartReason,
           { __adapter: 'claude-code', reason: 'session-restart' },
+          'info',
+          'status',
         )], modelId)
       }
     })
@@ -507,6 +681,7 @@ export class ClaudeCodeSessionManager {
 
     const turn = session.currentTurn
     if (!turn || turn.requestId !== requestId) return
+    session.pendingSteerInterruptions = 0
     turn.aborted = true
     // User stop is total: the turn's background tasks are its unfinished work
     // items, so they stop with it, and nothing queued in the pump may mint a
@@ -541,16 +716,63 @@ export class ClaudeCodeSessionManager {
     }
     const events = session.normalizer.cancelRunningBackgroundTasks()
     if (events.length > 0) emitCanonicalEvents(turn.sink, events, turn.modelId)
+    if (running.length > 0) this.emitBackgroundTasksChanged(session.conversationId)
     for (const taskId of running) void session.client.stopTask(taskId)
   }
 
+  /**
+   * Stop ONE background task on user request (the live task tray's per-row
+   * stop). Unlike the total user stop above, the registry is NOT pre-marked:
+   * the SDK's own 'stopped' task_notification settles it through the normal
+   * sessionless path, and the result reports the truth the registry reached.
+   *
+   * Edge cases by return value:
+   * - 'unreachable': no live session, or the session no longer tracks the
+   *   task (app/session restarted since launch — the CLI's resume sweep owns
+   *   those). The caller shows "couldn't stop".
+   * - 'completed' | 'failed' | 'stopped': terminal state, including the race
+   *   where the task finished on its own while the stop was in flight —
+   *   statuses are write-once, so whichever landed first wins honestly.
+   * - 'timeout': stopTask was sent but no terminal notification arrived in
+   *   the settle window; the task may still die late.
+   */
+  async stopBackgroundTask(
+    conversationId: string,
+    taskId: string,
+  ): Promise<'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'> {
+    const session = this.sessions.get(conversationId)
+    if (!session || session.closed) return 'unreachable'
+    const entry = session.backgroundTasks.get(taskId)
+    if (!entry) return 'unreachable'
+    if (entry.status !== 'running') return entry.status
+    void session.client.stopTask(taskId).catch((error) => {
+      console.warn(`[claude-code] stopTask(${taskId}) failed:`, error)
+    })
+    const settleMs = this.hooks.stopSettleTimeoutMs ?? STOP_SETTLE_TIMEOUT_MS
+    const deadline = Date.now() + settleMs
+    while (Date.now() < deadline) {
+      if (session.closed) return 'unreachable'
+      if (entry.status !== 'running') return entry.status
+      await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_POLL_MS))
+    }
+    return entry.status === 'running' ? 'timeout' : entry.status
+  }
+
   steerTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {
+    // Per the turn.steer contract: throw when the message cannot reach the
+    // live turn (session already gone) so the chat turn service re-delivers
+    // it as the next turn instead of dropping it.
     const session = this.findSessionByRequestId(requestId)
-    if (!session) return
+    if (!session) {
+      throw new Error('No active Claude Code session to steer.')
+    }
     const inputImages: ClaudeCodeUserInputImage[] = (images ?? [])
       .filter((image): image is SolAgentHostImage => Boolean(image?.data && image.mimeType))
       .map((image) => ({ mimeType: image.mimeType, data: image.data }))
-    session.client.sendUserMessage(message, inputImages)
+    if (!session.client.sendUserMessage(message, inputImages, 'now')) {
+      throw new Error('Claude Code input stream rejected the steer.')
+    }
+    if (!session.currentTurn?.holding) session.pendingSteerInterruptions += 1
   }
 
   /** Hard-stop one conversation's session (deletion, watchdog, restart). */
@@ -559,6 +781,7 @@ export class ClaudeCodeSessionManager {
     if (!session) return
     this.sessions.delete(conversationId)
     session.closed = true
+    this.emitBackgroundTasksChanged(conversationId)
     this.clearIdleTimer(session)
     this.clearAbortWatchdog(session)
     const running = this.runningTaskCount(session)
@@ -588,9 +811,68 @@ export class ClaudeCodeSessionManager {
     return undefined
   }
 
+  /**
+   * Only env vars addressed to the Claude stack (ANTHROPIC_* / CLAUDE_*)
+   * participate in the fingerprint, as sorted entries so serialization is
+   * order-stable. Hashing all of process.env restarted healthy sessions
+   * (killing their background tasks) whenever an unrelated var churned
+   * inside Sol; vars outside the allowlist stay whatever they were at spawn
+   * until the session is otherwise recycled.
+   */
+  private sessionEnvFingerprint(env: NodeJS.ProcessEnv | undefined): string {
+    const entries = Object.entries(env ?? {})
+      .filter(([key]) => key.startsWith('ANTHROPIC_') || key.startsWith('CLAUDE_'))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return JSON.stringify(entries)
+  }
+
   private sessionFingerprint(cwd: string, options: { additionalDirectories?: string[] }, env: NodeJS.ProcessEnv | undefined): string {
     const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
-    return `${cwd} ${roots} ${JSON.stringify(env ?? {})}`
+    return `${cwd}\0${roots}\0${this.sessionEnvFingerprint(env)}`
+  }
+
+  /**
+   * Name WHICH spawn-time property forced the restart. Fingerprints are
+   * NUL-joined `cwd\0roots\0envJson` (see sessionFingerprint).
+   */
+  private describeFingerprintChange(oldFingerprint: string, newFingerprint: string): 'cwd' | 'roots' | 'env' {
+    const [oldCwd, oldRoots, oldEnv] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newEnv] = newFingerprint.split('\0')
+    console.log('[claude-code] session fingerprint changed', JSON.stringify({
+      cwdChanged: oldCwd !== newCwd,
+      rootsChanged: oldRoots !== newRoots,
+      envChanged: oldEnv !== newEnv,
+      oldCwd,
+      newCwd,
+    }))
+    if (oldCwd !== newCwd) return 'cwd'
+    if (oldRoots !== newRoots) return 'roots'
+    return 'env'
+  }
+
+  /**
+   * The transcript notice for a fingerprint restart, or undefined when the
+   * restart cost the user nothing they can perceive (the conversation itself
+   * survives via resume). Cwd/roots changes follow a deliberate user action,
+   * so they always get a notice. An env-only change is internal churn (an API
+   * key resolving late, an auth lane flipping): it stays a console-only
+   * diagnostic unless the restart killed running background tasks — the one
+   * casualty the user can observe, so it is named.
+   */
+  private restartNotice(cause: 'cwd' | 'roots' | 'env', stoppedTaskDescriptions: string[]): string | undefined {
+    const base = cause === 'cwd'
+      ? 'Restarted the Claude Code session for a new working directory'
+      : cause === 'roots'
+        ? 'Restarted the Claude Code session for updated workspace folders'
+        : stoppedTaskDescriptions.length > 0
+          ? 'Restarted the Claude Code session to apply updated environment settings'
+          : undefined
+    if (!base) return undefined
+    if (stoppedTaskDescriptions.length === 0) return `${base}.`
+    const casualty = stoppedTaskDescriptions.length === 1
+      ? `stopped background task: ${stoppedTaskDescriptions[0]}`
+      : `stopped ${stoppedTaskDescriptions.length} background tasks: ${stoppedTaskDescriptions.join(', ')}`
+    return `${base} (${casualty}).`
   }
 
   private async ensureSession(args: {
@@ -602,7 +884,7 @@ export class ClaudeCodeSessionManager {
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
-  }): Promise<{ session: ClaudeCodeSession; restarted: boolean }> {
+  }): Promise<{ session: ClaudeCodeSession; restarted: boolean; restartReason?: string }> {
     const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
     const existing = this.sessions.get(args.conversationId)
     if (existing && !existing.closed) {
@@ -610,11 +892,19 @@ export class ClaudeCodeSessionManager {
         // A failed knob update restarts the session; attach to the replacement,
         // not the closed original (whose pump is done and can never end a turn).
         const session = await this.applyRuntimeKnobs(existing, args)
-        return { session, restarted: session !== existing }
+        return {
+          session,
+          restarted: session !== existing,
+          restartReason: 'Restarted the Claude Code session to apply updated settings.',
+        }
       }
+      const cause = this.describeFingerprintChange(existing.fingerprint, fingerprint)
+      const stoppedTaskDescriptions = [...existing.backgroundTasks.values()]
+        .filter((entry) => entry.status === 'running')
+        .map((entry) => entry.description)
       await this.stopSession(args.conversationId, 'fingerprint-changed')
       const session = await this.createSession(args, fingerprint)
-      return { session, restarted: true }
+      return { session, restarted: true, restartReason: this.restartNotice(cause, stoppedTaskDescriptions) }
     }
     const session = await this.createSession(args, fingerprint)
     return { session, restarted: false }
@@ -735,7 +1025,7 @@ export class ClaudeCodeSessionManager {
       conversationId: args.conversationId,
       fingerprint,
       client,
-      normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true),
+      normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true, args.cwd),
       pump: Promise.resolve(),
       currentTurn: null,
       pendingTurns: [],
@@ -748,9 +1038,11 @@ export class ClaudeCodeSessionManager {
       harnessContext,
       lastStartRequest: args.request,
       backgroundTasks: new Map(),
+      pendingSteerInterruptions: 0,
       suppressAgentTurns: false,
       idleTimer: null,
       abortWatchdog: null,
+      holdReleaseTimer: null,
       closed: false,
     }
     session = created
@@ -769,10 +1061,61 @@ export class ClaudeCodeSessionManager {
     if (input) session.client.sendUserMessage(input.text, input.images)
   }
 
+  /**
+   * Backstop for leaked background holds. A held turn is normally released by
+   * the SDK's synthetic follow-up (assistant traffic + result) that lands
+   * within about a second of the terminal task_notification. When that
+   * follow-up never arrives — observed with resumable async subagents, which
+   * stop without a further result — the turn, and the composer's stop-square,
+   * stay open until app teardown sweeps the task as "Stopped background
+   * task". So: when a notification leaves the registry with zero running
+   * tasks, give the follow-up a generous grace window, then finish the held
+   * turn. Follow-up traffic (assistant/stream/user frames and the result
+   * itself) cancels the backstop — the normal result path owns the release
+   * again. Bookkeeping frames (system pings, tool_progress) must NOT cancel
+   * it: nothing re-arms the backstop after them, so a stray status frame
+   * between the notification and the never-arriving follow-up would leak the
+   * hold permanently.
+   */
+  private maybeScheduleHoldRelease(session: ClaudeCodeSession, message: SDKMessage): void {
+    const isNotification = taskFieldsFromMessage(message)?.subtype === 'task_notification'
+    if (!isNotification) {
+      const type = (message as { type?: string }).type
+      const isFollowUpTraffic = type === 'assistant' || type === 'stream_event' || type === 'user' || type === 'result'
+      if (isFollowUpTraffic && session.holdReleaseTimer) {
+        clearTimeout(session.holdReleaseTimer)
+        session.holdReleaseTimer = null
+      }
+      return
+    }
+    const turn = session.currentTurn
+    if (!turn?.holding || this.holdingTaskCount(session) > 0) return
+    if (session.holdReleaseTimer) clearTimeout(session.holdReleaseTimer)
+    session.holdReleaseTimer = setTimeout(() => {
+      session.holdReleaseTimer = null
+      const held = session.currentTurn
+      if (held !== turn || !held.holding || held.finished) return
+      if (this.holdingTaskCount(session) > 0) return
+      this.finishTurn(session, held, { ok: true })
+      const next = session.pendingTurns.shift()
+      if (next) this.attachTurn(session, next)
+    }, this.hooks.holdReleaseGraceMs ?? HOLD_RELEASE_GRACE_MS)
+  }
+
   private finishTurn(session: ClaudeCodeSession, turn: AttachedTurn, payload: BrowserShellChatEndPayload): void {
     if (turn.finished) return
     turn.finished = true
+    if (session.holdReleaseTimer) {
+      clearTimeout(session.holdReleaseTimer)
+      session.holdReleaseTimer = null
+    }
     if (session.currentTurn === turn) session.currentTurn = null
+    // A held turn ending before its tasks settled (displacement, teardown)
+    // must close its trailing wait row while the sink still accepts events;
+    // no-op when task settlement or a user stop already completed it.
+    if (turn.holding) {
+      emitCanonicalEvents(turn.sink, session.normalizer.endBackgroundHold(), turn.modelId)
+    }
     try {
       turn.sink.end(payload)
     } finally {
@@ -790,6 +1133,18 @@ export class ClaudeCodeSessionManager {
             `[claude-code:pump] ${new Date().toISOString()} ${record.type ?? '?'}`
             + `${record.subtype ? `/${record.subtype}` : ''}${record.parent_tool_use_id ? ' (subagent)' : ''}`,
           )
+          // System frames carry the interesting lifecycle fields (task_type,
+          // hook_name, status patches); dump those for diagnosis. Free-text
+          // content (hook stdout/stderr, informational text, task summaries)
+          // is redacted — the dump exists to trace lifecycle ordering, and
+          // command output must not leak into shared logs.
+          if (record.type === 'system' || record.type === 'tool_progress') {
+            try {
+              console.warn(`[claude-code:pump:frame] ${JSON.stringify(redactDebugFrame(message)).slice(0, 2000)}`)
+            } catch {
+              // Non-serializable frames only lose the debug dump.
+            }
+          }
         }
         await this.handleMessage(session, message)
       }
@@ -830,14 +1185,18 @@ export class ClaudeCodeSessionManager {
     }
 
     this.updateTaskRegistry(session, message)
+    this.maybeScheduleHoldRelease(session, message)
 
+    const task = taskFieldsFromMessage(message)
+    let openedAgentTurnForTask = false
     if (
       !session.currentTurn &&
       !session.closed &&
       !session.suppressAgentTurns &&
-      messageStartsAgentTurn(message)
+      messageStartsAgentTurn(message, session)
     ) {
       await this.beginAgentInitiatedTurn(session)
+      openedAgentTurnForTask = session.currentTurn?.origin === 'agent'
     }
 
     // Normalize exactly once per message (the normalizer carries cross-turn tool
@@ -848,6 +1207,23 @@ export class ClaudeCodeSessionManager {
       emitCanonicalEvents(turn.sink, events, turn.modelId)
     }
 
+    // A visible task may complete on a terminal frame marked
+    // skip_transcript=true. Claude emits no synthetic assistant/result after
+    // that frame, so the agent-initiated turn we just opened is a finite tool
+    // notification turn: end it after publishing the canonical completion row
+    // rather than leaving an invisible running turn until app restart.
+    if (
+      openedAgentTurnForTask
+      && task?.subtype === 'task_notification'
+      && task.skipTranscript
+      && turn?.origin === 'agent'
+    ) {
+      this.finishTurn(session, turn, { ok: task.status !== 'failed' })
+      const next = session.pendingTurns.shift()
+      if (next) this.attachTurn(session, next)
+      return
+    }
+
     if ((message as { type?: string }).type === 'result') {
       this.handleResult(session, message)
     }
@@ -855,17 +1231,30 @@ export class ClaudeCodeSessionManager {
 
   private handleResult(session: ClaudeCodeSession, message: SDKMessage): void {
     this.clearAbortWatchdog(session)
+    const bridgesSteerInterruption = session.pendingSteerInterruptions > 0
+    if (bridgesSteerInterruption) {
+      session.pendingSteerInterruptions -= 1
+      return
+    }
     const turn = session.currentTurn
     if (turn) {
       const isError = (message as { is_error?: boolean }).is_error === true
-      const running = this.runningTaskCount(session)
-      // Background tasks still running (and no queued turn wants the slot):
-      // they are unfinished work items of this turn, so hold it open — its
-      // live task rows keep updating and the follow-up streams into place
-      // under the last text. The turn ends when all its work settles, the
-      // user stops it, or a new human turn displaces it.
-      if (!isError && !turn.aborted && session.pendingTurns.length === 0 && running > 0) {
+      const holding = this.holdingTaskCount(session)
+      // Agent-kind background tasks still running (and no queued turn wants
+      // the slot): they are unfinished delegated work of this turn, so hold
+      // it open — live task rows keep updating and the follow-up streams into
+      // place under the last text. The turn ends when they settle, the user
+      // stops it, or a new human turn displaces it. Plain background commands
+      // never hold (see taskHoldsTurn): the result IS the end of the turn,
+      // and a command's later completion re-enters as an agent-initiated
+      // turn.
+      if (!isError && !turn.aborted && session.pendingTurns.length === 0 && holding > 0) {
         turn.holding = true
+        // The trailing wait row is the visible reason the send button keeps
+        // playing: without it the transcript ends in finished-looking text
+        // while the turn silently waits on its tasks. Idempotent — an active
+        // row is repainted with a fresh label, a settled one is re-armed.
+        emitCanonicalEvents(turn.sink, session.normalizer.beginBackgroundHold(), turn.modelId)
         return
       }
       this.finishTurn(session, turn, {
@@ -939,8 +1328,12 @@ export class ClaudeCodeSessionManager {
         taskId: task.taskId,
         status: 'running',
         description: task.description ?? 'background task',
+        startedAt: Date.now(),
+        skipTranscript: task.skipTranscript === true,
         ...(task.kind ? { kind: task.kind } : {}),
+        holdsTurn: taskHoldsTurn(task),
       })
+      this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     const entry = session.backgroundTasks.get(task.taskId)
@@ -951,6 +1344,12 @@ export class ClaudeCodeSessionManager {
     if (entry.status !== 'running') return
     if (task.subtype === 'task_notification') {
       entry.status = task.status === 'failed' ? 'failed' : task.status === 'stopped' ? 'stopped' : 'completed'
+      this.emitBackgroundTasksChanged(session.conversationId)
+      return
+    }
+    if (task.subtype === 'task_progress') {
+      entry.lastActivity = task.summary ?? task.description ?? entry.lastActivity
+      this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     if (task.subtype === 'task_updated') {
@@ -961,6 +1360,7 @@ export class ClaudeCodeSessionManager {
       // and orphan the completion + follow-up (observed live: updated at
       // T+0ms, result at T+896ms, notification at T+898ms).
       if (task.description) entry.description = task.description
+      this.emitBackgroundTasksChanged(session.conversationId)
     }
   }
 
@@ -968,6 +1368,15 @@ export class ClaudeCodeSessionManager {
     let count = 0
     for (const entry of session.backgroundTasks.values()) {
       if (entry.status === 'running') count += 1
+    }
+    return count
+  }
+
+  /** Running tasks that keep the Sol turn open past the SDK result (see taskHoldsTurn). */
+  private holdingTaskCount(session: ClaudeCodeSession): number {
+    let count = 0
+    for (const entry of session.backgroundTasks.values()) {
+      if (entry.status === 'running' && entry.holdsTurn) count += 1
     }
     return count
   }
@@ -1025,6 +1434,7 @@ export class ClaudeCodeSessionManager {
     }
     if (this.sessions.get(session.conversationId) === session) {
       this.sessions.delete(session.conversationId)
+      this.emitBackgroundTasksChanged(session.conversationId)
     }
   }
 }

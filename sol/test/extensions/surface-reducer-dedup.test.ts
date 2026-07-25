@@ -96,3 +96,35 @@ test('an end (turn.completed) seen before earlier deltas still resolves correctl
   assert.equal(state.assistantText, 'Hello world')
   assert.equal(state.terminalStatus, 'completed')
 })
+
+test('system notices survive the out-of-order rebuild exactly once', () => {
+  // The rebuild path (out-of-order arrival) resets the incremental processor
+  // and re-feeds every event. System/log items are append-only inside the
+  // processor, so a reset that misses them duplicates each notice per rebuild
+  // — observed live as 4x "Compacting conversation…" rows on a /compact turn.
+  const compactEvents: CanonicalSolAgentEvent[] = [
+    event(1, 'turn.started'),
+    event(2, 'system.notice', { level: 'info', message: 'Compacting conversation…', display: 'status' }),
+    event(3, 'system.notice', { level: 'warning', message: 'Compaction failed: Not enough messages to compact.', display: 'notice' }),
+    event(4, 'message.completed', { itemId: 'assistant-1', text: 'Not enough messages to compact.' }),
+    event(5, 'turn.completed', { exitCode: 0 }),
+  ]
+
+  const reducer = new SolAgentEventReducer()
+  // Both notices land, then genuinely new lower-seq events arrive late
+  // (resume backfill racing the live push) — each forces a full rebuild.
+  reducer.apply([compactEvents[1], compactEvents[2], compactEvents[4]], { isStreaming: true })
+  reducer.apply([compactEvents[0]], { isStreaming: true })
+  reducer.apply([compactEvents[3]], { isStreaming: false })
+  const state = reducer.getState()
+
+  const systemMessages = state.agentRuns
+    .flatMap((run) => run.items)
+    .filter((item): item is { kind: 'system'; message: string } =>
+      (item as { kind?: string }).kind === 'system')
+    .map((item) => item.message)
+  assert.deepEqual(systemMessages, [
+    'Compacting conversation…',
+    'Compaction failed: Not enough messages to compact.',
+  ])
+})

@@ -6,6 +6,7 @@ import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage'
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents'
 import { useStreamingDrain } from '../hooks/useStreamingDrain'
 import { MemoryCitationsView } from './MemoryCitationsView'
+import { useToolHostContext } from '../tools/ToolHostContext'
 
 // Pipeline (top → bottom):
 //   incomingText  →  useStreamingDrain (merge + rate-equalize)  →  MemoizedMarkdownMessage
@@ -68,8 +69,21 @@ export function SharedAssistantTextView({
   runId,
   isFinal = false,
   memoryCitation,
-  components = defaultAssistantMarkdownComponents,
+  components,
 }: SharedAssistantTextViewProps) {
+  const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext()
+  const markdownComponents = React.useMemo(
+    () => components ?? (
+      normalizeMarkdownHref || fileLinkFromMarkdownHref || openMarkdownFileHref
+        ? createAssistantMarkdownComponents({
+            normalizeHref: normalizeMarkdownHref,
+            fileLinkFromHref: fileLinkFromMarkdownHref,
+            openFileHref: openMarkdownFileHref,
+          })
+        : defaultAssistantMarkdownComponents
+    ),
+    [components, fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref],
+  )
   const { displayText, segmentKey } = useStreamingDrain({
     text: text ?? '',
     isFinal,
@@ -84,7 +98,7 @@ export function SharedAssistantTextView({
         text={displayText}
         segmentId={segmentKey}
         isStreaming={!isFinal}
-        components={components}
+        components={markdownComponents}
       />
       <MemoryCitationsView citation={memoryCitation} />
     </>

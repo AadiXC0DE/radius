@@ -100,6 +100,7 @@ export interface BrowserShellExtensionActionShowPopupRequest {
   anchorRect: BrowserShellExtensionActionPopupAnchorRect
   width?: number | null
   height?: number | null
+  autoSize?: boolean
 }
 
 export interface BrowserShellExtensionActionShowPopupResponse {

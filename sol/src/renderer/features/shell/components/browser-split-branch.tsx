@@ -5,6 +5,7 @@ import { type TabSlotNode } from '@renderer/features/tabs/lib/tab-slots'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import { BrowserSplitResizeHandle } from '@renderer/features/shell/components/browser-split-resize-handle'
 import { BrowserSplitLayout } from '@renderer/features/shell/components/browser-split-layout'
+import { resolveSplitResize } from '@renderer/features/shell/lib/browser-split-resize'
 
 const MIN_PANE_FRACTION = 0.12
 
@@ -42,6 +43,7 @@ export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
   node,
 }: BrowserSplitBranchProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null)
+  const childElementsRef = React.useRef<Array<HTMLDivElement | null>>([])
   const sizes = resolveSizes(node)
 
   return (
@@ -53,11 +55,15 @@ export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
               axis={node.axis}
               splitId={node.id}
               containerRef={containerRef}
+              childElementsRef={childElementsRef}
               sizes={sizes}
               beforeIndex={index - 1}
             />
           ) : null}
           <div
+            ref={(element) => {
+              childElementsRef.current[index] = element
+            }}
             className="browser-split-child"
             style={{
               flexGrow: sizes[index] ?? 1,
@@ -77,6 +83,7 @@ interface BranchResizeAffordanceProps {
   axis: SplitNode['axis']
   splitId: string
   containerRef: React.RefObject<HTMLDivElement | null>
+  childElementsRef: React.RefObject<Array<HTMLDivElement | null>>
   sizes: number[]
   beforeIndex: number
 }
@@ -85,44 +92,95 @@ function BranchResizeAffordance({
   axis,
   splitId,
   containerRef,
+  childElementsRef,
   sizes,
   beforeIndex,
 }: BranchResizeAffordanceProps) {
   const { setSplitSizes } = useBrowserShellFrame()
   const startSizesRef = React.useRef<number[] | null>(null)
-  const startTotalPxRef = React.useRef<number>(0)
+  const startFlexSpacePxRef = React.useRef<number>(0)
+  const pendingSizesRef = React.useRef<number[] | null>(null)
+  const resizeFrameRef = React.useRef<number | null>(null)
+
+  const applyPendingResize = React.useCallback(() => {
+    const nextSizes = pendingSizesRef.current
+    if (!nextSizes) return
+
+    const beforeElement = childElementsRef.current[beforeIndex]
+    const afterElement = childElementsRef.current[beforeIndex + 1]
+    if (beforeElement) {
+      beforeElement.style.flexGrow = String(nextSizes[beforeIndex])
+    }
+    if (afterElement) {
+      afterElement.style.flexGrow = String(nextSizes[beforeIndex + 1])
+    }
+  }, [beforeIndex, childElementsRef])
+
+  const scheduleLiveResize = React.useCallback((nextSizes: number[]) => {
+    pendingSizesRef.current = nextSizes
+    if (resizeFrameRef.current !== null) return
+    resizeFrameRef.current = window.requestAnimationFrame(() => {
+      resizeFrameRef.current = null
+      applyPendingResize()
+    })
+  }, [applyPendingResize])
+
+  const flushPendingResize = React.useCallback(() => {
+    if (resizeFrameRef.current !== null) {
+      window.cancelAnimationFrame(resizeFrameRef.current)
+      resizeFrameRef.current = null
+    }
+    applyPendingResize()
+  }, [applyPendingResize])
 
   const captureStart = React.useCallback(() => {
     const container = containerRef.current
     if (!container) return 0
-    const rect = container.getBoundingClientRect()
-    startTotalPxRef.current = axis === 'horizontal' ? rect.width : rect.height
+    startFlexSpacePxRef.current = childElementsRef.current
+      .slice(0, sizes.length)
+      .reduce((total, element) => {
+        if (!element) return total
+        const childRect = element.getBoundingClientRect()
+        return total + (axis === 'horizontal' ? childRect.width : childRect.height)
+      }, 0)
     startSizesRef.current = sizes.slice()
+    pendingSizesRef.current = sizes.slice()
+    flushPendingResize()
     return 0
-  }, [axis, containerRef, sizes])
+  }, [axis, childElementsRef, containerRef, flushPendingResize, sizes])
 
   const handleChange = React.useCallback(
     (deltaPx: number) => {
       const startSizes = startSizesRef.current
-      const totalPx = startTotalPxRef.current
-      if (!startSizes || totalPx <= 0) return
-      const delta = deltaPx / totalPx
-      const before = Math.max(MIN_PANE_FRACTION, startSizes[beforeIndex] + delta)
-      const after = Math.max(MIN_PANE_FRACTION, startSizes[beforeIndex + 1] - delta)
-      const pairTotal = startSizes[beforeIndex] + startSizes[beforeIndex + 1]
-      if (before + after > pairTotal) return
-      const next = startSizes.slice()
-      next[beforeIndex] = before
-      next[beforeIndex + 1] = after
-      setSplitSizes(splitId, next)
+      if (!startSizes) return
+      const resolved = resolveSplitResize({
+        startSizes,
+        beforeIndex,
+        deltaPx,
+        flexSpacePx: startFlexSpacePxRef.current,
+        minPaneFraction: MIN_PANE_FRACTION,
+      })
+      if (!resolved) return
+      scheduleLiveResize(resolved.sizes)
     },
-    [beforeIndex, setSplitSizes, splitId],
+    [beforeIndex, scheduleLiveResize],
   )
+
+  const commitPendingSizes = React.useCallback(() => {
+    flushPendingResize()
+    const next = pendingSizesRef.current
+    const start = startSizesRef.current
+    pendingSizesRef.current = null
+    startSizesRef.current = null
+    if (!next || (start && next.every((size, index) => size === start[index]))) return
+    setSplitSizes(splitId, next)
+  }, [flushPendingResize, setSplitSizes, splitId])
 
   const { isDragging, onPointerDown } = useDragHandle({
     axis: axis === 'horizontal' ? 'x' : 'y',
     getCurrentValue: captureStart,
     onChange: handleChange,
+    onDragEnd: commitPendingSizes,
   })
 
   useDragBodyCursor(isDragging, axis === 'horizontal' ? 'col-resize' : 'row-resize')

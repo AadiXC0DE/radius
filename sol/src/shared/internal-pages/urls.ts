@@ -1,7 +1,10 @@
 import {
+  SOL_CORE_EXTENSION_ID,
+  buildSolCoreSurfaceUrl,
   buildSolCoreExtensionSurfaceUrl,
   metadataWithSolCoreSurfaceInstance,
   parseSolCoreExtensionSurfaceUrl,
+  parseSolCoreSurfaceUrl,
 } from '../sol-core-surfaces'
 import type { ProjectGitDiffMode } from '../project-git/contracts'
 import type { ProjectGitDiffTurnFileMessage } from './contracts/diffs'
@@ -16,6 +19,7 @@ export const NEWTAB_URL = 'sol://chat/'
 export const LEGACY_NEWTAB_URL = 'sol://newtab/'
 export const TERMINAL_URL = 'sol://terminal/'
 export const DIFFS_URL = 'sol://diffs/'
+export const FILES_URL = 'sol://files/'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
@@ -27,6 +31,7 @@ export const CHROME_PRINT_URL = 'chrome://print'
 const SOL_CORE_ALIAS_HOSTS = new Set([
   'chat',
   'diffs',
+  'files',
   'newtab',
   'terminal',
 ])
@@ -58,10 +63,19 @@ export interface ProjectGitDiffPageUrlPayload {
   projectPath: string
   projectLabel?: string | null
   initialFilePath?: string | null
+  conversationId?: string | null
   turnId?: string | null
+  turnIndex?: number | null
   turnFiles?: ProjectGitDiffTurnFileMessage[] | null
   mode?: ProjectGitDiffMode | null
   baseBranch?: string | null
+}
+
+export interface FileViewerPageUrlPayload {
+  filePath: string
+  line?: number | null
+  column?: number | null
+  workspacePath?: string | null
 }
 
 const PROJECT_GIT_DIFF_TURN_FILES_QUERY_MAX_CHARS = 200_000
@@ -77,6 +91,78 @@ function parsePositiveIntegerText(value: string | null): number | null {
   const numeric = Number(value)
   if (!Number.isSafeInteger(numeric) || numeric < 1) return null
   return numeric
+}
+
+function normalizedNullableText(value: string | null | undefined): string | null {
+  const normalized = value?.trim() ?? ''
+  return normalized || null
+}
+
+function decodeUrlPathname(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname)
+  } catch {
+    return pathname
+  }
+}
+
+function parsePathLineColumnSuffix(value: string): FileViewerPageUrlPayload | null {
+  const normalized = value.trim()
+  if (!normalized) return null
+  const suffixMatch = /^(.+):(\d+)(?::(\d+))?$/u.exec(normalized)
+  const filePath = suffixMatch?.[1] ?? normalized
+  if (!filePath.startsWith('/')) return null
+  return {
+    filePath,
+    line: suffixMatch ? parsePositiveIntegerText(suffixMatch[2]) : null,
+    column: suffixMatch?.[3] ? parsePositiveIntegerText(suffixMatch[3]) : null,
+  }
+}
+
+function parseEncodedPathLineColumnSuffix(value: string): FileViewerPageUrlPayload | null {
+  // Parse routing suffixes before decoding so an encoded filename delimiter
+  // such as `%3A123` remains part of the path instead of becoming `:line`.
+  const payload = parsePathLineColumnSuffix(value)
+  return payload ? { ...payload, filePath: decodeUrlPathname(payload.filePath) } : null
+}
+
+export function parseLocalFileReferenceUrl(
+  rawUrl: string | undefined | null,
+  extensionId = SOL_CORE_EXTENSION_ID,
+): FileViewerPageUrlPayload | null {
+  const input = rawUrl?.trim() ?? ''
+  if (!input) return null
+
+  // Markdown parsers serialize spaces and other path characters before this
+  // hook sees an absolute local href. Decode only the parsed path so encoded
+  // filename colons cannot be mistaken for line/column routing suffixes.
+  const directPath = parseEncodedPathLineColumnSuffix(input)
+  if (directPath) return directPath
+
+  try {
+    const url = new URL(input)
+    if (url.protocol === 'file:') {
+      const pathPayload = parseEncodedPathLineColumnSuffix(url.pathname)
+      if (!pathPayload) return null
+      return {
+        ...pathPayload,
+        line: parsePositiveIntegerText(url.searchParams.get('line')) ?? pathPayload.line,
+        column: parsePositiveIntegerText(url.searchParams.get('column')) ?? pathPayload.column,
+      }
+    }
+    if (url.protocol !== 'chrome-extension:' || url.hostname !== extensionId) return null
+    const decodedPathname = decodeUrlPathname(url.pathname)
+    if (decodedPathname === '/pages' || decodedPathname.startsWith('/pages/')) return null
+    const pathPayload = parseEncodedPathLineColumnSuffix(url.pathname)
+    if (!pathPayload) return null
+    return {
+      ...pathPayload,
+      line: parsePositiveIntegerText(url.searchParams.get('line')) ?? pathPayload.line,
+      column: parsePositiveIntegerText(url.searchParams.get('column')) ?? pathPayload.column,
+    }
+  } catch {
+    return null
+  }
 }
 
 function normalizeTerminalTabsState(value: unknown): TerminalPopoutPageTabsState | null {
@@ -123,11 +209,13 @@ function normalizeProjectGitDiffTurnFilesForUrl(
   return files.flatMap((file) => {
     const path = typeof file.path === 'string' ? file.path.trim() : ''
     if (!path) return []
+    const projectPath = typeof file.projectPath === 'string' ? file.projectPath.trim() : ''
     const additions = Number(file.additions)
     const deletions = Number(file.deletions)
     const firstChangedLine = Number(file.firstChangedLine)
     return [{
       path,
+      ...(projectPath ? { projectPath } : {}),
       additions: Number.isFinite(additions) ? additions : 0,
       deletions: Number.isFinite(deletions) ? deletions : 0,
       ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),
@@ -261,7 +349,7 @@ export function buildSolCoreTerminalPopoutPageUrl(payload: TerminalPopoutPageUrl
     terminalTabs: payload.terminalTabs ? JSON.stringify(payload.terminalTabs) : null,
     ownerBrowserTabId: positiveIntegerValue(payload.ownerBrowserTabId)?.toString() ?? null,
   }
-  return buildSolCoreExtensionSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
+  return buildSolCoreSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
 }
 
 export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload): string {
@@ -271,8 +359,13 @@ export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload
   if (projectLabel) url.searchParams.set('projectLabel', projectLabel)
   const initialFilePath = payload.initialFilePath?.trim()
   if (initialFilePath) url.searchParams.set('initialFilePath', initialFilePath)
+  const conversationId = payload.conversationId?.trim()
+  if (conversationId) url.searchParams.set('conversationId', conversationId)
   const turnId = payload.turnId?.trim()
   if (turnId) url.searchParams.set('turnId', turnId)
+  if (Number.isSafeInteger(payload.turnIndex) && (payload.turnIndex ?? -1) >= 0) {
+    url.searchParams.set('turnIndex', String(payload.turnIndex))
+  }
   const turnFiles = encodeProjectGitDiffTurnFilesForUrl(payload.turnFiles)
   if (turnFiles) url.searchParams.set('turnFiles', turnFiles)
   const mode = normalizeProjectGitDiffMode(payload.mode)
@@ -288,12 +381,38 @@ export function buildSolCoreProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrl
     projectPath: payload.projectPath,
     projectLabel: payload.projectLabel?.trim() || null,
     initialFilePath: payload.initialFilePath?.trim() || null,
+    conversationId: payload.conversationId?.trim() || null,
     turnId: payload.turnId?.trim() || null,
+    turnIndex: Number.isSafeInteger(payload.turnIndex) && (payload.turnIndex ?? -1) >= 0
+      ? String(payload.turnIndex)
+      : null,
     turnFiles,
     mode: normalizeProjectGitDiffMode(payload.mode),
     baseBranch: payload.baseBranch?.trim() || null,
   }
-  return buildSolCoreExtensionSurfaceUrl('diffs', { query }) ?? buildProjectGitDiffPageUrl(payload)
+  return buildSolCoreSurfaceUrl('diffs', { query }) ?? buildProjectGitDiffPageUrl(payload)
+}
+
+export function buildFileViewerPageUrl(payload: FileViewerPageUrlPayload): string {
+  const url = new URL(FILES_URL)
+  url.searchParams.set('path', payload.filePath)
+  const line = positiveIntegerValue(payload.line)
+  if (line !== null) url.searchParams.set('line', String(line))
+  const column = positiveIntegerValue(payload.column)
+  if (column !== null) url.searchParams.set('column', String(column))
+  const workspacePath = payload.workspacePath?.trim()
+  if (workspacePath) url.searchParams.set('workspacePath', workspacePath)
+  return url.toString()
+}
+
+export function buildSolCoreFileViewerPageUrl(payload: FileViewerPageUrlPayload): string {
+  const query: Record<string, string | null | undefined> = {
+    path: payload.filePath,
+    line: positiveIntegerValue(payload.line)?.toString() ?? null,
+    column: positiveIntegerValue(payload.column)?.toString() ?? null,
+    workspacePath: payload.workspacePath?.trim() || null,
+  }
+  return buildSolCoreExtensionSurfaceUrl('files', { query }) ?? buildFileViewerPageUrl(payload)
 }
 
 export function metadataWithSolCoreSurfaceInstanceForInternalPageUrl(
@@ -312,7 +431,7 @@ export function parseTerminalPopoutPageUrl(
 ): TerminalPopoutPageUrlPayload | null {
   if (!rawUrl) return null
   try {
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const solCoreSurface = parseSolCoreSurfaceUrl(rawUrl)
     const url = solCoreSurface?.surfaceName === 'terminal'
       ? solCoreSurface.url
       : new URL(rawUrl)
@@ -349,7 +468,7 @@ export function parseProjectGitDiffPageUrl(
 ): ProjectGitDiffPageUrlPayload | null {
   if (!rawUrl) return null
   try {
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const solCoreSurface = parseSolCoreSurfaceUrl(rawUrl)
     const url = solCoreSurface?.surfaceName === 'diffs'
       ? solCoreSurface.url
       : new URL(rawUrl)
@@ -360,14 +479,52 @@ export function parseProjectGitDiffPageUrl(
     const projectPath = url.searchParams.get('projectPath')?.trim()
     if (!projectPath) return null
     const turnFiles = parseProjectGitDiffTurnFilesFromUrl(url.searchParams.get('turnFiles'))
+    const conversationId = url.searchParams.get('conversationId')?.trim() || null
+    const rawTurnIndex = url.searchParams.get('turnIndex')
+    const parsedTurnIndex = rawTurnIndex === null ? null : Number(rawTurnIndex)
+    const turnIndex = Number.isSafeInteger(parsedTurnIndex) && (parsedTurnIndex ?? -1) >= 0
+      ? parsedTurnIndex
+      : null
     return {
       projectPath,
       projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
       initialFilePath: url.searchParams.get('initialFilePath')?.trim() || null,
+      ...(conversationId ? { conversationId } : {}),
       turnId: url.searchParams.get('turnId')?.trim() || null,
+      ...(turnIndex !== null ? { turnIndex } : {}),
       ...(turnFiles ? { turnFiles } : {}),
       mode: normalizeProjectGitDiffMode(url.searchParams.get('mode')),
       baseBranch: url.searchParams.get('baseBranch')?.trim() || null,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function parseFileViewerPageUrl(
+  rawUrl: string | undefined | null,
+): FileViewerPageUrlPayload | null {
+  if (!rawUrl) return null
+  try {
+    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    if (!solCoreSurface) {
+      const localFileReference = parseLocalFileReferenceUrl(rawUrl)
+      if (localFileReference) return localFileReference
+    }
+    const url = solCoreSurface?.surfaceName === 'files'
+      ? solCoreSurface.url
+      : new URL(rawUrl)
+    if (solCoreSurface?.surfaceName !== 'files') {
+      if (!isSolInternalPageProtocol(url) || url.hostname !== 'files') return null
+      if (!isRootPath(url)) return null
+    }
+    const filePath = normalizedNullableText(url.searchParams.get('path'))
+    if (!filePath) return null
+    return {
+      filePath,
+      line: parsePositiveIntegerText(url.searchParams.get('line')),
+      column: parsePositiveIntegerText(url.searchParams.get('column')),
+      workspacePath: normalizedNullableText(url.searchParams.get('workspacePath')),
     }
   } catch {
     return null
@@ -388,27 +545,41 @@ function chromeUrlFor(url: URL): string {
 
 function solAliasUrlForSolCoreSurface(surfaceName: string, url: URL): string | null {
   if (surfaceName === 'chat') return `${NEWTAB_URL}${url.search}${url.hash}`
+  if (surfaceName === 'newtab') return `${LEGACY_NEWTAB_URL}${url.search}${url.hash}`
   if (surfaceName === 'terminal') return `${TERMINAL_URL}${url.search}${url.hash}`
   if (surfaceName === 'diffs') return `${DIFFS_URL}${url.search}${url.hash}`
+  if (surfaceName === 'files') return `${FILES_URL}${url.search}${url.hash}`
   return null
 }
 
 function buildSolCoreSurfaceUrlForSolAlias(url: URL): string | null {
   if (!isSolInternalPageProtocol(url)) return null
   if (url.hostname === 'chat') {
-    return buildSolCoreExtensionSurfaceUrl('chat', {
+    return buildSolCoreSurfaceUrl('chat', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'newtab') {
+    return buildSolCoreSurfaceUrl('newtab', {
       query: url.searchParams,
       hash: url.hash,
     })
   }
   if (url.hostname === 'terminal') {
-    return buildSolCoreExtensionSurfaceUrl('terminal', {
+    return buildSolCoreSurfaceUrl('terminal', {
       query: url.searchParams,
       hash: url.hash,
     })
   }
   if (url.hostname === 'diffs') {
-    return buildSolCoreExtensionSurfaceUrl('diffs', {
+    return buildSolCoreSurfaceUrl('diffs', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'files') {
+    return buildSolCoreExtensionSurfaceUrl('files', {
       query: url.searchParams,
       hash: url.hash,
     })
@@ -441,10 +612,13 @@ export function resolveInternalPageAlias(rawUrl: string): string {
   const input = rawUrl.trim()
   if (!input) return input
 
+  const directLocalFileReference = parseLocalFileReferenceUrl(input)
+  if (directLocalFileReference) return buildSolCoreFileViewerPageUrl(directLocalFileReference)
+
   try {
     const url = new URL(input)
     if (isChromeNewtabAliasRoute(url) || isSolNewtabRoute(url)) {
-      const solCoreChatUrl = buildSolCoreExtensionSurfaceUrl('chat', {
+      const solCoreChatUrl = buildSolCoreSurfaceUrl('chat', {
         query: url.searchParams,
         hash: url.hash,
       })
@@ -456,6 +630,8 @@ export function resolveInternalPageAlias(rawUrl: string): string {
     }
     const solCoreSurfaceUrl = buildSolCoreSurfaceUrlForSolAlias(url)
     if (solCoreSurfaceUrl) return solCoreSurfaceUrl
+    const localFileReference = parseLocalFileReferenceUrl(input)
+    if (localFileReference) return buildSolCoreFileViewerPageUrl(localFileReference)
     if (url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`) {
       return canonicalSolInternalPageUrl(url) ?? chromeUrlFor(url)
     }
@@ -496,7 +672,7 @@ export function toUserFacingInternalPageUrl(rawUrl: string | undefined | null): 
 
   try {
     const url = new URL(input)
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(input)
+    const solCoreSurface = parseSolCoreSurfaceUrl(input)
     if (solCoreSurface) {
       return solAliasUrlForSolCoreSurface(solCoreSurface.surfaceName, solCoreSurface.url) ?? input
     }

@@ -14,6 +14,7 @@ interface ProjectGitDiffDrawerProps {
   initialFilePath?: string | null
   projectPath: string | null
   projectLabel?: string | null
+  conversationId?: string | null
   turnId?: string | null
   turnFiles?: ProjectGitDiffTurnFile[]
 }
@@ -23,6 +24,7 @@ export function ProjectGitDiffDrawer({
   initialFilePath,
   projectPath,
   projectLabel,
+  conversationId,
   turnId,
   turnFiles,
 }: ProjectGitDiffDrawerProps) {
@@ -46,6 +48,7 @@ export function ProjectGitDiffDrawer({
             initialFilePath={initialFilePath}
             projectPath={projectPath}
             projectLabel={projectLabel}
+            conversationId={conversationId}
             turnId={turnId}
             turnFiles={turnFiles}
           />

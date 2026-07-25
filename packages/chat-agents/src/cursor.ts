@@ -75,6 +75,11 @@ const CURSOR_TOOL_LABELS: Record<ToolKind, string> = {
   browser: 'Browsing',
   search: 'Searching',
   todos: 'Planning',
+  subagent: 'Running subagent',
+  compaction: 'Compacting context',
+  skill: 'Loading skill',
+  plan: 'Planning',
+  question: 'Asking a question',
   unknown: 'Running tool',
 }
 

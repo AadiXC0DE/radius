@@ -6,7 +6,8 @@ import type { AgentRunEntry } from '@inspector/chat-core'
  * Returns `'Summarizing chat history...'` when a manual /summarize command
  * is in progress or when the OpenCode server fires an auto-compaction event
  * during streaming. Returns `undefined` to fall back to the default
- * "Thinking" text.
+ * "Thinking" text. (A pending user /compact turn takes a different path
+ * entirely: `isAwaitingCompaction` renders the compaction divider.)
  */
 export function computePlanningStatusOverride(
   isCompacting: boolean,

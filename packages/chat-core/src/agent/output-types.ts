@@ -81,6 +81,7 @@ export type ToolItem = {
   /** Structured payload with args, result, and streaming output */
   payload?: {
     args?: Record<string, unknown>
+    projectPath?: string
     result?: {
       success?: unknown
       error?: unknown
@@ -234,6 +235,8 @@ export type AgentRunEntry = {
   turnIndex: number
   runId: string
   turnId?: string
+  origin?: 'user' | 'agent'
+  parentTurnIndex?: number
   items: AgentEventItem[]
 }
 

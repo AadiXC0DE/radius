@@ -23,9 +23,10 @@ import {
   isImageProcessingEdit,
   isExploreLikeTool,
   isInspectorNativeTool,
-  isInterleavedAdapter,
 } from './agent/tool-detection'
 import { groupInterleavedBatches } from './agent/group-interleaved'
+import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics'
+import { legacyInterleavedModeForSource, type InterleavedToolGrouping } from './agent/legacy-harness-compat'
 import { reconcileText } from './agent/reconcile-text'
 
 import type {
@@ -51,6 +52,20 @@ export interface IncrementalProcessorOptions {
   isStreaming?: boolean
   /** Adapter ID for agent-specific behavior */
   adapterId?: string
+  /**
+   * Harness-declared interleaved tool grouping mode (from the manifest's
+   * `runtime.transcript`, carried on `turn.started` payloads). When absent —
+   * old journals, adapters outside the canonical pipeline — the processor
+   * falls back to the quarantined legacy source map keyed by each event's
+   * own adapter.
+   */
+  interleavedToolGrouping?: InterleavedToolGrouping
+  /**
+   * Per-run declared modes (runId → mode), for conversations that switch
+   * harnesses mid-chat: each turn's tools must group under the mode its own
+   * harness declared, not whichever harness spoke first or last.
+   */
+  interleavedToolGroupingByRunId?: Record<string, InterleavedToolGrouping>
 }
 
 function isSyntheticPermissionCallId(callId: string): boolean {
@@ -59,6 +74,17 @@ function isSyntheticPermissionCallId(callId: string): boolean {
     callId.startsWith('claude-permission-') ||
     callId.startsWith('permission-')
   )
+}
+
+/**
+ * Statuses the item sort treats as in-progress: non-background tools with one
+ * of these statuses float past completed items to the end of the transcript.
+ * Any tool that can float must be settled once its run is over (result, error,
+ * or abandonment) — a floater from a finished run lands after the next run's
+ * items and splits the run grouping.
+ */
+function isInProgressToolStatus(status: ToolItem['status']): boolean {
+  return status === 'started' || status === 'streaming'
 }
 
 /**
@@ -83,6 +109,12 @@ export class IncrementalAgentProcessor {
   
   // Adapter tracking for agent-specific behavior
   private adapterId: string | undefined
+  // Harness-declared interleaved grouping mode (turn.started payload); when
+  // unset the legacy adapterId source map decides.
+  private interleavedToolGrouping: InterleavedToolGrouping | undefined
+  // Per-run declared modes — mixed-provider conversations resolve grouping
+  // per turn, never from the processor-global adapter.
+  private readonly interleavedModeByRunId = new Map<string, InterleavedToolGrouping>()
   
   // Codex-specific: Track interleaved batches per run for InterleavedExploreItem
   // Each batch is separated by assistant text
@@ -107,6 +139,27 @@ export class IncrementalAgentProcessor {
   private isDirty = false
 
   /**
+   * Effective interleaved grouping for one run's events: per-run declared
+   * mode → globally declared mode → the legacy source map keyed by the
+   * EVENT's own adapter. The event-level fallback matters in mixed-provider
+   * conversations: the processor-global adapterId is whichever harness spoke
+   * first, and (pre-capability journals) a claude turn following a cursor
+   * turn would otherwise inherit cursor's explore-and-edits mode and shed
+   * its plain commands as standalone rows.
+   */
+  private interleavedMode(runId?: string, eventAdapter?: string): InterleavedToolGrouping {
+    if (runId) {
+      const perRun = this.interleavedModeByRunId.get(runId)
+      if (perRun) return perRun
+    }
+    return this.interleavedToolGrouping ?? legacyInterleavedModeForSource(eventAdapter ?? this.adapterId)
+  }
+
+  private adapterOf(evt: AgentEvent): string | undefined {
+    return (evt as AgentEvent & { __adapter?: string }).__adapter ?? this.adapterId
+  }
+
+  /**
    * Process events incrementally. Only processes events not yet seen.
    * Returns the full list of items (can be used with diff-based rendering).
    */
@@ -114,6 +167,14 @@ export class IncrementalAgentProcessor {
     // Store adapterId for use in nesting logic
     if (options?.adapterId !== undefined) {
       this.adapterId = options.adapterId
+    }
+    if (options?.interleavedToolGrouping !== undefined) {
+      this.interleavedToolGrouping = options.interleavedToolGrouping
+    }
+    if (options?.interleavedToolGroupingByRunId) {
+      for (const [runId, mode] of Object.entries(options.interleavedToolGroupingByRunId)) {
+        this.interleavedModeByRunId.set(runId, mode)
+      }
     }
     
     // Auto-detect adapter from events if not explicitly set
@@ -200,6 +261,12 @@ export class IncrementalAgentProcessor {
     this.toolsInInterleaved.clear()
     this.thinkingSequenceByRunId.clear()
     this.assistantSequenceByRunId.clear()
+    // Append-only item lists (declared next to their apply methods below).
+    // A reset that misses one duplicates its items on every out-of-order
+    // rebuild re-feed (SolAgentEventReducer resets + replays all events).
+    this.systemItems = []
+    this.errorItems = []
+    this.logItems = []
     this.itemCounter = 0
     this.defaultRunCounter = 0
     this.activeDefaultRunId = null
@@ -312,9 +379,57 @@ export class IncrementalAgentProcessor {
     if (!this.seenRunIds.has(resolvedRunId)) {
       this.seenRunIds.add(resolvedRunId)
       this.finalizeBatchesForPreviousRuns(resolvedRunId, timestampMs)
+      this.settleAbandonedItemsForPreviousRuns(resolvedRunId, timestampMs)
     }
-    
+
     return resolvedRunId
+  }
+
+  /**
+   * Settle live items left behind by earlier runs when a new run begins.
+   *
+   * Only one run streams at a time, so a new run's first event proves every
+   * earlier run is over — but a run can end without its terminal `result`
+   * event ever reaching this processor (a cancelled Codex turn: the renderer
+   * detaches from the stream immediately while `turn/interrupt` resolves
+   * asynchronously, so the journal's terminal events are never applied).
+   *
+   * A stale in-progress tool is not cosmetic: the item sort floats live tools
+   * to the end of the list, so a stuck tool from a previous run lands after
+   * the new run's items and splits the run grouping into a phantom trailing
+   * run — the transcript then anchors "last run" to that fragment and
+   * collapses the genuinely-streaming block after every tool completion.
+   *
+   * Background rows are exempt: they legitimately outlive their run and
+   * settle through their own lifecycle events. A late completion for a
+   * settled tool still applies normally and records the real result.
+   */
+  private settleAbandonedItemsForPreviousRuns(currentRunId: string, timestampMs?: number): void {
+    for (const tool of this.toolByCallId.values()) {
+      if (tool.runId === currentRunId || tool.tool?.background) continue
+      if (tool.status === 'pending' || isInProgressToolStatus(tool.status)) {
+        tool.status = 'cancelled'
+        if (tool.completedAtMs === undefined) {
+          tool.completedAtMs = timestampMs ?? Date.now()
+        }
+        this.dispelPermissionRequest(tool)
+      }
+    }
+    for (const runId of this.thinkingListByRunId.keys()) {
+      if (runId === currentRunId) continue
+      this.completeThinkingItemsForRun(runId, timestampMs)
+    }
+  }
+
+  /** Mark every thinking item recorded for a run complete and stamp its end time. */
+  private completeThinkingItemsForRun(runId: string, timestampMs?: number): void {
+    for (const thinking of this.thinkingListByRunId.get(runId) ?? []) {
+      thinking.isComplete = true
+      if (!thinking.completedAtMs) {
+        thinking.completedAtMs = timestampMs ?? Date.now()
+      }
+    }
+    this.thinkingByRunId.delete(runId)
   }
 
   private applyEvent(evt: AgentEvent): void {
@@ -384,7 +499,7 @@ export class IncrementalAgentProcessor {
   }
 
   private applyThinkingEvent(evt: AgentThinkingEvent, runId: string): void {
-    const usesInterleavedBatches = isInterleavedAdapter(this.adapterId)
+    const usesInterleavedBatches = this.interleavedMode(runId, this.adapterOf(evt)) !== 'off'
     
     // For adapters that use interleaved batches (Codex, Claude Code): track thinking in current batch
     if (usesInterleavedBatches) {
@@ -572,7 +687,7 @@ export class IncrementalAgentProcessor {
     // Whitespace-only deltas (e.g. leading "\n\n") would otherwise prematurely
     // collapse the explore phase and let an in-progress thinking/tool stream
     // render after the assistant block.
-    if (isInterleavedAdapter(this.adapterId) && text.trim().length > 0) {
+    if (this.interleavedMode(runId, this.adapterOf(evt)) !== 'off' && text.trim().length > 0) {
       this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
     }
 
@@ -692,7 +807,7 @@ export class IncrementalAgentProcessor {
       item.startedAtMs = evt.timestampMs ?? Date.now()
     }
 
-    const usesInterleavedBatches = isInterleavedAdapter(this.adapterId)
+    const usesInterleavedBatches = this.interleavedMode(runId, this.adapterOf(evt)) !== 'off'
 
     // For adapters that use interleaved batches: add work tools to the current batch
     // on FIRST occurrence (regardless of subtype - some adapters might send
@@ -700,9 +815,13 @@ export class IncrementalAgentProcessor {
     if (usesInterleavedBatches && isNewTool) {
       const label = item.label.toLowerCase()
       const toolName = (item.toolName || '').toLowerCase()
-      // Plan/todo tools must be checked BEFORE edit tools because 'todowrite'.includes('write') is true
-      const isPlanTool = toolName === 'codexplan' || toolName.includes('todo') ||
-                        toolName === 'enterplanmode' || toolName === 'exitplanmode'
+      // Plan/todo tools must be checked BEFORE edit tools because 'todowrite'.includes('write') is true.
+      // Deliberately NOT `kind === 'todos'`: task-tracking tools (Claude's
+      // TaskCreate/TaskUpdate, cron tools) declare `todos` but have always
+      // been absorbed into batches — only the plan kind and the legacy
+      // todo/codexplan NAMES render standalone.
+      const isPlanTool = isPlanItem(item.tool, item.toolName)
+        || toolName === 'codexplan' || toolName.includes('todo')
       // Prefer the structured metadata `kind` (set by adapters via
       // `getToolKind`, which uses word-boundary matching). Fall back to
       // word-bounded regex on label/toolName for adapters that don't
@@ -718,14 +837,14 @@ export class IncrementalAgentProcessor {
         /(?:^|_)(edit|write|patch|str_replace|apply_diff)(?:$|_)/.test(toolName)
       )
       const isEditTool = !isPlanTool && (isEditByKind || isEditByPattern)
-      // Task/Agent tools (subagents) should render as standalone rows with
-      // spinner/shimmer. They should NOT be absorbed into interleaved batches:
-      // their labels keep updating while the subagent runs, and a collapsed
-      // "Ran …" group must never be repainted by later activity.
-      const isTaskTool = toolName === 'task' || toolName === 'agent'
+      // Subagent rows render standalone with spinner/shimmer. They must NOT
+      // be absorbed into interleaved batches: their labels keep updating
+      // while the subagent runs, and a collapsed "Ran …" group must never be
+      // repainted by later activity.
+      const isTaskTool = isSubagentItem(item.tool, item.toolName)
       // Context compaction is runtime housekeeping, not agent exploration; it
       // renders as its own status row instead of joining a "Ran …" group.
-      const isCompactionTool = toolName === 'picompaction'
+      const isCompactionTool = isCompactionItem(item.tool, item.toolName)
 
       if (isTaskTool || isCompactionTool) {
         // Standalone tools close the current batch so their dedicated UI stays visible.
@@ -747,11 +866,7 @@ export class IncrementalAgentProcessor {
         const shouldAddToInterleaved =
           !isPermissionLifecycleTool &&
           (
-            this.adapterId === 'codex' ||
-            this.adapterId === 'codex-bridge' ||
-            this.adapterId === 'claude-code' ||
-            this.adapterId === 'opencode' ||
-            this.adapterId === 'pi' ||
+            this.interleavedMode(runId, this.adapterOf(evt)) === 'all' ||
             isExploreLike ||
             isEditTool
           )
@@ -785,7 +900,10 @@ export class IncrementalAgentProcessor {
       // the command/path the user is approving.
       item.status = 'pending'
       if (evt.args) {
-        item.payload = { args: evt.args }
+        item.payload = {
+          args: evt.args,
+          ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+        }
       }
       if (evt.permissionRequest) {
         item.permissionRequest = evt.permissionRequest
@@ -796,7 +914,10 @@ export class IncrementalAgentProcessor {
       // confirms the tool actually started executing.
       this.dispelPermissionRequest(item)
       if (evt.args) {
-        item.payload = { args: evt.args }
+        item.payload = {
+          args: evt.args,
+          ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+        }
       }
       // Retroactive bash classification: when a Bash tool's command arrives
       // (after the initial empty-args started event), classify it as
@@ -820,7 +941,7 @@ export class IncrementalAgentProcessor {
         }
       }
     } else if (evt.subtype === 'streaming') {
-      const existingPayload = (item.payload as { args?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; streamingOutput?: string }) ?? {}
       const existingOutput = existingPayload.streamingOutput ?? ''
       const rawType = evt.raw && typeof evt.raw === 'object'
         ? (evt.raw as { type?: unknown }).type
@@ -837,7 +958,7 @@ export class IncrementalAgentProcessor {
         item.status = 'streaming'
       }
       // For Task tools, set streamingContent and accumulate activity/content history
-      if ((item.toolName || '').toLowerCase() === 'task' && evt.streamingOutput) {
+      if (isSubagentItem(item.tool, item.toolName) && evt.streamingOutput) {
         item.streamingContent = evt.streamingOutput
         // Accumulate activity history for subtitle
         if (!item.activityHistory) {
@@ -874,7 +995,7 @@ export class IncrementalAgentProcessor {
       }
     } else if (evt.subtype === 'thinking_delta') {
       // Accumulate thinking text from child session for Task tools
-      if ((item.toolName || '').toLowerCase() === 'task' && evt.thinkingDelta) {
+      if (isSubagentItem(item.tool, item.toolName) && evt.thinkingDelta) {
         if (!item.thinkingHistory) {
           item.thinkingHistory = ''
         }
@@ -898,7 +1019,7 @@ export class IncrementalAgentProcessor {
       }
     } else if (evt.subtype === 'text_delta') {
       // Accumulate text from child session for Task tools
-      if ((item.toolName || '').toLowerCase() === 'task' && evt.textDelta) {
+      if (isSubagentItem(item.tool, item.toolName) && evt.textDelta) {
         // Add to structured content history for expanded view
         if (!item.contentHistory) {
           item.contentHistory = []
@@ -928,7 +1049,7 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; streamingOutput?: string }) ?? {}
       // Merge args from started event with args from completed event
       // The completed event may have more complete args (e.g., old_string/new_string for edits)
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
@@ -936,6 +1057,9 @@ export class IncrementalAgentProcessor {
       const mergedArgs = { ...existingArgs, ...newArgs }
       item.payload = {
         args: mergedArgs,
+        ...(evt.projectPath || existingPayload.projectPath
+          ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+          : {}),
         result: evt.result,
         ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
       }
@@ -945,12 +1069,15 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; result?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; result?: unknown; streamingOutput?: string }) ?? {}
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
       item.payload = {
         args: mergedArgs,
+        ...(evt.projectPath || existingPayload.projectPath
+          ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+          : {}),
         ...(evt.result !== undefined
           ? { result: evt.result }
           : existingPayload.result !== undefined
@@ -989,19 +1116,16 @@ export class IncrementalAgentProcessor {
     this.activeAssistantByRunId.delete(runId)
 
     // Mark all thinking for this run as complete
-    const thinkingItems = this.thinkingListByRunId.get(runId) ?? []
-    for (const thinking of thinkingItems) {
-      thinking.isComplete = true
-      if (!thinking.completedAtMs) {
-        thinking.completedAtMs = timestampMs ?? Date.now()
-      }
-    }
-    this.thinkingByRunId.delete(runId)
-    
+    this.completeThinkingItemsForRun(runId, timestampMs)
+
     // Mark all in-progress tools for this run as completed
-    // This ensures tools don't get stuck in "started" state when the run ends
+    // This ensures tools don't get stuck in "started" state when the run ends.
+    // Background rows are exempt (same rule as settleAbandonedItemsForPreviousRuns):
+    // the turn legitimately ends while a backgrounded command/subagent still
+    // runs, and its row must stay live until its own lifecycle event settles it
+    // (task completion, or the explicit cancel sweep on user stop/teardown).
     for (const [, tool] of this.toolByCallId) {
-      if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
+      if (tool.runId === runId && isInProgressToolStatus(tool.status) && !tool.tool?.background) {
         tool.status = 'completed'
         if (tool.completedAtMs === undefined) {
           tool.completedAtMs = timestampMs ?? Date.now()
@@ -1042,9 +1166,11 @@ export class IncrementalAgentProcessor {
     
     // Mark all in-progress tools for this run as completed when error occurs
     // This prevents tools from being stuck in "started" state and getting
-    // displaced by the sort logic that pushes in-progress tools to the end
+    // displaced by the sort logic that pushes in-progress tools to the end.
+    // Background rows are exempt: a turn error does not stop the backgrounded
+    // command/subagent, whose row settles through its own lifecycle events.
     for (const [, tool] of this.toolByCallId) {
-      if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
+      if (tool.runId === runId && isInProgressToolStatus(tool.status) && !tool.tool?.background) {
         tool.status = 'completed'
         if (tool.completedAtMs === undefined) {
           tool.completedAtMs = evt.timestampMs ?? Date.now()
@@ -1151,22 +1277,22 @@ export class IncrementalAgentProcessor {
     // Sort items by their key counter, but push in-progress tools to the end
     // This ensures completed items appear in the order they were created,
     // while still-running items appear last (as they're still in progress)
+    //
+    // Background task rows (backgrounded subagents/commands) are exempt: they
+    // stay running long after later text streams, so floating them would
+    // permanently detach them from the text that introduced them — anchor
+    // those in creation order instead.
+    const floatsAsInProgressTool = (item: AgentEventItem): boolean =>
+      item.kind === 'tool' &&
+      isInProgressToolStatus((item as ToolItem).status) &&
+      !(item as ToolItem).tool?.background
     items.sort((a, b) => {
       const aNum = parseInt(a.key.split('-').pop() ?? '0', 10)
       const bNum = parseInt(b.key.split('-').pop() ?? '0', 10)
-      
-      // For tool items, sort completed before in-progress. Background task
-      // rows (backgrounded subagents/commands) are exempt: they stay running
-      // long after later text streams, so floating them would permanently
-      // detach them from the text that introduced them — anchor those in
-      // creation order instead.
-      const aIsInProgressTool = a.kind === 'tool' &&
-        ((a as ToolItem).status === 'started' || (a as ToolItem).status === 'streaming') &&
-        !(a as ToolItem).tool?.background
-      const bIsInProgressTool = b.kind === 'tool' &&
-        ((b as ToolItem).status === 'started' || (b as ToolItem).status === 'streaming') &&
-        !(b as ToolItem).tool?.background
-      
+
+      const aIsInProgressTool = floatsAsInProgressTool(a)
+      const bIsInProgressTool = floatsAsInProgressTool(b)
+
       if (aIsInProgressTool !== bIsInProgressTool) {
         // In-progress tools go to the end
         return aIsInProgressTool ? 1 : -1
@@ -1188,7 +1314,10 @@ export class IncrementalAgentProcessor {
    * For other agents: Returns items unchanged.
    */
   private groupAndNestItems(items: AgentEventItem[]): AgentEventItem[] {
-    const usesInterleavedBatches = isInterleavedAdapter(this.adapterId)
+    // Grouping only matters once some event actually batched; when no run
+    // used interleaved mode the maps are empty and pass-through is identical.
+    const usesInterleavedBatches = this.interleavedBatchesByRunId.size > 0
+      || this.interleavedMode() !== 'off'
     const grouped: AgentEventItem[] = []
     
     if (usesInterleavedBatches) {

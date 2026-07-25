@@ -498,7 +498,6 @@ async function writePiRuntimeOptions(
   settings: SolAgentHostRuntimeSettings,
   selectedModel: ParsedPiRuntimeModel,
   browserHarness?: SolAgentHostBrowserHarnessContext,
-  memoryInstructions?: string,
 ): Promise<void> {
   const runtimeOptions = {
     ...settings,
@@ -507,7 +506,6 @@ async function writePiRuntimeOptions(
       supportsPrioritySpeed: supportsPiPrioritySpeedForRuntimeModel(selectedModel.runtimeModelId),
     },
     ...(browserHarness ? { browserHarness } : {}),
-    ...(memoryInstructions ? { memoryInstructions } : {}),
   }
   await writeUtf8File(
     session.runtimeOptionsPath,
@@ -951,7 +949,7 @@ async function startPiTurn(
     }
 
     const runtimeSettings = clampRuntimeSettingsForSelectedModel(message.runtimeSettings, message.selectedModel)
-    await writePiRuntimeOptions(activeSession, runtimeSettings, message.selectedModel, message.browserHarness, message.memoryContext)
+    await writePiRuntimeOptions(activeSession, runtimeSettings, message.selectedModel, message.browserHarness)
     await ensurePiSelectedModel(activeSession, message.selectedModel)
     await ensurePiThinkingLevel(activeSession, runtimeSettings.intelligenceLevel)
 
@@ -1249,22 +1247,37 @@ function steerPiTurn(
 ): void {
   const active = activeRuns.get(message.requestId)
   if (!active) {
-    sendError('No active inference provider turn to steer.', message.requestId)
+    send({
+      type: 'pi_turn_steer_failed',
+      requestId: message.requestId,
+      steerId: message.steerId,
+      message: 'No active inference provider turn to steer.',
+    })
     return
   }
   const { session, run } = active
-  try {
-    sendToPiSession(session, {
-      id: `${run.commandId}-steer-${++session.nextCommand}`,
-      type: 'steer',
-      message: message.message,
-      images: message.images,
+  const commandId = `${run.commandId}-steer-${++session.nextCommand}`
+  void sendPiRpcCommand(session, {
+    id: commandId,
+    type: 'steer',
+    message: message.message,
+    images: message.images,
+  }).then(() => {
+    send({
+      type: 'pi_turn_steered',
+      requestId: message.requestId,
+      steerId: message.steerId,
     })
-    if (run.pendingFinalization) {
-      deferPiRunFinalization(session, run, PI_CONTINUATION_FALLBACK_MS)
-    }
-  } catch (error) {
-    sendError(error instanceof Error ? error.message : String(error), message.requestId)
+  }).catch((error) => {
+    send({
+      type: 'pi_turn_steer_failed',
+      requestId: message.requestId,
+      steerId: message.steerId,
+      message: error instanceof Error ? error.message : String(error),
+    })
+  })
+  if (run.pendingFinalization) {
+    deferPiRunFinalization(session, run, PI_CONTINUATION_FALLBACK_MS)
   }
 }
 

@@ -7,6 +7,7 @@ export interface BrowserShellChatTurnSessionRef {
 
 export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSessionRef {
   conversationId: string
+  projectPath?: string | null
   shouldHydrate?: () => boolean
   /** Hydrate only the most-recent N turns; earlier turns load on demand. */
   recentTurnLimit?: number
@@ -84,6 +85,7 @@ export function subscribeHydratedBrowserShellActiveTurn({
 
 export async function hydrateBrowserShellChatTurnJournal({
   conversationId,
+  projectPath,
   shouldHydrate,
   scopeId,
   sessionId,
@@ -101,6 +103,8 @@ export async function hydrateBrowserShellChatTurnJournal({
   browserShellSolTurnStore.hydrateSession({
     scopeId,
     sessionId,
+    conversationId,
+    projectPath: projectPath?.trim() || null,
     turns: response.turns.map((turn) => ({
       turnId: turn.turnId,
       requestId: turn.requestId,
@@ -120,9 +124,10 @@ export async function hydrateBrowserShellChatTurnJournal({
  */
 export async function expandBrowserShellChatTurnHydration({
   conversationId,
+  projectPath,
   scopeId,
   sessionId,
-}: BrowserShellChatTurnSessionRef & { conversationId: string }): Promise<boolean> {
+}: BrowserShellChatTurnSessionRef & { conversationId: string; projectPath?: string | null }): Promise<boolean> {
   const snapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
   if (snapshot.isStreaming) return false
 
@@ -148,6 +153,8 @@ export async function expandBrowserShellChatTurnHydration({
   browserShellSolTurnStore.hydrateSession({
     scopeId,
     sessionId,
+    conversationId,
+    projectPath: projectPath?.trim() || null,
     turns: response.turns.map((turn) => ({
       turnId: turn.turnId,
       requestId: turn.requestId,

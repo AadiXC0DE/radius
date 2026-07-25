@@ -140,6 +140,36 @@ describe('EditToolPresentation', () => {
     )
   })
 
+  it('labels deleted-file patches as deleted instead of created', async () => {
+    const diffContent = [
+      'diff --git a/test.md b/test.md',
+      'deleted file mode 100644',
+      '--- a/test.md',
+      '+++ /dev/null',
+      '@@ -1 +0,0 @@',
+      '-# Test',
+    ].join('\n')
+
+    await act(async () => {
+      root.render(
+        <EditToolPresentation
+          active={false}
+          wasCancelled={false}
+          hasError={false}
+          fileName="test.md"
+          newFile={false}
+          diffContent={diffContent}
+          language="markdown"
+          linesAdded={0}
+          linesRemoved={1}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Deleted file')
+    expect(container.textContent).not.toContain('Created file')
+  })
+
   it('omits unmodified-line count separators in inline chat diffs', async () => {
     const oldLines = Array.from({ length: 120 }, (_, index) => `const line${index + 1} = ${index + 1}`)
     const newLines = [...oldLines]

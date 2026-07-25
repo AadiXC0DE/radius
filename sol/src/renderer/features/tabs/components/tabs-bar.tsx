@@ -43,6 +43,7 @@ import { useHorizontalPointerGestureController } from '@renderer/features/tabs/h
 import { useTabFinderTargetStateGetter } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
 import { useTabHoverCard } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
+import { runWithBookmarkPopoverAnchor } from '@renderer/features/bookmarks/lib/bookmark-popover-anchor'
 import {
   projectHorizontalDraggedRect,
   resolveHorizontalGroupPreviewTabIndex,
@@ -71,7 +72,16 @@ import {
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
-import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
+import {
+  buildTabHoverCardPreviewItems,
+  getTabHoverCardDisplayHost,
+} from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
+import {
+  addBookmarkToFolder,
+  listBookmarkFoldersForTab,
+  openBookmarkEditorForTab,
+  type HoverCardBookmarksHost,
+} from '@renderer/features/tabs/lib/tab-hover-card-actions'
 import {
   findActiveTabSlotLeaf,
   isTabSlotEntryActive,
@@ -806,6 +816,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
           tabId: tab.tabId,
           title: tabTitle,
           url: tab.url || '',
+          displayHost: isSplitGroup ? undefined : getTabHoverCardDisplayHost(tab),
           favicon: tab.favicons[0],
           items: hoverPreviewItems,
           ...hoverCardActionPayload,
@@ -1073,7 +1084,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                   <img
                     src={faviconSrc}
                     alt=""
-                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                    style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                   />
                 ) : (
                   <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
@@ -1181,6 +1192,7 @@ export const TabsBar = memo(function TabsBar() {
     addTab,
     addTabToRight,
     addTabToGroupRight,
+    getWebContentsById,
     beginTabGroupTearOutPreview,
     beginTabTearOutLift,
     beginTabTearOutPreview,
@@ -1195,6 +1207,7 @@ export const TabsBar = memo(function TabsBar() {
     setTabPinned,
     splitTabWithTab,
     splitTabWithNewTab,
+    moveSplitTab,
     separateTabFromSplit,
     removeTab,
     commitTabGroupTearOut,
@@ -1575,6 +1588,7 @@ export const TabsBar = memo(function TabsBar() {
     setTabMuted,
     setTabPinned,
     splitTabWithTab,
+    moveSplitTab,
     stopTabMediaCapture,
     tabById,
     tabHoverCard,
@@ -2510,17 +2524,21 @@ export const TabsBar = memo(function TabsBar() {
 
   const contextMenuStateRef = useRef({
     addTab,
+    addTabToGroup,
     addTabToGroupRight,
     addTabToRight,
+    beginTabTearOutPreview,
     closeOtherTabs,
     closeTabGroup,
     closeTabsOutsideGroup,
     closeTabsToRight,
     closeTabsToRightOfGroup,
+    commitTabTearOut,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
+    getWebContentsById,
     renameTab: handleRenameTab,
     getFinderTargetState,
     reload,
@@ -2535,8 +2553,11 @@ export const TabsBar = memo(function TabsBar() {
     setTabPinned,
     splitTabWithNewTab,
     splitTabWithTab,
+    moveSplitTab,
     stopTabMediaCapture,
     tabHoverCard,
+    tabHoverCardActions,
+    tabGroups,
     tabSlots,
     tabs,
     toggleTabGroupCollapsed,
@@ -2545,17 +2566,21 @@ export const TabsBar = memo(function TabsBar() {
   })
   contextMenuStateRef.current = {
     addTab,
+    addTabToGroup,
     addTabToGroupRight,
     addTabToRight,
+    beginTabTearOutPreview,
     closeOtherTabs,
     closeTabGroup,
     closeTabsOutsideGroup,
     closeTabsToRight,
     closeTabsToRightOfGroup,
+    commitTabTearOut,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
+    getWebContentsById,
     renameTab: handleRenameTab,
     getFinderTargetState,
     reload,
@@ -2570,8 +2595,11 @@ export const TabsBar = memo(function TabsBar() {
     setTabPinned,
     splitTabWithNewTab,
     splitTabWithTab,
+    moveSplitTab,
     stopTabMediaCapture,
     tabHoverCard,
+    tabHoverCardActions,
+    tabGroups,
     tabSlots,
     tabs,
     toggleTabGroupCollapsed,
@@ -2589,13 +2617,19 @@ export const TabsBar = memo(function TabsBar() {
     const state = contextMenuStateRef.current
     state.tabHoverCard.hide()
     const point = getScreenPointFromMouse(event)
+    const sourceRect = getScreenRect(event.currentTarget.getBoundingClientRect())
+    const actionAnchorRect = event.currentTarget.getBoundingClientRect()
     const tab = state.tabs.find((candidate) => candidate.tabId === tabId) ?? null
+    const bookmarkHost = state.getWebContentsById(tabId) as HoverCardBookmarksHost | null
+    const bookmarkFolders = await listBookmarkFoldersForTab(bookmarkHost)
     const result = await window.browserShell.showTabContextMenu(
       buildTabContextMenuShowRequest({
         tabId,
         tab,
         tabs: state.tabs,
         tabSlots: state.tabSlots,
+        groups: state.tabGroups,
+        bookmarkFolders,
         group,
         finderTargetState: state.getFinderTargetState(),
         screenX: point.x,
@@ -2610,7 +2644,7 @@ export const TabsBar = memo(function TabsBar() {
     const moveTab = async (direction: 'left' | 'right') => {
       if (tabSlot && tabSlot.leaves.length > 1) {
         await focusTargetTab()
-        await state.splitTabWithTab(tabId, direction)
+        await state.moveSplitTab(tabId, direction)
         return
       }
       const index = state.tabs.findIndex((candidate) => candidate.tabId === tabId)
@@ -2620,6 +2654,17 @@ export const TabsBar = memo(function TabsBar() {
     const addSplit = async (direction: 'left' | 'right') => {
       await focusTargetTab()
       await state.splitTabWithNewTab(direction)
+    }
+    const runHoverCardAction = (buttonId: 'comment' | 'split') => {
+      if (!tab) return
+      state.tabHoverCardActions.getActionPayload(tab).onActionButton?.({
+        action: 'click',
+        anchorRect: actionAnchorRect,
+        anchorCoordinateSpace: 'view',
+        buttonId,
+        splitMenuPlacement: 'below',
+        tabId,
+      })
     }
     if (result.action === 'new-tab') {
       void state.addTab()
@@ -2639,8 +2684,19 @@ export const TabsBar = memo(function TabsBar() {
       state.reload({ tabId })
     } else if (result.action === 'duplicate-tab') {
       void state.duplicateTab(tabId)
+    } else if (result.action === 'chat-with-tab') {
+      runHoverCardAction('comment')
+    } else if (result.action === 'open-as-split') {
+      runHoverCardAction('split')
     } else if (result.action === 'rename-tab') {
       state.renameTab(tabId)
+    } else if (result.action === 'bookmark-tab') {
+      void runWithBookmarkPopoverAnchor(
+        actionAnchorRect,
+        (anchor) => openBookmarkEditorForTab(bookmarkHost, tab, anchor),
+      )
+    } else if (result.action === 'bookmark-tab-in-folder' && result.targetBookmarkFolderId) {
+      void addBookmarkToFolder(bookmarkHost, tab, result.targetBookmarkFolderId)
     } else if (result.action === 'copy-tab-url') {
       const url = tab?.url?.trim()
       if (url) void navigator.clipboard.writeText(url)
@@ -2664,6 +2720,16 @@ export const TabsBar = memo(function TabsBar() {
       void state.restoreLastRecentlyClosedEntry()
     } else if (result.action === 'new-group-with-tab') {
       state.createGroupWithTab(tabId)
+    } else if (result.action === 'add-tab-to-group' && result.targetGroupId) {
+      state.addTabToGroup(tabId, result.targetGroupId)
+    } else if (result.action === 'move-tab-to-new-window') {
+      void state.beginTabTearOutPreview(tabId, point, sourceRect, {
+        alphaOverride: 0,
+        initialPhase: 'lifting',
+        orientation: 'horizontal',
+      }).then((preview) => {
+        if (preview) void state.commitTabTearOut(preview.previewSessionId, tabId)
+      })
     } else if (result.action === 'new-tab-in-group' && group) {
       void state.addTabToGroupRight(group.id)
     } else if (result.action === 'create-worktree' && group) {
@@ -4073,7 +4139,6 @@ export const TabsBar = memo(function TabsBar() {
         data-reordering={isReordering ? 'true' : 'false'}
         data-torn-out={isTornOut ? 'true' : 'false'}
         style={activePinnedStyle}
-        title={tabTitle}
         aria-label={tabTitle}
         onMouseEnter={(event) => {
           if (dragSessionRef.current) return
@@ -4082,6 +4147,7 @@ export const TabsBar = memo(function TabsBar() {
             tabId: tab.tabId,
             title: tabTitle,
             url: tab.url || '',
+            displayHost: isSplitGroup ? undefined : getTabHoverCardDisplayHost(tab),
             favicon: tab.favicons[0],
             items: hoverPreviewItems,
             ...hoverCardActionPayload,
@@ -4528,7 +4594,7 @@ export const TabsBar = memo(function TabsBar() {
                   <img
                     src={faviconSrc}
                     alt=""
-                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                    style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                   />
                 ) : (
                   <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
@@ -4645,7 +4711,7 @@ export const TabsBar = memo(function TabsBar() {
                   <img
                     src={faviconSrc}
                     alt=""
-                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                    style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                   />
                 ) : (
                   <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
@@ -5090,7 +5156,7 @@ export const TabsBar = memo(function TabsBar() {
                       <img
                         src={phantomFaviconSrc}
                         alt=""
-                        style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                        style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                       />
                     ) : (
                       <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">

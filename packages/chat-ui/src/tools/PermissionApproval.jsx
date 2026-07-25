@@ -11,7 +11,7 @@
 import * as React from 'react';
 import { CornerDownLeft } from 'lucide-react';
 import { useToolHostContext } from './ToolHostContext';
-function providerDisplayName(provider) {
+export function providerDisplayName(provider) {
     if (provider === 'claude-code')
         return 'Claude';
     if (provider === 'opencode')

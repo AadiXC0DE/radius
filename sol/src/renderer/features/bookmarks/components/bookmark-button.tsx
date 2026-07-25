@@ -1,11 +1,18 @@
-import React, { useCallback, useRef } from 'react'
+import React, { useCallback, useEffect, useRef } from 'react'
 import { Bookmark } from 'lucide-react'
 
 import Tooltip from '@renderer/components/native-tooltip'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import type { UseBookmarkStateResult } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
+import {
+  BOOKMARK_POPOVER_ANCHOR_REQUEST_EVENT,
+  provideBookmarkPopoverAnchor,
+} from '@renderer/features/bookmarks/lib/bookmark-popover-anchor'
 
-type BookmarkButtonProps = UseBookmarkStateResult
+type BookmarkButtonProps = UseBookmarkStateResult & {
+  anchorActive?: boolean
+  onPopoverActiveChange?: (active: boolean) => void
+}
 
 // Sits in the address-bar's right-side icon cluster, alongside the
 // split-with-tab and site-settings buttons. Mirrors their styling so
@@ -20,6 +27,8 @@ export default function BookmarkButton({
   bookmarkable,
   isBookmarked,
   openPopover,
+  anchorActive = true,
+  onPopoverActiveChange,
 }: BookmarkButtonProps) {
   const buttonRef = useRef<HTMLButtonElement | null>(null)
 
@@ -29,18 +38,43 @@ export default function BookmarkButton({
     ? 'Edit bookmark'
     : 'Bookmark this page'
 
-  const handleClick = useCallback(() => {
-    if (!bookmarkable) return
+  const readAnchor = useCallback(() => {
     const node = buttonRef.current
-    if (!node) return
+    if (!node) return null
     const rect = node.getBoundingClientRect()
-    void openPopover({
+    return {
       x: rect.left,
       y: rect.top,
       width: rect.width,
       height: rect.height,
+    }
+  }, [])
+
+  const handleClick = useCallback(() => {
+    if (!bookmarkable) return
+    const anchor = readAnchor()
+    if (!anchor) return
+    onPopoverActiveChange?.(true)
+    void openPopover(anchor).finally(() => {
+      onPopoverActiveChange?.(false)
     })
-  }, [bookmarkable, openPopover])
+  }, [bookmarkable, onPopoverActiveChange, openPopover, readAnchor])
+
+  useEffect(() => {
+    if (!anchorActive) return undefined
+    const handleAnchorRequest = (event: Event) => {
+      const anchor = readAnchor()
+      if (anchor) {
+        provideBookmarkPopoverAnchor(event, anchor, (active) => {
+          onPopoverActiveChange?.(active)
+        })
+      }
+    }
+    window.addEventListener(BOOKMARK_POPOVER_ANCHOR_REQUEST_EVENT, handleAnchorRequest)
+    return () => {
+      window.removeEventListener(BOOKMARK_POPOVER_ANCHOR_REQUEST_EVENT, handleAnchorRequest)
+    }
+  }, [anchorActive, onPopoverActiveChange, readAnchor])
 
   // Cmd+D from anywhere in the window (including when a contentview
   // has focus) opens the bookmark popover anchored to this button.

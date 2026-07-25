@@ -69,12 +69,19 @@ export class RuntimeManagedAgentExtensionRegistry {
     for (const extension of this.byProvider.values()) {
       const catalog = extension.models?.list(input)
       if (!catalog) continue
-      catalogs[catalog.provider] = {
+      // The commands facet is authoritative when present (it may curate down
+      // to nothing); catalogs whose commands are static declare them on the
+      // catalog itself (factory or manifest) and skip the facet.
+      const commands = extension.commands ? extension.commands.list(input) : catalog.commands
+      const merged: AgentHarnessRuntimeProviderRuntimeCatalog = {
         ...catalog,
         harnessId: catalog.harnessId ?? extension.id,
         label: catalog.label ?? extension.metadata?.label ?? extension.provider,
         shortLabel: catalog.shortLabel ?? catalog.label ?? extension.metadata?.label ?? extension.provider,
-      } satisfies AgentHarnessRuntimeProviderRuntimeCatalog
+      }
+      if (commands?.length) merged.commands = commands
+      else delete merged.commands
+      catalogs[catalog.provider] = merged
     }
     return catalogs
   }

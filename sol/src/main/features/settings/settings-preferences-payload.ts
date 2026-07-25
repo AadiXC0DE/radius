@@ -3,6 +3,7 @@ import { listRuntimeManagedAgentRuntimeCatalogs } from '@main/lib/agent-runtime/
 import { debugHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log'
 import { agentHarnessModelCatalogsFromRuntimeCatalogs } from '@shared/agent-runtime/harness-model-catalog'
 
+import { isFocusModeTabsOverlayEnabled } from './feature-gates'
 import { getNativeSettingsPreferences } from './settings-preferences-store'
 import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 
@@ -33,5 +34,8 @@ export function getSettingsPreferencesPayload(): Record<string, unknown> {
     // Hand-declared new-chat identity from ~/.sol/settings.toml; validated
     // against the catalogs renderer-side by the runtime-selection resolver.
     solChatDefaults: readSolDeclaredChatDefaults(),
+    // Resolved gate (env override + stored preference + build default) —
+    // distinct from the raw `focusModeTabsOverlay` tri-state preference.
+    focusModeTabsOverlayEnabled: isFocusModeTabsOverlayEnabled(preferences),
   }
 }

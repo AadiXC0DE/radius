@@ -12,13 +12,41 @@ import {
   endSidebarDragPerformanceSession,
   recordSidebarDragPerformanceCounter,
 } from '@renderer/features/tabs/lib/sidebar-drag-performance'
+import {
+  beginSidebarDragFrameBenchmarkDecision,
+  beginSidebarDragFrameBenchmarkPointerSample,
+  endSidebarDragFrameBenchmarkDecision,
+  resetSidebarDragFrameBenchmarkState,
+} from '@renderer/features/tabs/lib/sidebar-drag-frame-benchmark'
 
 function captureSidebarPointerMoveFrame(event: PointerEvent): SidebarPointerMoveFrame {
   return {
+    benchmarkSample: beginSidebarDragFrameBenchmarkPointerSample({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      pointerId: event.pointerId,
+    }),
     clientX: event.clientX,
     clientY: event.clientY,
     pointerId: event.pointerId,
   }
+}
+
+function updateRendererDragGhostFromPointer(
+  event: PointerEvent,
+  context: SidebarPointerGestureFlowContext,
+): void {
+  const session = context.dragSessionRef.current
+  if (!session || session.pointerId !== event.pointerId) return
+  const ghost = context.readRendererDragGhost()
+  if (!ghost) return
+
+  const left = ghost.shape === 'pinned'
+    ? Math.round(event.clientX - ghost.width / 2)
+    : ghost.left
+  const top = event.clientY - ghost.grabOffsetY
+  if (left === ghost.left && top === ghost.top) return
+  context.setRendererDragGhost({ ...ghost, left, top })
 }
 
 export function useSidebarPointerGestureController(options: UseSidebarPointerGestureControllerOptions) {
@@ -53,7 +81,7 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
     const current = context.dragSessionRef.current
     context.dragSessionRef.current = null
     if (current) {
-      context.commitPendingGroupDrop(current.tabId)
+      await context.commitPendingGroupDrop(current.tabId)
     } else {
       context.clearPendingGroupDrop()
     }
@@ -67,6 +95,7 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
     context.clearSidebarBlockReorderPreview()
     context.clearSidebarRuntimeReorderPreview()
     context.clearSidebarDragScene()
+    resetSidebarDragFrameBenchmarkState()
     context.setTornOutTabId(null)
     context.setReorderingTabId(null)
     endSidebarDragPerformanceSession('finish-drag-session')
@@ -80,12 +109,14 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
   const dispatchPointerMoveFrame = useCallback((frame: SidebarPointerMoveFrame) => {
     const context = flowContextRef.current
     if (!context) return
+    beginSidebarDragFrameBenchmarkDecision(frame.benchmarkSample)
     pointerMoveFrameActiveRef.current = true
     try {
       recordSidebarDragPerformanceCounter('visualFrames')
       if (handleSidebarGroupPointerMove(frame, context) !== false) return
       handleSidebarTabPointerMove(frame, context)
     } finally {
+      endSidebarDragFrameBenchmarkDecision()
       pointerMoveFrameActiveRef.current = false
     }
   }, [])
@@ -117,6 +148,8 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
 
   const handleTrackedPointerMove = useCallback((event: PointerEvent) => {
     recordSidebarDragPerformanceCounter('pointerEvents')
+    const context = flowContextRef.current
+    if (context) updateRendererDragGhostFromPointer(event, context)
     pendingPointerMoveFrameRef.current = captureSidebarPointerMoveFrame(event)
     if (pointerMoveFrameRafIdRef.current !== null) return
     pointerMoveFrameRafIdRef.current = window.requestAnimationFrame(() => {
@@ -141,7 +174,50 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
       .finally(() => endSidebarDragPerformanceSession('pointer-end'))
   }, [flushPendingPointerMoveFrame])
 
+  const cancelActiveTabDragSession = useCallback((): boolean => {
+    const context = flowContextRef.current
+    if (!context?.dragSessionRef.current) return false
+    // Drop any queued move frame — a canceled gesture must not apply one
+    // more reorder before tearing down.
+    const rafId = pointerMoveFrameRafIdRef.current
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId)
+      pointerMoveFrameRafIdRef.current = null
+    }
+    pendingPointerMoveFrameRef.current = null
+    void finishDragSession()
+    return true
+  }, [finishDragSession])
+
+  // `pointercancel` = system revoked the pointer mid-gesture. Committing
+  // here (the old behavior: pointercancel shared the pointerup handler)
+  // could tear the tab out or reorder it from a gesture the user never
+  // released; cancel the session instead. Group drags keep the legacy
+  // end-handler path.
+  const handleTrackedPointerCancel = useCallback((event: PointerEvent) => {
+    if (cancelActiveTabDragSession()) {
+      endSidebarDragPerformanceSession('pointer-cancel')
+      return
+    }
+    handleTrackedPointerEnd(event)
+  }, [cancelActiveTabDragSession, handleTrackedPointerEnd])
+
+  // Escape cancels an in-flight sidebar tab drag.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (cancelActiveTabDragSession()) {
+        event.preventDefault()
+        event.stopPropagation()
+        endSidebarDragPerformanceSession('escape-cancel')
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true })
+  }, [cancelActiveTabDragSession])
+
   useWindowPointerDragListeners({
+    onPointerCancel: handleTrackedPointerCancel,
     onPointerEnd: handleTrackedPointerEnd,
     onPointerMove: handleTrackedPointerMove,
   })

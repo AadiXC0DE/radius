@@ -14,6 +14,7 @@ type UseSidebarRowPropsOptions = {
   activeTabId: number | null
   agentClaimedGroupIds: ReadonlySet<string>
   agentClaimedTabIds: ReadonlySet<number>
+  draggedLeafTabIds: ReadonlySet<number> | null
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null
   editingTabGroupId: string | null
@@ -44,6 +45,7 @@ export function useSidebarRowProps({
   activeTabId,
   agentClaimedGroupIds,
   agentClaimedTabIds,
+  draggedLeafTabIds,
   draggingGroupVisual,
   draggingTabId,
   editingTabGroupId,
@@ -75,6 +77,7 @@ export function useSidebarRowProps({
     activeTabId,
     agentClaimedGroupIds,
     agentClaimedTabIds,
+    draggedLeafTabIds,
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
@@ -94,6 +97,7 @@ export function useSidebarRowProps({
     activeTabId,
     agentClaimedGroupIds,
     agentClaimedTabIds,
+    draggedLeafTabIds,
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,

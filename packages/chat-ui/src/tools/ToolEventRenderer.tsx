@@ -10,8 +10,9 @@
 
 import * as React from 'react'
 
-import type { ToolItem } from '@inspector/chat-core'
+import { resolveHarnessBrand, type ToolItem } from '@inspector/chat-core'
 
+import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait'
 import { BashLsTool } from './BashLs'
 import { CodexLsTool } from './CodexLs'
 import { CompactionTool } from './Compaction'
@@ -29,7 +30,7 @@ import { PlanModeTool } from './PlanMode'
 import { ReadTool } from './Read'
 import { SemanticSearchTool } from './SemanticSearch'
 import { SkillTool } from './Skill'
-import { SubagentTool } from './Subagent'
+import { SubagentTool, SubagentToolPresentation } from './Subagent'
 import { TaskTool } from './Task'
 import { TerminalTool } from './Terminal'
 import { TodosTool } from './Todos'
@@ -47,12 +48,14 @@ import {
   isCompactionTool,
   isGenericFileWrite,
   isImageProcessingEdit,
-  isPlanModeTool,
+  isPlanTool,
+  isQuestionTool,
   isSkillTool,
   isSubagentTool,
   isTaskTool,
 } from './helpers'
 import { PermissionApprovalCard } from './PermissionApproval'
+import { QuestionPromptCard } from './QuestionPrompt'
 import { useToolHostContext } from './ToolHostContext'
 
 export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading?: boolean }> = ({
@@ -62,18 +65,39 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
   const toolType = detectToolTypeForItem(item)
   const payload = item.payload
 
-  const { pendingMcpToolCalls, inspector } = useToolHostContext()
+  const { pendingMcpToolCalls, inspector, isGlobalStreaming, shimmerStyle, brandForProvider } = useToolHostContext()
 
   // A permission prompt the runner attached to this tool call. Render
   // the approval card in place of the regular tool view; the runner
   // dispels the prompt by emitting the next lifecycle event (which
   // clears `permissionRequest` in `IncrementalAgentProcessor`).
+  // Requests with `kind: 'question'` render the question card instead;
+  // older journaled events carry no kind and default to the approval card.
   if (item.permissionRequest) {
-    return <PermissionApprovalCard item={item} />
+    return item.permissionRequest.kind === 'question'
+      ? <QuestionPromptCard item={item} />
+      : <PermissionApprovalCard item={item} />
+  }
+
+  // Question rows render like a subagent row (brand mark, shimmering label).
+  // This must precede the command-exec dispatch: the permission projection
+  // stamps bash/terminal metadata on AskUserQuestion items, which would
+  // otherwise route them to the command view below.
+  if (isQuestionTool(item)) {
+    const questionPending = item.status === 'pending' || item.status === 'started' || item.status === 'streaming'
+    return (
+      <SubagentToolPresentation
+        active={questionPending && isGlobalStreaming}
+        label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')}
+        wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)}
+        shimmerStyle={shimmerStyle}
+        brand={resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider)}
+      />
+    )
   }
 
   if (isCommandExecutionTool(item)) {
-    switch (getCodexCommandViewKind(payload)) {
+    switch (getCodexCommandViewKind(item, payload)) {
       case 'search':
         return <CodexSearchTool item={item} payload={payload as CodexSearchPayload} />
       case 'find':
@@ -87,26 +111,44 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
     }
   }
 
-  if (isCompactionTool(item.toolName)) {
+  if (isCompactionTool(item)) {
     return <CompactionTool item={item} payload={payload} />
   }
 
+  // QUARANTINED legacy routing: rows literally named `task` (pre-0.3.x
+  // Claude SDK / Pi subagents) keep the rich Task card. Checked BEFORE the
+  // kind-based subagent branch so journaled Task cards never downgrade to
+  // the one-line row.
   if (isTaskTool(item.toolName)) {
     return <TaskTool item={item} payload={payload} />
   }
 
-  if (isSubagentTool(item.toolName)) {
+  if (isSubagentTool(item)) {
+    // The trailing background-wait row rides the Agent identity (so it renders
+    // standalone) but is a calm status line, not a live subagent: plain text
+    // instead of shimmer, expandable into the tasks it is waiting on.
+    const backgroundWait = extractBackgroundWaitPayload(payload)
+    if (backgroundWait) {
+      return <BackgroundWaitTool item={item} payload={payload} tasks={backgroundWait.tasks} />
+    }
     return <SubagentTool item={item} payload={payload} />
   }
 
-  if (isSkillTool(item.toolName)) {
+  if (isSkillTool(item)) {
     return <SkillTool item={item} payload={payload} />
   }
 
-  if (isPlanModeTool(item.toolName)) {
-    return <PlanModeTool item={item} payload={payload} />
+  if (isPlanTool(item)) {
+    // Plan-document rows (authored markdown plans, e.g. CodexPlan) render the
+    // document card; plan-mode lifecycle rows (Enter/ExitPlanMode) render the
+    // inline status line.
+    return extractPlanDocumentPayload(item, payload)
+      ? <PlanDocumentTool item={item} payload={payload} />
+      : <PlanModeTool item={item} payload={payload} />
   }
 
+  // Legacy fallback for journaled CodexPlan rows that predate the `plan`
+  // kind (payload-shape detection keyed on the codexplan name).
   if (extractPlanDocumentPayload(item, payload)) {
     return <PlanDocumentTool item={item} payload={payload} />
   }
@@ -168,6 +210,11 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
       return <WebSearchTool item={item} payload={payload} />
     case 'todos':
       return <TodosTool item={item} payload={payload} />
+    // Defense in depth: skill rows normally route via the dedicated check
+    // above, but a kind-declared skill from a host that skips it must still
+    // reach the skill view rather than the generic renderer.
+    case 'skill':
+      return <SkillTool item={item} payload={payload} />
     case 'lints':
       return <LintsTool item={item} payload={payload} />
     case 'mcp': {

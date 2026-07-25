@@ -155,6 +155,8 @@ export const SOL_CORE_REQUEST_PATHS = [
   'workspace.recordRecent',
   'workspace.removeRecent',
   'workspace.clearRecent',
+  'fs.read',
+  'fs.list',
   'agent.start',
   'agent.send',
   'agent.steer',
@@ -162,6 +164,10 @@ export const SOL_CORE_REQUEST_PATHS = [
   'agent.resumeTurn',
   'agent.activeTurnForConversation',
   'agent.hydrateConversation',
+  'agent.resumeAdvice',
+  'agent.dismissResumeWarning',
+  'agent.getBackgroundTasks',
+  'agent.stopBackgroundTask',
   'projectGit.status',
   'projectGit.branchDiff',
   'projectGit.branchDiffEnumerate',
@@ -190,6 +196,9 @@ export const SOL_CORE_REQUEST_PATHS = [
   'chat.resumeTurn',
   'chat.activeTurnForConversation',
   'chat.hydrateConversation',
+  'chat.resumeAdvice',
+  'chat.dismissResumeWarning',
+  'chat.stopBackgroundTask',
 ] as const
 
 export const SOL_CORE_SUBSCRIPTION_PATHS = [
@@ -203,6 +212,7 @@ export const SOL_CORE_SUBSCRIPTION_PATHS = [
   'agent.turnEvents',
   'agent.turnEnd',
   'agent.turnStarted',
+  'agent.backgroundTasksChanged',
   'agent.onChanged',
   'projectGit.onChanged',
   'terminal.onData',

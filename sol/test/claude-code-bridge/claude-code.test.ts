@@ -116,6 +116,15 @@ test('runtime configuration maps model constraints to SDK options', () => {
   assert.deepEqual(opusOff.settings, { fastMode: false })
 })
 
+test('runtime configuration grants extra workspace roots as additional directories', () => {
+  const options = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({ model: 'claude-code/opus-4-8', intelligenceLevel: 'high', speed: 'standard' }),
+    cwd: '/tmp/project',
+    extraWorkspaceRoots: ['/tmp/project', '/tmp/sol-chat-attachment-root'],
+  }).options
+  assert.deepEqual(options.additionalDirectories, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
+})
+
 test('fallback model is wired for fable-5 only', () => {
   assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/fable-5'), 'claude-opus-4-8')
   assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/opus-4-8'), undefined)
@@ -334,4 +343,15 @@ test('Claude account lane is not configured by API key auth status', async () =>
     providerLabel: 'Anthropic',
     authLabel: 'API key',
   })
+})
+
+test('claude code steer throws when no live session can accept the message', async () => {
+  // turn.steer contract: a steer that cannot reach a live SDK session must
+  // throw (not silently return) so the chat turn service re-delivers the
+  // message as the next turn instead of dropping it.
+  const { steerClaudeCodeRun } = await import('../../src/main/lib/claude-code/session-manager.ts')
+  assert.throws(
+    () => steerClaudeCodeRun('claude-steer-request-without-active-session', 'follow up'),
+    /No active Claude Code session to steer/,
+  )
 })

@@ -1,14 +1,19 @@
-import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.ts'
-import { parseSolCoreExtensionSurfaceUrl } from '../sol-core-surfaces'
+import { parseSolCoreSurfaceUrl } from '../sol-core-surfaces'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
 export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
 export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
 
 function isNewtabCommandUrl(url: URL): boolean {
-  if (parseSolCoreExtensionSurfaceUrl(url.toString())?.surfaceName === 'chat') {
+  const surfaceName = parseSolCoreSurfaceUrl(url.toString())?.surfaceName
+  if (surfaceName === 'newtab' || surfaceName === 'chat') {
     return true
   }
   return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
@@ -63,17 +68,24 @@ export interface NewtabStartChatRuntime {
   chatMode?: BrowserShellChatMode
 }
 
+export interface NewtabStartChatPayload {
+  prompt: string
+  runtime?: NewtabStartChatRuntime
+  mentionContexts?: MentionContextDescriptor[]
+  htmlContent?: string
+  imageAttachments?: ChatAttachment[]
+  /** Stable idempotency key and optimistic-transcript reconciliation id. */
+  clientMessageId?: string
+  /** Plain-text bubble label before attachment transport notes are appended. */
+  displayText?: string
+  tabAttachments?: BrowserTabAttachmentDescriptor[]
+}
+
 type NewtabOpenUrlPost = (channel: 'newtab:open-url', payload: { url: string; fullscreen?: boolean }) => void
 type NewtabOpenUrlInSplitPost = (channel: 'newtab:open-url-in-split', payload: { url: string }) => void
 type NewtabStartChatPost = (
   channel: 'newtab:start-chat',
-  payload: {
-    prompt: string
-    runtime?: NewtabStartChatRuntime
-    mentionContexts?: MentionContextDescriptor[]
-    htmlContent?: string
-    imageAttachments?: ChatAttachment[]
-  },
+  payload: NewtabStartChatPayload,
 ) => void
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
 type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: { requestId: string }) => void
@@ -122,10 +134,11 @@ export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): stri
     if (!rawUrl) return null
     const url = new URL(rawUrl)
     if (!isNewtabCommandUrl(url)) return null
-    const isSolCoreChatCommand = parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName === 'chat'
-    const isLegacyPathCommand = !isSolCoreChatCommand && url.pathname === '/start-chat'
+    const surfaceName = parseSolCoreSurfaceUrl(rawUrl)?.surfaceName
+    const isSolCoreNewtabCommand = surfaceName === 'newtab' || surfaceName === 'chat'
+    const isLegacyPathCommand = !isSolCoreNewtabCommand && url.pathname === '/start-chat'
     const isRoutedQueryCommand =
-      (isSolCoreChatCommand || url.pathname === '/' || url.pathname === '') &&
+      (isSolCoreNewtabCommand || url.pathname === '/' || url.pathname === '') &&
       url.searchParams.get('startChat') === '1'
     if (!isLegacyPathCommand && !isRoutedQueryCommand) return null
     const prompt = url.searchParams.get('prompt')?.trim()

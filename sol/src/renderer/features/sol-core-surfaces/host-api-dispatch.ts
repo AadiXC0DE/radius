@@ -12,6 +12,9 @@ import type {
   NativeBrowserCredentialChooseResponse,
   NativeBrowserCredentialFillRequest,
   NativeBrowserCredentialSuggestionsRequest,
+  NativeBrowserTabGroupSnapshot,
+  NativeBrowserTabsSnapshot,
+  NativeBrowserTabSnapshot,
 } from '@shared/native-browser/contracts'
 
 const runtimeMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('runtime'))
@@ -27,6 +30,7 @@ const profilesReadMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('prof
 const profilesMutateMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('profilesMutate'))
 const commandsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('commands'))
 const workspaceMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('workspace'))
+const fsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('fs'))
 const agentMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('agent'))
 const projectGitMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('projectGit'))
 const debugLogMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('debugLog'))
@@ -63,10 +67,17 @@ const chatConversationScopedPaths = new Set<string>([
   'chat.hydrateConversation',
   'chat.activeTurnForConversation',
   'chat.resumeTurn',
+  'chat.resumeAdvice',
+  'chat.stopBackgroundTask',
   'agent.hydrateConversation',
   'agent.activeTurnForConversation',
   'agent.resumeTurn',
+  'agent.resumeAdvice',
+  'agent.getBackgroundTasks',
+  'agent.stopBackgroundTask',
 ])
+
+const currentWindowGroupKeys = new Map<string, number>()
 
 function toRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
@@ -109,16 +120,221 @@ function nativeTabId(request: Record<string, unknown>): number {
   return tabId
 }
 
-function requestForNativeTab(args: unknown[]): { tabId: number } {
-  return { tabId: nativeTabId(firstArg(args)) }
-}
-
 function withNativeTabId(args: unknown[]): Record<string, unknown> {
   const request = firstArg(args)
   return {
     ...request,
     tabId: nativeTabId(request),
   }
+}
+
+function numberListFromValue(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  const ids: number[] = []
+  const seen = new Set<number>()
+  for (const item of value) {
+    const id = toNumberValue(item)
+    if (id === null || id <= 0 || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids
+}
+
+function groupKeyFromRequest(request: Record<string, unknown>): string {
+  return toStringValue(request.groupKey).trim()
+}
+
+function rememberCurrentWindowGroupKey(request: Record<string, unknown>, groupId: number): void {
+  const groupKey = groupKeyFromRequest(request)
+  if (!groupKey || !Number.isFinite(groupId) || groupId <= 0) return
+  currentWindowGroupKeys.set(groupKey, groupId)
+}
+
+function currentWindowGroupIdFromRequest(request: Record<string, unknown>): number | null {
+  const directGroupId = toNumberValue(request.groupId ?? request.id)
+  if (directGroupId !== null && directGroupId > 0) return directGroupId
+  const groupKey = groupKeyFromRequest(request)
+  return groupKey ? currentWindowGroupKeys.get(groupKey) ?? null : null
+}
+
+function currentWindowGroupOptionsFromRequest(
+  request: Record<string, unknown>,
+): BrowserShellElectronWebContentsTabGroupOptions {
+  const options: BrowserShellElectronWebContentsTabGroupOptions = {}
+  const groupId = currentWindowGroupIdFromRequest(request)
+  const index = toNumberValue(request.index)
+  if (groupId !== null) options.groupId = groupId
+  if (index !== null) options.index = index
+  if (typeof request.title === 'string') options.title = request.title
+  if (typeof request.color === 'string') options.color = request.color
+  if (typeof request.collapsed === 'boolean') options.collapsed = request.collapsed
+  if (request.metadata !== undefined) options.metadata = request.metadata
+  return options
+}
+
+function currentWindowGroupPropertiesFromRequest(
+  request: Record<string, unknown>,
+): { collapsed?: boolean; color?: string; title?: string; metadata?: unknown } {
+  const properties: { collapsed?: boolean; color?: string; title?: string; metadata?: unknown } = {}
+  if (typeof request.title === 'string') properties.title = request.title
+  if (typeof request.color === 'string') properties.color = request.color
+  if (typeof request.collapsed === 'boolean') properties.collapsed = request.collapsed
+  if (request.metadata !== undefined) properties.metadata = request.metadata
+  return properties
+}
+
+function currentWebContentsNamespace(): ElectronWebContentsNamespace {
+  const namespace = window.webContents
+  if (!namespace) throw new Error('Corona tabs require the current-window webContents API')
+  return namespace
+}
+
+function browserTabIdFromState(state: ElectronWebContentsObservedState & { id: number }): number {
+  return typeof state.browserTabId === 'number' && Number.isFinite(state.browserTabId) && state.browserTabId > 0
+    ? state.browserTabId
+    : state.id
+}
+
+function findCurrentWindowStateByTabId(
+  snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  tabId: number,
+): (ElectronWebContentsObservedState & { id: number }) | undefined {
+  return snapshot.states.find((state) => (
+    state.id === tabId ||
+    (typeof state.browserTabId === 'number' && state.browserTabId === tabId)
+  ))
+}
+
+function currentWindowHandleForTabId(tabId: number): ElectronWebContents {
+  const namespace = currentWebContentsNamespace()
+  const snapshot = namespace.getCurrentWindowSnapshot()
+  const state = findCurrentWindowStateByTabId(snapshot, tabId)
+  if (state) {
+    const byWebContentsId = namespace.fromId(state.id, {
+      adopt: true,
+      assumeInCurrentWindow: true,
+      initialObservedState: state,
+    })
+    if (byWebContentsId) return byWebContentsId
+  }
+
+  const direct = namespace.fromId(tabId, {
+    adopt: true,
+    assumeInCurrentWindow: true,
+  })
+  if (direct) return direct
+
+  throw new Error(`Corona tabs request could not resolve current-window tab: ${tabId}`)
+}
+
+function currentWindowHandlesForTabIds(tabIds: number[]): ElectronWebContents[] {
+  return tabIds.map((tabId) => currentWindowHandleForTabId(tabId))
+}
+
+function setCurrentWindowTabHighlighted(handle: ElectronWebContents, highlighted: boolean): boolean {
+  if (typeof handle.setHighlighted !== 'function') {
+    throw new Error('Corona tabs require ElectronWebContents.setHighlighted')
+  }
+  return handle.setHighlighted(highlighted)
+}
+
+function setCurrentWindowTabMuted(handle: ElectronWebContents, muted: boolean): void {
+  if (typeof handle.setAudioMuted !== 'function') {
+    throw new Error('Corona tabs require ElectronWebContents.setAudioMuted')
+  }
+  handle.setAudioMuted(muted)
+}
+
+function setCurrentWindowTabFrozen(handle: ElectronWebContents, frozen: boolean): boolean {
+  if (typeof handle.setFrozen !== 'function') {
+    throw new Error('Corona tabs require ElectronWebContents.setFrozen')
+  }
+  return handle.setFrozen(frozen)
+}
+
+function setCurrentWindowTabAutoDiscardable(handle: ElectronWebContents, autoDiscardable: boolean): boolean {
+  if (typeof handle.setAutoDiscardable !== 'function') {
+    throw new Error('Corona tabs require ElectronWebContents.setAutoDiscardable')
+  }
+  return handle.setAutoDiscardable(autoDiscardable)
+}
+
+function currentWindowTabIdsForGroupId(groupId: number): number[] {
+  const snapshot = currentWebContentsNamespace().getCurrentWindowSnapshot()
+  return snapshot.states
+    .filter((state) => state.groupId === groupId)
+    .map((state) => browserTabIdFromState(state))
+}
+
+function nativeGroupSnapshotFromCurrentWindow(
+  snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  group: BrowserShellElectronWebContentsTabGroup,
+): NativeBrowserTabGroupSnapshot {
+  return {
+    collapsed: group.collapsed,
+    color: group.color,
+    id: group.groupId,
+    shared: group.shared,
+    tabIds: snapshot.states
+      .filter((state) => state.groupId === group.groupId)
+      .map((state) => browserTabIdFromState(state)),
+    title: group.title ?? '',
+    windowId: group.windowId,
+  }
+}
+
+function nativeTabSnapshotFromCurrentWindow(
+  snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  state: ElectronWebContentsObservedState & { id: number },
+): NativeBrowserTabSnapshot {
+  const active = state.highlighted === true
+  return {
+    active,
+    audible: state.audible === true,
+    autoDiscardable: state.autoDiscardable !== false,
+    browserSurfaceHosted: false,
+    crashed: false,
+    discarded: state.discarded === true,
+    focused: active,
+    frozen: state.frozen === true,
+    groupId: typeof state.groupId === 'number' ? state.groupId : -1,
+    highlighted: active,
+    id: browserTabIdFromState(state),
+    index: snapshot.ids.indexOf(state.id),
+    loading: state.loading === true,
+    muted: state.muted === true,
+    needsAttention: state.needsAttention === true,
+    openerTabId: typeof state.openerTabId === 'number' ? state.openerTabId : -1,
+    pinned: state.pinned === true,
+    selected: active,
+    title: typeof state.title === 'string' ? state.title : '',
+    url: typeof state.url === 'string' ? state.url : '',
+    webContentsId: state.id,
+    windowId: typeof state.browserWindowId === 'number' ? state.browserWindowId : 0,
+  }
+}
+
+function currentWindowNativeTabsSnapshot(): NativeBrowserTabsSnapshot {
+  const snapshot = currentWebContentsNamespace().getCurrentWindowSnapshot()
+  return {
+    groups: snapshot.groups.map((group) => nativeGroupSnapshotFromCurrentWindow(snapshot, group)),
+    surfaceTabs: [],
+    tabs: snapshot.states.map((state) => nativeTabSnapshotFromCurrentWindow(snapshot, state)),
+    windowId: snapshot.states.find((state) => typeof state.browserWindowId === 'number')?.browserWindowId ?? 0,
+  }
+}
+
+function currentWindowNativeTabSnapshot(tabId: number): NativeBrowserTabSnapshot | null {
+  const snapshot = currentWebContentsNamespace().getCurrentWindowSnapshot()
+  const state = findCurrentWindowStateByTabId(snapshot, tabId)
+  return state ? nativeTabSnapshotFromCurrentWindow(snapshot, state) : null
+}
+
+function currentWindowNativeGroupSnapshot(groupId: number): NativeBrowserTabGroupSnapshot | null {
+  const snapshot = currentWebContentsNamespace().getCurrentWindowSnapshot()
+  const group = snapshot.groups.find((candidate) => candidate.groupId === groupId || candidate.id === groupId)
+  return group ? nativeGroupSnapshotFromCurrentWindow(snapshot, group) : null
 }
 
 function permissionResult(scope: SolCoreSurfaceScope | undefined, permission: string) {
@@ -205,25 +421,107 @@ function getRuntimeSurfaceState(scope?: SolCoreSurfaceScope): CoronaSurfaceState
 
 async function invokeTabsPath(path: string, args: unknown[]): Promise<unknown> {
   const nativeBrowser = window.browserShell.nativeBrowser
-  if (path === 'tabs.getSnapshot') return await nativeBrowser.getTabsSnapshot()
-  if (path === 'tabs.list') return (await nativeBrowser.getTabsSnapshot()).tabs
+  if (path === 'tabs.getSnapshot') return currentWindowNativeTabsSnapshot()
+  if (path === 'tabs.list') return currentWindowNativeTabsSnapshot().tabs
   if (path === 'tabs.get') {
     const tabId = nativeTabId(firstArg(args))
-    return (await nativeBrowser.getTabsSnapshot()).tabs.find((tab) => tab.id === tabId) ?? null
+    return currentWindowNativeTabSnapshot(tabId)
   }
-  if (path === 'tabs.activate') return await nativeBrowser.setActive(requestForNativeTab(args))
-  if (path === 'tabs.move') return await nativeBrowser.move(withNativeTabId(args) as never)
-  if (path === 'tabs.close') return await nativeBrowser.close(requestForNativeTab(args))
-  if (path === 'tabs.duplicate') return await nativeBrowser.duplicate(requestForNativeTab(args))
-  if (path === 'tabs.navigate') return await nativeBrowser.navigate(withNativeTabId(args) as never)
-  if (path === 'tabs.reload') return await nativeBrowser.reload(withNativeTabId(args) as never)
-  if (path === 'tabs.goBack') return await nativeBrowser.goBack(requestForNativeTab(args))
-  if (path === 'tabs.goForward') return await nativeBrowser.goForward(requestForNativeTab(args))
-  if (path === 'tabs.stop') return await nativeBrowser.stop(requestForNativeTab(args))
-  if (path === 'tabs.group') return await nativeBrowser.groupTabs(firstArg(args) as never)
-  if (path === 'tabs.ungroup') return await nativeBrowser.ungroupTabs(firstArg(args) as never)
-  if (path === 'tabs.updateGroup') return await nativeBrowser.updateGroup(firstArg(args) as never)
-  if (path === 'tabs.moveGroup') return await nativeBrowser.moveGroup(firstArg(args) as never)
+  if (path === 'tabs.activate') {
+    const tabId = nativeTabId(firstArg(args))
+    const handle = currentWindowHandleForTabId(tabId)
+    const activated = setCurrentWindowTabHighlighted(handle, true)
+    return activated === false ? null : currentWindowNativeTabSnapshot(tabId)
+  }
+  if (path === 'tabs.move') {
+    const request = withNativeTabId(args)
+    const index = toNumberValue(request.index)
+    if (index === null) throw new Error('Corona tabs.move requires a numeric index')
+    const handle = currentWindowHandleForTabId(request.tabId as number)
+    currentWebContentsNamespace().moveTabs([handle], { placement: { index } })
+    return currentWindowNativeTabSnapshot(request.tabId as number)
+  }
+  if (path === 'tabs.close') {
+    const tabId = nativeTabId(firstArg(args))
+    const handle = currentWindowHandleForTabId(tabId)
+    const result = await currentWebContentsNamespace().closeTabs([handle], {
+      chromePhase: 'fast-if-no-beforeunload',
+      snapshotMode: 'full',
+      cause: { source: 'extension', label: 'sol-core.tabs.close' },
+    })
+    return result.closedTabIds.includes(handle.id) && !result.blockedTabIds.includes(handle.id)
+  }
+  if (path === 'tabs.duplicate') {
+    const tabId = nativeTabId(firstArg(args))
+    const duplicated = currentWebContentsNamespace().duplicateTab(currentWindowHandleForTabId(tabId))
+    return currentWindowNativeTabSnapshot(duplicated.browserTabId ?? duplicated.id)
+  }
+  if (path === 'tabs.navigate') {
+    const request = withNativeTabId(args)
+    const tabId = request.tabId as number
+    await Promise.resolve(currentWindowHandleForTabId(tabId).loadURL(toStringValue(request.url)))
+    return currentWindowNativeTabSnapshot(tabId)
+  }
+  if (path === 'tabs.reload') {
+    const request = withNativeTabId(args)
+    const tabId = request.tabId as number
+    currentWindowHandleForTabId(tabId).reload({ ignoreCache: request.bypassCache === true })
+    return currentWindowNativeTabSnapshot(tabId)
+  }
+  if (path === 'tabs.goBack') {
+    const tabId = nativeTabId(firstArg(args))
+    currentWindowHandleForTabId(tabId).goBack()
+    return currentWindowNativeTabSnapshot(tabId)
+  }
+  if (path === 'tabs.goForward') {
+    const tabId = nativeTabId(firstArg(args))
+    currentWindowHandleForTabId(tabId).goForward()
+    return currentWindowNativeTabSnapshot(tabId)
+  }
+  if (path === 'tabs.stop') {
+    const tabId = nativeTabId(firstArg(args))
+    currentWindowHandleForTabId(tabId).stop()
+    return currentWindowNativeTabSnapshot(tabId)
+  }
+  if (path === 'tabs.group') {
+    const request = firstArg(args)
+    const tabIds = numberListFromValue(request.tabIds)
+    if (!tabIds.length) return null
+    const groupId = currentWebContentsNamespace().groupTabs(
+      currentWindowHandlesForTabIds(tabIds),
+      currentWindowGroupOptionsFromRequest(request),
+    )
+    rememberCurrentWindowGroupKey(request, groupId)
+    return currentWindowNativeGroupSnapshot(groupId)
+  }
+  if (path === 'tabs.ungroup') {
+    const request = firstArg(args)
+    const groupId = currentWindowGroupIdFromRequest(request)
+    const tabIds = numberListFromValue(request.tabIds)
+    const ungroupTabIds = tabIds.length || groupId === null ? tabIds : currentWindowTabIdsForGroupId(groupId)
+    if (!ungroupTabIds.length) return true
+    return currentWebContentsNamespace().ungroupTabs(currentWindowHandlesForTabIds(ungroupTabIds))
+  }
+  if (path === 'tabs.updateGroup') {
+    const request = firstArg(args)
+    const groupId = currentWindowGroupIdFromRequest(request)
+    if (groupId === null) return null
+    const group = currentWebContentsNamespace().updateTabGroup(
+      groupId,
+      currentWindowGroupPropertiesFromRequest(request),
+    )
+    rememberCurrentWindowGroupKey(request, group.groupId)
+    return currentWindowNativeGroupSnapshot(group.groupId)
+  }
+  if (path === 'tabs.moveGroup') {
+    const request = firstArg(args)
+    const groupId = currentWindowGroupIdFromRequest(request)
+    const index = toNumberValue(request.index)
+    if (groupId === null || index === null) return null
+    const group = currentWebContentsNamespace().moveTabGroup(groupId, index)
+    rememberCurrentWindowGroupKey(request, group.groupId)
+    return currentWindowNativeGroupSnapshot(group.groupId)
+  }
   if (path === 'tabs.getSession') return await nativeBrowser.getSession()
   if (path === 'tabs.getSessionWindow') return await nativeBrowser.getSessionWindow(args[0] as never)
   if (path === 'tabs.getSessionWindows') return await nativeBrowser.getSessionWindows()
@@ -235,16 +533,17 @@ async function invokeTabsPath(path: string, args: unknown[]): Promise<unknown> {
   if (path === 'tabs.update') {
     const request = withNativeTabId(args)
     const tabId = request.tabId as number
-    if (typeof request.url === 'string') await nativeBrowser.navigate({ tabId, url: request.url })
-    if (typeof request.active === 'boolean' && request.active) await nativeBrowser.setActive({ tabId })
-    if (typeof request.pinned === 'boolean') await nativeBrowser.setPinned({ tabId, value: request.pinned })
-    if (typeof request.muted === 'boolean') await nativeBrowser.setMuted({ tabId, value: request.muted })
-    if (typeof request.highlighted === 'boolean') await nativeBrowser.setHighlighted({ tabId, value: request.highlighted })
-    if (typeof request.frozen === 'boolean') await nativeBrowser.setFrozen({ tabId, value: request.frozen })
+    const handle = currentWindowHandleForTabId(tabId)
+    if (typeof request.url === 'string') await Promise.resolve(handle.loadURL(request.url))
+    if (typeof request.active === 'boolean' && request.active) setCurrentWindowTabHighlighted(handle, true)
+    if (typeof request.pinned === 'boolean') currentWebContentsNamespace().setTabPinned(handle, request.pinned)
+    if (typeof request.muted === 'boolean') setCurrentWindowTabMuted(handle, request.muted)
+    if (typeof request.highlighted === 'boolean') setCurrentWindowTabHighlighted(handle, request.highlighted)
+    if (typeof request.frozen === 'boolean') setCurrentWindowTabFrozen(handle, request.frozen)
     if (typeof request.autoDiscardable === 'boolean') {
-      await nativeBrowser.setAutoDiscardable({ tabId, value: request.autoDiscardable })
+      setCurrentWindowTabAutoDiscardable(handle, request.autoDiscardable)
     }
-    return (await nativeBrowser.getTabsSnapshot()).tabs.find((tab) => tab.id === tabId) ?? null
+    return currentWindowNativeTabSnapshot(tabId)
   }
   throw new Error(`Corona tabs method unavailable: ${path}`)
 }
@@ -359,6 +658,26 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: SolCoreSur
       scopedArgs[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
     )
   }
+  if (path === 'agent.resumeAdvice') {
+    return await browserShell.chatTurnResumeAdvice(
+      scopedArgs[0] as Parameters<typeof browserShell.chatTurnResumeAdvice>[0],
+    )
+  }
+  if (path === 'agent.dismissResumeWarning') {
+    return await browserShell.chatResumeWarningDismiss(
+      scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
+    )
+  }
+  if (path === 'agent.getBackgroundTasks') {
+    return await browserShell.chatBackgroundTasksGet(
+      scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTasksGet>[0],
+    )
+  }
+  if (path === 'agent.stopBackgroundTask') {
+    return await browserShell.chatBackgroundTaskStop(
+      scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
+    )
+  }
   if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)
   if (path === 'agent.send') return await browserShell.chatTurnContinue(args[0] as never)
   if (path === 'agent.steer') return await browserShell.chatTurnSteer(args[0] as never)
@@ -423,6 +742,11 @@ export async function invokeSolCoreBrowserShellPath(
   if (profilesReadMethodPaths.has(path) || profilesMutateMethodPaths.has(path)) return await invokeProfilesPath(path, args)
   if (commandsMethodPaths.has(path)) return await invokeCommandsPath(path, args)
   if (workspaceMethodPaths.has(path)) return await invokeWorkspacePath(path, args)
+  if (fsMethodPaths.has(path)) {
+    if (path === 'fs.read') return await browserShell.readTextFile(firstArg(args))
+    if (path === 'fs.list') return await browserShell.listWorkspaceFiles(firstArg(args))
+    throw new Error(`Corona fs method unavailable: ${path}`)
+  }
   if (agentMethodPaths.has(path)) return await invokeAgentPath(path, args, scope)
   if (path === 'projectGit.reportHeightTrace') {
     browserShell.projectGit.reportHeightTrace?.(toRecord(args[0]))
@@ -469,6 +793,21 @@ export async function invokeSolCoreBrowserShellPath(
         scopedArgs[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
       )
     }
+    if (path === 'chat.resumeAdvice') {
+      return await browserShell.chatTurnResumeAdvice(
+        scopedArgs[0] as Parameters<typeof browserShell.chatTurnResumeAdvice>[0],
+      )
+    }
+    if (path === 'chat.dismissResumeWarning') {
+      return await browserShell.chatResumeWarningDismiss(
+        scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
+      )
+    }
+    if (path === 'chat.stopBackgroundTask') {
+      return await browserShell.chatBackgroundTaskStop(
+        scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
+      )
+    }
   }
   throw new Error(`Corona API path is not allowed: ${path}`)
 }
@@ -508,6 +847,12 @@ export function subscribeSolCoreBrowserShellPath(
   }
   if (agentSubscriptionPaths.has(path) || chatSubscriptionPaths.has(path)) {
     if (path === 'agent.onChanged') return () => {}
+    if (path === 'agent.backgroundTasksChanged') {
+      const conversationId = requireChatConversationId(path, scope)
+      return window.browserShell.onChatBackgroundTasksChanged((payload) => {
+        if (payload.conversationId === conversationId) emit(payload)
+      })
+    }
     // Conversation-scoped (no turn id): fires when main starts a turn the
     // renderer didn't request, e.g. a background-task follow-up.
     if (path === 'agent.turnStarted' || path === 'chat.turnStarted') {

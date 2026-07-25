@@ -43,6 +43,7 @@ test('project diff dock state closes when project is cleared or changed', () => 
     initialFilePath: 'src/index.ts',
     projectPath: '/tmp/work',
     projectLabel: 'Work',
+    conversationId: 'conversation-1',
     turnId: 'turn-1',
     turnFiles: [{ path: 'src/index.ts', additions: 1, deletions: 0, diffContent: '+new' }],
   }
@@ -53,10 +54,10 @@ test('project diff dock state closes when project is cleared or changed', () => 
   )
   assert.deepEqual(
     reconcileProjectGitDiffDockStateForProject(openState, null),
-    { open: false, initialFilePath: null, projectPath: null, projectLabel: null, turnId: null, turnFiles: [] },
+    { open: false, initialFilePath: null, projectPath: null, projectLabel: null, conversationId: null, turnId: null, turnFiles: [] },
   )
   assert.deepEqual(
     reconcileProjectGitDiffDockStateForProject(openState, '/tmp/other'),
-    { open: false, initialFilePath: null, projectPath: null, projectLabel: null, turnId: null, turnFiles: [] },
+    { open: false, initialFilePath: null, projectPath: null, projectLabel: null, conversationId: null, turnId: null, turnFiles: [] },
   )
 })

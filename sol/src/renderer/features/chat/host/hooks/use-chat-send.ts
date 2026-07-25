@@ -34,9 +34,16 @@ import {
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
+import {
+  buildChatQuoteContext,
+  type ChatSurfaceQuoteAttachment,
+} from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import {
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { chatSteerBlockReason } from '@renderer/features/chat/host/chat-steer-policy'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import type { BrowserShellChatConversationLabelUpdateOptions } from '../../context/chat-conversations-state'
@@ -57,8 +64,10 @@ interface UseChatSendOptions {
   chatContext: BrowserShellChatContextPayload
   pendingSeed: string | null
   imageAttachments: BrowserShellImageAttachment[]
+  quoteAttachments?: readonly ChatSurfaceQuoteAttachment[]
   pageReferences?: PageReferenceLike[]
   clearAttachments: () => void
+  clearQuoteAttachments?: () => void
   clearPageAttachments?: () => void
   persistInput: (value: string) => void
   resolveAttachedChatPages?: (pageReferences: readonly PageReferenceLike[]) => BrowserChatPageAttachmentSnapshot[]
@@ -72,6 +81,12 @@ interface UseChatSendOptions {
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   clearEditorContent?: () => void
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
+  /**
+   * Pre-submit gate for interactive composer sends (e.g. the stale-resume
+   * warning). Resolving true means the send was held — the composer is left
+   * untouched and the gate's own UI re-dispatches or drops the prepared send.
+   */
+  preSendGate?: (prepared: PreparedChatSend) => Promise<boolean>
 }
 
 /**
@@ -214,6 +229,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         chatContext,
         imageAttachments,
+        quoteAttachments = [],
         pageReferences: currentPageReferences = [],
       } = opts
       const runtime = resolveBrowserShellRuntimeSelectionForModelSelection({
@@ -226,7 +242,12 @@ export function useChatSend(options: UseChatSendOptions): {
       const seededAttachmentsWithData = await persistImageAttachmentDataUrls(
         sendOptions.attachments ?? sendOptions.imageAttachments ?? [],
       )
-      if (!trimmed && imageAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
+      if (
+        !trimmed
+        && imageAttachments.length === 0
+        && seededAttachmentsWithData.length === 0
+        && quoteAttachments.length === 0
+      ) return null
 
       const storedAttachmentsWithData = await materializeImageAttachmentsForSend(imageAttachments)
       const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
@@ -239,7 +260,8 @@ export function useChatSend(options: UseChatSendOptions): {
         attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
       )
       const attachmentNote = buildAttachmentNote(attachmentMetadata)
-      const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
+      const quoteContext = buildChatQuoteContext(quoteAttachments)
+      const combinedMessage = [trimmed, attachmentNote, quoteContext].filter(Boolean).join('\n\n')
       if (!combinedMessage) return null
 
       const { tabMentions } = partitionMentionContexts(mentionContexts)
@@ -278,7 +300,7 @@ export function useChatSend(options: UseChatSendOptions): {
 
       return {
         text: combinedMessage,
-        displayText: trimmed || attachmentNote || 'Attachment',
+        displayText: trimmed || attachmentNote || (quoteContext ? 'Quote' : 'Attachment'),
         metadata: messageMetadata,
         runtime,
         body: {
@@ -373,6 +395,7 @@ export function useChatSend(options: UseChatSendOptions): {
         hasPrepareSend: Boolean(prepareSend),
       })
       markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
+      const sendStartedAtMs = Date.now()
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
           body: prepared.body,
@@ -381,6 +404,31 @@ export function useChatSend(options: UseChatSendOptions): {
       } else {
         await sendMessage(input, { body: prepared.body })
       }
+      // Post-send invariant: a resolved send must leave the transcript ending
+      // on agent output (the assistant message is only created once real
+      // chunks arrive). Ending on the just-sent user message is the field
+      // signature of "my message shows but nothing responded" — a turn that
+      // died without events, delivery that never reached this renderer, or a
+      // send that raced into a dying turn. A user stop before first output
+      // also lands here (elapsedMs disambiguates).
+      const messagesAfterSend = BrowserShellStreamingSessionService.getMessages(
+        chatContext.identity.scopeId,
+        chatContext.identity.sessionId,
+      )
+      const lastMessage = messagesAfterSend[messagesAfterSend.length - 1]
+      if (!lastMessage || lastMessage.role === 'user') {
+        warnChatSend('chat-send:completed-without-agent-output', {
+          scopeId: chatContext.identity.scopeId,
+          sessionId: chatContext.identity.sessionId,
+          conversationId: activeConversation.conversation.id,
+          provider: stampedRuntime.provider,
+          model: stampedRuntime.model,
+          messageCount: messagesAfterSend.length,
+          lastMessageRole: lastMessage?.role ?? null,
+          textLength: prepared.text.length,
+          elapsedMs: Date.now() - sendStartedAtMs,
+        })
+      }
       return true
     },
     [optionsRef],
@@ -388,6 +436,10 @@ export function useChatSend(options: UseChatSendOptions): {
 
   const handleSteerPrepared = React.useCallback(
     async (prepared: PreparedChatSend): Promise<boolean> => {
+      // Files, mentions, and page snapshots cannot be added safely to an
+      // already-running native harness turn. Report "not steered" so the
+      // caller keeps the complete prepared payload in the host queue.
+      if (chatSteerBlockReason(prepared.body)) return false
       const opts = optionsRef.current
       const {
         session: { steerMessage },
@@ -421,6 +473,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         session: { isStreaming },
         clearAttachments,
+        clearQuoteAttachments,
         clearEditorContent,
         clearPageAttachments,
         persistInput,
@@ -430,9 +483,13 @@ export function useChatSend(options: UseChatSendOptions): {
       const prepared = await prepareSendText(text, mentionContexts, sendOptions)
       if (!prepared) return
 
+      // Held by a pre-submit gate (composer untouched); its card takes over.
+      if (opts.preSendGate && await opts.preSendGate(prepared).catch(() => false)) return
+
       persistInput('')
       clearEditorContent?.()
       clearAttachments()
+      clearQuoteAttachments?.()
       clearPageAttachments?.()
       await handleSendPrepared(prepared)
     },
@@ -460,6 +517,7 @@ export function useChatSend(options: UseChatSendOptions): {
         opts.persistInput('')
         opts.clearEditorContent?.()
         opts.clearAttachments()
+        opts.clearQuoteAttachments?.()
         opts.clearPageAttachments?.()
       }
       return steered

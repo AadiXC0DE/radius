@@ -26,32 +26,62 @@ import {
 import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import { normalizeTerminalCliAppId, type TerminalCliAppId } from '@shared/terminal/cli-apps'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
+  extractClientMessageIdFromPayload,
+  extractDisplayTextFromPayload,
   extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
+  extractTabAttachmentsFromPayload,
   markUrlHandledOnce,
   shouldSkipDuplicateMessage as shouldSkipDuplicateMessageImpl,
   type DedupeWindowState,
   type HandledUrlsState,
 } from './newtab-command-table'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import {
+  recordBenchmarkDuration,
+  recordBenchmarkEvent,
+} from '@renderer/features/tabs/lib/benchmark-diagnostics'
+
+const NEWTAB_COMMAND_DEBUG_LOGS = import.meta.env?.VITE_NEWTAB_COMMAND_DEBUG_LOGS === '1'
+
+function performanceNow(): number {
+  return globalThis.performance?.now?.() ?? Date.now()
+}
+
+function logNewtabCommandDebug(message: string, detail?: unknown): void {
+  if (!NEWTAB_COMMAND_DEBUG_LOGS) return
+  if (detail === undefined) {
+    console.info(message)
+    return
+  }
+  console.info(message, detail)
+}
 
 export interface NewtabCommandHandlerState
   extends DedupeWindowState,
     HandledUrlsState {
   handledDefaultBrowserRequestIds?: Set<string>
+  handledStartChatClientMessageIds?: Set<string>
 }
 
 interface NewtabCommandCallbacks {
   activeWebContents: WebContentsHandle
   state: NewtabCommandHandlerState
   onOpenUrl: (url: string, options?: { fullscreen?: boolean }) => void
+  onOpenUrlInTab: (url: string) => void
   onOpenUrlInSplit: (url: string) => void
   onCloseBrowserTab: (request: { browserTabId: number }) => void
   onTerminalCommandRunningChanged: (request: { browserTabId: number; running: boolean }) => void
+  onTerminalDisplayChanged: (request: {
+    browserTabId: number
+    title: string | null
+    cliAppId: TerminalCliAppId | null
+  }) => void
   onTerminalFocusChanged: (request: { browserTabId: number; focused: boolean }) => void
   onStartChat: (request: NewtabStartChatRequest) => void
   onAttachFiles: (request: { browserTabId: number }) => void
@@ -108,10 +138,22 @@ function waitForNewtabInternalPageMessageBridge(
   wc: NewtabHostWebContents,
   options: NewtabCommandSubscribeOptions,
 ): Promise<void> {
-  if (typeof wc.internalPages?.onMessage === 'function') return Promise.resolve()
+  const waitStartedAtMs = performanceNow()
+  const webContentsId = (wc as { id?: number }).id ?? null
+  if (typeof wc.internalPages?.onMessage === 'function') {
+    recordBenchmarkDuration('newtabCommand.bridgeWait.alreadyReady', waitStartedAtMs, {
+      webContentsId,
+    })
+    return Promise.resolve()
+  }
 
   const { signal } = options
   const timeoutMs = options.bridgeWaitTimeoutMs ?? NEWTAB_INTERNAL_PAGE_BRIDGE_WAIT_TIMEOUT_MS
+  recordBenchmarkEvent('newtabCommand.bridgeWait.start', {
+    timeoutMs,
+    webContentsId,
+    webContentsUrl: (wc as { url?: string }).url ?? null,
+  })
 
   return new Promise((resolve, reject) => {
     let settled = false
@@ -132,10 +174,16 @@ function waitForNewtabInternalPageMessageBridge(
 
     const resolveIfBridgeReady = (): boolean => {
       if (signal?.aborted) {
+        recordBenchmarkDuration('newtabCommand.bridgeWait.aborted', waitStartedAtMs, {
+          webContentsId,
+        })
         settle(() => reject(newtabSubscriptionAbortError()))
         return true
       }
       if (typeof wc.internalPages?.onMessage !== 'function') return false
+      recordBenchmarkDuration('newtabCommand.bridgeWait.resolved', waitStartedAtMs, {
+        webContentsId,
+      })
       settle(() => resolve())
       return true
     }
@@ -143,24 +191,53 @@ function waitForNewtabInternalPageMessageBridge(
     const refreshThenCheck = () => {
       if (resolveIfBridgeReady()) return
       if (typeof wc.internalPages?.refreshInfo !== 'function') return
+      const refreshStartedAtMs = performanceNow()
+      recordBenchmarkEvent('newtabCommand.bridgeWait.refreshInfo.start', {
+        webContentsId,
+      })
       void wc.internalPages.refreshInfo()
         .then(() => {
+          recordBenchmarkDuration('newtabCommand.bridgeWait.refreshInfo.result', refreshStartedAtMs, {
+            webContentsId,
+          })
           resolveIfBridgeReady()
         })
         .catch(() => {
+          recordBenchmarkDuration('newtabCommand.bridgeWait.refreshInfo.failed', refreshStartedAtMs, {
+            webContentsId,
+          })
           resolveIfBridgeReady()
         })
     }
 
     if (typeof wc.internalPages?.whenReady === 'function') {
+      const whenReadyStartedAtMs = performanceNow()
+      recordBenchmarkEvent('newtabCommand.bridgeWait.whenReady.start', {
+        webContentsId,
+      })
       void wc.internalPages.whenReady()
-        .then(refreshThenCheck)
-        .catch(refreshThenCheck)
+        .then(() => {
+          recordBenchmarkDuration('newtabCommand.bridgeWait.whenReady.result', whenReadyStartedAtMs, {
+            webContentsId,
+          })
+          refreshThenCheck()
+        })
+        .catch(() => {
+          recordBenchmarkDuration('newtabCommand.bridgeWait.whenReady.failed', whenReadyStartedAtMs, {
+            webContentsId,
+          })
+          refreshThenCheck()
+        })
     }
 
     if (typeof wc.observeState === 'function') {
       const unsubscribe = wc.observeState((state) => {
-        if (state.ready === true) refreshThenCheck()
+        if (state.ready === true) {
+          recordBenchmarkEvent('newtabCommand.bridgeWait.observeStateReady', {
+            webContentsId,
+          })
+          refreshThenCheck()
+        }
       })
       if (settled) unsubscribe()
       else cleanups.push(unsubscribe)
@@ -177,6 +254,10 @@ function waitForNewtabInternalPageMessageBridge(
 
     if (Number.isFinite(timeoutMs) && timeoutMs >= 0) {
       const timeoutId = setTimeout(() => {
+        recordBenchmarkDuration('newtabCommand.bridgeWait.timeout', waitStartedAtMs, {
+          timeoutMs,
+          webContentsId,
+        })
         settle(() => reject(newtabSubscriptionTimeoutError()))
       }, timeoutMs)
       if (settled) clearTimeout(timeoutId)
@@ -199,9 +280,11 @@ const PAGE_MESSAGE_CHANNELS = [
   'chat:remove-project',
   'chat:select-recent-project',
   'newtab:open-url',
+  'newtab:open-url-in-tab',
   'newtab:open-url-in-split',
   'terminal:close-browser-tab',
   'terminal:command-running-changed',
+  'terminal:display-changed',
   'terminal:focus-changed',
   'newtab:start-chat',
   'newtab:attach-files',
@@ -225,9 +308,11 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     activeWebContents,
     state,
     onOpenUrl,
+    onOpenUrlInTab,
     onOpenUrlInSplit,
     onCloseBrowserTab,
     onTerminalCommandRunningChanged,
+    onTerminalDisplayChanged,
     onTerminalFocusChanged,
     onStartChat,
     onAttachFiles,
@@ -261,6 +346,14 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     if (url) onOpenUrlInSplit(resolveInternalPageAlias(url))
   }
 
+  const handleOpenUrlInTab = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const duplicate = shouldSkipDuplicateMessage('newtab:open-url-in-tab', rawPayload)
+    const url = String(payload?.url || '')
+    if (duplicate) return
+    if (url) onOpenUrlInTab(resolveInternalPageAlias(url))
+  }
+
   const handleCloseBrowserTab = (rawPayload: unknown) => {
     const duplicate = shouldSkipDuplicateMessage('terminal:close-browser-tab', rawPayload)
     if (duplicate) return
@@ -285,6 +378,16 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     })
   }
 
+  const handleTerminalDisplayChanged = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const title = typeof payload?.title === 'string' ? payload.title.trim() : ''
+    onTerminalDisplayChanged({
+      browserTabId: activeWebContents.id,
+      title: title || null,
+      cliAppId: normalizeTerminalCliAppId(payload?.cliAppId),
+    })
+  }
+
   const handleStartChat = (rawPayload: unknown) => {
     const rawPagePayload = toPageMessagePayload(rawPayload)
     const prompt = String(rawPagePayload?.prompt || '').trim()
@@ -300,6 +403,21 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const mentionContexts = extractMentionContextsFromPayload(rawPagePayload)
       const htmlContent = extractHtmlContentFromPayload(rawPagePayload)
       const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
+      const clientMessageId = extractClientMessageIdFromPayload(rawPagePayload)
+      const displayText = extractDisplayTextFromPayload(rawPagePayload)
+      const tabAttachments = extractTabAttachmentsFromPayload(rawPagePayload)
+      if (clientMessageId) {
+        const handledIds = state.handledStartChatClientMessageIds ?? new Set<string>()
+        state.handledStartChatClientMessageIds = handledIds
+        if (handledIds.has(clientMessageId)) {
+          logChatSendDebug('newtab-command:typed-start-chat-deduped-by-client-id', {
+            browserTabId: activeWebContents.id,
+            clientMessageId,
+          })
+          return
+        }
+        handledIds.add(clientMessageId)
+      }
       // Dedupe on everything except imageAttachments — their data URLs are
       // too large to stringify into the key.
       const payload = {
@@ -332,6 +450,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         mentionContexts,
         htmlContent,
         imageAttachments,
+        ...(clientMessageId ? { clientMessageId } : {}),
+        ...(displayText ? { displayText } : {}),
+        ...(tabAttachments?.length ? { tabAttachments } : {}),
       })
     }
   }
@@ -382,19 +503,39 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   const handleReady = () => {
     if (readyNotified) return
     readyNotified = true
+    recordBenchmarkEvent('newtabCommand.ready', {
+      webContentsId: activeWebContents.id,
+      webContentsUrl: activeWebContents.url,
+    })
     onReady({ browserTabId: activeWebContents.id })
   }
 
   const postDefaultBrowserStatus = (status: DefaultBrowserStatus) => {
-    console.info('[browser-shell:newtab-command] default-browser status response', status)
+    logNewtabCommandDebug('[browser-shell:newtab-command] default-browser status response', status)
     fanOutInternalPageMessage(typed, 'newtab:default-browser-status', status)
   }
 
   const handleDefaultBrowserStatusRequest = () => {
-    console.info('[browser-shell:newtab-command] default-browser status request')
+    logNewtabCommandDebug('[browser-shell:newtab-command] default-browser status request')
+    const statusStartedAtMs = performanceNow()
+    recordBenchmarkEvent('newtabCommand.defaultBrowserStatus.request', {
+      webContentsId: activeWebContents.id,
+      webContentsUrl: activeWebContents.url,
+    })
     void Promise.resolve(onDefaultBrowserStatusRequest())
-      .then(postDefaultBrowserStatus)
+      .then((status) => {
+        recordBenchmarkDuration('newtabCommand.defaultBrowserStatus.result', statusStartedAtMs, {
+          canPrompt: status.canPrompt,
+          isDefault: status.isDefault,
+          webContentsId: activeWebContents.id,
+        })
+        postDefaultBrowserStatus(status)
+      })
       .catch((error: unknown) => {
+        recordBenchmarkDuration('newtabCommand.defaultBrowserStatus.failed', statusStartedAtMs, {
+          error: error instanceof Error ? error.message : String(error),
+          webContentsId: activeWebContents.id,
+        })
         console.warn('[browser-shell] failed to read default browser status', error)
       })
   }
@@ -409,7 +550,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const handledRequestIds = state.handledDefaultBrowserRequestIds ?? new Set<string>()
       state.handledDefaultBrowserRequestIds = handledRequestIds
       if (handledRequestIds.has(requestId)) {
-        console.info('[browser-shell:newtab-command] default-browser set request deduped', {
+        logNewtabCommandDebug('[browser-shell:newtab-command] default-browser set request deduped', {
           browserTabId: activeWebContents.id,
           url: activeWebContents.url,
           requestId,
@@ -425,7 +566,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       requestId ? { requestId } : {},
     )
     if (duplicate) {
-      console.info('[browser-shell:newtab-command] default-browser set request deduped', {
+      logNewtabCommandDebug('[browser-shell:newtab-command] default-browser set request deduped', {
         browserTabId: activeWebContents.id,
         url: activeWebContents.url,
         requestId: requestId || null,
@@ -433,15 +574,37 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       })
       return
     }
-    console.info('[browser-shell:newtab-command] default-browser set request', {
+    logNewtabCommandDebug('[browser-shell:newtab-command] default-browser set request', {
       browserTabId: activeWebContents.id,
       url: activeWebContents.url,
       requestId: requestId || null,
       source,
     })
+    const setStartedAtMs = performanceNow()
+    recordBenchmarkEvent('newtabCommand.defaultBrowserSet.request', {
+      requestId: requestId || null,
+      source,
+      webContentsId: activeWebContents.id,
+      webContentsUrl: activeWebContents.url,
+    })
     void Promise.resolve(onSetDefaultBrowser())
-      .then(postDefaultBrowserStatus)
+      .then((status) => {
+        recordBenchmarkDuration('newtabCommand.defaultBrowserSet.result', setStartedAtMs, {
+          canPrompt: status.canPrompt,
+          isDefault: status.isDefault,
+          requestId: requestId || null,
+          source,
+          webContentsId: activeWebContents.id,
+        })
+        postDefaultBrowserStatus(status)
+      })
       .catch((error: unknown) => {
+        recordBenchmarkDuration('newtabCommand.defaultBrowserSet.failed', setStartedAtMs, {
+          error: error instanceof Error ? error.message : String(error),
+          requestId: requestId || null,
+          source,
+          webContentsId: activeWebContents.id,
+        })
         console.warn('[browser-shell] failed to request default browser status', error)
       })
   }
@@ -458,9 +621,11 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'chat:remove-project': handleChatRemoveProject,
     'chat:select-recent-project': handleSelectRecentProject,
     'newtab:open-url': handleOpenUrl,
+    'newtab:open-url-in-tab': handleOpenUrlInTab,
     'newtab:open-url-in-split': handleOpenUrlInSplit,
     'terminal:close-browser-tab': handleCloseBrowserTab,
     'terminal:command-running-changed': handleTerminalCommandRunningChanged,
+    'terminal:display-changed': handleTerminalDisplayChanged,
     'terminal:focus-changed': handleTerminalFocusChanged,
     'newtab:start-chat': handleStartChat,
     'newtab:attach-files': handleAttachFiles,
@@ -534,12 +699,27 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     },
 
     async subscribe(options: NewtabCommandSubscribeOptions = {}): Promise<() => void> {
+      const subscribeStartedAtMs = performanceNow()
+      recordBenchmarkEvent('newtabCommand.handler.subscribe.start', {
+        webContentsId: activeWebContents.id,
+        webContentsUrl: activeWebContents.url,
+      })
       const unsubscribers: Array<() => void> = []
       let cleanedUp = false
       const cleanup = () => {
         if (cleanedUp) return
         cleanedUp = true
+        const cleanupStartedAtMs = performanceNow()
+        recordBenchmarkEvent('newtabCommand.handler.subscribe.cleanup', {
+          listenerCount: unsubscribers.length,
+          webContentsId: activeWebContents.id,
+          webContentsUrl: activeWebContents.url,
+        })
         for (const unsubscribe of unsubscribers) unsubscribe()
+        recordBenchmarkDuration('newtabCommand.handler.subscribe.cleanup.total', cleanupStartedAtMs, {
+          listenerCount: unsubscribers.length,
+          webContentsId: activeWebContents.id,
+        })
       }
 
       let typedMessageBridgeAttached = false
@@ -556,16 +736,40 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         }) as EventListener
         rawWebContents.addEventListener('ipc-message', onRawIpcMessage)
         unsubscribers.push(() => rawWebContents.removeEventListener?.('ipc-message', onRawIpcMessage))
+        recordBenchmarkEvent('newtabCommand.handler.subscribe.rawIpcAttached', {
+          webContentsId: activeWebContents.id,
+        })
       }
 
       try {
-        try {
-          await typed.internalPages?.refreshInfo?.()
-        } catch (error: unknown) {
-          console.warn('[browser-shell] refresh internal page info failed', error)
+        if (typeof typed.internalPages?.onMessage !== 'function') {
+          try {
+            const refreshStartedAtMs = performanceNow()
+            await typed.internalPages?.refreshInfo?.()
+            recordBenchmarkDuration('newtabCommand.handler.subscribe.refreshInfo', refreshStartedAtMs, {
+              hasInternalPages: Boolean(typed.internalPages),
+              webContentsId: activeWebContents.id,
+            })
+          } catch (error: unknown) {
+            recordBenchmarkEvent('newtabCommand.handler.subscribe.refreshInfoFailed', {
+              error: error instanceof Error ? error.message : String(error),
+              webContentsId: activeWebContents.id,
+            })
+            console.warn('[browser-shell] refresh internal page info failed', error)
+          }
+        } else {
+          recordBenchmarkEvent('newtabCommand.handler.subscribe.refreshInfoSkipped', {
+            hasInfo: Boolean(typed.internalPages.getInfo?.()),
+            reason: 'on-message-ready',
+            webContentsId: activeWebContents.id,
+          })
         }
 
+        const bridgeWaitStartedAtMs = performanceNow()
         await waitForNewtabInternalPageMessageBridge(typed, options)
+        recordBenchmarkDuration('newtabCommand.handler.subscribe.bridgeWait', bridgeWaitStartedAtMs, {
+          webContentsId: activeWebContents.id,
+        })
         throwIfSubscriptionAborted(options.signal)
 
         const internalPages = typed.internalPages
@@ -573,18 +777,36 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
           throw new Error('[browser-shell] newtab internal-page message bridge was not available after ready')
         }
 
+        const listenerAttachStartedAtMs = performanceNow()
         for (const channel of PAGE_MESSAGE_CHANNELS) {
           const handler = messageHandlersByChannel[channel]
           const unsubscribe = internalPages.onMessage(channel, handler)
           if (typeof unsubscribe === 'function') unsubscribers.push(unsubscribe)
         }
+        recordBenchmarkDuration('newtabCommand.handler.subscribe.listenersAttached', listenerAttachStartedAtMs, {
+          channelCount: PAGE_MESSAGE_CHANNELS.length,
+          listenerCount: unsubscribers.length,
+          webContentsId: activeWebContents.id,
+        })
         typedMessageBridgeAttached = true
         if (shouldNotifyReadyAfterBridgeAttach(typed)) {
+          recordBenchmarkEvent('newtabCommand.handler.subscribe.readyCatchup', {
+            webContentsId: activeWebContents.id,
+            webContentsUrl: activeWebContents.url,
+          })
           handleReady()
         }
 
+        recordBenchmarkDuration('newtabCommand.handler.subscribe.total', subscribeStartedAtMs, {
+          listenerCount: unsubscribers.length,
+          webContentsId: activeWebContents.id,
+        })
         return cleanup
       } catch (error) {
+        recordBenchmarkDuration('newtabCommand.handler.subscribe.failed', subscribeStartedAtMs, {
+          error: error instanceof Error ? error.message : String(error),
+          webContentsId: activeWebContents.id,
+        })
         cleanup()
         throw error
       }

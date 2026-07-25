@@ -32,6 +32,7 @@ type DefaultBrowserUrlHandlers = {
 }
 
 const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
+const DEFAULT_BROWSER_DEBUG_LOGS = process.env.SOL_DEFAULT_BROWSER_DEBUG_LOGS === '1'
 const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
 
 let defaultBrowserDebugServer: Server | null = null
@@ -52,7 +53,9 @@ function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, un
   }
   defaultBrowserDebugEvents.push(entry)
   if (defaultBrowserDebugEvents.length > 80) defaultBrowserDebugEvents.shift()
-  console.info('[browser-shell:default-browser]', event, detail)
+  if (DEFAULT_BROWSER_DEBUG_LOGS || DEFAULT_BROWSER_DEBUG_PORT > 0) {
+    console.info('[browser-shell:default-browser]', event, detail)
+  }
 }
 
 function describeDefaultBrowserRuntime(): Record<string, unknown> {

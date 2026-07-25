@@ -9,6 +9,7 @@ import {
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
+import { TabsSidebarTabChromeLayout } from '@renderer/features/tabs/components/tabs-sidebar-tab-chrome-layout'
 import {
   getBrowserTabChromeDiffStats,
   getBrowserTabChromeTitle,
@@ -17,6 +18,10 @@ import {
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import {
+  sidebarRowDraggedLeafTabIds,
+  sidebarRowIsReordering,
+} from '@renderer/features/tabs/lib/sidebar-row-drag-state'
 import { sidebarRowDerivedStateEqual } from '@renderer/features/tabs/lib/sidebar-row-memo'
 import { resolveSidebarCloseTabId } from '@renderer/features/tabs/lib/sidebar-tab-groups'
 import {
@@ -61,6 +66,7 @@ type GroupTabRowDerivedState = {
   isTabDragInProgress: boolean
   isTornOut: boolean
   isVisuallyHovered: boolean
+  splitDraggedLeafTabIds: ReadonlySet<number> | null
   splitEditingTabTitle: TabsSidebarEditingTabTitle | null
   splitLeafTabs: readonly (BrowserTab | undefined)[] | null
   visibleActiveCellId: string | null
@@ -80,10 +86,13 @@ function deriveGroupTabRowState(
     ? getTabSlotVisibleActiveState(leaves, state)
     : null
   const wholeGroupIsDragging = state.draggingGroupVisual?.groupId === item.group.id
+  const containsLeafTabId = (tabId: number | null | undefined) =>
+    typeof tabId === 'number' &&
+    leaves.some((leaf) => leaf.tabId === tabId)
   return {
     closeTabId: resolveSidebarCloseTabId(leaves, state.activeCellId, state.activeTabId, tab.tabId),
     editingTitleValue:
-      state.editingTabTitle?.tabId === tab.tabId
+      !isSplit && state.editingTabTitle?.tabId === tab.tabId
         ? state.editingTabTitle.value
         : null,
     groupBackgroundIsHovered:
@@ -93,15 +102,16 @@ function deriveGroupTabRowState(
       wholeGroupIsDragging && state.draggingGroupVisual ? state.draggingGroupVisual.offsetY : 0,
     isActive: isTabSlotEntryVisiblyActive(leaves, state),
     isAgentClaimed: leaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId)),
-    isDraggingTab: state.draggingTabId === tab.tabId,
+    isDraggingTab: containsLeafTabId(state.draggingTabId),
     isNormalGroupDragPreview: state.normalGroupDragPreviewGroupId === item.group.id,
-    isReordering: state.reorderingTabId === tab.tabId,
+    isReordering: sidebarRowIsReordering(item.entry, state),
     isSwitcherHighlighted: leaves.some(
       (leaf) => state.tabSwitcherHighlightedTabId === leaf.tabId,
     ),
     isTabDragInProgress: state.isTabDragInProgress,
-    isTornOut: state.tornOutTabId === tab.tabId,
-    isVisuallyHovered: state.popoverPreviewTabId === tab.tabId,
+    isTornOut: containsLeafTabId(state.tornOutTabId),
+    isVisuallyHovered: containsLeafTabId(state.popoverPreviewTabId),
+    splitDraggedLeafTabIds: sidebarRowDraggedLeafTabIds(item.entry, state),
     splitEditingTabTitle:
       isSplit &&
       state.editingTabTitle &&
@@ -175,6 +185,7 @@ function TabsSidebarGroupTabRowComponent({
           data-hovered={!derived.isTabDragInProgress && derived.isVisuallyHovered ? 'true' : 'false'}
           data-in-group="true"
           data-switcher-highlighted={derived.isSwitcherHighlighted ? 'true' : undefined}
+          data-tab-id={groupTab.tabId}
           onMouseEnter={(event) => {
             actions.tabMouseEnter(event.currentTarget, groupTab, {
               items: splitPreviewItems,
@@ -200,6 +211,7 @@ function TabsSidebarGroupTabRowComponent({
             <TabsSidebarSplitSegments
               activeCellId={derived.visibleActiveCellId}
               activeTabId={derived.visibleActiveTabId}
+              draggedLeafTabIds={derived.splitDraggedLeafTabIds}
               leaves={groupSlotLeaves}
               onCloseSplitTab={actions.closeTab}
               onCancelSplitTabTitleEdit={actions.cancelEditingTabTitle}
@@ -211,9 +223,14 @@ function TabsSidebarGroupTabRowComponent({
               onSplitTabElementRef={refs.setTabElementRef}
               onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
               onSplitTabPointerDown={(tabId, cellId, event) => {
+                // Grabbing any split segment drags the WHOLE split row as one
+                // unit (draggedTabIds defaults to every leaf); the clicked
+                // leaf only drives selection/cell focus. dragTabId stays the
+                // primary leaf so row keying matches the slot. A per-leaf
+                // drag affordance can opt back into draggedTabIds: [tabId]
+                // later (e.g. behind a modifier).
                 dragHandlers.groupTabPointerDown(event, item.group, groupEntry, {
-                  draggedTabIds: [tabId],
-                  dragTabId: tabId,
+                  dragTabId: groupEntry.tab.tabId,
                   selectTab: {
                     tabId,
                     options: { focusedCellId: cellId },
@@ -224,18 +241,19 @@ function TabsSidebarGroupTabRowComponent({
               editingTabTitle={derived.splitEditingTabTitle}
             />
           ) : (
-            <>
-              <span className="tabs-sidebar__favicon-cluster">
-                <SidebarFavicon src={groupFavicon} />
-                <SidebarAudioIndicator
-                  audible={groupTab.audible === true}
-                  muted={groupTab.muted === true}
-                  onToggleMuted={() => actions.toggleTabMuted(groupTab.tabId, groupTab.muted === true)}
-                />
-                <SidebarTerminalCommandIndicator tabId={groupTab.tabId} />
-              </span>
-              <span className="tabs-sidebar__title-cluster">
-                {derived.editingTitleValue !== null ? (
+            <TabsSidebarTabChromeLayout
+              leading={(
+                <>
+                  <SidebarFavicon src={groupFavicon} />
+                  <SidebarAudioIndicator
+                    audible={groupTab.audible === true}
+                    muted={groupTab.muted === true}
+                    onToggleMuted={() => actions.toggleTabMuted(groupTab.tabId, groupTab.muted === true)}
+                  />
+                  <SidebarTerminalCommandIndicator tabId={groupTab.tabId} />
+                </>
+              )}
+              title={derived.editingTitleValue !== null ? (
                   <TabTitleInlineEditor
                     ariaLabel="Tab name"
                     className="tabs-sidebar__title tabs-sidebar__title-input"
@@ -253,25 +271,22 @@ function TabsSidebarGroupTabRowComponent({
                     title={groupTabTitle}
                   />
                 )}
-              </span>
-            </>
-          )}
-          {!groupIsSplit && (
-            <span className="tabs-sidebar__trailing-status">
-              <button
-                type="button"
-                className="tabs-sidebar__close"
-                onPointerDown={(event) => {
-                  event.stopPropagation()
-                }}
-                onClick={(event) => {
-                  actions.closeTab(derived.closeTabId, event)
-                }}
-                aria-label="Close tab"
-              >
-                <SidebarCloseIcon />
-              </button>
-            </span>
+              trailing={(
+                <button
+                  type="button"
+                  className="tabs-sidebar__close"
+                  onPointerDown={(event) => {
+                    event.stopPropagation()
+                  }}
+                  onClick={(event) => {
+                    actions.closeTab(derived.closeTabId, event)
+                  }}
+                  aria-label="Close tab"
+                >
+                  <SidebarCloseIcon />
+                </button>
+              )}
+            />
           )}
         </div>
       )}

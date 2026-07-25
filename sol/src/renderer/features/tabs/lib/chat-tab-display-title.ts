@@ -1,6 +1,6 @@
 import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
-import { parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
-import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/index.ts'
+import { parseFileViewerPageUrl, parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
+import { parseSolCoreSurfaceUrl } from '../../../../shared/sol-core-surfaces/index.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
 
 import {
@@ -50,6 +50,8 @@ export type ChatAddressBarDisplayMetadata = {
 
 export type { ChatTabConversationMatch }
 
+export const DEFAULT_PROJECT_GIT_DIFF_CHROME_TITLE = 'Diffs'
+
 type ProjectGitDiffTabStats = {
   additions: number
   deletions: number
@@ -69,7 +71,7 @@ function parseProjectGitDiffTabDisplayUrl(rawUrl: string | undefined | null): Pr
   if (!rawUrl) return null
 
   try {
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const solCoreSurface = parseSolCoreSurfaceUrl(rawUrl)
     if (solCoreSurface?.surfaceName === 'diffs') return {}
 
     const url = new URL(rawUrl)
@@ -116,6 +118,30 @@ function getFolderName(path: string | null | undefined): string | null {
   const normalized = path?.trim().replace(/[\\/]+$/, '')
   if (!normalized) return null
   return normalized.split(/[\\/]/).pop() || normalized
+}
+
+function getFileName(path: string | null | undefined): string | null {
+  const normalized = path?.trim().replace(/[\\/]+$/u, '')
+  if (!normalized) return null
+  return normalized.split(/[\\/]/u).pop() || normalized
+}
+
+function normalizeFilePathForDisplay(path: string | null | undefined): string | null {
+  const normalized = path?.trim().replace(/\\/gu, '/').replace(/\/+$/u, '')
+  return normalized || null
+}
+
+function getFileViewerDisplayPath(filePath: string, workspacePath: string | null | undefined): string {
+  const normalizedFilePath = normalizeFilePathForDisplay(filePath) ?? filePath
+  const normalizedWorkspacePath = normalizeFilePathForDisplay(workspacePath)
+  if (!normalizedWorkspacePath) return normalizedFilePath
+
+  const workspacePrefix = `${normalizedWorkspacePath}/`
+  if (normalizedFilePath.startsWith(workspacePrefix)) {
+    return normalizedFilePath.slice(workspacePrefix.length) || normalizedFilePath
+  }
+
+  return normalizedFilePath
 }
 
 function getProjectLabelFromExtras(extras: ChatTabDisplayExtras | undefined): string | null {
@@ -248,9 +274,25 @@ export function deriveProjectGitDiffTabDisplayMetadata(
   const diffStats = normalizeProjectGitDiffTabStats(state.diffStatsByTabId?.[tabId]) ??
     sumProjectGitDiffTurnFileStats(diffUrl.turnFiles)
   return {
-    displayTitle: formatProjectGitDiffTabDisplayTitle(diffStats),
+    displayTitle: diffStats
+      ? formatProjectGitDiffTabDisplayTitle(diffStats)
+      : DEFAULT_PROJECT_GIT_DIFF_CHROME_TITLE,
     displayTitleSource: 'diff',
-    diffStats: diffStats ?? null,
+    ...(diffStats ? { diffStats } : {}),
+  }
+}
+
+export function deriveFileViewerTabDisplayMetadata(
+  rawUrl: string | undefined | null,
+): BrowserTabDisplayMetadata | null {
+  const filePage = parseFileViewerPageUrl(rawUrl)
+  if (!filePage) return null
+  const fileName = getFileName(filePage.filePath) ?? 'File'
+  const displayPath = getFileViewerDisplayPath(filePage.filePath, filePage.workspacePath)
+  return {
+    displayTitle: filePage.line ? `${fileName}:${filePage.line}` : fileName,
+    displayTitleSource: 'file',
+    hoverPreviewText: displayPath,
   }
 }
 
