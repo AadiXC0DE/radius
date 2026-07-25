@@ -1129,18 +1129,25 @@ export default function NewTab() {
 
               {showBranchControl && currentBranch ? (
                 <div className="newtab-menu-anchor">
-                  <button
-                    ref={branchTriggerRef}
-                    type="button"
-                    className="newtab-bottom-control"
-                    onClick={toggleBranchMenu}
-                    aria-expanded={activeMenu === 'branch'}
-                    aria-haspopup="menu"
+                  <Tooltip
+                    title={currentBranch}
+                    anchorRef={branchTriggerRef}
+                    placement="above"
+                    wrapLongTitle
                   >
-                    <GitBranch size={15} strokeWidth={1.8} />
-                    <span>{currentBranch}</span>
-                    <ChevronDown size={14} strokeWidth={1.8} />
-                  </button>
+                    <button
+                      ref={branchTriggerRef}
+                      type="button"
+                      className="newtab-bottom-control newtab-branch-control"
+                      onClick={toggleBranchMenu}
+                      aria-expanded={activeMenu === 'branch'}
+                      aria-haspopup="menu"
+                    >
+                      <GitBranch size={15} strokeWidth={1.8} />
+                      <span>{currentBranch}</span>
+                      <ChevronDown size={14} strokeWidth={1.8} />
+                    </button>
+                  </Tooltip>
                   <ProjectGitBranchMenuPortal
                     isOpen={activeMenu === 'branch'}
                     triggerRef={branchTriggerRef}

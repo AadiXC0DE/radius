@@ -23,6 +23,18 @@ const chatBranchDropdownPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-branch-dropdown.tsx',
 )
+const projectGitBranchMenuPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/project-git/components/project-git-branch-menu.tsx',
+)
+const nativeTooltipPath = join(
+  import.meta.dirname,
+  '../../src/renderer/components/native-tooltip.tsx',
+)
+const projectGitBranchMenuPortalPath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/newtab/components/project-git-branch-menu-portal.tsx',
+)
 const chatSurfaceHelpersPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.helpers.ts',
@@ -596,6 +608,103 @@ test('internal start-chat permissions menu stacks above project controls without
     css,
     /\.newtab-controls\[data-permission-menu-open='true'\]/,
     'the project controls should not disappear when the permissions menu opens',
+  )
+})
+
+test('branch pickers cap and reveal long branch names with matching tooltips', async () => {
+  const [
+    css,
+    chatPageSource,
+    newtabSource,
+    branchDropdownSource,
+    branchMenuSource,
+    nativeTooltipSource,
+  ] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatInternalPagePath, 'utf8'),
+    readFile(newtabPagePath, 'utf8'),
+    readFile(chatBranchDropdownPath, 'utf8'),
+    readFile(projectGitBranchMenuPath, 'utf8'),
+    readFile(nativeTooltipPath, 'utf8'),
+  ])
+
+  assert.match(
+    chatPageSource,
+    /className="newtab-bottom-control newtab-branch-control"/,
+    'the internal chat start composer should opt its branch trigger into the width cap',
+  )
+  assert.match(
+    newtabSource,
+    /className="newtab-bottom-control newtab-branch-control"/,
+    'the newtab composer should opt its branch trigger into the width cap',
+  )
+  assert.match(
+    css,
+    /\.newtab-branch-control\s*\{[^}]*max-width:\s*min\(220px, 100%\);/s,
+    'long branch names should not stretch the picker beyond the shared chat branch width',
+  )
+  assert.match(
+    css,
+    /\.browser-shell-chat-branch-trigger\s*\{[^}]*max-width:\s*min\(220px, 100%\);/s,
+    'the shared chat branch trigger should use the same tighter width cap',
+  )
+  assert.match(
+    css,
+    /\.newtab-bottom-control > span\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s,
+    'capped branch names should render with an ellipsis',
+  )
+  assert.match(
+    chatPageSource,
+    /<Tooltip[\s\S]*?title=\{branchTriggerLabel\}[\s\S]*?anchorRef=\{branchTriggerRef\}[\s\S]*?placement="above"[\s\S]*?wrapLongTitle[\s\S]*?ref=\{branchTriggerRef\}[\s\S]*?className="newtab-bottom-control newtab-branch-control"/,
+    'the internal start-chat branch trigger should reveal its full label above the control',
+  )
+  assert.match(
+    newtabSource,
+    /<Tooltip[\s\S]*?title=\{currentBranch\}[\s\S]*?anchorRef=\{branchTriggerRef\}[\s\S]*?placement="above"[\s\S]*?wrapLongTitle[\s\S]*?ref=\{branchTriggerRef\}[\s\S]*?className="newtab-bottom-control newtab-branch-control"/,
+    'the newtab branch trigger should reveal its full label above the control',
+  )
+  assert.match(
+    branchDropdownSource,
+    /const branchTriggerRef = React\.useRef<HTMLButtonElement \| null>\(null\)[\s\S]*?<Tooltip[\s\S]*?title=\{triggerLabel\}[\s\S]*?anchorRef=\{branchTriggerRef\}[\s\S]*?placement="above"[\s\S]*?wrapLongTitle[\s\S]*?ref=\{branchTriggerRef\}[\s\S]*?className="browser-shell-chat-branch-trigger"/,
+    'the shared chat branch trigger should use the same full-name tooltip',
+  )
+  assert.match(
+    branchMenuSource,
+    /<Tooltip[\s\S]*?key=\{branch\.name\}[\s\S]*?title=\{branch\.name\}[\s\S]*?placement="above"[\s\S]*?fullWidth[\s\S]*?wrapLongTitle[\s\S]*?wrapperRole="none"[\s\S]*?role="menuitemradio"/,
+    'every branch row in the popup should reveal the full branch name above the row',
+  )
+  assert.match(
+    nativeTooltipSource,
+    /anchorRef\?: React\.RefObject<HTMLElement \| null>[\s\S]*if \(document\.documentElement\.dataset\.page\) return false[\s\S]*const node = anchorRef\?\.current \?\? wrapperRef\.current[\s\S]*const centerX = rect\.left \+ rect\.width \/ 2[\s\S]*maxWidth: wrapLongTitle \? centeredMaxWidth : undefined[\s\S]*maxWidth:\s*wrapLongTitle \? fallbackTooltip\.maxWidth : 280[\s\S]*whiteSpace:\s*wrapLongTitle \? 'normal' : 'nowrap'[\s\S]*overflowWrap:\s*wrapLongTitle \? 'anywhere' : undefined/,
+    'long branch tooltip text should stay inside its fallback bubble and remain fully readable',
+  )
+})
+
+test('branch popup keeps a compact scrollable height', async () => {
+  const [css, portalSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(projectGitBranchMenuPortalPath, 'utf8'),
+  ])
+
+  assert.match(
+    portalSource,
+    /const DROPDOWN_MAX_HEIGHT = 280[\s\S]*const maxHeight = Math\.max\(72, Math\.min\(DROPDOWN_MAX_HEIGHT, availableHeight\)\)[\s\S]*maxHeight,/,
+    'the portalled branch popup should not grow to all available viewport space',
+  )
+  assert.match(
+    css,
+    /\.newtab-branch-menu\s*\{[^}]*max-height:\s*280px;/s,
+    'the internal-page branch popup should stay compact',
+  )
+  assert.match(
+    css,
+    /\.browser-shell-chat-branch-menu\s*\{[^}]*max-height:\s*280px;/s,
+    'the shared chat branch popup should use the same compact cap',
+  )
+  assert.match(
+    css,
+    /\.browser-shell-chat-branch-list\s*\{[^}]*max-height:\s*168px;/s,
+    'the shared branch list should scroll within the compact popup',
   )
 })
 

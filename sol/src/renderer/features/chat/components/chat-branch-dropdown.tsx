@@ -8,6 +8,7 @@ import type {
   ProjectGitStatusRequest,
   ProjectGitStatusResponse,
 } from '@shared/project-git/contracts'
+import Tooltip from '@renderer/components/native-tooltip'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
 import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/project-git-branch-menu'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
@@ -140,6 +141,7 @@ export function ChatBranchDropdown({
   const [isCommitting, setIsCommitting] = React.useState(false)
   const [commitError, setCommitError] = React.useState<string | null>(null)
   const rootRef = React.useRef<HTMLDivElement | null>(null)
+  const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const requestSeqRef = React.useRef(0)
   const latestStatusRequestIdRef = React.useRef(0)
   const activeOperationRequestIdRef = React.useRef(0)
@@ -429,18 +431,25 @@ export function ChatBranchDropdown({
 
   return (
     <div className="browser-shell-chat-branch" ref={rootRef}>
-      <button
-        type="button"
-        className="browser-shell-chat-branch-trigger"
-        onClick={handleToggle}
-        aria-expanded={isOpen}
-        aria-haspopup="menu"
-        title={projectPath}
+      <Tooltip
+        title={triggerLabel}
+        anchorRef={branchTriggerRef}
+        placement="above"
+        wrapLongTitle
       >
-        <GitBranch size={14} strokeWidth={1.8} />
-        <span>{triggerLabel}</span>
-        <ChevronDown size={13} strokeWidth={1.8} />
-      </button>
+        <button
+          ref={branchTriggerRef}
+          type="button"
+          className="browser-shell-chat-branch-trigger"
+          onClick={handleToggle}
+          aria-expanded={isOpen}
+          aria-haspopup="menu"
+        >
+          <GitBranch size={14} strokeWidth={1.8} />
+          <span>{triggerLabel}</span>
+          <ChevronDown size={13} strokeWidth={1.8} />
+        </button>
+      </Tooltip>
 
       {isOpen ? (
         <ProjectGitBranchMenu
