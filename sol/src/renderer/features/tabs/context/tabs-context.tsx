@@ -828,7 +828,7 @@ interface TabsContextProps {
   addTab: (url?: string) => Promise<number | null>
   addTabToRight: (tabId: number) => Promise<number | null>
   duplicateTab: (tabId: number) => Promise<number | null>
-  removeTab: (tabId: number) => Promise<void>
+  removeTab: (tabId: number) => Promise<boolean>
   closeOtherTabs: (tabId: number) => Promise<void>
   closeTabsToRight: (tabId: number) => Promise<void>
   closeTabsOutsideGroup: (groupTabIds: readonly number[]) => Promise<void>

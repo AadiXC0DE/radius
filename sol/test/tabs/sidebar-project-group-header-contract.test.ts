@@ -238,5 +238,6 @@ test('Tabs supersection header clears only regular tabs', () => {
   assert.ok(normalTabsListIndex > pinnedBoundaryIndex)
   assert.match(sidebarSource, /if \(tab\.pinned\) excludedTabIds\.add\(tab\.tabId\)/)
   assert.match(sidebarSource, /if \(!group\.pinned\) continue/)
-  assert.match(sidebarSource, /pending\.then\(\(\) => removeTab\(tabId\)\)/)
+  assert.match(sidebarSource, /const closed = await removeTab\(tabId\)/)
+  assert.match(sidebarSource, /if \(!closed\) break/)
 })

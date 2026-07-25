@@ -1412,10 +1412,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     const tabIds = [...clearableTabsSectionTabIds]
     setClearingTabs(true)
     void (async () => {
-      await tabIds.reduce<Promise<void>>(
-        (pending, tabId) => pending.then(() => removeTab(tabId)),
-        Promise.resolve(),
-      )
+      for (const tabId of tabIds) {
+        const closed = await removeTab(tabId)
+        if (!closed) break
+      }
     })().finally(() => {
       setClearingTabs(false)
     })
