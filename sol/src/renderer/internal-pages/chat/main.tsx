@@ -105,6 +105,7 @@ import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-re
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
+import Tooltip from '@renderer/components/native-tooltip'
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
 import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
 import { PlanProgressActivity } from '@renderer/features/chat/plan-progress/plan-progress-pill'
@@ -3281,18 +3282,25 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
         {showBranchControl ? (
           <div className="newtab-menu-anchor">
-            <button
-              ref={branchTriggerRef}
-              type="button"
-              className="newtab-bottom-control"
-              onClick={toggleBranchMenu}
-              aria-expanded={activeMenu === 'branch'}
-              aria-haspopup="menu"
+            <Tooltip
+              title={branchTriggerLabel}
+              anchorRef={branchTriggerRef}
+              placement="above"
+              wrapLongTitle
             >
-              <GitBranch size={15} strokeWidth={1.8} />
-              <span>{branchTriggerLabel}</span>
-              <ChevronDown size={14} strokeWidth={1.8} />
-            </button>
+              <button
+                ref={branchTriggerRef}
+                type="button"
+                className="newtab-bottom-control newtab-branch-control"
+                onClick={toggleBranchMenu}
+                aria-expanded={activeMenu === 'branch'}
+                aria-haspopup="menu"
+              >
+                <GitBranch size={15} strokeWidth={1.8} />
+                <span>{branchTriggerLabel}</span>
+                <ChevronDown size={14} strokeWidth={1.8} />
+              </button>
+            </Tooltip>
             <ProjectGitBranchMenuPortal
               isOpen={activeMenu === 'branch'}
               triggerRef={branchTriggerRef}

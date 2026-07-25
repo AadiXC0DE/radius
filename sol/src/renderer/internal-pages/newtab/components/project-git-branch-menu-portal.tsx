@@ -14,6 +14,7 @@ type ProjectGitBranchMenuPortalProps = Omit<ProjectGitBranchMenuProps, 'inputRef
 }
 
 const DROPDOWN_WIDTH = 296
+const DROPDOWN_MAX_HEIGHT = 280
 const DROPDOWN_VERTICAL_GAP = 1
 const VIEWPORT_PADDING = 8
 
@@ -41,6 +42,10 @@ export function ProjectGitBranchMenuPortal({
   const opensAbove = placement === 'above'
   const triggerTop = triggerRef.current?.getBoundingClientRect().top ?? position.top
   const menuTop = opensAbove ? triggerTop - DROPDOWN_VERTICAL_GAP : position.top
+  const availableHeight = opensAbove
+    ? menuTop - VIEWPORT_PADDING
+    : window.innerHeight - menuTop - VIEWPORT_PADDING
+  const maxHeight = Math.max(72, Math.min(DROPDOWN_MAX_HEIGHT, availableHeight))
 
   return createPortal(
     <ProjectGitBranchMenu
@@ -52,12 +57,7 @@ export function ProjectGitBranchMenuPortal({
         top: menuTop,
         left: position.left,
         width: DROPDOWN_WIDTH,
-        maxHeight: Math.max(
-          72,
-          opensAbove
-            ? menuTop - VIEWPORT_PADDING
-            : window.innerHeight - menuTop - VIEWPORT_PADDING,
-        ),
+        maxHeight,
         overflow: 'hidden',
         transform: opensAbove ? 'translateY(-100%)' : undefined,
       }}
