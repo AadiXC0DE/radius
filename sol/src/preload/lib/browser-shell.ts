@@ -328,6 +328,7 @@ import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
+  CHAT_PLAN_REPLY_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
@@ -356,6 +357,8 @@ import {
   type BrowserShellChatEndPayload,
   type BrowserShellChatTurnStartedPayload,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellPlanReplyPayload,
+  type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
   type BrowserShellPickFilesResponse,
@@ -2948,6 +2951,9 @@ export const browserShell = {
    */
   chatPermissionReply: (payload: BrowserShellPermissionReplyPayload) => {
     ipcRenderer.send(CHAT_PERMISSION_REPLY_CHANNEL, payload)
+  },
+  chatPlanReply: (payload: BrowserShellPlanReplyPayload) => {
+    return ipcRenderer.invoke(CHAT_PLAN_REPLY_CHANNEL, payload) as Promise<BrowserShellPlanReplyResponse>
   },
   onChatAuthFallback: (callback: (payload: BrowserShellChatAuthFallbackPayload) => void) => {
     const handler = (_event: IpcRendererEvent, payload: BrowserShellChatAuthFallbackPayload) => {

@@ -635,7 +635,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   }
   activeRuns.set(requestId, active)
 
-  const normalizer = new CodexCanonicalEventNormalizer(runId)
+  const normalizer = new CodexCanonicalEventNormalizer(runId, requestId)
   const browserHarness = toSolBrowserHarnessContext(request, opts.browserHarnessControlLease)
   // This runner executes in the external agent-harness worker: browser tools must go
   // through the RPC endpoint, not the in-process (electron-importing) service.

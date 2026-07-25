@@ -15,6 +15,7 @@ export type AgentHarnessCapability =
   | 'chat.turn.start'
   | 'chat.turn.steer'
   | 'chat.turn.abort'
+  | 'chat.plan.respond'
   | 'browser.dynamic-tools'
   | 'permissions.sol-ui'
   /**

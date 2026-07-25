@@ -5,6 +5,8 @@ import type {
 } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import type {
   RuntimeAgentSettingsController,
+  RuntimeAgentPlanResponseInput,
+  RuntimeAgentPlanResponseResult,
   RuntimeAgentTurnStartInput,
   RuntimeAgentTurnSteerInput,
   RuntimeManagedAgentExtension,
@@ -23,6 +25,41 @@ export interface CursorRuntimeExtensionDependencies {
   clearApiKey(): Promise<void>
   resolveApiKey(): Promise<CursorApiKeyResolution | null>
   fetchModelCatalog(apiKey: string): Promise<AgentHarnessRuntimeProviderModelCatalog>
+}
+
+function respondToCursorPlan(input: RuntimeAgentPlanResponseInput): RuntimeAgentPlanResponseResult {
+  if (input.actionId === 'dismiss') {
+    return { ok: true, resolution: 'dismissed', continuation: { kind: 'none' } }
+  }
+  if (input.actionId === 'revise') {
+    const guidance = input.guidance?.trim()
+    if (!guidance) throw new Error('Plan revision requires guidance.')
+    const editedPlan = input.editedMarkdown?.trim()
+    return {
+      ok: true,
+      resolution: 'revision-requested',
+      continuation: {
+        kind: 'next-turn',
+        chatMode: 'plan',
+        message: editedPlan
+          ? `Revise this edited plan using the feedback below.\n\nEdited plan:\n\n${editedPlan}\n\nFeedback:\n\n${guidance}`
+          : `Revise the plan using this feedback:\n\n${guidance}`,
+      },
+    }
+  }
+  if (input.actionId !== 'implement') throw new Error(`Unsupported Cursor plan action: ${input.actionId}`)
+  const editedPlan = input.editedMarkdown?.trim()
+  return {
+    ok: true,
+    resolution: 'accepted',
+    continuation: {
+      kind: 'next-turn',
+      chatMode: 'agent',
+      message: editedPlan
+        ? `Implement this approved plan:\n\n${editedPlan}`
+        : 'Implement the approved plan.',
+    },
+  }
 }
 
 const defaultDependencies: CursorRuntimeExtensionDependencies = {
@@ -145,6 +182,12 @@ export function createCursorRuntimeExtension(
         await settings.clear?.(input)
       },
     },
+    plan: {
+      respond: (input) => {
+        host?.requireCapability('chat.plan.respond')
+        return respondToCursorPlan(input)
+      },
+    },
     turn: {
       start: (input) => {
         host?.requireCapability('chat.turn.start')
@@ -185,6 +228,7 @@ export const cursorAgentHarnessExtensionModule: AgentHarnessExtensionModule = {
     host.requireCapability('chat.turn.start')
     host.requireCapability('chat.turn.steer')
     host.requireCapability('chat.turn.abort')
+    host.requireCapability('chat.plan.respond')
     host.requireCapability('browser.dynamic-tools')
     host.log('debug', 'Activating Cursor agent harness extension.', {
       id: manifest.id,

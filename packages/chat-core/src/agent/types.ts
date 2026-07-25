@@ -163,6 +163,43 @@ export interface AgentPermissionRequest {
   questions?: AgentQuestion[]
 }
 
+/** How a native harness pauses (or does not pause) while a plan is reviewed. */
+export type AgentPlanInteraction = 'blocking-current-turn' | 'after-turn'
+
+/** Durable state carried by the plan tool row and updated when the user replies. */
+export type AgentPlanProposalState =
+  | 'awaiting-response'
+  | 'accepted'
+  | 'revision-requested'
+  | 'dismissed'
+  | 'cancelled'
+
+export type AgentPlanActionIntent = 'accept' | 'revise' | 'dismiss'
+
+/** A harness-declared action. The renderer treats the id as opaque. */
+export interface AgentPlanAction {
+  id: string
+  label: string
+  intent: AgentPlanActionIntent
+  description?: string
+  requiresGuidance?: boolean
+  primary?: boolean
+}
+
+/**
+ * Provider-neutral review contract attached to a `kind: 'plan'` tool row.
+ * The originating harness owns the action semantics and continuation; Sol only
+ * persists, renders, and relays the selected action.
+ */
+export interface AgentPlanProposal {
+  proposalId: string
+  requestId: string
+  provider: string
+  interaction: AgentPlanInteraction
+  state: AgentPlanProposalState
+  actions: AgentPlanAction[]
+}
+
 /**
  * Tool call event - agent invoking a tool
  */
@@ -201,6 +238,8 @@ export interface AgentToolCallEvent extends AgentEventBase {
    * the user replies, dispelling this card.
    */
   permissionRequest?: AgentPermissionRequest
+  /** Native plan review metadata, present only on authored plan rows. */
+  planProposal?: AgentPlanProposal
   /**
    * Structured tool metadata - canonical source of truth for tool classification.
    * When present, UI should use this instead of regex-based detection.

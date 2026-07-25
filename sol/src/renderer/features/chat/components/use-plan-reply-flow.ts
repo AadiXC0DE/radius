@@ -2,7 +2,12 @@ import * as React from 'react'
 
 import type { AgentRunEntry } from '@inspector/chat-core'
 import type { ToolHostPlanReply } from '@inspector/chat-ui/tools'
-import type { BrowserShellChatEndPayload, BrowserShellChatMode } from '@shared/chat/contracts'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatMode,
+  BrowserShellPlanReplyPayload,
+  BrowserShellPlanReplyResponse,
+} from '@shared/chat/contracts'
 
 import type { ActiveConversationIdentity } from '../context/chat-conversations-context'
 import type { ChatHostActions } from '../host/browser-shell-chat-host'
@@ -68,18 +73,30 @@ export function usePlanReplyFlow({
   }, [activeConversation.conversation.id])
 
   const handlePlanReply = React.useCallback((reply: ToolHostPlanReply) => {
-    if (isStreaming) return
-    const chatMode: BrowserShellChatMode = reply.action === 'execute' ? 'agent' : 'plan'
-    const nextPrompt = reply.action === 'execute'
-      ? 'Implement the plan.'
-      : (reply.guidance?.trim() ?? '')
-    markPlanHandled(reply.planKey ?? reply.callId ?? reply.runId)
-    hostActions.setRuntimeSelection(activeConversation.conversation.id, { chatMode })
-    setPendingPlanFollowup({
-      browserTabId: activeConversation.browserTabId,
+    const blocking = reply.proposal.interaction === 'blocking-current-turn'
+    if (blocking !== isStreaming) return Promise.resolve()
+    const payload: BrowserShellPlanReplyPayload = {
+      proposalId: reply.proposal.proposalId,
+      requestId: reply.proposal.requestId,
       conversationId: activeConversation.conversation.id,
-      prompt: nextPrompt,
-      chatMode,
+      provider: reply.proposal.provider,
+      actionId: reply.actionId,
+      markdown: reply.markdown,
+      ...(reply.guidance?.trim() ? { guidance: reply.guidance.trim() } : {}),
+      ...(reply.editedMarkdown?.trim() ? { editedMarkdown: reply.editedMarkdown.trim() } : {}),
+    }
+    return respondToPlan(payload).then((response) => {
+      if (!response.ok) throw new Error(response.error)
+      markPlanHandled(reply.proposal.proposalId)
+      if (response.continuation.kind !== 'next-turn') return
+      const { chatMode, message } = response.continuation
+      hostActions.setRuntimeSelection(activeConversation.conversation.id, { chatMode })
+      setPendingPlanFollowup({
+        browserTabId: activeConversation.browserTabId,
+        conversationId: activeConversation.conversation.id,
+        prompt: message,
+        chatMode,
+      })
     })
   }, [
     activeConversation.browserTabId,
@@ -88,12 +105,6 @@ export function usePlanReplyFlow({
     isStreaming,
     markPlanHandled,
   ])
-
-  const handlePlanDismiss = React.useCallback((
-    reply: Pick<ToolHostPlanReply, 'planKey' | 'callId' | 'runId'>,
-  ) => {
-    markPlanHandled(reply.planKey ?? reply.callId ?? reply.runId)
-  }, [markPlanHandled])
 
   React.useEffect(() => {
     if (!pendingPlanFollowup) return
@@ -119,6 +130,16 @@ export function usePlanReplyFlow({
   return {
     activePlanReply,
     handlePlanReply,
-    handlePlanDismiss,
   }
+}
+
+async function respondToPlan(
+  payload: BrowserShellPlanReplyPayload,
+): Promise<BrowserShellPlanReplyResponse> {
+  const coronaAgent = (window as Window & {
+    chrome?: { corona?: { agent?: { replyToPlan?: (request: BrowserShellPlanReplyPayload) => Promise<BrowserShellPlanReplyResponse> } } }
+  }).chrome?.corona?.agent
+  if (typeof coronaAgent?.replyToPlan === 'function') return await coronaAgent.replyToPlan(payload)
+  if (typeof window.browserShell?.chatPlanReply === 'function') return await window.browserShell.chatPlanReply(payload)
+  return { ok: false, error: 'Plan responses are unavailable in this chat surface.' }
 }

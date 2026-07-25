@@ -7,6 +7,7 @@ import type {
   AgentHarnessProcessMessage,
   AgentHarnessProcessModelsListResult,
   AgentHarnessProcessNotification,
+  AgentHarnessProcessPlanRespondResult,
   AgentHarnessProcessRequest,
   AgentHarnessProcessRequestMethod,
   AgentHarnessProcessRequestParamsByMethod,
@@ -260,6 +261,13 @@ export class ExternalAgentHarnessProcessManager {
   async abortTurn(params: AgentHarnessProcessRequestParamsByMethod['turn/abort']): Promise<void> {
     if (!this.child || this.child.killed) return
     await this.request('turn/abort', params).catch(() => {})
+  }
+
+  async respondToPlan(
+    params: AgentHarnessProcessRequestParamsByMethod['plan/respond'],
+  ): Promise<AgentHarnessProcessPlanRespondResult> {
+    await this.initialize()
+    return await this.request<AgentHarnessProcessPlanRespondResult>('plan/respond', params)
   }
 
   async shutdown(): Promise<void> {

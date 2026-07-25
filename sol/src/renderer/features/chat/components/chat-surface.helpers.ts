@@ -11,6 +11,7 @@ import type { PageReferenceLike } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
 import type {
   AgentEventItem,
+  AgentPlanProposal,
   AgentRunEntry,
   ExploreItem,
   InterleavedExploreItem,
@@ -67,13 +68,14 @@ export interface PendingPermissionSurface {
 
 export interface CompletedPlanSurface {
   item: ToolItem
+  proposal: AgentPlanProposal
   markdown: string
   title: string
   turnIndex: number
 }
 
 type PlanDocumentPayloadShape = {
-  args?: { markdown?: unknown }
+  args?: { markdown?: unknown; plan?: unknown }
   result?: { success?: { markdown?: unknown; title?: unknown } }
 }
 
@@ -501,10 +503,14 @@ export function getPropagatedProviderErrorMessage(message: string | null | undef
 }
 
 function findCompletedPlanInTool(item: ToolItem, turnIndex: number): CompletedPlanSurface | null {
-  if (item.status !== 'completed') return null
-  if (item.toolName?.toLowerCase() !== 'codexplan') return null
+  const proposal = item.planProposal
+  // Return the newest proposal even when it is already resolved. Callers use
+  // its state to close the gate; skipping it here could resurrect an older,
+  // superseded proposal after journal replay.
+  if (!proposal) return null
+  if (item.tool?.kind !== 'plan') return null
   const payload = item.payload as PlanDocumentPayloadShape | undefined
-  const rawMarkdown = payload?.result?.success?.markdown ?? payload?.args?.markdown
+  const rawMarkdown = payload?.result?.success?.markdown ?? payload?.args?.markdown ?? payload?.args?.plan
   const markdown = typeof rawMarkdown === 'string'
     ? rawMarkdown
     : rawMarkdown == null
@@ -514,6 +520,7 @@ function findCompletedPlanInTool(item: ToolItem, turnIndex: number): CompletedPl
   const rawTitle = payload?.result?.success?.title
   return {
     item,
+    proposal,
     markdown: markdown.trim(),
     title: typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : item.label || 'Plan',
     turnIndex,
@@ -583,10 +590,14 @@ export function shouldOfferCompletedPlanReply({
   handledPlanKey,
   lastTurnEnd,
 }: CompletedPlanReplyVisibilityInput): boolean {
-  if (isStreaming || !latestCompletedPlan) return false
-  if (lastTurnEnd && !lastTurnEnd.ok) return false
+  if (!latestCompletedPlan) return false
+  if (latestCompletedPlan.proposal.state !== 'awaiting-response') return false
   if (latestCompletedPlan.turnIndex < latestUserTurnIndex) return false
-  return latestCompletedPlan.item.key !== handledPlanKey
+  if (latestCompletedPlan.proposal.proposalId === handledPlanKey) return false
+  if (latestCompletedPlan.proposal.interaction === 'blocking-current-turn') return isStreaming
+  if (isStreaming) return false
+  if (lastTurnEnd && !lastTurnEnd.ok) return false
+  return true
 }
 
 const ACTIVE_TOOL_STATUSES = new Set<ToolItem['status']>(['pending', 'started', 'streaming'])

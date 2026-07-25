@@ -518,7 +518,6 @@ export function ChatSurfaceCore({
       isStreaming={controller.toolHost.isStreaming}
       workspacePath={controller.toolHost.workspacePath}
       onPlanReply={controller.toolHost.onPlanReply}
-      onPlanDismiss={controller.toolHost.onPlanDismiss}
     >
       <ChatSurfaceLayout
         className={controller.className}
@@ -578,7 +577,6 @@ export interface ChatSurfaceController {
     isStreaming: boolean
     workspacePath?: string
     onPlanReply?: ToolHostContextValue['onPlanReply']
-    onPlanDismiss?: ToolHostContextValue['onPlanDismiss']
   }
 }
 
@@ -949,7 +947,7 @@ function ShellChatSurfaceControllerHost({
     [agentRuns, isDocumentVisible],
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
-  const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
+  const { activePlanReply, handlePlanReply } = usePlanReplyFlow({
     activeConversation,
     agentRuns,
     userMessageEntries,
@@ -1460,9 +1458,7 @@ function ShellChatSurfaceControllerHost({
               <PlanReplyCard
                 key={activePlanReply.item.key}
                 markdown={activePlanReply.markdown}
-                runId={activePlanReply.item.runId}
-                callId={activePlanReply.item.callId}
-                planKey={activePlanReply.item.key}
+                proposal={activePlanReply.proposal}
               />
             )
           : (
@@ -1499,7 +1495,6 @@ function ShellChatSurfaceControllerHost({
           isStreaming,
           workspacePath: chatContext.identity.projectPath || chatContext.identity.cwdPath,
           onPlanReply: handlePlanReply,
-          onPlanDismiss: handlePlanDismiss,
         },
       }}
     />

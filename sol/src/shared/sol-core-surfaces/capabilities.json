@@ -185,7 +185,8 @@
         "agent.resumeAdvice",
         "agent.dismissResumeWarning",
         "agent.getBackgroundTasks",
-        "agent.stopBackgroundTask"
+        "agent.stopBackgroundTask",
+        "agent.replyToPlan"
       ],
       "projectGit": [
         "projectGit.status",

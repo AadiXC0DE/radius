@@ -6,7 +6,11 @@ import type {
   ChatMessage,
   ChatRequest,
 } from '@inspector/contracts'
-import type { AgentPermissionDecisionId, CanonicalSolAgentEvent } from '@inspector/chat-core'
+import type {
+  AgentPermissionDecisionId,
+  AgentPlanProposalState,
+  CanonicalSolAgentEvent,
+} from '@inspector/chat-core'
 import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
@@ -17,6 +21,7 @@ export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
 export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
 export const CHAT_PICK_FILES_CHANNEL = 'browser-shell:agent-chat:pick-files'
 export const CHAT_PERMISSION_REPLY_CHANNEL = 'browser-shell:agent-chat:permission-reply'
+export const CHAT_PLAN_REPLY_CHANNEL = 'browser-shell:agent-chat:plan-reply'
 export const CHAT_AUTH_FALLBACK_EVENT = 'browser-shell:agent-chat:auth-fallback'
 export const BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL = 'browser-shell:clipboard:write-text'
 export const BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL = 'browser-shell:file:save-text'
@@ -141,6 +146,35 @@ export interface BrowserShellPermissionReplyPayload {
    */
   answers?: Record<string, string>
 }
+
+/** Provider-neutral plan reply relayed to the proposal's originating harness. */
+export interface BrowserShellPlanReplyPayload {
+  proposalId: string
+  requestId: string
+  conversationId: string
+  provider: BrowserShellRuntimeProvider
+  actionId: string
+  markdown: string
+  guidance?: string
+  editedMarkdown?: string
+}
+
+export type BrowserShellPlanReplyContinuation =
+  | { kind: 'current-turn' }
+  | {
+      kind: 'next-turn'
+      chatMode: BrowserShellChatMode
+      message: string
+    }
+  | { kind: 'none' }
+
+export type BrowserShellPlanReplyResponse =
+  | {
+      ok: true
+      resolution: Exclude<AgentPlanProposalState, 'awaiting-response' | 'cancelled'>
+      continuation: BrowserShellPlanReplyContinuation
+    }
+  | { ok: false; error: string }
 
 export interface BrowserShellSaveTextFileRequest {
   defaultPath?: string

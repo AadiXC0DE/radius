@@ -601,6 +601,9 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
         ...(event.kind === 'tool.completed'
           ? { result: normalizeToolResult(event.payload.result, event.status) }
           : {}),
+        ...(event.payload.planProposal
+          ? { planProposal: event.payload.planProposal as AgentToolCallEvent['planProposal'] }
+          : {}),
         ...(tool ? { tool } : {}),
       }
       return [toolCall]
@@ -713,6 +716,7 @@ function eventToolPayload(event: AgentToolCallEvent): Record<string, unknown> {
     tool: metadata,
     kind: metadata?.kind,
     protocol: metadata?.protocol,
+    planProposal: event.planProposal,
   }
 }
 

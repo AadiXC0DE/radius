@@ -37,6 +37,8 @@ import {
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellPlanReplyPayload,
+  type BrowserShellPlanReplyResponse,
   type BrowserShellRuntimeProvider,
   PI_RUNTIME_PROVIDER_ID,
 } from '@shared/chat/contracts'
@@ -107,6 +109,7 @@ import {
   type TurnWorktreeFileChange,
   type TurnWorktreeSnapshot,
 } from './turn-worktree-snapshot'
+import { buildPostTurnPlanResolutionEvent } from './plan-reply-persistence'
 
 const CHAT_SEND_DEBUG_ENABLED =
   process.env.SOL_CHAT_DEBUG === '1' ||
@@ -1136,6 +1139,22 @@ export class ChatTurnService {
       toolId: pending?.toolId,
       request: pending?.request,
     }, 'completed')
+  }
+
+  /** Persist a post-turn plan decision so replay cannot reopen a resolved gate. */
+  recordPlanResolved(
+    payload: BrowserShellPlanReplyPayload,
+    response: Extract<BrowserShellPlanReplyResponse, { ok: true }>,
+  ): boolean {
+    // Blocking-current-turn harnesses emit their own authoritative resolution
+    // event through the still-live sink before resuming the native agent loop.
+    if (response.continuation.kind === 'current-turn') return true
+    const turns = this.journal.getConversationTurns(payload.conversationId)
+    const event = buildPostTurnPlanResolutionEvent(turns, payload, response)
+    if (!event) return false
+    this.journal.appendEvents([event])
+    this.journal.flushTurn(event.turnId)
+    return true
   }
 
   private async runAgentTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {

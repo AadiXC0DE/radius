@@ -2285,7 +2285,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       submitText(prompt)
     },
   }), [postChatCommand, submitText])
-  const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
+  const { activePlanReply, handlePlanReply } = usePlanReplyFlow({
     activeConversation: planReplyActiveConversation,
     agentRuns: surfaceAgentRuns,
     userMessageEntries,
@@ -3360,9 +3360,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         <PlanReplyCard
           key={activePlanReply.item.key}
           markdown={activePlanReply.markdown}
-          runId={activePlanReply.item.runId}
-          callId={activePlanReply.item.callId}
-          planKey={activePlanReply.item.key}
+          proposal={activePlanReply.proposal}
         />
       )
     : (
@@ -3663,7 +3661,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           isStreaming,
           workspacePath: projectPath ?? context?.identity.cwdPath,
           onPlanReply: handlePlanReply,
-          onPlanDismiss: handlePlanDismiss,
         },
       }}
     />

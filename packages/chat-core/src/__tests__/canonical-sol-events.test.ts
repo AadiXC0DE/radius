@@ -79,6 +79,45 @@ describe('canonical Sol agent events', () => {
     expect(toolItem?.payload).toMatchObject({ projectPath: '/tmp/work' })
   })
 
+  it('preserves native plan proposals through canonical projection, reduction, and round-trip', () => {
+    const planProposal = {
+      proposalId: 'plan-1',
+      requestId: 'request-1',
+      provider: 'codex-bridge',
+      interaction: 'after-turn' as const,
+      state: 'awaiting-response' as const,
+      actions: [
+        { id: 'implement', label: 'Implement', intent: 'accept' as const, primary: true },
+      ],
+    }
+    const planCompleted = event(1, 'tool.completed', {
+      toolId: 'plan-1',
+      toolName: 'CodexPlan',
+      label: 'Plan',
+      args: { markdown: '# Plan' },
+      result: { success: { markdown: '# Plan' } },
+      tool: { kind: 'plan', protocol: 'native', isExploreLike: false },
+      planProposal,
+    })
+
+    const [projected] = projectCanonicalSolEventsToAgentEvents([planCompleted])
+    expect(projected).toMatchObject({ type: 'tool_call', planProposal })
+
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([planCompleted])
+    const toolItem = state.agentItems.flatMap<AgentEventItem>((item) => (
+      item.kind === 'explore' || item.kind === 'interleaved-explore' ? item.items : [item]
+    )).find((item): item is ToolItem => item.kind === 'tool')
+    expect(toolItem?.planProposal).toEqual(planProposal)
+
+    const [roundTripped] = agentEventToCanonicalSolEvents(projected, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => 2,
+    })
+    expect(roundTripped.payload.planProposal).toEqual(planProposal)
+  })
+
   it('preserves generic error disclosure details through canonical projection', () => {
     const [projected] = projectCanonicalSolEventsToAgentEvents([
       event(1, 'turn.error', {

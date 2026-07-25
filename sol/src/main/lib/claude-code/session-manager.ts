@@ -33,7 +33,10 @@ import {
   isImageAttachmentKind,
 } from '@shared/chat/attachment-kinds'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
-import { createClaudeCodeCanUseTool } from './permissions.ts'
+import {
+  cancelClaudeCodePlanResponsesForRequest,
+  createClaudeCodeCanUseTool,
+} from './permissions.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeAgentTurnSink,
@@ -674,6 +677,7 @@ export class ClaudeCodeSessionManager {
     const session = this.findSessionByRequestId(requestId)
     if (!session) return
     cancelPermissionsForRequest(requestId)
+    cancelClaudeCodePlanResponsesForRequest(requestId)
 
     const pendingIndex = session.pendingTurns.findIndex((turn) => turn.requestId === requestId)
     if (pendingIndex >= 0) {
@@ -793,8 +797,12 @@ export class ClaudeCodeSessionManager {
       console.warn(`[claude-code] stopping session for ${conversationId} (${reason}) with ${running} background task(s) still running`)
     }
     const turn = session.currentTurn
-    if (turn) this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
+    if (turn) {
+      cancelClaudeCodePlanResponsesForRequest(turn.requestId)
+      this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
+    }
     for (const pending of session.pendingTurns.splice(0)) {
+      cancelClaudeCodePlanResponsesForRequest(pending.requestId)
       this.finishTurn(session, pending, { ok: false, reason: 'aborted' })
     }
     session.client.close()
@@ -999,9 +1007,16 @@ export class ClaudeCodeSessionManager {
           modelId: turn.modelId,
           sink: turn.sink,
           autoApprove: turn.autoApprove,
+          planMode: session?.harnessContext.planMode === true,
         }
       },
       getNormalizer: () => session?.normalizer ?? null,
+      leavePlanMode: (mode) => {
+        if (!session) return
+        session.harnessContext.planMode = false
+        session.applied.permissionMode = mode
+        if (session.currentTurn) session.currentTurn.autoApprove = false
+      },
       getTaskDescription: (agentId) => session?.backgroundTasks.get(agentId)?.description,
       subagentPermissionTimeoutMs: this.hooks.subagentPermissionTimeoutMs,
     })

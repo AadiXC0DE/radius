@@ -75,6 +75,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.resumeAdvice',
   'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
+  'agent.replyToPlan',
 ])
 
 const currentWindowGroupKeys = new Map<string, number>()
@@ -676,6 +677,11 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: SolCoreSur
   if (path === 'agent.stopBackgroundTask') {
     return await browserShell.chatBackgroundTaskStop(
       scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
+    )
+  }
+  if (path === 'agent.replyToPlan') {
+    return await browserShell.chatPlanReply(
+      scopedArgs[0] as Parameters<typeof browserShell.chatPlanReply>[0],
     )
   }
   if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)

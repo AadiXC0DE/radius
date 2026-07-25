@@ -8,6 +8,7 @@ import type {
 } from '../../src/main/lib/agent-runtime/extensions/types.ts'
 import { resolvePermissionReply } from '../../src/main/lib/agent-runtime/permission-router.ts'
 import { ClaudeCodeSessionManager } from '../../src/main/lib/claude-code/session-manager.ts'
+import { resolveClaudeCodePlanResponse } from '../../src/main/lib/claude-code/permissions.ts'
 import { FakeSdkClient } from './fake-sdk-client.ts'
 
 interface SinkRecorder {
@@ -37,6 +38,7 @@ function recordingSink(): SinkRecorder {
 function startRequest(args: {
   conversationId: string
   permissionMode?: string
+  chatMode?: 'agent' | 'plan'
 }): BrowserShellChatStartRequest {
   return {
     requestId: `req-${Math.random().toString(36).slice(2)}`,
@@ -49,7 +51,7 @@ function startRequest(args: {
       identity: {},
       runtime: {
         model: 'claude-code/opus-4-8',
-        chatMode: 'agent',
+        chatMode: args.chatMode ?? 'agent',
         permissionMode: args.permissionMode ?? 'manual',
         intelligenceLevel: 'high',
         speed: 'standard',
@@ -63,7 +65,12 @@ interface CanUseTool {
     toolName: string,
     input: Record<string, unknown>,
     options: { toolUseID: string; agentID?: string; signal?: AbortSignal },
-  ): Promise<{ behavior: string; message?: string; updatedInput?: Record<string, unknown> }>
+  ): Promise<{
+    behavior: string
+    message?: string
+    updatedInput?: Record<string, unknown>
+    updatedPermissions?: Array<Record<string, unknown>>
+  }>
 }
 
 function promptingHarness(): {
@@ -103,6 +110,66 @@ function pendingPermission(recorder: SinkRecorder): { permissionId: string } | n
   const permissionId = (event.payload as { permissionId?: unknown }).permissionId
   return typeof permissionId === 'string' ? { permissionId } : null
 }
+
+test('ExitPlanMode surfaces a blocking plan and resumes the same query after approval', async () => {
+  const { manager, clients, capturedOptions } = promptingHarness()
+  const human = recordingSink()
+  const request = startRequest({ conversationId: 'conv-plan-approval', chatMode: 'plan' })
+  const turn = manager.startTurn({
+    requestId: request.requestId,
+    chatId: request.sessionId,
+    cwd: '/tmp',
+    request,
+    sink: human.sink,
+  })
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  const canUseTool = (capturedOptions[0].sdkOptions as { canUseTool: CanUseTool }).canUseTool
+  const blockedWrite = await canUseTool('Write', { file_path: '/tmp/app.ts' }, { toolUseID: 'write-before-plan' })
+  assert.equal(blockedWrite.behavior, 'deny')
+  assert.match(String(blockedWrite.message), /plan mode/i)
+
+  const pendingDecision = canUseTool(
+    'ExitPlanMode',
+    { plan: '# Plan\n\n1. Update the implementation.' },
+    { toolUseID: 'exit-plan-1' },
+  )
+  await waitUntil(() => human.events.some((event) => {
+    const proposal = event.payload?.planProposal as { proposalId?: unknown } | undefined
+    return typeof proposal?.proposalId === 'string'
+  }))
+  const proposed = human.events.find((event) => {
+    const proposal = event.payload?.planProposal as { state?: unknown } | undefined
+    return proposal?.state === 'awaiting-response'
+  })
+  assert.ok(proposed)
+  const proposal = proposed.payload?.planProposal as { proposalId: string }
+
+  const response = resolveClaudeCodePlanResponse({
+    proposalId: proposal.proposalId,
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    provider: 'claude-code',
+    actionId: 'implement',
+    markdown: '# Plan\n\n1. Update the implementation.',
+  })
+  assert.equal(response.continuation.kind, 'current-turn')
+  const decision = await pendingDecision
+  assert.equal(decision.behavior, 'allow')
+  assert.deepEqual(decision.updatedPermissions, [{
+    type: 'setMode',
+    mode: 'default',
+    destination: 'session',
+  }])
+  assert.ok(human.events.some((event) => {
+    const resolved = event.payload?.planProposal as { state?: unknown } | undefined
+    return resolved?.state === 'accepted'
+  }))
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+  await manager.closeAll()
+})
 
 test('deny guidance from the approval card reaches the SDK deny message', async () => {
   const { manager, clients, capturedOptions } = promptingHarness()

@@ -103,6 +103,7 @@ test('cursor agent harness manifest and settings parse from source and generated
   assert.deepEqual(sourceManifest.binaries, undefined)
   assert.ok(sourceManifest.capabilities?.includes('chat.turn.start'))
   assert.ok(sourceManifest.capabilities?.includes('chat.turn.abort'))
+  assert.ok(sourceManifest.capabilities?.includes('chat.plan.respond'))
   assert.ok(sourceManifest.capabilities?.includes('browser.dynamic-tools'))
 
   const settingsConfig = parseAgentHarnessSettingsConfig(
@@ -248,6 +249,37 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     async () => extension.models!.fetch!(),
     /Cursor API key is not configured/,
   )
+})
+
+test('cursor plan responses keep continuation semantics inside the harness extension', () => {
+  const plan = createCursorRuntimeExtension().plan
+  assert.ok(plan)
+  assert.deepEqual(plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'cursor',
+    actionId: 'dismiss',
+    markdown: '# Plan',
+  }), {
+    ok: true,
+    resolution: 'dismissed',
+    continuation: { kind: 'none' },
+  })
+  const revision = plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'cursor',
+    actionId: 'revise',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+    guidance: 'Handle rollback.',
+  })
+  assert.equal(revision.resolution, 'revision-requested')
+  assert.equal(revision.continuation.kind, 'next-turn')
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /# Edited/)
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /Handle rollback\./)
 })
 
 test('cursor user config resolves environment keys before harness auth file keys', async () => {
@@ -621,6 +653,33 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
     },
   } as SDKMessage)
   assert.deepEqual(lateAssistantEvents, [])
+})
+
+test('cursor createPlan completion carries an after-turn plan proposal', () => {
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-plan', 'request-plan')
+  const events = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-completed',
+    callId: 'create-plan-1',
+    toolCall: {
+      type: 'createPlan',
+      args: { plan: '# Plan\n\n1. Change it.' },
+      result: { status: 'success', value: {} },
+    },
+  }))
+  const payload = eventPayload(events)
+  assert.equal(asRecord(payload.tool).kind, 'plan')
+  assert.deepEqual(payload.planProposal, {
+    proposalId: 'create-plan-1',
+    requestId: 'request-plan',
+    provider: 'cursor',
+    interaction: 'after-turn',
+    state: 'awaiting-response',
+    actions: [
+      { id: 'implement', label: 'Build from this plan', intent: 'accept', primary: true },
+      { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+      { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+    ],
+  })
 })
 
 test('cursor file labels strip shell quotes from path args', () => {

@@ -663,6 +663,7 @@ import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
   onAgentHarnessRegistryChanged,
+  respondToRuntimeManagedAgentPlan,
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service'
 import {
@@ -699,6 +700,7 @@ import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
+  CHAT_PLAN_REPLY_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
@@ -730,6 +732,8 @@ import {
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellPlanReplyPayload,
+  type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
   type BrowserShellPickProjectDirectoryResponse,
@@ -5294,6 +5298,20 @@ app.whenReady().then(async () => {
     (_event, payload: BrowserShellPermissionReplyPayload) => {
       chatTurnService.recordPermissionResolved(payload)
       resolvePermissionReply(payload)
+    },
+  )
+  ipcMain.handle(
+    CHAT_PLAN_REPLY_CHANNEL,
+    async (_event, payload: BrowserShellPlanReplyPayload): Promise<BrowserShellPlanReplyResponse> => {
+      try {
+        const response = await respondToRuntimeManagedAgentPlan(payload)
+        if (!chatTurnService.recordPlanResolved(payload, response)) {
+          return { ok: false, error: 'This plan is no longer awaiting a response.' }
+        }
+        return response
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
     },
   )
   registerFindInPageHandlers()

@@ -406,6 +406,42 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
   ])
 })
 
+test('codex plan responses keep continuation semantics inside the harness extension', () => {
+  const plan = createCodexRuntimeExtension().plan
+  assert.ok(plan)
+  assert.deepEqual(plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'codex-bridge',
+    actionId: 'implement',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+  }), {
+    ok: true,
+    resolution: 'accepted',
+    continuation: {
+      kind: 'next-turn',
+      chatMode: 'agent',
+      message: 'Implement this approved plan:\n\n# Edited',
+    },
+  })
+  const revision = plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'codex-bridge',
+    actionId: 'revise',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+    guidance: 'Add tests.',
+  })
+  assert.equal(revision.resolution, 'revision-requested')
+  assert.equal(revision.continuation.kind, 'next-turn')
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /# Edited/)
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /Add tests\./)
+})
+
 test('codex runtime extension owns settings status, actions, and API key submit semantics', async () => {
   const savedApiKeys: string[] = []
   const executedActions: string[] = []
@@ -898,6 +934,28 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal((webPayload?.tool as { protocol?: string } | undefined)?.protocol, 'web')
 })
 
+test('codex final plan item carries an after-turn review proposal', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-plan', 'request-plan')
+  const [event] = normalizer.normalize({
+    method: 'item/completed',
+    params: { item: { id: 'plan-1', type: 'plan', text: '# Plan\n\n1. Change it.' } },
+  })
+  assert.equal(event?.kind, 'tool.completed')
+  assert.equal(event?.payload?.result && typeof event.payload.result, 'object')
+  assert.deepEqual(event?.payload?.planProposal, {
+    proposalId: 'codex-plan-codex-run-plan-plan-1',
+    requestId: 'request-plan',
+    provider: 'codex-bridge',
+    interaction: 'after-turn',
+    state: 'awaiting-response',
+    actions: [
+      { id: 'implement', label: 'Implement in the next turn', intent: 'accept', primary: true },
+      { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+      { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+    ],
+  })
+})
+
 test('codex bridge runner emits canonical Sol events without the legacy Codex adapter', async () => {
   const runnerSource = await readFile(CODEX_BRIDGE_RUNNER_PATH, 'utf8')
   assert.doesNotMatch(runnerSource, /CodexAgentAdapter/)
@@ -1189,7 +1247,7 @@ test('codex runtime extension sends model overrides without provider config', ()
     settings: {
       model: 'gpt-5.1-codex',
       reasoning_effort: 'medium',
-      developer_instructions: config.thread.developerInstructions,
+      developer_instructions: null,
     },
   })
 })

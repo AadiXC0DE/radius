@@ -1,5 +1,10 @@
 import type { AgentEvent, CanonicalSolEventInput } from '@inspector/chat-core'
-import type { BrowserShellChatEndPayload, BrowserShellChatStartRequest } from '../chat/contracts.ts'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatStartRequest,
+  BrowserShellPlanReplyPayload,
+  BrowserShellPlanReplyResponse,
+} from '../chat/contracts.ts'
 import type {
   AgentHarnessModelCatalogListInput,
   AgentHarnessRuntimeProviderModelCatalog,
@@ -78,6 +83,9 @@ export type AgentHarnessProcessTurnAbortParams = {
   requestId: string
 }
 
+export type AgentHarnessProcessPlanRespondParams = BrowserShellPlanReplyPayload
+export type AgentHarnessProcessPlanRespondResult = Extract<BrowserShellPlanReplyResponse, { ok: true }>
+
 export type AgentHarnessProcessSettingsStatusParams = {
   setupLaneId?: string
 }
@@ -106,6 +114,7 @@ export type AgentHarnessProcessRequestMethod =
   | 'turn/start'
   | 'turn/steer'
   | 'turn/abort'
+  | 'plan/respond'
   | 'shutdown'
 
 export type AgentHarnessProcessRequestParamsByMethod = {
@@ -118,6 +127,7 @@ export type AgentHarnessProcessRequestParamsByMethod = {
   'turn/start': AgentHarnessProcessTurnStartParams
   'turn/steer': AgentHarnessProcessTurnSteerParams
   'turn/abort': AgentHarnessProcessTurnAbortParams
+  'plan/respond': AgentHarnessProcessPlanRespondParams
   shutdown: undefined
 }
 

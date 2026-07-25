@@ -81,6 +81,9 @@ export function createExternalProcessRuntimeExtension(
       }),
       clear: (input) => manager.clearSettings(input),
     },
+    ...(descriptor.manifest.capabilities?.includes('chat.plan.respond')
+      ? { plan: { respond: (input) => manager.respondToPlan(input) } }
+      : {}),
     turn: {
       start: async (input) => {
         await manager.startTurn({

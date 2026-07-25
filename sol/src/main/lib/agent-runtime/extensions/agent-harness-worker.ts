@@ -6,6 +6,8 @@ import type {
   AgentHarnessProcessMessage,
   AgentHarnessProcessModelsListResult,
   AgentHarnessProcessNotification,
+  AgentHarnessProcessPlanRespondParams,
+  AgentHarnessProcessPlanRespondResult,
   AgentHarnessProcessRequest,
   AgentHarnessProcessRequestMethod,
   AgentHarnessProcessRequestParamsByMethod,
@@ -281,6 +283,15 @@ async function handleAbort(params: AgentHarnessProcessTurnAbortParams): Promise<
   await extension.turn.abort(params)
 }
 
+async function handlePlanRespond(
+  params: AgentHarnessProcessPlanRespondParams,
+): Promise<AgentHarnessProcessPlanRespondResult> {
+  if (!extension.plan) {
+    throw new Error(`Harness ${extension.id} does not support plan responses.`)
+  }
+  return await extension.plan.respond(params)
+}
+
 async function handleRequest(message: AgentHarnessProcessRequest): Promise<void> {
   const method = message.method as AgentHarnessProcessRequestMethod
   switch (method) {
@@ -314,6 +325,12 @@ async function handleRequest(message: AgentHarnessProcessRequest): Promise<void>
     case 'turn/abort':
       await handleAbort(message.params as AgentHarnessProcessTurnAbortParams)
       sendResponse(message.id, { ok: true })
+      return
+    case 'plan/respond':
+      sendResponse(
+        message.id,
+        await handlePlanRespond(message.params as AgentHarnessProcessPlanRespondParams),
+      )
       return
     case 'shutdown':
       sendResponse(message.id, { ok: true })

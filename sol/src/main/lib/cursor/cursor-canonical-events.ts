@@ -7,6 +7,7 @@ import type {
   TokenUsage,
 } from '@cursor/sdk'
 import type {
+  AgentPlanProposal,
   ToolKind,
   ToolMetadata,
   ToolProtocol,
@@ -127,6 +128,7 @@ function toolKindForType(type: string): ToolKind {
     case 'semSearch':
       return 'search'
     case 'createPlan':
+      return 'plan'
     case 'updateTodos':
       return 'todos'
     case 'task':
@@ -240,6 +242,7 @@ function toolEvent(args: {
   args?: Record<string, unknown>
   result?: unknown
   text?: string
+  planProposal?: AgentPlanProposal
   raw: unknown
 }): RuntimeAgentCanonicalEventInput {
   // Subagent completions must flip the row to past-tense ("Ran subagent: …");
@@ -262,6 +265,7 @@ function toolEvent(args: {
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
+      ...(args.planProposal ? { planProposal: args.planProposal } : {}),
     },
     raw: args.raw,
   }
@@ -349,7 +353,25 @@ export class CursorCanonicalEventNormalizer {
    */
   private readonly openToolsById = new Map<string, { type: string; args: Record<string, unknown> }>()
 
-  constructor(private readonly runId: string) {}
+  constructor(
+    private readonly runId: string,
+    private readonly requestId = runId,
+  ) {}
+
+  private planProposal(toolId: string): AgentPlanProposal {
+    return {
+      proposalId: toolId,
+      requestId: this.requestId,
+      provider: 'cursor',
+      interaction: 'after-turn',
+      state: 'awaiting-response',
+      actions: [
+        { id: 'implement', label: 'Build from this plan', intent: 'accept', primary: true },
+        { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+        { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+      ],
+    }
+  }
 
   normalizeInteractionUpdate(update: InteractionUpdate): RuntimeAgentCanonicalEventInput[] {
     const raw = {
@@ -581,6 +603,7 @@ export class CursorCanonicalEventNormalizer {
       label: toolLabel(toolCall, true, type),
       args: asArgsRecord(toolCall.args),
       result: normalizeToolResult(toolCall.result, failed),
+      ...(type === 'createPlan' && !failed ? { planProposal: this.planProposal(toolId) } : {}),
       tool: toolMetadata(toolCall, type),
       raw,
     })

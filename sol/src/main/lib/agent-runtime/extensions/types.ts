@@ -1,6 +1,8 @@
 import type { AgentEvent, CanonicalSolEventInput } from '@inspector/chat-core'
 import type {
   BrowserShellChatEndPayload,
+  BrowserShellPlanReplyPayload,
+  BrowserShellPlanReplyResponse,
   BrowserShellChatStartRequest,
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
@@ -75,6 +77,13 @@ export interface RuntimeAgentTurnSteerInput {
 
 export interface RuntimeAgentTurnAbortInput {
   requestId: string
+}
+
+export type RuntimeAgentPlanResponseInput = BrowserShellPlanReplyPayload
+export type RuntimeAgentPlanResponseResult = Extract<BrowserShellPlanReplyResponse, { ok: true }>
+
+export interface RuntimeAgentPlanController {
+  respond(input: RuntimeAgentPlanResponseInput): Promise<RuntimeAgentPlanResponseResult> | RuntimeAgentPlanResponseResult
 }
 
 export interface RuntimeAgentAuthStatusInput {
@@ -199,6 +208,8 @@ export interface RuntimeManagedAgentExtension {
   }
   settings?: RuntimeAgentSettingsController
   auth?: RuntimeAgentAuthController
+  /** Native plan review/continuation controller owned by this harness. */
+  plan?: RuntimeAgentPlanController
   turn: {
     start(input: RuntimeAgentTurnStartInput): Promise<void>
     /**

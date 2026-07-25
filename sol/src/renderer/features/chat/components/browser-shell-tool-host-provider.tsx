@@ -42,7 +42,6 @@ interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
   workspacePath?: string
   onPlanReply?: ToolHostContextValue['onPlanReply']
-  onPlanDismiss?: ToolHostContextValue['onPlanDismiss']
   children: React.ReactNode
 }
 
@@ -50,7 +49,6 @@ export function BrowserShellToolHostProvider({
   isStreaming,
   workspacePath,
   onPlanReply,
-  onPlanDismiss,
   children,
 }: BrowserShellToolHostProviderProps) {
   const onPermissionReply = React.useCallback<
@@ -152,7 +150,6 @@ export function BrowserShellToolHostProvider({
       openMarkdownFileHref,
       onPermissionReply,
       onPlanReply,
-      onPlanDismiss,
       inspector: BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS,
     }),
     [
@@ -161,7 +158,6 @@ export function BrowserShellToolHostProvider({
       openMarkdownFileHref,
       onPermissionReply,
       normalizeMarkdownHref,
-      onPlanDismiss,
       onPlanReply,
       openInEditor,
       renderOpenInEditor,

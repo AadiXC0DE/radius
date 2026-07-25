@@ -296,6 +296,13 @@ export function createClaudeCodeRuntimeExtension(
         })
       },
     },
+    plan: {
+      respond: async (input) => {
+        host?.requireCapability('chat.plan.respond')
+        const { resolveClaudeCodePlanResponse } = await import('../../../lib/claude-code/permissions.ts')
+        return resolveClaudeCodePlanResponse(input)
+      },
+    },
     turn: {
       start: (input) => {
         host?.requireCapability('chat.turn.start')
@@ -322,6 +329,7 @@ export const claudeCodeAgentHarnessExtensionModule: AgentHarnessExtensionModule 
     host.requireCapability('chat.turn.start')
     host.requireCapability('chat.turn.steer')
     host.requireCapability('chat.turn.abort')
+    host.requireCapability('chat.plan.respond')
     host.requireCapability('browser.dynamic-tools')
     host.requireCapability('permissions.sol-ui')
     host.log('debug', 'Activating Claude Code agent harness extension.', {

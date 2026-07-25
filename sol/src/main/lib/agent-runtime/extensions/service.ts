@@ -41,6 +41,8 @@ import type {
   RuntimeAgentSettingsStatusInput,
   RuntimeAgentSettingsSubmitInput,
   RuntimeAgentSettingsSubmitResult,
+  RuntimeAgentPlanResponseInput,
+  RuntimeAgentPlanResponseResult,
   RuntimeManagedAgentExtension,
 } from './types.ts'
 import {
@@ -388,6 +390,15 @@ export function getAgentHarnessTranscriptCapabilitiesForProvider(
 
 export function listRuntimeManagedAgentExtensions(): RuntimeManagedAgentExtension[] {
   return agentHarnessRegistryService.list()
+}
+
+export async function respondToRuntimeManagedAgentPlan(
+  input: RuntimeAgentPlanResponseInput,
+): Promise<RuntimeAgentPlanResponseResult> {
+  const extension = getRuntimeManagedAgentExtensionForProvider(input.provider)
+  if (!extension) throw new Error(`Harness ${input.provider} is not registered.`)
+  if (!extension.plan) throw new Error(`Harness ${input.provider} does not support plan responses.`)
+  return await extension.plan.respond(input)
 }
 
 export async function getRuntimeManagedAgentAuthStatus(
