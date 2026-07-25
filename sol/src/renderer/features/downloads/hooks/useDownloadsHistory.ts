@@ -6,6 +6,11 @@ import {
   getVisibleTrayDownloads,
   shouldShowDownloadsButton,
 } from '@shared/downloads/visibility'
+import {
+  DOWNLOADS_COMPLETION_SHIMMER_MS,
+  updateMinimumDownloadProgress,
+  type MinimumDownloadProgress,
+} from '../minimum-download-progress'
 import type { DownloadRecord } from '../types'
 
 type DownloadsApi = typeof window.browserShell.downloads
@@ -20,6 +25,7 @@ export { getActiveTrayDownload, getVisibleTrayDownloads, shouldShowDownloadsButt
 
 export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.browserShell.downloads) {
   const [downloadsById, setDownloadsById] = useState<Record<string, DownloadRecord>>({})
+  const [minimumProgress, setMinimumProgress] = useState<MinimumDownloadProgress | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -44,8 +50,10 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
     if (!downloadsApi) return
     const unsubscribeUpdated = downloadsApi.onDownloadUpdated((payload) => {
       if (!payload || typeof payload.id !== 'string') return
+      const observedAt = Date.now()
       setDownloadsById((prev) => ({ ...prev, [payload.id]: payload }))
-      setNow(Date.now())
+      setMinimumProgress((prev) => updateMinimumDownloadProgress(prev, payload, observedAt))
+      setNow(observedAt)
     })
     const unsubscribeRemoved = downloadsApi.onDownloadRemoved(({ id }) => {
       if (!id) return
@@ -54,13 +62,18 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
         delete next[id]
         return next
       })
+      setMinimumProgress((prev) => prev?.downloadId === id ? null : prev)
       setNow(Date.now())
     })
     const unsubscribeEvent = typeof downloadsApi.onDownloadEvent === 'function'
       ? downloadsApi.onDownloadEvent((event) => {
         const snapshot = event.snapshot
         if (snapshot?.id) {
+          const observedAt = Date.now()
           setDownloadsById((prev) => ({ ...prev, [snapshot.id]: snapshot }))
+          setMinimumProgress((prev) => updateMinimumDownloadProgress(prev, snapshot, observedAt))
+          setNow(observedAt)
+          return
         }
         setNow(Date.now())
       })
@@ -86,6 +99,33 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
     () => getActiveTrayDownload(recentDownloads),
     [recentDownloads],
   )
+
+  useEffect(() => {
+    const deadline = minimumProgress?.completionDeadline
+    if (deadline === null || deadline === undefined) return
+
+    const downloadId = minimumProgress.downloadId
+    const completionStartedAt = minimumProgress.completionStartedAt ?? deadline
+    const shimmerStartedAt = Math.max(deadline, completionStartedAt)
+    const shimmerDeadline = shimmerStartedAt + DOWNLOADS_COMPLETION_SHIMMER_MS
+    const progressTimeoutId = deadline > now
+      ? window.setTimeout(() => {
+          setNow(Date.now())
+        }, Math.max(0, deadline - Date.now()))
+      : null
+    const cleanupTimeoutId = window.setTimeout(() => {
+      setMinimumProgress((prev) => {
+        if (prev?.downloadId !== downloadId || prev.completionDeadline !== deadline) return prev
+        return null
+      })
+      setNow(Date.now())
+    }, Math.max(0, shimmerDeadline - Date.now()))
+
+    return () => {
+      if (progressTimeoutId !== null) window.clearTimeout(progressTimeoutId)
+      window.clearTimeout(cleanupTimeoutId)
+    }
+  }, [minimumProgress, now])
 
   useEffect(() => {
     if (!downloadsApi || !activeDownload) return
@@ -121,6 +161,24 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
     return 0.18
   }, [activeDownload])
 
+  const isDownloadProgressCompleting = activeDownload === null &&
+    minimumProgress !== null &&
+    minimumProgress.completionStartedAt !== null &&
+    minimumProgress.completionDeadline !== null &&
+    minimumProgress.completionDeadline > now
+  const showDownloadProgress = activeDownload !== null || isDownloadProgressCompleting
+  const downloadProgress = activeDownload
+    ? activeDownloadProgress
+    : minimumProgress?.completionStartProgress ?? 0
+  const downloadProgressCompletionMs = isDownloadProgressCompleting
+    ? Math.max(0, (minimumProgress?.completionDeadline ?? now) - now)
+    : 0
+  const downloadIconShimmerStartedAt = minimumProgress?.completionDeadline ?? null
+  const isDownloadIconShimmering = activeDownload === null &&
+    downloadIconShimmerStartedAt !== null &&
+    downloadIconShimmerStartedAt <= now &&
+    downloadIconShimmerStartedAt + DOWNLOADS_COMPLETION_SHIMMER_MS > now
+
   const clearDownloads = () => {
     void downloadsApi?.clear().then(async () => {
       const items = await downloadsApi.list()
@@ -147,6 +205,11 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
     hasActiveDownload: activeDownload !== null,
     shouldShowDownloadsButton: shouldShowDownloadsButton(downloads, now),
     activeDownloadProgress,
+    showDownloadProgress,
+    downloadProgress,
+    isDownloadProgressCompleting,
+    downloadProgressCompletionMs,
+    isDownloadIconShimmering,
     clearDownloads,
     removeDownload,
   }
