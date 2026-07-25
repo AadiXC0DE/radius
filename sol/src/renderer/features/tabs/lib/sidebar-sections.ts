@@ -68,7 +68,7 @@ function resolvePinnedGroupBoundaryState(input: {
   return 'hidden'
 }
 
-export const SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX = 8
+export const SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX = 0
 export const SIDEBAR_SECTION_HEADER_HEIGHT_PX = 34
 export const SIDEBAR_SECTION_HEADER_CONTENT_GAP_PX = 4
 export const SIDEBAR_SECTION_HEADER_COLLAPSED_PADDING_BOTTOM_PX = 8
@@ -250,23 +250,27 @@ export function buildSidebarSectionsModel(input: {
   groupDragPreviewActive: boolean
   normalRowsLength: number
   pendingDropTargetsPinnedGroup: boolean
+  pinnedGroupEmptyStateVisible?: boolean
   pinnedGroupHeight: number
   pinnedGroupCollapsed?: boolean
   pinnedGroupRowsLength: number
   pinnedGroupSectionMounted: boolean
   pinnedGroupTitle?: string | null
 }): SidebarSectionsModel {
+  const pinnedGroupEmptyStateVisible = input.pinnedGroupEmptyStateVisible ?? false
+  const pinnedGroupSectionRowsLength = input.pinnedGroupRowsLength +
+    (input.pinnedGroupRowsLength === 0 && pinnedGroupEmptyStateVisible ? 1 : 0)
   const boundaryState = resolvePinnedGroupBoundaryState({
     groupDragPreviewActive: input.groupDragPreviewActive,
     pendingDropActive: input.pendingDropTargetsPinnedGroup,
-    pinnedGroupRowsLength: input.pinnedGroupRowsLength,
+    pinnedGroupRowsLength: pinnedGroupSectionRowsLength,
   })
   const pinnedGroupTitle = input.pinnedGroupTitle?.trim() || null
-  const pinnedGroupCollapsed = false
+  const pinnedGroupCollapsed = input.pinnedGroupCollapsed ?? false
   const pinnedGroupHasRows = input.pinnedGroupRowsLength > 0
   const pinnedGroupTitleVisible = false
   const pinnedGroupContentVisible =
-    pinnedGroupHasRows
+    (pinnedGroupHasRows || pinnedGroupEmptyStateVisible) && !pinnedGroupCollapsed
   const pinnedGroupChromeHeight = resolveSidebarSectionHeaderChromeHeight({
     contentVisible: pinnedGroupContentVisible,
     headerVisible: pinnedGroupTitleVisible,
@@ -296,7 +300,7 @@ export function buildSidebarSectionsModel(input: {
       state: boundaryState,
       top: resolveSidebarPinnedGroupBoundaryTop({
         pinnedGroupHeight: pinnedGroupSectionHeight,
-        pinnedGroupRowsLength: input.pinnedGroupRowsLength,
+        pinnedGroupRowsLength: pinnedGroupSectionRowsLength,
       }),
       to: 'normal-tabs',
       visible: boundaryState !== 'hidden',

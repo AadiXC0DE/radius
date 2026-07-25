@@ -582,8 +582,8 @@ test('sidebar pinned group preview keeps section layout neutral while the divide
   )
   assert.match(
     css,
-    /\.tabs-sidebar__section-boundary\[data-boundary-id='pinned-tab-groups:normal-tabs'\]\[data-visible='true'\] \+ \.tabs-sidebar__list/,
-    'normal-list spacing should key off the boundary between pinned groups and normal tabs',
+    /\.tabs-sidebar__pinned-groups-section \+ \.tabs-sidebar__section-boundary\[data-boundary-id='pinned-tab-groups:normal-tabs'\] \+ \.tabs-sidebar__list\s*\{[^}]*padding-top:\s*0;/,
+    'normal-list spacing should continue directly after the shared Tabs supersection',
   )
   assert.doesNotMatch(
     css,
@@ -867,7 +867,7 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
   )
   assert.match(
     css,
-    /\.tabs-sidebar__pinned-section:not\(\[data-empty='true'\]\) \+ \.tabs-sidebar__scroll-area \.tabs-sidebar__list,[\s\S]*?padding-top: 4px;/,
+    /\.tabs-sidebar__pinned-section:not\(\[data-empty='true'\]\) ~ \.tabs-sidebar__scroll-area \.tabs-sidebar__list\s*\{[^}]*padding-top:\s*4px;/,
     'normal rows should keep the pinned-section anchor spacing after the pinned section is lifted out of the scroll area',
   )
   assert.match(

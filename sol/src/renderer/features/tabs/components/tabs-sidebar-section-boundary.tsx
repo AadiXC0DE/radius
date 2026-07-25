@@ -9,11 +9,13 @@ type SectionBoundaryStyle = CSSProperties & {
 type TabsSidebarSectionBoundaryProps = {
   boundary: SidebarSectionBoundaryModel
   boundaryRef?: Ref<HTMLDivElement>
+  lineVisible?: boolean
 }
 
 export function TabsSidebarSectionBoundary({
   boundary,
   boundaryRef,
+  lineVisible = boundary.visible,
 }: TabsSidebarSectionBoundaryProps) {
   return (
     <div
@@ -21,6 +23,7 @@ export function TabsSidebarSectionBoundary({
       className="tabs-sidebar__section-boundary"
       data-boundary-id={boundary.id}
       data-from-section={boundary.from}
+      data-line-visible={lineVisible ? 'true' : 'false'}
       data-pending-drop={boundary.pendingDropActive ? 'true' : 'false'}
       data-preview-active={boundary.previewActive ? 'true' : 'false'}
       data-state={boundary.state}
