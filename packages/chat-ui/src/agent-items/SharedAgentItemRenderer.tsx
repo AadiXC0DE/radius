@@ -96,7 +96,7 @@ function SharedAgentItemRendererImpl({
     case 'tool':
       return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading} />
     case 'system':
-      return <SystemNoticeView item={item as unknown as SharedSystemItem} />
+      return <SystemNoticeView item={item as unknown as SharedSystemItem} isStreaming={isStreaming} />
     case 'error':
       return <SharedErrorNoticeView item={item} />
     case 'log':

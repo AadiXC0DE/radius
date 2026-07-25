@@ -153,7 +153,9 @@ function agentEventsFromCanonicalEvent(event: CanonicalSolAgentEvent): AgentEven
         : 'info',
       message: stringPayload(event.payload.message),
       display: event.payload.display === 'status' ? 'status' : 'notice',
-      ...(event.payload.presentation === 'stopped' || event.payload.presentation === 'provider-backoff'
+      ...(event.payload.presentation === 'stopped'
+        || event.payload.presentation === 'provider-backoff'
+        || event.payload.presentation === 'reconnecting'
         ? { presentation: event.payload.presentation }
         : {}),
       ...(event.payload.details && typeof event.payload.details === 'object' && !Array.isArray(event.payload.details)

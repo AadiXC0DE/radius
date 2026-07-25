@@ -134,7 +134,10 @@ function recordPayload(value: unknown): Record<string, unknown> | undefined {
 }
 
 function systemPresentationPayload(value: unknown): AgentSystemEvent['presentation'] | undefined {
-  return value === 'stopped' || value === 'provider-backoff' || value === 'steering'
+  return value === 'stopped'
+    || value === 'provider-backoff'
+    || value === 'reconnecting'
+    || value === 'steering'
     ? value
     : undefined
 }

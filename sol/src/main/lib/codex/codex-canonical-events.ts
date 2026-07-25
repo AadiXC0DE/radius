@@ -440,6 +440,18 @@ function errorMessageFromNotification(message: CodexNotification, fallback = 'Co
     || fallback
 }
 
+function reconnectProgressFromMessage(message: string): { attempt?: number; maxAttempts?: number } | null {
+  const match = message.trim().match(/^reconnecting(?:\.{3}|…)?\s*(?:(\d+)\s*\/\s*(\d+))?$/i)
+  if (!match) return null
+
+  const attempt = match[1] ? Number.parseInt(match[1], 10) : undefined
+  const maxAttempts = match[2] ? Number.parseInt(match[2], 10) : undefined
+  return {
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+  }
+}
+
 function errorMessageFromItem(item: CodexItem): string {
   const result = recordField(item.result)
   return item.error?.message
@@ -1040,12 +1052,35 @@ export class CodexCanonicalEventNormalizer {
     message: string,
     originalRaw: unknown = raw,
   ): RuntimeAgentCanonicalEventInput {
+    const reconnectProgress = reconnectProgressFromMessage(message)
+    if (reconnectProgress) return this.reconnectNotice(raw, message, reconnectProgress)
+
     return {
       kind: 'turn.error',
       status: 'failed',
       source: CODEX_BRIDGE_EVENT_SOURCE,
       payload: { message },
       raw: originalRaw,
+    }
+  }
+
+  private reconnectNotice(
+    raw: CodexNotification,
+    message: string,
+    progress: { attempt?: number; maxAttempts?: number },
+  ): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'system.notice',
+      status: 'running',
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        level: 'info',
+        message,
+        display: 'status',
+        presentation: 'reconnecting',
+        details: progress,
+      },
+      raw,
     }
   }
 
