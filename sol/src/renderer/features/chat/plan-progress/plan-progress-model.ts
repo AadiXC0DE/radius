@@ -36,11 +36,6 @@ const PLAN_PROGRESS_STATUS_ALIASES: Readonly<Record<string, PlanProgressStatus>>
   cancelled: 'cancelled',
 }
 
-const INCREMENTAL_PLAN_MUTATION_TOOL_NAMES = new Set([
-  'taskcreate',
-  'taskupdate',
-])
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
@@ -122,39 +117,30 @@ export function planProgressFromToolItem(item: ToolItem): ActivePlanProgress | n
   }
 }
 
-function hasToolResultError(item: ToolItem): boolean {
-  if (!isRecord(item.payload)) return false
-  const result = isRecord(item.payload.result) ? item.payload.result : null
-  return Boolean(result && 'error' in result)
-}
-
 function isPlanProgressToolItem(
   item: ToolItem,
-  hideIncrementalTaskRows: boolean,
+  contributingToolIds: ReadonlySet<string>,
 ): boolean {
-  const toolName = item.toolName?.toLowerCase() ?? ''
   if (planProgressFromToolItem(item) !== null) return true
-  return hideIncrementalTaskRows
-    && INCREMENTAL_PLAN_MUTATION_TOOL_NAMES.has(toolName)
-    && !hasToolResultError(item)
+  return contributingToolIds.has(item.callId)
 }
 
 function filterPlanProgressItem(
   item: AgentEventItem,
-  hideIncrementalTaskRows: boolean,
+  contributingToolIds: ReadonlySet<string>,
 ): AgentEventItem | null {
   if (item.kind === 'tool') {
-    return isPlanProgressToolItem(item, hideIncrementalTaskRows) ? null : item
+    return isPlanProgressToolItem(item, contributingToolIds) ? null : item
   }
   if (item.kind === 'explore') {
     const items = item.items.filter((nested) =>
-      !isPlanProgressToolItem(nested, hideIncrementalTaskRows))
+      !isPlanProgressToolItem(nested, contributingToolIds))
     if (items.length === 0) return null
     return items.length === item.items.length ? item : { ...item, items }
   }
   if (item.kind === 'interleaved-explore') {
     const items = item.items.filter((nested) =>
-      nested.kind !== 'tool' || !isPlanProgressToolItem(nested, hideIncrementalTaskRows))
+      nested.kind !== 'tool' || !isPlanProgressToolItem(nested, contributingToolIds))
     if (items.length === 0) return null
     return items.length === item.items.length ? item : { ...item, items }
   }
@@ -213,13 +199,15 @@ export function derivePlanProgressState(
   reducedPlans: SolReducedPlanProgress[] = [],
 ): PlanProgressState {
   let changed = false
-  const reducedPlanTurnIds = new Set(reducedPlans.map((plan) => plan.turnId))
+  const reducedPlanByTurnId = new Map(reducedPlans.map((plan) => [plan.turnId, plan]))
   const transcriptAgentRuns = agentRuns.map((run) => {
-    const hideIncrementalTaskRows = Boolean(
-      run.turnId && reducedPlanTurnIds.has(run.turnId),
+    const contributingToolIds = new Set(
+      run.turnId
+        ? reducedPlanByTurnId.get(run.turnId)?.contributingToolIds ?? []
+        : [],
     )
     const items = run.items.flatMap<AgentEventItem>((item) => {
-      const filtered = filterPlanProgressItem(item, hideIncrementalTaskRows)
+      const filtered = filterPlanProgressItem(item, contributingToolIds)
       return filtered ? [filtered] : []
     })
     const runChanged = items.length !== run.items.length

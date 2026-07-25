@@ -209,6 +209,7 @@ test('reduces Claude task mutations into active plan progress', () => {
   assert.deepEqual(state.planProgress, [{
     turnId: 'turn-claude',
     key: 'plan:turn-claude',
+    contributingToolIds: ['create-1', 'create-2', 'update-1', 'update-2', 'update-3'],
     steps: [
       { id: '1', content: 'Inspect the current flow', status: 'completed' },
       { id: '2', content: 'Verify the result', status: 'in_progress' },
@@ -233,6 +234,7 @@ test('reduces the total when Claude deletes a task', () => {
   assert.deepEqual(state.planProgress, [{
     turnId: 'turn-claude',
     key: 'plan:turn-claude',
+    contributingToolIds: ['create-1', 'create-2', 'update-1', 'update-2', 'update-3', 'delete-2'],
     steps: [
       { id: '1', content: 'Inspect the current flow', status: 'completed' },
     ],
@@ -258,6 +260,7 @@ test('uses reduced Claude progress and removes task mutations from nested work g
   const reducedPlan: SolReducedPlanProgress = {
     turnId: 'turn-claude',
     key: 'plan:turn-claude',
+    contributingToolIds: ['task-create'],
     steps: [
       { id: '1', content: 'Inspect the current flow', status: 'in_progress' },
       { id: '2', content: 'Verify the result', status: 'pending' },
@@ -311,7 +314,16 @@ test('uses reduced Claude progress and removes task mutations from nested work g
   )
 })
 
-test('retains failed and planless Claude task rows in the transcript', () => {
+test('retains failed and planless Claude task rows when another task established the plan', () => {
+  const contributingCreate = planTool({
+    key: 'contributing-create',
+    callId: 'different-task-create',
+    toolName: 'TaskCreate',
+    payload: {
+      args: { subject: 'Inspect the flow' },
+      result: { success: { text: 'Task #1 created successfully' } },
+    },
+  })
   const failedUpdate = planTool({
     key: 'failed-update',
     callId: 'failed-update',
@@ -336,10 +348,11 @@ test('retains failed and planless Claude task rows in the transcript', () => {
     turnIndex: 2,
     turnId: 'turn-claude',
     runId: 'run-claude',
-    items: [failedUpdate],
+    items: [contributingCreate, failedUpdate, planlessCreate],
   }], 2, 'turn-claude', [{
     turnId: 'turn-claude',
     key: 'plan:turn-claude',
+    contributingToolIds: ['different-task-create'],
     steps: [{ id: '1', content: 'Inspect the flow', status: 'in_progress' }],
     totalCount: 1,
     completedCount: 0,
@@ -354,7 +367,10 @@ test('retains failed and planless Claude task rows in the transcript', () => {
     items: [planlessCreate],
   }], 3, 'turn-planless')
 
-  assert.deepEqual(withExistingPlan.transcriptAgentRuns[0].items.map((item) => item.key), ['failed-update'])
+  assert.deepEqual(
+    withExistingPlan.transcriptAgentRuns[0].items.map((item) => item.key),
+    ['failed-update', 'planless-create'],
+  )
   assert.deepEqual(withoutPlan.transcriptAgentRuns[0].items.map((item) => item.key), ['planless-create'])
 })
 

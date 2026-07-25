@@ -59,6 +59,7 @@ export class SolAgentEventReducer {
             tools: this.state.tools.map((tool) => ({ ...tool })),
             planProgress: this.state.planProgress.map((plan) => ({
                 ...plan,
+                contributingToolIds: plan.contributingToolIds.slice(),
                 steps: plan.steps.map((step) => ({ ...step })),
             })),
             permissions: this.state.permissions.map((permission) => ({ ...permission })),
@@ -317,9 +318,12 @@ export class SolAgentEventReducer {
     applyPlanProgressEvent(event) {
         const snapshot = planSnapshotFromEvent(event);
         if (snapshot) {
+            const toolId = stringValue(event.payload.toolId, event.parentId ?? event.eventId);
+            const existing = this.planProgressByTurnId.get(event.turnId);
             this.planProgressByTurnId.set(event.turnId, buildPlanProgress({
                 turnId: event.turnId,
-                key: stringValue(event.payload.toolId, event.parentId ?? event.eventId),
+                key: toolId,
+                contributingToolIds: appendUnique(existing?.contributingToolIds ?? [], toolId),
                 steps: snapshot.steps,
                 totalCount: snapshot.totalCount,
                 lastSeq: event.seq,
@@ -329,6 +333,7 @@ export class SolAgentEventReducer {
         if (!mutation)
             return;
         const existing = this.planProgressByTurnId.get(event.turnId);
+        const toolId = stringValue(event.payload.toolId, event.parentId ?? event.eventId);
         const steps = existing?.steps.map((step) => ({ ...step })) ?? [];
         const stepIndex = steps.findIndex((step) => step.id === mutation.id);
         if (mutation.operation === 'remove') {
@@ -360,6 +365,7 @@ export class SolAgentEventReducer {
         this.planProgressByTurnId.set(event.turnId, buildPlanProgress({
             turnId: event.turnId,
             key: existing?.key ?? `plan:${event.turnId}`,
+            contributingToolIds: appendUnique(existing?.contributingToolIds ?? [], toolId),
             steps,
             totalCount: mutation.operation === 'remove'
                 ? steps.length
@@ -495,12 +501,16 @@ function buildPlanProgress(args) {
     return {
         turnId: args.turnId,
         key: args.key,
+        contributingToolIds: args.contributingToolIds,
         steps: args.steps,
         totalCount: args.totalCount,
         completedCount,
         currentStepIndex,
         lastSeq: args.lastSeq,
     };
+}
+function appendUnique(values, value) {
+    return values.includes(value) ? values.slice() : [...values, value];
 }
 function contextStateFromEvent(event) {
     const usedTokens = numberValue(event.payload.usedTokens);

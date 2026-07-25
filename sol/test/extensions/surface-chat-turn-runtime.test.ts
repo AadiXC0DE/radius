@@ -172,6 +172,7 @@ test('publishes reduced plan progress and clears it when the surface changes con
   assert.deepEqual(runtime.getSnapshot().planProgress, [{
     turnId: 'turn-plan',
     key: 'plan:turn-plan',
+    contributingToolIds: ['create-1'],
     steps: [{ id: '1', content: 'Verify the Claude flow', status: 'in_progress' }],
     totalCount: 1,
     completedCount: 0,

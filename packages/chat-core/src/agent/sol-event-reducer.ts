@@ -49,6 +49,8 @@ export interface SolReducedPlanStep {
 export interface SolReducedPlanProgress {
   turnId: string
   key: string
+  /** Tool calls whose applied mutations are represented by this plan. */
+  contributingToolIds: string[]
   steps: SolReducedPlanStep[]
   totalCount: number
   completedCount: number
@@ -144,6 +146,7 @@ export class SolAgentEventReducer {
       tools: this.state.tools.map((tool) => ({ ...tool })),
       planProgress: this.state.planProgress.map((plan) => ({
         ...plan,
+        contributingToolIds: plan.contributingToolIds.slice(),
         steps: plan.steps.map((step) => ({ ...step })),
       })),
       permissions: this.state.permissions.map((permission) => ({ ...permission })),
@@ -412,9 +415,12 @@ export class SolAgentEventReducer {
   private applyPlanProgressEvent(event: CanonicalSolAgentEvent): void {
     const snapshot = planSnapshotFromEvent(event)
     if (snapshot) {
+      const toolId = stringValue(event.payload.toolId, event.parentId ?? event.eventId)
+      const existing = this.planProgressByTurnId.get(event.turnId)
       this.planProgressByTurnId.set(event.turnId, buildPlanProgress({
         turnId: event.turnId,
-        key: stringValue(event.payload.toolId, event.parentId ?? event.eventId),
+        key: toolId,
+        contributingToolIds: appendUnique(existing?.contributingToolIds ?? [], toolId),
         steps: snapshot.steps,
         totalCount: snapshot.totalCount,
         lastSeq: event.seq,
@@ -425,6 +431,7 @@ export class SolAgentEventReducer {
     if (!mutation) return
 
     const existing = this.planProgressByTurnId.get(event.turnId)
+    const toolId = stringValue(event.payload.toolId, event.parentId ?? event.eventId)
     const steps = existing?.steps.map((step) => ({ ...step })) ?? []
     const stepIndex = steps.findIndex((step) => step.id === mutation.id)
 
@@ -455,6 +462,7 @@ export class SolAgentEventReducer {
     this.planProgressByTurnId.set(event.turnId, buildPlanProgress({
       turnId: event.turnId,
       key: existing?.key ?? `plan:${event.turnId}`,
+      contributingToolIds: appendUnique(existing?.contributingToolIds ?? [], toolId),
       steps,
       totalCount: mutation.operation === 'remove'
         ? steps.length
@@ -596,6 +604,7 @@ function planMutationFromEvent(event: CanonicalSolAgentEvent): {
 function buildPlanProgress(args: {
   turnId: string
   key: string
+  contributingToolIds: string[]
   steps: SolReducedPlanStep[]
   totalCount: number
   lastSeq: number
@@ -611,12 +620,17 @@ function buildPlanProgress(args: {
   return {
     turnId: args.turnId,
     key: args.key,
+    contributingToolIds: args.contributingToolIds,
     steps: args.steps,
     totalCount: args.totalCount,
     completedCount,
     currentStepIndex,
     lastSeq: args.lastSeq,
   }
+}
+
+function appendUnique(values: string[], value: string): string[] {
+  return values.includes(value) ? values.slice() : [...values, value]
 }
 
 function contextStateFromEvent(event: CanonicalSolAgentEvent): ContextWindowState {
