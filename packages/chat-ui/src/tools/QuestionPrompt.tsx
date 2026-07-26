@@ -517,7 +517,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
       tabIndex={-1}
     >
       {questions.length > 1 ? (
-        <div className="flex flex-wrap items-center gap-1 px-1 pb-1.5">
+        <div className="flex flex-wrap items-center gap-1 px-1 pb-2.5">
           {questions.map((entry, index) => {
             const answered = answerFor(index) != null
             const active = index === currentIndex
