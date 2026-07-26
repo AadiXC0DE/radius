@@ -279,6 +279,7 @@ export type ChatPageCommand =
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'preview-tab'; tabId: number | null }
+  | { type: 'focus-pending-question'; browserTabId: number; permissionId: string }
   | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'set-default-chat-model'; model: string }

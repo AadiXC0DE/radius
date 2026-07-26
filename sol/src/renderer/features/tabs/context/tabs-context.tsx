@@ -97,7 +97,10 @@ import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/impor
 import { isSolCoreSurfaceUrl } from '@shared/sol-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
-import { focusContentViewGuest } from '@renderer/features/tabs/lib/active-guest-focus'
+import {
+  focusContentViewGuest,
+  focusContentViewGuestForTab as focusBoundContentViewGuestForTab,
+} from '@renderer/features/tabs/lib/active-guest-focus'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
   getBrowserTabChromeTitle,
@@ -1862,6 +1865,11 @@ export function TabsContextProvider({
     openChatInCurrentTab,
     openUrlInSplit: (url) => runtime.splitTabWithUrl(url, 'right'),
     getWebContentsById: runtimeGetWebContentsById,
+    focusContentViewGuestForTab: (tabId) => focusBoundContentViewGuestForTab(
+      runtime.getContentViewElement(),
+      activeTabId,
+      tabId,
+    ),
     setPopoverPreviewTabId,
   })
   useChatPageVisibilityStateBridge({

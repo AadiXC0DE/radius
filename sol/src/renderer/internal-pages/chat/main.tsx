@@ -1557,6 +1557,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         },
     [isInternalChatPageVisible, surfaceAgentRuns],
   )
+  const pendingQuestionPermissionId =
+    pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
+      ? pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId
+      : null
+  React.useEffect(() => {
+    if (!pendingQuestionPermissionId || hostVisibilityState?.active !== true) return
+    post('chat:command', {
+      type: 'focus-pending-question',
+      browserTabId: hostVisibilityState.browserTabId,
+      permissionId: pendingQuestionPermissionId,
+    } satisfies ChatPageCommand)
+  }, [hostVisibilityState?.active, hostVisibilityState?.browserTabId, pendingQuestionPermissionId, post])
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const transcriptIsStreaming = isInternalChatPageVisible ? isStreaming : false
   const activePlanTurn = isStreaming && pendingPermissionSurface.pendingPermissionItem === null

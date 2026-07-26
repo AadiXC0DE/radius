@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   focusContentViewGuest,
+  focusContentViewGuestForTab,
   shouldFocusActiveGuest,
 } from '../../src/renderer/features/tabs/lib/active-guest-focus.ts'
 
@@ -63,5 +64,21 @@ test('active guest focus helper calls the native focus primitive when available'
   assert.equal(focusContentViewGuest(null), false)
   assert.equal(focusContentViewGuest({}), false)
   assert.equal(focusContentViewGuest(element), true)
+  assert.equal(focusCount, 1)
+})
+
+test('tab-targeted guest focus requires both active and native-bound tab identity', () => {
+  let focusCount = 0
+  const element = {
+    focusGuest: () => {
+      focusCount += 1
+      return true
+    },
+    getBoundWebContentsId: () => 7,
+  }
+
+  assert.equal(focusContentViewGuestForTab(element, 6, 7), false)
+  assert.equal(focusContentViewGuestForTab(element, 7, 8), false)
+  assert.equal(focusContentViewGuestForTab(element, 7, 7), true)
   assert.equal(focusCount, 1)
 })
