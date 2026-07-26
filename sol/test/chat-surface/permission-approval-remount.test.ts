@@ -117,7 +117,7 @@ test('permission approval requires guidance before submitting the deny guidance 
   assert.match(cardSource, /submit\(denyDecision, \{ allowEmptyGuidance: true \}\)/)
 })
 
-test('an active chat page with a pending question requests native guest focus', () => {
+test('an active chat page with a pending question or plan action requests native guest focus', () => {
   const contractSource = readSource(
     resolve(solRoot, 'src/shared/internal-pages/contracts/chat.ts'),
   )
@@ -131,10 +131,12 @@ test('an active chat page with a pending question requests native guest focus', 
     resolve(solRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
   )
 
-  assert.match(contractSource, /type: 'focus-pending-question'/)
+  assert.match(contractSource, /type: 'focus-chat-action'/)
   assert.match(pageSource, /hostVisibilityState\?\.active !== true/)
-  assert.match(pageSource, /type: 'focus-pending-question'/)
-  assert.match(bridgeSource, /type === 'focus-pending-question'[\s\S]*message\.browserTabId/)
+  assert.match(pageSource, /type: 'focus-chat-action'/)
+  assert.match(pageSource, /actionKind: 'question'/)
+  assert.match(pageSource, /actionKind: 'plan'/)
+  assert.match(bridgeSource, /type === 'focus-chat-action'[\s\S]*message\.browserTabId/)
   assert.match(bridgeSource, /focusContentViewGuestForTab\(command\.browserTabId\)/)
   assert.match(bridgeSource, /\[50, 150\]/)
   assert.match(

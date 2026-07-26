@@ -88,6 +88,59 @@ describe('PlanReplyCard', () => {
     })
   })
 
+  it('focuses the plan card on mount and when its chat surface regains focus', async () => {
+    const outsideButton = document.createElement('button')
+    document.body.appendChild(outsideButton)
+    await renderCard()
+    const card = container.querySelector<HTMLElement>('[data-plan-reply-card]')
+    expect(document.activeElement).toBe(card)
+
+    outsideButton.focus()
+    await act(async () => {
+      window.dispatchEvent(new FocusEvent('focus'))
+    })
+
+    expect(document.activeElement).toBe(card)
+    outsideButton.remove()
+  })
+
+  it('cycles plan actions with arrow keys and enters or leaves revision guidance', async () => {
+    await renderCard()
+    const card = container.querySelector<HTMLElement>('[data-plan-reply-card]')
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Revise the plan"]')
+
+    await act(async () => {
+      card?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    expect(textarea?.closest('label')?.className).toContain('bg-neutral-100')
+
+    await act(async () => {
+      card?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    expect(document.activeElement).toBe(textarea)
+
+    await act(async () => {
+      textarea?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    const implementRow = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.className.includes('w-full') && button.textContent?.includes('Implement plan'))
+    expect(document.activeElement).toBe(card)
+    expect(implementRow?.className).toContain('bg-neutral-100')
+    expect(onPlanReply).not.toHaveBeenCalled()
+  })
+
   it('does not duplicate a rapid Enter and click submission', async () => {
     await renderCard()
     const card = container.querySelector<HTMLElement>('[data-plan-reply-card]')

@@ -13,7 +13,7 @@ function optionInteractionClass(disabled, enabledCursorClass) {
 function optionNumberClass(isSelected) {
     return isSelected ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600';
 }
-function shouldIgnoreGlobalEnterTarget(target) {
+function targetIsEditable(target) {
     if (!(target instanceof Element))
         return false;
     const tagName = target.tagName.toLowerCase();
@@ -34,6 +34,8 @@ const PlanReplyCardContent = ({ markdown, proposal, planIdentity }) => {
     const [submission, setSubmission] = React.useState(null);
     const [errorMessage, setErrorMessage] = React.useState(null);
     const submittedPlanIdentityRef = React.useRef(null);
+    const cardRef = React.useRef(null);
+    const guidanceTextareaRefs = React.useRef({});
     const currentSubmission = submission?.planIdentity === planIdentity ? submission : null;
     const pending = currentSubmission?.phase === 'pending';
     const submitted = currentSubmission !== null;
@@ -41,6 +43,8 @@ const PlanReplyCardContent = ({ markdown, proposal, planIdentity }) => {
     const trimmedGuidance = guidance.trim();
     const disabled = pending || submitted || onPlanReply == null;
     const submitDisabled = disabled || !selectedAction || (selectedAction.requiresGuidance === true && !trimmedGuidance);
+    const numberedActions = React.useMemo(() => proposal.actions.filter((action) => action.intent !== 'dismiss'), [proposal.actions]);
+    const dismissAction = proposal.actions.find((action) => action.intent === 'dismiss');
     const submitPlanReply = React.useCallback(async (action = selectedAction) => {
         if (!action || !onPlanReply || submittedPlanIdentityRef.current === planIdentity)
             return;
@@ -68,36 +72,88 @@ const PlanReplyCardContent = ({ markdown, proposal, planIdentity }) => {
             }
         }
     }, [markdown, onPlanReply, planIdentity, proposal, selectedAction, trimmedGuidance]);
-    const captureCardElement = React.useCallback((node) => {
-        if (!node)
+    const focusPlanReplyCard = React.useCallback(() => {
+        const card = cardRef.current;
+        if (!card || card.contains(document.activeElement))
             return;
-        const activeElement = document.activeElement;
-        if (activeElement === null || activeElement === document.body || activeElement === document.documentElement)
-            node.focus();
+        card.focus({ preventScroll: true });
     }, []);
+    React.useLayoutEffect(() => {
+        focusPlanReplyCard();
+        const frame = window.requestAnimationFrame(focusPlanReplyCard);
+        return () => window.cancelAnimationFrame(frame);
+    }, [focusPlanReplyCard, planIdentity]);
+    React.useEffect(() => {
+        const handleSurfaceFocus = () => focusPlanReplyCard();
+        const handleVisibilityChange = () => {
+            if (document.visibilityState !== 'hidden')
+                focusPlanReplyCard();
+        };
+        window.addEventListener('focus', handleSurfaceFocus);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => {
+            window.removeEventListener('focus', handleSurfaceFocus);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
+    }, [focusPlanReplyCard, planIdentity]);
+    const selectRelativeAction = React.useCallback((direction) => {
+        if (disabled || numberedActions.length <= 1)
+            return;
+        const currentIndex = numberedActions.findIndex((action) => action.id === selectedAction?.id);
+        const normalizedIndex = currentIndex >= 0 ? currentIndex : 0;
+        const nextAction = numberedActions[(normalizedIndex + direction + numberedActions.length) % numberedActions.length];
+        if (nextAction)
+            setSelectedActionId(nextAction.id);
+    }, [disabled, numberedActions, selectedAction?.id]);
     const handleGuidanceKeyDown = React.useCallback((event, action) => {
         event.stopPropagation();
+        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+            !event.shiftKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.repeat) {
+            event.preventDefault();
+            event.currentTarget.blur();
+            cardRef.current?.focus({ preventScroll: true });
+            selectRelativeAction(event.key === 'ArrowDown' ? 1 : -1);
+            return;
+        }
         if (event.key !== 'Enter' || event.shiftKey)
             return;
         event.preventDefault();
         void submitPlanReply(action);
-    }, [submitPlanReply]);
+    }, [selectRelativeAction, submitPlanReply]);
     const handleCardKeyDown = React.useCallback((event) => {
-        if (event.key !== 'Enter'
-            || event.shiftKey
+        if (event.shiftKey
             || event.metaKey
             || event.ctrlKey
             || event.altKey
-            || event.repeat
-            || shouldIgnoreGlobalEnterTarget(event.target)
-            || submitDisabled)
+            || event.repeat)
+            return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            if (targetIsEditable(event.target))
+                return;
+            event.preventDefault();
+            event.stopPropagation();
+            selectRelativeAction(event.key === 'ArrowDown' ? 1 : -1);
+            return;
+        }
+        if (event.key !== 'Enter' || targetIsEditable(event.target))
+            return;
+        if (selectedAction?.requiresGuidance === true && !trimmedGuidance) {
+            event.preventDefault();
+            event.stopPropagation();
+            guidanceTextareaRefs.current[selectedAction.id]?.focus();
+            return;
+        }
+        if (submitDisabled)
             return;
         event.preventDefault();
+        event.stopPropagation();
         void submitPlanReply();
-    }, [submitDisabled, submitPlanReply]);
-    const numberedActions = proposal.actions.filter((action) => action.intent !== 'dismiss');
-    const dismissAction = proposal.actions.find((action) => action.intent === 'dismiss');
-    return (<div ref={captureCardElement} className={`w-full ${actionCardSurfaceClassName}`} data-plan-reply-card="" tabIndex={-1} onKeyDown={handleCardKeyDown}>
+    }, [selectRelativeAction, selectedAction, submitDisabled, submitPlanReply, trimmedGuidance]);
+    return (<div ref={cardRef} className={`w-full focus:outline-none ${actionCardSurfaceClassName}`} data-plan-reply-card="" role="group" aria-label={proposal.interaction === 'blocking-current-turn' ? 'Approve plan' : 'Implement plan'} tabIndex={-1} onKeyDown={handleCardKeyDown}>
       <div className="px-1 pb-1.5">
         <div className={actionCardHeadingClassName}>
           {proposal.interaction === 'blocking-current-turn' ? 'Approve plan?' : 'Implement plan?'}
@@ -116,10 +172,12 @@ const PlanReplyCardContent = ({ markdown, proposal, planIdentity }) => {
                 <span className={`mt-0.5 w-4 shrink-0 text-[15px] tabular-nums ${optionNumberClass(selected)}`}>
                   {index + 1}.
                 </span>
-                <textarea aria-label={action.label} value={guidance} onFocus={() => setSelectedActionId(action.id)} onChange={(event) => {
+                <textarea ref={(element) => {
+                        guidanceTextareaRefs.current[action.id] = element;
+                    }} aria-label={action.label} value={guidance} onFocus={() => setSelectedActionId(action.id)} onChange={(event) => {
                         setGuidance(event.currentTarget.value);
                         setSelectedActionId(action.id);
-                    }} onKeyDown={(event) => handleGuidanceKeyDown(event, action)} disabled={disabled} rows={1} placeholder={`${action.label} — tell the agent what to change`} className="min-h-5 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
+                    }} onKeyDown={(event) => handleGuidanceKeyDown(event, action)} disabled={disabled} rows={1} placeholder={`${action.label} — tell the agent what to change`} data-plan-guidance-input="" className="min-h-5 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
               </label>);
             }
             return (<button key={action.id} type="button" onClick={() => {

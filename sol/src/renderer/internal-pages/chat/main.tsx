@@ -1564,9 +1564,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   React.useEffect(() => {
     if (!pendingQuestionPermissionId || hostVisibilityState?.active !== true) return
     post('chat:command', {
-      type: 'focus-pending-question',
+      type: 'focus-chat-action',
       browserTabId: hostVisibilityState.browserTabId,
-      permissionId: pendingQuestionPermissionId,
+      actionKind: 'question',
+      actionId: pendingQuestionPermissionId,
     } satisfies ChatPageCommand)
   }, [hostVisibilityState?.active, hostVisibilityState?.browserTabId, pendingQuestionPermissionId, post])
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
@@ -2340,6 +2341,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     lastTurnEnd: snapshot?.session?.lastTurnEnd ?? null,
     hostActions: planReplyHostActions,
   })
+  const activePlanProposalId = activePlanReply?.proposal.proposalId ?? null
+  React.useEffect(() => {
+    if (!activePlanProposalId || hostVisibilityState?.active !== true) return
+    post('chat:command', {
+      type: 'focus-chat-action',
+      browserTabId: hostVisibilityState.browserTabId,
+      actionKind: 'plan',
+      actionId: activePlanProposalId,
+    } satisfies ChatPageCommand)
+  }, [activePlanProposalId, hostVisibilityState?.active, hostVisibilityState?.browserTabId, post])
 
   // Ship a queued message to the host-owned queue. Combines attachment notes
   // into the send text the same way submitContent does, and echoes the raw
