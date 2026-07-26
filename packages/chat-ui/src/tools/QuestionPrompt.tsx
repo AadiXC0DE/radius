@@ -255,6 +255,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
   const [highlight, setHighlight] = React.useState(0)
   const [pending, setPending] = React.useState(false)
   const [submitError, setSubmitError] = React.useState<string | null>(null)
+  const cardRef = React.useRef<HTMLDivElement | null>(null)
   // One "Other" textarea per question panel (all panels stay mounted).
   const otherInputRefs = React.useRef<Record<number, HTMLInputElement | HTMLTextAreaElement | null>>({})
 
@@ -471,6 +472,34 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [disabled, permissionId])
 
+  const focusQuestionCard = React.useCallback(() => {
+    const card = cardRef.current
+    if (!card || card.contains(document.activeElement)) return
+    card.focus({ preventScroll: true })
+  }, [])
+
+  React.useLayoutEffect(() => {
+    focusQuestionCard()
+    // Composer readiness also schedules focus on its first frame. Re-assert
+    // the pending question after that handoff so the actionable card wins.
+    const frame = window.requestAnimationFrame(focusQuestionCard)
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusQuestionCard, permissionId])
+
+  React.useEffect(() => {
+    const handleSurfaceFocus = () => focusQuestionCard()
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'hidden') focusQuestionCard()
+    }
+
+    window.addEventListener('focus', handleSurfaceFocus)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.removeEventListener('focus', handleSurfaceFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [focusQuestionCard, permissionId])
+
   if (!request || !question) return null
 
   const providerName = providerDisplayName(request.provider)
@@ -479,9 +508,13 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
 
   return (
     <div
-      className={`my-1.5 ${actionCardSurfaceClassName}`}
+      ref={cardRef}
+      className={`my-1.5 focus:outline-none ${actionCardSurfaceClassName}`}
       data-question-prompt-card=""
       data-provider={request.provider}
+      role="group"
+      aria-label={`Question: ${question.question}`}
+      tabIndex={-1}
     >
       {questions.length > 1 ? (
         <div className="flex flex-wrap items-center gap-1 px-1 pb-1.5">

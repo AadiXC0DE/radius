@@ -144,6 +144,7 @@ export const QuestionPromptCard = ({ item }) => {
     const [highlight, setHighlight] = React.useState(0);
     const [pending, setPending] = React.useState(false);
     const [submitError, setSubmitError] = React.useState(null);
+    const cardRef = React.useRef(null);
     // One "Other" textarea per question panel (all panels stay mounted).
     const otherInputRefs = React.useRef({});
     const disabled = pending || onPermissionReply == null;
@@ -359,12 +360,38 @@ export const QuestionPromptCard = ({ item }) => {
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [disabled, permissionId]);
+    const focusQuestionCard = React.useCallback(() => {
+        const card = cardRef.current;
+        if (!card || card.contains(document.activeElement))
+            return;
+        card.focus({ preventScroll: true });
+    }, []);
+    React.useLayoutEffect(() => {
+        focusQuestionCard();
+        // Composer readiness also schedules focus on its first frame. Re-assert
+        // the pending question after that handoff so the actionable card wins.
+        const frame = window.requestAnimationFrame(focusQuestionCard);
+        return () => window.cancelAnimationFrame(frame);
+    }, [focusQuestionCard, permissionId]);
+    React.useEffect(() => {
+        const handleSurfaceFocus = () => focusQuestionCard();
+        const handleVisibilityChange = () => {
+            if (document.visibilityState !== 'hidden')
+                focusQuestionCard();
+        };
+        window.addEventListener('focus', handleSurfaceFocus);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => {
+            window.removeEventListener('focus', handleSurfaceFocus);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
+    }, [focusQuestionCard, permissionId]);
     if (!request || !question)
         return null;
     const providerName = providerDisplayName(request.provider);
     const submitLabel = pending ? 'Submitting…' : allAnswered ? 'Submit' : 'Answer';
     const submitBlocked = !allAnswered;
-    return (<div className={`my-1.5 ${actionCardSurfaceClassName}`} data-question-prompt-card="" data-provider={request.provider}>
+    return (<div ref={cardRef} className={`my-1.5 focus:outline-none ${actionCardSurfaceClassName}`} data-question-prompt-card="" data-provider={request.provider} role="group" aria-label={`Question: ${question.question}`} tabIndex={-1}>
       {questions.length > 1 ? (<div className="flex flex-wrap items-center gap-1 px-1 pb-1.5">
           {questions.map((entry, index) => {
                 const answered = answerFor(index) != null;

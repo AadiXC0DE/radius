@@ -134,6 +134,75 @@ describe('QuestionPromptCard', () => {
     expect(card?.className).not.toContain('rounded-[1.35rem]')
   })
 
+  it('focuses the question card on mount and when its chat surface regains focus', async () => {
+    const outsideButton = document.createElement('button')
+    document.body.appendChild(outsideButton)
+
+    await renderCard()
+    const card = container.querySelector<HTMLElement>('[data-question-prompt-card]')
+    expect(document.activeElement).toBe(card)
+
+    outsideButton.focus()
+    expect(document.activeElement).toBe(outsideButton)
+    await act(async () => {
+      window.dispatchEvent(new FocusEvent('focus'))
+    })
+    expect(document.activeElement).toBe(card)
+
+    outsideButton.remove()
+  })
+
+  it('preserves focus inside the question card when its surface regains focus', async () => {
+    await renderCard()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Other answer"]')
+    await act(async () => {
+      textarea?.focus()
+    })
+
+    await act(async () => {
+      window.dispatchEvent(new FocusEvent('focus'))
+    })
+
+    expect(document.activeElement).toBe(textarea)
+  })
+
+  it('accepts an answer immediately after its chat surface regains focus', async () => {
+    const outsideButton = document.createElement('button')
+    document.body.appendChild(outsideButton)
+    await renderCard()
+    outsideButton.focus()
+
+    await act(async () => {
+      window.dispatchEvent(new FocusEvent('focus'))
+    })
+    const card = container.querySelector<HTMLElement>('[data-question-prompt-card]')
+    expect(document.activeElement).toBe(card)
+
+    await act(async () => {
+      card?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    await act(async () => {
+      card?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }))
+      await Promise.resolve()
+    })
+
+    expect(onPermissionReply).toHaveBeenCalledWith({
+      permissionId: 'permission-1',
+      requestId: 'request-1',
+      decision: 'allow_once',
+      answers: { 'How should this work?': 'Use the default' },
+    })
+    outsideButton.remove()
+  })
+
   it('moves up from a populated Other answer and lets Enter choose an option', async () => {
     await renderCard()
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Other answer"]')
