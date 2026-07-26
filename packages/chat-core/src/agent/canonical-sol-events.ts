@@ -612,21 +612,25 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     case 'permission.requested': {
       const request = event.payload.request as AgentPermissionRequest | undefined
       if (!request) return []
+      const toolName = stringPayload(event.payload.toolName, 'permission')
+      const fallbackTool: ToolMetadata = request.kind === 'question'
+        ? { kind: 'question', protocol: 'native', isExploreLike: false }
+        : { kind: 'terminal', protocol: 'bash', isExploreLike: false }
       const toolCall: AgentToolCallEvent = {
         ...base,
         type: 'tool_call',
         subtype: 'pending',
         callId: stringPayload(event.payload.toolId, request.permissionId),
-        toolName: stringPayload(event.payload.toolName, 'permission'),
+        toolName,
         toolLabel: request.summary,
         args: { permissionRequest: request },
         requiresApproval: true,
         permissionRequest: request,
-        tool: {
-          kind: 'terminal',
-          protocol: 'bash',
-          isExploreLike: false,
-        },
+        tool: upgradeLegacyToolMetadata(
+          toolName,
+          payloadToolMetadata(event.payload) ?? fallbackTool,
+          event.source,
+        ),
       }
       return [toolCall]
     }
@@ -635,19 +639,40 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     case 'permission.expired':
     case 'permission.cancelled': {
       const request = event.payload.request as AgentPermissionRequest | undefined
+      const isQuestion = request?.kind === 'question'
+      const decision = stringPayload(event.payload.decision)
+      const questionCount = Math.max(request?.questions?.length ?? 0, 1)
+      const questionNoun = questionCount === 1 ? 'question' : 'questions'
+      const questionLabel = event.kind === 'permission.resolved'
+        ? decision === 'deny'
+          ? `Skipped ${questionCount} ${questionNoun}`
+          : `Answered ${questionCount} ${questionNoun}`
+        : event.kind === 'permission.expired'
+          ? `${questionCount === 1 ? 'Question' : 'Questions'} timed out`
+          : `${questionCount === 1 ? 'Question' : 'Questions'} cancelled`
+      const toolName = stringPayload(
+        event.payload.toolName,
+        isQuestion ? 'CodexRequestUserInput' : 'permission',
+      )
+      const fallbackTool: ToolMetadata = isQuestion
+        ? { kind: 'question', protocol: 'native', isExploreLike: false }
+        : { kind: 'terminal', protocol: 'bash', isExploreLike: false }
       const toolCall: AgentToolCallEvent = {
         ...base,
         type: 'tool_call',
-        subtype: event.kind === 'permission.resolved' ? 'started' : 'cancelled',
+        subtype: isQuestion
+          ? event.kind === 'permission.resolved' && decision !== 'deny' ? 'completed' : 'cancelled'
+          : event.kind === 'permission.resolved' ? 'started' : 'cancelled',
         callId: stringPayload(event.payload.toolId, stringPayload(event.payload.permissionId, event.eventId)),
-        toolName: stringPayload(event.payload.toolName, 'permission'),
-        toolLabel: request?.summary ?? 'Permission request',
+        toolName,
+        toolLabel: isQuestion ? questionLabel : request?.summary ?? 'Permission request',
+        labelAuthoritative: isQuestion,
         args: request ? { permissionRequest: request } : undefined,
-        tool: {
-          kind: 'terminal',
-          protocol: 'bash',
-          isExploreLike: false,
-        },
+        tool: upgradeLegacyToolMetadata(
+          toolName,
+          payloadToolMetadata(event.payload) ?? fallbackTool,
+          event.source,
+        ),
       }
       return [toolCall]
     }

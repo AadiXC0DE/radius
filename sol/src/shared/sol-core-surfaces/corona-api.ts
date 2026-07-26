@@ -355,6 +355,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       dismissResumeWarning: 'agent.dismissResumeWarning',
       getBackgroundTasks: 'agent.getBackgroundTasks',
       stopBackgroundTask: 'agent.stopBackgroundTask',
+      replyToPermission: 'agent.replyToPermission',
       replyToPlan: 'agent.replyToPlan',
     },
     subscriptions: {

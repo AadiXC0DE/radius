@@ -100,6 +100,7 @@ function startRequestForRuntime(runtime: {
   model?: string
   intelligenceLevel?: string
   speed?: string
+  permissionMode?: string
 }): BrowserShellChatStartRequest {
   return {
     context: {
@@ -152,6 +153,30 @@ test('runtime configuration grants extra workspace roots as additional directori
     extraWorkspaceRoots: ['/tmp/project', '/tmp/sol-chat-attachment-root'],
   }).options
   assert.deepEqual(options.additionalDirectories, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
+})
+
+test('runtime configuration explicitly enables the SDK bypass capability only when requested', () => {
+  const bypass = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({
+      model: 'claude-code/opus-5',
+      intelligenceLevel: 'high',
+      speed: 'standard',
+      permissionMode: 'bypass',
+    }),
+    cwd: '/tmp/project',
+  }).options
+  const ask = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({
+      model: 'claude-code/opus-5',
+      intelligenceLevel: 'high',
+      speed: 'standard',
+      permissionMode: 'ask',
+    }),
+    cwd: '/tmp/project',
+  }).options
+
+  assert.equal(bypass.allowDangerouslySkipPermissions, true)
+  assert.equal(ask.allowDangerouslySkipPermissions, undefined)
 })
 
 test('fallback model is wired for fable-5 only', () => {

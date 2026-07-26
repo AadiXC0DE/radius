@@ -84,6 +84,9 @@ export function createExternalProcessRuntimeExtension(
     ...(descriptor.manifest.capabilities?.includes('chat.plan.respond')
       ? { plan: { respond: (input) => manager.respondToPlan(input) } }
       : {}),
+    ...(descriptor.manifest.capabilities?.includes('permissions.sol-ui')
+      ? { permissions: { respond: (input) => manager.respondToPermission(input) } }
+      : {}),
     turn: {
       start: async (input) => {
         await manager.startTurn({

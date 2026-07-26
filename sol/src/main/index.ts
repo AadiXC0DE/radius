@@ -663,6 +663,7 @@ import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
   onAgentHarnessRegistryChanged,
+  respondToRuntimeManagedAgentPermission,
   respondToRuntimeManagedAgentPlan,
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service'
@@ -732,6 +733,7 @@ import {
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellPermissionReplyResponse,
   type BrowserShellPlanReplyPayload,
   type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
@@ -5293,11 +5295,37 @@ app.whenReady().then(async () => {
       }
     },
   )
-  ipcMain.on(
+  ipcMain.handle(
     CHAT_PERMISSION_REPLY_CHANNEL,
-    (_event, payload: BrowserShellPermissionReplyPayload) => {
-      chatTurnService.recordPermissionResolved(payload)
-      resolvePermissionReply(payload)
+    async (
+      _event,
+      payload: BrowserShellPermissionReplyPayload,
+    ): Promise<BrowserShellPermissionReplyResponse> => {
+      const provider = chatTurnService.pendingPermissionProvider(
+        payload.requestId,
+        payload.permissionId,
+      )
+      if (!provider) {
+        return { ok: false, error: 'This request is no longer awaiting a response.' }
+      }
+
+      try {
+        const handledByHarness = await respondToRuntimeManagedAgentPermission(provider, payload)
+        const handledLocally = handledByHarness ? false : resolvePermissionReply(payload)
+        if (!handledByHarness && !handledLocally) {
+          return { ok: false, error: 'The agent did not accept this response. Please try again.' }
+        }
+        if (!chatTurnService.recordPermissionResolved(payload)) {
+          return { ok: false, error: 'The request closed before its response could be recorded.' }
+        }
+        return { ok: true }
+      } catch (error) {
+        console.warn('[agent-harness] failed to relay permission response', error)
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'Failed to send the response to the agent.',
+        }
+      }
     },
   )
   ipcMain.handle(

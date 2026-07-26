@@ -88,6 +88,7 @@ export const PermissionApprovalCard = ({ item }) => {
     const [selected, setSelected] = React.useState(defaultDecision);
     const [guidance, setGuidance] = React.useState('');
     const [pending, setPending] = React.useState(false);
+    const [submitError, setSubmitError] = React.useState(null);
     const guidanceTextareaRef = React.useRef(null);
     const selectedRef = React.useRef(selected);
     selectedRef.current = selected;
@@ -108,13 +109,23 @@ export const PermissionApprovalCard = ({ item }) => {
             return;
         }
         setPending(true);
-        onPermissionReply?.({
+        setSubmitError(null);
+        const reply = onPermissionReply?.({
             permissionId: request.permissionId,
             requestId: request.requestId,
             decision,
             guidance: decision === 'deny' && supportsDenyGuidance
                 ? trimmedGuidance || undefined
                 : undefined,
+        });
+        void Promise.resolve(reply).then((response) => {
+            if (response?.ok === false) {
+                setPending(false);
+                setSubmitError(response.error);
+            }
+        }).catch((error) => {
+            setPending(false);
+            setSubmitError(error instanceof Error ? error.message : 'Failed to send your response. Please try again.');
         });
     }, [guidance, onPermissionReply, pending, request]);
     const submitRef = React.useRef(submit);
@@ -255,5 +266,8 @@ export const PermissionApprovalCard = ({ item }) => {
             {actionButtons}
           </div>) : null}
       </div>
+      {submitError ? (<p role="alert" className="px-2 pt-2 text-sm text-red-600 dark:text-red-400">
+          {submitError}
+        </p>) : null}
     </div>);
 };

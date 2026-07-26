@@ -90,16 +90,19 @@ function runtimeWorkspaceRoots(
 function collaborationModeForRequest(
   request: BrowserShellChatStartRequest,
   settings: { model: string; effort?: string | null },
-): Record<string, unknown> | undefined {
-  if (request.context.runtime.chatMode !== 'plan') return undefined
+): Record<string, unknown> {
+  const mode = request.context.runtime.chatMode === 'plan' ? 'plan' : 'default'
   // The app-server requires settings.model on collaboration modes; without it
   // turn/start fails deserialization with "missing field `model`".
+  // Always send the mode explicitly so a plan -> agent transition resolves and
+  // injects Codex's built-in Default instructions instead of leaving the prior
+  // Plan instructions active in the model-visible thread history.
   return {
-    mode: 'plan',
+    mode,
     settings: {
       model: settings.model,
       ...(settings.effort ? { reasoning_effort: settings.effort } : {}),
-      // null selects Codex's built-in instructions for the native plan preset.
+      // null selects Codex's built-in instructions for the native mode preset.
       // Sol's browser guidance remains on the thread-level developerInstructions.
       developer_instructions: null,
     },
@@ -264,7 +267,7 @@ export function createCodexRuntimeConfiguration(args: {
     turn: {
       ...shared,
       model,
-      ...(collaborationMode ? { collaborationMode } : {}),
+      collaborationMode,
       ...(effort ? { effort } : {}),
     },
   }
@@ -485,6 +488,13 @@ export function createCodexRuntimeExtension(
         })
       },
     },
+    permissions: {
+      respond: async (input) => {
+        host?.requireCapability('permissions.sol-ui')
+        const { resolvePermissionReply } = await import('../../../lib/agent-runtime/permission-router.ts')
+        return resolvePermissionReply(input)
+      },
+    },
     plan: {
       respond: (input) => {
         host?.requireCapability('chat.plan.respond')
@@ -496,6 +506,7 @@ export function createCodexRuntimeExtension(
         host?.requireCapability('chat.turn.start')
         host?.requireCapability('browser.dynamic-tools')
         host?.requireCapability('permissions.sol-ui')
+        host?.requireCapability('questions.sol-ui')
         return dependencies.startTurn(input)
       },
       steer: (input) => {
@@ -520,6 +531,7 @@ export const codexAgentHarnessExtensionModule: AgentHarnessExtensionModule = {
     host.requireCapability('chat.plan.respond')
     host.requireCapability('browser.dynamic-tools')
     host.requireCapability('permissions.sol-ui')
+    host.requireCapability('questions.sol-ui')
     host.log('debug', 'Activating Codex agent harness extension.', {
       id: manifest.id,
       provider: manifest.runtime.provider,

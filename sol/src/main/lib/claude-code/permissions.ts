@@ -17,12 +17,14 @@ import {
   parseAgentQuestions,
   QUESTION_PROMPT_DECISIONS,
 } from '@main/lib/agent-runtime/user-questions'
+import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeAgentPlanResponseInput,
   RuntimeAgentPlanResponseResult,
   RuntimeAgentTurnSink,
 } from '@main/lib/agent-runtime/extensions/types.ts'
+import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { ClaudeCodeCanonicalEventNormalizer } from './claude-code-canonical-events.ts'
 
 /**
@@ -52,6 +54,7 @@ export interface ClaudeCodePermissionTurn {
   sink: RuntimeAgentTurnSink
   autoApprove: boolean
   planMode: boolean
+  permissionMode: BrowserShellPermissionMode
 }
 
 export interface ClaudeCodeCanUseToolDeps {
@@ -62,7 +65,7 @@ export interface ClaudeCodeCanUseToolDeps {
   /** Null until the owning session finishes construction. */
   getNormalizer: () => ClaudeCodeCanonicalEventNormalizer | null
   /** Keep Sol's plan-only tool gate aligned with the SDK's accepted mode. */
-  leavePlanMode: (mode: 'default' | 'acceptEdits') => void
+  leavePlanMode: (mode: ClaudeCodeImplementationPermissionMode, autoApprove: boolean) => void
   /** Names the asking background agent on subagent prompt cards. */
   getTaskDescription: (agentId: string) => string | undefined
   subagentPermissionTimeoutMs?: number
@@ -74,7 +77,7 @@ export type ClaudeCodeCanUseToolResult =
       updatedInput: Record<string, unknown>
       updatedPermissions?: Array<{
         type: 'setMode'
-        mode: 'default' | 'acceptEdits'
+        mode: ClaudeCodeImplementationPermissionMode
         destination: 'session'
       }>
     }
@@ -87,13 +90,24 @@ export interface ClaudeCodeCanUseToolOptions {
   signal?: AbortSignal
 }
 
+type ClaudeCodeImplementationPermissionMode = Extract<
+  PermissionMode,
+  'default' | 'acceptEdits' | 'bypassPermissions'
+>
+
 type ClaudeCodePlanDecision =
-  | { kind: 'accepted'; mode: 'default' | 'acceptEdits'; editedMarkdown?: string }
+  | {
+      kind: 'accepted'
+      mode: ClaudeCodeImplementationPermissionMode
+      autoApprove: boolean
+      editedMarkdown?: string
+    }
   | { kind: 'revise'; guidance: string; editedMarkdown?: string }
   | { kind: 'cancelled' }
 
 type PendingClaudeCodePlan = {
   requestId: string
+  permissionMode: BrowserShellPermissionMode
   resolve: (decision: ClaudeCodePlanDecision) => void
 }
 
@@ -118,25 +132,29 @@ export function resolveClaudeCodePlanResponse(
     return {
       ok: true,
       resolution: 'revision-requested',
-      continuation: { kind: 'current-turn' },
+      continuation: { kind: 'current-turn', chatMode: 'plan' },
     }
   }
-  const mode = input.actionId === 'implement-auto'
-    ? 'acceptEdits'
-    : input.actionId === 'implement'
-      ? 'default'
-      : null
-  if (!mode) throw new Error(`Unsupported Claude Code plan action: ${input.actionId}`)
+  if (input.actionId !== 'implement' && input.actionId !== 'implement-auto') {
+    throw new Error(`Unsupported Claude Code plan action: ${input.actionId}`)
+  }
+  const mode: ClaudeCodeImplementationPermissionMode = pending.permissionMode === 'bypass'
+    ? 'bypassPermissions'
+    : input.actionId === 'implement-auto'
+      ? 'acceptEdits'
+      : 'default'
+  const autoApprove = pending.permissionMode === 'auto-approve' || pending.permissionMode === 'bypass'
   pendingClaudeCodePlans.delete(input.proposalId)
   pending.resolve({
     kind: 'accepted',
     mode,
+    autoApprove,
     ...(input.editedMarkdown?.trim() ? { editedMarkdown: input.editedMarkdown.trim() } : {}),
   })
   return {
     ok: true,
     resolution: 'accepted',
-    continuation: { kind: 'current-turn' },
+    continuation: { kind: 'current-turn', chatMode: 'agent' },
   }
 }
 
@@ -205,7 +223,11 @@ async function promptForPlanApproval(
   })], turn.modelId)
 
   const decision = await new Promise<ClaudeCodePlanDecision>((resolve) => {
-    pendingClaudeCodePlans.set(proposalId, { requestId: turn.requestId, resolve })
+    pendingClaudeCodePlans.set(proposalId, {
+      requestId: turn.requestId,
+      permissionMode: turn.permissionMode,
+      resolve,
+    })
     if (options.signal?.aborted) {
       pendingClaudeCodePlans.delete(proposalId)
       resolve({ kind: 'cancelled' })
@@ -243,7 +265,7 @@ async function promptForPlanApproval(
       message: `The user wants you to keep planning. Their feedback: ${decision.guidance}${editedPlan}`,
     }
   }
-  deps.leavePlanMode(decision.mode)
+  deps.leavePlanMode(decision.mode, decision.autoApprove)
   return {
     behavior: 'allow',
     updatedInput: decision.editedMarkdown ? { ...input, plan: decision.editedMarkdown } : input,

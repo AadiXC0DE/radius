@@ -97,9 +97,13 @@ export type QuestionReplyOutcome =
   | { type: 'chat'; text: string }
   | { type: 'declined' }
 
+export function agentQuestionAnswerKey(question: AgentQuestion): string {
+  return question.answerKey?.trim() || question.question
+}
+
 /**
  * Map a router decision into a question outcome. `'answered'` requires
- * an answer for every question (the card enforces this; a stale or
+ * an answer for every question key (the card enforces this; a stale or
  * hand-crafted reply that misses one collapses to `'declined'`).
  */
 export function mapQuestionReply(
@@ -112,7 +116,7 @@ export function mapQuestionReply(
   }
   const answers = result.answers ?? {}
   const complete = questions.every((question) => {
-    const answer = answers[question.question]
+    const answer = answers[agentQuestionAnswerKey(question)]
     return typeof answer === 'string' && answer.trim().length > 0
   })
   if (!complete) return { type: 'declined' }

@@ -73,12 +73,15 @@ function startRequest(args: {
 function managerWithFakes(overrides: Partial<ClaudeCodeSessionManagerHooks> = {}): {
   manager: ClaudeCodeSessionManager
   clients: FakeSdkClient[]
+  clientOptions: Array<Record<string, unknown>>
   sessionIds: Map<string, string>
 } {
   const clients: FakeSdkClient[] = []
+  const clientOptions: Array<Record<string, unknown>> = []
   const sessionIds = new Map<string, string>()
   const manager = new ClaudeCodeSessionManager({
-    createClient: () => {
+    createClient: (options) => {
+      clientOptions.push(options as unknown as Record<string, unknown>)
       const client = new FakeSdkClient()
       clients.push(client)
       return client
@@ -92,7 +95,7 @@ function managerWithFakes(overrides: Partial<ClaudeCodeSessionManagerHooks> = {}
     }),
     ...overrides,
   })
-  return { manager, clients, sessionIds }
+  return { manager, clients, clientOptions, sessionIds }
 }
 
 async function waitUntil(check: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -564,6 +567,39 @@ test('cwd change restarts the session with a fresh client', async () => {
   assert.ok(notice, 'restart emits a system notice')
   assert.equal(notice.payload?.message, 'Restarted the Claude Code session for a new working directory.')
   assert.equal(notice.payload?.display, 'status')
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('enabling bypass restarts the session with the SDK dangerous-bypass capability', async () => {
+  const { manager, clients, clientOptions } = managerWithFakes()
+
+  const first = recordingSink()
+  const firstRequest = startRequest({ conversationId: 'conv-permission-restart', permissionMode: 'ask' })
+  const firstTurn = manager.startTurn(turnOpts(firstRequest, first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  const second = recordingSink()
+  const secondRequest = startRequest({
+    conversationId: 'conv-permission-restart',
+    text: 'continue with bypass',
+    permissionMode: 'bypass',
+  })
+  const secondTurn = manager.startTurn(turnOpts(secondRequest, second.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.equal(clients[0].closed, true)
+  const sdkOptions = clientOptions[1].sdkOptions as {
+    permissionMode?: string
+    allowDangerouslySkipPermissions?: boolean
+  }
+  assert.equal(sdkOptions.permissionMode, 'bypassPermissions')
+  assert.equal(sdkOptions.allowDangerouslySkipPermissions, true)
+  const notice = second.events.find((event) => event.kind === 'system.notice')
+  assert.equal(notice?.payload?.message, 'Restarted the Claude Code session for updated permission settings.')
 
   clients[1].push({ type: 'result', subtype: 'success', is_error: false })
   await secondTurn

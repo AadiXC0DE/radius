@@ -54,7 +54,11 @@ export function BrowserShellToolHostProvider({
   const onPermissionReply = React.useCallback<
     NonNullable<ToolHostContextValue['onPermissionReply']>
   >((payload) => {
-    window.browserShell?.chatPermissionReply?.(payload)
+    return window.browserShell?.chatPermissionReply?.(payload)
+      ?? Promise.resolve({
+        ok: false as const,
+        error: 'The Sol host is unavailable. Please try again.',
+      })
   }, [])
 
   const openInEditor = React.useCallback<OpenInEditor>((filePath, options) => {

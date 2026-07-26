@@ -143,9 +143,9 @@ export interface ToolHostContextValue {
     requestId: string
     decision: AgentPermissionDecisionId
     guidance?: string
-    /** Question-card replies: exact question text → chosen answer. */
+    /** Question-card replies: provider answer key (or question text) → chosen answer. */
     answers?: Record<string, string>
-  }) => void
+  }) => void | Promise<{ ok: true } | { ok: false; error: string }>
   /** Relay a native plan action to the originating harness. */
   onPlanReply?: (args: ToolHostPlanReply) => void | Promise<void>
 }

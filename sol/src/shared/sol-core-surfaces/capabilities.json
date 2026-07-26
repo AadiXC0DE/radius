@@ -186,6 +186,7 @@
         "agent.dismissResumeWarning",
         "agent.getBackgroundTasks",
         "agent.stopBackgroundTask",
+        "agent.replyToPermission",
         "agent.replyToPlan"
       ],
       "projectGit": [

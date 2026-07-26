@@ -705,6 +705,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     dismissResumeWarning: (request: unknown) => requestOne(client, 'agent.dismissResumeWarning', request),
     getBackgroundTasks: (request: unknown) => requestOne(client, 'agent.getBackgroundTasks', request),
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
+    replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),
     replyToPlan: (request: unknown) => requestOne(client, 'agent.replyToPlan', request),
     onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEvents', [turnId], callback),
@@ -912,9 +913,8 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       })
       return Promise.resolve()
     }),
-    chatPermissionReply: existingBrowserShell.chatPermissionReply ?? ((payload: unknown) => {
-      bridgeOrThrow().postMessage('chat:command', { type: 'permission-reply', payload })
-    }),
+    chatPermissionReply: existingBrowserShell.chatPermissionReply ?? ((payload: unknown) =>
+      requestOne(client, 'agent.replyToPermission', payload)),
     chatPlanReply: existingBrowserShell.chatPlanReply ?? ((payload: unknown) =>
       requestOne(client, 'agent.replyToPlan', payload)),
     debugLog: existingBrowserShell.debugLog ?? debugLog,

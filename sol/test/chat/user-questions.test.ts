@@ -12,6 +12,7 @@ import {
   parseAgentQuestions,
   QUESTION_PROMPT_DECISIONS,
 } from '../../src/main/lib/agent-runtime/user-questions.ts'
+import { journalSafePermissionAnswers } from '../../src/main/lib/chat/permission-reply-persistence.ts'
 
 const QUESTIONS: AgentQuestion[] = [
   {
@@ -83,6 +84,22 @@ test('router collapses decisions outside the advertised set to deny', async () =
   assert.equal(result.answers, undefined)
 })
 
+test('router auto-resolves provider-timed questions and drops late replies', async () => {
+  const pending = awaitPermissionDecision({
+    requestId: 'req-timeout',
+    permissionId: 'perm-timeout',
+    decisions: QUESTION_PROMPT_DECISIONS,
+    timeoutMs: 0,
+  })
+  assert.deepEqual(await pending, { decision: 'deny', timedOut: true })
+  resolvePermissionReply({
+    requestId: 'req-timeout',
+    permissionId: 'perm-timeout',
+    decision: 'allow_once',
+    answers: { 'Which library?': 'dayjs' },
+  })
+})
+
 test('mapQuestionReply outcomes', () => {
   assert.deepEqual(
     mapQuestionReply(
@@ -114,6 +131,26 @@ test('mapQuestionReply outcomes', () => {
     mapQuestionReply({ decision: 'deny' }, QUESTIONS),
     { type: 'declined' },
   )
+})
+
+test('stable answer keys map replies while secret values stay out of the journal', () => {
+  const questions: AgentQuestion[] = [
+    { question: 'Choose a layout', answerKey: 'layout', header: 'Layout', options: [{ label: 'Editorial' }] },
+    { question: 'Enter token', answerKey: 'token', header: 'Token', options: [], isSecret: true },
+  ]
+  const answers = { layout: 'Editorial', token: 'transient-secret' }
+  assert.deepEqual(mapQuestionReply({ decision: 'allow_once', answers }, questions), {
+    type: 'answered',
+    answers,
+  })
+  assert.deepEqual(journalSafePermissionAnswers(answers, {
+    kind: 'question',
+    questions,
+  }), { layout: 'Editorial' })
+  assert.equal(journalSafePermissionAnswers({ token: 'transient-secret' }, {
+    kind: 'question',
+    questions: [questions[1]],
+  }), undefined)
 })
 
 test('parseAgentQuestions accepts the SDK shape and rejects unusable input', () => {

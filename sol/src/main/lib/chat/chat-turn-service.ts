@@ -48,8 +48,8 @@ import {
 } from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
 import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
-import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
-import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
+import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/codex/codex-bridge-runtime'
+import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/claude-code/claude-code-runtime'
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
@@ -110,6 +110,11 @@ import {
   type TurnWorktreeSnapshot,
 } from './turn-worktree-snapshot'
 import { buildPostTurnPlanResolutionEvent } from './plan-reply-persistence'
+import { journalSafePermissionAnswers } from './permission-reply-persistence'
+import {
+  harnessProviderForRuntimeModel,
+  PlanContinuationRuntimeGate,
+} from './plan-continuation-runtime'
 
 const CHAT_SEND_DEBUG_ENABLED =
   process.env.SOL_CHAT_DEBUG === '1' ||
@@ -320,9 +325,38 @@ interface ActiveTurn {
   request: BrowserShellChatTurnStartRequest
   phase: ActiveTurnPhase
   controlLease: SolAgentHostBrowserHarnessControlLease
-  pendingPermissions: Map<string, { toolId?: string; request?: unknown }>
+  pendingPermissions: Map<string, PendingPermission>
   worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
+}
+
+interface PendingPermission {
+  toolId?: string
+  toolName?: string
+  tool?: unknown
+  request?: unknown
+}
+
+function trackPendingPermissionEvent(active: ActiveTurn, event: CanonicalSolAgentEvent): void {
+  const permissionIdValue = event.payload.permissionId
+  const permissionId = typeof permissionIdValue === 'string' ? permissionIdValue : event.eventId
+  if (event.kind === 'permission.requested') {
+    const toolIdValue = event.payload.toolId
+    active.pendingPermissions.set(permissionId, {
+      toolId: typeof toolIdValue === 'string' ? toolIdValue : undefined,
+      toolName: typeof event.payload.toolName === 'string' ? event.payload.toolName : undefined,
+      tool: event.payload.tool,
+      request: event.payload.request,
+    })
+    return
+  }
+  if (
+    event.kind === 'permission.resolved'
+    || event.kind === 'permission.expired'
+    || event.kind === 'permission.cancelled'
+  ) {
+    active.pendingPermissions.delete(permissionId)
+  }
 }
 
 function resolveRuntimeCwd(request: Pick<BrowserShellChatTurnStartRequest, 'context' | 'sessionId' | 'chatTitle'>): string {
@@ -366,9 +400,7 @@ function eventUsesProjectWorktree(kind: SolAgentEventKind): boolean {
  * of truth" bug). When the two disagree we trust the model.
  */
 function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProvider | undefined {
-  if (isClaudeCodeRuntimeModel(model)) return 'claude-code'
-  if (isCodexBridgeRuntimeModel(model)) return 'codex-bridge'
-  return undefined
+  return harnessProviderForRuntimeModel(model)
 }
 
 /** Pi is first-party (not a harness extension), so its transcript mode is declared here. */
@@ -458,6 +490,7 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
 export class ChatTurnService {
   private readonly activeByRequestId = new Map<string, ActiveTurn>()
   private readonly activeByTurnId = new Map<string, ActiveTurn>()
+  private readonly planContinuationRuntimeGate = new PlanContinuationRuntimeGate()
   /**
    * Highest activeTurnIndex minted for agent-initiated turns per conversation.
    * Deliberately process-lifetime (one small entry per conversation that ever
@@ -475,6 +508,20 @@ export class ChatTurnService {
     request: BrowserShellChatTurnStartRequest,
     webContents: WebContents,
   ): Promise<BrowserShellChatTurnStartResponse> {
+    const consumedPlanContinuation = this.planContinuationRuntimeGate.consume(request)
+    if (consumedPlanContinuation.continuation) {
+      const continuedRequest = consumedPlanContinuation.request
+      if (continuedRequest !== request) {
+        logChatSendDebug('chat-turn-service:plan-continuation-runtime-applied', {
+          requestId: request.requestId,
+          conversationId: request.conversationId,
+          provider: consumedPlanContinuation.continuation.provider,
+          previousChatMode: request.context.runtime.chatMode ?? 'agent',
+          nextChatMode: consumedPlanContinuation.continuation.chatMode,
+        })
+        request = continuedRequest
+      }
+    }
     logChatSendDebug('chat-turn-service:start-turn-received', summarizeStartRequest(request))
     const cwd = resolveRuntimeCwd(request)
     const source = activeTurnSourceForRequest(request)
@@ -1112,7 +1159,16 @@ export class ChatTurnService {
     }
   }
 
-  recordPermissionResolved(payload: BrowserShellPermissionReplyPayload): void {
+  pendingPermissionProvider(
+    requestId: string,
+    permissionId: string,
+  ): BrowserShellRuntimeProvider | null {
+    const active = this.activeByRequestId.get(requestId)
+    if (!active?.pendingPermissions.has(permissionId)) return null
+    return active.source
+  }
+
+  recordPermissionResolved(payload: BrowserShellPermissionReplyPayload): boolean {
     const active = this.activeByRequestId.get(payload.requestId)
     if (!active) {
       warnChatSendDebug('chat-turn-service:permission-reply-missing-active', {
@@ -1120,10 +1176,19 @@ export class ChatTurnService {
         permissionId: payload.permissionId,
         decision: payload.decision,
       })
-      return
+      return false
     }
     const pending = active.pendingPermissions.get(payload.permissionId)
+    if (!pending) {
+      warnChatSendDebug('chat-turn-service:permission-reply-missing-pending', {
+        requestId: payload.requestId,
+        permissionId: payload.permissionId,
+        decision: payload.decision,
+      })
+      return false
+    }
     active.pendingPermissions.delete(payload.permissionId)
+    const safeAnswers = journalSafePermissionAnswers(payload.answers, pending?.request)
     logChatSendDebug('chat-turn-service:permission-reply-resolved', {
       requestId: payload.requestId,
       turnId: active.turnId,
@@ -1135,10 +1200,13 @@ export class ChatTurnService {
       permissionId: payload.permissionId,
       decision: payload.decision,
       guidance: payload.guidance,
-      answers: payload.answers,
-      toolId: pending?.toolId,
-      request: pending?.request,
+      answers: safeAnswers,
+      toolId: pending.toolId,
+      toolName: pending.toolName,
+      tool: pending.tool,
+      request: pending.request,
     }, 'completed')
+    return true
   }
 
   /** Persist a post-turn plan decision so replay cannot reopen a resolved gate. */
@@ -1154,6 +1222,12 @@ export class ChatTurnService {
     if (!event) return false
     this.journal.appendEvents([event])
     this.journal.flushTurn(event.turnId)
+    if (response.continuation.kind === 'next-turn') {
+      this.planContinuationRuntimeGate.record(payload.conversationId, {
+        provider: payload.provider,
+        chatMode: response.continuation.chatMode,
+      })
+    }
     return true
   }
 
@@ -1410,15 +1484,7 @@ export class ChatTurnService {
         }
       : solEvent)
     for (const solEvent of events) {
-      if (solEvent.kind === 'permission.requested') {
-        const permissionId = typeof solEvent.payload.permissionId === 'string'
-          ? solEvent.payload.permissionId
-          : solEvent.eventId
-        active.pendingPermissions.set(permissionId, {
-          toolId: typeof solEvent.payload.toolId === 'string' ? solEvent.payload.toolId : undefined,
-          request: solEvent.payload.request,
-        })
-      }
+      trackPendingPermissionEvent(active, solEvent)
       if (isTerminalTurnEventKind(solEvent.kind)) {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
@@ -1464,15 +1530,7 @@ export class ChatTurnService {
         }
       : solEvent)
     for (const solEvent of events) {
-      if (solEvent.kind === 'permission.requested') {
-        const permissionId = typeof solEvent.payload.permissionId === 'string'
-          ? solEvent.payload.permissionId
-          : solEvent.eventId
-        active.pendingPermissions.set(permissionId, {
-          toolId: typeof solEvent.payload.toolId === 'string' ? solEvent.payload.toolId : undefined,
-          request: solEvent.payload.request,
-        })
-      }
+      trackPendingPermissionEvent(active, solEvent)
       if (isTerminalTurnEventKind(solEvent.kind)) {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }

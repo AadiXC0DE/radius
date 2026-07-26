@@ -108,11 +108,13 @@ export interface AgentQuestionOption {
 /**
  * One question in a blocking question prompt (e.g. Claude Code's
  * `AskUserQuestion` tool). Rendered by the question card variant of the
- * permission prompt; replies are keyed by the exact `question` text.
+ * permission prompt.
  */
 export interface AgentQuestion {
-  /** Full question text. Also the answer key on the reply payload. */
+  /** Full question text. */
   question: string
+  /** Stable provider key for replies; defaults to the exact question text. */
+  answerKey?: string
   /** Very short chip/tab label (providers constrain it, e.g. ≤12 chars). */
   header: string
   /**
@@ -122,6 +124,8 @@ export interface AgentQuestion {
   options: AgentQuestionOption[]
   /** Allow choosing multiple options; answers are comma-joined. */
   multiSelect?: boolean
+  /** Mask free-text entry and prevent the answer from being journaled. */
+  isSecret?: boolean
 }
 
 /**

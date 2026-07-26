@@ -94,6 +94,7 @@ function handle(message) {
   else if (message.method === 'settings/execute') {
     ${options.idOnlySettingsExecuteResponse ? "send({ jsonrpc: '2.0', id: message.id })" : "response(message.id, { ok: true })"}
   }
+  else if (message.method === 'permission/respond') response(message.id, { handled: true })
   else if (message.method === 'plan/respond') response(message.id, {
     ok: true,
     resolution: message.params.actionId === 'revise' ? 'revision-requested' : 'accepted',
@@ -180,6 +181,12 @@ test('external harness process lists models and streams turn notifications', asy
   await manager.startTurn(minimalStartParams(), sink)
   await manager.steerTurn({ requestId: 'request-1', message: 'continue' })
   await manager.abortTurn({ requestId: 'request-1' })
+  const permissionHandled = await manager.respondToPermission({
+    requestId: 'request-1',
+    permissionId: 'permission-1',
+    decision: 'allow_once',
+    answers: { layout: 'Editorial' },
+  })
   const planResponse = await manager.respondToPlan({
     proposalId: 'proposal-1',
     requestId: 'request-1',
@@ -197,6 +204,7 @@ test('external harness process lists models and streams turn notifications', asy
     replacePolicy: 'if-generic',
   }])
   assert.deepEqual(endPayload, { ok: true, reason: 'completed' })
+  assert.equal(permissionHandled, true)
   assert.deepEqual(planResponse, {
     ok: true,
     resolution: 'accepted',

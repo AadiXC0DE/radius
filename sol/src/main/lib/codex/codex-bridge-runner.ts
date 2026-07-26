@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 
 import type {
+  AgentQuestion,
   AgentPermissionDecisionOption,
 } from '@inspector/chat-core'
 import type {
@@ -35,8 +36,15 @@ import {
 } from '@shared/chat/attachment-kinds'
 import {
   awaitPermissionDecision,
+  cancelPermissionsForRequest,
   type PermissionDecisionId,
 } from '@main/lib/agent-runtime/permission-router'
+import {
+  agentQuestionAnswerKey,
+  buildQuestionPermissionRequest,
+  mapQuestionReply,
+  QUESTION_PROMPT_DECISIONS,
+} from '@main/lib/agent-runtime/user-questions.ts'
 import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
 import { getCodexBridgeThreadStore } from './thread-map.ts'
 import {
@@ -504,6 +512,109 @@ function permissionSummary(method: string, params: Record<string, unknown>): str
   return 'Allow additional permissions'
 }
 
+interface CodexUserInputQuestion {
+  id: string
+  question: AgentQuestion
+}
+
+function parseCodexUserInputQuestions(params: Record<string, unknown>): CodexUserInputQuestion[] | null {
+  if (!Array.isArray(params.questions) || params.questions.length === 0) return null
+  const parsed: CodexUserInputQuestion[] = []
+  for (const value of params.questions) {
+    const entry = recordFromUnknown(value)
+    if (!entry) return null
+    const id = stringFromUnknown(entry.id)
+    const text = stringFromUnknown(entry.question)
+    const header = stringFromUnknown(entry.header)
+    if (!id || !text || !header) return null
+    const rawOptions = entry.options == null ? [] : entry.options
+    if (!Array.isArray(rawOptions)) return null
+    const options = rawOptions.map((option) => {
+      const record = recordFromUnknown(option)
+      const label = stringFromUnknown(record?.label)
+      if (!record || !label) return null
+      return {
+        label,
+        description: typeof record.description === 'string' ? record.description : undefined,
+      }
+    })
+    if (options.some((option) => option === null)) return null
+    parsed.push({
+      id,
+      question: {
+        question: text,
+        answerKey: id,
+        header,
+        options: options as AgentQuestion['options'],
+        ...(entry.isSecret === true ? { isSecret: true } : {}),
+      },
+    })
+  }
+  return parsed
+}
+
+function codexUserInputTimeoutMs(params: Record<string, unknown>): number | undefined {
+  const value = params.autoResolutionMs
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.min(Math.floor(value), 2_147_483_647)
+    : undefined
+}
+
+export async function handleCodexUserInputRequest(args: {
+  params: Record<string, unknown>
+  requestId: string
+  modelId: string
+  sink: CodexBridgeChatSink
+  normalizer: CodexCanonicalEventNormalizer
+}): Promise<{ answers: Record<string, { answers: string[] }> }> {
+  const parsed = parseCodexUserInputQuestions(args.params)
+  if (!parsed) {
+    emitCanonicalEvents(args.sink, [args.normalizer.systemNotice(
+      'Codex sent a structured user-input prompt that Sol could not parse.',
+      { __adapter: 'codex-bridge', method: 'item/tool/requestUserInput', params: args.params },
+    )], args.modelId)
+    return { answers: {} }
+  }
+  const permissionId = permissionIdForCodexRequest('item/tool/requestUserInput', args.params)
+  const itemId = stringFromUnknown(args.params.itemId) ?? permissionId
+  const questions = parsed.map((entry) => entry.question)
+  const request = buildQuestionPermissionRequest({
+    permissionId,
+    requestId: args.requestId,
+    provider: 'codex',
+    questions,
+  })
+  emitCanonicalEvents(args.sink, [args.normalizer.permissionRequested({
+    method: 'item/tool/requestUserInput',
+    params: args.params,
+    request,
+    toolId: itemId,
+  })], args.modelId)
+
+  const result = await awaitPermissionDecision({
+    requestId: args.requestId,
+    permissionId,
+    decisions: QUESTION_PROMPT_DECISIONS,
+    timeoutMs: codexUserInputTimeoutMs(args.params),
+  })
+  if (result.timedOut) {
+    emitCanonicalEvents(args.sink, [args.normalizer.permissionExpired({
+      request,
+      toolId: itemId,
+    })], args.modelId)
+  }
+  const outcome = mapQuestionReply(result, questions)
+  if (outcome.type !== 'answered') return { answers: {} }
+  const answers: Record<string, { answers: string[] }> = {}
+  for (const entry of parsed) {
+    const answer = outcome.answers[agentQuestionAnswerKey(entry.question)]
+    if (typeof answer === 'string' && answer.trim()) {
+      answers[entry.id] = { answers: [answer.trim()] }
+    }
+  }
+  return { answers }
+}
+
 async function handleApprovalRequest(args: {
   method: string
   params: Record<string, unknown>
@@ -762,13 +873,13 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         normalizer,
       }))
     }
-    client.onServerRequest('item/tool/requestUserInput', (params) => {
-      emitCanonicalEvents(sink, [normalizer.systemNotice(
-        'Codex requested structured user input, but Sol Codex Bridge does not support that prompt yet.',
-        { __adapter: 'codex-bridge', method: 'item/tool/requestUserInput', params },
-      )], modelId)
-      return { answers: {} }
-    })
+    client.onServerRequest('item/tool/requestUserInput', (params) => handleCodexUserInputRequest({
+      params: (params ?? {}) as Record<string, unknown>,
+      requestId,
+      modelId,
+      sink,
+      normalizer,
+    }))
     registerCodexBridgeNativeConfigHandlers(client, nativeConfig)
 
     await client.initialize()
@@ -850,12 +961,14 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       message: active.aborted ? undefined : error instanceof Error ? error.message : String(error),
     })
   } finally {
+    cancelPermissionsForRequest(requestId)
     activeRuns.delete(requestId)
     client.close()
   }
 }
 
 export function abortCodexBridgeRun(requestId: string): void {
+  cancelPermissionsForRequest(requestId)
   const active = activeRuns.get(requestId)
   if (!active) return
   active.aborted = true

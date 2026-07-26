@@ -6,6 +6,8 @@ import type {
   AgentHarnessProcessMessage,
   AgentHarnessProcessModelsListResult,
   AgentHarnessProcessNotification,
+  AgentHarnessProcessPermissionRespondParams,
+  AgentHarnessProcessPermissionRespondResult,
   AgentHarnessProcessPlanRespondParams,
   AgentHarnessProcessPlanRespondResult,
   AgentHarnessProcessRequest,
@@ -292,6 +294,19 @@ async function handlePlanRespond(
   return await extension.plan.respond(params)
 }
 
+async function handlePermissionRespond(
+  params: AgentHarnessProcessPermissionRespondParams,
+): Promise<AgentHarnessProcessPermissionRespondResult> {
+  if (extension.permissions) {
+    return { handled: await extension.permissions.respond(params) }
+  }
+  // Permission waiters live in this worker alongside the harness runner. Older
+  // bundled extensions do not expose a controller because main-process runs
+  // historically resolved this router directly.
+  const { resolvePermissionReply } = await import('../permission-router.ts')
+  return { handled: resolvePermissionReply(params) }
+}
+
 async function handleRequest(message: AgentHarnessProcessRequest): Promise<void> {
   const method = message.method as AgentHarnessProcessRequestMethod
   switch (method) {
@@ -325,6 +340,12 @@ async function handleRequest(message: AgentHarnessProcessRequest): Promise<void>
     case 'turn/abort':
       await handleAbort(message.params as AgentHarnessProcessTurnAbortParams)
       sendResponse(message.id, { ok: true })
+      return
+    case 'permission/respond':
+      sendResponse(
+        message.id,
+        await handlePermissionRespond(message.params as AgentHarnessProcessPermissionRespondParams),
+      )
       return
     case 'plan/respond':
       sendResponse(

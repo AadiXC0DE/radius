@@ -682,8 +682,13 @@ export class CodexCanonicalEventNormalizer {
     request: AgentPermissionRequest
     toolId: string
   }): RuntimeAgentCanonicalEventInput {
-    const toolName = args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
-    const tool = args.method.includes('commandExecution')
+    const isQuestion = args.request.kind === 'question'
+    const toolName = isQuestion
+      ? 'CodexRequestUserInput'
+      : args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
+    const tool = isQuestion
+      ? { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
+      : args.method.includes('commandExecution')
       ? commandToolMetadata(stringField(args.params.command))
       : genericCodexToolMetadata(toolName)
     return {
@@ -703,6 +708,31 @@ export class CodexCanonicalEventNormalizer {
         method: args.method,
         params: args.params,
         inspector_run_id: this.runId,
+      },
+    }
+  }
+
+  permissionExpired(args: {
+    request: AgentPermissionRequest
+    toolId: string
+  }): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'permission.expired',
+      status: 'expired',
+      parentId: args.toolId,
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        permissionId: args.request.permissionId,
+        toolId: args.toolId,
+        toolName: 'CodexRequestUserInput',
+        request: args.request,
+        tool: { kind: 'question', protocol: 'native', isExploreLike: false },
+      },
+      raw: {
+        __adapter: CODEX_BRIDGE_EVENT_SOURCE,
+        method: 'item/tool/requestUserInput',
+        inspector_run_id: this.runId,
+        reason: 'auto-resolution-timeout',
       },
     }
   }

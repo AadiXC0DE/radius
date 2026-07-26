@@ -52,7 +52,7 @@ function startRequest(args: {
       runtime: {
         model: 'claude-code/opus-4-8',
         chatMode: args.chatMode ?? 'agent',
-        permissionMode: args.permissionMode ?? 'manual',
+        permissionMode: args.permissionMode ?? 'ask',
         intelligenceLevel: 'high',
         speed: 'standard',
       },
@@ -153,7 +153,7 @@ test('ExitPlanMode surfaces a blocking plan and resumes the same query after app
     actionId: 'implement',
     markdown: '# Plan\n\n1. Update the implementation.',
   })
-  assert.equal(response.continuation.kind, 'current-turn')
+  assert.deepEqual(response.continuation, { kind: 'current-turn', chatMode: 'agent' })
   const decision = await pendingDecision
   assert.equal(decision.behavior, 'allow')
   assert.deepEqual(decision.updatedPermissions, [{
@@ -165,6 +165,151 @@ test('ExitPlanMode surfaces a blocking plan and resumes the same query after app
     const resolved = event.payload?.planProposal as { state?: unknown } | undefined
     return resolved?.state === 'accepted'
   }))
+
+  const pendingRead = canUseTool(
+    'Read',
+    { file_path: '/tmp/app.ts' },
+    { toolUseID: 'read-after-plan-ask' },
+  )
+  await waitUntil(() => pendingPermission(human) != null)
+  const { permissionId } = pendingPermission(human)!
+  resolvePermissionReply({
+    requestId: request.requestId,
+    permissionId,
+    decision: 'allow_once',
+  })
+  assert.equal((await pendingRead).behavior, 'allow')
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+  await manager.closeAll()
+})
+
+test('ExitPlanMode preserves Sol auto-approve while returning Claude to default mode', async () => {
+  const { manager, clients, capturedOptions } = promptingHarness()
+  const human = recordingSink()
+  const request = startRequest({
+    conversationId: 'conv-plan-auto-approve',
+    chatMode: 'plan',
+    permissionMode: 'auto-approve',
+  })
+  const turn = manager.startTurn({
+    requestId: request.requestId,
+    chatId: request.sessionId,
+    cwd: '/tmp',
+    request,
+    sink: human.sink,
+  })
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  const canUseTool = (capturedOptions[0].sdkOptions as { canUseTool: CanUseTool }).canUseTool
+  const pendingDecision = canUseTool(
+    'ExitPlanMode',
+    { plan: '# Plan\n\n1. Update the implementation.' },
+    { toolUseID: 'exit-plan-auto-approve' },
+  )
+  await waitUntil(() => human.events.some((event) => {
+    const proposal = event.payload?.planProposal as { proposalId?: unknown } | undefined
+    return typeof proposal?.proposalId === 'string'
+  }))
+  const proposed = human.events.find((event) => {
+    const proposal = event.payload?.planProposal as { state?: unknown } | undefined
+    return proposal?.state === 'awaiting-response'
+  })
+  assert.ok(proposed)
+  const proposal = proposed.payload?.planProposal as { proposalId: string }
+  resolveClaudeCodePlanResponse({
+    proposalId: proposal.proposalId,
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    provider: 'claude-code',
+    actionId: 'implement',
+    markdown: '# Plan\n\n1. Update the implementation.',
+  })
+
+  const decision = await pendingDecision
+  assert.deepEqual(decision.updatedPermissions, [{
+    type: 'setMode',
+    mode: 'default',
+    destination: 'session',
+  }])
+  const readDecision = await canUseTool(
+    'Read',
+    { file_path: '/tmp/app.ts' },
+    { toolUseID: 'read-after-plan-auto-approve' },
+  )
+  assert.equal(readDecision.behavior, 'allow')
+  assert.equal(human.events.some((event) => event.kind === 'permission.requested'), false)
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+  await manager.closeAll()
+})
+
+test('ExitPlanMode restores bypass and does not prompt for the first implementation tool', async () => {
+  const { manager, clients, capturedOptions } = promptingHarness()
+  const human = recordingSink()
+  const request = startRequest({
+    conversationId: 'conv-plan-bypass',
+    chatMode: 'plan',
+    permissionMode: 'bypass',
+  })
+  const turn = manager.startTurn({
+    requestId: request.requestId,
+    chatId: request.sessionId,
+    cwd: '/tmp',
+    request,
+    sink: human.sink,
+  })
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  const sdkOptions = capturedOptions[0].sdkOptions as {
+    permissionMode: string
+    allowDangerouslySkipPermissions?: boolean
+    canUseTool: CanUseTool
+  }
+  assert.equal(sdkOptions.permissionMode, 'plan')
+  assert.equal(sdkOptions.allowDangerouslySkipPermissions, true)
+
+  const pendingDecision = sdkOptions.canUseTool(
+    'ExitPlanMode',
+    { plan: '# Plan\n\n1. Update the implementation.' },
+    { toolUseID: 'exit-plan-bypass' },
+  )
+  await waitUntil(() => human.events.some((event) => {
+    const proposal = event.payload?.planProposal as { proposalId?: unknown } | undefined
+    return typeof proposal?.proposalId === 'string'
+  }))
+  const proposed = human.events.find((event) => {
+    const proposal = event.payload?.planProposal as { state?: unknown } | undefined
+    return proposal?.state === 'awaiting-response'
+  })
+  assert.ok(proposed)
+  const proposal = proposed.payload?.planProposal as { proposalId: string }
+
+  const response = resolveClaudeCodePlanResponse({
+    proposalId: proposal.proposalId,
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    provider: 'claude-code',
+    actionId: 'implement',
+    markdown: '# Plan\n\n1. Update the implementation.',
+  })
+  assert.deepEqual(response.continuation, { kind: 'current-turn', chatMode: 'agent' })
+  const decision = await pendingDecision
+  assert.deepEqual(decision.updatedPermissions, [{
+    type: 'setMode',
+    mode: 'bypassPermissions',
+    destination: 'session',
+  }])
+
+  const readDecision = await sdkOptions.canUseTool(
+    'Read',
+    { file_path: '/tmp/app.ts' },
+    { toolUseID: 'read-after-plan-bypass' },
+  )
+  assert.equal(readDecision.behavior, 'allow')
+  assert.equal(human.events.some((event) => event.kind === 'permission.requested'), false)
 
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await turn

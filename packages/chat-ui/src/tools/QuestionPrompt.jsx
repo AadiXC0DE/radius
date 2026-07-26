@@ -6,7 +6,8 @@
  * pending request carries questions. The user answers each question by
  * picking a provider-supplied option or typing a free-text "Other"
  * answer, then submits all answers at once (`allow_once` + `answers`
- * keyed by exact question text, multi-select joined with `', '`).
+ * keyed by the provider's stable key or question text, multi-select joined
+ * with `', '`).
  * "Chat about it instead" mirrors the CLI's dismiss affordance: it
  * declines the prompt (bare `deny`) so the card dispels and the user
  * continues in the conversation.
@@ -22,6 +23,9 @@ import { useToolHostContext } from './ToolHostContext';
 const EMPTY_DRAFT = { chosen: [], other: '' };
 const OTHER_ANSWER_MIN_HEIGHT_PX = 24;
 const OTHER_ANSWER_MAX_HEIGHT_PX = 144;
+function questionAnswerKey(question) {
+    return question.answerKey?.trim() || question.question;
+}
 /** Keep multiline free-text answers visible, then scroll after six lines. */
 function resizeOtherAnswerTextarea(element) {
     element.style.height = 'auto';
@@ -75,15 +79,15 @@ function RowMarker({ lit, chosen, number }) {
     </span>);
 }
 /** One question: title, option rows, and the free-text "Other" row. */
-function QuestionPanel({ question, draft, active, highlight, disabled, onPickRow, onHighlightRow, onOtherTextChange, registerOtherTextarea, }) {
-    const otherTextareaRef = React.useRef(null);
+function QuestionPanel({ question, draft, active, highlight, disabled, onPickRow, onHighlightRow, onOtherTextChange, registerOtherInput, }) {
+    const otherInputRef = React.useRef(null);
     const otherRow = question.options.length;
     const otherHasText = Boolean(draft.other.trim());
     const otherLit = (active && highlight === otherRow) || otherHasText;
     React.useLayoutEffect(() => {
-        const textarea = otherTextareaRef.current;
-        if (textarea)
-            resizeOtherAnswerTextarea(textarea);
+        const input = otherInputRef.current;
+        if (input instanceof HTMLTextAreaElement)
+            resizeOtherAnswerTextarea(input);
     }, [draft.other]);
     return (<div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
       <div className="px-2 pb-2">
@@ -111,13 +115,19 @@ function QuestionPanel({ question, draft, active, highlight, disabled, onPickRow
 
         <label onMouseEnter={() => onHighlightRow(otherRow)} className={answerRowClassName(otherLit, disabled, 'cursor-text')}>
           <RowMarker lit={otherLit} chosen={otherHasText} number={otherRow + 1}/>
-          <textarea ref={(element) => {
-            otherTextareaRef.current = element;
-            registerOtherTextarea(element);
-        }} aria-label="Other answer" value={draft.other} onFocus={() => onHighlightRow(otherRow)} onChange={(event) => {
-            onOtherTextChange(event.target.value);
-            onHighlightRow(otherRow);
-        }} disabled={disabled} rows={1} placeholder="Other…" data-permission-guidance-input="" className="min-h-6 max-h-36 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
+          {question.isSecret ? (<input ref={(element) => {
+                otherInputRef.current = element;
+                registerOtherInput(element);
+            }} type="password" autoComplete="off" aria-label="Secret answer" value={draft.other} onFocus={() => onHighlightRow(otherRow)} onChange={(event) => {
+                onOtherTextChange(event.target.value);
+                onHighlightRow(otherRow);
+            }} disabled={disabled} placeholder="Enter securely…" data-permission-guidance-input="" className="min-h-6 w-full border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>) : (<textarea ref={(element) => {
+                otherInputRef.current = element;
+                registerOtherInput(element);
+            }} aria-label="Other answer" value={draft.other} onFocus={() => onHighlightRow(otherRow)} onChange={(event) => {
+                onOtherTextChange(event.target.value);
+                onHighlightRow(otherRow);
+            }} disabled={disabled} rows={1} placeholder="Other…" data-permission-guidance-input="" className="min-h-6 max-h-36 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>)}
         </label>
       </div>
     </div>);
@@ -132,8 +142,9 @@ export const QuestionPromptCard = ({ item }) => {
     // options.length for the "Other" row (the Enter target).
     const [highlight, setHighlight] = React.useState(0);
     const [pending, setPending] = React.useState(false);
+    const [submitError, setSubmitError] = React.useState(null);
     // One "Other" textarea per question panel (all panels stay mounted).
-    const otherTextareaRefs = React.useRef({});
+    const otherInputRefs = React.useRef({});
     const disabled = pending || onPermissionReply == null;
     const question = questions[currentIndex] ?? null;
     const draftFor = (index) => drafts[index] ?? EMPTY_DRAFT;
@@ -143,6 +154,23 @@ export const QuestionPromptCard = ({ item }) => {
     };
     const allAnswered = questions.length > 0
         && questions.every((_, index) => answerFor(index) != null);
+    const sendReply = React.useCallback(async (payload) => {
+        if (!onPermissionReply)
+            return;
+        setPending(true);
+        setSubmitError(null);
+        try {
+            const response = await onPermissionReply(payload);
+            if (response?.ok === false) {
+                setPending(false);
+                setSubmitError(response.error);
+            }
+        }
+        catch (error) {
+            setPending(false);
+            setSubmitError(error instanceof Error ? error.message : 'Failed to send your answers. Please try again.');
+        }
+    }, [onPermissionReply]);
     /** Move to the next unanswered question after `fromIndex`, if any. */
     const advanceFrom = React.useCallback((fromIndex, nextDrafts) => {
         const unanswered = (index) => {
@@ -205,27 +233,25 @@ export const QuestionPromptCard = ({ item }) => {
             const entry = questions[index];
             if (!entry || answer == null)
                 return;
-            answers[entry.question] = answer;
+            answers[questionAnswerKey(entry)] = answer;
         }
-        setPending(true);
-        onPermissionReply?.({
+        void sendReply({
             permissionId: request.permissionId,
             requestId: request.requestId,
             decision: 'allow_once',
             answers,
         });
-    }, [drafts, onPermissionReply, pending, questions, request]);
+    }, [drafts, pending, questions, request, sendReply]);
     /** Dismiss the questions and punt back to the conversation. */
     const chatInstead = React.useCallback(() => {
         if (!request || pending)
             return;
-        setPending(true);
-        onPermissionReply?.({
+        void sendReply({
             permissionId: request.permissionId,
             requestId: request.requestId,
             decision: 'deny',
         });
-    }, [onPermissionReply, pending, request]);
+    }, [pending, request, sendReply]);
     /** Primary submit: send answers, or jump to the first gap. */
     const submit = React.useCallback(() => {
         if (allAnswered) {
@@ -249,7 +275,7 @@ export const QuestionPromptCard = ({ item }) => {
                 chooseOption(option.label);
             return;
         }
-        otherTextareaRefs.current[currentIndex]?.focus();
+        otherInputRefs.current[currentIndex]?.focus();
     }, [chooseOption, currentIndex, question]);
     /**
      * Enter: select the highlighted row while the current question is
@@ -258,15 +284,16 @@ export const QuestionPromptCard = ({ item }) => {
     const handleEnter = React.useCallback(() => {
         if (!question)
             return;
-        if (answerFor(currentIndex) == null) {
-            if (highlight < question.options.length) {
-                const option = question.options[highlight];
-                if (option)
-                    chooseOption(option.label);
-            }
-            else {
-                otherTextareaRefs.current[currentIndex]?.focus();
-            }
+        const draft = drafts[currentIndex] ?? EMPTY_DRAFT;
+        const highlightedOption = question.options[highlight];
+        const highlightedRowIsSelected = highlightedOption
+            ? draft.chosen.includes(highlightedOption.label)
+            : Boolean(draft.other.trim());
+        if (!highlightedRowIsSelected) {
+            if (highlightedOption)
+                chooseOption(highlightedOption.label);
+            else
+                otherInputRefs.current[currentIndex]?.focus();
             return;
         }
         if (!allAnswered) {
@@ -293,13 +320,16 @@ export const QuestionPromptCard = ({ item }) => {
                 return;
             }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                if (targetIsEditable(event.target))
+                const movingFromOther = targetIsOtherAnswerInput(event.target);
+                if (targetIsEditable(event.target) && !movingFromOther)
                     return;
                 const rowCount = rowCountRef.current;
-                if (rowCount === 0)
+                if (rowCount <= 1)
                     return;
                 event.preventDefault();
                 event.stopPropagation();
+                if (movingFromOther && event.target instanceof HTMLElement)
+                    event.target.blur();
                 const offset = event.key === 'ArrowDown' ? 1 : -1;
                 setHighlight((current) => (current + offset + rowCount) % rowCount);
                 return;
@@ -338,7 +368,7 @@ export const QuestionPromptCard = ({ item }) => {
           {questions.map((entry, index) => {
                 const answered = answerFor(index) != null;
                 const active = index === currentIndex;
-                return (<button key={entry.question} type="button" onClick={() => {
+                return (<button key={questionAnswerKey(entry)} type="button" onClick={() => {
                         setCurrentIndex(index);
                         setHighlight(0);
                     }} disabled={disabled} 
@@ -362,10 +392,14 @@ export const QuestionPromptCard = ({ item }) => {
           unclickable and out of the tab order.
         */}
       <div className="grid">
-        {questions.map((entry, questionIndex) => (<QuestionPanel key={entry.question} question={entry} draft={draftFor(questionIndex)} active={questionIndex === currentIndex} highlight={highlight} disabled={disabled} onPickRow={pickRow} onHighlightRow={setHighlight} onOtherTextChange={setOtherText} registerOtherTextarea={(element) => {
-                otherTextareaRefs.current[questionIndex] = element;
+        {questions.map((entry, questionIndex) => (<QuestionPanel key={questionAnswerKey(entry)} question={entry} draft={draftFor(questionIndex)} active={questionIndex === currentIndex} highlight={highlight} disabled={disabled} onPickRow={pickRow} onHighlightRow={setHighlight} onOtherTextChange={setOtherText} registerOtherInput={(element) => {
+                otherInputRefs.current[questionIndex] = element;
             }}/>))}
       </div>
+
+      {submitError ? (<p role="alert" className="pt-2 text-sm text-red-600 dark:text-red-400">
+          {submitError}
+        </p>) : null}
 
       <div className="flex min-h-9 items-center justify-end gap-2 pt-1.5">
         <button type="button" onClick={chatInstead} disabled={disabled} title={`Dismiss the questions and reply to ${providerName} in chat`} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">

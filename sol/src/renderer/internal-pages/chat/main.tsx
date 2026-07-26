@@ -1367,6 +1367,39 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return null
     })
   }, [resolvedChatId, snapshot?.runtime])
+
+  const applyOptimisticRuntimePatch = React.useCallback((
+    patch: Partial<BrowserShellRuntimeSelection>,
+    source: string,
+  ) => {
+    const base = runtime
+    const revision = (base.revision ?? 0) + 1
+    const nextRuntime = resolveBrowserShellRuntimeSelection({
+      patch: {
+        ...base,
+        ...patch,
+        revision,
+      },
+    })
+    debugHarnessSelection('internal-chat:optimistic-runtime-selected', {
+      source,
+      chatId: resolvedChatId,
+      previousProvider: base.provider,
+      previousModel: base.model,
+      previousRevision: base.revision ?? null,
+      nextProvider: nextRuntime.provider,
+      nextModel: nextRuntime.model,
+      nextRevision: nextRuntime.revision ?? null,
+      credentialSource: nextRuntime.credentialSource ?? null,
+      chatMode: nextRuntime.chatMode ?? 'agent',
+    })
+    if (resolvedChatId) {
+      setConversationRuntimeOverride({ chatId: resolvedChatId, runtime: nextRuntime })
+      return
+    }
+    setStartRuntimeOverride(nextRuntime)
+  }, [resolvedChatId, runtime])
+
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
   // Host-owned queue: a host that projects composer.queuedMessages owns
@@ -2274,6 +2307,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       runtimePatch: Partial<BrowserShellRuntimeSelection>,
     ) => {
       if (!chatIdForRuntime) return
+      applyOptimisticRuntimePatch(runtimePatch, 'plan-reply')
       postChatCommand({
         type: 'select-runtime',
         chatId: chatIdForRuntime,
@@ -2284,7 +2318,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!prompt) return
       submitText(prompt)
     },
-  }), [postChatCommand, submitText])
+  }), [applyOptimisticRuntimePatch, postChatCommand, submitText])
   const { activePlanReply, handlePlanReply } = usePlanReplyFlow({
     activeConversation: planReplyActiveConversation,
     agentRuns: surfaceAgentRuns,
@@ -2710,38 +2744,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     exitBrowserShellComposerSuggestions(editorRef.current)
   }, [])
 
-  const applyOptimisticRuntimePatch = React.useCallback((
-    patch: Partial<BrowserShellRuntimeSelection>,
-    source: string,
-  ) => {
-    const base = runtime
-    const revision = (base.revision ?? 0) + 1
-    const nextRuntime = resolveBrowserShellRuntimeSelection({
-      patch: {
-        ...base,
-        ...patch,
-        revision,
-      },
-    })
-    debugHarnessSelection('internal-chat:optimistic-runtime-selected', {
-      source,
-      chatId: resolvedChatId,
-      previousProvider: base.provider,
-      previousModel: base.model,
-      previousRevision: base.revision ?? null,
-      nextProvider: nextRuntime.provider,
-      nextModel: nextRuntime.model,
-      nextRevision: nextRuntime.revision ?? null,
-      credentialSource: nextRuntime.credentialSource ?? null,
-      chatMode: nextRuntime.chatMode ?? 'agent',
-    })
-    if (resolvedChatId) {
-      setConversationRuntimeOverride({ chatId: resolvedChatId, runtime: nextRuntime })
-      return
-    }
-    setStartRuntimeOverride(nextRuntime)
-  }, [resolvedChatId, runtime])
-
   const handleModelChange = React.useCallback((nextModel: string, selection?: ChatInputModelSelection) => {
     const inferredProvider = providerForRuntimeModel(nextModel)
     const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
@@ -2866,10 +2868,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       previousChatMode: runtime.chatMode ?? 'agent',
       nextChatMode: nextMode,
     })
-    if (!resolvedChatId) {
-      applyOptimisticRuntimePatch({ chatMode: nextMode }, 'chat-mode')
-      return
-    }
+    applyOptimisticRuntimePatch({ chatMode: nextMode }, 'chat-mode')
+    if (!resolvedChatId) return
     postChatCommand({ type: 'select-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
   }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.chatMode, runtime.model, runtime.provider])
 

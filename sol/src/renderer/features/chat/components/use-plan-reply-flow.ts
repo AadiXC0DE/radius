@@ -88,13 +88,15 @@ export function usePlanReplyFlow({
     return respondToPlan(payload).then((response) => {
       if (!response.ok) throw new Error(response.error)
       markPlanHandled(reply.proposal.proposalId)
-      if (response.continuation.kind !== 'next-turn') return
-      const { chatMode, message } = response.continuation
+      const { continuation } = response
+      if (continuation.kind === 'none') return
+      const { chatMode } = continuation
       hostActions.setRuntimeSelection(activeConversation.conversation.id, { chatMode })
+      if (continuation.kind === 'current-turn') return
       setPendingPlanFollowup({
         browserTabId: activeConversation.browserTabId,
         conversationId: activeConversation.conversation.id,
-        prompt: message,
+        prompt: continuation.message,
         chatMode,
       })
     })

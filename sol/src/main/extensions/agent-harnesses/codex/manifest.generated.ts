@@ -27,6 +27,7 @@ capabilities:
   - chat.plan.respond
   - browser.dynamic-tools
   - permissions.sol-ui
+  - questions.sol-ui
 binaries:
   - agent: codex
     versionSource: resources/agent-binaries.yaml#agents.codex.version

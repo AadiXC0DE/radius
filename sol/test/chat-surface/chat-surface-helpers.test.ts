@@ -644,6 +644,30 @@ test('buildPendingPermissionSurface strips resolved synthetic permission lifecyc
   )
 })
 
+test('buildPendingPermissionSurface preserves completed question history rows', () => {
+  const completedQuestionTool = {
+    kind: 'tool',
+    key: 'tool-question',
+    runId: 'run-1',
+    callId: 'question-tool-1',
+    label: 'Answered 2 questions',
+    toolName: 'CodexRequestUserInput',
+    tool: { kind: 'question', protocol: 'native', isExploreLike: false },
+    status: 'completed',
+  } as const
+  const runs = [{
+    key: 'entry-1',
+    turnIndex: 0,
+    runId: 'run-1',
+    items: [completedQuestionTool],
+  }] as never
+
+  const surface = buildPendingPermissionSurface(runs)
+
+  assert.equal(surface.pendingPermissionItem, null)
+  assert.equal(surface.transcriptAgentRuns[0].items[0], completedQuestionTool)
+})
+
 test('buildPendingPermissionSurface preserves run identity when no approval is pending', () => {
   const runs = [{
     key: 'entry-1',

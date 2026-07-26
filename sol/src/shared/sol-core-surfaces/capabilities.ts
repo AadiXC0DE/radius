@@ -168,6 +168,7 @@ export const SOL_CORE_REQUEST_PATHS = [
   'agent.dismissResumeWarning',
   'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
+  'agent.replyToPermission',
   'agent.replyToPlan',
   'projectGit.status',
   'projectGit.branchDiff',

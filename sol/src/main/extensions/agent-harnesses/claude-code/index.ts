@@ -102,6 +102,11 @@ export function createClaudeCodeRuntimeConfiguration(args: {
     agentProgressSummaries: true,
     // Flag-settings layer: Sol's speed toggle is authoritative over user settings files.
     settings: { fastMode: claudeCodeFastModeFromSpeed(speed) },
+    // The SDK requires this spawn-time acknowledgement before a live plan
+    // session can restore the user's bypassPermissions mode after approval.
+    ...(request.context.runtime.permissionMode === 'bypass'
+      ? { allowDangerouslySkipPermissions: true }
+      : {}),
     ...(fallbackModel ? { fallbackModel } : {}),
   }
 

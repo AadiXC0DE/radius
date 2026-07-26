@@ -57,6 +57,68 @@ describe('canonical Sol agent events', () => {
     expect(projected.every((item) => item.__adapter === 'pi')).toBe(true)
   })
 
+  it('settles answered questions as completed question rows instead of terminal commands', () => {
+    const request = {
+      kind: 'question' as const,
+      permissionId: 'permission-question-1',
+      requestId: 'request-1',
+      provider: 'codex' as const,
+      summary: 'Choose the product direction',
+      decisions: [{ id: 'allow_once' as const, label: 'Submit answers' }],
+      questions: [
+        { question: 'Which layout?', answerKey: 'layout', options: [] },
+        { question: 'Which audience?', answerKey: 'audience', options: [] },
+      ],
+    }
+    const questionTool = { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
+    const events = [
+      event(1, 'permission.requested', {
+        permissionId: request.permissionId,
+        toolId: 'question-tool-1',
+        toolName: 'CodexRequestUserInput',
+        request,
+        tool: questionTool,
+      }),
+      event(2, 'permission.resolved', {
+        permissionId: request.permissionId,
+        toolId: 'question-tool-1',
+        toolName: 'CodexRequestUserInput',
+        decision: 'allow_once',
+        request,
+        tool: questionTool,
+        answers: { layout: 'Editorial', audience: 'Teams' },
+      }),
+    ]
+
+    const projected = projectCanonicalSolEventsToAgentEvents(events) as AgentToolCallEvent[]
+    expect(projected).toMatchObject([
+      {
+        type: 'tool_call',
+        subtype: 'pending',
+        callId: 'question-tool-1',
+        tool: { kind: 'question', protocol: 'native' },
+      },
+      {
+        type: 'tool_call',
+        subtype: 'completed',
+        callId: 'question-tool-1',
+        toolLabel: 'Answered 2 questions',
+        labelAuthoritative: true,
+        tool: { kind: 'question', protocol: 'native' },
+      },
+    ])
+
+    const state = new SolAgentEventReducer().apply(events)
+    const item = state.agentItems.find((candidate): candidate is ToolItem => candidate.kind === 'tool')
+    expect(item).toMatchObject({
+      callId: 'question-tool-1',
+      label: 'Answered 2 questions',
+      status: 'completed',
+      tool: { kind: 'question', protocol: 'native' },
+    })
+    expect(item?.permissionRequest).toBeUndefined()
+  })
+
   it('preserves project identity through canonical tool projection and reduction', () => {
     const toolCompleted = event(1, 'tool.completed', {
       projectPath: '/tmp/work',

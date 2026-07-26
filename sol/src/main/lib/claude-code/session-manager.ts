@@ -11,6 +11,7 @@ import type {
   BrowserShellChatBackgroundTasksSnapshot,
   BrowserShellChatEndPayload,
   BrowserShellChatStartRequest,
+  BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
 import type {
   SolAgentHostBrowserHarnessContext,
@@ -75,6 +76,7 @@ interface AttachedTurn {
   modelId: string
   sink: RuntimeAgentTurnSink
   autoApprove: boolean
+  permissionMode: BrowserShellPermissionMode
   origin: 'human' | 'agent'
   aborted: boolean
   finished: boolean
@@ -576,7 +578,7 @@ export class ClaudeCodeSessionManager {
     const modelId = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model)
       ?? `claude-${CLAUDE_CODE_DEFAULT_MODEL_ID}`
     const planMode = request.context.runtime.chatMode === 'plan'
-    const runtimePermissionMode = request.context.runtime.permissionMode
+    const runtimePermissionMode = request.context.runtime.permissionMode ?? 'default'
     const autoApprove = runtimePermissionMode === 'auto-approve' || runtimePermissionMode === 'bypass'
     // Plan wins over bypass: a plan-mode turn must not execute anything.
     const sdkPermissionMode: PermissionMode = planMode
@@ -638,6 +640,7 @@ export class ClaudeCodeSessionManager {
         modelId,
         sink,
         autoApprove,
+        permissionMode: runtimePermissionMode,
         origin: 'human',
         aborted: false,
         finished: false,
@@ -838,47 +841,62 @@ export class ClaudeCodeSessionManager {
     return JSON.stringify(entries)
   }
 
-  private sessionFingerprint(cwd: string, options: { additionalDirectories?: string[] }, env: NodeJS.ProcessEnv | undefined): string {
+  private sessionFingerprint(
+    cwd: string,
+    options: { additionalDirectories?: string[]; allowDangerouslySkipPermissions?: boolean },
+    env: NodeJS.ProcessEnv | undefined,
+  ): string {
     const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
-    return `${cwd}\0${roots}\0${this.sessionEnvFingerprint(env)}`
+    const bypassCapability = options.allowDangerouslySkipPermissions === true ? 'enabled' : 'disabled'
+    return `${cwd}\0${roots}\0${bypassCapability}\0${this.sessionEnvFingerprint(env)}`
   }
 
   /**
    * Name WHICH spawn-time property forced the restart. Fingerprints are
-   * NUL-joined `cwd\0roots\0envJson` (see sessionFingerprint).
+   * NUL-joined `cwd\0roots\0bypassCapability\0envJson` (see sessionFingerprint).
    */
-  private describeFingerprintChange(oldFingerprint: string, newFingerprint: string): 'cwd' | 'roots' | 'env' {
-    const [oldCwd, oldRoots, oldEnv] = oldFingerprint.split('\0')
-    const [newCwd, newRoots, newEnv] = newFingerprint.split('\0')
+  private describeFingerprintChange(
+    oldFingerprint: string,
+    newFingerprint: string,
+  ): 'cwd' | 'roots' | 'permissions' | 'env' {
+    const [oldCwd, oldRoots, oldBypassCapability, oldEnv] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newBypassCapability, newEnv] = newFingerprint.split('\0')
     console.log('[claude-code] session fingerprint changed', JSON.stringify({
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
+      permissionsChanged: oldBypassCapability !== newBypassCapability,
       envChanged: oldEnv !== newEnv,
       oldCwd,
       newCwd,
     }))
     if (oldCwd !== newCwd) return 'cwd'
     if (oldRoots !== newRoots) return 'roots'
+    if (oldBypassCapability !== newBypassCapability) return 'permissions'
     return 'env'
   }
 
   /**
    * The transcript notice for a fingerprint restart, or undefined when the
    * restart cost the user nothing they can perceive (the conversation itself
-   * survives via resume). Cwd/roots changes follow a deliberate user action,
-   * so they always get a notice. An env-only change is internal churn (an API
-   * key resolving late, an auth lane flipping): it stays a console-only
+   * survives via resume). Cwd/roots/permission changes follow a deliberate
+   * user action, so they always get a notice. An env-only change is internal
+   * churn (an API key resolving late, an auth lane flipping): it stays a console-only
    * diagnostic unless the restart killed running background tasks — the one
    * casualty the user can observe, so it is named.
    */
-  private restartNotice(cause: 'cwd' | 'roots' | 'env', stoppedTaskDescriptions: string[]): string | undefined {
+  private restartNotice(
+    cause: 'cwd' | 'roots' | 'permissions' | 'env',
+    stoppedTaskDescriptions: string[],
+  ): string | undefined {
     const base = cause === 'cwd'
       ? 'Restarted the Claude Code session for a new working directory'
       : cause === 'roots'
         ? 'Restarted the Claude Code session for updated workspace folders'
-        : stoppedTaskDescriptions.length > 0
-          ? 'Restarted the Claude Code session to apply updated environment settings'
-          : undefined
+        : cause === 'permissions'
+          ? 'Restarted the Claude Code session for updated permission settings'
+          : stoppedTaskDescriptions.length > 0
+            ? 'Restarted the Claude Code session to apply updated environment settings'
+            : undefined
     if (!base) return undefined
     if (stoppedTaskDescriptions.length === 0) return `${base}.`
     const casualty = stoppedTaskDescriptions.length === 1
@@ -1008,14 +1026,15 @@ export class ClaudeCodeSessionManager {
           sink: turn.sink,
           autoApprove: turn.autoApprove,
           planMode: session?.harnessContext.planMode === true,
+          permissionMode: turn.permissionMode,
         }
       },
       getNormalizer: () => session?.normalizer ?? null,
-      leavePlanMode: (mode) => {
+      leavePlanMode: (mode, autoApprove) => {
         if (!session) return
         session.harnessContext.planMode = false
         session.applied.permissionMode = mode
-        if (session.currentTurn) session.currentTurn.autoApprove = false
+        if (session.currentTurn) session.currentTurn.autoApprove = autoApprove
       },
       getTaskDescription: (agentId) => session?.backgroundTasks.get(agentId)?.description,
       subagentPermissionTimeoutMs: this.hooks.subagentPermissionTimeoutMs,
@@ -1330,6 +1349,7 @@ export class ClaudeCodeSessionManager {
       modelId: session.applied.sdkModel,
       sink: handle.sink,
       autoApprove: false,
+      permissionMode: session.lastStartRequest.context.runtime.permissionMode ?? 'default',
       origin: 'agent',
       aborted: false,
       finished: false,

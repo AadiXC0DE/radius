@@ -147,6 +147,11 @@ export interface BrowserShellPermissionReplyPayload {
   answers?: Record<string, string>
 }
 
+/** Acknowledges that a permission/question reply reached its owning harness. */
+export type BrowserShellPermissionReplyResponse =
+  | { ok: true }
+  | { ok: false; error: string }
+
 /** Provider-neutral plan reply relayed to the proposal's originating harness. */
 export interface BrowserShellPlanReplyPayload {
   proposalId: string
@@ -160,7 +165,10 @@ export interface BrowserShellPlanReplyPayload {
 }
 
 export type BrowserShellPlanReplyContinuation =
-  | { kind: 'current-turn' }
+  | {
+      kind: 'current-turn'
+      chatMode: BrowserShellChatMode
+    }
   | {
       kind: 'next-turn'
       chatMode: BrowserShellChatMode
