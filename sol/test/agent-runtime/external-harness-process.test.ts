@@ -94,6 +94,12 @@ function handle(message) {
   else if (message.method === 'settings/execute') {
     ${options.idOnlySettingsExecuteResponse ? "send({ jsonrpc: '2.0', id: message.id })" : "response(message.id, { ok: true })"}
   }
+  else if (message.method === 'permission/respond') response(message.id, { handled: true })
+  else if (message.method === 'plan/respond') response(message.id, {
+    ok: true,
+    resolution: message.params.actionId === 'revise' ? 'revision-requested' : 'accepted',
+    continuation: { kind: 'next-turn', chatMode: 'agent', message: 'Harness continuation' },
+  })
   else if (message.method === 'turn/start') {
     ${crash ? "process.exit(42)" : ""}
     response(message.id, { ok: true })
@@ -175,6 +181,20 @@ test('external harness process lists models and streams turn notifications', asy
   await manager.startTurn(minimalStartParams(), sink)
   await manager.steerTurn({ requestId: 'request-1', message: 'continue' })
   await manager.abortTurn({ requestId: 'request-1' })
+  const permissionHandled = await manager.respondToPermission({
+    requestId: 'request-1',
+    permissionId: 'permission-1',
+    decision: 'allow_once',
+    answers: { layout: 'Editorial' },
+  })
+  const planResponse = await manager.respondToPlan({
+    proposalId: 'proposal-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'fake-process',
+    actionId: 'implement',
+    markdown: '# Plan',
+  })
   await manager.shutdown()
 
   assert.deepEqual(canonicalKinds, ['system.notice'])
@@ -184,6 +204,12 @@ test('external harness process lists models and streams turn notifications', asy
     replacePolicy: 'if-generic',
   }])
   assert.deepEqual(endPayload, { ok: true, reason: 'completed' })
+  assert.equal(permissionHandled, true)
+  assert.deepEqual(planResponse, {
+    ok: true,
+    resolution: 'accepted',
+    continuation: { kind: 'next-turn', chatMode: 'agent', message: 'Harness continuation' },
+  })
 })
 
 test('external harness settings action resolves id-only responses', async () => {

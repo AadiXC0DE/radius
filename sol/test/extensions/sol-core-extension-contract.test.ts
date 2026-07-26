@@ -624,10 +624,12 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.onChanged', 'subscription'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'credentials.getSuggestions', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'agent.replyToPermission', 'request'), false)
 
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.getContext', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.onSurfaceStateChanged', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.hydrateConversation', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.replyToPermission', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.turnEvents', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'profiles.list', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'credentials.getSuggestions', 'request'), true)

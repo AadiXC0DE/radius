@@ -64,3 +64,19 @@ export function focusContentViewGuest(
   if (!element || typeof element.focusGuest !== 'function') return false
   return element.focusGuest()
 }
+
+type BoundContentViewFocusElement = Pick<ContentViewElement, 'focusGuest'> & {
+  getBoundWebContentsId?: () => number | undefined
+}
+
+/** Focus a guest only when the active and bound native tab both match it. */
+export function focusContentViewGuestForTab(
+  element: BoundContentViewFocusElement | null | undefined,
+  activeTabId: number | null | undefined,
+  targetTabId: number,
+): boolean {
+  if (activeTabId !== targetTabId || !element) return false
+  const boundTabId = element.getBoundWebContentsId?.()
+  if (boundTabId !== undefined && boundTabId !== targetTabId) return false
+  return focusContentViewGuest(element)
+}

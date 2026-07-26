@@ -697,23 +697,36 @@ test('Corona shim exposes browserShell skills through the host API bridge', asyn
   }
 })
 
-test('Corona shim exposes browserShell chat affordances through chat commands', async () => {
+test('Corona shim acknowledges permission replies through the host API', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
     installSolCoreSurfaceBrowserShellShim()
     const shell = installedShimWindow().browserShell as unknown as {
-      chatPermissionReply: (payload: unknown) => void
+      chatPermissionReply: (payload: unknown) => Promise<unknown>
       openSettings: (options?: { section?: string }) => Promise<void>
       onBrowserShortcut: (listener: unknown) => () => void
       setKeybindingConflictPolicy: (...args: unknown[]) => Promise<unknown>
     }
 
-    shell.chatPermissionReply({
+    const permissionReply = shell.chatPermissionReply({
       requestId: 'request-1',
       permissionId: 'permission-1',
       decision: 'allow_once',
     })
+    const permissionRequest = await findApiRequest(page, 'agent.replyToPermission')
+    assert.deepEqual(permissionRequest.args, [{
+      requestId: 'request-1',
+      permissionId: 'permission-1',
+      decision: 'allow_once',
+    }])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: permissionRequest.requestId,
+      success: true,
+      result: { ok: true },
+    })
+    assert.deepEqual(await permissionReply, { ok: true })
+
     await shell.openSettings({ section: 'chat' })
     const unsubscribeShortcut = shell.onBrowserShortcut(() => {})
     assert.equal(typeof unsubscribeShortcut, 'function')
@@ -721,16 +734,8 @@ test('Corona shim exposes browserShell chat affordances through chat commands', 
     await shell.setKeybindingConflictPolicy('terminal.toggle', 'sol-first')
 
     const chatCommands = postedOnChannel(page, 'chat:command')
-    assert.equal(chatCommands.length, 2)
+    assert.equal(chatCommands.length, 1)
     assert.deepEqual(chatCommands[0]?.payload, {
-      type: 'permission-reply',
-      payload: {
-        requestId: 'request-1',
-        permissionId: 'permission-1',
-        decision: 'allow_once',
-      },
-    })
-    assert.deepEqual(chatCommands[1]?.payload, {
       type: 'open-settings',
       section: 'chat',
     })
@@ -747,7 +752,7 @@ test('Corona shim fails closed when no contentview bridge is available', async (
     const projectGit = corona.projectGit as { status: (request: unknown) => Promise<unknown> }
     const agent = corona.agent as { sendCommand: (command: unknown) => void }
     const shell = installedShimWindow().browserShell as {
-      chatPermissionReply: (payload: unknown) => void
+      chatPermissionReply: (payload: unknown) => Promise<unknown>
       openSettings: (options?: { section?: string }) => Promise<void>
     }
 
@@ -759,9 +764,9 @@ test('Corona shim fails closed when no contentview bridge is available', async (
       () => agent.sendCommand({ type: 'ready', chatId: 'chat:abc' }),
       /Corona bridge is unavailable/,
     )
-    assert.throws(
+    await assert.rejects(
       () => shell.chatPermissionReply({ requestId: 'request-1', permissionId: 'permission-1', decision: 'allow_once' }),
-      /Corona bridge is unavailable/,
+      /Corona host did not become ready|Corona bridge is unavailable/,
     )
     assert.throws(
       () => {

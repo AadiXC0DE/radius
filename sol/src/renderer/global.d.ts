@@ -236,6 +236,9 @@ import type {
   BrowserShellChatPrewarmRequest,
   BrowserShellChatPrewarmResponse,
   BrowserShellPermissionReplyPayload,
+  BrowserShellPermissionReplyResponse,
+  BrowserShellPlanReplyPayload,
+  BrowserShellPlanReplyResponse,
   BrowserShellSaveTextFileRequest,
   BrowserShellSaveTextFileResponse,
   BrowserShellPickProjectDirectoryResponse,
@@ -2379,7 +2382,10 @@ declare global {
         onChanged: (callback: (payload: BrowserShellRecentWorkspacesResponse) => void) => () => void
       }
       terminal: BrowserShellTerminalApi
-      chatPermissionReply: (payload: BrowserShellPermissionReplyPayload) => void
+      chatPermissionReply: (
+        payload: BrowserShellPermissionReplyPayload,
+      ) => Promise<BrowserShellPermissionReplyResponse>
+      chatPlanReply: (payload: BrowserShellPlanReplyPayload) => Promise<BrowserShellPlanReplyResponse>
       onChatAuthFallback: (
         callback: (payload: BrowserShellChatAuthFallbackPayload) => void,
       ) => () => void

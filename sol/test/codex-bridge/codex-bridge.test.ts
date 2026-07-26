@@ -45,7 +45,16 @@ import {
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { getRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/service.ts'
-import { buildCodexTurnInput, runCodexBridgeChat, steerCodexBridgeRun } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import {
+  awaitPermissionDecision,
+  resolvePermissionReply,
+} from '../../src/main/lib/agent-runtime/permission-router.ts'
+import {
+  buildCodexTurnInput,
+  handleCodexUserInputRequest,
+  runCodexBridgeChat,
+  steerCodexBridgeRun,
+} from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
@@ -207,6 +216,7 @@ test('codex agent harness manifest parses from source yaml and packaged copy', a
   assert.equal(sourceManifest.id, 'codex')
   assert.equal(sourceManifest.runtime.provider, 'codex-bridge')
   assert.equal(sourceManifest.runtime.rawAdapter, 'codex')
+  assert.ok(sourceManifest.capabilities?.includes('questions.sol-ui'))
   assert.equal(sourceManifest.binaries?.[0]?.versionSource, 'resources/agent-binaries.yaml#agents.codex.version')
   assert.equal(codexAgentHarnessManifestSourceLabel, 'src/main/extensions/agent-harnesses/codex/manifest.yaml')
   assert.equal(BUNDLED_AGENT_HARNESS_EXTENSIONS[0]?.manifestYaml, codexAgentHarnessManifestYaml)
@@ -404,6 +414,63 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
     'steer:request-1:keep going',
     'abort:request-1',
   ])
+})
+
+test('codex plan responses keep continuation semantics inside the harness extension', () => {
+  const plan = createCodexRuntimeExtension().plan
+  assert.ok(plan)
+  assert.deepEqual(plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'codex-bridge',
+    actionId: 'implement',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+  }), {
+    ok: true,
+    resolution: 'accepted',
+    continuation: {
+      kind: 'next-turn',
+      chatMode: 'agent',
+      message: 'Implement this approved plan:\n\n# Edited',
+    },
+  })
+  const revision = plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'codex-bridge',
+    actionId: 'revise',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+    guidance: 'Add tests.',
+  })
+  assert.equal(revision.resolution, 'revision-requested')
+  assert.equal(revision.continuation.kind, 'next-turn')
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /# Edited/)
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /Add tests\./)
+})
+
+test('codex extension relays permission and question replies into its own process router', async () => {
+  const pending = awaitPermissionDecision({
+    requestId: 'request-extension-question',
+    permissionId: 'permission-extension-question',
+    decisions: [{ id: 'allow_once', label: 'Submit answers' }],
+  })
+  const permissions = createCodexRuntimeExtension().permissions
+  assert.ok(permissions)
+  assert.equal(await permissions.respond({
+    requestId: 'request-extension-question',
+    permissionId: 'permission-extension-question',
+    decision: 'allow_once',
+    answers: { layout: 'Editorial' },
+  }), true)
+  assert.deepEqual(await pending, {
+    decision: 'allow_once',
+    guidance: undefined,
+    answers: { layout: 'Editorial' },
+  })
 })
 
 test('codex runtime extension owns settings status, actions, and API key submit semantics', async () => {
@@ -776,6 +843,115 @@ test('codex dynamic tools report unsupported and plan-mode calls as failed tool 
   })
 })
 
+test('codex structured user input uses Sol question cards and native answer ids', async () => {
+  const events: Array<{ kind: string; payload?: Record<string, unknown> }> = []
+  const pending = handleCodexUserInputRequest({
+    params: {
+      itemId: 'question-tool-1',
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      questions: [
+        {
+          id: 'layout',
+          header: 'Layout',
+          question: 'Which direction should the landing page take?',
+          options: [
+            { label: 'Editorial', description: 'Content-led product story' },
+            { label: 'Visual', description: 'Browser imagery first' },
+          ],
+        },
+        {
+          id: 'token',
+          header: 'Token',
+          question: 'Enter the temporary token',
+          options: null,
+          isSecret: true,
+        },
+      ],
+    },
+    requestId: 'request-questions',
+    modelId: 'codex-bridge/gpt-5.5',
+    sink: {
+      emitCanonicalEvents: (nextEvents) => events.push(...nextEvents),
+      authFallback: () => {},
+      end: () => {},
+    },
+    normalizer: new CodexCanonicalEventNormalizer('codex-run-questions'),
+  })
+  const request = events[0]?.payload?.request as {
+    permissionId: string
+    kind: string
+    questions: Array<Record<string, unknown>>
+  }
+  assert.equal(events[0]?.kind, 'permission.requested')
+  assert.equal(events[0]?.payload?.toolName, 'CodexRequestUserInput')
+  assert.deepEqual(events[0]?.payload?.tool, {
+    kind: 'question',
+    protocol: 'native',
+    isExploreLike: false,
+  })
+  assert.equal(request.kind, 'question')
+  assert.deepEqual(request.questions, [
+    {
+      question: 'Which direction should the landing page take?',
+      answerKey: 'layout',
+      header: 'Layout',
+      options: [
+        { label: 'Editorial', description: 'Content-led product story' },
+        { label: 'Visual', description: 'Browser imagery first' },
+      ],
+    },
+    {
+      question: 'Enter the temporary token',
+      answerKey: 'token',
+      header: 'Token',
+      options: [],
+      isSecret: true,
+    },
+  ])
+
+  resolvePermissionReply({
+    requestId: 'request-questions',
+    permissionId: request.permissionId,
+    decision: 'allow_once',
+    answers: { layout: 'Editorial', token: 'transient-secret' },
+  })
+  assert.deepEqual(await pending, {
+    answers: {
+      layout: { answers: ['Editorial'] },
+      token: { answers: ['transient-secret'] },
+    },
+  })
+})
+
+test('codex structured user input honors native auto-resolution deadlines', async () => {
+  const eventKinds: string[] = []
+  const response = await handleCodexUserInputRequest({
+    params: {
+      itemId: 'question-tool-timeout',
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      autoResolutionMs: 0,
+      questions: [{
+        id: 'layout',
+        header: 'Layout',
+        question: 'Choose a layout',
+        options: [{ label: 'Editorial', description: 'Content-led' }],
+      }],
+    },
+    requestId: 'request-timeout',
+    modelId: 'codex-bridge/gpt-5.5',
+    sink: {
+      emitCanonicalEvents: (events) => eventKinds.push(...events.map((event) => event.kind)),
+      authFallback: () => {},
+      end: () => {},
+    },
+    normalizer: new CodexCanonicalEventNormalizer('codex-run-timeout'),
+  })
+  assert.deepEqual(response, { answers: {} })
+  assert.deepEqual(eventKinds, ['permission.requested', 'permission.expired'])
+})
+
 test('codex app-server notifications normalize directly to canonical Sol events', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-test')
 
@@ -896,6 +1072,28 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal(webEvent.kind, 'tool.completed')
   const webPayload = webEvent.payload as { tool?: unknown } | undefined
   assert.equal((webPayload?.tool as { protocol?: string } | undefined)?.protocol, 'web')
+})
+
+test('codex final plan item carries an after-turn review proposal', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-plan', 'request-plan')
+  const [event] = normalizer.normalize({
+    method: 'item/completed',
+    params: { item: { id: 'plan-1', type: 'plan', text: '# Plan\n\n1. Change it.' } },
+  })
+  assert.equal(event?.kind, 'tool.completed')
+  assert.equal(event?.payload?.result && typeof event.payload.result, 'object')
+  assert.deepEqual(event?.payload?.planProposal, {
+    proposalId: 'codex-plan-codex-run-plan-plan-1',
+    requestId: 'request-plan',
+    provider: 'codex-bridge',
+    interaction: 'after-turn',
+    state: 'awaiting-response',
+    actions: [
+      { id: 'implement', label: 'Implement plan', intent: 'accept', primary: true },
+      { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+      { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+    ],
+  })
 })
 
 test('codex bridge runner emits canonical Sol events without the legacy Codex adapter', async () => {
@@ -1189,7 +1387,7 @@ test('codex runtime extension sends model overrides without provider config', ()
     settings: {
       model: 'gpt-5.1-codex',
       reasoning_effort: 'medium',
-      developer_instructions: config.thread.developerInstructions,
+      developer_instructions: null,
     },
   })
 })
@@ -1422,7 +1620,7 @@ test('codex runtime extension falls back to the default app-server model for tur
   assert.equal(config.turn.model, 'gpt-5.5')
 })
 
-test('codex runtime extension still maps Sol approval controls', () => {
+test('codex runtime extension maps approval controls and explicitly exits native plan mode', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     nativeConfig: {
@@ -1470,7 +1668,14 @@ test('codex runtime extension still maps Sol approval controls', () => {
   assert.equal('modelProvider' in config.turn, false)
   assert.equal('serviceTier' in config.turn, false)
   assert.equal(config.turn.effort, 'xhigh')
-  assert.equal('collaborationMode' in config.turn, false)
+  assert.deepEqual(config.turn.collaborationMode, {
+    mode: 'default',
+    settings: {
+      model: 'gpt-5.5',
+      reasoning_effort: 'xhigh',
+      developer_instructions: null,
+    },
+  })
 })
 
 test('codex runtime extension maps bypass to never + danger-full-access', () => {
@@ -1667,6 +1872,14 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.equal(threadStart.approvalPolicy, 'on-request')
     assert.equal(turnStart.model, 'gpt-5.1-codex')
     assert.equal(turnStart.effort, 'medium')
+    assert.deepEqual(turnStart.collaborationMode, {
+      mode: 'default',
+      settings: {
+        model: 'gpt-5.1-codex',
+        reasoning_effort: 'medium',
+        developer_instructions: null,
+      },
+    })
 
     assert.deepEqual(turnStart.input, [
       { type: 'text', text: 'Fix the send button', text_elements: [] },

@@ -22,16 +22,17 @@ test('permission router carries denial guidance from the renderer reply', async 
     decisions: DECISIONS,
   })
 
-  resolvePermissionReply({
+  assert.equal(resolvePermissionReply({
     requestId: 'request-guidance',
     permissionId: 'permission-guidance',
     decision: 'deny',
     guidance: 'Use a safer command instead.',
-  })
+  }), true)
 
   assert.deepEqual(await result, {
     decision: 'deny',
     guidance: 'Use a safer command instead.',
+    answers: undefined,
   })
 })
 
@@ -49,7 +50,11 @@ test('permission router ignores guidance for allow decisions', async () => {
     guidance: 'This text should not be forwarded.',
   })
 
-  assert.deepEqual(await result, { decision: 'allow_once', guidance: undefined })
+  assert.deepEqual(await result, {
+    decision: 'allow_once',
+    guidance: undefined,
+    answers: undefined,
+  })
 })
 
 test('permission router cancels pending prompts as deny without guidance', async () => {
@@ -62,4 +67,12 @@ test('permission router cancels pending prompts as deny without guidance', async
   cancelPermissionsForRequest('request-cancel')
 
   assert.deepEqual(await result, { decision: 'deny' })
+})
+
+test('permission router reports whether a reply reached a live waiter', () => {
+  assert.equal(resolvePermissionReply({
+    requestId: 'missing-request',
+    permissionId: 'missing-permission',
+    decision: 'allow_once',
+  }), false)
 })

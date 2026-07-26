@@ -10,42 +10,55 @@ function readSource(absolutePath: string): string {
   return readFileSync(absolutePath, 'utf8')
 }
 
-test('native Codex plan document keeps artifact controls and exposes the reply card separately', () => {
+test('native plan document keeps artifact controls and exposes harness-declared reply actions separately', () => {
   const planDocumentSource = readSource(
     resolve(repoRoot, 'packages/chat-ui/src/tools/PlanDocument/Presentation.tsx'),
   )
   const replyCardSource = readSource(
     resolve(repoRoot, 'packages/chat-ui/src/tools/PlanDocument/ReplyCard.tsx'),
   )
+  const actionCardStylesSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/components/actionCardStyles.ts'),
+  )
 
   assert.match(planDocumentSource, /writeClipboardText/)
   assert.match(planDocumentSource, /saveTextFile/)
   assert.match(planDocumentSource, /normalizePlanMarkdown/)
   assert.match(planDocumentSource, /Decision-Complete Plan/)
+  assert.match(planDocumentSource, /Expand plan/)
+  assert.match(planDocumentSource, /bg-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(planDocumentSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
   assert.doesNotMatch(planDocumentSource, /Implement this plan\?/)
   assert.match(replyCardSource, /data-plan-reply-card/)
-  assert.match(replyCardSource, /Implement this plan\?/)
-  assert.match(replyCardSource, /Yes, implement this plan/)
-  assert.match(replyCardSource, /No, and tell the agent what to do differently/)
-  assert.match(replyCardSource, /Dismiss/)
-  assert.match(replyCardSource, /Submit/)
+  assert.match(replyCardSource, /proposal\.actions/)
+  assert.match(replyCardSource, /blocking-current-turn/)
+  assert.doesNotMatch(replyCardSource, /Edit plan/)
+  assert.doesNotMatch(replyCardSource, /editedMarkdown/)
+  assert.match(replyCardSource, /Implement plan\?/)
+  assert.match(replyCardSource, /actionCardPrimaryButtonClassName/)
+  assert.match(actionCardStylesSource, /rounded-2xl/)
+  assert.match(actionCardStylesSource, /bg-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(actionCardStylesSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
+  assert.doesNotMatch(actionCardStylesSource, /rounded-\[1\.35rem\]/)
   assert.match(replyCardSource, /await onPlanReply\(/)
-  assert.match(replyCardSource, /submitPlanReply\('execute'\)/)
+  assert.match(replyCardSource, /actionId: action\.id/)
   assert.match(replyCardSource, /handleGuidanceKeyDown/)
   assert.match(replyCardSource, /event\.stopPropagation\(\)/)
-  assert.match(replyCardSource, /submitPlanReply\('revise'\)/)
-  assert.match(replyCardSource, /shouldIgnoreGlobalEnterTarget/)
-  assert.match(replyCardSource, /buildPlanReplyIdentity/)
+  assert.match(replyCardSource, /selectRelativeAction/)
+  assert.match(replyCardSource, /event\.key === 'ArrowDown'/)
+  assert.match(replyCardSource, /event\.key === 'ArrowUp'/)
+  assert.match(replyCardSource, /focusPlanReplyCard/)
+  assert.match(replyCardSource, /window\.addEventListener\('focus'/)
+  assert.match(replyCardSource, /data-plan-guidance-input/)
   assert.match(replyCardSource, /submittedPlanIdentityRef/)
   assert.match(replyCardSource, /submitDisabled/)
   assert.match(replyCardSource, /handleCardKeyDown/)
   assert.match(replyCardSource, /event\.repeat/)
   assert.match(replyCardSource, /tabIndex=\{-1\}/)
   assert.doesNotMatch(replyCardSource, /document\.addEventListener\('keydown'/)
-  assert.doesNotMatch(replyCardSource, /React\.useEffect/)
+  assert.doesNotMatch(replyCardSource, /React\.useEffect\([\s\S]{0,300}?setSelectedActionId/)
   assert.match(replyCardSource, /void submitPlanReply\(\)/)
-  assert.match(replyCardSource, /onPlanDismiss/)
-  assert.match(replyCardSource, /planKey/)
+  assert.doesNotMatch(replyCardSource, /onPlanDismiss/)
 })
 
 test('Sol plan actions replace the composer input and queue the correct mode', () => {
@@ -76,11 +89,13 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(chatSurfaceSource, /usePlanReplyFlow/)
   assert.match(chatSurfaceSource, /PlanReplyCard/)
   assert.match(chatSurfaceSource, /activePlanReply/)
-  assert.match(chatSurfaceSource, /handlePlanDismiss/)
-  assert.match(planReplyFlowSource, /const chatMode: BrowserShellChatMode = reply\.action === 'execute' \? 'agent' : 'plan'/)
-  assert.match(planReplyFlowSource, /Implement the plan\./)
-  assert.doesNotMatch(planReplyFlowSource, /Proceed with the plan\./)
-  assert.doesNotMatch(planReplyFlowSource, /Revise the plan with this feedback:/)
+  assert.doesNotMatch(chatSurfaceSource, /handlePlanDismiss/)
+  assert.match(planReplyFlowSource, /respondToPlan\(payload\)/)
+  assert.match(planReplyFlowSource, /continuation\.kind === 'none'/)
+  assert.match(planReplyFlowSource, /continuation\.kind === 'current-turn'/)
+  assert.match(planReplyFlowSource, /setRuntimeSelection\(activeConversation\.conversation\.id, \{ chatMode \}\)/)
+  assert.match(internalChatPageSource, /applyOptimisticRuntimePatch\(runtimePatch, 'plan-reply'\)/)
+  assert.doesNotMatch(planReplyFlowSource, /Implement the plan\./)
   assert.match(planReplyFlowSource, /setPendingPlanFollowup\(/)
   assert.match(planReplyFlowSource, /\(runtimeChatMode \?\? 'agent'\) !== pendingPlanFollowup\.chatMode/)
   assert.match(planReplyFlowSource, /lastTurnEnd/)
@@ -89,7 +104,7 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(transportSource, /end: \{ ok: false, reason: 'aborted' \}/)
   assert.match(planReplyFlowSource, /setPendingSeedForBrowserTab\(\s*pendingPlanFollowup\.browserTabId/s)
   assert.match(chatSurfaceSource, /inputContent: activePlanReply/s)
-  assert.match(chatSurfaceSource, /planKey=\{activePlanReply\.item\.key\}/)
+  assert.match(chatSurfaceSource, /proposal=\{activePlanReply\.proposal\}/)
   assert.match(chatSurfaceSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\) \|\| fadeOutContent\}/)
   assert.match(chatSurfaceSource, /compactInputGap: Boolean\(activePlanReply\)/)
   assert.match(internalChatPageSource, /usePlanReplyFlow/)
@@ -98,7 +113,7 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(internalChatPageSource, /compactInputGap: Boolean\(activePlanReply\)/)
   assert.match(internalChatPageSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\)\}/)
   assert.match(internalChatPageSource, /onPlanReply: handlePlanReply/)
-  assert.match(internalChatPageSource, /onPlanDismiss: handlePlanDismiss/)
+  assert.doesNotMatch(internalChatPageSource, /onPlanDismiss: handlePlanDismiss/)
   assert.match(internalChatBridgeSource, /installChatCommandBridge/)
   assert.match(chatCommandBridgeSource, /runtimeSelectionsEqual/)
   assert.match(chatCommandBridgeSource, /runtimeSelectionsEqual\(currentSelectedSession\.context\.runtime, context\.runtime\)/)
@@ -106,7 +121,7 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(internalChatContractSource, /lastTurnEnd\?: BrowserShellChatEndPayload \| null/)
 })
 
-test('Sol derives the latest completed Codex plan from agent runs', () => {
+test('Sol derives the latest unresolved native plan proposal from agent runs', () => {
   const helperSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/chat-surface.helpers.ts'),
   )
@@ -116,8 +131,9 @@ test('Sol derives the latest completed Codex plan from agent runs', () => {
 
   assert.match(helperSource, /findLatestCompletedPlanSurface/)
   assert.match(helperSource, /PlanDocumentPayloadShape/)
-  assert.match(helperSource, /item\.toolName\?\.toLowerCase\(\) !== 'codexplan'/)
-  assert.match(helperSource, /item\.status !== 'completed'/)
+  assert.match(helperSource, /item\.planProposal/)
+  assert.match(helperSource, /proposal\.state !== 'awaiting-response'/)
+  assert.match(helperSource, /proposal\.interaction === 'blocking-current-turn'/)
   assert.match(payloadSource, /item\.toolName\?\.toLowerCase\(\) !== 'codexplan'/)
   assert.match(payloadSource, /planPayload\?\.result\?\.success\?\.markdown/)
   assert.match(payloadSource, /planPayload\?\.args\?\.markdown/)

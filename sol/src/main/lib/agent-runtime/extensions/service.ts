@@ -2,7 +2,10 @@ import { EventEmitter } from 'node:events'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import type {
+  BrowserShellPermissionReplyPayload,
+  BrowserShellRuntimeProvider,
+} from '@shared/chat/contracts'
 import type {
   AgentHarnessModelCatalogListInput,
   AgentHarnessModelCatalogsByProvider,
@@ -41,6 +44,8 @@ import type {
   RuntimeAgentSettingsStatusInput,
   RuntimeAgentSettingsSubmitInput,
   RuntimeAgentSettingsSubmitResult,
+  RuntimeAgentPlanResponseInput,
+  RuntimeAgentPlanResponseResult,
   RuntimeManagedAgentExtension,
 } from './types.ts'
 import {
@@ -388,6 +393,26 @@ export function getAgentHarnessTranscriptCapabilitiesForProvider(
 
 export function listRuntimeManagedAgentExtensions(): RuntimeManagedAgentExtension[] {
   return agentHarnessRegistryService.list()
+}
+
+export async function respondToRuntimeManagedAgentPlan(
+  input: RuntimeAgentPlanResponseInput,
+): Promise<RuntimeAgentPlanResponseResult> {
+  const extension = getRuntimeManagedAgentExtensionForProvider(input.provider)
+  if (!extension) throw new Error(`Harness ${input.provider} is not registered.`)
+  if (!extension.plan) throw new Error(`Harness ${input.provider} does not support plan responses.`)
+  return await extension.plan.respond(input)
+}
+
+export async function respondToRuntimeManagedAgentPermission(
+  provider: BrowserShellRuntimeProvider,
+  input: BrowserShellPermissionReplyPayload,
+): Promise<boolean> {
+  const extension = agentHarnessRegistryService.list().find((candidate) => (
+    candidate.provider === provider || candidate.rawAdapter === provider
+  ))
+  if (!extension?.permissions) return false
+  return await extension.permissions.respond(input)
 }
 
 export async function getRuntimeManagedAgentAuthStatus(

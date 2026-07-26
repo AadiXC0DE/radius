@@ -384,7 +384,7 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
   } = opts
   const startedAt = Date.now()
   const modelId = request.context.runtime.model?.trim() || request.request.model?.trim() || CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID
-  const normalizer = new CursorCanonicalEventNormalizer(runId)
+  const normalizer = new CursorCanonicalEventNormalizer(runId, requestId)
   const active: ActiveCursorRun = {
     requestId,
     aborted: false,

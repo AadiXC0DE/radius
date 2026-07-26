@@ -1,4 +1,5 @@
 import {
+  type AgentPlanProposal,
   type AgentPermissionRequest,
   type ToolKind,
   type ToolMetadata,
@@ -408,6 +409,7 @@ function toolEvent(args: {
   args?: Record<string, unknown>
   result?: unknown
   text?: string
+  planProposal?: AgentPlanProposal
   tool?: ToolMetadata
   raw: CodexNotification
 }): RuntimeAgentCanonicalEventInput {
@@ -423,6 +425,7 @@ function toolEvent(args: {
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
+      ...(args.planProposal ? { planProposal: args.planProposal } : {}),
       ...(args.tool ? { tool: args.tool, kind: args.tool.kind, protocol: args.tool.protocol } : {}),
     },
     raw: args.raw,
@@ -473,7 +476,25 @@ export class CodexCanonicalEventNormalizer {
   private readonly commandByToolId = new Map<string, string>()
   private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
 
-  constructor(private readonly runId: string) {}
+  constructor(
+    private readonly runId: string,
+    private readonly requestId = runId,
+  ) {}
+
+  private planProposal(toolId: string): AgentPlanProposal {
+    return {
+      proposalId: toolId,
+      requestId: this.requestId,
+      provider: 'codex-bridge',
+      interaction: 'after-turn',
+      state: 'awaiting-response',
+      actions: [
+        { id: 'implement', label: 'Implement plan', intent: 'accept', primary: true },
+        { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+        { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+      ],
+    }
+  }
 
   normalize(message: CodexJsonRpcMessage): RuntimeAgentCanonicalEventInput[] {
     const raw = {
@@ -593,13 +614,12 @@ export class CodexCanonicalEventNormalizer {
       const nextText = `${this.planDeltaTextByCallId.get(toolId) ?? ''}${delta}`
       this.planDeltaTextByCallId.set(toolId, nextText)
       return [toolEvent({
-        kind: 'tool.completed',
-        status: 'completed',
+        kind: 'tool.started',
+        status: 'running',
         toolId,
         toolName: 'CodexPlan',
         label: 'Plan',
-        args: {},
-        result: { success: { markdown: nextText } },
+        args: { markdown: nextText },
         tool: planDocumentToolMetadata(),
         raw,
       })]
@@ -662,8 +682,13 @@ export class CodexCanonicalEventNormalizer {
     request: AgentPermissionRequest
     toolId: string
   }): RuntimeAgentCanonicalEventInput {
-    const toolName = args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
-    const tool = args.method.includes('commandExecution')
+    const isQuestion = args.request.kind === 'question'
+    const toolName = isQuestion
+      ? 'CodexRequestUserInput'
+      : args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
+    const tool = isQuestion
+      ? { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
+      : args.method.includes('commandExecution')
       ? commandToolMetadata(stringField(args.params.command))
       : genericCodexToolMetadata(toolName)
     return {
@@ -683,6 +708,31 @@ export class CodexCanonicalEventNormalizer {
         method: args.method,
         params: args.params,
         inspector_run_id: this.runId,
+      },
+    }
+  }
+
+  permissionExpired(args: {
+    request: AgentPermissionRequest
+    toolId: string
+  }): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'permission.expired',
+      status: 'expired',
+      parentId: args.toolId,
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        permissionId: args.request.permissionId,
+        toolId: args.toolId,
+        toolName: 'CodexRequestUserInput',
+        request: args.request,
+        tool: { kind: 'question', protocol: 'native', isExploreLike: false },
+      },
+      raw: {
+        __adapter: CODEX_BRIDGE_EVENT_SOURCE,
+        method: 'item/tool/requestUserInput',
+        inspector_run_id: this.runId,
+        reason: 'auto-resolution-timeout',
       },
     }
   }
@@ -739,14 +789,16 @@ export class CodexCanonicalEventNormalizer {
         if (method !== 'item/completed') return []
         const text = item.text ?? ''
         if (!text.trim()) return []
+        const toolId = `codex-plan-${this.runId}-${item.id ?? 'plan'}`
         return [toolEvent({
           kind: 'tool.completed',
           status: 'completed',
-          toolId: `codex-plan-${this.runId}-${item.id ?? 'plan'}`,
+          toolId,
           toolName: 'CodexPlan',
           label: 'Plan',
           args: {},
           result: { success: { markdown: text } },
+          planProposal: this.planProposal(toolId),
           tool: planDocumentToolMetadata(),
           raw,
         })]

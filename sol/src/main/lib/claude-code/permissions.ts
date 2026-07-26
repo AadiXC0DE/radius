@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
 
 import type {
   AgentPermissionDecisionOption,
   AgentPermissionRequest,
+  AgentPlanProposal,
   AgentQuestion,
 } from '@inspector/chat-core'
 import {
@@ -15,10 +18,14 @@ import {
   parseAgentQuestions,
   QUESTION_PROMPT_DECISIONS,
 } from '@main/lib/agent-runtime/user-questions'
+import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type {
   RuntimeAgentCanonicalEventInput,
+  RuntimeAgentPlanResponseInput,
+  RuntimeAgentPlanResponseResult,
   RuntimeAgentTurnSink,
 } from '@main/lib/agent-runtime/extensions/types.ts'
+import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { ClaudeCodeCanonicalEventNormalizer } from './claude-code-canonical-events.ts'
 
 /**
@@ -47,6 +54,8 @@ export interface ClaudeCodePermissionTurn {
   modelId: string
   sink: RuntimeAgentTurnSink
   autoApprove: boolean
+  planMode: boolean
+  permissionMode: BrowserShellPermissionMode
 }
 
 export interface ClaudeCodeCanUseToolDeps {
@@ -56,13 +65,23 @@ export interface ClaudeCodeCanUseToolDeps {
   getTurn: () => ClaudeCodePermissionTurn | null
   /** Null until the owning session finishes construction. */
   getNormalizer: () => ClaudeCodeCanonicalEventNormalizer | null
+  /** Keep Sol's plan-only tool gate aligned with the SDK's accepted mode. */
+  leavePlanMode: (mode: ClaudeCodeImplementationPermissionMode, autoApprove: boolean) => void
   /** Names the asking background agent on subagent prompt cards. */
   getTaskDescription: (agentId: string) => string | undefined
   subagentPermissionTimeoutMs?: number
 }
 
 export type ClaudeCodeCanUseToolResult =
-  | { behavior: 'allow'; updatedInput: Record<string, unknown> }
+  | {
+      behavior: 'allow'
+      updatedInput: Record<string, unknown>
+      updatedPermissions?: Array<{
+        type: 'setMode'
+        mode: ClaudeCodeImplementationPermissionMode
+        destination: 'session'
+      }>
+    }
   | { behavior: 'deny'; message: string }
 
 export interface ClaudeCodeCanUseToolOptions {
@@ -70,6 +89,210 @@ export interface ClaudeCodeCanUseToolOptions {
   toolUseID: string
   agentID?: string
   signal?: AbortSignal
+}
+
+type ClaudeCodeImplementationPermissionMode = Extract<
+  PermissionMode,
+  'default' | 'acceptEdits' | 'bypassPermissions'
+>
+
+type ClaudeCodePlanDecision =
+  | {
+      kind: 'accepted'
+      mode: ClaudeCodeImplementationPermissionMode
+      autoApprove: boolean
+      editedMarkdown?: string
+    }
+  | { kind: 'revise'; guidance: string; editedMarkdown?: string }
+  | { kind: 'cancelled' }
+
+type PendingClaudeCodePlan = {
+  requestId: string
+  permissionMode: BrowserShellPermissionMode
+  resolve: (decision: ClaudeCodePlanDecision) => void
+}
+
+const pendingClaudeCodePlans = new Map<string, PendingClaudeCodePlan>()
+
+export const CLAUDE_CODE_PLAN_FILE_MAX_BYTES = 200_000
+
+export async function readClaudeCodePlanFile(filePath: string): Promise<string | undefined> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    // O_NONBLOCK prevents a model-supplied FIFO/device path from hanging the
+    // main process during open. Only regular files are accepted after opening.
+    handle = await open(filePath, constants.O_RDONLY | constants.O_NONBLOCK)
+    if (!(await handle.stat()).isFile()) return undefined
+    const buffer = Buffer.alloc(CLAUDE_CODE_PLAN_FILE_MAX_BYTES)
+    const { bytesRead } = await handle.read(
+      buffer,
+      0,
+      CLAUDE_CODE_PLAN_FILE_MAX_BYTES,
+      0,
+    )
+    const text = buffer.subarray(0, bytesRead).toString('utf8').trim()
+    return text || undefined
+  } catch {
+    return undefined
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
+export function resolveClaudeCodePlanResponse(
+  input: RuntimeAgentPlanResponseInput,
+): RuntimeAgentPlanResponseResult {
+  const pending = pendingClaudeCodePlans.get(input.proposalId)
+  if (!pending || pending.requestId !== input.requestId) {
+    throw new Error('This Claude Code plan is no longer awaiting a response.')
+  }
+  if (input.actionId === 'revise') {
+    const guidance = input.guidance?.trim()
+    if (!guidance) throw new Error('Plan revision requires guidance.')
+    pendingClaudeCodePlans.delete(input.proposalId)
+    pending.resolve({
+      kind: 'revise',
+      guidance,
+      ...(input.editedMarkdown?.trim() ? { editedMarkdown: input.editedMarkdown.trim() } : {}),
+    })
+    return {
+      ok: true,
+      resolution: 'revision-requested',
+      continuation: { kind: 'current-turn', chatMode: 'plan' },
+    }
+  }
+  if (input.actionId !== 'implement' && input.actionId !== 'implement-auto') {
+    throw new Error(`Unsupported Claude Code plan action: ${input.actionId}`)
+  }
+  const mode: ClaudeCodeImplementationPermissionMode = pending.permissionMode === 'bypass'
+    ? 'bypassPermissions'
+    : input.actionId === 'implement-auto'
+      ? 'acceptEdits'
+      : 'default'
+  const autoApprove = pending.permissionMode === 'auto-approve' || pending.permissionMode === 'bypass'
+  pendingClaudeCodePlans.delete(input.proposalId)
+  pending.resolve({
+    kind: 'accepted',
+    mode,
+    autoApprove,
+    ...(input.editedMarkdown?.trim() ? { editedMarkdown: input.editedMarkdown.trim() } : {}),
+  })
+  return {
+    ok: true,
+    resolution: 'accepted',
+    continuation: { kind: 'current-turn', chatMode: 'agent' },
+  }
+}
+
+export function cancelClaudeCodePlanResponsesForRequest(requestId: string): void {
+  for (const [proposalId, pending] of pendingClaudeCodePlans) {
+    if (pending.requestId !== requestId) continue
+    pendingClaudeCodePlans.delete(proposalId)
+    pending.resolve({ kind: 'cancelled' })
+  }
+}
+
+function nonEmptyPlanText(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value.trim()
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  return nonEmptyPlanText(record.markdown) ?? nonEmptyPlanText(record.text) ?? nonEmptyPlanText(record.content)
+}
+
+async function planMarkdownFromExitInput(input: Record<string, unknown>): Promise<string> {
+  const inline = nonEmptyPlanText(input.plan)
+    ?? nonEmptyPlanText(input.markdown)
+    ?? nonEmptyPlanText(input.content)
+    ?? nonEmptyPlanText(input.text)
+  if (inline) return inline
+  const filePath = typeof input.filePath === 'string'
+    ? input.filePath
+    : typeof input.file_path === 'string'
+      ? input.file_path
+      : undefined
+  if (filePath) {
+    const text = await readClaudeCodePlanFile(filePath)
+    if (text) return text
+  }
+  return '# Plan ready\n\nClaude Code has prepared a plan and is waiting for approval.'
+}
+
+async function promptForPlanApproval(
+  deps: ClaudeCodeCanUseToolDeps,
+  turn: ClaudeCodePermissionTurn,
+  normalizer: ClaudeCodeCanonicalEventNormalizer,
+  input: Record<string, unknown>,
+  options: ClaudeCodeCanUseToolOptions,
+): Promise<ClaudeCodeCanUseToolResult> {
+  const proposalId = `claude-plan-${turn.runId}-${options.toolUseID}`
+  const markdown = await planMarkdownFromExitInput(input)
+  const proposal: AgentPlanProposal = {
+    proposalId,
+    requestId: turn.requestId,
+    provider: 'claude-code',
+    interaction: 'blocking-current-turn',
+    state: 'awaiting-response',
+    actions: [
+      { id: 'implement', label: 'Approve and implement now', intent: 'accept', primary: true },
+      { id: 'implement-auto', label: 'Approve and auto-accept edits', intent: 'accept' },
+      { id: 'revise', label: 'Keep planning', intent: 'revise', requiresGuidance: true },
+    ],
+  }
+  emitCanonicalEvents(turn.sink, [normalizer.planProposalRequested({
+    toolId: options.toolUseID,
+    markdown,
+    proposal,
+  })], turn.modelId)
+
+  const decision = await new Promise<ClaudeCodePlanDecision>((resolve) => {
+    pendingClaudeCodePlans.set(proposalId, {
+      requestId: turn.requestId,
+      permissionMode: turn.permissionMode,
+      resolve,
+    })
+    if (options.signal?.aborted) {
+      pendingClaudeCodePlans.delete(proposalId)
+      resolve({ kind: 'cancelled' })
+      return
+    }
+    options.signal?.addEventListener('abort', () => {
+      const pending = pendingClaudeCodePlans.get(proposalId)
+      if (!pending) return
+      pendingClaudeCodePlans.delete(proposalId)
+      resolve({ kind: 'cancelled' })
+    }, { once: true })
+  })
+  const state: AgentPlanProposal['state'] = decision.kind === 'accepted'
+    ? 'accepted'
+    : decision.kind === 'revise'
+      ? 'revision-requested'
+      : 'cancelled'
+  emitCanonicalEvents(turn.sink, [normalizer.planProposalResolved({
+    toolId: options.toolUseID,
+    markdown: decision.kind !== 'cancelled' && decision.editedMarkdown
+      ? decision.editedMarkdown
+      : markdown,
+    proposal: { ...proposal, state },
+  })], turn.modelId)
+
+  if (decision.kind === 'cancelled') {
+    return { behavior: 'deny', message: 'Plan review was cancelled.' }
+  }
+  if (decision.kind === 'revise') {
+    const editedPlan = decision.editedMarkdown
+      ? `\n\nThe user edited the plan to:\n\n${decision.editedMarkdown}`
+      : ''
+    return {
+      behavior: 'deny',
+      message: `The user wants you to keep planning. Their feedback: ${decision.guidance}${editedPlan}`,
+    }
+  }
+  deps.leavePlanMode(decision.mode, decision.autoApprove)
+  return {
+    behavior: 'allow',
+    updatedInput: decision.editedMarkdown ? { ...input, plan: decision.editedMarkdown } : input,
+    updatedPermissions: [{ type: 'setMode', mode: decision.mode, destination: 'session' }],
+  }
 }
 
 function emitCanonicalEvents(
@@ -167,6 +390,18 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
             return { behavior: 'deny', message: 'The user is not available to answer questions right now.' }
           }
           return await promptForUserQuestion(deps, turn, normalizer, input, questions, options)
+        }
+      }
+      if (toolName === 'ExitPlanMode') {
+        if (!turn || !normalizer) {
+          return { behavior: 'deny', message: 'The user is not available to review this plan.' }
+        }
+        return await promptForPlanApproval(deps, turn, normalizer, input, options)
+      }
+      if (turn?.planMode && !deps.browserToolNames.has(toolName) && toolName !== 'EnterPlanMode') {
+        return {
+          behavior: 'deny',
+          message: 'Sol is in plan mode. Finish the plan and request approval before making changes.',
         }
       }
       if (deps.browserToolNames.has(toolName) || turn?.autoApprove) {

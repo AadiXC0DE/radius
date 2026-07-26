@@ -1,6 +1,9 @@
 import type { AgentEvent, CanonicalSolEventInput } from '@inspector/chat-core'
 import type {
   BrowserShellChatEndPayload,
+  BrowserShellPermissionReplyPayload,
+  BrowserShellPlanReplyPayload,
+  BrowserShellPlanReplyResponse,
   BrowserShellChatStartRequest,
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
@@ -75,6 +78,18 @@ export interface RuntimeAgentTurnSteerInput {
 
 export interface RuntimeAgentTurnAbortInput {
   requestId: string
+}
+
+export type RuntimeAgentPlanResponseInput = BrowserShellPlanReplyPayload
+export type RuntimeAgentPlanResponseResult = Extract<BrowserShellPlanReplyResponse, { ok: true }>
+
+export interface RuntimeAgentPlanController {
+  respond(input: RuntimeAgentPlanResponseInput): Promise<RuntimeAgentPlanResponseResult> | RuntimeAgentPlanResponseResult
+}
+
+export interface RuntimeAgentPermissionController {
+  /** True only when the reply matched and settled an in-flight harness prompt. */
+  respond(input: BrowserShellPermissionReplyPayload): Promise<boolean> | boolean
 }
 
 export interface RuntimeAgentAuthStatusInput {
@@ -199,6 +214,10 @@ export interface RuntimeManagedAgentExtension {
   }
   settings?: RuntimeAgentSettingsController
   auth?: RuntimeAgentAuthController
+  /** Relay Sol permission/question decisions into this harness process. */
+  permissions?: RuntimeAgentPermissionController
+  /** Native plan review/continuation controller owned by this harness. */
+  plan?: RuntimeAgentPlanController
   turn: {
     start(input: RuntimeAgentTurnStartInput): Promise<void>
     /**

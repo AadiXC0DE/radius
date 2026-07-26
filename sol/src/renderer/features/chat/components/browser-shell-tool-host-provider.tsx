@@ -42,7 +42,6 @@ interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
   workspacePath?: string
   onPlanReply?: ToolHostContextValue['onPlanReply']
-  onPlanDismiss?: ToolHostContextValue['onPlanDismiss']
   children: React.ReactNode
 }
 
@@ -50,13 +49,16 @@ export function BrowserShellToolHostProvider({
   isStreaming,
   workspacePath,
   onPlanReply,
-  onPlanDismiss,
   children,
 }: BrowserShellToolHostProviderProps) {
   const onPermissionReply = React.useCallback<
     NonNullable<ToolHostContextValue['onPermissionReply']>
   >((payload) => {
-    window.browserShell?.chatPermissionReply?.(payload)
+    return window.browserShell?.chatPermissionReply?.(payload)
+      ?? Promise.resolve({
+        ok: false as const,
+        error: 'The Sol host is unavailable. Please try again.',
+      })
   }, [])
 
   const openInEditor = React.useCallback<OpenInEditor>((filePath, options) => {
@@ -152,7 +154,6 @@ export function BrowserShellToolHostProvider({
       openMarkdownFileHref,
       onPermissionReply,
       onPlanReply,
-      onPlanDismiss,
       inspector: BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS,
     }),
     [
@@ -161,7 +162,6 @@ export function BrowserShellToolHostProvider({
       openMarkdownFileHref,
       onPermissionReply,
       normalizeMarkdownHref,
-      onPlanDismiss,
       onPlanReply,
       openInEditor,
       renderOpenInEditor,

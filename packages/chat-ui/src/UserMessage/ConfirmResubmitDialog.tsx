@@ -152,7 +152,7 @@ export const ConfirmResubmitDialog: React.FC<ConfirmResubmitDialogProps> = ({
           <button
             ref={continueAndRevertRef}
             type="button"
-            className="shrink-0 whitespace-nowrap rounded bg-neutral-900 px-2 py-1 text-xs font-medium text-white hover:bg-neutral-800 focus:outline-none focus:ring-2 focus:ring-neutral-500 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus:ring-neutral-400 transition-colors"
+            className="shrink-0 whitespace-nowrap rounded-lg bg-[var(--chat-input-send-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)] focus:outline-none focus:ring-2 focus:ring-neutral-500 dark:focus:ring-neutral-400"
             onClick={() => onAction('continueAndRevert')}
           >
             Continue and revert

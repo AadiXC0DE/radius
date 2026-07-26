@@ -359,6 +359,21 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       tabId,
     }
   }
+  if (
+    type === 'focus-chat-action' &&
+    typeof message.browserTabId === 'number' &&
+    Number.isSafeInteger(message.browserTabId) &&
+    (message.actionKind === 'question' || message.actionKind === 'plan') &&
+    typeof message.actionId === 'string' &&
+    message.actionId.trim()
+  ) {
+    return {
+      type,
+      browserTabId: message.browserTabId,
+      actionKind: message.actionKind,
+      actionId: message.actionId.trim(),
+    }
+  }
   if ((type === 'send' || type === 'steer') && typeof message.chatId === 'string') {
     const text = typeof message.text === 'string' ? message.text : ''
     if (!text.trim()) return null
@@ -672,6 +687,7 @@ export interface ChatCommandBridgeDeps {
   activeBrowserViewContext: BrowserShellBrowserViewContext | null
   openUrlInSplit: (url: string) => Promise<number | null>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
+  focusContentViewGuestForTab: (tabId: number) => boolean
   selectConversationForTab: ChatHost['selectConversationForTab']
   resolveChatContext: ChatHost['resolveChatContext']
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
@@ -725,6 +741,8 @@ export function installChatCommandBridge(
   // SAME key is a no-op so a conversation switch never tears down subscriptions
   // it doesn't need to — and never touches the connection-level command listener.
   let boundSessionKey: string | null = null
+  let pendingChatActionFocusRequestId = 0
+  const pendingChatActionFocusTimerIds = new Set<ReturnType<typeof window.setTimeout>>()
   const handledClientMessageIds = new Set<string>()
   const lastFaviconStatusByConversationId = new Map<string, 'streaming' | 'done' | null>()
   // Last chat:snapshot content signature delivered per conversation. The host
@@ -2095,6 +2113,37 @@ export function installChatCommandBridge(
       void window.browserShell.chatTurnContinue({ turnId: activeTurnId })
       return { handled: true }
     },
+    'focus-chat-action': (command) => {
+      const bridgeTabId = getTab()?.tabId ?? null
+      if (bridgeTabId !== command.browserTabId) {
+        return { handled: false, reason: 'focus-chat-action: bridge tab mismatch' }
+      }
+
+      pendingChatActionFocusRequestId += 1
+      const requestId = pendingChatActionFocusRequestId
+      for (const timerId of pendingChatActionFocusTimerIds) window.clearTimeout(timerId)
+      pendingChatActionFocusTimerIds.clear()
+      const attempt = (): boolean => {
+        if (disposed || requestId !== pendingChatActionFocusRequestId) return true
+        const focused = getDeps().focusContentViewGuestForTab(command.browserTabId)
+        if (focused) {
+          pendingChatActionFocusRequestId += 1
+          for (const timerId of pendingChatActionFocusTimerIds) window.clearTimeout(timerId)
+          pendingChatActionFocusTimerIds.clear()
+        }
+        return focused
+      }
+      if (!attempt()) {
+        for (const delayMs of [50, 150]) {
+          const timerId = window.setTimeout(() => {
+            pendingChatActionFocusTimerIds.delete(timerId)
+            attempt()
+          }, delayMs)
+          pendingChatActionFocusTimerIds.add(timerId)
+        }
+      }
+      return { handled: true }
+    },
     'preview-tab': (command) => {
       getDeps().setPopoverPreviewTabId(command.tabId)
       return { handled: true }
@@ -2216,6 +2265,11 @@ export function installChatCommandBridge(
   const commandCleanups: Array<() => void> = [
     () => chatCommandListenerCleanup?.(),
     () => getDeps().setPopoverPreviewTabId(null),
+    () => {
+      pendingChatActionFocusRequestId += 1
+      for (const timerId of pendingChatActionFocusTimerIds) window.clearTimeout(timerId)
+      pendingChatActionFocusTimerIds.clear()
+    },
   ]
   if (!attachChatCommandListener()) {
     void (async () => {

@@ -6,7 +6,7 @@ export interface PlanDocumentPayload {
 }
 
 type PlanPayloadShape = {
-  args?: { markdown?: unknown }
+  args?: { markdown?: unknown; plan?: unknown }
   result?: { success?: { markdown?: unknown; title?: unknown } }
 }
 
@@ -19,7 +19,9 @@ export function extractPlanDocumentPayload(
   if (item.tool?.kind !== 'plan' && item.toolName?.toLowerCase() !== 'codexplan') return null
 
   const planPayload = payload as PlanPayloadShape | undefined
-  const rawMarkdown = planPayload?.result?.success?.markdown ?? planPayload?.args?.markdown
+  const rawMarkdown = planPayload?.result?.success?.markdown
+    ?? planPayload?.args?.markdown
+    ?? planPayload?.args?.plan
   const markdown = typeof rawMarkdown === 'string'
     ? rawMarkdown
     : rawMarkdown == null

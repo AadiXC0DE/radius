@@ -1,6 +1,7 @@
 'use client';
 import * as React from 'react';
 import { X } from 'lucide-react';
+import { actionCardHeadingClassName, actionCardSurfaceClassName, } from '../components/actionCardStyles';
 /**
  * Blocking confirmation card above the composer, sharing the permission
  * approval card's visual language (numbered option rows, keyboard digits,
@@ -29,13 +30,13 @@ export function PreSendNoticePanel({ notice }) {
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [options, onDismiss, onSelect]);
-    return (<div className="mb-2 overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3 pb-3 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950" data-pre-send-notice-card="">
-      <div className="flex items-start gap-2 px-2 pb-2">
+    return (<div className={`mb-1.5 ${actionCardSurfaceClassName}`} data-pre-send-notice-card="">
+      <div className="flex items-start gap-2 px-1 pb-1.5">
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
+          <div className={actionCardHeadingClassName}>
             {title}
           </div>
-          {description ? (<div className="mt-1 text-[13px] leading-5 text-neutral-500 dark:text-neutral-400">
+          {description ? (<div className="mt-0.5 text-xs leading-4 text-neutral-500 dark:text-neutral-400">
               {description}
             </div>) : null}
         </div>
@@ -47,7 +48,7 @@ export function PreSendNoticePanel({ notice }) {
       <div className="space-y-0.5">
         {options.map((option, index) => {
             const isSelected = option.id === selected;
-            return (<button key={option.id} type="button" onClick={() => onSelect(option.id)} onMouseEnter={() => setSelected(option.id)} title={option.description} className={`group flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${isSelected
+            return (<button key={option.id} type="button" onClick={() => onSelect(option.id)} onMouseEnter={() => setSelected(option.id)} title={option.description} className={`group flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left transition-colors ${isSelected
                     ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
                     : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'}`}>
               <span className={`w-4 shrink-0 text-[15px] tabular-nums ${isSelected ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600'}`}>

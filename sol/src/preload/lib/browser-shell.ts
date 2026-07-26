@@ -328,6 +328,7 @@ import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
+  CHAT_PLAN_REPLY_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
@@ -356,6 +357,9 @@ import {
   type BrowserShellChatEndPayload,
   type BrowserShellChatTurnStartedPayload,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellPermissionReplyResponse,
+  type BrowserShellPlanReplyPayload,
+  type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
   type BrowserShellPickFilesResponse,
@@ -2940,14 +2944,15 @@ export const browserShell = {
       }
     },
   } satisfies BrowserShellTerminalApi),
-  /**
-   * Reply to a permission prompt the runner surfaced via a pending tool
-   * call. Each runner registers a deferred keyed by `permissionId` so
-   * this resolves the right pause-point without needing a round-trip
-   * channel.
-   */
+  /** Reply to a permission prompt and wait for the owning harness to accept it. */
   chatPermissionReply: (payload: BrowserShellPermissionReplyPayload) => {
-    ipcRenderer.send(CHAT_PERMISSION_REPLY_CHANNEL, payload)
+    return ipcRenderer.invoke(
+      CHAT_PERMISSION_REPLY_CHANNEL,
+      payload,
+    ) as Promise<BrowserShellPermissionReplyResponse>
+  },
+  chatPlanReply: (payload: BrowserShellPlanReplyPayload) => {
+    return ipcRenderer.invoke(CHAT_PLAN_REPLY_CHANNEL, payload) as Promise<BrowserShellPlanReplyResponse>
   },
   onChatAuthFallback: (callback: (payload: BrowserShellChatAuthFallbackPayload) => void) => {
     const handler = (_event: IpcRendererEvent, payload: BrowserShellChatAuthFallbackPayload) => {

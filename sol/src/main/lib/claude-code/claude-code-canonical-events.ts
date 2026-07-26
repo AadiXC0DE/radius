@@ -1,4 +1,5 @@
 import {
+  type AgentPlanProposal,
   type AgentPermissionRequest,
   type ToolKind,
   type ToolMetadata,
@@ -640,6 +641,7 @@ function toolEvent(args: {
   result?: unknown
   text?: string
   planMutation?: ClaudePlanMutation
+  planProposal?: AgentPlanProposal
   tool: ToolMetadata
   raw: unknown
 }): RuntimeAgentCanonicalEventInput {
@@ -657,6 +659,7 @@ function toolEvent(args: {
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
       ...(args.planMutation ? { planMutation: args.planMutation } : {}),
+      ...(args.planProposal ? { planProposal: args.planProposal } : {}),
       tool: args.tool,
       kind: args.tool.kind,
       protocol: args.tool.protocol,
@@ -752,6 +755,54 @@ export class ClaudeCodeCanonicalEventNormalizer {
     // compaction must not let a later turn's boundary complete the old row
     // (normalizeCompactBoundary synthesizes its own start when none is open).
     this.activeCompactionToolId = undefined
+  }
+
+  planProposalRequested(args: {
+    toolId: string
+    markdown: string
+    proposal: AgentPlanProposal
+  }): RuntimeAgentCanonicalEventInput {
+    return toolEvent({
+      kind: 'tool.started',
+      status: 'blocked',
+      toolId: args.toolId,
+      toolName: 'ExitPlanMode',
+      label: 'Plan ready for review',
+      labelAuthoritative: true,
+      args: { markdown: args.markdown },
+      planProposal: args.proposal,
+      tool: claudeToolMetadata('ExitPlanMode'),
+      raw: {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'plan-proposal',
+      },
+    })
+  }
+
+  planProposalResolved(args: {
+    toolId: string
+    markdown: string
+    proposal: AgentPlanProposal
+  }): RuntimeAgentCanonicalEventInput {
+    return toolEvent({
+      kind: 'tool.completed',
+      status: args.proposal.state === 'accepted' ? 'completed' : 'cancelled',
+      toolId: args.toolId,
+      toolName: 'ExitPlanMode',
+      label: args.proposal.state === 'accepted' ? 'Plan approved' : 'Plan revision requested',
+      labelAuthoritative: true,
+      args: { markdown: args.markdown },
+      result: { success: { markdown: args.markdown, title: 'Plan' } },
+      planProposal: args.proposal,
+      tool: claudeToolMetadata('ExitPlanMode'),
+      raw: {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'plan-resolution',
+        state: args.proposal.state,
+      },
+    })
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {

@@ -15,7 +15,7 @@
 import * as React from 'react'
 import type { Components } from 'react-markdown'
 
-import type { AgentPermissionDecisionId } from '@inspector/chat-core'
+import type { AgentPermissionDecisionId, AgentPlanProposal } from '@inspector/chat-core'
 import type { AssistantMarkdownFileLink } from '../markdown/assistantMarkdownComponents'
 
 import type { McpApprovalMode } from './Mcp'
@@ -38,12 +38,11 @@ export interface ToolHostImage {
 }
 
 export interface ToolHostPlanReply {
-  action: 'execute' | 'revise'
+  proposal: AgentPlanProposal
+  actionId: string
   markdown: string
   guidance?: string
-  runId?: string
-  callId?: string
-  planKey?: string
+  editedMarkdown?: string
 }
 
 /** Optional render function for "open in editor" affordance on file paths. */
@@ -144,17 +143,11 @@ export interface ToolHostContextValue {
     requestId: string
     decision: AgentPermissionDecisionId
     guidance?: string
-    /** Question-card replies: exact question text → chosen answer. */
+    /** Question-card replies: provider answer key (or question text) → chosen answer. */
     answers?: Record<string, string>
-  }) => void
-  /**
-   * Reply to a completed native Codex plan. Codex plan mode completes the
-   * turn after emitting the plan item, so hosts implement these as follow-up
-   * chat turns rather than JSON-RPC approval responses.
-   */
+  }) => void | Promise<{ ok: true } | { ok: false; error: string }>
+  /** Relay a native plan action to the originating harness. */
   onPlanReply?: (args: ToolHostPlanReply) => void | Promise<void>
-  /** Hide a completed native Codex plan prompt without starting a follow-up turn. */
-  onPlanDismiss?: (args: Pick<ToolHostPlanReply, 'runId' | 'callId' | 'planKey'>) => void
 }
 
 const defaultValue: ToolHostContextValue = {

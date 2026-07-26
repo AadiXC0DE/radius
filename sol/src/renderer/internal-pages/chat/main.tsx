@@ -1368,6 +1368,39 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return null
     })
   }, [resolvedChatId, snapshot?.runtime])
+
+  const applyOptimisticRuntimePatch = React.useCallback((
+    patch: Partial<BrowserShellRuntimeSelection>,
+    source: string,
+  ) => {
+    const base = runtime
+    const revision = (base.revision ?? 0) + 1
+    const nextRuntime = resolveBrowserShellRuntimeSelection({
+      patch: {
+        ...base,
+        ...patch,
+        revision,
+      },
+    })
+    debugHarnessSelection('internal-chat:optimistic-runtime-selected', {
+      source,
+      chatId: resolvedChatId,
+      previousProvider: base.provider,
+      previousModel: base.model,
+      previousRevision: base.revision ?? null,
+      nextProvider: nextRuntime.provider,
+      nextModel: nextRuntime.model,
+      nextRevision: nextRuntime.revision ?? null,
+      credentialSource: nextRuntime.credentialSource ?? null,
+      chatMode: nextRuntime.chatMode ?? 'agent',
+    })
+    if (resolvedChatId) {
+      setConversationRuntimeOverride({ chatId: resolvedChatId, runtime: nextRuntime })
+      return
+    }
+    setStartRuntimeOverride(nextRuntime)
+  }, [resolvedChatId, runtime])
+
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
   // Host-owned queue: a host that projects composer.queuedMessages owns
@@ -1525,6 +1558,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         },
     [isInternalChatPageVisible, surfaceAgentRuns],
   )
+  const pendingQuestionPermissionId =
+    pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
+      ? pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId
+      : null
+  React.useEffect(() => {
+    if (!pendingQuestionPermissionId || hostVisibilityState?.active !== true) return
+    post('chat:command', {
+      type: 'focus-chat-action',
+      browserTabId: hostVisibilityState.browserTabId,
+      actionKind: 'question',
+      actionId: pendingQuestionPermissionId,
+    } satisfies ChatPageCommand)
+  }, [hostVisibilityState?.active, hostVisibilityState?.browserTabId, pendingQuestionPermissionId, post])
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const transcriptIsStreaming = isInternalChatPageVisible ? isStreaming : false
   const activePlanTurn = isStreaming && pendingPermissionSurface.pendingPermissionItem === null
@@ -2275,6 +2321,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       runtimePatch: Partial<BrowserShellRuntimeSelection>,
     ) => {
       if (!chatIdForRuntime) return
+      applyOptimisticRuntimePatch(runtimePatch, 'plan-reply')
       postChatCommand({
         type: 'select-runtime',
         chatId: chatIdForRuntime,
@@ -2285,8 +2332,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!prompt) return
       submitText(prompt)
     },
-  }), [postChatCommand, submitText])
-  const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
+  }), [applyOptimisticRuntimePatch, postChatCommand, submitText])
+  const { activePlanReply, handlePlanReply } = usePlanReplyFlow({
     activeConversation: planReplyActiveConversation,
     agentRuns: surfaceAgentRuns,
     userMessageEntries,
@@ -2295,6 +2342,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     lastTurnEnd: snapshot?.session?.lastTurnEnd ?? null,
     hostActions: planReplyHostActions,
   })
+  const activePlanProposalId = activePlanReply?.proposal.proposalId ?? null
+  React.useEffect(() => {
+    if (!activePlanProposalId || hostVisibilityState?.active !== true) return
+    post('chat:command', {
+      type: 'focus-chat-action',
+      browserTabId: hostVisibilityState.browserTabId,
+      actionKind: 'plan',
+      actionId: activePlanProposalId,
+    } satisfies ChatPageCommand)
+  }, [activePlanProposalId, hostVisibilityState?.active, hostVisibilityState?.browserTabId, post])
 
   // Ship a queued message to the host-owned queue. Combines attachment notes
   // into the send text the same way submitContent does, and echoes the raw
@@ -2711,38 +2768,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     exitBrowserShellComposerSuggestions(editorRef.current)
   }, [])
 
-  const applyOptimisticRuntimePatch = React.useCallback((
-    patch: Partial<BrowserShellRuntimeSelection>,
-    source: string,
-  ) => {
-    const base = runtime
-    const revision = (base.revision ?? 0) + 1
-    const nextRuntime = resolveBrowserShellRuntimeSelection({
-      patch: {
-        ...base,
-        ...patch,
-        revision,
-      },
-    })
-    debugHarnessSelection('internal-chat:optimistic-runtime-selected', {
-      source,
-      chatId: resolvedChatId,
-      previousProvider: base.provider,
-      previousModel: base.model,
-      previousRevision: base.revision ?? null,
-      nextProvider: nextRuntime.provider,
-      nextModel: nextRuntime.model,
-      nextRevision: nextRuntime.revision ?? null,
-      credentialSource: nextRuntime.credentialSource ?? null,
-      chatMode: nextRuntime.chatMode ?? 'agent',
-    })
-    if (resolvedChatId) {
-      setConversationRuntimeOverride({ chatId: resolvedChatId, runtime: nextRuntime })
-      return
-    }
-    setStartRuntimeOverride(nextRuntime)
-  }, [resolvedChatId, runtime])
-
   const handleModelChange = React.useCallback((nextModel: string, selection?: ChatInputModelSelection) => {
     const inferredProvider = providerForRuntimeModel(nextModel)
     const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
@@ -2867,10 +2892,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       previousChatMode: runtime.chatMode ?? 'agent',
       nextChatMode: nextMode,
     })
-    if (!resolvedChatId) {
-      applyOptimisticRuntimePatch({ chatMode: nextMode }, 'chat-mode')
-      return
-    }
+    applyOptimisticRuntimePatch({ chatMode: nextMode }, 'chat-mode')
+    if (!resolvedChatId) return
     postChatCommand({ type: 'select-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
   }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.chatMode, runtime.model, runtime.provider])
 
@@ -3368,9 +3391,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         <PlanReplyCard
           key={activePlanReply.item.key}
           markdown={activePlanReply.markdown}
-          runId={activePlanReply.item.runId}
-          callId={activePlanReply.item.callId}
-          planKey={activePlanReply.item.key}
+          proposal={activePlanReply.proposal}
         />
       )
     : (
@@ -3671,7 +3692,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           isStreaming,
           workspacePath: projectPath ?? context?.identity.cwdPath,
           onPlanReply: handlePlanReply,
-          onPlanDismiss: handlePlanDismiss,
         },
       }}
     />
