@@ -3465,14 +3465,26 @@ function installPagePopupCompletionMonitor({
 
   const targetEvents: Pick<NodeJS.EventEmitter, 'on' | 'once' | 'removeListener'> =
     targetWebContents
+  const popupEvents = popupWindow as BrowserWindow & Pick<
+    NodeJS.EventEmitter,
+    'on' | 'removeListener'
+  >
+  const nativePopupWindow = popupWindow as BrowserWindowWithNativeTabs
+  const getLiveTargetWebContents = () => webContentsModule.fromId(targetWebContentsId)
   let completed = false
   let closeTimer: ReturnType<typeof setTimeout> | null = null
+  let completionPollTimer: ReturnType<typeof setInterval> | null = null
 
   const removeNavigationListeners = () => {
     targetEvents.removeListener('did-finish-load', handleDidFinishLoad)
     targetEvents.removeListener('did-stop-loading', handleDidStopLoading)
+    targetEvents.removeListener('did-navigate', handleDidNavigate)
     targetEvents.removeListener('did-navigate-in-page', handleDidNavigateInPage)
     targetEvents.removeListener('did-fail-load', handleDidFailLoad)
+    popupEvents.removeListener('browser-tab-loading-changed', handleNativeTabLoadingChanged)
+    popupEvents.removeListener('browser-tab-navigated', handleNativeTabNavigated)
+    popupEvents.removeListener('browser-tab-updated', handleNativeTabUpdated)
+    popupEvents.removeListener('browser-tabs-changed', handleNativeTabsChanged)
   }
 
   const cleanup = () => {
@@ -3481,12 +3493,20 @@ function installPagePopupCompletionMonitor({
       clearTimeout(closeTimer)
       closeTimer = null
     }
+    if (completionPollTimer !== null) {
+      clearInterval(completionPollTimer)
+      completionPollTimer = null
+    }
   }
 
   const complete = (completionUrl: string, reason: string) => {
     if (completed || !isPagePopupCompletionUrl(completionUrl, completionTarget)) return
     completed = true
     removeNavigationListeners()
+    if (completionPollTimer !== null) {
+      clearInterval(completionPollTimer)
+      completionPollTimer = null
+    }
 
     const payload: BrowserShellPagePopupCompletedEvent = {
       completionTarget,
@@ -3510,16 +3530,35 @@ function installPagePopupCompletionMonitor({
 
     closeTimer = setTimeout(() => {
       focusPagePopupSourceWindow(sourceWindowId)
+      const liveTargetWebContents = getLiveTargetWebContents()
+      if (liveTargetWebContents && !liveTargetWebContents.isDestroyed()) {
+        liveTargetWebContents.close({ waitForBeforeUnload: false })
+      }
       if (!popupWindow.isDestroyed()) {
-        popupWindow.close()
+        popupWindow.destroy()
       }
       cleanup()
     }, PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS)
   }
 
   const completeFromCurrentUrl = (reason: string) => {
-    if (targetWebContents.isDestroyed()) return
-    complete(targetWebContents.getURL(), reason)
+    const liveTargetWebContents = getLiveTargetWebContents()
+    if (!liveTargetWebContents || liveTargetWebContents.isDestroyed()) return
+    complete(liveTargetWebContents.getURL(), reason)
+  }
+
+  const completeFromNativeTabState = (
+    reason: string,
+    rawTab?: BrowserWindowNativeTabSnapshot,
+  ) => {
+    const nativeTabs = nativePopupWindow.getBrowserTabs?.() ?? []
+    const tab = [
+      ...(rawTab ? [rawTab] : []),
+      ...nativeTabs,
+    ].find((candidate) => nativeTabHandleId(candidate) === targetWebContentsId) ??
+      rawTab ??
+      nativeTabs[0]
+    complete(tab?.url ?? getLiveTargetWebContents()?.getURL() ?? '', reason)
   }
 
   function handleDidFinishLoad() {
@@ -3528,6 +3567,11 @@ function installPagePopupCompletionMonitor({
 
   function handleDidStopLoading() {
     completeFromCurrentUrl('did-stop-loading')
+  }
+
+  function handleDidNavigate(...args: unknown[]) {
+    const rawUrl = typeof args[1] === 'string' ? args[1] : targetWebContents.getURL()
+    complete(rawUrl, 'did-navigate')
   }
 
   function handleDidNavigateInPage(...args: unknown[]) {
@@ -3542,12 +3586,50 @@ function installPagePopupCompletionMonitor({
     if (isMainFrame) complete(rawUrl, 'did-fail-load')
   }
 
+  function nativeTabFromArgs(args: unknown[]): BrowserWindowNativeTabSnapshot | undefined {
+    return args.find((value): value is BrowserWindowNativeTabSnapshot =>
+      Boolean(value) && typeof value === 'object' && (
+        'id' in value ||
+        'url' in value ||
+        'webContentsHandleId' in value
+      ))
+  }
+
+  function handleNativeTabLoadingChanged(...args: unknown[]) {
+    completeFromNativeTabState('browser-tab-loading-changed', nativeTabFromArgs(args))
+  }
+
+  function handleNativeTabNavigated(...args: unknown[]) {
+    completeFromNativeTabState('browser-tab-navigated', nativeTabFromArgs(args))
+  }
+
+  function handleNativeTabUpdated(...args: unknown[]) {
+    completeFromNativeTabState('browser-tab-updated', nativeTabFromArgs(args))
+  }
+
+  function handleNativeTabsChanged() {
+    completeFromNativeTabState('browser-tabs-changed')
+  }
+
   targetEvents.on('did-finish-load', handleDidFinishLoad)
   targetEvents.on('did-stop-loading', handleDidStopLoading)
+  targetEvents.on('did-navigate', handleDidNavigate)
   targetEvents.on('did-navigate-in-page', handleDidNavigateInPage)
   targetEvents.on('did-fail-load', handleDidFailLoad)
+  popupEvents.on('browser-tab-loading-changed', handleNativeTabLoadingChanged)
+  popupEvents.on('browser-tab-navigated', handleNativeTabNavigated)
+  popupEvents.on('browser-tab-updated', handleNativeTabUpdated)
+  popupEvents.on('browser-tabs-changed', handleNativeTabsChanged)
   targetEvents.once('destroyed', cleanup)
   popupWindow.once('closed', cleanup)
+  completeFromNativeTabState('monitor-installed-native-tab')
+  completeFromCurrentUrl('monitor-installed')
+  if (!completed) {
+    completionPollTimer = setInterval(() => {
+      completeFromNativeTabState('native-tab-poll')
+      completeFromCurrentUrl('webcontents-poll')
+    }, 100)
+  }
 }
 
 function installPagePopupTitleMonitor({
@@ -3608,6 +3690,41 @@ function installPagePopupTitleMonitor({
   updateTitle()
 }
 
+function promoteDetachedPagePopupTarget(
+  popupWindow: BrowserWindow,
+  webContentsId: number,
+  presentation: 'browser-window' | 'page-popup',
+): boolean {
+  const nativeWindow = popupWindow as BrowserWindowWithNativeTabs
+  const startedAt = performance.now()
+  let result: ReturnType<NonNullable<BrowserWindowWithNativeTabs['promoteDetachedWebContents']>> | null = null
+  try {
+    result = nativeWindow.promoteDetachedWebContents?.(webContentsId, {
+      currentWindowCauseJson: JSON.stringify({
+        source: 'sol',
+        label: `main.${presentation}.native-handoff`,
+      }),
+      highlighted: true,
+    }) ?? null
+  } catch (error) {
+    console.warn('[browser-shell] native standalone-window promotion threw', {
+      error,
+      presentation,
+      webContentsId,
+      windowId: popupWindow.id,
+    })
+  }
+  startupDebug('page-popup:native-promotion', {
+    elapsedMs: performance.now() - startedAt,
+    presentation,
+    promoted: result?.promoted === true,
+    reason: result?.reason ?? 'native-promote-api-unavailable',
+    webContentsId,
+    windowId: popupWindow.id,
+  })
+  return result?.promoted === true
+}
+
 function openPagePopupWindow(
   sourceWindow: BrowserWindow | null,
   request: BrowserShellOpenPagePopupWindowRequest,
@@ -3628,10 +3745,40 @@ function openPagePopupWindow(
   const sourceProfileId = sourceWindow && !sourceWindow.isDestroyed()
     ? profileWindowManager.getWindowProfileId(sourceWindow.id)
     : null
+  const browserWindowPresentation = request.presentation === 'browser-window'
   const popupTitle = pagePopupTitleForUrl(url)
   const completionTarget = pagePopupCompletionTargetForUrl(url)
-  const browserWindowPresentation = request.presentation === 'browser-window'
   const popupBounds = getPagePopupWindowBounds(sourceWindow, request.windowFeatures)
+  const pendingAdoption = {
+    transferToken: `${browserWindowPresentation ? 'new-window' : 'page-popup'}:${webContentsId}:${Date.now()}`,
+    tab: {
+      active: true,
+      favicons: [],
+      tabId: webContentsId,
+      title: '',
+      url,
+      webContentsId,
+    },
+  }
+  let pendingAdoptionQueued = false
+  let nativePromotionSucceeded = false
+  let pagePopupMonitorsInstalled = false
+  const installPagePopupMonitors = (createdWindow: BrowserWindow) => {
+    if (browserWindowPresentation || pagePopupMonitorsInstalled) return
+    pagePopupMonitorsInstalled = true
+    installPagePopupCompletionMonitor({
+      completionTarget,
+      popupWindow: createdWindow,
+      sourceTabId: normalizedSourceTabId,
+      sourceWindowId,
+      targetWebContentsId: webContentsId,
+    })
+    installPagePopupTitleMonitor({
+      fallbackTitle: popupTitle,
+      popupWindow: createdWindow,
+      targetWebContentsId: webContentsId,
+    })
+  }
   const popupWindow = createAndRegisterManagedWindow({
     bounds: browserWindowPresentation ? undefined : popupBounds,
     chromeStyle: browserWindowPresentation ? 'browser' : 'page-popup',
@@ -3648,48 +3795,33 @@ function openPagePopupWindow(
           url,
           windowFeatures: request.windowFeatures,
         })
-      }
-      createdWindow.setTitle(popupTitle)
-      if (!browserWindowPresentation) {
         applyTrafficLightPositionForPagePopup(createdWindow)
       }
+      createdWindow.setTitle(popupTitle)
       createdWindow.once('closed', () => {
         pwaWindowContexts.delete(createdWindow.id)
       })
+      nativePromotionSucceeded = promoteDetachedPagePopupTarget(
+        createdWindow,
+        webContentsId,
+        browserWindowPresentation ? 'browser-window' : 'page-popup',
+      )
+      installPagePopupMonitors(createdWindow)
+      if (!nativePromotionSucceeded) {
+        queuePendingTabAdoption(createdWindow, pendingAdoption)
+        pendingAdoptionQueued = true
+      }
     },
   })
+  if (!nativePromotionSucceeded && !pendingAdoptionQueued) {
+    queuePendingTabAdoption(popupWindow, pendingAdoption)
+  }
   if (!browserWindowPresentation) {
     applyTrafficLightPositionForPagePopup(popupWindow)
     popupWindow.setMinimumSize(PAGE_POPUP_MIN_WIDTH, PAGE_POPUP_MIN_HEIGHT)
-  }
-  if (!browserWindowPresentation) {
     popupWindow.setBounds(popupBounds)
+    installPagePopupMonitors(popupWindow)
   }
-  if (!browserWindowPresentation) {
-    installPagePopupCompletionMonitor({
-      completionTarget,
-      popupWindow,
-      sourceTabId: normalizedSourceTabId,
-      sourceWindowId,
-      targetWebContentsId: webContentsId,
-    })
-    installPagePopupTitleMonitor({
-      fallbackTitle: popupTitle,
-      popupWindow,
-      targetWebContentsId: webContentsId,
-    })
-  }
-  queuePendingTabAdoption(popupWindow, {
-    transferToken: `page-popup:${webContentsId}:${Date.now()}`,
-    tab: {
-      active: true,
-      favicons: [],
-      tabId: webContentsId,
-      title: '',
-      url,
-      webContentsId,
-    },
-  })
   return { opened: true, windowId: popupWindow.id }
 }
 

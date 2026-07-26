@@ -29,15 +29,25 @@ test('electron fork new-window events surface Chromium window features', () => {
   assert.match(tabManagerSource, /windowFeatures,/)
 })
 
-test('page popups are created as standalone sign-in windows', () => {
+test('page popups and new-window targets are created as standalone windows', () => {
   const mainSource = readSolSource('src/main/index.ts')
 
   assert.match(mainSource, /function openPagePopupWindow/)
+  assert.match(mainSource, /const browserWindowPresentation = request\.presentation === 'browser-window'/)
   assert.match(mainSource, /pagePopupTitleForUrl\(url\)/)
   assert.match(mainSource, /mode: 'page-popup'/)
   assert.match(mainSource, /chromeStyle: browserWindowPresentation \? 'browser' : 'page-popup'/)
   assert.match(mainSource, /request\.presentation === 'browser-window'/)
   assert.match(mainSource, /bounds: browserWindowPresentation \? undefined : popupBounds/)
+  assert.match(mainSource, /show: true/)
+  assert.match(mainSource, /promoteDetachedPagePopupTarget\(/)
+  assert.match(mainSource, /promoteDetachedWebContents\?\.\(webContentsId/)
+  assert.match(
+    mainSource,
+    /nativePromotionSucceeded = promoteDetachedPagePopupTarget\([\s\S]*?installPagePopupMonitors\(createdWindow\)/,
+  )
+  assert.match(mainSource, /if \(!nativePromotionSucceeded\) \{\s*queuePendingTabAdoption\(createdWindow, pendingAdoption\)/)
+  assert.doesNotMatch(mainSource, /const showFallback = setTimeout/)
   assert.match(mainSource, /title: popupTitle/)
   assert.match(mainSource, /windowFeatures: request\.windowFeatures/)
   assert.match(mainSource, /createdWindow\.setTitle\(popupTitle\)/)
@@ -58,10 +68,18 @@ test('page popups close after explicit auth callback completion', () => {
 
   assert.match(mainSource, /pagePopupCompletionTargetForUrl\(url\)/)
   assert.match(mainSource, /isPagePopupCompletionUrl\(completionUrl, completionTarget\)/)
+  assert.match(mainSource, /targetEvents\.on\('did-navigate', handleDidNavigate\)/)
+  assert.match(mainSource, /popupEvents\.on\('browser-tab-navigated', handleNativeTabNavigated\)/)
+  assert.match(mainSource, /completeFromNativeTabState\('monitor-installed-native-tab'\)/)
+  assert.match(mainSource, /completeFromCurrentUrl\('monitor-installed'\)/)
+  assert.match(mainSource, /completeFromNativeTabState\('native-tab-poll'\)/)
+  assert.match(mainSource, /clearInterval\(completionPollTimer\)/)
   assert.match(mainSource, /PAGE_POPUP_COMPLETED_EVENT/)
   assert.match(mainSource, /PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS/)
   assert.match(mainSource, /focusPagePopupSourceWindow\(sourceWindowId\)/)
-  assert.match(mainSource, /popupWindow\.close\(\)/)
+  assert.match(mainSource, /getLiveTargetWebContents\(\)/)
+  assert.match(mainSource, /liveTargetWebContents\.close\(\{ waitForBeforeUnload: false \}\)/)
+  assert.match(mainSource, /popupWindow\.destroy\(\)/)
   assert.match(preloadSource, /onPagePopupCompleted/)
   assert.match(globalSource, /onPagePopupCompleted/)
   assert.match(tabsContextSource, /onPagePopupCompleted\(\(event\) =>/)

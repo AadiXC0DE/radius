@@ -6,7 +6,9 @@ import test from 'node:test'
 
 import {
   DEFAULT_COMMAND_COUNT,
+  DEFAULT_RUN_COUNT,
   DEFAULT_TAB_COUNTS,
+  aggregateTabMutationScenarioRuns,
   buildTabMutationScenarioPlan,
   evaluateTabMutationRegression,
 } from '../../scripts/lib/tab-mutation-performance-regression.mjs'
@@ -27,6 +29,10 @@ function passingCommand(nativeAckP95Ms: number, frameP95Ms: number) {
     framesOver100Ms: 0,
     correctnessFailures: 0,
     nativeSolTopologyMatch: true,
+    compactAckCount: DEFAULT_COMMAND_COUNT,
+    observerEventCount: 1,
+    snapshotEventCount: 1,
+    synchronousPayloadViolationCount: 0,
   }
 }
 
@@ -117,6 +123,70 @@ test('tab-mutation runtime regression plan contains the complete real matrix and
     ['focus-warm', 'focus-cold', 'blocked-close', 'recently-closed-restore'],
   )
   assert.ok(plan.find((scenario) => scenario.id === 'focus-cold')?.args.includes('--disable-warm-newtab'))
+  assert.equal(DEFAULT_RUN_COUNT, 5)
+})
+
+test('tab-mutation runtime regression can run release probes without repeating the matrix', () => {
+  const plan = buildTabMutationScenarioPlan({ probesOnly: true })
+
+  assert.deepEqual(
+    plan.map((scenario) => scenario.id),
+    ['focus-warm', 'focus-cold', 'blocked-close', 'recently-closed-restore'],
+  )
+})
+
+test('tab-mutation runtime regression covers packaged secondary and private profiles', () => {
+  const plan = buildTabMutationScenarioPlan({
+    tabCounts: [30],
+    profilesOnly: true,
+  })
+
+  assert.deepEqual(plan.map((scenario) => scenario.id), [
+    'profile-secondary-30',
+    'profile-private-30',
+  ])
+  assert.deepEqual(plan.map((scenario) => scenario.profile), ['secondary', 'private'])
+  assert.ok(plan.every((scenario) => scenario.args.includes('--profile-variant')))
+})
+
+test('tab-mutation runtime regression covers app-startup restored sessions', () => {
+  const plan = buildTabMutationScenarioPlan({
+    tabCounts: [30],
+    restoredOnly: true,
+  })
+
+  assert.deepEqual(plan.map((scenario) => scenario.id), ['session-restored-30'])
+  assert.ok(plan[0]?.args.includes('--restored-tab-count'))
+})
+
+test('probe-only evaluation does not require the tab-count matrix', () => {
+  const failures = evaluateTabMutationRegression(
+    passingResults().filter((result) => result.kind !== 'matrix'),
+    {
+      probesOnly: true,
+    },
+  )
+
+  assert.deepEqual(failures, [])
+})
+
+test('five-run aggregation reports variance and outliers while gating the p95 run', () => {
+  const scenario = buildTabMutationScenarioPlan({ tabCounts: [70], matrixOnly: true })[0]
+  const summaries = [3, 3.1, 3.2, 3.3, 9].map((nativeAckP95Ms) => ({
+    id: scenario.id,
+    kind: 'matrix',
+    tabCount: 70,
+    failures: [],
+    rawBudgetFailures: [],
+    newTab: passingCommand(3, 12),
+    close: passingCommand(nativeAckP95Ms, 14),
+  }))
+  const aggregate = aggregateTabMutationScenarioRuns(scenario, summaries)
+
+  assert.equal(aggregate.runCount, 5)
+  assert.equal(aggregate.close.nativeAckP95Ms, 9)
+  assert.deepEqual(aggregate.close.distributions.nativeAckP95Ms.outliers, [9])
+  assert.ok(aggregate.close.distributions.nativeAckP95Ms.standardDeviation > 0)
 })
 
 test('tab-mutation runtime regression accepts a complete passing result', () => {
@@ -190,4 +260,5 @@ test('tab-mutation runner accepts the pnpm argument separator', () => {
   const plan = JSON.parse(result.stdout)
   assert.deepEqual(plan.tabCounts, [1])
   assert.equal(plan.commandCount, 2)
+  assert.equal(plan.runCount, 5)
 })

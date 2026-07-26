@@ -620,7 +620,7 @@ test('main converts entry insertion indexes to tab indexes and arms an adopt-ack
   // Ack clears the timeout; cleanup clears it too.
   assert.match(
     mainSource,
-    /TEAROUT_TARGET_ADOPTED_CHANNEL[\s\S]{0,400}?clearTimeout\(session\.adoptAckTimeoutId\)/,
+    /TEAROUT_TARGET_ADOPTED_CHANNEL[\s\S]{0,1000}?clearTimeout\(session\.adoptAckTimeoutId\)/,
   )
 })
 

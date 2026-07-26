@@ -544,7 +544,7 @@ function currentWindowSmokeScript(extensionHarnessUrl) {
         ids: [...snapshot.ids],
         revision: snapshot.revision,
         layoutRevision: snapshot.layoutRevision,
-        activeTabId: snapshot.states.find((state) => state.highlighted === true)?.id ?? null,
+        activeTabId: snapshot.activeTabId,
         pinnedIds: snapshot.states.filter((state) => state.pinned === true).map((state) => state.id),
         states: snapshot.states.map((state) => ({
           id: state.id,
@@ -923,7 +923,9 @@ function currentWindowSmokeScript(extensionHarnessUrl) {
           if (!Array.isArray(result?.slots) || result.slots.length < 1) {
             fail('renderer.splitTabs.layout did not return a layout with slots', { after, result })
           }
-          assertNativeCurrentWindowEvent('renderer.splitTabs.layout', event)
+          if (event.cause?.source !== 'sol' || event.cause?.label !== 'splitTabs') {
+            fail('renderer.splitTabs.layout did not preserve its transaction cause', { event })
+          }
         },
       )
 
@@ -960,7 +962,12 @@ function currentWindowSmokeScript(extensionHarnessUrl) {
           if (stateFor(after, result.id)?.highlighted === true) {
             fail('renderer.promoteDetachedTab unexpectedly highlighted a background promote', { after, result })
           }
-          assertNativeCurrentWindowEvent('renderer.promoteDetachedTab', event)
+          if (
+            event.cause?.source !== 'sol' ||
+            event.cause?.label !== 'm3.current-window-event-smoke.promote-detached'
+          ) {
+            fail('renderer.promoteDetachedTab did not preserve its explicit operation cause', { event })
+          }
         },
       )
 

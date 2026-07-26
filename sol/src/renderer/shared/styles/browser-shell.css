@@ -2072,6 +2072,22 @@ html, body, #app {
   overflow: hidden;
 }
 
+/* A hidden sibling cell still leaves its persisted flex fraction on every
+ * ancestor split branch. Collapse branches that do not contain the fullscreen
+ * owner and let the owner branch consume the complete axis at each nesting
+ * level. Without this, a video in one half of a split can remain half-width. */
+:root[data-contentview-html-fullscreen='true']
+  .browser-split-child:not(:has(.browser-split-cell[data-html-fullscreen='true'])) {
+  display: none !important;
+}
+
+:root[data-contentview-html-fullscreen='true']
+  .browser-split-child:has(.browser-split-cell[data-html-fullscreen='true']) {
+  flex: 1 1 100% !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
 :root[data-contentview-html-fullscreen='true'] .browser-split-cell:not([data-html-fullscreen='true']) {
   display: none !important;
 }

@@ -522,6 +522,11 @@ test('fork native model mirrors selection side effects separately from holder fa
   const sideEffectsCase = sliceBetween(
     mirror,
     'case TabStripModelSelectionMirrorMode::kApplySideEffectsOnly:',
+    'case TabStripModelSelectionMirrorMode::kApplySideEffectsDeferred:',
+  )
+  const deferredSideEffectsCase = sliceBetween(
+    mirror,
+    'case TabStripModelSelectionMirrorMode::kApplySideEffectsDeferred:',
     'case TabStripModelSelectionMirrorMode::kWriteHolderFallback:',
   )
   const fallbackCase = mirror.slice(
@@ -541,14 +546,22 @@ test('fork native model mirrors selection side effects separately from holder fa
     /ApplyTabStripModelSelectionSideEffects\(\s*state\.highlighted,\s*state\.active\)/,
   )
   assert.doesNotMatch(sideEffectsCase, /SetHighlighted/)
+  assert.match(
+    deferredSideEffectsCase,
+    /ApplyTabStripModelSelectionStateDeferred\(\s*state\.highlighted,\s*state\.active\)/,
+  )
+  assert.doesNotMatch(deferredSideEffectsCase, /ApplyTabStripModelSelectionSideEffects/)
   assert.match(fallbackCase, /SetHighlighted\(state\.highlighted\)/)
   assert.match(groupMirror, /TabStripModelSelectionMirrorMode::kSkipSelection/)
 
-  const sideEffectsOnly = /TabStripModelSelectionMirrorMode::kApplySideEffectsOnly/g
+  const sideEffectsOnly = /TabStripModelSelectionMirrorMode::\s*kApplySideEffectsOnly/g
+  const deferredSideEffects = /TabStripModelSelectionMirrorMode::\s*kApplySideEffectsDeferred/g
   assert.equal(countMatches(transfer, sideEffectsOnly), 2)
   assert.equal(countMatches(groupTransfer, sideEffectsOnly), 2)
   assert.equal(countMatches(destroy, sideEffectsOnly), 1)
   assert.equal(countMatches(liveRestoreClose, sideEffectsOnly), 1)
+  assert.equal(countMatches(destroy, deferredSideEffects), 1)
+  assert.equal(countMatches(liveRestoreClose, deferredSideEffects), 1)
 })
 
 test('fork supported native mirrors do not refresh holder order fallback', () => {

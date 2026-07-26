@@ -362,6 +362,7 @@ async function waitForBenchmarkTabLoad(
   runtime: ContentViewRuntime,
   tabId: number,
   timeoutMs: number,
+  expectedUrl?: string,
 ): Promise<BrowserShellBenchmarkTabLoadResult> {
   const startedAt = window.performance.now()
   while (window.performance.now() - startedAt < timeoutMs) {
@@ -376,7 +377,8 @@ async function waitForBenchmarkTabLoad(
         elapsedMs: Math.round(window.performance.now() - startedAt),
       }
     }
-    if (!wc.loading) {
+    const reachedExpectedUrl = !expectedUrl || wc.url === expectedUrl
+    if (reachedExpectedUrl && !wc.loading) {
       return {
         tabId,
         status: 'settled',
@@ -462,12 +464,17 @@ function useBrowserShellBenchmarkBridge(
           await benchmarkSleep(50)
         }
 
-        const tabIds = [
-          ...(activeTabId === null ? [] : [activeTabId]),
-          ...backgroundTabIds,
+        const loadTargets = [
+          ...(activeTabId === null ? [] : [{ tabId: activeTabId, expectedUrl: activeUrl }]),
+          ...backgroundTabIds.map((tabId, index) => ({
+            tabId,
+            expectedUrl: backgroundUrls[index],
+          })),
         ]
         const loadResults = await Promise.all(
-          tabIds.map((tabId) => waitForBenchmarkTabLoad(runtime, tabId, timeoutMs)),
+          loadTargets.map(({ tabId, expectedUrl }) => (
+            waitForBenchmarkTabLoad(runtime, tabId, timeoutMs, expectedUrl)
+          )),
         )
         if (activeTabId !== null) {
           await runtime.switchTab(activeTabId)

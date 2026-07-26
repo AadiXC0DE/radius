@@ -47,6 +47,17 @@ test('native stream returns a compact create ack before the deferred canonical n
   assert.match(service, /IsAckCoveredCompactCurrentWindowCause/)
   assert.match(service, /CurrentWindowPayloadDetailMode::kCompactAckCoveredCanonical/)
   assert.match(service, /if \(!compact_ack_covered_canonical\) \{[\s\S]{0,180}CurrentWindowTabStatesJson/)
+  const rendererWebContents = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  assert.match(
+    rendererWebContents,
+    /event\.type === 'current-window-tab-layout-changed'[\s\S]*?const orderedTabIds = tabStripSnapshot\.ids;[\s\S]*?parseTabLayoutSnapshot\([\s\S]*?orderedTabIds\)[\s\S]*?notifyCurrentWindowTabLayoutListeners\([\s\S]*?orderedTabIds/,
+  )
+  assert.match(
+    rendererWebContents,
+    /function notifyCurrentWindowTabLayoutListeners\([\s\S]*?shouldDeferCurrentWindowSnapshotForCause\(cause\)[\s\S]*?scheduleDeferredCurrentWindowSnapshot\(undefined, \{[\s\S]*?delayMs: 1500[\s\S]*?return;[\s\S]*?emitCurrentWindowSnapshot/,
+  )
   const mojom = readWorkspaceFile(
     'electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom',
   )
@@ -122,6 +133,7 @@ test('blank newtab focus uses one durable intent instead of retry timers', () =>
 
   const nativeBridge = readRepoFile('src/main/features/navigation/native-omnibar-overlay-bridge.ts')
   assert.match(nativeBridge, /join\(process\.cwd\(\), moduleRelativePath\)/)
+
 })
 
 test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () => {
@@ -182,7 +194,7 @@ test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () =
     '}  // namespace',
   )
   assert.match(compactCanonical, /PostDelayedTask/)
-  assert.match(compactCanonical, /kCurrentWindowStateCoalesceDelay/)
+  assert.match(compactCanonical, /kCompactMutationCanonicalSnapshotDelay/)
   assert.match(compactCanonical, /ScheduledCurrentWindowNotificationTokens/)
 
   const nativeBinding = readWorkspaceFile(
@@ -230,7 +242,6 @@ test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () =
   assert.match(tabManager, /closeNativeActiveTabFast/)
   assert.match(tabManager, /browser-window-ipc/)
   assert.match(tabManager, /projectCompactNativeCloseAck/)
-
   const preload = readRepoFile('src/preload/lib/browser-shell.ts')
   assert.match(preload, /NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL/)
   assert.match(preload, /ipcRenderer\.invoke/)
@@ -250,10 +261,12 @@ test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () =
   const runtimeSource = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   assert.match(runtimeSource, /adoptMainNativeCloseCommit/)
   assert.match(runtimeSource, /main-native-close-shortcut/)
+
 })
 
 test('tab mutation benchmark applies identical gates to dev and packaged runtimes', () => {
   const benchmark = readRepoFile('scripts/sol-multitab-benchmark.mjs')
+  const regression = readRepoFile('scripts/lib/tab-mutation-performance-regression.mjs')
   assert.match(benchmark, /--packaged-app <path>/)
   assert.match(benchmark, /seedPackagedBenchmarkUserData/)
   assert.match(benchmark, /SOL_SECURE_JSON_STORE_ALLOW_PACKAGED_PLAINTEXT_READ/)
@@ -262,6 +275,7 @@ test('tab mutation benchmark applies identical gates to dev and packaged runtime
   assert.match(benchmark, /maxNewtabFocusFrameP95Ms \?\?= TAB_COMMAND_FRAME_P95_BUDGET_MS/)
   assert.match(benchmark, /maxCloseFrameP95Ms \?\?= TAB_COMMAND_FRAME_P95_BUDGET_MS/)
   assert.match(benchmark, /maxBlockedCloseFailures \?\?= 0/)
+  assert.match(regression, /'--post-open-dwell-ms', '2000'/)
 })
 
 test('print-preview polling does not hydrate every native tab', () => {
@@ -458,7 +472,6 @@ test('manager snapshot sync cannot overwrite a create ACK that the native mirror
   assert.match(managerEffect, /managerSnapshot\.nativeCreateAckMirrorBehindSkipped/)
   assert.match(managerEffect, /requestAnimationFrame\(\(\) => \{[\s\S]*skipSyncForBehindNativeCreateAckMirror\('animation-frame'\)/)
   assert.match(managerEffect, /return undefined/)
-
   const metadataEffect = sliceBetween(
     runtime,
     'React.useEffect(() => {\n    const pendingCreateAckIds = pendingNativeCreateAckTabIdsRef.current',
@@ -475,6 +488,40 @@ test('performance harness verifies replacement prewarm before a follow-up Cmd+T'
   assert.match(benchmark, /refillReadyBeforeCreate/)
   assert.match(benchmark, /keeperReady/)
   assert.match(benchmark, /outcome === 'adopted'/)
+})
+
+test('blank-create frame sampling ends with the in-page mutation settle boundary', () => {
+  const benchmark = readRepoFile('scripts/sol-multitab-benchmark.mjs')
+  const blankCreate = sliceBetween(
+    benchmark,
+    'async function runHostBlankCreateBenchmark',
+    'async function runHostCloseActiveBenchmark',
+  )
+  assert.match(
+    blankCreate,
+    /await window\.__browserShellBenchmark\.runShortcut[\s\S]*?sampler\.collect\(\)[\s\S]*?return \{ snapshot, collected \}/,
+  )
+  assert.match(blankCreate, /const collected = createResult\?\.collected/)
+  assert.match(blankCreate, /Number\(collected\?\.tailMs\) > 0/)
+  assert.match(blankCreate, /await hostClient\.send\('Page\.bringToFront'\)/)
+  assert.match(blankCreate, /foregroundState\?\.visibilityState !== 'visible'/)
+  assert.match(blankCreate, /visibilityChanges: Array\.isArray\(collected\?\.visibilityChanges\)/)
+  const frameSampler = sliceBetween(
+    benchmark,
+    'function installFrameSamplerScript',
+    'function collectFrameSamplerScript',
+  )
+  assert.match(frameSampler, /document\.addEventListener\('visibilitychange'/)
+  assert.match(frameSampler, /visibilityStateAtStart/)
+  assert.match(frameSampler, /visibilityStateAtCollect/)
+  assert.doesNotMatch(
+    blankCreate,
+    /const collected = await hostClient\.evaluate\(collectFrameSamplerScript/,
+  )
+  assert.match(blankCreate, /event\.name\.startsWith\('addressBar\.'\)/)
+  assert.match(blankCreate, /BLANK_CREATE_INTERACTION_FRAME_WINDOW_MS/)
+  assert.match(blankCreate, /interactionFrameDurations\(/)
+  assert.match(blankCreate, /sampleFrameSummary: summarizeFrames\(fullSampleFrames\)/)
 })
 
 test('performance harness enforces resolver frame gates and tab-command correctness', () => {
@@ -500,4 +547,14 @@ test('performance harness enforces resolver frame gates and tab-command correctn
 
   const tabsContext = readRepoFile('src/renderer/features/tabs/context/tabs-context.tsx')
   assert.match(tabsContext, /cardinalitySettled && closedTabSettled && successorSettled/)
+})
+
+test('close benchmark observes the production React commit boundary', () => {
+  const frameShell = readRepoFile('src/renderer/features/shell/components/browser-shell-frame-shell.tsx')
+  const benchmark = readRepoFile('scripts/sol-multitab-benchmark.mjs')
+  const regression = readRepoFile('scripts/lib/tab-mutation-performance-regression.mjs')
+
+  assert.match(frameShell, /React\.useLayoutEffect\(\(\) => \{[\s\S]*recordBenchmarkEvent\('browserFrame\.commit'/)
+  assert.match(benchmark, /event\.name\.startsWith\('browserFrame\.commit'\)/)
+  assert.match(regression, /reactCommitLagP95Ms: phaseLagP95/)
 })

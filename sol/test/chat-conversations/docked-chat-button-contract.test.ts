@@ -335,7 +335,10 @@ test('tab switches restore saved chat panel state without replaying open animati
   assert.match(chatHostSource, /modeByBrowserViewId: Record<string, ChatPanelMode>/)
   assert.match(tabsContextSource, /function createBrowserViewContext/)
   assert.match(tabsContextSource, /useChatTabRouting\(runtime, activeTab, activeBrowserViewContext\)/)
-  assert.match(tabsContextSource, /useActiveTabHostSync\(runtime\.browser\.tabs, activeTab, activeBrowserViewContext\)/)
+  assert.match(
+    tabsContextSource,
+    /useActiveTabHostSync\(runtime\.browser\.tabs, activeTab, activeBrowserViewContext\)/,
+  )
   assert.match(routingSource, /openDocked\(options\.seedPrompt, activeTab\.tabId, activeBrowserViewContext\)/)
   assert.match(layoutSource, /openStateKey\?: React\.Key \| null/)
   assert.match(layoutSource, /const previousOpenStateKeyRef = React\.useRef<React\.Key \| null>\(openStateKey\)/)
@@ -369,7 +372,7 @@ test('sidechat opened from a chat page creates a separate browser-view conversat
   assert.match(chatHostSource, /if \(browserViewContext && !visibleTabIdSet\.has\(tabId\)\) return undefined/)
   assert.match(sidePanelSource, /showBranchControls=\{false\}/)
   assert.match(sidePanelSource, /surfaceId=\{sideChatSurfaceId\}/)
-  assert.match(sidePanelSource, /const \{ activeBrowserViewContext, openChatSplit \} = useTabs\(\)/)
+  assert.match(sidePanelSource, /const \{ activeBrowserViewContext, openChatSplit \} = useTabsFrame\(\)/)
   assert.match(sidePanelSource, /const freshBrowserViewContext = activeBrowserViewContext \?\? activeConversation\?\.browserViewContext \?\? null/)
   assert.match(sidePanelSource, /createConversationForBrowserView\([\s\S]*freshBrowserViewContext[\s\S]*'docked'\)/)
   assert.match(sidePanelSource, /openChatSplit\(\{[\s\S]*browserTabId: activeConversation\.browserTabId[\s\S]*chatId: activeConversation\.conversation\.id[\s\S]*direction: 'right'/)
@@ -379,8 +382,7 @@ test('sidechat opened from a chat page creates a separate browser-view conversat
   assert.match(chatSurfaceSource, /const resolvedSurfaceId = surfaceId \?\? \(/)
   assert.match(chatSurfaceSource, /surfaceId=\{resolvedSurfaceId\}/)
   assert.match(chatSurfaceSource, /useDraftInput\(activeConversation, updateConversationInputState, surfaceId\)/)
-  assert.match(chatSurfaceSource, /const showPermissionSelector = !surfaceId\.startsWith\('sidechat:'\)/)
-  assert.match(chatSurfaceSource, /permissions: showPermissionSelector \? permissionsFeature : false/)
+  assert.match(chatSurfaceSource, /permissions: permissionsFeature/)
   assert.match(chatSurfaceSource, /currentTabPageItems/)
   assert.match(pageAttachmentSource, /pageItems: ChatInputAttachmentItem\[\]/)
   assert.match(pageAttachmentSource, /return Boolean\(url\)/)
