@@ -35,6 +35,81 @@ type CodexMcpToolInfo = { serverId: string; toolName: string }
 type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
 
 const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
+const CODEX_CITATION_START = '\uE200cite\uE202'
+const CODEX_CITATION_END = '\uE201'
+
+type CodexCitationStreamState = {
+  open: boolean
+  pendingPrefix: string
+}
+
+function trailingMarkerPrefix(text: string, marker: string): string {
+  const maxLength = Math.min(text.length, marker.length - 1)
+  for (let length = maxLength; length > 0; length -= 1) {
+    const suffix = text.slice(-length)
+    if (marker.startsWith(suffix)) return suffix
+  }
+  return ''
+}
+
+function stripCodexCitationDelta(state: CodexCitationStreamState, delta: string): string {
+  let input = `${state.pendingPrefix}${delta}`
+  state.pendingPrefix = ''
+  let output = ''
+
+  while (input) {
+    if (state.open) {
+      const endIndex = input.indexOf(CODEX_CITATION_END)
+      if (endIndex === -1) return output
+      state.open = false
+      input = input.slice(endIndex + CODEX_CITATION_END.length)
+      continue
+    }
+
+    const startIndex = input.indexOf(CODEX_CITATION_START)
+    if (startIndex !== -1) {
+      output += input.slice(0, startIndex)
+      state.open = true
+      input = input.slice(startIndex + CODEX_CITATION_START.length)
+      continue
+    }
+
+    const pendingPrefix = trailingMarkerPrefix(input, CODEX_CITATION_START)
+    if (pendingPrefix) {
+      state.pendingPrefix = pendingPrefix
+      output += input.slice(0, -pendingPrefix.length)
+    } else {
+      output += input
+    }
+    return output
+  }
+
+  return output
+}
+
+function stripCodexCitationBlocks(text: string): string {
+  let input = text
+  let output = ''
+
+  while (input) {
+    const startIndex = input.indexOf(CODEX_CITATION_START)
+    if (startIndex === -1) {
+      output += input
+      break
+    }
+
+    output += input.slice(0, startIndex)
+    const endIndex = input.indexOf(
+      CODEX_CITATION_END,
+      startIndex + CODEX_CITATION_START.length,
+    )
+    if (endIndex === -1) break
+    input = input.slice(endIndex + CODEX_CITATION_END.length)
+  }
+
+  const pendingPrefix = trailingMarkerPrefix(output, CODEX_CITATION_START)
+  return pendingPrefix ? output.slice(0, -pendingPrefix.length) : output
+}
 
 // Every ServerNotification method in the pinned app-server protocol snapshot
 // (test/codex-bridge/protocol-snapshot/) must be either handled explicitly or
@@ -475,6 +550,7 @@ export class CodexCanonicalEventNormalizer {
    */
   private readonly commandByToolId = new Map<string, string>()
   private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
+  private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
 
   constructor(
     private readonly runId: string,
@@ -510,14 +586,22 @@ export class CodexCanonicalEventNormalizer {
     }
 
     if (method === 'item/agentMessage/delta') {
-      const text = stringField(params.delta) || stringField(params.text)
+      const rawText = stringField(params.delta) || stringField(params.text)
+      const itemId = stringField(params.itemId)
+      const citationStateKey = itemId || 'codex-agent-message'
+      let citationState = this.citationStateByItemId.get(citationStateKey)
+      if (!citationState) {
+        citationState = { open: false, pendingPrefix: '' }
+        this.citationStateByItemId.set(citationStateKey, citationState)
+      }
+      const text = stripCodexCitationDelta(citationState, rawText)
       if (!text || text.trim().toLowerCase() === 'none') return []
       return [{
         kind: 'message.delta',
         source: CODEX_BRIDGE_EVENT_SOURCE,
-        parentId: stringField(params.itemId) || undefined,
+        parentId: itemId || undefined,
         payload: {
-          itemId: stringField(params.itemId) || undefined,
+          itemId: itemId || undefined,
           text,
           role: 'assistant',
         },
@@ -767,7 +851,9 @@ export class CodexCanonicalEventNormalizer {
     switch (item.type) {
       case 'agentMessage':
       case 'agent_message': {
-        const text = item.text ?? ''
+        const text = stripCodexCitationBlocks(item.text ?? '')
+        if (item.id) this.citationStateByItemId.delete(item.id)
+        else this.citationStateByItemId.clear()
         if (text.trim().toLowerCase() === 'none') return []
         return [{
           kind: 'message.completed',
