@@ -17,16 +17,29 @@ test('native plan document keeps artifact controls and exposes harness-declared 
   const replyCardSource = readSource(
     resolve(repoRoot, 'packages/chat-ui/src/tools/PlanDocument/ReplyCard.tsx'),
   )
+  const actionCardStylesSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/components/actionCardStyles.ts'),
+  )
 
   assert.match(planDocumentSource, /writeClipboardText/)
   assert.match(planDocumentSource, /saveTextFile/)
   assert.match(planDocumentSource, /normalizePlanMarkdown/)
   assert.match(planDocumentSource, /Decision-Complete Plan/)
+  assert.match(planDocumentSource, /Expand plan/)
+  assert.match(planDocumentSource, /bg-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(planDocumentSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
   assert.doesNotMatch(planDocumentSource, /Implement this plan\?/)
   assert.match(replyCardSource, /data-plan-reply-card/)
   assert.match(replyCardSource, /proposal\.actions/)
   assert.match(replyCardSource, /blocking-current-turn/)
-  assert.match(replyCardSource, /Edit plan/)
+  assert.doesNotMatch(replyCardSource, /Edit plan/)
+  assert.doesNotMatch(replyCardSource, /editedMarkdown/)
+  assert.match(replyCardSource, /Implement plan\?/)
+  assert.match(replyCardSource, /actionCardPrimaryButtonClassName/)
+  assert.match(actionCardStylesSource, /rounded-lg/)
+  assert.match(actionCardStylesSource, /bg-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(actionCardStylesSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
+  assert.doesNotMatch(actionCardStylesSource, /rounded-\[1\.35rem\]/)
   assert.match(replyCardSource, /await onPlanReply\(/)
   assert.match(replyCardSource, /actionId: action\.id/)
   assert.match(replyCardSource, /handleGuidanceKeyDown/)

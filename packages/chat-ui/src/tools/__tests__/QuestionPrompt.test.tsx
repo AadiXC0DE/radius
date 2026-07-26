@@ -121,8 +121,17 @@ describe('QuestionPromptCard', () => {
       replaceTextareaValue(textarea, `${textarea.value}\nFourth line`)
     })
 
-    expect(textarea.style.height).toBe('144px')
+    expect(textarea.style.height).toBe('120px')
     expect(textarea.style.overflowY).toBe('auto')
+  })
+
+  it('uses the compact shared action-card surface', async () => {
+    await renderCard()
+    const card = container.querySelector<HTMLElement>('[data-question-prompt-card]')
+
+    expect(card?.classList.contains('rounded-lg')).toBe(true)
+    expect(card?.classList.contains('p-2')).toBe(true)
+    expect(card?.className).not.toContain('rounded-[1.35rem]')
   })
 
   it('moves up from a populated Other answer and lets Enter choose an option', async () => {

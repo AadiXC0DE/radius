@@ -15,7 +15,7 @@ const proposal = (proposalId: string) => ({
   interaction: 'after-turn' as const,
   state: 'awaiting-response' as const,
   actions: [
-    { id: 'implement', label: 'Implement in the next turn', intent: 'accept' as const, primary: true },
+    { id: 'implement', label: 'Implement plan', intent: 'accept' as const, primary: true },
     { id: 'revise', label: 'Revise the plan', intent: 'revise' as const, requiresGuidance: true },
     { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' as const },
   ],
@@ -92,7 +92,7 @@ describe('PlanReplyCard', () => {
     await renderCard()
     const card = container.querySelector<HTMLElement>('[data-plan-reply-card]')
     const submitButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.includes('Implement in the next turn'))
+      .find((button) => button.textContent?.includes('Implement plan'))
     expect(card).not.toBeNull()
     expect(submitButton).not.toBeNull()
 
@@ -177,45 +177,16 @@ describe('PlanReplyCard', () => {
     })
   })
 
-  it('relays an edited plan as harness-owned reply data', async () => {
+  it('does not offer in-place plan editing', async () => {
     await renderCard()
-    const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.includes('Edit plan'))
-    expect(editButton).not.toBeNull()
-
-    await act(async () => {
-      editButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    })
-    const editor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit proposed plan"]')
-    expect(editor).not.toBeNull()
-
-    await act(async () => {
-      const valueSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-      valueSetter?.call(editor, '# Edited plan')
-      editor?.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const card = container.querySelector<HTMLElement>('[data-plan-reply-card]')
-    await act(async () => {
-      card?.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'Enter',
-        bubbles: true,
-        cancelable: true,
-      }))
-      await Promise.resolve()
-    })
-
-    expect(onPlanReply).toHaveBeenCalledWith({
-      proposal: proposal('plan-1'),
-      actionId: 'implement',
-      markdown: '# Plan',
-      editedMarkdown: '# Edited plan',
-    })
+    expect(container.textContent).not.toContain('Edit plan')
+    expect(container.querySelector('textarea[aria-label="Edit proposed plan"]')).toBeNull()
   })
 
   it('leaves Enter on interactive controls to their own handlers', async () => {
     await renderCard()
 
-    const textarea = container.querySelector('textarea')
+    const textarea = container.querySelector('textarea[aria-label="Revise the plan"]')
     expect(textarea).not.toBeNull()
 
     const event = new KeyboardEvent('keydown', {

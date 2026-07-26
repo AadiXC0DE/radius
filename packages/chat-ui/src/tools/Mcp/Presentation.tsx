@@ -289,7 +289,7 @@ function PendingMcpApprovalCard({
               event.stopPropagation()
               onApprove?.()
             }}
-            className="flex cursor-pointer items-center gap-1 rounded bg-neutral-900 px-2.5 py-1 text-xs text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"
+            className="flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--chat-input-send-bg)] px-2.5 py-1 text-xs font-medium text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)]"
           >
             Run <CornerDownLeft className="size-3" />
           </button>

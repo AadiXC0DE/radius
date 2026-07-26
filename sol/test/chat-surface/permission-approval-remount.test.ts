@@ -63,10 +63,16 @@ test('permission approval submit button uses the chat input send theme', () => {
   const cardSource = readSource(
     resolve(repoRoot, 'packages/chat-ui/src/tools/PermissionApproval.tsx'),
   )
+  const actionCardStylesSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/components/actionCardStyles.ts'),
+  )
 
-  assert.match(cardSource, /bg-\[var\(--chat-input-send-bg\)\]/)
-  assert.match(cardSource, /text-\[var\(--chat-input-send-fg\)\]/)
-  assert.match(cardSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
+  assert.match(cardSource, /actionCardPrimaryButtonClassName/)
+  assert.match(actionCardStylesSource, /bg-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(actionCardStylesSource, /text-\[var\(--chat-input-send-fg\)\]/)
+  assert.match(actionCardStylesSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
+  assert.match(actionCardStylesSource, /rounded-lg/)
+  assert.match(actionCardStylesSource, /p-2/)
   assert.doesNotMatch(cardSource, /inline-flex h-9[^\n"]*bg-neutral-950/)
 })
 

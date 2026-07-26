@@ -489,7 +489,7 @@ export class CodexCanonicalEventNormalizer {
       interaction: 'after-turn',
       state: 'awaiting-response',
       actions: [
-        { id: 'implement', label: 'Implement in the next turn', intent: 'accept', primary: true },
+        { id: 'implement', label: 'Implement plan', intent: 'accept', primary: true },
         { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
         { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
       ],

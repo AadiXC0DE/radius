@@ -22,6 +22,12 @@ import { Check, CornerDownLeft } from 'lucide-react'
 
 import type { AgentQuestion, ToolItem } from '@inspector/chat-core'
 
+import {
+  actionCardHeadingClassName,
+  actionCardPrimaryButtonClassName,
+  actionCardSecondaryButtonClassName,
+  actionCardSurfaceClassName,
+} from '../components/actionCardStyles'
 import { providerDisplayName } from './PermissionApproval'
 import { useToolHostContext } from './ToolHostContext'
 
@@ -36,8 +42,8 @@ interface QuestionDraft {
 }
 
 const EMPTY_DRAFT: QuestionDraft = { chosen: [], other: '' }
-const OTHER_ANSWER_MIN_HEIGHT_PX = 24
-const OTHER_ANSWER_MAX_HEIGHT_PX = 144
+const OTHER_ANSWER_MIN_HEIGHT_PX = 20
+const OTHER_ANSWER_MAX_HEIGHT_PX = 120
 
 function questionAnswerKey(question: AgentQuestion): string {
   return question.answerKey?.trim() || question.question
@@ -83,7 +89,7 @@ function targetIsEditable(target: EventTarget | null): boolean {
 
 /** Answer rows share one shell; `lit` is the highlight/chosen background. */
 function answerRowClassName(lit: boolean, disabled: boolean, cursorClass: string): string {
-  return `group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
+  return `group flex min-h-8 w-full min-w-0 items-start gap-2 rounded-md px-2 py-1 text-left transition-colors ${
     lit
       ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
       : 'text-neutral-500 dark:text-neutral-500'
@@ -94,7 +100,7 @@ function answerRowClassName(lit: boolean, disabled: boolean, cursorClass: string
 function RowMarker({ lit, chosen, number }: { lit: boolean; chosen: boolean; number: number }) {
   return (
     <span
-      className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
+      className={`flex h-5 w-4 shrink-0 items-center text-sm tabular-nums ${
         lit ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600'
       }`}
     >
@@ -147,12 +153,12 @@ function QuestionPanel({
 
   return (
     <div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
-      <div className="px-2 pb-2">
-        <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
+      <div className="px-1 pb-1.5">
+        <div className={actionCardHeadingClassName}>
           {question.question}
         </div>
         {question.multiSelect ? (
-          <div className="mt-1 text-[13px] text-neutral-400 dark:text-neutral-500">
+          <div className="mt-0.5 text-xs text-neutral-400 dark:text-neutral-500">
             Select all that apply
           </div>
         ) : null}
@@ -172,9 +178,9 @@ function QuestionPanel({
             >
               <RowMarker lit={lit} chosen={draft.chosen.includes(option.label)} number={index + 1} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[14px] leading-6">{option.label}</span>
+                <span className="block truncate text-sm leading-5">{option.label}</span>
                 {option.description ? (
-                  <span className="block text-[12.5px] leading-[18px] text-neutral-400 dark:text-neutral-600">
+                  <span className="block text-xs leading-4 text-neutral-400 dark:text-neutral-600">
                     {option.description}
                   </span>
                 ) : null}
@@ -206,7 +212,7 @@ function QuestionPanel({
               disabled={disabled}
               placeholder="Enter securely…"
               data-permission-guidance-input=""
-              className="min-h-6 w-full border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
+              className="min-h-5 w-full border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
             />
           ) : (
             <textarea
@@ -225,7 +231,7 @@ function QuestionPanel({
               rows={1}
               placeholder="Other…"
               data-permission-guidance-input=""
-              className="min-h-6 max-h-36 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
+              className="min-h-5 max-h-30 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
             />
           )}
         </label>
@@ -473,12 +479,12 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
 
   return (
     <div
-      className="my-2 overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3 pb-3 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950"
+      className={`my-1.5 ${actionCardSurfaceClassName}`}
       data-question-prompt-card=""
       data-provider={request.provider}
     >
       {questions.length > 1 ? (
-        <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2">
+        <div className="flex flex-wrap items-center gap-1 px-1 pb-1.5">
           {questions.map((entry, index) => {
             const answered = answerFor(index) != null
             const active = index === currentIndex
@@ -540,13 +546,13 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
         </p>
       ) : null}
 
-      <div className="flex min-h-9 items-center justify-end gap-2 pt-1.5">
+      <div className="flex min-h-8 items-center justify-end gap-1.5 pt-1">
         <button
           type="button"
           onClick={chatInstead}
           disabled={disabled}
           title={`Dismiss the questions and reply to ${providerName} in chat`}
-          className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100"
+          className={actionCardSecondaryButtonClassName}
         >
           Chat about it instead
         </button>
@@ -556,7 +562,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
           disabled={disabled}
           aria-disabled={submitBlocked || undefined}
           title={submitBlocked ? 'Answer every question to submit' : undefined}
-          className={`inline-flex h-9 items-center gap-2 rounded-full bg-[var(--chat-input-send-bg)] px-3.5 text-sm font-medium text-[var(--chat-input-send-fg)] shadow-sm transition-colors hover:bg-[var(--chat-input-send-bg-hover)] disabled:cursor-not-allowed disabled:opacity-60 ${
+          className={`${actionCardPrimaryButtonClassName} ${
             submitBlocked ? 'opacity-70' : ''
           }`}
         >
