@@ -1096,6 +1096,40 @@ test('codex final plan item carries an after-turn review proposal', () => {
   })
 })
 
+test('codex app-server citation markers are hidden across streamed deltas and completed text', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-citations')
+
+  const streamed = [
+    { itemId: 'message-1', delta: 'OpenRouter is compatible. \uE200ci' },
+    { itemId: 'message-1', delta: 'te\uE202turn0search4\uE202turn0' },
+    { itemId: 'message-1', delta: 'search7\uE201 Next sentence.' },
+  ].flatMap((params) => normalizer.normalize({
+    method: 'item/agentMessage/delta',
+    params,
+  }))
+
+  assert.deepEqual(
+    streamed.map((event) => (event.payload as { text?: string } | undefined)?.text),
+    ['OpenRouter is compatible. ', ' Next sentence.'],
+  )
+
+  const completed = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'message-1',
+        type: 'agentMessage',
+        text: 'OpenRouter is compatible. \uE200cite\uE202turn0search4\uE202turn0search7\uE201 Next sentence.',
+      },
+    },
+  })
+
+  assert.equal(
+    (completed[0]?.payload as { text?: string } | undefined)?.text,
+    'OpenRouter is compatible.  Next sentence.',
+  )
+})
+
 test('codex bridge runner emits canonical Sol events without the legacy Codex adapter', async () => {
   const runnerSource = await readFile(CODEX_BRIDGE_RUNNER_PATH, 'utf8')
   assert.doesNotMatch(runnerSource, /CodexAgentAdapter/)
