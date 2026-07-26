@@ -91,7 +91,7 @@ function QuestionPanel({ question, draft, active, highlight, disabled, onPickRow
             resizeOtherAnswerTextarea(input);
     }, [draft.other]);
     return (<div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
-      <div className="px-1 pb-1.5">
+      <div className="px-1 pb-1.5 pt-1">
         <div className={actionCardHeadingClassName}>
           {question.question}
         </div>
