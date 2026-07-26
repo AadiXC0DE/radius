@@ -129,7 +129,7 @@ describe('QuestionPromptCard', () => {
     await renderCard()
     const card = container.querySelector<HTMLElement>('[data-question-prompt-card]')
 
-    expect(card?.classList.contains('rounded-lg')).toBe(true)
+    expect(card?.classList.contains('rounded-2xl')).toBe(true)
     expect(card?.classList.contains('p-2')).toBe(true)
     expect(card?.className).not.toContain('rounded-[1.35rem]')
   })

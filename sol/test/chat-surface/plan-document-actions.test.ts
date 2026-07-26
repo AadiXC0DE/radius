@@ -36,7 +36,7 @@ test('native plan document keeps artifact controls and exposes harness-declared 
   assert.doesNotMatch(replyCardSource, /editedMarkdown/)
   assert.match(replyCardSource, /Implement plan\?/)
   assert.match(replyCardSource, /actionCardPrimaryButtonClassName/)
-  assert.match(actionCardStylesSource, /rounded-lg/)
+  assert.match(actionCardStylesSource, /rounded-2xl/)
   assert.match(actionCardStylesSource, /bg-\[var\(--chat-input-send-bg\)\]/)
   assert.match(actionCardStylesSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
   assert.doesNotMatch(actionCardStylesSource, /rounded-\[1\.35rem\]/)

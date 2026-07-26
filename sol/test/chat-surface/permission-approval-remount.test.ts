@@ -71,7 +71,7 @@ test('permission approval submit button uses the chat input send theme', () => {
   assert.match(actionCardStylesSource, /bg-\[var\(--chat-input-send-bg\)\]/)
   assert.match(actionCardStylesSource, /text-\[var\(--chat-input-send-fg\)\]/)
   assert.match(actionCardStylesSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
-  assert.match(actionCardStylesSource, /rounded-lg/)
+  assert.match(actionCardStylesSource, /rounded-2xl/)
   assert.match(actionCardStylesSource, /p-2/)
   assert.doesNotMatch(cardSource, /inline-flex h-9[^\n"]*bg-neutral-950/)
 })
