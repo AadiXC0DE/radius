@@ -11,6 +11,7 @@ function startRequest(
   provider: BrowserShellChatTurnStartRequest['context']['runtime']['provider'],
   model: string,
   chatMode: BrowserShellChatTurnStartRequest['context']['runtime']['chatMode'],
+  userText = '',
 ): BrowserShellChatTurnStartRequest {
   return {
     requestId: 'request-2',
@@ -36,7 +37,9 @@ function startRequest(
     },
     request: {
       scopeId: 'scope-1',
-      messages: [],
+      messages: userText
+        ? [{ id: 'user-message', role: 'user', parts: [{ type: 'text', text: userText }] }]
+        : [],
     },
   }
 }
@@ -65,7 +68,11 @@ test('a plan continuation never changes a turn after the user switches harnesses
 
 test('a recorded plan continuation is scoped to its conversation and consumed once', () => {
   const gate = new PlanContinuationRuntimeGate()
-  gate.record('conversation-1', { provider: 'codex-bridge', chatMode: 'agent' })
+  gate.record('conversation-1', {
+    provider: 'codex-bridge',
+    chatMode: 'agent',
+    expectedUserText: 'Implement the approved plan.',
+  })
 
   const otherConversation = {
     ...startRequest('codex-bridge', 'codex-bridge/gpt-5.5', 'plan'),
@@ -73,11 +80,30 @@ test('a recorded plan continuation is scoped to its conversation and consumed on
   }
   assert.equal(gate.consume(otherConversation).request.context.runtime.chatMode, 'plan')
 
-  const first = gate.consume(startRequest('codex-bridge', 'codex-bridge/gpt-5.5', 'plan'))
+  const intervening = gate.consume(startRequest(
+    'codex-bridge',
+    'codex-bridge/gpt-5.5',
+    'plan',
+    'One more question before implementation.',
+  ))
+  assert.equal(intervening.request.context.runtime.chatMode, 'plan')
+  assert.equal(intervening.continuation, undefined)
+
+  const first = gate.consume(startRequest(
+    'codex-bridge',
+    'codex-bridge/gpt-5.5',
+    'plan',
+    'Implement the approved plan.',
+  ))
   assert.equal(first.request.context.runtime.chatMode, 'agent')
   assert.equal(first.continuation?.chatMode, 'agent')
 
-  const second = gate.consume(startRequest('codex-bridge', 'codex-bridge/gpt-5.5', 'plan'))
+  const second = gate.consume(startRequest(
+    'codex-bridge',
+    'codex-bridge/gpt-5.5',
+    'plan',
+    'Implement the approved plan.',
+  ))
   assert.equal(second.request.context.runtime.chatMode, 'plan')
   assert.equal(second.continuation, undefined)
 })

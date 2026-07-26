@@ -1226,6 +1226,7 @@ export class ChatTurnService {
       this.planContinuationRuntimeGate.record(payload.conversationId, {
         provider: payload.provider,
         chatMode: response.continuation.chatMode,
+        expectedUserText: response.continuation.message,
       })
     }
     return true

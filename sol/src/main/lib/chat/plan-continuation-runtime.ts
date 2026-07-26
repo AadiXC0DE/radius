@@ -6,9 +6,13 @@ import type {
 import { isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
 import { isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
 
-export interface PendingPlanContinuationRuntime {
+export interface PlanContinuationRuntime {
   provider: BrowserShellRuntimeProvider
   chatMode: BrowserShellChatMode
+}
+
+export interface PendingPlanContinuationRuntime extends PlanContinuationRuntime {
+  expectedUserText: string
 }
 
 export interface ConsumedPlanContinuationRuntime {
@@ -31,7 +35,7 @@ export function harnessProviderForRuntimeModel(
  */
 export function requestWithPlanContinuationRuntime(
   request: BrowserShellChatTurnStartRequest,
-  continuation: PendingPlanContinuationRuntime,
+  continuation: PlanContinuationRuntime,
 ): BrowserShellChatTurnStartRequest {
   const model = request.context.runtime.model?.trim() || request.request.model?.trim()
   const requestProvider = harnessProviderForRuntimeModel(model) ?? request.context.runtime.provider
@@ -49,6 +53,24 @@ export function requestWithPlanContinuationRuntime(
   }
 }
 
+function latestUserText(request: BrowserShellChatTurnStartRequest): string {
+  const messages = request.request.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role !== 'user') continue
+    const text = (message.parts ?? [])
+      .map((part) => {
+        if (!part || typeof part !== 'object') return ''
+        const typed = part as { type?: unknown; text?: unknown }
+        return typed.type === 'text' && typeof typed.text === 'string' ? typed.text : ''
+      })
+      .join('\n')
+      .trim()
+    if (text) return text
+  }
+  return ''
+}
+
 /** Conversation-scoped, one-shot handoff from a resolved plan to its next turn. */
 export class PlanContinuationRuntimeGate {
   private readonly pendingByConversation = new Map<string, PendingPlanContinuationRuntime>()
@@ -60,8 +82,9 @@ export class PlanContinuationRuntimeGate {
   consume(request: BrowserShellChatTurnStartRequest): ConsumedPlanContinuationRuntime {
     const continuation = this.pendingByConversation.get(request.conversationId)
     if (!continuation) return { request }
-    // Consume on the next turn even if the user switched harnesses so a stale
-    // plan decision can never affect some later return to the original agent.
+    // Only the exact harness-authored follow-up can claim this transition. An
+    // intervening user send must not steal the one-shot Agent-mode override.
+    if (latestUserText(request) !== continuation.expectedUserText.trim()) return { request }
     this.pendingByConversation.delete(request.conversationId)
     return {
       request: requestWithPlanContinuationRuntime(request, continuation),

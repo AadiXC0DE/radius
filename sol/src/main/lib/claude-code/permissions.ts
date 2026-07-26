@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
 
 import type {
   AgentPermissionDecisionOption,
@@ -113,6 +114,31 @@ type PendingClaudeCodePlan = {
 
 const pendingClaudeCodePlans = new Map<string, PendingClaudeCodePlan>()
 
+export const CLAUDE_CODE_PLAN_FILE_MAX_BYTES = 200_000
+
+export async function readClaudeCodePlanFile(filePath: string): Promise<string | undefined> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    // O_NONBLOCK prevents a model-supplied FIFO/device path from hanging the
+    // main process during open. Only regular files are accepted after opening.
+    handle = await open(filePath, constants.O_RDONLY | constants.O_NONBLOCK)
+    if (!(await handle.stat()).isFile()) return undefined
+    const buffer = Buffer.alloc(CLAUDE_CODE_PLAN_FILE_MAX_BYTES)
+    const { bytesRead } = await handle.read(
+      buffer,
+      0,
+      CLAUDE_CODE_PLAN_FILE_MAX_BYTES,
+      0,
+    )
+    const text = buffer.subarray(0, bytesRead).toString('utf8').trim()
+    return text || undefined
+  } catch {
+    return undefined
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
 export function resolveClaudeCodePlanResponse(
   input: RuntimeAgentPlanResponseInput,
 ): RuntimeAgentPlanResponseResult {
@@ -185,12 +211,8 @@ async function planMarkdownFromExitInput(input: Record<string, unknown>): Promis
       ? input.file_path
       : undefined
   if (filePath) {
-    try {
-      const text = await readFile(filePath, 'utf8')
-      if (text.trim()) return text.slice(0, 200_000).trim()
-    } catch {
-      // The SDK may report a logical plan path that is not readable by Sol.
-    }
+    const text = await readClaudeCodePlanFile(filePath)
+    if (text) return text
   }
   return '# Plan ready\n\nClaude Code has prepared a plan and is waiting for approval.'
 }
