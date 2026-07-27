@@ -230,17 +230,17 @@ test('native tab-strip observer coalesces current-window events through the cent
     'void ElectronBrowserWindowInterface::FlushCurrentWindowModelObserverEmit(',
   )
   assertIncludes(schedule, 'syncing_shadow_tab_strip_model_')
-  assertIncludes(schedule, 'pending_current_window_model_observer_emit_')
+  assertIncludes(schedule, 'WebContentsServiceImpl::ScheduleCurrentWindowWebContentsChanged(embedder);')
   assertOrder(
     schedule,
     [
-      'pending_current_window_model_observer_emit_ = true;',
-      '++current_window_model_observer_emit_generation_',
-      'PostTask(',
-      'FlushCurrentWindowModelObserverEmit(generation)',
+      'GetHolderEmbedderWebContents()',
+      'WebContentsServiceImpl::ScheduleCurrentWindowWebContentsChanged(embedder);',
     ],
     'observer current-window schedule',
   )
+  assert.doesNotMatch(schedule, /PostTask/)
+  assert.doesNotMatch(schedule, /NotifyCurrentWindowWebContentsChanged/)
 
   const flush = sliceBetween(
     source,
@@ -681,7 +681,7 @@ test('frame activation uses the active id selector without invalidating stable s
     'sol/src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts',
   )
 
-  assertIncludes(tabsContext, 'const stableTabSlots = useStableTabsBarTabSlots(runtime.tabSlots)')
+  assertIncludes(tabsContext, 'const tabsFrameTabSlots = useStableTabsBarTabSlots(')
   assertNotIncludes(
     sliceBetween(tabsContext, 'function tabSlotViewsHaveSameTabsBarStructure(', 'function useStableTabsBarTabSlots('),
     'slot.active',
@@ -2241,10 +2241,15 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     ],
     'model-first tab group move',
   )
+  assertIncludes(
+    nativeMoveGroup,
+    'WebContentsServiceImpl::ScheduleCurrentWindowWebContentsChanged(\n          embedder);',
+    'model-first tab group move ensures one deferred canonical publication',
+  )
   assertNotIncludes(
     nativeMoveGroup,
     'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab group move should rely on TabStripModelObserver',
+    'model-first tab group move should not serialize synchronously',
   )
   const holderMoveGroup = sliceBetween(
     moveGroup,

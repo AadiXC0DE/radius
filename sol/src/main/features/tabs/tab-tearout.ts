@@ -1138,9 +1138,15 @@ export function registerTabTearOutHandlers(
     })
   })
 
-  ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL, (_event, request: TargetTearOutAdoptedRequest) => {
+  ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL, (event, request: TargetTearOutAdoptedRequest) => {
     const session = tearOutPreviewSessions.get(request.previewSessionId)
     if (!session) {
+      if (request.previewSessionId.startsWith('external:')) {
+        const targetWindow = BrowserWindow.fromWebContents(event.sender)
+        if (targetWindow && !targetWindow.isDestroyed() && !targetWindow.isVisible()) {
+          targetWindow.show()
+        }
+      }
       return
     }
     if (session.adoptAckTimeoutId !== undefined) {

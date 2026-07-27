@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  buildDroppedPathsPasteText,
   buildDroppedFilesPasteText,
+  getDroppedFilesFromDataTransfer,
+  getNativeDroppedFilePaths,
   quotePathForShellPaste,
 } from '../../src/renderer/features/terminal/terminal-drop-paste.ts'
 
@@ -54,6 +57,22 @@ test('buildDroppedFilesPasteText joins quoted paths with trailing space', () => 
   })
 })
 
+test('buildDroppedPathsPasteText quotes and de-duplicates trusted native paths', () => {
+  assert.equal(
+    buildDroppedPathsPasteText(['/tmp/a.png', '/tmp/My Shot.png', '/tmp/a.png']),
+    "/tmp/a.png '/tmp/My Shot.png' ",
+  )
+})
+
+test('terminal drop reads trusted native paths from the Sol drag payload', () => {
+  const dataTransfer = {
+    getData: (type: string) => type === 'application/x-sol-native-file-paths'
+      ? JSON.stringify(['/tmp/shot.png'])
+      : '',
+  } as unknown as DataTransfer
+  assert.deepEqual(getNativeDroppedFilePaths(dataTransfer), ['/tmp/shot.png'])
+})
+
 test('buildDroppedFilesPasteText skips files without a filesystem path', () => {
   withPathResolver((file) => (file.name === 'real.png' ? '/drop/real.png' : ''), () => {
     assert.equal(
@@ -73,4 +92,24 @@ test('buildDroppedFilesPasteText returns null without preload helper', () => {
   } finally {
     globals.window = previous
   }
+})
+
+test('terminal drop extracts macOS screenshot files exposed only through data transfer items', () => {
+  const screenshot = fakeFile('Screenshot 2026-07-25 at 12.34.56.png')
+  const dataTransfer = {
+    files: [],
+    items: [{ kind: 'file', getAsFile: () => screenshot }],
+  } as unknown as DataTransfer
+
+  assert.deepEqual(getDroppedFilesFromDataTransfer(dataTransfer), [screenshot])
+})
+
+test('terminal drop de-duplicates the same file exposed through files and items', () => {
+  const screenshot = fakeFile('Screenshot.png')
+  const dataTransfer = {
+    files: [screenshot],
+    items: [{ kind: 'file', getAsFile: () => screenshot }],
+  } as unknown as DataTransfer
+
+  assert.deepEqual(getDroppedFilesFromDataTransfer(dataTransfer), [screenshot])
 })

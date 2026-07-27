@@ -265,6 +265,7 @@ test('Sol Core surface bridge scripts live beside the surface manifest', () => {
   assert.match(solCoreContentViewBridgeSource, /channel === 'theme:changed'/)
   assert.match(solCoreContentViewBridgeSource, /channel === 'profiles:updated'/)
   assert.match(solCoreContentViewBridgeSource, /TO_HOST_ATTRIBUTE/)
+  assert.match(solCoreContentViewPreloadSource, /webUtils\.getPathForFile/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"sol-api:request"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"chatPage"/)
   assert.doesNotMatch(buildScriptSource, /const SOL_CORE_API_PAGE_CHANNELS = \[/)

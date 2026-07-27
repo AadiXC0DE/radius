@@ -167,12 +167,13 @@ test('completed plan documents stay visible instead of collapsing into the Worke
   assert.match(transcriptSource, /item\.kind === 'tool' && extractPlanDocumentPayload\(item\) !== null/)
   assert.match(
     transcriptSource,
-    /isWorkItem:\s*!isFinalAssistantText &&\s*!isTranscriptStatusItem\(orderedAgentItem\) &&\s*!isPlanDocumentItem\(orderedAgentItem\)/,
+    /isWorkItem:\s*!isFinalAssistantText &&\s*!isPlanDocumentItem\(orderedAgentItem\) &&\s*!isCompactionToolItem\(orderedAgentItem\)/,
   )
   // Assistant text followed only by a plan card still counts as final text,
   // so it renders outside the collapsed work block as well.
   assert.match(
     transcriptSource,
-    /!isContextCompactionItem\(item\) &&\s*!isPlanDocumentItem\(item\) &&\s*item\.kind !== 'assistant'/,
+    /function hasRenderableWorkSurface[\s\S]*!isPlanDocumentItem\(item\)[\s\S]*item\.kind !== 'assistant'/,
   )
+  assert.match(transcriptSource, /!hasLaterRenderableWorkItem\(item\.entry\.items, originalIdx, orderedIdx, orderedAgentItems\)/)
 })

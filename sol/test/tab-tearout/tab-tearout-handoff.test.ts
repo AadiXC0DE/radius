@@ -11,6 +11,14 @@ function readRuntimeSource(): string {
   )
 }
 
+function readMainTearOutSource(): string {
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  return readFileSync(
+    resolve(repoRoot, 'src/main/features/tabs/tab-tearout.ts'),
+    'utf8',
+  )
+}
+
 function sliceBetween(source: string, startMarker: string, endMarker: string): string {
   const start = source.indexOf(startMarker)
   assert.notEqual(start, -1, `missing start marker: ${startMarker}`)
@@ -71,7 +79,7 @@ test('single-tab tear-out mirrors active tab, pinned tabs, and split layout from
   )
 
   assert.match(snapshotSource, /manager\.adopt\(handle\)/)
-  assert.match(snapshotSource, /manager\.syncLocalOrderFromNative\(\)/)
+  assert.match(snapshotSource, /manager\.syncLocalOrderFromSnapshotIds\(snapshot\.ids, snapshotHandles\)/)
   assert.match(
     snapshotSource,
     /activeTabIdFromNativeSnapshot\(\s*snapshot,\s*getFocusedLeaf\(tabSlotsRef\.current\)\?\.tabId \?\? null,\s*\)/,
@@ -85,6 +93,20 @@ test('single-tab tear-out mirrors active tab, pinned tabs, and split layout from
   assert.match(snapshotSource, /syncNativeHighlight: false/)
   assert.match(snapshotSource, /buildTabGroupsFromNativeSnapshots\(nativeSnapshots, snapshot\.groups, prev\)/)
   assert.match(snapshotSource, /mergeNativeAndProductTabGroups\(prev, nativeNext, snapshot\.ids\)/)
+})
+
+test('external pending adoption reveals a hidden standalone window only after renderer adoption', () => {
+  const tearOutSource = readMainTearOutSource()
+  const adoptedHandlerSource = sliceBetween(
+    tearOutSource,
+    'ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL',
+    'ipcMain.handle(TEAROUT_CONSUME_PENDING_CHANNEL',
+  )
+
+  assert.match(adoptedHandlerSource, /request\.previewSessionId\.startsWith\('external:'\)/)
+  assert.match(adoptedHandlerSource, /BrowserWindow\.fromWebContents\(event\.sender\)/)
+  assert.match(adoptedHandlerSource, /!targetWindow\.isVisible\(\)/)
+  assert.match(adoptedHandlerSource, /targetWindow\.show\(\)/)
 })
 
 test('contentview runtime uses the handoff path instead of the old disabled cancel fallback', () => {

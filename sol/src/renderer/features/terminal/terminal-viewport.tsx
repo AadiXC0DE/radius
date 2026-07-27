@@ -1,7 +1,12 @@
 import React from 'react'
 
 import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@renderer/shared/lib/drag-event-files'
-import { buildDroppedFilesPasteText } from './terminal-drop-paste'
+import {
+  buildDroppedPathsPasteText,
+  buildDroppedFilesPasteText,
+  getDroppedFilesFromDataTransfer,
+  getNativeDroppedFilePaths,
+} from './terminal-drop-paste'
 import type { TerminalTab } from './terminal-types'
 
 interface TerminalViewportProps {
@@ -31,7 +36,8 @@ export function TerminalViewport({
   }, [acceptsFileDrops])
 
   const handleDragEnterOrOver = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!acceptsFileDrops || !dragEventContainsFiles(event.dataTransfer)) return
+    const containsFiles = dragEventContainsFiles(event.dataTransfer)
+    if (!acceptsFileDrops || !containsFiles) return
     event.preventDefault()
     event.stopPropagation()
     event.dataTransfer.dropEffect = 'copy'
@@ -39,7 +45,8 @@ export function TerminalViewport({
   }
 
   const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!acceptsFileDrops || !dragEventContainsFiles(event.dataTransfer)) return
+    const containsFiles = dragEventContainsFiles(event.dataTransfer)
+    if (!acceptsFileDrops || !containsFiles) return
     event.preventDefault()
     event.stopPropagation()
     if (isDragEventInsideCurrentTarget(event)) return
@@ -47,11 +54,14 @@ export function TerminalViewport({
   }
 
   const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!acceptsFileDrops || !dragEventContainsFiles(event.dataTransfer)) return
+    const containsFiles = dragEventContainsFiles(event.dataTransfer)
+    if (!acceptsFileDrops || !containsFiles) return
     event.preventDefault()
     event.stopPropagation()
     setIsDragOver(false)
-    const pasteText = buildDroppedFilesPasteText(Array.from(event.dataTransfer.files))
+    const nativePaths = getNativeDroppedFilePaths(event.dataTransfer)
+    const pasteText = buildDroppedPathsPasteText(nativePaths)
+      ?? buildDroppedFilesPasteText(getDroppedFilesFromDataTransfer(event.dataTransfer))
     if (!pasteText) return
     onPasteText?.(activeInstanceId, pasteText)
   }
@@ -72,10 +82,10 @@ export function TerminalViewport({
         if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return
         onTerminalFocusChange?.(false)
       }}
-      onDragEnter={handleDragEnterOrOver}
-      onDragOver={handleDragEnterOrOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      onDragEnterCapture={handleDragEnterOrOver}
+      onDragOverCapture={handleDragEnterOrOver}
+      onDragLeaveCapture={handleDragLeave}
+      onDropCapture={handleDrop}
     >
       {!canStartTerminal ? (
         <div className="flex h-full items-center justify-center text-[12px] text-neutral-400 dark:text-neutral-500">

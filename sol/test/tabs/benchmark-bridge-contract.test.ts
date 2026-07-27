@@ -144,6 +144,16 @@ test('Sol multitab benchmark bridge is gated behind the test bridge flag', () =>
   assert.match(tabsContextSource, /window\.__browserShellBenchmark = bridge/)
   assert.match(tabsContextSource, /delete window\.__browserShellBenchmark/)
   assert.match(tabsContextSource, /openTabSet/)
+  assert.match(
+    tabsContextSource,
+    /reachedExpectedUrl = !expectedUrl \|\| wc\.url === expectedUrl[\s\S]*reachedExpectedUrl && !wc\.loading/,
+    'openTabSet must not treat the previous settled page as the requested navigation',
+  )
+  assert.match(
+    tabsContextSource,
+    /waitForBenchmarkTabLoad\(runtime, tabId, timeoutMs, expectedUrl\)/,
+    'openTabSet must pass each requested URL into its load readiness check',
+  )
   assert.match(tabsContextSource, /applyBenchmarkPermissionPolicy/)
   assert.match(tabsContextSource, /permissionPolicyResult/)
   assert.match(tabsContextSource, /forceNewActive/)
@@ -544,7 +554,7 @@ test('tab strip switch renders preserve unchanged slot entries', () => {
   assert.match(tabsContextSource, /tabSlots: stableTabSlots/)
   assert.match(
     tabsContextSource,
-    /const tabsFrameContextValue = useMemo<TabsFrameContextProps>\(\(\) => \(\{[\s\S]*?tabSlots: stableTabSlots/,
+    /const tabsFrameContextValue = useMemo<TabsFrameContextProps>\(\(\) => \(\{[\s\S]*?tabSlots: tabsFrameTabSlots/,
   )
   assert.match(tabsContextSource, /\.\.\.tabsBarActions/)
   assert.match(tabsBarSource, /allTabSlotEntriesRef/)

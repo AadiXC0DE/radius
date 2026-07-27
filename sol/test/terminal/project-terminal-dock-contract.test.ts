@@ -151,6 +151,10 @@ const viewRetentionPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-view-retention.ts',
 )
+const electronBrowserClientPath = join(
+  import.meta.dirname,
+  '../../../electron-dev/src/electron/shell/browser/electron_browser_client.cc',
+)
 
 test('project terminal dock remains a fullscreen chat bottom dock', async () => {
   const source = await readFile(dockPath, 'utf8')
@@ -225,6 +229,34 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
     `${xtermSource}\n${retentionSource}`,
     /fitAddon\.fit\(\)/,
     'terminal should not fit to every possible row because that can clip the prompt at the dock edge',
+  )
+})
+
+test('project terminal owns file drops before xterm child handlers can consume them', async () => {
+  const viewportSource = await readFile(viewportPath, 'utf8')
+
+  assert.match(viewportSource, /onDragEnterCapture=\{handleDragEnterOrOver\}/)
+  assert.match(viewportSource, /onDragOverCapture=\{handleDragEnterOrOver\}/)
+  assert.match(viewportSource, /onDragLeaveCapture=\{handleDragLeave\}/)
+  assert.match(viewportSource, /onDropCapture=\{handleDrop\}/)
+  assert.doesNotMatch(
+    viewportSource,
+    /\bon(?:DragEnter|DragOver|DragLeave|Drop)=/,
+    'terminal file drops must not depend on bubbling through xterm internals',
+  )
+})
+
+test('native file paths are exposed only to first-party Sol drop targets', async () => {
+  const source = await readFile(electronBrowserClientPath, 'utf8')
+
+  assert.match(source, /url\.SchemeIs\("sol"\)/)
+  for (const surface of ['chat', 'newtab', 'terminal', 'diffs', 'files']) {
+    assert.match(source, new RegExp(`host == "${surface}"`))
+  }
+  assert.match(
+    source,
+    /custom_data\[u"application\/x-sol-native-file-paths"\]/,
+    'the browser process must carry authoritative native paths through the trusted Sol-only drag payload',
   )
 })
 
@@ -449,7 +481,7 @@ test('project terminal split transfers the whole dock into the split tab', async
   )
   assert.match(
     runtimeSource,
-    /const splitUrl = buildSplitTabUrl\(rawValue\)[\s\S]*createInactiveTabForSplit\(splitUrl\)/,
+    /const splitUrl = buildSplitTabUrl\(rawValue\)[\s\S]*manager\.splitWithNewTab\(anchor, splitUrl[\s\S]*manager\.open\(splitUrl/,
     'all split-url entry points should pass through the fresh-terminal URL normalizer',
   )
   assert.match(

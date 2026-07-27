@@ -5,6 +5,7 @@ import { BrowserSplitLayout } from '@renderer/features/shell/components/browser-
 import { FindInPageSessionController } from '@renderer/features/shell/components/find-in-page-session-controller'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
 import { PasswordSavePromptOverlay } from '@renderer/features/passwords/components/password-save-prompt-overlay'
+import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 
 interface BrowserShellFrameShellProps {
   surface: BrowserShellFrameSurface
@@ -21,6 +22,14 @@ export const BrowserShellFrameShell = React.memo(function BrowserShellFrameShell
 }: BrowserShellFrameShellProps) {
   const { layout, splitTree } = surface
   const showSplit = layout.profileReady && layout.hasActiveSlot && splitTree.activeSlot
+  React.useLayoutEffect(() => {
+    if (window.browserShell?.isTestBridgeEnabled !== true) return
+    recordBenchmarkEvent('browserFrame.commit', {
+      hasActiveSlot: layout.hasActiveSlot,
+      htmlFullscreen: layout.htmlFullscreenWebContentsId !== null,
+      isSplit: layout.isSplit,
+    })
+  })
   return (
     <div
       className="browser-frame relative flex h-full w-full flex-col overflow-visible bg-transparent"
