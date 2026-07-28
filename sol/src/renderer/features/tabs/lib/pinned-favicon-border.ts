@@ -2,6 +2,12 @@ import { ensureFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 
 type FaviconEdge = 'bottom' | 'left' | 'right' | 'top'
 
+type SampledColor = {
+  blue: number
+  green: number
+  red: number
+}
+
 export type PinnedFaviconBorderColors = Record<FaviconEdge, string>
 
 const FAVICON_BORDER_SAMPLE_SIZE = 32
@@ -33,23 +39,35 @@ function getPixelSaturation(data: Uint8ClampedArray, index: number): number {
 function isColorfulPixel(data: Uint8ClampedArray, index: number): boolean {
   if (!isOpaquePixel(data, index)) return false
   const max = Math.max(data[index], data[index + 1], data[index + 2])
-  return getPixelSaturation(data, index) > 0.12 && max < 248
+  return getPixelSaturation(data, index) > 0.12 && max > 36 && max < 248
 }
 
 function toSoftBorderColor(red: number, green: number, blue: number): string {
-  const mixWithWhite = 0.34
-  const softRed = Math.round(red * (1 - mixWithWhite) + 255 * mixWithWhite)
-  const softGreen = Math.round(green * (1 - mixWithWhite) + 255 * mixWithWhite)
-  const softBlue = Math.round(blue * (1 - mixWithWhite) + 255 * mixWithWhite)
+  const max = Math.max(red, green, blue)
+  const min = Math.min(red, green, blue)
+  const saturation = max === 0 ? 0 : (max - min) / max
+  const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722
+  const targetLuminance = saturation < 0.12 ? 164 : 126
+  const liftToTarget = luminance < targetLuminance
+    ? (targetLuminance - luminance) / (255 - luminance)
+    : 0
+  const mixWithWhite = Math.max(0.34, liftToTarget)
+  const metallicTint = saturation < 0.12 ? 0.12 : 0
+  const liftedRed = red * (1 - mixWithWhite) + 255 * mixWithWhite
+  const liftedGreen = green * (1 - mixWithWhite) + 255 * mixWithWhite
+  const liftedBlue = blue * (1 - mixWithWhite) + 255 * mixWithWhite
+  const softRed = Math.round(liftedRed * (1 - metallicTint) + 191 * metallicTint)
+  const softGreen = Math.round(liftedGreen * (1 - metallicTint) + 203 * metallicTint)
+  const softBlue = Math.round(liftedBlue * (1 - metallicTint) + 219 * metallicTint)
   return `rgba(${softRed}, ${softGreen}, ${softBlue}, 0.88)`
 }
 
 function sampleAverageColor(
   imageData: ImageData,
   bounds: { maxX: number; maxY: number; minX: number; minY: number },
-  edge: FaviconEdge,
+  edge: FaviconEdge | null,
   colorfulOnly: boolean,
-): string | null {
+): SampledColor | null {
   const { data, width } = imageData
   const bandSize = Math.max(1, Math.ceil(Math.min(
     bounds.maxX - bounds.minX + 1,
@@ -62,8 +80,9 @@ function sampleAverageColor(
 
   for (let y = bounds.minY; y <= bounds.maxY; y += 1) {
     for (let x = bounds.minX; x <= bounds.maxX; x += 1) {
-      const inEdge =
-        edge === 'top'
+      const inEdge = edge === null
+        ? true
+        : edge === 'top'
           ? y <= bounds.minY + bandSize - 1
           : edge === 'right'
             ? x >= bounds.maxX - bandSize + 1
@@ -84,33 +103,19 @@ function sampleAverageColor(
   }
 
   if (weight === 0) return null
-  return toSoftBorderColor(red / weight, green / weight, blue / weight)
+  return {
+    blue: blue / weight,
+    green: green / weight,
+    red: red / weight,
+  }
 }
 
-function hasMeaningfulFaviconColor(
-  imageData: ImageData,
-  bounds: { maxX: number; maxY: number; minX: number; minY: number },
-): boolean {
-  const { data, width } = imageData
-  let opaqueWeight = 0
-  let colorfulWeight = 0
-
-  for (let y = bounds.minY; y <= bounds.maxY; y += 1) {
-    for (let x = bounds.minX; x <= bounds.maxX; x += 1) {
-      const index = (y * width + x) * 4
-      if (!isOpaquePixel(data, index)) continue
-
-      const alphaWeight = data[index + 3] / 255
-      opaqueWeight += alphaWeight
-      const maxChannel = Math.max(data[index], data[index + 1], data[index + 2])
-      if (getPixelSaturation(data, index) > 0.18 && maxChannel < 248) {
-        colorfulWeight += alphaWeight
-      }
-    }
-  }
-
-  if (opaqueWeight === 0) return false
-  return colorfulWeight >= 4 && colorfulWeight / opaqueWeight >= 0.08
+function shouldUseFaviconAccent(color: SampledColor): boolean {
+  const max = Math.max(color.red, color.green, color.blue)
+  const min = Math.min(color.red, color.green, color.blue)
+  const saturation = max === 0 ? 0 : (max - min) / max
+  const luminance = color.red * 0.2126 + color.green * 0.7152 + color.blue * 0.0722
+  return saturation < 0.12 || luminance < 82
 }
 
 async function sampleFaviconBorderColors(src: string): Promise<PinnedFaviconBorderColors | null> {
@@ -145,11 +150,19 @@ async function sampleFaviconBorderColors(src: string): Promise<PinnedFaviconBord
   }
 
   if (bounds.maxX < bounds.minX || bounds.maxY < bounds.minY) return null
-  if (!hasMeaningfulFaviconColor(imageData, bounds)) return null
 
-  const edgeColor = (edge: FaviconEdge) =>
-    sampleAverageColor(imageData, bounds, edge, true) ??
-    sampleAverageColor(imageData, bounds, edge, false)
+  const faviconAccent = sampleAverageColor(imageData, bounds, null, true)
+
+  const edgeColor = (edge: FaviconEdge) => {
+    const colorfulEdge = sampleAverageColor(imageData, bounds, edge, true)
+    const sampledEdge = colorfulEdge ?? sampleAverageColor(imageData, bounds, edge, false)
+    if (!sampledEdge) return null
+
+    const color = !colorfulEdge && faviconAccent && shouldUseFaviconAccent(sampledEdge)
+      ? faviconAccent
+      : sampledEdge
+    return toSoftBorderColor(color.red, color.green, color.blue)
+  }
 
   const top = edgeColor('top')
   const right = edgeColor('right')
