@@ -189,6 +189,8 @@ const TABS_SECTION_CHROME_AFTER_PROJECTS_PX =
   PROJECTS_PINNED_GROUP_BOUNDARY_HEIGHT_PX +
   TABS_SECTION_HEADER_HEIGHT_PX +
   SIDEBAR_LAYOUT_METRICS.listGap * 2
+const PROJECTS_TABS_BOUNDARY_RUNTIME_ROW_KEY = 'section-chrome:projects-tabs-boundary'
+const TABS_HEADER_RUNTIME_ROW_KEY = 'section-chrome:tabs-header'
 
 const SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR = [
   'button',
@@ -487,6 +489,13 @@ function separatePinnedGroupLayout(input: {
     ordinaryRows: shiftedOrdinaryRows,
     projectRows,
   }
+}
+
+function sidebarLayoutRowsBottom(rows: SidebarRenderRows): number {
+  return rows.reduce(
+    (bottom, row) => Math.max(bottom, row.layout.top + row.layout.height),
+    0,
+  )
 }
 
 function resolvePinnedGroupEntryOrder(
@@ -1742,19 +1751,23 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     ),
     [pinnedGroupBaseSectionByGroupId, pinnedGroupBaseSidebarSlots],
   )
-  const pinnedGroupBaseLayout = useMemo(
+  const separatedPinnedGroupBaseLayout = useMemo(
     () => separatePinnedGroupLayout({
       layout: rawPinnedGroupBaseLayout,
       ordinaryGroupIds: new Set(stateOrdinaryPinnedTabGroups.map((group) => group.id)),
       projectsCollapsed: projectsSectionCollapsed,
       projectsEmpty: stateProjectPinnedTabGroups.length === 0,
-    }).layout,
+    }),
     [
       projectsSectionCollapsed,
       rawPinnedGroupBaseLayout,
       stateOrdinaryPinnedTabGroups,
       stateProjectPinnedTabGroups.length,
     ],
+  )
+  const pinnedGroupBaseLayout = separatedPinnedGroupBaseLayout.layout
+  const pinnedGroupBaseProjectRowsBottom = sidebarLayoutRowsBottom(
+    separatedPinnedGroupBaseLayout.projectRows,
   )
   const previewPinnedTabGroups = useMemo(() => {
     return benchmarkTime(
@@ -2296,6 +2309,23 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       normalGroups: statePinnedTabGroups,
       pinningPreviewTabId: null,
       pinningPreviewTabIsGrouped: false,
+      projectLayoutSnapshot: (layout) => {
+        const separated = separatePinnedGroupLayout({
+          layout,
+          ordinaryGroupIds: new Set(stateOrdinaryPinnedTabGroups.map((group) => group.id)),
+          projectsCollapsed: projectsSectionCollapsed,
+          projectsEmpty: stateProjectPinnedTabGroups.length === 0,
+        })
+        const projectChromeOffsetY =
+          sidebarLayoutRowsBottom(separated.projectRows) - pinnedGroupBaseProjectRowsBottom
+        return {
+          layout: separated.layout,
+          supplementalTransforms: new Map([
+            [PROJECTS_TABS_BOUNDARY_RUNTIME_ROW_KEY, { y: projectChromeOffsetY }],
+            [TABS_HEADER_RUNTIME_ROW_KEY, { y: projectChromeOffsetY }],
+          ]),
+        }
+      },
       sectionByGroupId: pinnedGroupBaseSectionByGroupId,
       shouldUsePinnedPreviewPlaceholder: false,
       sourceGroupBelongsToNormalLayout: sourceGroupBelongsToPinnedLayout,
@@ -2303,10 +2333,14 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     })
   }, [
     pinnedGroupBaseLayout,
+    pinnedGroupBaseProjectRowsBottom,
     pinnedGroupBaseSectionByGroupId,
     pinnedGroupBaseTabSlotEntries,
+    projectsSectionCollapsed,
     sidebarTabGroups,
+    stateOrdinaryPinnedTabGroups,
     statePinnedTabGroups,
+    stateProjectPinnedTabGroups.length,
     tabById,
     tabSlotEntries,
   ])
@@ -2594,6 +2628,23 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         })
       }
     }
+    const previousPinnedGroupsHeightPx =
+      pinnedGroupsRuntimeHeightRef.current ?? pinnedGroupsModelGeometryRef.current.heightPx
+    const nextPinnedGroupsHeightPx =
+      runtimeCommand.containerHeightPx ?? pinnedGroupsModelGeometryRef.current.heightPx
+    const sourceIsProjectGroup = Boolean(
+      next.sourceGroupId &&
+      stateProjectPinnedTabGroups.some((group) => group.id === next.sourceGroupId),
+    )
+    // A project-source cross-section handoff changes the section's flow height
+    // in the same frame. Animating its projection transforms from the old
+    // value leaves the Projects/Tabs chrome and normal rows at stale visual
+    // coordinates inside an already-resized container. Apply that one
+    // cross-section geometry transition atomically; same-section reorders and
+    // Tabs -> Projects entry keep their normal transform easing.
+    const animateRuntimeProjection = !(
+      sourceIsProjectGroup && previousPinnedGroupsHeightPx !== nextPinnedGroupsHeightPx
+    )
     setPinnedGroupsRuntimeGeometry(runtimeCommand.containerHeightPx ?? null)
 
     if (dragDebugEnabled) {
@@ -2631,6 +2682,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       runtimeCommand,
       sidebarRowElementRefs.current,
       sidebarRuntimeTransformFrameRef.current,
+      { animate: animateRuntimeProjection },
     )
     if (dragDebugEnabled && runtimeCommand.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY)) {
       window.requestAnimationFrame(() => {
@@ -2662,6 +2714,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     normalTabsScrolledUnderFooter,
     setPinnedGroupsRuntimeGeometry,
     sidebarRowElementRefs,
+    stateProjectPinnedTabGroups,
     updatePendingGroupDropCommitIntent,
   ])
   const updateSidebarRuntimeReorderPreview = useCallback((next: SidebarPendingGroupDropProjection | null) => {
@@ -2907,6 +2960,20 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       sidebarRowElementRefs.current.set(SIDEBAR_FOOTER_RUNTIME_ROW_KEY, element)
     } else {
       sidebarRowElementRefs.current.delete(SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
+    }
+  }, [sidebarRowElementRefs])
+  const setProjectsTabsBoundaryElement = useCallback((element: HTMLLIElement | null) => {
+    if (element) {
+      sidebarRowElementRefs.current.set(PROJECTS_TABS_BOUNDARY_RUNTIME_ROW_KEY, element)
+    } else {
+      sidebarRowElementRefs.current.delete(PROJECTS_TABS_BOUNDARY_RUNTIME_ROW_KEY)
+    }
+  }, [sidebarRowElementRefs])
+  const setTabsHeaderElement = useCallback((element: HTMLLIElement | null) => {
+    if (element) {
+      sidebarRowElementRefs.current.set(TABS_HEADER_RUNTIME_ROW_KEY, element)
+    } else {
+      sidebarRowElementRefs.current.delete(TABS_HEADER_RUNTIME_ROW_KEY)
     }
   }, [sidebarRowElementRefs])
   const previousPinnedGroupsDividerDebugRef = useRef<{
@@ -4010,7 +4077,11 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     }
 
     const rowRefKeys = [...sidebarRowElementRefs.current.keys()]
-      .filter((key) => key !== SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
+      .filter((key) => (
+        key !== SIDEBAR_FOOTER_RUNTIME_ROW_KEY &&
+        key !== PROJECTS_TABS_BOUNDARY_RUNTIME_ROW_KEY &&
+        key !== TABS_HEADER_RUNTIME_ROW_KEY
+      ))
       .sort()
     const expectedRowKeys = [...renderRows, ...renderedPinnedGroupRows].map((row) => row.renderKey)
     const missingRowRefs = expectedRowKeys
@@ -4414,6 +4485,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
               />
             )}
             <li
+              ref={setProjectsTabsBoundaryElement}
               className="tabs-sidebar__projects-pinned-groups-boundary"
               data-projects-collapsed={projectsSectionCollapsed ? 'true' : 'false'}
               aria-hidden="true"
@@ -4421,6 +4493,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
             <TabsSidebarTabsHeader
               clearDisabled={clearingTabs || clearableTabsSectionTabIds.length === 0}
               clearingTabs={clearingTabs}
+              headerRef={setTabsHeaderElement}
               onClear={handleClearTabs}
             />
             <TabsSidebarRows

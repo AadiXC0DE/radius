@@ -38,25 +38,32 @@ function clearProjectionTransform(element: HTMLElement) {
   delete element.dataset.sidebarRuntimeProjectionTransform
 }
 
-function applyRuntimeProjectionTransform(element: HTMLElement, transform: string) {
+function applyRuntimeProjectionTransform(
+  element: HTMLElement,
+  transform: string,
+  animate: boolean,
+) {
   delete element.dataset.sidebarProjectionCleanupToken
   element.dataset.sidebarProjectionTransform = 'true'
   element.dataset.sidebarRuntimeProjectionTransform = 'true'
   element.style.setProperty('will-change', 'transform')
-  if (shouldAnimateRuntimeProjectionTransform()) {
+  if (animate && shouldAnimateRuntimeProjectionTransform()) {
     element.style.setProperty('transition', RUNTIME_PROJECTION_TRANSITION, 'important')
   } else {
-    element.style.removeProperty('transition')
+    for (const animation of element.getAnimations?.() ?? []) {
+      animation.cancel()
+    }
+    element.style.setProperty('transition', 'none', 'important')
   }
   element.style.transform = transform
 }
 
-function releaseRuntimeProjectionTransform(element: HTMLElement) {
+function releaseRuntimeProjectionTransform(element: HTMLElement, animate: boolean) {
   if (element.dataset.sidebarRuntimeProjectionTransform !== 'true') {
     clearProjectionTransform(element)
     return
   }
-  if (!shouldAnimateRuntimeProjectionTransform()) {
+  if (!animate || !shouldAnimateRuntimeProjectionTransform()) {
     clearProjectionTransform(element)
     return
   }
@@ -112,7 +119,9 @@ export function applySidebarRuntimeTransformCommandFrame(
   command: SidebarRuntimeTransformCommand,
   rowElements: ReadonlyMap<string, HTMLElement>,
   previousTransforms: Map<string, string>,
+  options: { animate?: boolean } = {},
 ): Map<string, string> {
+  const animate = options.animate ?? true
   const nextTransforms = new Map<string, string>()
 
   for (const [rowKey, transform] of command.transforms) {
@@ -120,7 +129,7 @@ export function applySidebarRuntimeTransformCommandFrame(
     if (!element) continue
     nextTransforms.set(rowKey, transform)
     if (previousTransforms.get(rowKey) === transform) continue
-    applyRuntimeProjectionTransform(element, transform)
+    applyRuntimeProjectionTransform(element, transform, animate)
     recordSidebarDragPerformanceCounter('runtimeTransformWrites')
   }
 
@@ -128,7 +137,7 @@ export function applySidebarRuntimeTransformCommandFrame(
     if (nextTransforms.has(rowKey)) continue
     const element = rowElements.get(rowKey)
     if (!element) continue
-    releaseRuntimeProjectionTransform(element)
+    releaseRuntimeProjectionTransform(element, animate)
     recordSidebarDragPerformanceCounter('runtimeTransformClears')
   }
 

@@ -1269,6 +1269,32 @@ test('runtime transform command application diffs writes and clears', () => {
   assert.equal(activeTransforms.has('missing-row'), false)
 })
 
+test('runtime transform commands can apply cross-section geometry atomically', () => {
+  const row = fakeTransformElement()
+  const rowElements = new Map<string, HTMLElement>([['row', row]])
+  let activeTransforms = new Map<string, string>()
+
+  activeTransforms = applySidebarRuntimeTransformCommandFrame({
+    groupBackgroundHeights: new Map(),
+    targetLayout: null,
+    transforms: new Map([['row', 'translate3d(0, -38px, 0)']]),
+  }, rowElements, activeTransforms, { animate: false })
+
+  assert.equal(row.style.transform, 'translate3d(0, -38px, 0)')
+  assert.ok(row.style.setProperties.some(([name, value, priority]) =>
+    name === 'transition' && value === 'none' && priority === 'important',
+  ))
+
+  activeTransforms = applySidebarRuntimeTransformCommandFrame({
+    groupBackgroundHeights: new Map(),
+    targetLayout: null,
+    transforms: new Map(),
+  }, rowElements, activeTransforms, { animate: false })
+
+  assert.equal(row.style.transform, undefined)
+  assert.equal(activeTransforms.size, 0)
+})
+
 test('source placeholders and phantom rows participate in the same layout snapshot', () => {
   const result = layout(
     [entry(1), entry(3)],

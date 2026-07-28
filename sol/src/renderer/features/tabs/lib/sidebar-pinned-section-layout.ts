@@ -286,6 +286,26 @@ export function isClientPointInsideSidebarPinnedDropZone(
   )
 }
 
+export function resolveSidebarPinnedGroupInteractionDropZoneRect(input: {
+  frozenRect: SidebarPinnedDropZoneRect | null
+  liveRect: SidebarPinnedDropZoneRect | null
+  pendingTargetGroupId: string | null
+  sourcePinnedGroup: boolean
+}): SidebarPinnedDropZoneRect | null {
+  // A pinned-group source can remove one row from the section while it is
+  // projected outside. The gesture-frozen rect is correct while membership is
+  // inside a group, but after exit its bottom remains one row too low and makes
+  // reverse-direction re-entry trigger below the visible section boundary.
+  if (
+    input.sourcePinnedGroup &&
+    input.pendingTargetGroupId === null &&
+    input.liveRect
+  ) {
+    return input.liveRect
+  }
+  return input.frozenRect ?? input.liveRect
+}
+
 export function shouldPrioritizePinnedGroupReorderInPinnedArea(input: {
   groupDropZoneRect: DOMRect | null
   groupPinned: boolean

@@ -53,6 +53,7 @@ type TabsSidebarProjectsHeaderProps = {
 type TabsSidebarTabsHeaderProps = {
   clearDisabled: boolean
   clearingTabs: boolean
+  headerRef?: Ref<HTMLLIElement>
   onClear: () => void
 }
 
@@ -203,10 +204,11 @@ export function TabsSidebarProjectsHeader({
 export function TabsSidebarTabsHeader({
   clearDisabled,
   clearingTabs,
+  headerRef,
   onClear,
 }: TabsSidebarTabsHeaderProps) {
   return (
-    <li className="tabs-sidebar__tabs-header">
+    <li ref={headerRef} className="tabs-sidebar__tabs-header">
       <span className="tabs-sidebar__tabs-header-title">Tabs</span>
       <button
         type="button"

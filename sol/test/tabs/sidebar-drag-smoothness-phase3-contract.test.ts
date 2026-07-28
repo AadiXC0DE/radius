@@ -232,6 +232,90 @@ test('pinned-group drag scene prepares transform-only group insertion targets', 
   assert.ok(command.runtimeCommand.transforms.size > 0)
 })
 
+test('pinned project-group runtime height preserves inline Tabs section chrome', () => {
+  const project = {
+    ...group('project', [2]),
+    kind: 'project-chat' as const,
+    pinned: true,
+    projectId: '/tmp/project',
+  }
+  const projectChromeHeight = 38
+  const boundaryKey = 'section-chrome:projects-tabs-boundary'
+  const tabsHeaderKey = 'section-chrome:tabs-header'
+  const rawBaseLayout = layout([entry(2)], [project])
+  const baseProjectRowsBottom = rawBaseLayout.totalHeight
+  const projectLayoutSnapshot = (snapshot: ReturnType<typeof layout>) => {
+    const projectChromeOffsetY = snapshot.totalHeight - baseProjectRowsBottom
+    return {
+      layout: {
+        ...snapshot,
+        totalHeight: snapshot.totalHeight + projectChromeHeight,
+      },
+      supplementalTransforms: new Map([
+        [boundaryKey, { y: projectChromeOffsetY }],
+        [tabsHeaderKey, { y: projectChromeOffsetY }],
+      ]),
+    }
+  }
+  const baseLayout = projectLayoutSnapshot(rawBaseLayout).layout
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: null,
+    },
+    baseLayout,
+    dragSourceGroupPlaceholder: null,
+    entries: [entry(2), entry(1)],
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    layoutScope: 'pinned-groups',
+    normalGroups: [project],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    projectLayoutSnapshot,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: [project],
+  })
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'up' as const,
+        kind: 'insideGroup' as const,
+        sourceGroupId: null,
+        targetGroupId: 'project',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'project',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+  }
+
+  const command = resolvePreparedSidebarDragTargetCommand(transaction, target)
+
+  assert.ok(command)
+  assert.equal(command.runtimeCommand.containerHeightPx, baseLayout.totalHeight + 38)
+  assert.equal(
+    command.runtimeCommand.transforms.get('group-spacer:project'),
+    'translate3d(0, 38px, 0)',
+  )
+  assert.equal(
+    command.runtimeCommand.transforms.get(boundaryKey),
+    'translate3d(0, 38px, 0)',
+  )
+  assert.equal(
+    command.runtimeCommand.transforms.get(tabsHeaderKey),
+    'translate3d(0, 38px, 0)',
+  )
+})
+
 test('pinned project groups accept a validated section-aware live order index', () => {
   const sol = {
     ...group('sol', [1, 2, 3]),
@@ -441,7 +525,10 @@ test('cross-section preview merges target insertion with source vacancy atomical
   ])
   assert.equal(merged.containerHeightPx, pinnedBaseLayout.totalHeight + 38)
   assert.deepEqual(merged.targetLayout, targetCommand.runtimeCommand.targetLayout)
-  assert.equal(merged.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY), false)
+  assert.equal(
+    merged.transforms.get(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
+    'translate3d(0, -38px, 0)',
+  )
 })
 
 test('cross-section source shrink is projected from pinned groups into normal groups', () => {
@@ -513,7 +600,10 @@ test('cross-section source shrink is projected from pinned groups into normal gr
   ])
   assert.equal(merged.containerHeightPx, pinnedBaseLayout.totalHeight - 38)
   assert.deepEqual(merged.targetLayout, targetCommand.runtimeCommand.targetLayout)
-  assert.equal(merged.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY), false)
+  assert.equal(
+    merged.transforms.get(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
+    'translate3d(0, 38px, 0)',
+  )
 })
 
 test('last-tab cross-section removal stays on the structural fallback', () => {

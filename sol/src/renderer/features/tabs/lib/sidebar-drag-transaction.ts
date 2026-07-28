@@ -68,6 +68,11 @@ export type SidebarDragTransactionActiveDrag = {
 
 export type SidebarDragTransactionLayoutScope = 'normal' | 'pinned-groups'
 
+export type SidebarDragProjectedLayoutSnapshot<TabEntry extends { slotId: string }> = {
+  layout: SidebarLayoutSnapshot<TabEntry>
+  supplementalTransforms?: ReadonlyMap<string, { y: number }>
+}
+
 export type PreparedSidebarDragTransaction<TabEntry extends { slotId: string }> = {
   activeDrag: SidebarDragTransactionActiveDrag
   baseLayout: SidebarLayoutSnapshot<TabEntry>
@@ -80,6 +85,10 @@ export type PreparedSidebarDragTransaction<TabEntry extends { slotId: string }> 
   normalGroups: readonly TabGroup[]
   pinningPreviewTabId: number | null
   pinningPreviewTabIsGrouped: boolean
+  /** Projects raw row layout into the same visual coordinate space as baseLayout. */
+  projectLayoutSnapshot?: (
+    layout: SidebarLayoutSnapshot<TabEntry>,
+  ) => SidebarDragProjectedLayoutSnapshot<TabEntry>
   sectionByGroupId: ReadonlyMap<string, SidebarGroupSectionModel>
   shouldUsePinnedPreviewPlaceholder: boolean
   sourceGroupBelongsToNormalLayout: boolean
@@ -165,8 +174,10 @@ function runtimeTransformY(transform: string): number | null {
 /**
  * A cross-section tab drag has one logical preview but two layout surfaces:
  * the source surface vacates the row while the target surface opens it. Merge
- * those prepared commands before mutating the DOM so shared rows (notably the
- * inline footer) receive the net displacement exactly once.
+ * those prepared commands before mutating the DOM so shared rows receive the
+ * net displacement exactly once. Pinned-group commands omit the inline footer
+ * because their container-height override already moves it through layout;
+ * only the transform-projected normal surface compensates the footer.
  */
 export function mergeSidebarRuntimeTransformCommands(
   commands: readonly SidebarRuntimeTransformCommand[],
@@ -554,12 +565,16 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
     projectedPlaceholderGroup,
     pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
   )
-  const projectedLayout = buildSidebarLayoutSnapshot({
+  const rawProjectedLayout = buildSidebarLayoutSnapshot({
     hoverInsertionState: transaction.hoverInsertionState,
     pendingGroupDrop,
     sectionByGroupId: transaction.sectionByGroupId,
     slots: projectedSlots,
   })
+  const projectedLayoutSnapshot = transaction.projectLayoutSnapshot
+    ? transaction.projectLayoutSnapshot(rawProjectedLayout)
+    : { layout: rawProjectedLayout }
+  const projectedLayout = projectedLayoutSnapshot.layout
   const skippedMotionKeys = buildSkippedMotionKeys({
     blockReorderPreviewState,
     pendingGroupDrop,
@@ -574,7 +589,24 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
   )) {
     return null
   }
-  const footerTransformY = projectedLayout.totalHeight - transaction.baseLayout.totalHeight
+  const footerTransformY = transaction.layoutScope === 'pinned-groups'
+    ? null
+    : projectedLayout.totalHeight - transaction.baseLayout.totalHeight
+  const rowProjection = buildSidebarRowTransformProjection({
+    base: transaction.baseLayout,
+    projected: projectedLayout,
+    skippedMotionKeys,
+  })
+  const supplementalTransforms = projectedLayoutSnapshot.supplementalTransforms ?? new Map()
+  const projection = supplementalTransforms.size === 0
+    ? rowProjection
+    : {
+        active: rowProjection.active || [...supplementalTransforms.values()].some(({ y }) => Math.abs(y) >= 0.5),
+        transforms: new Map([
+          ...rowProjection.transforms,
+          ...[...supplementalTransforms].filter(([, { y }]) => Math.abs(y) >= 0.5),
+        ]),
+      }
   return {
     containerHeightPx:
       transaction.layoutScope === 'pinned-groups' ? projectedLayout.totalHeight : null,
@@ -584,11 +616,7 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
       projectedLayout,
       pendingGroupDrop,
     ),
-    projection: buildSidebarRowTransformProjection({
-      base: transaction.baseLayout,
-      projected: projectedLayout,
-      skippedMotionKeys,
-    }),
+    projection,
     targetLayout: pendingTargetsTransactionLayout
       ? resolvePendingDropTargetLayout(projectedLayout, pendingGroupDrop)
       : null,

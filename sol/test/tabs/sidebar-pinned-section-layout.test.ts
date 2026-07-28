@@ -15,6 +15,7 @@ import {
   isSidebarPinnedGroupSourceExitActive,
   prepareSidebarPinnedTargetTable,
   resolvePreparedSidebarPinnedTarget,
+  resolveSidebarPinnedGroupInteractionDropZoneRect,
   resolveSidebarPinnedGroupReorderTargetIndex,
   resolveSidebarPinnedGroupBottomDropTarget,
   resolveSidebarPinnedGroupReleasePendingDrop,
@@ -826,6 +827,39 @@ test('pinned group source exit boundary ignores section spacer and padding', () 
       zone,
     ),
     true,
+  )
+})
+
+test('pinned group source re-entry follows the live projected section after exit', () => {
+  const frozenRect = rect(75, 285)
+  const liveRect = rect(75, 247)
+
+  assert.equal(
+    resolveSidebarPinnedGroupInteractionDropZoneRect({
+      frozenRect,
+      liveRect,
+      pendingTargetGroupId: null,
+      sourcePinnedGroup: true,
+    }),
+    liveRect,
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupInteractionDropZoneRect({
+      frozenRect,
+      liveRect,
+      pendingTargetGroupId: 'project-group',
+      sourcePinnedGroup: true,
+    }),
+    frozenRect,
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupInteractionDropZoneRect({
+      frozenRect,
+      liveRect,
+      pendingTargetGroupId: null,
+      sourcePinnedGroup: false,
+    }),
+    frozenRect,
   )
 })
 

@@ -64,6 +64,7 @@ import {
   isSidebarPinnedBoundaryActive,
   isSidebarPinnedDropLeadingEdgeActive,
   isSidebarPinnedGroupSourceExitActive,
+  resolveSidebarPinnedGroupInteractionDropZoneRect,
   resolveSidebarPinnedGroupReleasePendingDrop,
   resolveSidebarPinnedGroupBottomDropTarget,
   shouldPreferSidebarPinnedGroupBottomDropTarget,
@@ -482,16 +483,26 @@ export function handleSidebarTabPointerMove(
   if (!current.pinnedGroupDropZoneRect && livePinnedGroupDropZoneRect) {
     current.pinnedGroupDropZoneRect = cloneDropZoneRect(livePinnedGroupDropZoneRect)
   }
-  const pinnedGroupDropZoneRect = current.pinnedGroupDropZoneRect
   const pointer = { clientX: event.clientX, clientY: event.clientY }
-  const pendingPinnedGroupMembership =
-    pendingGroupDropRef.current?.tabId === current.tabId &&
-    pendingGroupDropRef.current.targetGroupId &&
-    isPreparedSidebarDragGroupPinned(dragRuntime, pendingGroupDropRef.current.targetGroupId)
-      ? pendingGroupDropRef.current
-      : null
+  const activePendingGroupDrop = pendingGroupDropRef.current?.tabId === current.tabId
+    ? pendingGroupDropRef.current
+    : null
   const sourcePinnedGroup =
     isPreparedSidebarDragGroupPinned(dragRuntime, current.sourceGroupId)
+  const pendingTargetGroupId = activePendingGroupDrop
+    ? activePendingGroupDrop.targetGroupId
+    : current.sourceGroupId
+  const pinnedGroupDropZoneRect = resolveSidebarPinnedGroupInteractionDropZoneRect({
+    frozenRect: current.pinnedGroupDropZoneRect,
+    liveRect: livePinnedGroupDropZoneRect,
+    pendingTargetGroupId,
+    sourcePinnedGroup,
+  })
+  const pendingPinnedGroupMembership =
+    activePendingGroupDrop?.targetGroupId &&
+    isPreparedSidebarDragGroupPinned(dragRuntime, activePendingGroupDrop.targetGroupId)
+      ? activePendingGroupDrop
+      : null
   const sourcePinnedGroupExitActive = isSidebarPinnedGroupSourceExitActive(
     {
       clientX: event.clientX,
@@ -2375,8 +2386,19 @@ export async function handleSidebarTabPointerEnd(
         y: releasedPinnedBoundaryRect.top,
       }
     : null
-  const releasedPinnedGroupDropZoneRect =
-    current.pinnedGroupDropZoneRect ?? cloneDropZoneRect(releasedLivePinnedGroupDropZoneRect)
+  const releaseSourcePinnedGroup =
+    current.sourceGroupId
+      ? tabGroups.find((group) => group.id === current.sourceGroupId)?.pinned === true
+      : false
+  const releasePendingTargetGroupId = releasePreviewPendingGroupDrop
+    ? releasePreviewPendingGroupDrop.targetGroupId
+    : current.sourceGroupId
+  const releasedPinnedGroupDropZoneRect = resolveSidebarPinnedGroupInteractionDropZoneRect({
+    frozenRect: current.pinnedGroupDropZoneRect,
+    liveRect: releasedLivePinnedGroupDropZoneRect,
+    pendingTargetGroupId: releasePendingTargetGroupId,
+    sourcePinnedGroup: releaseSourcePinnedGroup,
+  })
   const releasePendingPinnedGroupMembership =
     releasePreviewPendingGroupDrop &&
     releasePreviewPendingGroupDrop.targetGroupId &&
@@ -2386,10 +2408,6 @@ export async function handleSidebarTabPointerEnd(
     )
       ? releasePreviewPendingGroupDrop
       : null
-  const releaseSourcePinnedGroup =
-    current.sourceGroupId
-      ? tabGroups.find((group) => group.id === current.sourceGroupId)?.pinned === true
-      : false
   const releasedPinnedGroupSourceExitActive = isSidebarPinnedGroupSourceExitActive(
     {
       clientX: event.clientX,
