@@ -276,7 +276,6 @@ function bootShellMarkup(
     + `<div class="absolute inset-y-0 left-0 min-w-0 overflow-hidden" style="right:0px">`
     + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup() : ''}</div>`
     + `<div data-chat-input-frame="" class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 pt-4" style="bottom:0px">`
-    + `<div aria-hidden="true" data-chat-input-frame-underlay="" class="pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#000000] top-[24px]"></div>`
     + composerCardMarkup(presentationSeed)
     + (startSurface ? startProjectControlsMarkup() : '')
     + `</div>`

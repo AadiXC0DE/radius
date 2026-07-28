@@ -51,6 +51,10 @@ const chatInternalPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/chat/main.tsx',
 )
+const chatBootShellPath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/chat/boot-shell.ts',
+)
 const splitCellPath = join(
   import.meta.dirname,
   '../../src/renderer/features/shell/components/browser-split-cell.tsx',
@@ -87,16 +91,6 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
     source,
     /const inputFrameClassName = isFullscreen\s+\? `pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 \$\{compactInputGap \? 'pt-1' : 'pt-4'\}`\s+: 'relative w-full shrink-0'/,
     'fullscreen should float the input frame with transparent top padding while docked stays full-width',
-  )
-  assert.match(
-    source,
-    /data-chat-input-frame-underlay=""/,
-    'fullscreen should render an opaque underlay below the composer top edge',
-  )
-  assert.match(
-    source,
-    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#000000\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
-    'the fullscreen input underlay should match the composer width, keep the scrollbar lane visible, and start below the frame top padding',
   )
   assert.match(
     source,
@@ -145,9 +139,23 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
 })
 
-test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
-  const [layoutSource, shellSource, helpersSource, cssSource] = await Promise.all([
+test('fullscreen composers do not mask transcript content with an opaque underlay', async () => {
+  const [layoutSource, bootShellSource] = await Promise.all([
     readFile(layoutPath, 'utf8'),
+    readFile(chatBootShellPath, 'utf8'),
+  ])
+
+  for (const source of [layoutSource, bootShellSource]) {
+    assert.doesNotMatch(
+      source,
+      /data-chat-input-frame-underlay/,
+      'fullscreen should not paint an opaque composer underlay over transcript content',
+    )
+  }
+})
+
+test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
+  const [shellSource, helpersSource, cssSource] = await Promise.all([
     readFile(chatPageShellPath, 'utf8'),
     readFile(chatSurfaceHelpersPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
@@ -157,11 +165,6 @@ test('fullscreen chat dark mode uses a black canvas with the lighter composer su
     shellSource,
     /className=\{`relative h-full w-full overflow-hidden bg-\[#fffefe\] dark:bg-\[#000000\]/,
     'ChatPageShell should use a black dark-mode canvas',
-  )
-  assert.match(
-    layoutSource,
-    /dark:bg-\[#000000\]/,
-    'the fullscreen input underlay should not reintroduce the old tinted dark canvas',
   )
   assert.match(
     helpersSource,
