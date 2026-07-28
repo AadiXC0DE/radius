@@ -4418,29 +4418,59 @@ html, body, #app {
   box-shadow: var(--tabs-sidebar-active-shadow);
 }
 
-.tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true'] {
+.tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true'],
+.horizontal-pinned-tab[data-active='true'][data-favicon-border='true'] {
+  --tabs-pinned-active-glow-color:
+    color-mix(
+      in srgb,
+      var(--tabs-sidebar-pinned-active-border-top) 48%,
+      var(--tabs-sidebar-pinned-active-border-bottom)
+    );
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.76), rgba(255, 255, 255, 0.44)) border-box,
+    linear-gradient(
+      118deg,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(255, 255, 255, 0.36) 24%,
+      rgba(15, 23, 42, 0.2) 42%,
+      rgba(255, 255, 255, 0.92) 51%,
+      rgba(255, 255, 255, 0.24) 68%,
+      rgba(15, 23, 42, 0.14) 100%
+    ) border-box,
     conic-gradient(
       from -45deg,
-      var(--tabs-sidebar-pinned-active-border-top),
-      var(--tabs-sidebar-pinned-active-border-right),
-      var(--tabs-sidebar-pinned-active-border-bottom),
-      var(--tabs-sidebar-pinned-active-border-left),
-      var(--tabs-sidebar-pinned-active-border-top)
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-top) 84%, white) 0deg,
+      var(--tabs-sidebar-pinned-active-border-top) 48deg,
+      var(--tabs-sidebar-pinned-active-border-right) 90deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-right) 78%, #0f172a) 122deg,
+      var(--tabs-sidebar-pinned-active-border-bottom) 174deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-bottom) 76%, white) 218deg,
+      var(--tabs-sidebar-pinned-active-border-left) 278deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-left) 80%, #0f172a) 318deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-top) 84%, white) 360deg
     ) border-box;
+  background-blend-mode: soft-light, normal;
   border-color: transparent;
-  border-width: var(--tabs-sidebar-pinned-active-border-width);
 }
 
-.tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true']::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: calc(
+.tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true'] {
+  --tabs-pinned-active-inner-radius: calc(
     var(--tabs-sidebar-pinned-radius) -
     var(--tabs-sidebar-pinned-active-border-width)
   );
+  border-width: var(--tabs-sidebar-pinned-active-border-width);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.16),
+    0 0 0 0.5px rgba(255, 255, 255, 0.5),
+    0 0 9px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 28%, transparent),
+    0 5px 16px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 16%, transparent);
+}
+
+.tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true']::before,
+.horizontal-pinned-tab[data-active='true'][data-favicon-border='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--tabs-pinned-active-inner-radius);
   background: #ffffff;
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.14);
@@ -4448,22 +4478,66 @@ html, body, #app {
   z-index: 0;
 }
 
-:root.dark .tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true'] {
+.tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true']::after,
+.horizontal-pinned-tab[data-active='true'][data-favicon-border='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  border-right-color: rgba(15, 23, 42, 0.1);
+  border-bottom-color: rgba(15, 23, 42, 0.16);
+  border-radius: var(--tabs-pinned-active-inner-radius);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.38),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.08);
+  pointer-events: none;
+  z-index: 2;
+}
+
+:root.dark .tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true'],
+:root.dark .horizontal-pinned-tab[data-active='true'][data-favicon-border='true'] {
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.32)) border-box,
+    linear-gradient(
+      118deg,
+      rgba(255, 255, 255, 0.82) 0%,
+      rgba(255, 255, 255, 0.18) 24%,
+      rgba(0, 0, 0, 0.46) 42%,
+      rgba(255, 255, 255, 0.72) 51%,
+      rgba(255, 255, 255, 0.1) 68%,
+      rgba(0, 0, 0, 0.38) 100%
+    ) border-box,
     conic-gradient(
       from -45deg,
-      var(--tabs-sidebar-pinned-active-border-top),
-      var(--tabs-sidebar-pinned-active-border-right),
-      var(--tabs-sidebar-pinned-active-border-bottom),
-      var(--tabs-sidebar-pinned-active-border-left),
-      var(--tabs-sidebar-pinned-active-border-top)
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-top) 78%, white) 0deg,
+      var(--tabs-sidebar-pinned-active-border-top) 48deg,
+      var(--tabs-sidebar-pinned-active-border-right) 90deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-right) 68%, black) 122deg,
+      var(--tabs-sidebar-pinned-active-border-bottom) 174deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-bottom) 70%, white) 218deg,
+      var(--tabs-sidebar-pinned-active-border-left) 278deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-left) 70%, black) 318deg,
+      color-mix(in srgb, var(--tabs-sidebar-pinned-active-border-top) 78%, white) 360deg
     ) border-box;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.48),
+    0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    0 0 10px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 34%, transparent),
+    0 5px 18px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 18%, transparent);
 }
 
 :root.dark .tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true']::before {
   background: var(--window-c-tab-active-bg);
   box-shadow: var(--tabs-sidebar-active-shadow);
+}
+
+:root.dark .tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true']::after,
+:root.dark .horizontal-pinned-tab[data-active='true'][data-favicon-border='true']::after {
+  border-color: rgba(255, 255, 255, 0.21);
+  border-right-color: rgba(0, 0, 0, 0.35);
+  border-bottom-color: rgba(0, 0, 0, 0.51);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.15),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.29);
 }
 
 .tabs-sidebar__pinned-tab[data-reordering='true'],
@@ -6804,33 +6878,16 @@ html, body, #app {
 }
 
 .horizontal-pinned-tab[data-active='true'][data-favicon-border='true'] {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.76), rgba(255, 255, 255, 0.44)) border-box,
-    conic-gradient(
-      from -45deg,
-      var(--tabs-sidebar-pinned-active-border-top),
-      var(--tabs-sidebar-pinned-active-border-right),
-      var(--tabs-sidebar-pinned-active-border-bottom),
-      var(--tabs-sidebar-pinned-active-border-left),
-      var(--tabs-sidebar-pinned-active-border-top)
-    ) border-box;
-  border-color: transparent;
-  border-width: var(--horizontal-pinned-active-border-width);
-}
-
-.horizontal-pinned-tab[data-active='true'][data-favicon-border='true']::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: calc(
+  --tabs-pinned-active-inner-radius: calc(
     var(--horizontal-pinned-radius) -
     var(--horizontal-pinned-active-border-width)
   );
-  background: #ffffff;
+  border-width: var(--horizontal-pinned-active-border-width);
   box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.14);
-  pointer-events: none;
-  z-index: 0;
+    0 1px 2px rgba(15, 23, 42, 0.14),
+    0 0 0 0.5px rgba(255, 255, 255, 0.46),
+    0 0 7px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 26%, transparent),
+    0 3px 11px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 14%, transparent);
 }
 
 :root.dark .profile-switcher-pill:not([data-tab-dragging='true']) .horizontal-pinned-tab:not([data-active='true']):hover,
@@ -6846,16 +6903,11 @@ html, body, #app {
 }
 
 :root.dark .horizontal-pinned-tab[data-active='true'][data-favicon-border='true'] {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.32)) border-box,
-    conic-gradient(
-      from -45deg,
-      var(--tabs-sidebar-pinned-active-border-top),
-      var(--tabs-sidebar-pinned-active-border-right),
-      var(--tabs-sidebar-pinned-active-border-bottom),
-      var(--tabs-sidebar-pinned-active-border-left),
-      var(--tabs-sidebar-pinned-active-border-top)
-    ) border-box;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.44),
+    0 0 0 0.5px rgba(255, 255, 255, 0.18),
+    0 0 8px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 32%, transparent),
+    0 4px 13px color-mix(in srgb, var(--tabs-pinned-active-glow-color) 16%, transparent);
 }
 
 :root.dark .horizontal-pinned-tab[data-active='true'][data-favicon-border='true']::before {

@@ -777,6 +777,7 @@ class StreamingSessionServiceImpl {
             setLifecyclePhase('streaming');
             if (typeof this.transport.sendEvents === 'function') {
                 const chunks = await this.transport.sendEvents(request, { signal: abortController.signal });
+                options?.onAccepted?.();
                 await this.processChunkStream(session, chunks, messagesWithUser, () => session.abortController === abortController);
             }
             else {
@@ -787,6 +788,7 @@ class StreamingSessionServiceImpl {
                 if (!response.body) {
                     throw new Error('Response body is null');
                 }
+                options?.onAccepted?.();
                 await this.processStream(session, response.body.getReader(), messagesWithUser, () => session.abortController === abortController);
             }
         }

@@ -184,6 +184,8 @@ export interface SendMessageWithPreflightOptions<TMessage = ChatMessageLike>
   kind?: 'send' | 'resubmit'
   preflight?: () => Promise<void>
   rollbackMessagesOnError?: TMessage[]
+  /** Called once the transport accepts the request and exposes its response stream. */
+  onAccepted?: () => void
   /** Used when the workspace was just restored to a known checkpoint (resubmit-with-revert).
    *  If creating a fresh checkpoint fails, this ref is stored as the undo point instead. */
   fallbackCheckpointRef?: string
@@ -1129,6 +1131,7 @@ class StreamingSessionServiceImpl<
 
       if (typeof this.transport.sendEvents === 'function') {
         const chunks = await this.transport.sendEvents(request, { signal: abortController.signal })
+        options?.onAccepted?.()
         await this.processChunkStream(
           session,
           chunks,
@@ -1146,6 +1149,7 @@ class StreamingSessionServiceImpl<
           throw new Error('Response body is null')
         }
 
+        options?.onAccepted?.()
         await this.processStream(
           session,
           response.body.getReader(),

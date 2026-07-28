@@ -85,6 +85,8 @@ import {
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import { ChatCommandResultWaiter } from './chat-command-result-waiter'
+import { resolveResubmitAttachments } from './resubmit-attachments'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
   applyInternalPagePrivateState,
@@ -780,6 +782,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     pendingBranchDropdownRequestsRef.current = new Map()
   }
   const pendingBranchDropdownRequests = pendingBranchDropdownRequestsRef.current
+  const chatCommandResultWaiterRef = React.useRef<ChatCommandResultWaiter | null>(null)
+  if (chatCommandResultWaiterRef.current === null) {
+    chatCommandResultWaiterRef.current = new ChatCommandResultWaiter()
+  }
+  const chatCommandResultWaiter = chatCommandResultWaiterRef.current
   const branchDropdownBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
   branchDropdownBranchesUpdatedRef.current = (payload) => {
     const requestId = payload.requestId
@@ -931,6 +938,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     'chat:visibility-state': (payload) => {
       setHostVisibilityState(payload)
     },
+    'chat:command-result': (payload) => {
+      chatCommandResultWaiter.settle(payload)
+    },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
     },
@@ -1023,6 +1033,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
     pendingBranchDropdownRequests.clear()
   }, [pendingBranchDropdownRequests])
+
+  React.useEffect(
+    () => () => chatCommandResultWaiter.dispose(),
+    [chatCommandResultWaiter],
+  )
 
   const branchDropdownProjectGit = React.useMemo<NonNullable<ChatComposerController['branchProjectGit']>>(() => ({
     status: (request: ProjectGitStatusRequest) =>
@@ -1990,6 +2005,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     content: ChatInputEditorContent,
     options: {
       mentionContexts?: MentionContextDescriptor[]
+      attachments?: ChatAttachment[]
       imageAttachments?: ChatAttachment[]
       quoteAttachments?: ChatSurfaceQuoteAttachment[]
       htmlContent?: string
@@ -2009,13 +2025,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       htmlLength: content.html.length,
       isResubmit: Boolean(options.resubmit),
       resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
-      seededImageAttachmentCount: options.imageAttachments?.length ?? 0,
+      seededAttachmentCount: options.attachments?.length ?? options.imageAttachments?.length ?? 0,
       liveImageAttachmentCount: attachments.attachments.length,
       quoteAttachmentCount:
         (options.includeComposerAttachments === false ? 0 : quoteAttachments.length)
         + (options.quoteAttachments?.length ?? 0),
     })
-    if (isStreaming) {
+    if (isStreaming && !options.resubmit) {
       warnChatSend('internal-page:submit-blocked', {
         chatId: resolvedChatId || null,
         isStreaming,
@@ -2059,7 +2075,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
       throw error
     }
-    const seededAttachments = await persistImageAttachmentDataUrls(options.imageAttachments ?? [])
+    const seededAttachments = await persistImageAttachmentDataUrls(
+      options.attachments ?? options.imageAttachments ?? [],
+    )
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
@@ -2192,21 +2210,40 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       clearQuoteAttachments()
     }
     requestChatTitle(combinedMessage)
-    postChatCommand({
-      type: 'send',
-      chatId: resolvedChatId,
-      clientMessageId,
-      runtime: runtimeCommandSnapshot(sendRuntime),
-      text: combinedMessage,
-      ...(htmlContent ? { htmlContent } : {}),
-      ...(mentionContexts.length ? { mentionContexts } : {}),
-      ...(imageAttachments.length ? { imageAttachments } : {}),
-      ...(tabAttachments.length ? { tabAttachments } : {}),
-      ...(options.resubmit ? { resubmit: options.resubmit } : {}),
-    })
+    const commandResultPromise = options.resubmit
+      ? chatCommandResultWaiter.wait(clientMessageId)
+      : null
+    try {
+      postChatCommand({
+        type: 'send',
+        chatId: resolvedChatId,
+        clientMessageId,
+        runtime: runtimeCommandSnapshot(sendRuntime),
+        text: combinedMessage,
+        ...(htmlContent ? { htmlContent } : {}),
+        ...(mentionContexts.length ? { mentionContexts } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(tabAttachments.length ? { tabAttachments } : {}),
+        ...(options.resubmit ? { resubmit: options.resubmit } : {}),
+      })
+    } catch (error) {
+      if (!commandResultPromise) throw error
+      chatCommandResultWaiter.settle({
+        clientMessageId,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    if (commandResultPromise) {
+      const commandResult = await commandResultPromise
+      if (!commandResult.ok) {
+        throw new Error(commandResult.error ?? 'Host rejected the edited message.')
+      }
+    }
     return true
   }, [
     attachments,
+    chatCommandResultWaiter,
     clearQuoteAttachments,
     confirmedMessages,
     getMentionContexts,
@@ -2245,6 +2282,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     options?: {
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
+      attachments?: ChatAttachment[]
       imageAttachments?: ChatAttachment[]
       quoteAttachments?: ChatSurfaceQuoteAttachment[]
       resubmit?: {
@@ -2254,7 +2292,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       clearComposerOnSend?: boolean
     },
   ) => {
-    void submitContent(
+    return submitContent(
       { text: value, html: options?.htmlContent ?? '' },
       options,
     )
@@ -2282,7 +2320,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return
     }
 
-    submitText(text, {
+    void submitText(text, {
       ...(htmlContent ? { htmlContent } : {}),
       mentionContexts: [],
       includeComposerAttachments: false,
@@ -2330,7 +2368,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     setPendingSeedForBrowserTab: (_browserTabId: number, prompt: string | null | undefined) => {
       if (!prompt) return
-      submitText(prompt)
+      void submitText(prompt)
     },
   }), [applyOptimisticRuntimePatch, postChatCommand, submitText])
   const { activePlanReply, handlePlanReply } = usePlanReplyFlow({
@@ -2615,7 +2653,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const key = seed && resolvedChatId ? `${resolvedChatId}:${seed.prompt}:${seed.htmlContent ?? ''}` : null
     if (!seed || !key || dispatchedSeedRef.current === key) return
     dispatchedSeedRef.current = key
-    submitText(seed.prompt, {
+    void submitText(seed.prompt, {
       htmlContent: seed.htmlContent,
       mentionContexts: seed.mentionContexts,
       imageAttachments: seed.imageAttachments,
@@ -3404,22 +3442,28 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const userMessageAdapters = React.useMemo<UserMessageAdapters>(() => ({
     onProviderChange: (provider: string) => modelsForProvider(provider as never),
     onResubmitMessage: async (payload) => {
+      const resubmitAttachments = resolveResubmitAttachments(payload)
       debugChatSend('internal-page:resubmit-requested', {
         chatId: resolvedChatId,
         messageIndex: payload.messageIndex,
         action: payload.action,
         combinedTextLength: payload.combinedMessage.length,
         mentionContextCount: payload.body.mentionContexts?.length ?? 0,
-        imageAttachmentCount: payload.body.imageAttachments?.length ?? payload.metadata?.imageAttachments?.length ?? 0,
+        attachmentCount: resubmitAttachments?.length ?? 0,
       })
-      submitText(payload.combinedMessage, {
+      const submitted = await submitText(payload.combinedMessage, {
         htmlContent: payload.metadata?.htmlContent,
-        imageAttachments: payload.body.imageAttachments ?? payload.metadata?.imageAttachments,
+        attachments: resubmitAttachments,
         mentionContexts: payload.body.mentionContexts as MentionContextDescriptor[] | undefined,
+        includeComposerAttachments: false,
+        clearComposerOnSend: false,
         resubmit: {
           messageIndex: payload.messageIndex,
         },
       })
+      if (!submitted) {
+        throw new Error('Failed to resubmit edited message')
+      }
     },
     resolveAttachmentUrl: (attachment) => {
       if (attachment.id && messageAttachmentPreviewUrls.has(attachment.id)) {
