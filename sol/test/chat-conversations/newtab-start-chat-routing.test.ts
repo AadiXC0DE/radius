@@ -457,6 +457,12 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatPageSource, /post\('chat:command', command\)/)
   assert.match(chatPageSource, /pendingUserMessages/)
   assert.match(chatPageSource, /internal-page:resubmit-requested/)
+  assert.match(chatPageSource, /const resubmitAttachments = resolveResubmitAttachments\(payload\)/)
+  assert.match(
+    chatPageSource,
+    /const submitted = await submitText\(payload\.combinedMessage,[\s\S]*attachments: resubmitAttachments,[\s\S]*includeComposerAttachments: false,[\s\S]*clearComposerOnSend: false,[\s\S]*messageIndex: payload\.messageIndex/,
+  )
+  assert.match(chatPageSource, /if \(isStreaming && !options\.resubmit\)/)
   assert.match(chatPageSource, /resubmit: \{\s*messageIndex: payload\.messageIndex/)
   assert.match(chatPageSource, /buildPendingPermissionSurface/)
   assert.match(chatPageSource, /clientMessageId/)
