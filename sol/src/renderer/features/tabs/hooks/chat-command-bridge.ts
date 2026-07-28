@@ -8,6 +8,7 @@ import type {
 import type { StreamingSessionState } from '@inspector/chat-core'
 import type {
   ChatPageCommand,
+  ChatPageCommandResult,
   ChatPageConversationSnapshot,
   ChatPageGitSnapshot,
   ChatPageProjectSnapshot,
@@ -1594,6 +1595,15 @@ export function installChatCommandBridge(
 
   const handleSendCommand = (command: Extract<ChatPageCommand, { type: 'send' }>) => {
     const { markConversationMessageActivity, updateConversationInputState, clearPendingSeedForBrowserTab } = getDeps()
+    let resubmitResultSettled = false
+    const settleResubmitResult = (result: Omit<ChatPageCommandResult, 'clientMessageId'>): void => {
+      if (resubmitResultSettled || !command.resubmit || !command.clientMessageId) return
+      resubmitResultSettled = true
+      fanOutInternalPageMessage(wc, 'chat:command-result', {
+        clientMessageId: command.clientMessageId,
+        ...result,
+      } satisfies ChatPageCommandResult)
+    }
     logChatSendDebug('chat-bridge:send-command-received', {
       browserTabId: getTab()?.tabId ?? -1,
       ...summarizeChatPageCommand(command),
@@ -1614,6 +1624,7 @@ export function installChatCommandBridge(
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
       })
+      settleResubmitResult({ ok: false, error: 'No chat session is available for this message.' })
       return
     }
     const trimmed = command.text.trim()
@@ -1622,6 +1633,7 @@ export function installChatCommandBridge(
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
       })
+      settleResubmitResult({ ok: false, error: 'The edited message is empty.' })
       return
     }
 
@@ -1690,6 +1702,7 @@ export function installChatCommandBridge(
           const messageIndex = command.resubmit.messageIndex
           const target = snapshot[messageIndex]
           if (messageIndex < 0 || messageIndex >= snapshot.length || target?.role !== 'user') {
+            const error = 'The edited message no longer exists in this conversation.'
             warnChatSendDebug('chat-bridge:resubmit-invalid-index', {
               chatId: command.chatId,
               clientMessageId: command.clientMessageId ?? null,
@@ -1697,7 +1710,7 @@ export function installChatCommandBridge(
               snapshotMessageCount: snapshot.length,
               targetRole: target?.role ?? null,
             })
-            return Promise.resolve()
+            return Promise.reject(new Error(error))
           }
           const baseMessages = snapshot.slice(0, messageIndex)
           logChatSendDebug('chat-bridge:resubmit-message-start', {
@@ -1717,6 +1730,7 @@ export function installChatCommandBridge(
               baseMessages,
               kind: 'resubmit',
               rollbackMessagesOnError: snapshot,
+              onAccepted: () => settleResubmitResult({ ok: true }),
             },
             session.context.identity.cwdPath,
           )
@@ -1729,6 +1743,10 @@ export function installChatCommandBridge(
       session.context.identity.cwdPath,
     )
     void sendPromise.then(() => {
+      settleResubmitResult({
+        ok: false,
+        error: 'The edited message ended before the host accepted it.',
+      })
       const isStreaming = BrowserShellStreamingSessionService.isStreaming(
         session.context.identity.scopeId,
         session.context.identity.sessionId,
@@ -1749,6 +1767,10 @@ export function installChatCommandBridge(
         session.context,
       )
     }).catch((error) => {
+      settleResubmitResult({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
       const isStreaming = BrowserShellStreamingSessionService.isStreaming(
         session.context.identity.scopeId,
         session.context.identity.sessionId,

@@ -405,6 +405,8 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessage/)
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessageWithPreflight/)
   assert.match(bridgeSource, /baseMessages,\s*\n\s*kind: 'resubmit'/)
+  assert.match(bridgeSource, /onAccepted: \(\) => settleResubmitResult\(\{ ok: true \}\)/)
+  assert.match(bridgeSource, /\.catch\(\(error\) => \{[\s\S]*settleResubmitResult\([\s\S]*chat-bridge:send-message-rejected/)
   assert.match(bridgeSource, /chat-bridge:resubmit-message-start/)
   assert.match(bridgeSource, /type === 'generate-title'/)
   assert.match(bridgeSource, /maybeGenerateConversationTitle/)
@@ -450,6 +452,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /type: 'open-settings'/)
   assert.match(chatContractSource, /'chat:command': channel<ChatPageCommand>/)
   assert.match(chatContractSource, /'chat:snapshot': channel<ChatPageSnapshot>/)
+  assert.match(chatContractSource, /'chat:command-result': channel<ChatPageCommandResult>/)
   assert.match(chatPageSource, /installSolCoreSurfaceBrowserShellShim\(\)/)
   assert.match(chatPageSource, /function getSolCoreChatApi/)
   assert.match(chatPageSource, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
@@ -458,6 +461,8 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatPageSource, /pendingUserMessages/)
   assert.match(chatPageSource, /internal-page:resubmit-requested/)
   assert.match(chatPageSource, /const resubmitAttachments = resolveResubmitAttachments\(payload\)/)
+  assert.match(chatPageSource, /chatCommandResultWaiter\.wait\(clientMessageId\)/)
+  assert.match(chatPageSource, /const commandResult = await commandResultPromise/)
   assert.match(
     chatPageSource,
     /const submitted = await submitText\(payload\.combinedMessage,[\s\S]*attachments: resubmitAttachments,[\s\S]*includeComposerAttachments: false,[\s\S]*clearComposerOnSend: false,[\s\S]*messageIndex: payload\.messageIndex/,

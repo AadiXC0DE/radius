@@ -85,6 +85,7 @@ import {
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import { ChatCommandResultWaiter } from './chat-command-result-waiter'
 import { resolveResubmitAttachments } from './resubmit-attachments'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
@@ -781,6 +782,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     pendingBranchDropdownRequestsRef.current = new Map()
   }
   const pendingBranchDropdownRequests = pendingBranchDropdownRequestsRef.current
+  const chatCommandResultWaiterRef = React.useRef<ChatCommandResultWaiter | null>(null)
+  if (chatCommandResultWaiterRef.current === null) {
+    chatCommandResultWaiterRef.current = new ChatCommandResultWaiter()
+  }
+  const chatCommandResultWaiter = chatCommandResultWaiterRef.current
   const branchDropdownBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
   branchDropdownBranchesUpdatedRef.current = (payload) => {
     const requestId = payload.requestId
@@ -932,6 +938,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     'chat:visibility-state': (payload) => {
       setHostVisibilityState(payload)
     },
+    'chat:command-result': (payload) => {
+      chatCommandResultWaiter.settle(payload)
+    },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
     },
@@ -1024,6 +1033,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
     pendingBranchDropdownRequests.clear()
   }, [pendingBranchDropdownRequests])
+
+  React.useEffect(
+    () => () => chatCommandResultWaiter.dispose(),
+    [chatCommandResultWaiter],
+  )
 
   const branchDropdownProjectGit = React.useMemo<NonNullable<ChatComposerController['branchProjectGit']>>(() => ({
     status: (request: ProjectGitStatusRequest) =>
@@ -2196,21 +2210,40 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       clearQuoteAttachments()
     }
     requestChatTitle(combinedMessage)
-    postChatCommand({
-      type: 'send',
-      chatId: resolvedChatId,
-      clientMessageId,
-      runtime: runtimeCommandSnapshot(sendRuntime),
-      text: combinedMessage,
-      ...(htmlContent ? { htmlContent } : {}),
-      ...(mentionContexts.length ? { mentionContexts } : {}),
-      ...(imageAttachments.length ? { imageAttachments } : {}),
-      ...(tabAttachments.length ? { tabAttachments } : {}),
-      ...(options.resubmit ? { resubmit: options.resubmit } : {}),
-    })
+    const commandResultPromise = options.resubmit
+      ? chatCommandResultWaiter.wait(clientMessageId)
+      : null
+    try {
+      postChatCommand({
+        type: 'send',
+        chatId: resolvedChatId,
+        clientMessageId,
+        runtime: runtimeCommandSnapshot(sendRuntime),
+        text: combinedMessage,
+        ...(htmlContent ? { htmlContent } : {}),
+        ...(mentionContexts.length ? { mentionContexts } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(tabAttachments.length ? { tabAttachments } : {}),
+        ...(options.resubmit ? { resubmit: options.resubmit } : {}),
+      })
+    } catch (error) {
+      if (!commandResultPromise) throw error
+      chatCommandResultWaiter.settle({
+        clientMessageId,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    if (commandResultPromise) {
+      const commandResult = await commandResultPromise
+      if (!commandResult.ok) {
+        throw new Error(commandResult.error ?? 'Host rejected the edited message.')
+      }
+    }
     return true
   }, [
     attachments,
+    chatCommandResultWaiter,
     clearQuoteAttachments,
     confirmedMessages,
     getMentionContexts,

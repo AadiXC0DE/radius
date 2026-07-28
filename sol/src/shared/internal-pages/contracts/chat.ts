@@ -225,6 +225,12 @@ export interface ChatPageSnapshot {
   surface?: ChatPageSurfaceSnapshot
 }
 
+export interface ChatPageCommandResult {
+  clientMessageId: string
+  ok: boolean
+  error?: string
+}
+
 export type ChatPageCommand =
   | {
       type: 'ready'
@@ -362,6 +368,7 @@ export const CHAT_PAGE = defineInternalPage({
   },
   hostMessages: {
     'chat:snapshot': channel<ChatPageSnapshot>(),
+    'chat:command-result': channel<ChatPageCommandResult>(),
     'chat:visibility-state': channel<ChatPageVisibilityStatePayload>(),
     'theme:changed': channel<{ theme: 'light' | 'dark' }>(),
     'profiles:updated': channel<{
