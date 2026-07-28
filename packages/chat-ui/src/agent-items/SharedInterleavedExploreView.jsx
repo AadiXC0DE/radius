@@ -6,12 +6,13 @@ import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
+import { RollingDiffStats } from '../components/RollingDiffStats';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils';
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
 import { useToolHostContext } from '../tools/ToolHostContext';
-const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
+const FILE_LINK_CLASS_NAME = 'chat-interleaved-file-link inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
 function isToolVisible(tool) {
     if (tool.status === 'started' || tool.status === 'streaming') {
         const toolName = tool.toolName?.toLowerCase() ?? '';
@@ -150,19 +151,35 @@ function countPatchLines(patch, prefix) {
 }
 function fileChangeDetail(item) {
     const { args, success, streamingOutput } = extractPayload(item);
-    const path = pathFromTool(item) || 'file';
-    const beforeContent = toolContentToString(success.beforeFullFileContent);
-    const afterContent = toolContentToString(success.afterFullFileContent) ||
-        fileContentFromToolContent(success.content) ||
+    const successFiles = Array.isArray(success.files)
+        ? success.files.filter((file) => Boolean(file && typeof file === 'object'))
+        : [];
+    const singleFileSuccess = successFiles.length === 1 ? successFiles[0] : undefined;
+    const fileSuccess = singleFileSuccess ? { ...singleFileSuccess, ...success } : success;
+    const path = shellArgPath(fileSuccess) || shellArgPath(args) || 'file';
+    const beforeContent = toolContentToString(fileSuccess.beforeFullFileContent);
+    const afterContent = toolContentToString(fileSuccess.afterFullFileContent) ||
+        fileContentFromToolContent(fileSuccess.content) ||
         toolContentToString(args.content);
-    const diff = toolContentToString(success.diffString) ||
-        toolContentToString(success.diff) ||
+    const diff = toolContentToString(fileSuccess.diffString) ||
+        toolContentToString(fileSuccess.diff) ||
         fileContentFromToolContent(streamingOutput);
-    const plus = typeof success.linesAdded === 'number' ? success.linesAdded : countPatchLines(diff, '+');
-    const minus = typeof success.linesRemoved === 'number' ? success.linesRemoved : countPatchLines(diff, '-');
-    const explicitNewFile = success.newFile === true;
-    const isDeleted = Boolean(beforeContent && !afterContent && !explicitNewFile);
-    const isCreated = explicitNewFile || Boolean(!beforeContent && afterContent);
+    const plus = typeof fileSuccess.linesAdded === 'number' ? fileSuccess.linesAdded : countPatchLines(diff, '+');
+    const minus = typeof fileSuccess.linesRemoved === 'number' ? fileSuccess.linesRemoved : countPatchLines(diff, '-');
+    const rawKind = typeof fileSuccess.kind === 'string'
+        ? fileSuccess.kind
+        : fileSuccess.kind && typeof fileSuccess.kind === 'object' && typeof fileSuccess.kind.type === 'string'
+            ? fileSuccess.kind.type
+            : '';
+    const explicitKind = rawKind.toLowerCase();
+    const hasExplicitKind = explicitKind.length > 0;
+    const explicitNewFile = hasExplicitKind
+        ? explicitKind === 'add' || explicitKind === 'create'
+        : fileSuccess.newFile === true;
+    const explicitDeletedFile = explicitKind === 'delete' || explicitKind === 'deleted' || explicitKind === 'remove';
+    const hasExplicitModificationKind = explicitKind === 'modify' || explicitKind === 'modified' || explicitKind === 'update';
+    const isDeleted = explicitDeletedFile || (!hasExplicitModificationKind && Boolean(beforeContent && !afterContent && !explicitNewFile));
+    const isCreated = explicitNewFile || (!hasExplicitModificationKind && !explicitDeletedFile && Boolean(!beforeContent && afterContent));
     const verb = isDeleted ? 'deleted' : isCreated ? 'created' : 'edited';
     const fileName = getFileName(path) || path;
     return {
@@ -419,12 +436,8 @@ function detailTitle(detail, active) {
     ].filter(Boolean);
     return [detailPrefix(detail.verb, active), label, ...deltas].filter(Boolean).join(' ');
 }
-function expandedFileChangeTitle(detail) {
-    if (detail.verb === 'created')
-        return 'Created file';
-    if (detail.verb === 'deleted')
-        return 'Deleted file';
-    return 'Edited file';
+function expandedFileChangeTitle(detail, active = false) {
+    return detailTitle(detail, active);
 }
 function isFileChangeDetail(detail) {
     return Boolean(detail?.fileName &&
@@ -602,7 +615,7 @@ function FileChangePanel({ detail, active, renderTool, flush = false, }) {
 function FileChangeDisclosure({ detail, active, renderTool, }) {
     const [open, setOpen] = React.useState(false);
     const { openInEditor, workspacePath } = useToolHostContext();
-    const expandedTitle = expandedFileChangeTitle(detail);
+    const expandedTitle = expandedFileChangeTitle(detail, active);
     const openDisclosure = React.useCallback(() => setOpen(true), []);
     const toggleDisclosure = React.useCallback(() => setOpen((prev) => !prev), []);
     const handleCollapsedClick = React.useCallback((event) => {
@@ -630,7 +643,7 @@ function FileChangeDisclosure({ detail, active, renderTool, }) {
     return (<div data-streaming-style-part="interleaved-file-change-row" className="min-w-0">
       <button type="button" data-streaming-style-part="interleaved-file-change-title" aria-expanded={open} className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={toggleDisclosure}>
         <span className="flex min-w-0 items-center gap-1.5 overflow-hidden" style={active ? shimmerTextStyles : undefined} title={expandedTitle}>
-          {expandedTitle}
+          <WorkDetailContent detail={detail} active={active} fileNameMode="target"/>
         </span>
         <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
       </button>
@@ -950,23 +963,19 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         : 'cursor-default');
     const inlineFileChangeTitle = singleFileChangeDetail && !directFileChangeDetail
         ? singleFileChangeDetail
-        : compactActiveFileChange && latestDetail.verb === 'edited'
+        : compactActiveFileChange
             ? latestDetail
             : null;
     const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail;
-    const expandedFileChangeTitleDetail = directFileChangeDetail ?? singleFileChangeDetail;
-    const fileChangeTitleDetail = !showContent ? collapsedFileChangeTitleDetail : null;
+    const fileChangeTitleDetail = collapsedFileChangeTitleDetail;
     const fileChangeTitleIsRunning = fileChangeTitleDetail
         ? isDetailActive(fileChangeTitleDetail, isActive, true)
         : false;
-    const displayedTitlePrefix = showContent && expandedFileChangeTitleDetail
-        ? expandedFileChangeTitle(expandedFileChangeTitleDetail)
-        : titlePrefix;
+    const displayedTitlePrefix = titlePrefix;
     const summaryTitleContent = fileChangeTitleDetail ? (<>
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target"/>
-      {typeof fileChangeTitleDetail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 tabular-nums dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>) : null}
-      {typeof fileChangeTitleDetail.minus === 'number' ? (<span className="shrink-0 text-red-500 tabular-nums dark:text-red-400">-{fileChangeTitleDetail.minus}</span>) : null}
+      {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
       <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>

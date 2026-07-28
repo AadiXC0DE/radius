@@ -28,6 +28,78 @@ function isSyntheticPermissionCallId(callId) {
 function isInProgressToolStatus(status) {
     return status === 'started' || status === 'streaming';
 }
+function recordValue(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : undefined;
+}
+function fileResultPath(file) {
+    return typeof file.path === 'string' && file.path.trim() ? file.path : null;
+}
+function mergeFilePatchSnapshot(existingPayload, event) {
+    const raw = recordValue(event.raw);
+    const rawPayload = recordValue(raw?.payload);
+    const snapshotPaths = Array.isArray(rawPayload?.snapshotPaths)
+        ? new Set(rawPayload.snapshotPaths.filter((path) => typeof path === 'string'))
+        : null;
+    const existingResult = recordValue(existingPayload.result);
+    const existingSuccess = recordValue(existingResult?.success) ?? {};
+    const incomingResult = recordValue(event.result);
+    const incomingSuccess = recordValue(incomingResult?.success) ?? {};
+    const existingSnapshotScope = existingSuccess.snapshotScope;
+    const incomingSnapshotScope = incomingSuccess.snapshotScope;
+    if (existingSnapshotScope === 'turn' && incomingSnapshotScope !== 'turn') {
+        return {
+            ...existingPayload,
+            args: { ...(recordValue(event.args) ?? {}), ...(recordValue(existingPayload.args) ?? {}) },
+        };
+    }
+    const existingFiles = Array.isArray(existingSuccess.files)
+        ? existingSuccess.files.map(recordValue).filter((file) => Boolean(file))
+        : [];
+    const incomingFiles = Array.isArray(incomingSuccess.files)
+        ? incomingSuccess.files.map(recordValue).filter((file) => Boolean(file))
+        : [];
+    const filesByPath = new Map();
+    for (const file of existingFiles) {
+        const path = fileResultPath(file);
+        if (path && (!snapshotPaths || snapshotPaths.has(path)))
+            filesByPath.set(path, file);
+    }
+    for (const file of incomingFiles) {
+        const path = fileResultPath(file);
+        if (path)
+            filesByPath.set(path, file);
+    }
+    const files = Array.from(filesByPath.values());
+    const linesAdded = files.reduce((total, file) => total + (typeof file.linesAdded === 'number' ? file.linesAdded : 0), 0);
+    const linesRemoved = files.reduce((total, file) => total + (typeof file.linesRemoved === 'number' ? file.linesRemoved : 0), 0);
+    const path = files.length === 1 ? fileResultPath(files[0]) ?? 'file' : `${files.length} files`;
+    const existingArgs = recordValue(existingPayload.args) ?? {};
+    const incomingArgs = recordValue(event.args) ?? {};
+    const singleFile = files.length === 1 ? files[0] : undefined;
+    return {
+        args: { ...existingArgs, ...incomingArgs, path },
+        result: {
+            success: {
+                ...(singleFile ?? {}),
+                path,
+                files,
+                linesAdded,
+                linesRemoved,
+                newFile: files.length > 0 && files.every((file) => file.newFile === true),
+                ...(incomingSnapshotScope === 'turn' || incomingSnapshotScope === 'item'
+                    ? { snapshotScope: incomingSnapshotScope }
+                    : existingSnapshotScope === 'turn' || existingSnapshotScope === 'item'
+                        ? { snapshotScope: existingSnapshotScope }
+                        : {}),
+            },
+        },
+        ...(event.streamingOutput || existingPayload.streamingOutput
+            ? { streamingOutput: event.streamingOutput ?? existingPayload.streamingOutput }
+            : {}),
+    };
+}
 /**
  * Stateful processor that efficiently handles incremental event updates.
  * Maintains internal state to avoid rebuilding from scratch on each update.
@@ -828,16 +900,18 @@ export class IncrementalAgentProcessor {
         else if (evt.subtype === 'streaming') {
             const existingPayload = item.payload ?? {};
             const existingOutput = existingPayload.streamingOutput ?? '';
-            const rawType = evt.raw && typeof evt.raw === 'object'
-                ? evt.raw.type
-                : undefined;
-            const nextStreamingOutput = rawType === 'file.patch.updated'
+            const rawRecord = recordValue(evt.raw);
+            const rawType = rawRecord?.type ?? rawRecord?.kind;
+            const isFilePatchSnapshot = rawType === 'file.patch.updated';
+            const nextStreamingOutput = isFilePatchSnapshot
                 ? (evt.streamingOutput ?? '')
                 : existingOutput + (evt.streamingOutput ?? '');
-            item.payload = {
-                ...existingPayload,
-                streamingOutput: nextStreamingOutput,
-            };
+            item.payload = isFilePatchSnapshot
+                ? mergeFilePatchSnapshot(existingPayload, evt)
+                : {
+                    ...existingPayload,
+                    streamingOutput: nextStreamingOutput,
+                };
             // Set status to streaming to show streaming content in UI
             if (item.status !== 'completed') {
                 item.status = 'streaming';
@@ -946,12 +1020,16 @@ export class IncrementalAgentProcessor {
             const existingArgs = existingPayload.args ?? {};
             const newArgs = evt.args ?? {};
             const mergedArgs = { ...existingArgs, ...newArgs };
+            const existingSuccess = recordValue(recordValue(existingPayload.result)?.success);
+            const completionResult = recordValue(evt.result);
             item.payload = {
                 args: mergedArgs,
                 ...(evt.projectPath || existingPayload.projectPath
                     ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
                     : {}),
-                result: evt.result,
+                result: existingSuccess?.snapshotScope === 'turn' && completionResult?.error === undefined
+                    ? existingPayload.result
+                    : evt.result,
                 ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
             };
         }

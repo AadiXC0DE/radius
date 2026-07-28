@@ -373,7 +373,7 @@ describe('explore event model', () => {
     ])
     expect(__sharedInterleavedExploreViewTest.shouldRenderFileChangeDisclosure(model.details[0])).toBe(true)
     expect(__sharedInterleavedExploreViewTest.getDirectFileChangeDetail(model)).toBe(model.details[0])
-    expect(__sharedInterleavedExploreViewTest.expandedFileChangeTitle(model.details[0])).toBe('Edited file')
+    expect(__sharedInterleavedExploreViewTest.expandedFileChangeTitle(model.details[0])).toBe('Edited app.tsx +1 -1')
     expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
       model,
       'Edited app.tsx +1 -1',
@@ -512,7 +512,45 @@ describe('explore event model', () => {
     ])
     expect(__sharedInterleavedExploreViewTest.shouldRenderFileChangeDisclosure(model.details[0])).toBe(true)
     expect(__sharedInterleavedExploreViewTest.getDirectFileChangeDetail(model)).toBe(model.details[0])
-    expect(__sharedInterleavedExploreViewTest.expandedFileChangeTitle(model.details[0])).toBe('Created file')
+    expect(__sharedInterleavedExploreViewTest.expandedFileChangeTitle(model.details[0])).toBe('Created new-fixture.ts +1 -0')
+  })
+
+  it('honors canonical modify kind while a patch still carries content-like args', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'codex-live-modify',
+        toolName: 'CodexApplyPatch',
+        label: 'Applying patch',
+        status: 'streaming',
+        payload: {
+          args: {
+            path: 'index.html',
+            content: '<main>replacement</main>',
+          },
+          result: {
+            success: {
+              path: 'index.html',
+              kind: 'modify',
+              newFile: true,
+              diffString: '@@ -1 +1 @@\n-old\n+new',
+              linesAdded: 83,
+              linesRemoved: 67,
+            },
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }),
+    ])
+
+    expect(model.details[0]).toMatchObject({
+      verb: 'edited',
+      fileName: 'index.html',
+      plus: 83,
+      minus: 67,
+      isRunning: true,
+    })
+    expect(__sharedInterleavedExploreViewTest.expandedFileChangeTitle(model.details[0], true))
+      .toBe('Editing index.html +83 -67')
   })
 
   it('does not treat edit success status text as file contents', () => {

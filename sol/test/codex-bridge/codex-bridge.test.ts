@@ -692,7 +692,18 @@ test('codex app-server client handles initialize, notifications, and server requ
     })
   `)
   const binaryRuntime = await writeFakeBundledCodex(dir, `
-    import ${JSON.stringify(serverPath)}
+    const expectedArgs = [
+      'app-server',
+      '--stdio',
+      '--disable',
+      'image_generation',
+      '--enable',
+      'apply_patch_streaming_events',
+    ]
+    if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(expectedArgs)) {
+      throw new Error('unexpected app-server arguments: ' + JSON.stringify(process.argv.slice(2)))
+    }
+    await import(${JSON.stringify(serverPath)})
   `)
   const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
 
@@ -991,9 +1002,67 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal((commandPayload?.tool as { kind?: string } | undefined)?.kind, 'grep')
   assert.equal((commandPayload?.tool as { protocol?: string } | undefined)?.protocol, 'bash')
 
+  const fileStartedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      turnId: 'turn-file-1',
+      item: {
+        id: 'file-1',
+        type: 'file_change',
+        status: 'in_progress',
+        changes: [],
+      },
+    },
+  })
+  assert.equal(fileStartedEvents[0]?.kind, 'tool.started')
+
+  const liveFileEvents = normalizer.normalize({
+    method: 'item/fileChange/patchUpdated',
+    params: {
+      turnId: 'turn-file-1',
+      itemId: 'file-1',
+      changes: [{
+        path: 'src/app.ts',
+        kind: { type: 'update' },
+        diff: '@@ -1 +1 @@\n-old\n+new\n',
+      }],
+    },
+  })
+  assert.deepEqual(liveFileEvents.map((event) => event.kind), ['file.patch.updated'])
+  assert.equal(liveFileEvents[0]?.status, 'running')
+  const liveFilePayload = liveFileEvents[0]?.payload as { file?: unknown; snapshotPaths?: unknown } | undefined
+  assert.deepEqual(liveFilePayload?.snapshotPaths, ['src/app.ts'])
+  assert.match(String((liveFilePayload?.file as { patch?: string } | undefined)?.patch), /diff --git a\/src\/app\.ts b\/src\/app\.ts/)
+
+  const turnDiffEvents = normalizer.normalize({
+    method: 'turn/diff/updated',
+    params: {
+      turnId: 'turn-file-1',
+      diff: 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1,2 @@\n-old\n+new\n+extra\n',
+    },
+  })
+  assert.deepEqual(turnDiffEvents.map((event) => event.kind), ['file.patch.updated'])
+  const turnDiffFile = turnDiffEvents[0]?.payload.file as { linesAdded?: number; linesRemoved?: number } | undefined
+  assert.deepEqual(
+    { linesAdded: turnDiffFile?.linesAdded, linesRemoved: turnDiffFile?.linesRemoved },
+    { linesAdded: 2, linesRemoved: 1 },
+  )
+
+  const clearedTurnDiffEvents = normalizer.normalize({
+    method: 'turn/diff/updated',
+    params: {
+      turnId: 'turn-file-1',
+      diff: '',
+    },
+  })
+  assert.deepEqual(clearedTurnDiffEvents.map((event) => event.kind), ['file.patch.updated'])
+  assert.deepEqual(clearedTurnDiffEvents[0]?.payload.snapshotPaths, [])
+  assert.equal(clearedTurnDiffEvents[0]?.payload.snapshotCleared, true)
+
   const fileEvents = normalizer.normalize({
     method: 'item/completed',
     params: {
+      turnId: 'turn-file-1',
       item: {
         id: 'file-1',
         type: 'file_change',
@@ -1009,7 +1078,7 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal(filePatchPayload?.toolId, 'file-1')
   assert.equal((filePatchPayload?.file as { path?: string } | undefined)?.path, 'src/app.ts')
 
-  const createdFileEvents = normalizer.normalize({
+  const modifiedContentEvents = normalizer.normalize({
     method: 'item/completed',
     params: {
       item: {
@@ -1024,13 +1093,11 @@ test('codex app-server notifications normalize directly to canonical Sol events'
       },
     },
   })
-  const createdFile = (createdFileEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
-  assert.equal(createdFile?.kind, 'add')
-  assert.equal(createdFile?.newFile, true)
-  assert.equal(createdFile?.linesAdded, 3)
-  assert.match(String(createdFile?.patch), /new file mode 100644/)
-  assert.match(String(createdFile?.patch), /--- \/dev\/null/)
-  assert.match(String(createdFile?.patch), /\+# Test Markdown File/)
+  const modifiedContent = (modifiedContentEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
+  assert.equal(modifiedContent?.kind, 'modify')
+  assert.equal(modifiedContent?.newFile, false)
+  assert.equal(modifiedContent?.linesAdded, 3)
+  assert.equal(modifiedContent?.afterFullFileContent, '# Test Markdown File\n\nCreated by Codex.\n')
 
   const deletedFileEvents = normalizer.normalize({
     method: 'item/completed',
