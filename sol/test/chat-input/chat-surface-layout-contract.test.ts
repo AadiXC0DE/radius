@@ -63,6 +63,10 @@ const permissionSelectorPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/composer/PermissionSelector.tsx',
 )
+const chatInputPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/ChatInput.tsx',
+)
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const [source, inputFrameHeightVarSource, cssSource] = await Promise.all([
@@ -429,6 +433,27 @@ test('fullscreen chat keeps branch row compact below the composer', async () => 
     css,
     /\[data-browser-shell-chat-presentation='fullscreen'\]\s+\.browser-shell-chat-branch\s*\{[^}]*min-height:\s*28px;[^}]*padding-bottom:\s*0;[^}]*padding-top:\s*1px;/s,
     'fullscreen branch row should not push the chat input border too far up the transcript',
+  )
+})
+
+test('branch picker stays above queued composer messages', async () => {
+  const [css, chatInputSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatInputPath, 'utf8'),
+  ])
+
+  const branchLayer = css.match(
+    /\.browser-shell-chat-branch\s*\{[^}]*z-index:\s*(\d+);/s,
+  )?.[1]
+  const queuedMessagesLayer = chatInputSource.match(
+    /pointer-events-auto absolute bottom-full left-0 right-0 z-(\d+) px-2/,
+  )?.[1]
+
+  assert.ok(branchLayer, 'branch row should define a stacking layer')
+  assert.ok(queuedMessagesLayer, 'queued messages should define a stacking layer')
+  assert.ok(
+    Number(branchLayer) > Number(queuedMessagesLayer),
+    'branch menu stacking context should stay above queued messages',
   )
 })
 
