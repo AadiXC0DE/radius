@@ -1,4 +1,5 @@
 export const SAVED_TAB_GROUPS_LIST_CHANNEL = 'browser-shell:tabs:saved-groups:list'
+export const SAVED_TAB_GROUPS_ENSURE_CHANNEL = 'browser-shell:tabs:saved-groups:ensure'
 export const SAVED_TAB_GROUPS_SAVE_CHANNEL = 'browser-shell:tabs:saved-groups:save'
 export const SAVED_TAB_GROUPS_OPEN_CHANNEL = 'browser-shell:tabs:saved-groups:open'
 export const SAVED_TAB_GROUPS_REMOVE_CHANNEL = 'browser-shell:tabs:saved-groups:remove'
@@ -28,6 +29,86 @@ export type BrowserShellSavedTabGroup = {
 
 export type BrowserShellSavedTabGroupsListRequest = {
   maxEntries?: number
+}
+
+export type BrowserShellSavedTabGroupEnsureRequest = {
+  id?: string
+  projectId?: string
+  title: string
+  color?: string
+  pinned?: boolean
+  position?: number
+  localGroupId?: number | null
+}
+
+export type BrowserShellSavedTabGroupMetadata = {
+  version: 1
+  groups: Record<string, { projectId: string }>
+}
+
+export function normalizeBrowserShellSavedTabGroupMetadata(
+  value: unknown,
+): BrowserShellSavedTabGroupMetadata {
+  const record = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  const rawGroups = record.groups && typeof record.groups === 'object' && !Array.isArray(record.groups)
+    ? record.groups as Record<string, unknown>
+    : {}
+  const groups: BrowserShellSavedTabGroupMetadata['groups'] = {}
+  for (const [savedGroupId, rawMetadata] of Object.entries(rawGroups)) {
+    if (!savedGroupId.trim() || !rawMetadata || typeof rawMetadata !== 'object' || Array.isArray(rawMetadata)) {
+      continue
+    }
+    const projectId = (rawMetadata as Record<string, unknown>).projectId
+    if (typeof projectId !== 'string' || !projectId.trim()) continue
+    groups[savedGroupId] = { projectId: projectId.trim() }
+  }
+  return { version: 1, groups }
+}
+
+export function savedTabGroupIdForProject(
+  metadata: BrowserShellSavedTabGroupMetadata,
+  projectId: string,
+): string | null {
+  const normalizedProjectId = projectId.trim()
+  if (!normalizedProjectId) return null
+  return Object.entries(metadata.groups)
+    .find(([, groupMetadata]) => groupMetadata.projectId === normalizedProjectId)?.[0] ?? null
+}
+
+export function savedTabGroupEnsureCandidateIds(
+  linkedSavedGroupId: string | null | undefined,
+  requestedSavedGroupId: string | null | undefined,
+): string[] {
+  return [...new Set([linkedSavedGroupId, requestedSavedGroupId]
+    .filter((savedGroupId): savedGroupId is string => Boolean(savedGroupId?.trim())))]
+}
+
+export function linkSavedTabGroupToProject(
+  metadata: BrowserShellSavedTabGroupMetadata,
+  savedGroupId: string,
+  projectId: string,
+): BrowserShellSavedTabGroupMetadata {
+  const normalizedSavedGroupId = savedGroupId.trim()
+  const normalizedProjectId = projectId.trim()
+  if (!normalizedSavedGroupId || !normalizedProjectId) return metadata
+  const groups = Object.fromEntries(
+    Object.entries(metadata.groups).filter(([candidateId, groupMetadata]) => (
+      candidateId !== normalizedSavedGroupId && groupMetadata.projectId !== normalizedProjectId
+    )),
+  )
+  groups[normalizedSavedGroupId] = { projectId: normalizedProjectId }
+  return { version: 1, groups }
+}
+
+export function unlinkSavedTabGroupMetadata(
+  metadata: BrowserShellSavedTabGroupMetadata,
+  savedGroupId: string,
+): BrowserShellSavedTabGroupMetadata {
+  const groups = { ...metadata.groups }
+  delete groups[savedGroupId]
+  return { version: 1, groups }
 }
 
 export type BrowserShellSavedTabGroupSaveRequest = {

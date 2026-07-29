@@ -17,6 +17,8 @@ import type {
 import type {
   RuntimeAgentAuthStatus,
   RuntimeAgentSettingsController,
+  RuntimeAgentPlanResponseInput,
+  RuntimeAgentPlanResponseResult,
   RuntimeAgentTurnStartInput,
   RuntimeAgentTurnSteerInput,
   RuntimeManagedAgentExtension,
@@ -87,12 +89,57 @@ function runtimeWorkspaceRoots(
 
 function collaborationModeForRequest(
   request: BrowserShellChatStartRequest,
-): Record<string, unknown> | undefined {
-  if (request.context.runtime.chatMode !== 'plan') return undefined
+  settings: { model: string; effort?: string | null },
+): Record<string, unknown> {
+  const mode = request.context.runtime.chatMode === 'plan' ? 'plan' : 'default'
+  // The app-server requires settings.model on collaboration modes; without it
+  // turn/start fails deserialization with "missing field `model`".
+  // Always send the mode explicitly so a plan -> agent transition resolves and
+  // injects Codex's built-in Default instructions instead of leaving the prior
+  // Plan instructions active in the model-visible thread history.
   return {
-    mode: 'plan',
+    mode,
     settings: {
-      developer_instructions: solCodexDeveloperInstructions(),
+      model: settings.model,
+      ...(settings.effort ? { reasoning_effort: settings.effort } : {}),
+      // null selects Codex's built-in instructions for the native mode preset.
+      // Sol's browser guidance remains on the thread-level developerInstructions.
+      developer_instructions: null,
+    },
+  }
+}
+
+function respondToCodexPlan(input: RuntimeAgentPlanResponseInput): RuntimeAgentPlanResponseResult {
+  if (input.actionId === 'dismiss') {
+    return { ok: true, resolution: 'dismissed', continuation: { kind: 'none' } }
+  }
+  if (input.actionId === 'revise') {
+    const guidance = input.guidance?.trim()
+    if (!guidance) throw new Error('Plan revision requires guidance.')
+    const editedPlan = input.editedMarkdown?.trim()
+    return {
+      ok: true,
+      resolution: 'revision-requested',
+      continuation: {
+        kind: 'next-turn',
+        chatMode: 'plan',
+        message: editedPlan
+          ? `Revise this edited plan using the feedback below.\n\nEdited plan:\n\n${editedPlan}\n\nFeedback:\n\n${guidance}`
+          : `Revise the plan using this feedback:\n\n${guidance}`,
+      },
+    }
+  }
+  if (input.actionId !== 'implement') throw new Error(`Unsupported Codex plan action: ${input.actionId}`)
+  const editedPlan = input.editedMarkdown?.trim()
+  return {
+    ok: true,
+    resolution: 'accepted',
+    continuation: {
+      kind: 'next-turn',
+      chatMode: 'agent',
+      message: editedPlan
+        ? `Implement this approved plan:\n\n${editedPlan}`
+        : 'Implement the approved plan.',
     },
   }
 }
@@ -191,12 +238,12 @@ export function createCodexRuntimeConfiguration(args: {
   const { request, cwd } = args
   const approvalPolicy = permissionModeToApprovalPolicy(request.context.runtime.permissionMode)
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd, args.extraWorkspaceRoots)
-  const collaborationMode = collaborationModeForRequest(request)
   const model = codexModelFromRuntimeModel(
     request.context.runtime.model,
     request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource,
   ) ?? CODEX_BRIDGE_DEFAULT_MODEL_ID
   const effort = codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
+  const collaborationMode = collaborationModeForRequest(request, { model, effort })
   const serviceTier = codexServiceTierFromSpeed(request.context.runtime.speed)
   const shared = {
     cwd,
@@ -220,7 +267,7 @@ export function createCodexRuntimeConfiguration(args: {
     turn: {
       ...shared,
       model,
-      ...(collaborationMode ? { collaborationMode } : {}),
+      collaborationMode,
       ...(effort ? { effort } : {}),
     },
   }
@@ -441,11 +488,25 @@ export function createCodexRuntimeExtension(
         })
       },
     },
+    permissions: {
+      respond: async (input) => {
+        host?.requireCapability('permissions.sol-ui')
+        const { resolvePermissionReply } = await import('../../../lib/agent-runtime/permission-router.ts')
+        return resolvePermissionReply(input)
+      },
+    },
+    plan: {
+      respond: (input) => {
+        host?.requireCapability('chat.plan.respond')
+        return respondToCodexPlan(input)
+      },
+    },
     turn: {
       start: (input) => {
         host?.requireCapability('chat.turn.start')
         host?.requireCapability('browser.dynamic-tools')
         host?.requireCapability('permissions.sol-ui')
+        host?.requireCapability('questions.sol-ui')
         return dependencies.startTurn(input)
       },
       steer: (input) => {
@@ -467,8 +528,10 @@ export const codexAgentHarnessExtensionModule: AgentHarnessExtensionModule = {
     host.requireCapability('chat.turn.start')
     host.requireCapability('chat.turn.steer')
     host.requireCapability('chat.turn.abort')
+    host.requireCapability('chat.plan.respond')
     host.requireCapability('browser.dynamic-tools')
     host.requireCapability('permissions.sol-ui')
+    host.requireCapability('questions.sol-ui')
     host.log('debug', 'Activating Codex agent harness extension.', {
       id: manifest.id,
       provider: manifest.runtime.provider,

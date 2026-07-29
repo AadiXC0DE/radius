@@ -9,11 +9,13 @@ import {
   SIDEBAR_PINNED_GROUP_DROP_ZONE_EXIT_SLOP_PX,
   SIDEBAR_PINNED_GROUP_SLOT_HYSTERESIS_PX,
   isClientPointInsideSidebarPinnedDropZone,
+  isSidebarPinnedGroupDropGeometryCacheValid,
   isSidebarPinnedBoundaryActive,
   isSidebarPinnedDropLeadingEdgeActive,
   isSidebarPinnedGroupSourceExitActive,
   prepareSidebarPinnedTargetTable,
   resolvePreparedSidebarPinnedTarget,
+  resolveSidebarPinnedGroupInteractionDropZoneRect,
   resolveSidebarPinnedGroupReorderTargetIndex,
   resolveSidebarPinnedGroupBottomDropTarget,
   resolveSidebarPinnedGroupReleasePendingDrop,
@@ -22,6 +24,7 @@ import {
   resolveSidebarPinnedBoundaryClientRect,
   resolveSidebarPinnedDropZoneClientRect,
   shouldCommitSidebarPinnedGroupDropOnRelease,
+  shouldPreferSidebarPinnedGroupBottomDropTarget,
   shouldUseSidebarPinnedDropZoneRelease,
   shouldFadeSidebarPinnedGroupDivider,
   shouldPrioritizePinnedGroupReorderInPinnedArea,
@@ -65,6 +68,23 @@ test('non-empty pinned drop zone keeps the rendered pinned section bounds', () =
   })
 
   assert.deepEqual(zone, sectionRect)
+})
+
+test('pinned group geometry cache cannot reuse a missing rect for mounted rows', () => {
+  assert.equal(
+    isSidebarPinnedGroupDropGeometryCacheValid({
+      hasCachedGroupDropZoneRect: false,
+      hasRenderedPinnedGroupRows: true,
+    }),
+    false,
+  )
+  assert.equal(
+    isSidebarPinnedGroupDropGeometryCacheValid({
+      hasCachedGroupDropZoneRect: true,
+      hasRenderedPinnedGroupRows: true,
+    }),
+    true,
+  )
 })
 
 test('pinned group pointer inside pinned group area keeps reorder ahead of unpin preview', () => {
@@ -207,7 +227,7 @@ test('pinned section anchor margin keeps normal rows on the row-step grid with a
   assert.equal(resolveSidebarPinnedSectionAnchorMarginPx(2), -4)
 })
 
-test('pinned runtime preview falls back to structural layout for normal-to-pinned insertion', () => {
+test('pinned runtime preview projects normal-to-pinned insertion without structural fallback', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -244,7 +264,18 @@ test('pinned runtime preview falls back to structural layout for normal-to-pinne
     previewTable,
   })
 
-  assert.equal(command, null)
+  assert.ok(command)
+  assert.equal(command.sectionMarginBottomPx, -4)
+  assert.equal(command.sectionMinHeightPx, 56)
+  assert.deepEqual([...command.transforms], [
+    ['pinned:b', 'translate3d(39px, 0px, 0)'],
+    ['pinned:c', 'translate3d(20px, 0px, 0)'],
+  ])
+  assert.deepEqual([...command.widths], [
+    ['pinned:a', 52],
+    ['pinned:b', 52],
+    ['pinned:c', 52],
+  ])
 })
 
 test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
@@ -281,9 +312,10 @@ test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
     ['pinned:c', 'translate3d(-58px, 0px, 0)'],
     ['pinned:d', 'translate3d(-58px, 0px, 0)'],
   ])
+  assert.deepEqual([...command.widths], [])
 })
 
-test('pinned runtime preview falls back to structural layout when insertion needs a new pinned row', () => {
+test('pinned runtime preview reserves a new row without structural fallback', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -321,7 +353,11 @@ test('pinned runtime preview falls back to structural layout when insertion need
     previewTable,
   })
 
-  assert.equal(command, null)
+  assert.ok(command)
+  assert.equal(command.sectionMarginBottomPx, -4)
+  assert.equal(command.sectionMinHeightPx, 102)
+  assert.deepEqual([...command.transforms], [])
+  assert.deepEqual([...command.widths], [])
 })
 
 test('collapsed single pinned drag-out still leaves a pinned re-entry target', () => {
@@ -578,6 +614,27 @@ test('simulation: normal tab entering pinned group from below appends below the 
   })
 })
 
+test('outside reorder preview still prefers the pinned group bottom when entering from below', () => {
+  assert.equal(
+    shouldPreferSidebarPinnedGroupBottomDropTarget({
+      direction: 'up',
+      pendingTargetGroupId: null,
+      sourcePinned: false,
+      sourcePinnedGroup: false,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldPreferSidebarPinnedGroupBottomDropTarget({
+      direction: 'up',
+      pendingTargetGroupId: 'pinned',
+      sourcePinned: false,
+      sourcePinnedGroup: false,
+    }),
+    false,
+  )
+})
+
 test('simulation: release predicate selects the pinned-group commit path only for pinned targets', () => {
   const tabGroups = [
     { id: 'pinned-group', pinned: true, tabIds: [1] },
@@ -773,6 +830,39 @@ test('pinned group source exit boundary ignores section spacer and padding', () 
   )
 })
 
+test('pinned group source re-entry follows the live projected section after exit', () => {
+  const frozenRect = rect(75, 285)
+  const liveRect = rect(75, 247)
+
+  assert.equal(
+    resolveSidebarPinnedGroupInteractionDropZoneRect({
+      frozenRect,
+      liveRect,
+      pendingTargetGroupId: null,
+      sourcePinnedGroup: true,
+    }),
+    liveRect,
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupInteractionDropZoneRect({
+      frozenRect,
+      liveRect,
+      pendingTargetGroupId: 'project-group',
+      sourcePinnedGroup: true,
+    }),
+    frozenRect,
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupInteractionDropZoneRect({
+      frozenRect,
+      liveRect,
+      pendingTargetGroupId: null,
+      sourcePinnedGroup: false,
+    }),
+    frozenRect,
+  )
+})
+
 test('simulation: normal tab entry keeps pinned group retention while pinned group source exit does not', () => {
   const zone = rect(80, 200)
   const retainedPoint = { clientX: 80, clientY: 205 }
@@ -961,14 +1051,68 @@ test('simulation: pinned group reorder can move back down after the preview row 
     },
     pointerClientY: 999,
     preservePendingTarget: true,
-    readGroupedDropSlotClientRect: () => {
-      throw new Error('non-adjacent target should not need slot hysteresis')
+    readGroupedDropSlotClientRect: (_groupId, tabIndex) => {
+      assert.equal(tabIndex, 1)
+      return { height: 34, y: 158 }
     },
   })
 
   assert.deepEqual(dropTarget, {
     orderIndex: 1,
     targetGroup: { groupId: 'pinned', tabIndex: 2 },
+  })
+})
+
+test('simulation: retained pinned group edge rejects a preview-reflow jump from bottom to top', () => {
+  const dropTarget = stabilizeSidebarPinnedGroupDropTarget({
+    dropTarget: {
+      orderIndex: 1,
+      targetGroup: { groupId: 'pinned', tabIndex: 0 },
+    },
+    isPinnedGroupId: (groupId) => groupId === 'pinned',
+    pendingMembership: {
+      targetGroupId: 'pinned',
+      targetGroupTabIndex: 4,
+      targetOrderIndex: 5,
+    },
+    pointerClientY: 421,
+    preservePendingTarget: true,
+    readGroupedDropSlotClientRect: (_groupId, tabIndex) => {
+      assert.equal(tabIndex, 0)
+      return { height: 34, y: 247 }
+    },
+  })
+
+  assert.deepEqual(dropTarget, {
+    orderIndex: 5,
+    targetGroup: { groupId: 'pinned', tabIndex: 4 },
+  })
+})
+
+test('simulation: upward pinned-group drag cannot regress into a lower group after preview reflow', () => {
+  const dropTarget = stabilizeSidebarPinnedGroupDropTarget({
+    direction: 'up',
+    dropTarget: {
+      orderIndex: 1,
+      targetGroup: { groupId: 'lower', tabIndex: 0 },
+    },
+    isPinnedGroupId: () => true,
+    pendingMembership: {
+      targetGroupId: 'upper',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+    pointerClientY: 183,
+    preservePendingTarget: false,
+    readGroupedDropSlotClientRect: (groupId) => ({
+      height: 34,
+      y: groupId === 'upper' ? 125 : 247,
+    }),
+  })
+
+  assert.deepEqual(dropTarget, {
+    orderIndex: 1,
+    targetGroup: { groupId: 'upper', tabIndex: 1 },
   })
 })
 

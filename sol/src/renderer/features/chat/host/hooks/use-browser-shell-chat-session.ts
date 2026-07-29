@@ -6,7 +6,12 @@ import {
 } from '@inspector/chat-ui'
 import type { ResubmitMessageRequest } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
-import type { MessageInput, SendMessageOptions, SendMessageWithPreflightOptions } from '@inspector/chat-core'
+import type {
+  MessageInput,
+  SendMessageOptions,
+  SendMessageWithPreflightOptions,
+  SolReducedPlanProgress,
+} from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import type { BrowserShellChatPersistenceState } from '@shared/chat/history-contracts'
 
@@ -14,6 +19,7 @@ import { browserShellChatPersistence } from '../../transport/browser-shell-chat-
 import { steerActiveBrowserShellChatTurn } from '../../transport/browser-shell-chat-transport'
 import { webMessageBuilder } from '../../transport/web-message-builder'
 import { BrowserShellStreamingSessionService } from '../browser-shell-streaming-session'
+import { nativeSteerImageAttachments } from '../chat-steer-policy'
 import {
   clearBrowserShellChatContext,
   setBrowserShellChatContext,
@@ -41,6 +47,9 @@ const INITIAL_HYDRATE_RECENT_TURNS = 60
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
     chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
+    activeTurnId: string | null
+    activeTurnIndex: number | null
+    planProgress: SolReducedPlanProgress[]
     lastTurnEnd: BrowserShellChatEndPayload | null
     steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
     sendMessageWithPreflight: (
@@ -60,9 +69,11 @@ function imageAttachmentToSteerImage(attachment: ChatAttachment):
   if (!dataUrl) return null
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
   if (!match) return null
+  const mimeType = attachment.mimeType || match[1]
+  if (!mimeType.toLowerCase().startsWith('image/') || !match[1].toLowerCase().startsWith('image/')) return null
   return {
     type: 'image',
-    mimeType: attachment.mimeType || match[1],
+    mimeType,
     data: match[2],
   }
 }
@@ -209,6 +220,7 @@ function useBoundChatSession(
     let cancelled = false
     void hydrateBrowserShellChatTurnJournal({
       conversationId: chatContext.identity.conversationId,
+      projectPath: chatContext.identity.projectPath ?? chatContext.identity.cwdPath ?? null,
       shouldHydrate: () => !cancelled,
       scopeId,
       sessionId,
@@ -221,6 +233,8 @@ function useBoundChatSession(
     }
   }, [
     chatContext.identity.conversationId,
+    chatContext.identity.cwdPath,
+    chatContext.identity.projectPath,
     scopeId,
     sessionId,
     solTurnSnapshot.isStreaming,
@@ -230,12 +244,19 @@ function useBoundChatSession(
   const expandHydration = React.useCallback(() => {
     void expandBrowserShellChatTurnHydration({
       conversationId: chatContext.identity.conversationId,
+      projectPath: chatContext.identity.projectPath ?? chatContext.identity.cwdPath ?? null,
       scopeId,
       sessionId,
     }).catch(() => {
       // Best-effort: the bounded recent-turns view still renders on failure.
     })
-  }, [chatContext.identity.conversationId, scopeId, sessionId])
+  }, [
+    chatContext.identity.conversationId,
+    chatContext.identity.cwdPath,
+    chatContext.identity.projectPath,
+    scopeId,
+    sessionId,
+  ])
 
   React.useEffect(() => {
     return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined
@@ -278,12 +299,13 @@ function useBoundChatSession(
       })
       let steered = false
       try {
+        const imageAttachments = nativeSteerImageAttachments(merged.body)
         steered = await steerActiveBrowserShellChatTurn({
           scopeId,
           sessionId,
           text: input.text,
           message: userMessage,
-          imageAttachments: merged.body.imageAttachments,
+          imageAttachments,
         })
       } catch {
         // The service reported the steer as not delivered (turn.steer
@@ -299,8 +321,8 @@ function useBoundChatSession(
       if (!isStreaming || !activeTurnId || !activeRequestId) {
         return false
       }
-      const images = merged.body.imageAttachments
-        ?.map(imageAttachmentToSteerImage)
+      const images = nativeSteerImageAttachments(merged.body)
+        .map(imageAttachmentToSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
       const response = await window.browserShell.chatTurnSteer({
         turnId: activeTurnId,
@@ -411,6 +433,9 @@ function useBoundChatSession(
     agentItems,
     agentRuns,
     contextState: solTurnSnapshot.state.contextState ?? baseSession.contextState,
+    activeTurnId: solTurnSnapshot.activeTurnId,
+    activeTurnIndex: solTurnSnapshot.activeTurnIndex,
+    planProgress: solTurnSnapshot.state.planProgress,
     lastTurnEnd: solTurnSnapshot.end,
     sendMessage,
     sendMessageWithPreflight,

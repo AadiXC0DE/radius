@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict'
+import module from 'node:module'
 import test from 'node:test'
 import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
 } from '../../src/shared/files/contracts.ts'
-import { TabManager } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+
+// The TabManager import chain reaches browser-branding.ts, whose `.png?inline` asset
+// import only loads under Vite. Stub png modules before importing tab-manager.
+module.registerHooks({
+  load(url, context, nextLoad) {
+    if (/\.png(\?|$)/.test(url)) {
+      return { format: 'module', source: 'export default ""', shortCircuit: true }
+    }
+    return nextLoad(url, context)
+  },
+})
+
+const { TabManager } = await import('../../src/renderer/features/tabs/runtime/tab-manager.ts')
 
 type PwaLaunchTarget = {
   appId: string
@@ -50,11 +63,23 @@ function installFakeWebContentsNamespace(options: {
   let nextId = 1
   const created: FakeWebContents[] = []
   const pwaRequests: Array<{ action: string; request: Record<string, unknown> }> = []
+  const pagePopupRequests: Record<string, unknown>[] = []
   const fileDialogRequests: BrowserShellFileDialogRequest[] = []
   let fileDialogResponse = options.fileDialogResponse ?? { action: 'cancel' }
+  const currentWindowSnapshot = () => ({
+    revision: 1,
+    layoutRevision: 1,
+    ids: created.map((wc) => wc.id),
+    handles: [...created],
+    states: created.map((wc) => ({ id: wc.id, url: wc.url })),
+    groups: [],
+    layout: { slots: [], activeSlotId: null, focusedCellId: null },
+    validation: { valid: true, errors: [] },
+  })
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
+      performance: { now: () => 0 },
       browserShell: {
         async showFileDialog(request: BrowserShellFileDialogRequest) {
           fileDialogRequests.push(request)
@@ -74,6 +99,10 @@ function installFakeWebContentsNamespace(options: {
           pwaRequests.push({ action: 'open', request })
           return { opened: true, windowId: 123 }
         },
+        async openPagePopupWindow(request: Record<string, unknown>) {
+          pagePopupRequests.push(request)
+          return { opened: true, windowId: 456 }
+        },
       },
       webContents: {
         createTab(options: { url?: string }) {
@@ -86,11 +115,124 @@ function installFakeWebContentsNamespace(options: {
           created.push(wc)
           return wc
         },
+        createActiveTab(options: { url?: string }) {
+          const wc = new FakeWebContents(nextId++, options.url || 'about:blank')
+          created.push(wc)
+          return {
+            tab: wc,
+            acceptedRevision: 1,
+            acceptedLayoutRevision: 1,
+            snapshot: currentWindowSnapshot(),
+            ids: created.map((handle) => handle.id),
+            index: created.length - 1,
+          }
+        },
+        closeTabs(tabs: FakeWebContents[]) {
+          const closedTabIds = tabs.map((wc) => wc.id)
+          for (const wc of tabs) {
+            if (!wc.isDestroyed) wc.destroy()
+          }
+          return {
+            acceptedRevision: 1,
+            acceptedLayoutRevision: 1,
+            snapshot: currentWindowSnapshot(),
+            closedTabIds,
+            blockedTabIds: [],
+            results: Object.fromEntries(closedTabIds.map((id) => [id, { closed: true }])),
+          }
+        },
+        prewarmBlankTabs() {},
+        getCurrentWindowSnapshot() {
+          return currentWindowSnapshot()
+        },
         moveTabs() {},
+        performTabTransaction<T>(operation: () => T): T {
+          return operation()
+        },
+        applyTabTransaction(transaction: {
+          operations?: Array<{
+            type: string
+            options?: { url?: string }
+            source?: FakeWebContents
+            ref?: string
+          }>
+        }) {
+          const createdTabs: Record<string, FakeWebContents> = {}
+          const createdTabIds: Record<string, number> = {}
+          for (const operation of transaction.operations ?? []) {
+            if (operation.type === 'createTab') {
+              const wc = new FakeWebContents(nextId++, operation.options?.url || 'about:blank')
+              created.push(wc)
+              if (operation.ref) {
+                createdTabs[operation.ref] = wc
+                createdTabIds[operation.ref] = wc.id
+              }
+            }
+            if (operation.type === 'duplicateTab' && operation.source) {
+              const wc = new FakeWebContents(nextId++, operation.source.url)
+              created.push(wc)
+              if (operation.ref) {
+                createdTabs[operation.ref] = wc
+                createdTabIds[operation.ref] = wc.id
+              }
+            }
+          }
+          return {
+            acceptedRevision: 1,
+            acceptedLayoutRevision: 1,
+            snapshot: {
+              revision: 1,
+              layoutRevision: 1,
+              ids: created.map((wc) => wc.id),
+              handles: [...created],
+              states: created.map((wc) => ({ id: wc.id, url: wc.url })),
+              groups: [],
+              layout: { slots: [], activeSlotId: null, focusedCellId: null },
+              validation: { valid: true, errors: [] },
+            },
+            createdTabs,
+            createdTabIds,
+            groupIds: {},
+          }
+        },
         duplicateTab(source: FakeWebContents) {
           const wc = new FakeWebContents(nextId++, source.url)
           created.push(wc)
           return wc
+        },
+        moveSplitTab() {
+          return {
+            moved: true,
+            layout: { slots: [], activeSlotId: null, focusedCellId: null },
+            snapshot: {
+              revision: 1,
+              layoutRevision: 1,
+              ids: created.map((wc) => wc.id),
+              handles: [...created],
+              states: created.map((wc) => ({ id: wc.id, url: wc.url })),
+              groups: [],
+              layout: { slots: [], activeSlotId: null, focusedCellId: null },
+              validation: { valid: true, errors: [] },
+            },
+          }
+        },
+        splitTabWithNewTab() {
+          const wc = new FakeWebContents(nextId++, 'about:blank')
+          created.push(wc)
+          return {
+            tab: wc,
+            layout: { slots: [], activeSlotId: null, focusedCellId: null },
+            snapshot: {
+              revision: 1,
+              layoutRevision: 1,
+              ids: created.map((handle) => handle.id),
+              handles: [...created],
+              states: created.map((handle) => ({ id: handle.id, url: handle.url })),
+              groups: [],
+              layout: { slots: [], activeSlotId: null, focusedCellId: null },
+              validation: { valid: true, errors: [] },
+            },
+          }
         },
         setTabPinned() {},
         groupTabs() {
@@ -109,6 +251,7 @@ function installFakeWebContentsNamespace(options: {
   return {
     created,
     fileDialogRequests,
+    pagePopupRequests,
     pwaRequests,
     setFileDialogResponse(response: FileDialogResponder) {
       fileDialogResponse = response
@@ -120,6 +263,7 @@ test('TabManager opens handle-backed popup events as tabs', () => {
   const { created } = installFakeWebContentsNamespace()
   const manager = new TabManager({ defaultUrl: 'about:blank' })
   const source = manager.open('https://source.example/')
+  const nativeTarget = window.webContents.create({ url: 'https://popup.example/' })
   let popup: { id: number; url: string; disposition: string } | null = null
   manager.setPopupOpenHandler(({ webContents, url, disposition }) => {
     popup = { id: webContents.id, url, disposition }
@@ -128,19 +272,65 @@ test('TabManager opens handle-backed popup events as tabs', () => {
   const event = new Event('new-window') as Event & {
     url?: string
     disposition?: string
+    targetWebContentsId?: number
   }
   event.url = 'https://popup.example/'
   event.disposition = 'foreground-tab'
+  event.targetWebContentsId = nativeTarget.id
   source.dispatchEvent(event)
 
   assert.equal(manager.size(), 2)
   assert.equal(created.length, 2)
-  assert.equal(created[1].url, 'https://popup.example/')
+  assert.equal(manager.list()[1], nativeTarget)
   assert.deepEqual(popup, {
-    id: created[1].id,
+    id: nativeTarget.id,
     url: 'https://popup.example/',
     disposition: 'foreground-tab',
   })
+})
+
+test('TabManager routes native new-window targets to a browser window', async () => {
+  const { pagePopupRequests } = installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://source.example/')
+  const nativeTarget = window.webContents.create({ url: 'https://window.example/' })
+  const event = new Event('new-window') as Event & {
+    url?: string
+    disposition?: string
+    targetWebContentsId?: number
+  }
+  event.url = 'https://window.example/'
+  event.disposition = 'new-window'
+  event.targetWebContentsId = nativeTarget.id
+  source.dispatchEvent(event)
+  await Promise.resolve()
+
+  assert.equal(manager.size(), 1)
+  assert.deepEqual(pagePopupRequests, [{
+    presentation: 'browser-window',
+    webContentsId: nativeTarget.id,
+    sourceTabId: source.id,
+    url: 'https://window.example/',
+    windowFeatures: undefined,
+  }])
+})
+
+test('TabManager does not create a replacement tab when native adoption fails', () => {
+  const { created } = installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://source.example/')
+  const event = new Event('new-window') as Event & {
+    url?: string
+    disposition?: string
+    targetWebContentsId?: number
+  }
+  event.url = 'https://missing.example/'
+  event.disposition = 'foreground-tab'
+  event.targetWebContentsId = 9999
+  source.dispatchEvent(event)
+
+  assert.equal(manager.size(), 1)
+  assert.equal(created.length, 1)
 })
 
 test('TabManager ignores malformed popup events without a URL', () => {

@@ -63,10 +63,16 @@ test('permission approval submit button uses the chat input send theme', () => {
   const cardSource = readSource(
     resolve(repoRoot, 'packages/chat-ui/src/tools/PermissionApproval.tsx'),
   )
+  const actionCardStylesSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/components/actionCardStyles.ts'),
+  )
 
-  assert.match(cardSource, /bg-\[var\(--chat-input-send-bg\)\]/)
-  assert.match(cardSource, /text-\[var\(--chat-input-send-fg\)\]/)
-  assert.match(cardSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
+  assert.match(cardSource, /actionCardPrimaryButtonClassName/)
+  assert.match(actionCardStylesSource, /bg-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(actionCardStylesSource, /text-\[var\(--chat-input-send-fg\)\]/)
+  assert.match(actionCardStylesSource, /hover:bg-\[var\(--chat-input-send-bg-hover\)\]/)
+  assert.match(actionCardStylesSource, /rounded-2xl/)
+  assert.match(actionCardStylesSource, /p-2/)
   assert.doesNotMatch(cardSource, /inline-flex h-9[^\n"]*bg-neutral-950/)
 })
 
@@ -109,4 +115,32 @@ test('permission approval requires guidance before submitting the deny guidance 
   assert.match(cardSource, /aria-disabled=\{selectedRequiresGuidance \|\| undefined\}/)
   assert.match(cardSource, /disabled=\{disabled\}/)
   assert.match(cardSource, /submit\(denyDecision, \{ allowEmptyGuidance: true \}\)/)
+})
+
+test('an active chat page with a pending question or plan action requests native guest focus', () => {
+  const contractSource = readSource(
+    resolve(solRoot, 'src/shared/internal-pages/contracts/chat.ts'),
+  )
+  const pageSource = readSource(
+    resolve(solRoot, 'src/renderer/internal-pages/chat/main.tsx'),
+  )
+  const bridgeSource = readSource(
+    resolve(solRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
+  )
+  const tabsContextSource = readSource(
+    resolve(solRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+  )
+
+  assert.match(contractSource, /type: 'focus-chat-action'/)
+  assert.match(pageSource, /hostVisibilityState\?\.active !== true/)
+  assert.match(pageSource, /type: 'focus-chat-action'/)
+  assert.match(pageSource, /actionKind: 'question'/)
+  assert.match(pageSource, /actionKind: 'plan'/)
+  assert.match(bridgeSource, /type === 'focus-chat-action'[\s\S]*message\.browserTabId/)
+  assert.match(bridgeSource, /focusContentViewGuestForTab\(command\.browserTabId\)/)
+  assert.match(bridgeSource, /\[50, 150\]/)
+  assert.match(
+    tabsContextSource,
+    /focusBoundContentViewGuestForTab\(\s*runtime\.getContentViewElement\(\),\s*activeTabId,/s,
+  )
 })

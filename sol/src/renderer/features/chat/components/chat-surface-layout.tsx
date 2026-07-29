@@ -279,13 +279,6 @@ export function ChatSurfaceLayout({
           className={inputFrameClassName}
           style={inputFrameStyle}
         >
-          {isFullscreen ? (
-            <div
-              aria-hidden="true"
-              data-chat-input-frame-underlay=""
-              className={`pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#000000] ${compactInputGap ? 'top-[12px]' : 'top-[24px]'}`}
-            />
-          ) : null}
           <BrowserShellChatComposerFrame
             permissionBanner={permissionBanner}
             authFallbackBanner={authFallbackBanner}

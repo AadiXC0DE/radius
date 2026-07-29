@@ -3,9 +3,11 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { InterleavedExploreItem, ToolItem } from '@inspector/chat-core'
+
+vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 
 import { SharedInterleavedExploreView } from '../SharedInterleavedExploreView'
 
@@ -52,6 +54,35 @@ function completedExploreItem(tools: ToolItem[]): InterleavedExploreItem {
     runId: 'run-1',
     isActive: false,
     items: tools,
+  }
+}
+
+function liveEditTool(linesAdded: number, linesRemoved: number, status: ToolItem['status'] = 'streaming'): ToolItem {
+  return {
+    kind: 'tool',
+    key: 'edit-1',
+    runId: 'run-1',
+    callId: 'edit-call-1',
+    label: 'Applying patch',
+    status,
+    toolName: 'CodexApplyPatch',
+    tool: {
+      kind: 'edit',
+      protocol: 'native',
+      isExploreLike: false,
+    },
+    payload: {
+      args: { path: 'index.html' },
+      result: {
+        success: {
+          path: 'index.html',
+          kind: 'modify',
+          diffString: '@@ -1 +1 @@\n-old\n+new',
+          linesAdded,
+          linesRemoved,
+        },
+      },
+    },
   }
 }
 
@@ -136,6 +167,89 @@ describe('SharedInterleavedExploreView', () => {
 
     expect(button?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[data-streaming-style-part="interleaved-command-shell"]')).toBeNull()
+  })
+
+  it('keeps the parent edit header live and filename-specific while expanded', async () => {
+    const renderEdit = async (linesAdded: number, linesRemoved: number, completed = false) => {
+      await act(async () => {
+        root.render(
+          <SharedInterleavedExploreView
+            item={completed
+              ? completedExploreItem([liveEditTool(linesAdded, linesRemoved, 'completed')])
+              : activeExploreItem(liveEditTool(linesAdded, linesRemoved))}
+            isStreaming={!completed}
+            renderTool={() => <div data-testid="diff-panel">diff</div>}
+          />,
+        )
+      })
+    }
+
+    const header = () => container.querySelector<HTMLElement>(
+      '[data-streaming-style-part="interleaved-button"]',
+    )
+
+    await renderEdit(83, 67)
+    expect(header()?.textContent).toContain('Editing')
+    expect(header()?.textContent).toContain('index.html')
+    expect(header()?.querySelector('[aria-label="83"]')).not.toBeNull()
+    expect(header()?.querySelector('[aria-label="67"]')).not.toBeNull()
+
+    await act(async () => {
+      header()?.click()
+    })
+
+    expect(header()?.getAttribute('aria-expanded')).toBe('true')
+    expect(header()?.textContent).toContain('Editing')
+    expect(header()?.textContent).toContain('index.html')
+    expect(header()?.textContent).not.toContain('Edited file')
+
+    await renderEdit(91, 67)
+    expect(header()?.getAttribute('aria-expanded')).toBe('true')
+    expect(header()?.querySelector('[aria-label="91"]')).not.toBeNull()
+    expect(header()?.querySelector('[aria-label="67"]')).not.toBeNull()
+
+    await renderEdit(105, 68, true)
+    expect(header()?.textContent).toContain('Edited')
+    expect(header()?.textContent).toContain('index.html')
+    expect(header()?.textContent).not.toContain('Edited file')
+  })
+
+  it('uses the canonical kind from a single-file aggregate snapshot', async () => {
+    const tool = liveEditTool(91, 67)
+    tool.payload = {
+      args: {
+        path: 'index.html',
+        content: '<main>replacement content</main>',
+      },
+      result: {
+        success: {
+          files: [{
+            path: 'index.html',
+            kind: 'modify',
+            linesAdded: 91,
+            linesRemoved: 67,
+          }],
+          linesAdded: 91,
+          linesRemoved: 67,
+        },
+      },
+    }
+
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={activeExploreItem(tool)}
+          isStreaming
+        />,
+      )
+    })
+
+    const header = container.querySelector<HTMLElement>(
+      '[data-streaming-style-part="interleaved-button"]',
+    )
+    expect(header?.textContent).toContain('Editing')
+    expect(header?.textContent).not.toContain('Creating')
+    expect(header?.textContent).toContain('index.html')
   })
 
   it('keeps memory read subactions generic and lets each one expand to its content', async () => {

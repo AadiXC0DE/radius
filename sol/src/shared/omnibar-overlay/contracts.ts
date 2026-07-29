@@ -1,4 +1,5 @@
 export const OMNIBAR_OVERLAY_SHOW_CHANNEL = 'browser-shell:omnibar-overlay:show'
+export const OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL = 'browser-shell:omnibar-overlay:availability'
 export const OMNIBAR_OVERLAY_HIDE_CHANNEL = 'browser-shell:omnibar-overlay:hide'
 export const OMNIBAR_OVERLAY_UPDATE_CHANNEL = 'browser-shell:omnibar-overlay:update'
 export const OMNIBAR_OVERLAY_INPUT_EVENT = 'browser-shell:omnibar-overlay:input'
@@ -117,6 +118,14 @@ export interface OmnibarOverlayUpdateRequest {
   scope?: OmnibarOverlayScope | null
   selection?: OmnibarOverlaySelection | null
   defaultIndex?: number | null
+  /** Whether Chromium changed the default inline-eligible match. */
+  defaultMatchChanged?: boolean
+  /** Monotonic native AutocompleteController sequence for this session. */
+  resultSeq?: number
+  /** Native AutocompleteController session that owns resultSeq. */
+  sessionId?: string
+  /** Whether Chromium considers this result snapshot final for the input. */
+  done?: boolean
 }
 
 export interface OmnibarOverlayInputEvent {

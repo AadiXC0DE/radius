@@ -171,7 +171,7 @@ export function PlanDocumentPresentation({ markdown, title = 'Plan', isStreaming
         {shouldCollapse ? (<div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[var(--plan-chat-bg)] via-[var(--plan-chat-bg)] to-transparent" style={{
                 ['--plan-chat-bg']: 'var(--pane-bg-solid, var(--window-c-bg-base, #fff))',
             }}>
-            <button type="button" className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-neutral-950 px-3.5 py-1.5 text-[12px] font-medium leading-4 text-white shadow-sm transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white" onClick={() => setExpanded(true)}>
+            <button type="button" className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 rounded-lg bg-[var(--chat-input-send-bg)] px-3 py-1.5 text-xs font-medium leading-4 text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)]" onClick={() => setExpanded(true)}>
               Expand plan
             </button>
           </div>) : null}

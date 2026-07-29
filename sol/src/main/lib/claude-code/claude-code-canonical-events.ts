@@ -1,4 +1,5 @@
 import {
+  type AgentPlanProposal,
   type AgentPermissionRequest,
   type ToolKind,
   type ToolMetadata,
@@ -578,6 +579,57 @@ function parseToolResultPayload(content: unknown, isError: boolean): { success?:
   return { success: typeof parsed === 'string' ? { text: parsed } : parsed }
 }
 
+interface ClaudePlanMutation {
+  operation: 'upsert' | 'remove'
+  id: string
+  content?: string
+  status?: string
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function createdTaskId(result: unknown): string | undefined {
+  const resultRecord = result && typeof result === 'object' && !Array.isArray(result)
+    ? result as Record<string, unknown>
+    : undefined
+  const success = resultRecord?.success
+  const successRecord = success && typeof success === 'object' && !Array.isArray(success)
+    ? success as Record<string, unknown>
+    : undefined
+  for (const candidate of [successRecord?.taskId, successRecord?.task_id, successRecord?.id]) {
+    const id = nonEmptyString(candidate)
+    if (id) return id
+  }
+  const text = nonEmptyString(successRecord?.text) ?? nonEmptyString(success)
+  return text?.match(/Task #([^\s]+) created successfully/i)?.[1]
+}
+
+function claudePlanMutation(
+  toolName: string,
+  args: Record<string, unknown>,
+  result?: unknown,
+): ClaudePlanMutation | undefined {
+  if (toolName === 'TaskCreate') {
+    const id = result === undefined ? undefined : createdTaskId(result)
+    const content = nonEmptyString(args.subject) ?? nonEmptyString(args.description)
+    return id && content
+      ? { operation: 'upsert', id, content, status: 'pending' }
+      : undefined
+  }
+  if (toolName !== 'TaskUpdate') return undefined
+
+  const id = nonEmptyString(args.taskId) ?? nonEmptyString(args.task_id)
+  if (!id) return undefined
+  const status = nonEmptyString(args.status)
+  if (status === 'deleted') return { operation: 'remove', id }
+  const content = nonEmptyString(args.subject) ?? nonEmptyString(args.description)
+  return status || content
+    ? { operation: 'upsert', id, ...(content ? { content } : {}), ...(status ? { status } : {}) }
+    : undefined
+}
+
 function toolEvent(args: {
   kind: RuntimeAgentCanonicalEventInput['kind']
   status?: RuntimeAgentCanonicalEventInput['status']
@@ -588,6 +640,8 @@ function toolEvent(args: {
   args?: Record<string, unknown>
   result?: unknown
   text?: string
+  planMutation?: ClaudePlanMutation
+  planProposal?: AgentPlanProposal
   tool: ToolMetadata
   raw: unknown
 }): RuntimeAgentCanonicalEventInput {
@@ -604,6 +658,8 @@ function toolEvent(args: {
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
+      ...(args.planMutation ? { planMutation: args.planMutation } : {}),
+      ...(args.planProposal ? { planProposal: args.planProposal } : {}),
       tool: args.tool,
       kind: args.tool.kind,
       protocol: args.tool.protocol,
@@ -699,6 +755,54 @@ export class ClaudeCodeCanonicalEventNormalizer {
     // compaction must not let a later turn's boundary complete the old row
     // (normalizeCompactBoundary synthesizes its own start when none is open).
     this.activeCompactionToolId = undefined
+  }
+
+  planProposalRequested(args: {
+    toolId: string
+    markdown: string
+    proposal: AgentPlanProposal
+  }): RuntimeAgentCanonicalEventInput {
+    return toolEvent({
+      kind: 'tool.started',
+      status: 'blocked',
+      toolId: args.toolId,
+      toolName: 'ExitPlanMode',
+      label: 'Plan ready for review',
+      labelAuthoritative: true,
+      args: { markdown: args.markdown },
+      planProposal: args.proposal,
+      tool: claudeToolMetadata('ExitPlanMode'),
+      raw: {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'plan-proposal',
+      },
+    })
+  }
+
+  planProposalResolved(args: {
+    toolId: string
+    markdown: string
+    proposal: AgentPlanProposal
+  }): RuntimeAgentCanonicalEventInput {
+    return toolEvent({
+      kind: 'tool.completed',
+      status: args.proposal.state === 'accepted' ? 'completed' : 'cancelled',
+      toolId: args.toolId,
+      toolName: 'ExitPlanMode',
+      label: args.proposal.state === 'accepted' ? 'Plan approved' : 'Plan revision requested',
+      labelAuthoritative: true,
+      args: { markdown: args.markdown },
+      result: { success: { markdown: args.markdown, title: 'Plan' } },
+      planProposal: args.proposal,
+      tool: claudeToolMetadata('ExitPlanMode'),
+      raw: {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'plan-resolution',
+        state: args.proposal.state,
+      },
+    })
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
@@ -1088,6 +1192,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
         : resultPayload
       const completedToolName = displayToolName(toolName)
       const completedLabel = withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args)
+      const planMutation = isError
+        ? undefined
+        : claudePlanMutation(toolName, info?.args ?? {}, result)
       events.push(toolEvent({
         kind: 'tool.completed',
         status: isError ? 'failed' : 'completed',
@@ -1096,6 +1203,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         label: completedLabel,
         ...(info?.args ? { args: info.args } : {}),
         result,
+        ...(planMutation ? { planMutation } : {}),
         tool: claudeToolMetadata(toolName, info?.args),
         raw,
       }))

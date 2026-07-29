@@ -24,6 +24,7 @@ capabilities:
   - chat.turn.start
   - chat.turn.steer
   - chat.turn.abort
+  - chat.plan.respond
   - browser.dynamic-tools
 `
 export const agentHarnessManifestSourceLabel = "src/main/extensions/agent-harnesses/cursor/manifest.yaml"

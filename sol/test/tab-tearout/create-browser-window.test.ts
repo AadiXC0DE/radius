@@ -77,6 +77,7 @@ test('buildWindowOptions resolves Sol Core aliases before native session restore
     browserTabSessionOptions?: {
       allowChromeHistory?: boolean
       allowChromeWebUI?: boolean
+      partition?: string
     }
   }
 
@@ -106,6 +107,34 @@ test('buildWindowOptions resolves Sol Core aliases before native session restore
   )
   assert.equal(options.browserTabSessionOptions?.allowChromeHistory, true)
   assert.equal(options.browserTabSessionOptions?.allowChromeWebUI, true)
+})
+
+test('buildWindowOptions separates host shell partition from browser content partition', () => {
+  const snapshot: BrowserShellTabSessionSnapshot = {
+    version: 2,
+    tabs: [{ id: 'tab:one', url: 'https://example.com' }],
+    groups: [],
+    activeTabId: 'tab:one',
+  }
+
+  const options = buildBrowserWindowOptions(
+    undefined,
+    '/tmp/preload.js',
+    true,
+    'top-of-window',
+    [],
+    snapshot,
+    'persist:profile-default',
+    'browser',
+    'persist:browser-shell-host-default',
+  ) as ReturnType<typeof buildBrowserWindowOptions> & {
+    browserTabSessionOptions?: {
+      partition?: string
+    }
+  }
+
+  assert.equal(options.webPreferences?.partition, 'persist:browser-shell-host-default')
+  assert.equal(options.browserTabSessionOptions?.partition, 'persist:profile-default')
 })
 
 test('traffic lights stay visible while fullscreen and restore requested state afterward', () => {

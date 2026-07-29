@@ -50,7 +50,9 @@ interface UseSidebarOverlayDragBridgeOptions {
     target: { id: string; type?: BrowserShellRecentlyClosedEntryType },
   ) => Promise<unknown> | void
   removeTab: (tabId: number) => Promise<unknown> | void
-  reorderTab: (tabId: number, targetIndex: number) => void
+  /** Entry-aligned reorder: `targetIndex` indexes the overlay's entry list
+   *  (a split row is one entry), and the whole block moves. */
+  reorderTabEntryBlock: (tabId: number, targetIndex: number) => void
   splitTabWithTab: (
     tabId: number,
     direction: 'left' | 'right' | 'up' | 'down',
@@ -246,7 +248,7 @@ export function useSidebarOverlayDragBridge(
       }
       case 'drag-reorder': {
         if (typeof event.tabId === 'number' && typeof event.targetIndex === 'number') {
-          opts.reorderTab(event.tabId, event.targetIndex)
+          opts.reorderTabEntryBlock(event.tabId, event.targetIndex)
         }
         return
       }

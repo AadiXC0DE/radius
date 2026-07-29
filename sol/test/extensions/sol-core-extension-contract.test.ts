@@ -11,12 +11,14 @@ import {
   SOL_CORE_SURFACES,
   SOL_CORE_SURFACE_PATHS,
   buildSolCoreExtensionSurfaceUrl,
+  buildSolCoreSurfaceUrl,
   buildSolExtensionSurfaceUrl,
   createSolCoreSurfaceInstanceFromUrl,
   createSolCoreSurfaceManifest,
   isSolCoreSurfaceName,
   metadataWithSolCoreSurfaceInstance,
   parseSolCoreExtensionSurfaceUrl,
+  parseSolCoreSurfaceUrl,
   parseSolExtensionSurfaceManifest,
   readSolCoreSurfaceInstanceFromMetadata,
 } from '../../src/shared/sol-core-surfaces'
@@ -54,6 +56,18 @@ import { buildSolCoreChatPageUrl, parseChatPageUrl } from '../../src/shared/chat
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const buildScriptSource = readFileSync(
   resolve(repoRoot, 'scripts/build-sol-core-extension.cjs'),
+  'utf8',
+)
+const webUiResourceBuildScriptSource = readFileSync(
+  resolve(repoRoot, 'scripts/build-sol-webui-resources.cjs'),
+  'utf8',
+)
+const webUiResourceDefineScriptSource = readFileSync(
+  resolve(repoRoot, 'scripts/define-sol-webui-resource.cjs'),
+  'utf8',
+)
+const solWebUiResourceLoaderSource = readFileSync(
+  resolve(repoRoot, 'src/main/features/sol-webui-resource-bundles/loader.ts'),
   'utf8',
 )
 const mainSource = readFileSync(resolve(repoRoot, 'src/main/index.ts'), 'utf8')
@@ -208,15 +222,20 @@ test('Sol core extension manifest declares stable identity and surface metadata'
   assert.equal(SOL_CORE_EXTENSION_NAME, 'Sol Core')
   assert.equal(SOL_CORE_EXTENSION_KIND, 'first-party-sol-core')
   assert.match(SOL_CORE_EXTENSION_PUBLIC_KEY, /^MIIBIjANBgkqh/)
-  assert.deepEqual(Object.keys(SOL_CORE_SURFACE_PATHS).sort(), ['chat', 'diffs', 'files', 'terminal'])
-  assert.deepEqual(SOL_CORE_SURFACES.map((surface) => surface.sourcePage), ['chat', 'terminal', 'diffs', 'files'])
+  assert.deepEqual(Object.keys(SOL_CORE_SURFACE_PATHS).sort(), ['chat', 'diffs', 'files', 'newtab', 'terminal'])
+  assert.deepEqual(
+    SOL_CORE_SURFACES.map((surface) => surface.sourcePage),
+    ['chat', 'newtab', 'terminal', 'diffs', 'files'],
+  )
   assert.equal(manifest.schemaVersion, 1)
   assert.deepEqual(manifest.permissions, ['sol.chat', 'sol.terminal', 'sol.diffs', 'sol.files', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.chat.requiredPermissions, ['sol.chat', 'sol.terminal', 'sol.workspace'])
+  assert.deepEqual(manifest.surfaces.newtab.requiredPermissions, ['sol.chat', 'sol.terminal', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.terminal.requiredPermissions, ['sol.terminal', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.diffs.requiredPermissions, ['sol.diffs', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.files.requiredPermissions, ['sol.files', 'sol.workspace'])
   assert.equal(manifest.surfaces.chat.path, 'pages/chat/index.html')
+  assert.equal(manifest.surfaces.newtab.path, 'pages/newtab/index.html')
   assert.equal(manifest.surfaces.terminal.path, 'pages/terminal/index.html')
   assert.equal(manifest.surfaces.diffs.path, 'pages/diffs/index.html')
   assert.equal(manifest.surfaces.files.path, 'pages/files/index.html')
@@ -246,6 +265,7 @@ test('Sol Core surface bridge scripts live beside the surface manifest', () => {
   assert.match(solCoreContentViewBridgeSource, /channel === 'theme:changed'/)
   assert.match(solCoreContentViewBridgeSource, /channel === 'profiles:updated'/)
   assert.match(solCoreContentViewBridgeSource, /TO_HOST_ATTRIBUTE/)
+  assert.match(solCoreContentViewPreloadSource, /webUtils\.getPathForFile/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"sol-api:request"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"chatPage"/)
   assert.doesNotMatch(buildScriptSource, /const SOL_CORE_API_PAGE_CHANNELS = \[/)
@@ -258,8 +278,27 @@ test('Sol Core surface bridge scripts live beside the surface manifest', () => {
 
 test('Sol core extension is built after internal pages and unpacked for packaged runtime', () => {
   assert.match(packageJsonSource, /"build:sol-core-extension": "node \.\/scripts\/build-sol-core-extension\.cjs"/)
-  assert.match(packageJsonSource, /build:internal-pages && pnpm build:sol-core-extension/)
+  assert.match(packageJsonSource, /"build:sol-webui-resources": "node \.\/scripts\/build-sol-webui-resources\.cjs"/)
+  assert.match(packageJsonSource, /build:internal-pages && pnpm build:sol-webui-resources && pnpm build:sol-core-extension/)
   assert.match(builderConfigSource, /out\/sol-core-extension\/\*\*/)
+  assert.match(builderConfigSource, /out\/sol-webui-resources\/\*\*/)
+  assert.match(webUiResourceBuildScriptSource, /solWebUiSchemeConfig/)
+  assert.match(webUiResourceBuildScriptSource, /SOL_WEBUI_SCHEME = solWebUiSchemeConfig\.scheme/)
+  assert.match(solCoreSurfacesSource, /"name": "newtab"/)
+  assert.match(solCoreSurfacesSource, /"patterns": \[\s*"\/chat"\s*\]/)
+  assert.match(solCoreSurfacesSource, /"patterns": \[\s*"\/newtab",\s*"\/new-tab-page"\s*\]/)
+  assert.match(solWebUiResourceLoaderSource, /session\.contentViewPages/)
+  assert.match(solWebUiResourceLoaderSource, /registerResourceBundleManifest/)
+})
+
+test('Sol WebUI resource generator scaffolds native internal-page shells', () => {
+  assert.match(packageJsonSource, /"define:sol-webui-resource": "node \.\/scripts\/define-sol-webui-resource\.cjs"/)
+  assert.match(webUiResourceDefineScriptSource, /--create-page/)
+  assert.match(webUiResourceDefineScriptSource, /--scaffold-page/)
+  assert.match(webUiResourceDefineScriptSource, /function scaffoldInternalPage/)
+  assert.match(webUiResourceDefineScriptSource, /installSolCoreSurfaceBrowserShellShim/)
+  assert.match(webUiResourceDefineScriptSource, /registerInternalPageThemeBootstrap/)
+  assert.match(webUiResourceDefineScriptSource, /pnpm build:internal-pages && pnpm check:sol-webui-resources/)
 })
 
 test('Sol core extension pages compile shared renderer surface utilities', () => {
@@ -268,7 +307,12 @@ test('Sol core extension pages compile shared renderer surface utilities', () =>
 })
 
 test('startup loads Sol core before user extensions', () => {
+  assert.match(mainSource, /await registerSolWebUiResourceBundlesForProfiles\(profileRegistry\.listProfiles\(\)\)/)
   assert.match(mainSource, /await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)/)
+  assert.match(
+    mainSource,
+    /await registerSolWebUiResourceBundlesForProfiles\(profileRegistry\.listProfiles\(\)\)[\s\S]*await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)[\s\S]*await loadPersistedExtensionsForAllProfiles\(\)[\s\S]*await loadStartupExtensionsForProfiles/,
+  )
   assert.match(
     mainSource,
     /await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)[\s\S]*await loadPersistedExtensionsForAllProfiles\(\)[\s\S]*await loadStartupExtensionsForProfiles/,
@@ -276,9 +320,11 @@ test('startup loads Sol core before user extensions', () => {
 })
 
 test('contentview preload path is passed as a filesystem path', () => {
+  assert.match(mainSource, /function getContentViewKeybindingsPreloadPath\(\): string/)
+  assert.match(mainSource, /return join\(__dirname, '\.\.\/preload\/contentview-keybindings\.js'\)/)
   assert.match(
     mainSource,
-    /event\.returnValue = join\(__dirname, '\.\.\/preload\/contentview-keybindings\.js'\)/,
+    /event\.returnValue = getContentViewKeybindingsPreloadPath\(\)/,
   )
   assert.doesNotMatch(mainSource, /pathToFileURL\(join\(__dirname, '\.\.\/preload\/contentview-keybindings\.js'\)\)/)
 })
@@ -353,25 +399,32 @@ test('sol.json parser builds extension surface URLs with query and hash', () => 
 
 test('Sol core surface registry includes first-party tab surfaces', () => {
   assert.equal(isSolCoreSurfaceName('chat'), true)
+  assert.equal(isSolCoreSurfaceName('newtab'), true)
   assert.equal(isSolCoreSurfaceName('terminal'), true)
   assert.equal(isSolCoreSurfaceName('diffs'), true)
   assert.equal(isSolCoreSurfaceName('files'), true)
   assert.equal(isSolCoreSurfaceName('downloads'), false)
-  assert.equal(isSolCoreSurfaceName('newtab'), false)
   assert.equal(
     buildSolCoreExtensionSurfaceUrl('diffs', {
       query: { projectPath: '/repo/app', mode: 'branch' },
     }),
     'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?projectPath=%2Frepo%2Fapp&mode=branch',
   )
+  assert.equal(
+    buildSolCoreSurfaceUrl('diffs', {
+      query: { projectPath: '/repo/app', mode: 'branch' },
+    }),
+    'sol://diffs/?projectPath=%2Frepo%2Fapp&mode=branch',
+  )
   assert.equal(buildSolCoreExtensionSurfaceUrl('downloads'), null)
+  assert.equal(buildSolCoreSurfaceUrl('downloads'), null)
 })
 
 test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () => {
   const chatUrl = buildSolCoreChatPageUrl('chat:abc')
   assert.equal(
     chatUrl,
-    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html?id=chat%3Aabc',
+    'sol://chat/?id=chat%3Aabc',
   )
   assert.equal(parseChatPageUrl(chatUrl), 'chat:abc')
 
@@ -396,7 +449,9 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnId: 'turn-1',
+    turnIndex: 1,
     mode: 'staged',
     baseBranch: 'release/next',
   })
@@ -404,11 +459,19 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnId: 'turn-1',
+    turnIndex: 1,
     mode: 'staged',
     baseBranch: 'release/next',
   })
-  assert.equal(parseSolCoreExtensionSurfaceUrl(diffUrl)?.surfaceName, 'diffs')
+  assert.equal(parseSolCoreSurfaceUrl(diffUrl)?.surfaceName, 'diffs')
+  assert.equal(
+    parseSolCoreExtensionSurfaceUrl(
+      buildSolCoreExtensionSurfaceUrl('diffs', { query: { projectPath: '/repo/app' } }),
+    )?.surfaceName,
+    'diffs',
+  )
 
   const fileUrl = buildSolCoreFileViewerPageUrl({
     filePath: '/repo/app/page.jsx',
@@ -441,8 +504,10 @@ test('project git diff URLs can carry fallback last-turn files', () => {
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnFiles: [{
       path: 'src/index.ts',
+      projectPath: '/repo/app',
       additions: 2,
       deletions: 1,
       diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',
@@ -454,9 +519,11 @@ test('project git diff URLs can carry fallback last-turn files', () => {
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
+    conversationId: 'conversation-1',
     turnId: null,
     turnFiles: [{
       path: 'src/index.ts',
+      projectPath: '/repo/app',
       additions: 2,
       deletions: 1,
       diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',
@@ -558,10 +625,12 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.onChanged', 'subscription'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'credentials.getSuggestions', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'agent.replyToPermission', 'request'), false)
 
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.getContext', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.onSurfaceStateChanged', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.hydrateConversation', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.replyToPermission', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.turnEvents', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'profiles.list', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'credentials.getSuggestions', 'request'), true)
@@ -573,8 +642,8 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.load', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.get', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'settings.getPreferences', 'request'), false)
-  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.read', 'request'), false)
-  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.list', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.read', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'fs.list', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.onData', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.onChanged', 'subscription'), true)
 

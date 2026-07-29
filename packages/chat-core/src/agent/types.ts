@@ -108,11 +108,13 @@ export interface AgentQuestionOption {
 /**
  * One question in a blocking question prompt (e.g. Claude Code's
  * `AskUserQuestion` tool). Rendered by the question card variant of the
- * permission prompt; replies are keyed by the exact `question` text.
+ * permission prompt.
  */
 export interface AgentQuestion {
-  /** Full question text. Also the answer key on the reply payload. */
+  /** Full question text. */
   question: string
+  /** Stable provider key for replies; defaults to the exact question text. */
+  answerKey?: string
   /** Very short chip/tab label (providers constrain it, e.g. ≤12 chars). */
   header: string
   /**
@@ -122,6 +124,8 @@ export interface AgentQuestion {
   options: AgentQuestionOption[]
   /** Allow choosing multiple options; answers are comma-joined. */
   multiSelect?: boolean
+  /** Mask free-text entry and prevent the answer from being journaled. */
+  isSecret?: boolean
 }
 
 /**
@@ -163,6 +167,43 @@ export interface AgentPermissionRequest {
   questions?: AgentQuestion[]
 }
 
+/** How a native harness pauses (or does not pause) while a plan is reviewed. */
+export type AgentPlanInteraction = 'blocking-current-turn' | 'after-turn'
+
+/** Durable state carried by the plan tool row and updated when the user replies. */
+export type AgentPlanProposalState =
+  | 'awaiting-response'
+  | 'accepted'
+  | 'revision-requested'
+  | 'dismissed'
+  | 'cancelled'
+
+export type AgentPlanActionIntent = 'accept' | 'revise' | 'dismiss'
+
+/** A harness-declared action. The renderer treats the id as opaque. */
+export interface AgentPlanAction {
+  id: string
+  label: string
+  intent: AgentPlanActionIntent
+  description?: string
+  requiresGuidance?: boolean
+  primary?: boolean
+}
+
+/**
+ * Provider-neutral review contract attached to a `kind: 'plan'` tool row.
+ * The originating harness owns the action semantics and continuation; Sol only
+ * persists, renders, and relays the selected action.
+ */
+export interface AgentPlanProposal {
+  proposalId: string
+  requestId: string
+  provider: string
+  interaction: AgentPlanInteraction
+  state: AgentPlanProposalState
+  actions: AgentPlanAction[]
+}
+
 /**
  * Tool call event - agent invoking a tool
  */
@@ -183,6 +224,8 @@ export interface AgentToolCallEvent extends AgentEventBase {
   labelAuthoritative?: boolean
   /** Tool arguments */
   args?: Record<string, unknown>
+  /** Project root associated with this tool call, when the host provides one. */
+  projectPath?: string
   /** Tool result (for completed events) */
   result?: unknown
   /** Streaming output delta (for streaming events) */
@@ -199,6 +242,8 @@ export interface AgentToolCallEvent extends AgentEventBase {
    * the user replies, dispelling this card.
    */
   permissionRequest?: AgentPermissionRequest
+  /** Native plan review metadata, present only on authored plan rows. */
+  planProposal?: AgentPlanProposal
   /**
    * Structured tool metadata - canonical source of truth for tool classification.
    * When present, UI should use this instead of regex-based detection.
@@ -249,7 +294,7 @@ export interface AgentSystemEvent extends AgentEventBase {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped' | 'provider-backoff' | 'steering'
+  presentation?: 'stopped' | 'provider-backoff' | 'reconnecting' | 'steering'
   details?: Record<string, unknown>
 }
 

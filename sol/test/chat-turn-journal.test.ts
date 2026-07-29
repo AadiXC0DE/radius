@@ -9,6 +9,10 @@ import {
   openChatTurnJournal,
   type ChatTurnJournal,
 } from '../src/main/lib/chat/chat-turn-journal.ts'
+import {
+  openAgentChatDatabase,
+  type AgentChatDatabase,
+} from '../src/main/lib/chat/chat-sqlite.ts'
 
 function event(seq: number, kind: SolAgentEventKind, payload: Record<string, unknown> = {}): CanonicalSolAgentEvent {
   return {
@@ -26,10 +30,13 @@ function event(seq: number, kind: SolAgentEventKind, payload: Record<string, unk
   }
 }
 
-async function withJournal(run: (journal: ChatTurnJournal) => void | Promise<void>): Promise<void> {
+async function withJournal(
+  run: (journal: ChatTurnJournal, db: AgentChatDatabase) => void | Promise<void>,
+): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'sol-chat-journal-'))
   try {
-    await run(openChatTurnJournal({ dbPath: join(dir, 'agent-chat.sqlite') }))
+    const db = openAgentChatDatabase({ dbPath: join(dir, 'agent-chat.sqlite') })
+    await run(openChatTurnJournal({ db, blobDir: join(dir, 'chat-blobs') }), db)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -277,6 +284,130 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
         createdAt: 1,
       },
     ])
+  })
+})
+
+test('chat turn journal normalizes absolute canonical paths and patch headers to the project', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: '/tmp/work/test.md',
+          kind: 'delete',
+          linesAdded: 0,
+          linesRemoved: 1,
+          patch: [
+            'diff --git a/tmp/work/test.md b/tmp/work/test.md',
+            'deleted file mode 100644',
+            '--- a/tmp/work/test.md',
+            '+++ /dev/null',
+            '@@ -1 +0,0 @@',
+            '-# Test',
+          ].join('\n'),
+        },
+      }),
+    ])
+
+    const [change] = journal.getFileChangesForTurn('turn-1', '/tmp/work')
+    assert.ok(change)
+    assert.equal(change.path, 'test.md')
+    assert.equal(change.status, 'deleted')
+    assert.match(String(change.patch), /^diff --git a\/test\.md b\/test\.md/m)
+    assert.match(String(change.patch), /^--- a\/test\.md$/m)
+    assert.doesNotMatch(String(change.patch), /tmp\/work\/test\.md/)
+  })
+})
+
+test('chat turn journal backfills full-content new-file events without a patch', async () => {
+  await withJournal((journal, db) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        toolId: 'tool-1',
+        toolName: 'CodexApplyPatch',
+        label: 'Applying patch',
+        args: { path: '/tmp/work/test.md' },
+        result: {
+          success: {
+            path: '/tmp/work/test.md',
+            kind: 'modify',
+            afterFullFileContent: '# Test Markdown File\n\nCreated by Codex.\n',
+            linesAdded: 3,
+            linesRemoved: 0,
+            newFile: true,
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: '/tmp/work/test.md',
+          kind: 'modify',
+          afterFullFileContent: '# Test Markdown File\n\nCreated by Codex.\n',
+          linesAdded: 3,
+          linesRemoved: 0,
+          newFile: true,
+        },
+      }),
+    ])
+
+    db.prepare(`
+      INSERT INTO turn_file_changes (
+        turn_id, seq, event_id, run_id, project_path, tool_id, path, status,
+        additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'turn-1',
+      2,
+      'turn-1:2',
+      'run-1',
+      '/tmp/work',
+      'tool-1',
+      'tmp/work/test.md',
+      'modified',
+      3,
+      0,
+      null,
+      null,
+      null,
+      0,
+      2,
+    )
+
+    const changes = journal.getFileChangesForTurn('turn-1', '/tmp/work')
+    assert.equal(changes.length, 1)
+    const [change] = changes
+    assert.ok(change)
+    assert.equal(change.path, 'test.md')
+    assert.equal(change.status, 'added')
+    assert.equal(change.additions, 3)
+    assert.equal(change.deletions, 0)
+    assert.match(String(change.patch), /new file mode 100644/)
+    assert.match(String(change.patch), /diff --git a\/test\.md b\/test\.md/)
+    assert.match(String(change.patch), /\+# Test Markdown File/)
   })
 })
 
@@ -593,7 +724,9 @@ test('chat turn journal files large images to blobs and hydrates refs', async ()
     journal.completeTurn('turn-1', 'completed')
 
     const turns = journal.getConversationTurns('conversation-1')
-    const payload = turns[0].events[0].payload as any
+    const payload = turns[0].events[0].payload as {
+      result: { success: { content: Array<{ data: unknown }> } }
+    }
     const stored = payload.result.success.content[0].data
     // The base64 must NOT be stored inline anymore.
     assert.ok(typeof stored === 'string' && stored.startsWith('__INSPECTOR_IMG_REF__:'), `expected ref, got ${String(stored).slice(0, 30)}`)

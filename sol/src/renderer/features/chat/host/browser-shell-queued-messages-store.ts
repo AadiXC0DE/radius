@@ -26,6 +26,7 @@ import type {
 } from '@inspector/contracts'
 import type {
   BrowserShellChatContextPayload,
+  BrowserShellChatQuoteAttachment,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 
@@ -58,6 +59,7 @@ export type QueuedConversationMessage = {
   /** Raw composer input, restored on "edit". */
   inputText: string
   html: string
+  quoteAttachments: BrowserShellChatQuoteAttachment[]
   queuedAtMs: number
   prepared: PreparedChatSend
   /**
@@ -80,6 +82,7 @@ export interface PageChatMessageEnvelope {
   htmlContent?: string
   mentionContexts?: MentionContextDescriptor[]
   imageAttachments?: ChatAttachment[]
+  quoteAttachments?: BrowserShellChatQuoteAttachment[]
   tabAttachments?: BrowserTabAttachmentDescriptor[]
   /** Present only when this message carries an explicit per-message pick. */
   runtime?: BrowserShellRuntimeSelection
@@ -154,6 +157,7 @@ function defaultStreamingProbe(): StreamingProbe {
 export class BrowserShellQueuedMessagesStore {
   private readonly queues = new Map<string, readonly QueuedConversationMessage[]>()
   private readonly draining = new Set<string>()
+  private readonly steerReservations = new Set<string>()
   private readonly composerRegistrations = new Map<string, number>()
   private readonly sessionWatchers = new Map<string, () => void>()
   private readonly listeners = new Set<() => void>()
@@ -203,6 +207,10 @@ export class BrowserShellQueuedMessagesStore {
     this.ensureSessionWatcher(entry)
   }
 
+  requestDrain(scopeId: string, conversationId: string): void {
+    this.maybeDrain(queueKey(scopeId, conversationId))
+  }
+
   clearConversation(scopeId: string, conversationId: string): void {
     this.setQueue(queueKey(scopeId, conversationId), [])
   }
@@ -248,6 +256,23 @@ export class BrowserShellQueuedMessagesStore {
     this.draining.delete(queueKey(scopeId, conversationId))
   }
 
+  /**
+   * Hold FIFO ordering while an already-queued message is awaiting steer
+   * acknowledgement. This is intentionally separate from `draining`: a
+   * background send holds that lock for the lifetime of its active turn, but
+   * users must still be able to click Steer on the next queued message.
+   */
+  beginSteerReservation(scopeId: string, conversationId: string): boolean {
+    const key = queueKey(scopeId, conversationId)
+    if (this.steerReservations.has(key)) return false
+    this.steerReservations.add(key)
+    return true
+  }
+
+  endSteerReservation(scopeId: string, conversationId: string): void {
+    this.steerReservations.delete(queueKey(scopeId, conversationId))
+  }
+
   private setQueue(key: string, queue: readonly QueuedConversationMessage[]): void {
     if (queue.length === 0) {
       this.queues.delete(key)
@@ -287,6 +312,7 @@ export class BrowserShellQueuedMessagesStore {
     const queue = this.queues.get(key)
     const next = queue?.find((entry) => !entry.suspended)
     if (!next) return
+    if (this.steerReservations.has(key)) return
     if (this.probe.isStreaming(next.scopeId, next.sessionId)) return
     if (!this.beginDrain(next.scopeId, next.conversationId)) return
 
@@ -348,6 +374,7 @@ export function enqueuePageChatMessage(
     text: message.displayText,
     inputText: message.inputText ?? message.displayText,
     html: message.htmlContent ?? '',
+    quoteAttachments: message.quoteAttachments ?? [],
     prepared: {
       text: message.text,
       displayText: message.displayText,

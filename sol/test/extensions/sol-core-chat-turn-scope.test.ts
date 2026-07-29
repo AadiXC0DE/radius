@@ -44,6 +44,31 @@ test('resumeTurn carries the surface conversation alongside the turn cursor', ()
   assert.equal(scoped.conversationId, 'conversation-own')
 })
 
+test('replyToPlan cannot target a conversation outside the surface', () => {
+  const [scoped] = scopeChatRequestArgs(
+    'agent.replyToPlan',
+    [{ proposalId: 'plan-1', conversationId: 'conversation-other' }],
+    ownScope,
+  ) as [{ proposalId: string; conversationId: string }]
+  assert.deepEqual(scoped, {
+    proposalId: 'plan-1',
+    conversationId: 'conversation-own',
+  })
+})
+
+test('replyToPermission is bound to the surface conversation', () => {
+  const [scoped] = scopeChatRequestArgs(
+    'agent.replyToPermission',
+    [{ requestId: 'request-1', permissionId: 'permission-1', conversationId: 'conversation-other' }],
+    ownScope,
+  ) as [{ requestId: string; permissionId: string; conversationId: string }]
+  assert.deepEqual(scoped, {
+    requestId: 'request-1',
+    permissionId: 'permission-1',
+    conversationId: 'conversation-own',
+  })
+})
+
 test('a conversation-scoped chat path without a bound surface is rejected', () => {
   assert.throws(
     () => scopeChatRequestArgs('chat.resumeTurn', [{ turnId: 't' }], { chatConversationId: null }),

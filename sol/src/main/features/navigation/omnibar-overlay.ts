@@ -1,5 +1,6 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { getNativeOmnibarOverlayBridge } from '@main/features/navigation/native-omnibar-overlay-bridge'
+import { createOmnibarPresentationController } from '@main/features/navigation/omnibar-presentation-controller'
 import {
   enterNativeBrowserSurface,
   leaveNativeBrowserSurface,
@@ -10,6 +11,7 @@ import {
   type NativeAppearance,
 } from '@main/lib/native-appearance'
 import {
+  OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL,
   OMNIBAR_OVERLAY_HIDE_CHANNEL,
   OMNIBAR_OVERLAY_INPUT_EVENT,
   OMNIBAR_OVERLAY_SHOW_CHANNEL,
@@ -23,7 +25,7 @@ import {
   type OmnibarOverlayShowResponse,
 } from '@shared/omnibar-overlay/contracts'
 
-const MAX_OMNIBAR_SUGGESTION_ROWS = 6
+const MAX_OMNIBAR_SUGGESTION_ROWS = 8
 
 function sanitizeScope(rawScope: unknown): OmnibarOverlayScope | null {
   if (!rawScope || typeof rawScope !== 'object') return null
@@ -98,6 +100,7 @@ function summarizeSuggestionForDebug(
     keywordHint: suggestion.keywordHint,
     keywordPlaceholder: suggestion.keywordPlaceholder,
     fillIntoEdit: suggestion.fillIntoEdit,
+    inlineAutocompletion: suggestion.inlineAutocompletion,
     allowedToBeDefaultMatch: suggestion.allowedToBeDefaultMatch,
     nativeLineIndex: suggestion.nativeLineIndex,
   }
@@ -151,6 +154,20 @@ function sanitizeRequest(
 
 export function registerOmnibarOverlayHandlers(): void {
   const bridge = getNativeOmnibarOverlayBridge()
+  const presentationController = createOmnibarPresentationController((request) => {
+    return bridge.updateOmnibarOverlay(request.promptId, {
+      appearance: request.appearance,
+      suggestions: request.suggestions,
+      scope: request.scope,
+      selection: request.selection,
+      defaultIndex: request.defaultIndex,
+      defaultMatchChanged: request.defaultMatchChanged,
+      resultSeq: request.resultSeq,
+      sessionId: request.sessionId,
+      done: request.done,
+    })
+  })
+  ipcMain.handle(OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL, () => bridge.isAvailable())
   ipcMain.handle(
     OMNIBAR_OVERLAY_SHOW_CHANNEL,
     async (event, rawRequest: OmnibarOverlayShowRequest): Promise<OmnibarOverlayShowResponse> => {
@@ -206,12 +223,13 @@ export function registerOmnibarOverlayHandlers(): void {
         )
         return response
       } finally {
+        presentationController.cancel(request.promptId)
         leaveNativeBrowserSurface(sourceWindowId, 'omnibar', surfaceToken, 'completed')
       }
     },
   )
 
-  ipcMain.handle(OMNIBAR_OVERLAY_UPDATE_CHANNEL, (event, request: OmnibarOverlayUpdateRequest): boolean => {
+  ipcMain.handle(OMNIBAR_OVERLAY_UPDATE_CHANNEL, async (event, request: OmnibarOverlayUpdateRequest): Promise<boolean> => {
     if (!bridge.isAvailable()) return false
     const sourceWindow = BrowserWindow.fromWebContents(event.sender)
     const promptId = String(request?.promptId ?? '')
@@ -221,6 +239,8 @@ export function registerOmnibarOverlayHandlers(): void {
     const scope = sanitizeScope(request?.scope)
     const selection = sanitizeSelection(request?.selection)
     const defaultIndex = sanitizeDefaultIndex(request?.defaultIndex)
+    const defaultMatchChanged = request?.defaultMatchChanged !== false
+    const appearance = getNativeAppearanceForWindow(sourceWindow)
     console.log('[browser-shell:omnibar] update', JSON.stringify({
       promptId,
       scope: scope?.keyword ?? null,
@@ -228,16 +248,29 @@ export function registerOmnibarOverlayHandlers(): void {
       suggestions: suggestions.length,
       selection: selection?.line ?? null,
       defaultIndex,
+      defaultMatchChanged,
+      appearance,
       titles: suggestions.map((suggestion) => suggestion.title),
       rows: suggestions.map((suggestion, index) =>
         summarizeSuggestionForDebug(suggestion, index)),
     }))
-    return bridge.updateOmnibarOverlay(promptId, {
-      appearance: getNativeAppearanceForWindow(sourceWindow),
+    return presentationController.submit({
+      promptId,
       suggestions,
       scope,
       selection,
       defaultIndex,
+      defaultMatchChanged,
+      appearance,
+      resultSeq:
+        typeof request?.resultSeq === 'number' && Number.isInteger(request.resultSeq)
+          ? request.resultSeq
+          : undefined,
+      sessionId:
+        typeof request?.sessionId === 'string' && request.sessionId.length > 0
+          ? request.sessionId
+          : undefined,
+      done: request?.done === true,
     })
   })
 
@@ -246,6 +279,7 @@ export function registerOmnibarOverlayHandlers(): void {
       return false
     }
     const promptId = String(request?.promptId ?? '')
+    presentationController.cancel(promptId)
     const sourceWindow = BrowserWindow.fromWebContents(event.sender)
     const hidden = bridge.hideOmnibarOverlay(promptId)
     if (sourceWindow) {

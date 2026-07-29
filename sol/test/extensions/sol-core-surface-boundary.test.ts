@@ -310,3 +310,46 @@ test('Corona public registry stays aligned with configured host paths', () => {
     'stateful Corona domains should be explicit and reviewed when they change',
   )
 })
+
+test('chat and newtab surfaces can enumerate workspace files for @ mentions', () => {
+  const capabilitiesConfig = requireRecord(
+    readJson(solCoreCapabilitiesConfigPath),
+    'capabilities.json',
+  )
+  const surfaces = requireRecord(capabilitiesConfig.surfaces, 'capabilities.surfaces')
+  for (const surfaceName of ['chat', 'newtab']) {
+    const surface = requireRecord(surfaces[surfaceName], `capabilities.surfaces.${surfaceName}`)
+    const requestGroups = requireStringArray(
+      surface.requestGroups,
+      `capabilities.surfaces.${surfaceName}.requestGroups`,
+    )
+    assert.ok(requestGroups.includes('fs'), `${surfaceName} must allow fs.list for file mentions`)
+  }
+
+  const browserShellShimSource = readSource(resolve(
+    sourceRoot,
+    'renderer/features/sol-core-surfaces/browser-shell-shim.ts',
+  ))
+  assert.match(
+    browserShellShimSource,
+    /listWorkspaceFiles: existingBrowserShell\.listWorkspaceFiles \?\? \(\(request: unknown\) => requestOne\(client, 'fs\.list', request\)\)/,
+    'the Sol Core browser-shell shim must route workspace enumeration through fs.list',
+  )
+
+  for (const entryPath of [
+    'renderer/internal-pages/chat/main.tsx',
+    'renderer/internal-pages/newtab/main.tsx',
+  ]) {
+    const entrySource = readSource(resolve(sourceRoot, entryPath))
+    assert.match(
+      entrySource,
+      /import \{ installSolCoreSurfaceBrowserShellShim \} from '@renderer\/features\/sol-core-surfaces\/browser-shell-shim'/,
+      `${entryPath} must import the browser-shell shim`,
+    )
+    assert.match(
+      entrySource,
+      /installSolCoreSurfaceBrowserShellShim\(\)/,
+      `${entryPath} must install the browser-shell shim before mounting its composer`,
+    )
+  }
+})

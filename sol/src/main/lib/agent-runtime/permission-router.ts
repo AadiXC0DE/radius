@@ -24,8 +24,10 @@ export type PermissionDecisionId = AgentPermissionDecisionId
 export interface PermissionDecisionResult {
   decision: PermissionDecisionId
   guidance?: string
+  /** The provider-supplied auto-resolution deadline elapsed. */
+  timedOut?: boolean
   /**
-   * Question-card answers (question text → answer), present only on
+   * Question-card answers (stable answer key → answer), present only on
    * non-deny decisions for `kind: 'question'` prompts.
    */
   answers?: Record<string, string>
@@ -46,6 +48,7 @@ export interface RegisteredPermission {
    * with `'deny'` if the run is torn down before the reply lands.
    */
   resolve: (result: PermissionDecisionResult) => void
+  timeout?: ReturnType<typeof setTimeout>
 }
 
 const waiters = new Map<string, RegisteredPermission>()
@@ -59,14 +62,24 @@ export function awaitPermissionDecision(args: {
   requestId: string
   permissionId: string
   decisions: AgentPermissionDecisionOption[]
+  /** Optional provider-owned auto-resolution deadline. */
+  timeoutMs?: number
 }): Promise<PermissionDecisionResult> {
   return new Promise((resolve) => {
-    waiters.set(args.permissionId, {
+    const waiter: RegisteredPermission = {
       requestId: args.requestId,
       permissionId: args.permissionId,
       decisions: args.decisions,
       resolve,
-    })
+    }
+    waiters.set(args.permissionId, waiter)
+    if (typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs) && args.timeoutMs >= 0) {
+      waiter.timeout = setTimeout(() => {
+        if (waiters.get(args.permissionId) !== waiter) return
+        waiters.delete(args.permissionId)
+        resolve({ decision: 'deny', timedOut: true })
+      }, args.timeoutMs)
+    }
   })
 }
 
@@ -76,17 +89,19 @@ export function awaitPermissionDecision(args: {
  * advertised set actually contained. Replies for unknown permission
  * ids are dropped (they're either stale or arrived after a teardown).
  */
-export function resolvePermissionReply(payload: BrowserShellPermissionReplyPayload): void {
+export function resolvePermissionReply(payload: BrowserShellPermissionReplyPayload): boolean {
   const waiter = waiters.get(payload.permissionId)
-  if (!waiter) return
-  if (waiter.requestId !== payload.requestId) return
+  if (!waiter) return false
+  if (waiter.requestId !== payload.requestId) return false
   waiters.delete(payload.permissionId)
+  if (waiter.timeout) clearTimeout(waiter.timeout)
   const decision = normalizeDecision(payload.decision, waiter.decisions)
   waiter.resolve({
     decision,
     guidance: decision === 'deny' ? payload.guidance?.trim() || undefined : undefined,
     answers: decision === 'deny' ? undefined : payload.answers,
   })
+  return true
 }
 
 /**
@@ -98,6 +113,7 @@ export function cancelPermissionsForRequest(requestId: string): void {
   for (const [permissionId, waiter] of waiters) {
     if (waiter.requestId !== requestId) continue
     waiters.delete(permissionId)
+    if (waiter.timeout) clearTimeout(waiter.timeout)
     waiter.resolve({ decision: 'deny' })
   }
 }

@@ -9,7 +9,25 @@ import {
   type CanonicalSolAgentEvent,
 } from '../index'
 import type { AgentToolCallEvent } from '../agent/types'
-import type { InterleavedExploreItem } from '../agent/output-types'
+import type { AgentEventItem, InterleavedExploreItem, ToolItem } from '../agent/output-types'
+function findToolItem(items: AgentEventItem[], callId: string): ToolItem | undefined {
+  for (const item of items) {
+    if (item.kind === 'tool' && item.callId === callId) return item
+    if (item.kind === 'thinking' && item.children) {
+      const match = findToolItem(item.children, callId)
+      if (match) return match
+    }
+    if (item.kind === 'explore') {
+      const match = findToolItem(item.items, callId)
+      if (match) return match
+    }
+    if (item.kind === 'interleaved-explore') {
+      const match = item.items.find((child): child is ToolItem => child.kind === 'tool' && child.callId === callId)
+      if (match) return match
+    }
+  }
+  return undefined
+}
 
 function event(
   seq: number,
@@ -55,6 +73,154 @@ describe('canonical Sol agent events', () => {
 
     expect(projected.map((item) => item.type)).toEqual(['thinking', 'thinking', 'assistant', 'result'])
     expect(projected.every((item) => item.__adapter === 'pi')).toBe(true)
+  })
+
+  it('settles answered questions as completed question rows instead of terminal commands', () => {
+    const request = {
+      kind: 'question' as const,
+      permissionId: 'permission-question-1',
+      requestId: 'request-1',
+      provider: 'codex' as const,
+      summary: 'Choose the product direction',
+      decisions: [{ id: 'allow_once' as const, label: 'Submit answers' }],
+      questions: [
+        { question: 'Which layout?', answerKey: 'layout', options: [] },
+        { question: 'Which audience?', answerKey: 'audience', options: [] },
+      ],
+    }
+    const questionTool = { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
+    const events = [
+      event(1, 'permission.requested', {
+        permissionId: request.permissionId,
+        toolId: 'question-tool-1',
+        toolName: 'CodexRequestUserInput',
+        request,
+        tool: questionTool,
+      }),
+      event(2, 'permission.resolved', {
+        permissionId: request.permissionId,
+        toolId: 'question-tool-1',
+        toolName: 'CodexRequestUserInput',
+        decision: 'allow_once',
+        request,
+        tool: questionTool,
+        answers: { layout: 'Editorial', audience: 'Teams' },
+      }),
+    ]
+
+    const projected = projectCanonicalSolEventsToAgentEvents(events) as AgentToolCallEvent[]
+    expect(projected).toMatchObject([
+      {
+        type: 'tool_call',
+        subtype: 'pending',
+        callId: 'question-tool-1',
+        tool: { kind: 'question', protocol: 'native' },
+      },
+      {
+        type: 'tool_call',
+        subtype: 'completed',
+        callId: 'question-tool-1',
+        toolLabel: 'Answered 2 questions',
+        labelAuthoritative: true,
+        tool: { kind: 'question', protocol: 'native' },
+      },
+    ])
+
+    const state = new SolAgentEventReducer().apply(events)
+    const item = state.agentItems.find((candidate): candidate is ToolItem => candidate.kind === 'tool')
+    expect(item).toMatchObject({
+      callId: 'question-tool-1',
+      label: 'Answered 2 questions',
+      status: 'completed',
+      tool: { kind: 'question', protocol: 'native' },
+    })
+    expect(item?.permissionRequest).toBeUndefined()
+  })
+
+  it('preserves project identity through canonical tool projection and reduction', () => {
+    const toolCompleted = event(1, 'tool.completed', {
+      projectPath: '/tmp/work',
+      toolId: 'tool-1',
+      toolName: 'CodexApplyPatch',
+      label: 'Applying patch',
+      args: { path: '/tmp/work/test.md' },
+      result: { success: { path: '/tmp/work/test.md', linesAdded: 1, linesRemoved: 0 } },
+      tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+    })
+
+    const [projected] = projectCanonicalSolEventsToAgentEvents([toolCompleted])
+    expect(projected).toMatchObject({ type: 'tool_call', projectPath: '/tmp/work' })
+
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([toolCompleted])
+    const toolItem = state.agentItems.flatMap<AgentEventItem>((item) => (
+      item.kind === 'explore' || item.kind === 'interleaved-explore' ? item.items : [item]
+    )).find((item): item is ToolItem => item.kind === 'tool')
+    expect(toolItem?.payload).toMatchObject({ projectPath: '/tmp/work' })
+  })
+
+  it('preserves native plan proposals through canonical projection, reduction, and round-trip', () => {
+    const planProposal = {
+      proposalId: 'plan-1',
+      requestId: 'request-1',
+      provider: 'codex-bridge',
+      interaction: 'after-turn' as const,
+      state: 'awaiting-response' as const,
+      actions: [
+        { id: 'implement', label: 'Implement', intent: 'accept' as const, primary: true },
+      ],
+    }
+    const planCompleted = event(1, 'tool.completed', {
+      toolId: 'plan-1',
+      toolName: 'CodexPlan',
+      label: 'Plan',
+      args: { markdown: '# Plan' },
+      result: { success: { markdown: '# Plan' } },
+      tool: { kind: 'plan', protocol: 'native', isExploreLike: false },
+      planProposal,
+    })
+
+    const [projected] = projectCanonicalSolEventsToAgentEvents([planCompleted])
+    expect(projected).toMatchObject({ type: 'tool_call', planProposal })
+
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([planCompleted])
+    const toolItem = state.agentItems.flatMap<AgentEventItem>((item) => (
+      item.kind === 'explore' || item.kind === 'interleaved-explore' ? item.items : [item]
+    )).find((item): item is ToolItem => item.kind === 'tool')
+    expect(toolItem?.planProposal).toEqual(planProposal)
+
+    const [roundTripped] = agentEventToCanonicalSolEvents(projected, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => 2,
+    })
+    expect(roundTripped.payload.planProposal).toEqual(planProposal)
+  })
+
+  it('keeps an explicit modify kind authoritative over streamed after-content', () => {
+    const [projected] = projectCanonicalSolEventsToAgentEvents([
+      event(1, 'file.patch.updated', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'item',
+        file: {
+          path: '/tmp/index.html',
+          kind: 'modify',
+          afterFullFileContent: '<main>replacement</main>',
+          linesAdded: 1,
+          linesRemoved: 1,
+        },
+      }),
+    ]) as AgentToolCallEvent[]
+
+    expect(projected.result).toMatchObject({
+      success: {
+        kind: 'modify',
+        newFile: false,
+        files: [{ kind: 'modify', newFile: false }],
+      },
+    })
   })
 
   it('preserves generic error disclosure details through canonical projection', () => {
@@ -156,6 +322,28 @@ describe('canonical Sol agent events', () => {
       message: 'Waiting for model capacity; retrying in 3.4s (attempt 1/10).',
       display: 'status',
       presentation: 'provider-backoff',
+      details,
+    })
+  })
+
+  it('preserves reconnecting status metadata on system notices', () => {
+    const details = { attempt: 1, maxAttempts: 5 }
+    const [projected] = projectCanonicalSolEventsToAgentEvents([
+      event(1, 'system.notice', {
+        level: 'info',
+        message: 'Reconnecting... 1/5',
+        display: 'status',
+        presentation: 'reconnecting',
+        details,
+      }),
+    ])
+
+    expect(projected).toMatchObject({
+      type: 'system',
+      level: 'info',
+      message: 'Reconnecting... 1/5',
+      display: 'status',
+      presentation: 'reconnecting',
       details,
     })
   })
@@ -634,6 +822,193 @@ describe('canonical Sol agent events', () => {
       filesChanged: 1,
       linesAdded: 9,
       linesRemoved: 2,
+    })
+  })
+
+  it('replaces live file-patch snapshots in the reducer and rendered tool payload', () => {
+    const reducer = new SolAgentEventReducer()
+    reducer.apply([
+      event(1, 'turn.started'),
+      event(2, 'tool.started', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        label: 'Editing files',
+        args: { path: 'src/app.ts' },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }),
+      event(3, 'file.patch.updated', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'item',
+        snapshotPaths: ['src/app.ts', 'src/old.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 8,
+          linesRemoved: 3,
+          patch: '@@ -1 +1 @@\n-old\n+new',
+        },
+      }),
+      event(4, 'file.patch.updated', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'item',
+        snapshotPaths: ['src/app.ts', 'src/old.ts'],
+        file: {
+          path: 'src/old.ts',
+          kind: 'delete',
+          linesAdded: 0,
+          linesRemoved: 5,
+          patch: '@@ -1,5 +0,0 @@',
+        },
+      }),
+    ], { isStreaming: true })
+
+    const state = reducer.apply([
+      event(5, 'file.patch.updated', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 1,
+          patch: '@@ -1 +1 @@\n-old\n+newer',
+        },
+      }),
+      event(6, 'tool.completed', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        label: 'Edited src/app.ts',
+        args: { path: 'src/app.ts' },
+        result: {
+          success: {
+            path: 'src/app.ts',
+            files: [{ path: 'src/app.ts', linesAdded: 99, linesRemoved: 99 }],
+          },
+        },
+      }),
+      event(7, 'file.patch.updated', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'item',
+        snapshotPaths: ['src/app.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 99,
+          linesRemoved: 99,
+          patch: '@@ -1 +1 @@\n-old\n+final',
+        },
+      }),
+    ], { isStreaming: true })
+
+    expect(state.fileChanges).toMatchObject([
+      {
+        toolId: 'edit-1',
+        path: 'src/app.ts',
+        linesAdded: 2,
+        linesRemoved: 1,
+      },
+    ])
+    expect(state.fileChangeSummary).toEqual({
+      filesChanged: 1,
+      linesAdded: 2,
+      linesRemoved: 1,
+    })
+
+    const tool = findToolItem(state.agentItems, 'edit-1')
+    expect(tool).toMatchObject({
+      status: 'completed',
+      payload: {
+        args: { path: 'src/app.ts' },
+        result: {
+          success: {
+            files: [
+              {
+                path: 'src/app.ts',
+                linesAdded: 2,
+                linesRemoved: 1,
+              },
+            ],
+            linesAdded: 2,
+            linesRemoved: 1,
+            snapshotScope: 'turn',
+          },
+        },
+      },
+    })
+
+    const clearedState = reducer.apply([
+      event(8, 'file.patch.updated', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'turn',
+        snapshotPaths: [],
+        snapshotCleared: true,
+      }),
+    ], { isStreaming: true })
+    expect(clearedState.fileChanges).toEqual([])
+    expect(clearedState.fileChangeSummary).toEqual({
+      filesChanged: 0,
+      linesAdded: 0,
+      linesRemoved: 0,
+    })
+    expect(findToolItem(clearedState.agentItems, 'edit-1')).toMatchObject({
+      status: 'completed',
+      payload: {
+        result: {
+          success: {
+            files: [],
+            linesAdded: 0,
+            linesRemoved: 0,
+            snapshotScope: 'turn',
+          },
+        },
+      },
+    })
+  })
+
+  it('keeps a failed edit completion error over a prior turn snapshot', () => {
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(1, 'turn.started'),
+      event(2, 'tool.started', {
+        toolId: 'edit-failed',
+        toolName: 'CodexApplyPatch',
+        label: 'Editing src/app.ts',
+        args: { path: 'src/app.ts' },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }),
+      event(3, 'file.patch.updated', {
+        toolId: 'edit-failed',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 1,
+          patch: '@@ -1 +1 @@\n-old\n+new',
+        },
+      }),
+      event(4, 'tool.completed', {
+        toolId: 'edit-failed',
+        toolName: 'CodexApplyPatch',
+        label: 'Editing src/app.ts',
+        args: { path: 'src/app.ts' },
+        result: { error: { message: 'Patch application failed.' } },
+      }, 4),
+    ], { isStreaming: false })
+
+    expect(findToolItem(state.agentItems, 'edit-failed')).toMatchObject({
+      status: 'completed',
+      payload: {
+        result: { error: { message: 'Patch application failed.' } },
+      },
     })
   })
 

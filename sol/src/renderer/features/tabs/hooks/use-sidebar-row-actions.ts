@@ -17,14 +17,24 @@ import {
   buildTabHoverCardPreviewItems,
   getTabHoverCardDisplayHost,
 } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
+import {
+  addBookmarkToFolder,
+  listBookmarkFoldersForTab,
+  openBookmarkEditorForTab,
+  type HoverCardBookmarksHost,
+} from '@renderer/features/tabs/lib/tab-hover-card-actions'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
-import { getScreenPointFromMouse } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
+import {
+  getScreenPointFromMouse,
+  getScreenRect,
+} from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import {
   buildGroupContextMenuShowRequest,
   buildTabContextMenuShowRequest,
 } from '@renderer/features/tabs/lib/tab-context-menu-request'
 import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
+import { runWithBookmarkPopoverAnchor } from '@renderer/features/bookmarks/lib/bookmark-popover-anchor'
 
 type SidebarTabHoverCard = {
   hide: () => void
@@ -40,6 +50,13 @@ type UseSidebarRowActionsOptions = {
   addTab: () => void | Promise<unknown>
   addTabToRight: (tabId: number) => void | Promise<unknown>
   addTabToGroupRight: (groupId: string) => Promise<number | null>
+  addTabToGroup: (tabId: number, groupId: string) => void
+  beginTabTearOutPreview: (
+    tabId: number,
+    pointer: { x: number; y: number },
+    tabRect: { x: number; y: number; width: number; height: number },
+    options?: { alphaOverride?: number; initialPhase?: 'reordering' | 'lifting'; orientation?: 'horizontal' | 'vertical' },
+  ) => Promise<{ previewSessionId: string } | null>
   cancelEditingTabTitle: (tabId: number) => void
   changeEditingTabTitle: (tabId: number, value: string) => void
   closeOtherTabs: (tabId: number) => void | Promise<unknown>
@@ -48,13 +65,15 @@ type UseSidebarRowActionsOptions = {
   closeTabsToRightOfGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
   commitEditingTabTitle: (tabId: number, value: string) => void
   consumeGroupHeaderClickSuppression: (groupId: string) => boolean
+  commitTabTearOut: (previewSessionId: string, tabId: number) => Promise<void>
   createGroupWithTab: (tabId: number) => void
   createWorktreeFromProjectGroup: (group: TabGroup) => void
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   deleteTabGroup: (groupId: string) => void
   dragSessionRef: SidebarDragSessionRef
   duplicateTab: (tabId: number) => void | Promise<unknown>
-  removeTab: (tabId: number) => void | Promise<void>
+  getWebContentsById: (tabId: number) => unknown
+  removeTab: (tabId: number) => void | Promise<boolean>
   renameTab: (tabId: number) => void
   renameTabGroup: (groupId: string, name: string) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
@@ -71,6 +90,7 @@ type UseSidebarRowActionsOptions = {
   splitTabWithNewTab: (direction?: 'left' | 'right') => Promise<number | null>
   stopTabMediaCapture: (options?: { tabId?: number | null }) => boolean
   tabs: readonly BrowserTab[]
+  tabGroups: readonly TabGroup[]
   tabById: ReadonlyMap<number, BrowserTab>
   tabHoverCard: SidebarTabHoverCard
   tabSlots: readonly TabSlotView[]
@@ -82,7 +102,9 @@ type UseSidebarRowActionsOptions = {
 export function useSidebarRowActions({
   addTab,
   addTabToRight,
+  addTabToGroup,
   addTabToGroupRight,
+  beginTabTearOutPreview,
   cancelEditingTabTitle,
   changeEditingTabTitle,
   closeOtherTabs,
@@ -91,12 +113,14 @@ export function useSidebarRowActions({
   closeTabsToRightOfGroup,
   commitEditingTabTitle,
   consumeGroupHeaderClickSuppression,
+  commitTabTearOut,
   createGroupWithTab,
   createWorktreeFromProjectGroup,
   deleteWorktreeFromProjectGroup,
   deleteTabGroup,
   dragSessionRef,
   duplicateTab,
+  getWebContentsById,
   removeTab,
   renameTab,
   renameTabGroup,
@@ -114,6 +138,7 @@ export function useSidebarRowActions({
   splitTabWithNewTab,
   stopTabMediaCapture,
   tabs,
+  tabGroups,
   tabById,
   tabHoverCard,
   tabSlots,
@@ -183,12 +208,19 @@ export function useSidebarRowActions({
       event.stopPropagation()
       tabHoverCard.hide()
       const point = getScreenPointFromMouse(event)
+      const sourceRect = getScreenRect(event.currentTarget.getBoundingClientRect())
+      const actionAnchorRect = event.currentTarget.getBoundingClientRect()
+      const tab = tabById.get(tabId) ?? null
+      const bookmarkHost = getWebContentsById(tabId) as HoverCardBookmarksHost | null
+      const bookmarkFolders = await listBookmarkFoldersForTab(bookmarkHost)
       const result = await window.browserShell.showTabContextMenu(
         buildTabContextMenuShowRequest({
           tabId,
-          tab: tabById.get(tabId) ?? null,
+          tab,
           tabs,
           tabSlots,
+          groups: tabGroups,
+          bookmarkFolders,
           group,
           finderTargetState,
           screenX: point.x,
@@ -223,6 +255,17 @@ export function useSidebarRowActions({
         await focusTargetTab()
         await splitTabWithNewTab(direction)
       }
+      const runHoverCardAction = (buttonId: 'comment' | 'split') => {
+        if (!tab) return
+        tabHoverCardActions.getActionPayload(tab).onActionButton?.({
+          action: 'click',
+          anchorRect: actionAnchorRect,
+          anchorCoordinateSpace: 'view',
+          buttonId,
+          splitMenuPlacement: 'left',
+          tabId,
+        })
+      }
       if (result.action === 'new-tab') {
         void addTab()
       } else if (result.action === 'new-tab-to-right') {
@@ -241,8 +284,19 @@ export function useSidebarRowActions({
         reload({ tabId })
       } else if (result.action === 'duplicate-tab') {
         void duplicateTab(tabId)
+      } else if (result.action === 'chat-with-tab') {
+        runHoverCardAction('comment')
+      } else if (result.action === 'open-as-split') {
+        runHoverCardAction('split')
       } else if (result.action === 'rename-tab') {
         renameTab(tabId)
+      } else if (result.action === 'bookmark-tab') {
+        void runWithBookmarkPopoverAnchor(
+          actionAnchorRect,
+          (anchor) => openBookmarkEditorForTab(bookmarkHost, tab, anchor),
+        )
+      } else if (result.action === 'bookmark-tab-in-folder' && result.targetBookmarkFolderId) {
+        void addBookmarkToFolder(bookmarkHost, tab, result.targetBookmarkFolderId)
       } else if (result.action === 'copy-tab-url') {
         const url = tabById.get(tabId)?.url?.trim()
         if (url) void navigator.clipboard.writeText(url)
@@ -279,6 +333,16 @@ export function useSidebarRowActions({
         void restoreLastRecentlyClosedEntry()
       } else if (result.action === 'new-group-with-tab') {
         createGroupWithTab(tabId)
+      } else if (result.action === 'add-tab-to-group' && result.targetGroupId) {
+        addTabToGroup(tabId, result.targetGroupId)
+      } else if (result.action === 'move-tab-to-new-window') {
+        void beginTabTearOutPreview(tabId, point, sourceRect, {
+          alphaOverride: 0,
+          initialPhase: 'lifting',
+          orientation: 'vertical',
+        }).then((preview) => {
+          if (preview) void commitTabTearOut(preview.previewSessionId, tabId)
+        })
       } else if (result.action === 'new-tab-in-group' && group) {
         void handleAddTabToGroupRight(group.id)
       } else if (result.action === 'create-worktree' && group) {
@@ -303,15 +367,19 @@ export function useSidebarRowActions({
     },
     [
       addTab,
+      addTabToGroup,
       addTabToRight,
+      beginTabTearOutPreview,
       closeOtherTabs,
       closeTabsToRight,
+      commitTabTearOut,
       createGroupWithTab,
       createWorktreeFromProjectGroup,
       deleteWorktreeFromProjectGroup,
       deleteTabGroup,
       duplicateTab,
       finderTargetState,
+      getWebContentsById,
       handleAddTabToGroupRight,
       reload,
       removeTab,
@@ -328,8 +396,10 @@ export function useSidebarRowActions({
       splitTabWithNewTab,
       stopTabMediaCapture,
       tabs,
+      tabGroups,
       tabById,
       tabHoverCard,
+      tabHoverCardActions,
       tabSlots,
       toggleTabGroupCollapsed,
       ungroupTab,

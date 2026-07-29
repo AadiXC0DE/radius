@@ -6,7 +6,11 @@ import type {
   ChatMessage,
   ChatRequest,
 } from '@inspector/contracts'
-import type { AgentPermissionDecisionId, CanonicalSolAgentEvent } from '@inspector/chat-core'
+import type {
+  AgentPermissionDecisionId,
+  AgentPlanProposalState,
+  CanonicalSolAgentEvent,
+} from '@inspector/chat-core'
 import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
@@ -17,6 +21,7 @@ export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
 export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
 export const CHAT_PICK_FILES_CHANNEL = 'browser-shell:agent-chat:pick-files'
 export const CHAT_PERMISSION_REPLY_CHANNEL = 'browser-shell:agent-chat:permission-reply'
+export const CHAT_PLAN_REPLY_CHANNEL = 'browser-shell:agent-chat:plan-reply'
 export const CHAT_AUTH_FALLBACK_EVENT = 'browser-shell:agent-chat:auth-fallback'
 export const BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL = 'browser-shell:clipboard:write-text'
 export const BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL = 'browser-shell:file:save-text'
@@ -35,6 +40,8 @@ export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.tur
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
 export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
+export const CHAT_BACKGROUND_TASKS_GET_CHANNEL = 'browser-shell:chat.background-tasks.get'
+export const CHAT_BACKGROUND_TASKS_CHANGED_EVENT = 'browser-shell:chat.background-tasks.changed'
 export const CHAT_BACKGROUND_TASK_STOP_CHANNEL = 'browser-shell:chat.background-task.stop'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
@@ -94,6 +101,11 @@ export type BrowserShellRuntimeProvider =
   | typeof CURSOR_RUNTIME_PROVIDER_ID
   | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
+
+export interface BrowserShellChatQuoteAttachment {
+  id: string
+  text: string
+}
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
 /**
@@ -134,6 +146,43 @@ export interface BrowserShellPermissionReplyPayload {
    */
   answers?: Record<string, string>
 }
+
+/** Acknowledges that a permission/question reply reached its owning harness. */
+export type BrowserShellPermissionReplyResponse =
+  | { ok: true }
+  | { ok: false; error: string }
+
+/** Provider-neutral plan reply relayed to the proposal's originating harness. */
+export interface BrowserShellPlanReplyPayload {
+  proposalId: string
+  requestId: string
+  conversationId: string
+  provider: BrowserShellRuntimeProvider
+  actionId: string
+  markdown: string
+  guidance?: string
+  editedMarkdown?: string
+}
+
+export type BrowserShellPlanReplyContinuation =
+  | {
+      kind: 'current-turn'
+      chatMode: BrowserShellChatMode
+    }
+  | {
+      kind: 'next-turn'
+      chatMode: BrowserShellChatMode
+      message: string
+    }
+  | { kind: 'none' }
+
+export type BrowserShellPlanReplyResponse =
+  | {
+      ok: true
+      resolution: Exclude<AgentPlanProposalState, 'awaiting-response' | 'cancelled'>
+      continuation: BrowserShellPlanReplyContinuation
+    }
+  | { ok: false; error: string }
 
 export interface BrowserShellSaveTextFileRequest {
   defaultPath?: string
@@ -339,6 +388,31 @@ export interface BrowserShellChatResumeAdviceRequest {
   provider: BrowserShellRuntimeProvider
 }
 
+/** Live Claude Agent SDK task state. This is runtime truth, not transcript history. */
+export interface BrowserShellChatBackgroundTask {
+  taskId: string
+  provider: 'claude-code'
+  description: string
+  kind?: string
+  isSubagent: boolean
+  startedAt: number
+  lastActivity?: string
+}
+
+export interface BrowserShellChatBackgroundTasksGetRequest {
+  conversationId: string
+}
+
+export interface BrowserShellChatBackgroundTasksSnapshot {
+  conversationId: string
+  tasks: BrowserShellChatBackgroundTask[]
+}
+
+export interface BrowserShellChatBackgroundTasksGetResponse extends BrowserShellChatBackgroundTasksSnapshot {
+  ok: boolean
+  error?: string
+}
+
 export interface BrowserShellChatBackgroundTaskStopRequest {
   conversationId: string
   /** SDK task id (the row's `backgroundTaskId` arg), not the tool_use id. */
@@ -346,7 +420,7 @@ export interface BrowserShellChatBackgroundTaskStopRequest {
 }
 
 /**
- * Outcome of a per-task stop from the transcript's background-tasks strip.
+ * Outcome of a per-task stop from the live background-tasks tray.
  * 'stopped'/'completed'/'failed' are the registry's terminal truth (a task
  * finishing on its own while the stop was in flight reports what actually
  * happened); 'unreachable' means no live session tracks the task (restarted
@@ -426,6 +500,10 @@ export interface BrowserShellChatTurnSteerRequest {
   turnId: string
   requestId: string
   message: string
+  /**
+   * Native steer input is text plus images. Files, mentions, and page context
+   * stay in the host queue and are delivered by the next normal turn.
+   */
   images?: Array<{ type: 'image'; data: string; mimeType: string }>
 }
 

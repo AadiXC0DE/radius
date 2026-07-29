@@ -58,6 +58,7 @@ export function TwoPaneLayout({
   const previousOpenStateKeyRef = React.useRef<React.Key | null>(openStateKey)
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
   const containerRef = React.useRef<HTMLDivElement | null>(null)
+  const browserPaneRef = React.useRef<HTMLDivElement | null>(null)
   const panelOverlayRef = React.useRef<HTMLDivElement | null>(null)
   const [containerWidth, setContainerWidth] = React.useState(0)
   // Persist the user's *preferred* (un-clamped) width so a temporary
@@ -94,6 +95,19 @@ export function TwoPaneLayout({
   const showBackground = animState !== 'closed'
   const showVisualInset = !isFullscreen && (animState === 'open' || animState === 'opening')
   const shellReservedRightWidthPx = showVisualInset ? chatWidthPx + INTER_PANE_GAP : 0
+
+  // `<contentview>` is backed by a compositor-native view, so changing an
+  // ancestor's CSS visibility does not itself guarantee that Chromium gets a
+  // visibility update. Flush the browser pane's current DOM visibility once
+  // after the fullscreen mutation commits. Newly mounted split cells perform
+  // the same sync as part of their bind path.
+  React.useLayoutEffect(() => {
+    const browserPane = browserPaneRef.current
+    if (!browserPane) return
+    for (const element of browserPane.querySelectorAll<ContentViewElement>('contentview')) {
+      element.syncViewportRect?.()
+    }
+  }, [isFullscreen])
 
   React.useEffect(() => {
     const container = containerRef.current
@@ -178,6 +192,7 @@ export function TwoPaneLayout({
     >
       <div className="two-pane-background" />
       <div
+        ref={browserPaneRef}
         data-two-pane-browser-pane=""
         className="relative z-10 h-full overflow-visible"
         style={{

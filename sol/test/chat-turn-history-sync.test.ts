@@ -100,8 +100,15 @@ test('turn history sync appends assistant text and drops reasoning payloads', as
     await persistChatTurnCompletedHistory(started, [
       event(1, 'reasoning.delta', { text: 'private thought' }),
       event(2, 'tool.started', { toolId: 'tool-1', toolName: 'web_search', label: 'Searching web' }),
-      event(3, 'message.delta', { itemId: 'message-1', text: 'Lat' }),
-      event(4, 'message.completed', { itemId: 'message-1', text: 'Latgalian' }),
+      event(3, 'system.notice', {
+        level: 'info',
+        message: 'Reconnecting... 1/5',
+        display: 'status',
+        presentation: 'reconnecting',
+        details: { attempt: 1, maxAttempts: 5 },
+      }),
+      event(4, 'message.delta', { itemId: 'message-1', text: 'Lat' }),
+      event(5, 'message.completed', { itemId: 'message-1', text: 'Latgalian' }),
     ], { ok: true, reason: 'completed' }, store)
 
     const loaded = await store.load({
@@ -114,6 +121,7 @@ test('turn history sync appends assistant text and drops reasoning payloads', as
     assert.equal(assistant.parts[0]?.text, 'Latgalian')
     assert.equal(JSON.stringify(loaded.messages).includes('private thought'), false)
     assert.equal(JSON.stringify(loaded.messages).includes('web_search'), true)
+    assert.equal(JSON.stringify(loaded.messages).includes('"presentation":"reconnecting"'), true)
   })
 })
 

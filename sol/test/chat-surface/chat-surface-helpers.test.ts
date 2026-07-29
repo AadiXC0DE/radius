@@ -16,6 +16,7 @@ import {
   canSteerActiveAgentRuns,
   filterReplacedAgentRuns,
   findErrorRetryUserMessageEntry,
+  findLatestCompletedPlanSurface,
   getLastRetryableUserMessageText,
   getLastUserText,
   getPropagatedProviderErrorMessage,
@@ -643,6 +644,30 @@ test('buildPendingPermissionSurface strips resolved synthetic permission lifecyc
   )
 })
 
+test('buildPendingPermissionSurface preserves completed question history rows', () => {
+  const completedQuestionTool = {
+    kind: 'tool',
+    key: 'tool-question',
+    runId: 'run-1',
+    callId: 'question-tool-1',
+    label: 'Answered 2 questions',
+    toolName: 'CodexRequestUserInput',
+    tool: { kind: 'question', protocol: 'native', isExploreLike: false },
+    status: 'completed',
+  } as const
+  const runs = [{
+    key: 'entry-1',
+    turnIndex: 0,
+    runId: 'run-1',
+    items: [completedQuestionTool],
+  }] as never
+
+  const surface = buildPendingPermissionSurface(runs)
+
+  assert.equal(surface.pendingPermissionItem, null)
+  assert.equal(surface.transcriptAgentRuns[0].items[0], completedQuestionTool)
+})
+
 test('buildPendingPermissionSurface preserves run identity when no approval is pending', () => {
   const runs = [{
     key: 'entry-1',
@@ -672,8 +697,25 @@ test('shouldOfferCompletedPlanReply suppresses cancelled completed plans', () =>
       runId: 'run-1',
       callId: 'plan-1',
       label: 'Plan',
-      toolName: 'codexplan',
+      toolName: 'CodexPlan',
+      tool: { kind: 'plan', protocol: 'native', isExploreLike: false },
       status: 'completed',
+      planProposal: {
+        proposalId: 'plan-1',
+        requestId: 'request-1',
+        provider: 'codex-bridge',
+        interaction: 'after-turn',
+        state: 'awaiting-response',
+        actions: [{ id: 'implement', label: 'Implement', intent: 'accept' }],
+      },
+    },
+    proposal: {
+      proposalId: 'plan-1',
+      requestId: 'request-1',
+      provider: 'codex-bridge',
+      interaction: 'after-turn',
+      state: 'awaiting-response',
+      actions: [{ id: 'implement', label: 'Implement', intent: 'accept' }],
     },
     markdown: '# Plan',
     title: 'Plan',
@@ -700,6 +742,44 @@ test('shouldOfferCompletedPlanReply suppresses cancelled completed plans', () =>
     }),
     false,
   )
+})
+
+test('newest resolved plan prevents an older proposal from reopening after replay', () => {
+  const proposal = (proposalId: string, state: 'awaiting-response' | 'accepted') => ({
+    proposalId,
+    requestId: 'request-1',
+    provider: 'cursor',
+    interaction: 'after-turn' as const,
+    state,
+    actions: [{ id: 'implement', label: 'Implement', intent: 'accept' as const }],
+  })
+  const planItem = (proposalId: string, state: 'awaiting-response' | 'accepted') => ({
+    kind: 'tool' as const,
+    key: `tool-${proposalId}`,
+    runId: 'run-1',
+    callId: proposalId,
+    label: 'Plan',
+    toolName: 'createPlan',
+    tool: { kind: 'plan' as const, protocol: 'native' as const, isExploreLike: false },
+    status: 'completed' as const,
+    planProposal: proposal(proposalId, state),
+    payload: { args: { plan: `# ${proposalId}` } },
+  })
+  const latest = findLatestCompletedPlanSurface([{
+    key: 'run-entry-1',
+    turnIndex: 0,
+    runId: 'run-1',
+    items: [planItem('older', 'awaiting-response'), planItem('newer', 'accepted')],
+  }])
+
+  assert.equal(latest?.proposal.proposalId, 'newer')
+  assert.equal(shouldOfferCompletedPlanReply({
+    isStreaming: false,
+    latestCompletedPlan: latest,
+    latestUserTurnIndex: 0,
+    handledPlanKey: undefined,
+    lastTurnEnd: { ok: true, reason: 'completed' },
+  }), false)
 })
 
 test('buildAttachmentNote pluralizes and lists each name', () => {

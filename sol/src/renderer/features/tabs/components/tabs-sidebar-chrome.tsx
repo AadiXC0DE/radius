@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react'
+import { ArrowDown, ChevronRight, FolderPlus, Loader2, Plus } from 'lucide-react'
 import {
   useLayoutEffect,
   useRef,
@@ -41,6 +41,20 @@ type TabsSidebarHeaderProps = {
 type TabsSidebarFooterProps = {
   footerRef?: Ref<HTMLDivElement>
   onNewTab: () => void
+}
+
+type TabsSidebarProjectsHeaderProps = {
+  addingProject: boolean
+  collapsed: boolean
+  onAddProject: () => void
+  onToggleCollapsed: () => void
+}
+
+type TabsSidebarTabsHeaderProps = {
+  clearDisabled: boolean
+  clearingTabs: boolean
+  headerRef?: Ref<HTMLLIElement>
+  onClear: () => void
 }
 
 type TabsSidebarResizeHandleProps = {
@@ -137,6 +151,77 @@ export function TabsSidebarFooter({ footerRef, onNewTab }: TabsSidebarFooterProp
         </button>
       </Tooltip>
     </div>
+  )
+}
+
+export function TabsSidebarProjectsHeader({
+  addingProject,
+  collapsed,
+  onAddProject,
+  onToggleCollapsed,
+}: TabsSidebarProjectsHeaderProps) {
+  return (
+    <div
+      className="tabs-sidebar__projects-header"
+      data-collapsed={collapsed ? 'true' : 'false'}
+    >
+      <button
+        type="button"
+        className="tabs-sidebar__projects-toggle"
+        aria-expanded={!collapsed}
+        onClick={onToggleCollapsed}
+      >
+        <span className="tabs-sidebar__projects-title">Projects</span>
+        <span className="tabs-sidebar__projects-chevron" aria-hidden="true">
+          <ChevronRight size={14} strokeWidth={2.2} />
+        </span>
+      </button>
+      <Tooltip title="Add project">
+        <button
+          type="button"
+          className="tabs-sidebar__projects-add"
+          aria-busy={addingProject ? true : undefined}
+          aria-label={addingProject ? 'Adding project' : 'Add project'}
+          disabled={addingProject}
+          onClick={onAddProject}
+        >
+          {addingProject ? (
+            <Loader2
+              className="tabs-sidebar__projects-spinner"
+              size={15}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          ) : (
+            <FolderPlus size={15} strokeWidth={1.7} aria-hidden="true" />
+          )}
+        </button>
+      </Tooltip>
+    </div>
+  )
+}
+
+export function TabsSidebarTabsHeader({
+  clearDisabled,
+  clearingTabs,
+  headerRef,
+  onClear,
+}: TabsSidebarTabsHeaderProps) {
+  return (
+    <li ref={headerRef} className="tabs-sidebar__tabs-header">
+      <span className="tabs-sidebar__tabs-header-title">Tabs</span>
+      <button
+        type="button"
+        className="tabs-sidebar__tabs-clear"
+        aria-busy={clearingTabs ? true : undefined}
+        aria-label="Clear tabs"
+        disabled={clearDisabled}
+        onClick={onClear}
+      >
+        <ArrowDown size={13} strokeWidth={1.8} aria-hidden="true" />
+        <span>Clear</span>
+      </button>
+    </li>
   )
 }
 

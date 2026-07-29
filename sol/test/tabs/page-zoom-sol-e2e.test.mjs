@@ -448,8 +448,10 @@ if (process.platform !== 'darwin') {
       const initialZoom = await waitForGuestZoom(
         hostClient,
         tabId,
-        (zoom) => Math.abs(zoom.devicePixelRatio - 1) < 0.001,
-        'to start at 100%',
+        (zoom) => Number.isFinite(zoom.devicePixelRatio)
+          && zoom.devicePixelRatio > 0
+          && Math.abs((zoom.visualViewportScale ?? 1) - 1) < 0.001,
+        'to expose the native baseline',
       )
 
       await dispatchHostWebsiteZoomKey(hostClient, 'Command+Shift+Plus')

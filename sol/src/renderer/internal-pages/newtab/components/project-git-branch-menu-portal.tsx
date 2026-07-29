@@ -9,15 +9,18 @@ import { useDropdownLifecycle } from './use-dropdown-lifecycle'
 
 type ProjectGitBranchMenuPortalProps = Omit<ProjectGitBranchMenuProps, 'inputRef' | 'menuRef' | 'style'> & {
   isOpen: boolean
+  placement?: 'above' | 'below'
   triggerRef: React.RefObject<HTMLButtonElement | null>
 }
 
 const DROPDOWN_WIDTH = 296
+const DROPDOWN_MAX_HEIGHT = 280
 const DROPDOWN_VERTICAL_GAP = 1
 const VIEWPORT_PADDING = 8
 
 export function ProjectGitBranchMenuPortal({
   isOpen,
+  placement = 'below',
   triggerRef,
   ...menuProps
 }: ProjectGitBranchMenuPortalProps) {
@@ -36,6 +39,14 @@ export function ProjectGitBranchMenuPortal({
 
   if (!isOpen || !position || typeof document === 'undefined') return null
 
+  const opensAbove = placement === 'above'
+  const triggerTop = triggerRef.current?.getBoundingClientRect().top ?? position.top
+  const menuTop = opensAbove ? triggerTop - DROPDOWN_VERTICAL_GAP : position.top
+  const availableHeight = opensAbove
+    ? menuTop - VIEWPORT_PADDING
+    : window.innerHeight - menuTop - VIEWPORT_PADDING
+  const maxHeight = Math.max(72, Math.min(DROPDOWN_MAX_HEIGHT, availableHeight))
+
   return createPortal(
     <ProjectGitBranchMenu
       {...menuProps}
@@ -43,11 +54,12 @@ export function ProjectGitBranchMenuPortal({
       menuRef={dropdownRef}
       style={{
         position: 'fixed',
-        top: position.top,
+        top: menuTop,
         left: position.left,
         width: DROPDOWN_WIDTH,
-        maxHeight: Math.max(72, window.innerHeight - position.top - VIEWPORT_PADDING),
+        maxHeight,
         overflow: 'hidden',
+        transform: opensAbove ? 'translateY(-100%)' : undefined,
       }}
     />,
     document.body,

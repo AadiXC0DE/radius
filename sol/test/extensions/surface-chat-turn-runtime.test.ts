@@ -146,6 +146,102 @@ test('discovers the live turn from the session, streams it, then ends cleanly', 
   assert.equal(api.isSubscribed('turn-1'), false)
 })
 
+test('publishes reduced plan progress and clears it when the surface changes conversations', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-plan' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+  api.emitEvents('turn-plan', [
+    event('turn-plan', 1, 'turn.started'),
+    event('turn-plan', 2, 'tool.completed', {
+      toolId: 'create-1',
+      toolName: 'TaskCreate',
+      planMutation: {
+        operation: 'upsert',
+        id: '1',
+        content: 'Verify the Claude flow',
+        status: 'in_progress',
+      },
+    }),
+  ])
+  await flushCoalescedCommit()
+
+  assert.deepEqual(runtime.getSnapshot().planProgress, [{
+    turnId: 'turn-plan',
+    key: 'plan:turn-plan',
+    contributingToolIds: ['create-1'],
+    steps: [{ id: '1', content: 'Verify the Claude flow', status: 'in_progress' }],
+    totalCount: 1,
+    completedCount: 0,
+    currentStepIndex: 0,
+    lastSeq: 2,
+  }])
+
+  runtime.beginConversation('conversation-2')
+  assert.deepEqual(runtime.getSnapshot().planProgress, [])
+  runtime.endConversation()
+})
+
+test('immediately backfills skipped live patch sequences before a later event can hide them', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-patch-gap' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  api.emitEvents('turn-patch-gap', [
+    event('turn-patch-gap', 1, 'turn.started'),
+    event('turn-patch-gap', 2, 'message.completed', {
+      itemId: 'assistant-before-edit',
+      text: 'Applying the edit now.',
+    }),
+  ])
+  await flushCoalescedCommit()
+
+  const patchEvent = event('turn-patch-gap', 3, 'file.patch.updated', {
+    toolId: 'edit-call-1',
+    snapshotScope: 'item',
+    snapshotPaths: ['index.html'],
+    file: {
+      path: 'index.html',
+      kind: 'modify',
+      linesAdded: 17,
+      linesRemoved: 7,
+      patch: '@@ -1 +1 @@\n-old\n+new',
+    },
+  })
+  api.resumeByTurn.set('turn-patch-gap', {
+    ok: true,
+    events: [patchEvent],
+  })
+  const resumeCallsBeforeGap = api.resumeCalls.length
+
+  // Simulate the transport dropping seq 3 but delivering seq 4. A max-seq
+  // cursor would resume after 4 forever and the live edit row would only appear
+  // when completion metadata arrived. The contiguous cursor must notice the gap
+  // and immediately resume after seq 2.
+  api.emitEvents('turn-patch-gap', [
+    event('turn-patch-gap', 4, 'turn.heartbeat', { message: 'Still working.' }),
+  ])
+  await flushCoalescedCommit()
+
+  const gapResumeCalls = api.resumeCalls.slice(resumeCallsBeforeGap)
+  assert.ok(
+    gapResumeCalls.some((call) => call.turnId === 'turn-patch-gap' && call.afterSeq === 2),
+    'sequence gap triggered an immediate resume from the last contiguous event',
+  )
+  const serializedRuns = JSON.stringify(runtime.getSnapshot().agentRuns)
+  assert.equal(serializedRuns.includes('index.html'), true)
+  assert.equal(serializedRuns.includes('"linesAdded":17'), true)
+  assert.equal(serializedRuns.includes('"linesRemoved":7'), true)
+  runtime.endConversation()
+})
+
 test('does not resurrect a stopped turn when a stale hint points back to it', async () => {
   const api = new FakeChatTurnApi()
   api.activeResponse = { ok: true, turnId: 'turn-1' }
@@ -551,6 +647,43 @@ test('falls back to the hydrated end when there is no live turn', async () => {
   assert.equal(snapshot.isStreaming, false)
   assert.deepEqual(snapshot.end, COMPLETED_END)
   assert.equal(snapshot.agentRuns.length, 1)
+})
+
+test('projects agent-initiated parent turn metadata into hydrated runs', async () => {
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = {
+    ok: true,
+    turns: [
+      {
+        turnId: 'turn-agent',
+        requestId: 'req-agent',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 2,
+        createdAt: 1,
+        events: [
+          event('turn-agent', 1, 'turn.started', { origin: 'agent', parentTurnIndex: 0 }),
+          event('turn-agent', 2, 'message.completed', {
+            itemId: 'assistant-agent',
+            text: 'Background task finished: demo',
+          }),
+          event('turn-agent', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+        end: COMPLETED_END,
+      },
+    ],
+  }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  const run = runtime.getSnapshot().agentRuns[0]
+  assert.equal(run?.turnIndex, 2)
+  assert.equal(run?.origin, 'agent')
+  assert.equal(run?.parentTurnIndex, 0)
 })
 
 function hydratedTurnZero() {

@@ -20,6 +20,7 @@ import {
   indexSuggestionsByUrl,
   parseLocalOmnibarScopeInput,
 } from '@renderer/features/navigation/lib/omnibar-suggestions'
+import { createOmniboxBatchGate } from '@renderer/features/navigation/lib/omnibox-batch-gate'
 import {
   StaticUrlDisplay,
 } from '@renderer/features/navigation/components/address-bar-overlays'
@@ -38,6 +39,7 @@ import type {
   OmnibarOverlaySuggestion,
 } from '@shared/omnibar-overlay/contracts'
 import {
+  classifyNavigationInput,
   extractSearchTermsFromUrl,
   getBuiltInSearchProviderForSearchUrl,
   resolveProfileSearchProvider,
@@ -56,13 +58,24 @@ import {
 } from '@renderer/shared/lib/favicon-cache'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
-import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import {
+  recordBenchmarkDuration,
+  recordBenchmarkEvent,
+} from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { FIND_COMMAND_EVENT } from '@renderer/features/shell/lib/find-in-page-result'
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import {
+  clearAddressBarFocusIntent,
+  consumeAddressBarFocusIntent,
+  peekAddressBarFocusIntent,
+  subscribeAddressBarFocusIntent,
+} from '@renderer/features/navigation/lib/address-bar-focus-intent'
 
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const FOCUS_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:focus-active-address-bar'
-const MAX_OMNIBAR_SUGGESTION_ROWS = 6
+const CANCEL_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:cancel-active-address-bar'
+// Chromium desktop exposes eight matches per result set.
+const MAX_OMNIBAR_SUGGESTION_ROWS = 8
 const NATIVE_OMNIBOX_RESULT_BATCH_SIZE = 12
 const KEYWORD_SCOPE_PLACEHOLDER = 'Enter a word or two'
 const ADDRESS_BAR_INACTIVE_HOVER_STYLE = {
@@ -141,6 +154,8 @@ type OmniboxSuggestionResult = {
   input?: string
   done?: boolean
   defaultIndex?: number | null
+  defaultMatchChanged?: boolean
+  resultSeq?: number
   selection?: OmniboxSessionSelection | null
   keywordSpaceTriggeringEnabled?: boolean
   suggestions: Array<{
@@ -380,8 +395,12 @@ function shouldPreferLatestOmnibarInputForSearchSubmission(params: {
 }
 
 function waitForQueuedOmnibarInputEvents(): Promise<void> {
+  const startedAtMs = window.performance.now()
   return new Promise((resolve) => {
-    window.setTimeout(resolve, 0)
+    window.setTimeout(() => {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.waitForQueuedInputEvents', startedAtMs)
+      resolve()
+    }, 0)
   })
 }
 
@@ -689,6 +708,13 @@ function keywordModeForValue(
   }
 }
 
+function omniboxCurrentPageUrl(rawUrl: string): string {
+  if (!rawUrl || isBlankUrl(rawUrl) || isNewtabUrl(rawUrl) || isChatPageUrl(rawUrl)) {
+    return ''
+  }
+  return rawUrl
+}
+
 function scopedQueryForInput(input: string, prefix: string): string {
   const normalizedPrefix = prefix.trim()
   if (!normalizedPrefix) return input
@@ -742,6 +768,7 @@ function overlayPayloadSignature(
   scope: OmnibarOverlayScope | null,
   selection: OmnibarOverlaySelection | null,
   defaultIndex: number | null,
+  defaultMatchChanged: boolean,
 ): string {
   return JSON.stringify({
     scope: scope
@@ -774,6 +801,7 @@ function overlayPayloadSignature(
         }
       : null,
     defaultIndex,
+    defaultMatchChanged,
   })
 }
 
@@ -1247,6 +1275,7 @@ function AddressBar({
   const [visibleZoomIndicator, setVisibleZoomIndicator] = useState<PageZoomIndicatorState | null>(null)
   const [siteMenuOpen, setSiteMenuOpen] = useState(false)
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
+  const [bookmarkPopoverActive, setBookmarkPopoverActive] = useState(false)
   const siteMenuButtonRef = useRef<HTMLButtonElement>(null)
   const splitMenuButtonRef = useRef<HTMLButtonElement>(null)
   const pwaInstallAvailable = showInstallAction && Boolean(pwaInstall?.available)
@@ -1377,6 +1406,7 @@ function AddressBar({
   // title before the new debounced request lands. See the doc block on
   // `OmniboxCapableWebContents` above for why this workaround is needed.
   const latestQueryRef = useRef<string>('')
+  const omniboxBatchGateRef = useRef(createOmniboxBatchGate())
   const previousActiveTabIdRef = useRef(activeTabId)
   const readTabs = useCallback(
     () => getTabs?.() ?? tabs,
@@ -1512,6 +1542,10 @@ function AddressBar({
     metadata: {
       selection?: OmnibarOverlaySelection | null
       defaultIndex?: number | null
+      defaultMatchChanged?: boolean
+      resultSeq?: number
+      sessionId?: string
+      done?: boolean
     } = {},
   ): Promise<boolean> => {
     if ('selection' in metadata) {
@@ -1523,21 +1557,54 @@ function AddressBar({
     const scope = overlayScopeForKeywordMode(nativeKeywordModeRef.current)
     const selection = nativeOmniboxSelectionRef.current
     const defaultIndex = nativeOmniboxDefaultIndexRef.current
-    const signature = overlayPayloadSignature(suggestions, scope, selection, defaultIndex)
+    const defaultMatchChanged = metadata.defaultMatchChanged !== false
+    const signature = overlayPayloadSignature(
+      suggestions,
+      scope,
+      selection,
+      defaultIndex,
+      defaultMatchChanged,
+    )
     if (lastNativeOverlayPayloadSignatureRef.current === signature) {
+      recordBenchmarkEvent('addressBar.nativeOmnibar.updateOverlay.skipped', {
+        promptId,
+        reason: 'same-signature',
+        suggestionsCount: suggestions.length,
+      })
       return Promise.resolve(true)
     }
+    const updateStartedAtMs = window.performance.now()
+    recordBenchmarkEvent('addressBar.nativeOmnibar.updateOverlay.start', {
+      promptId,
+      suggestionsCount: suggestions.length,
+    })
     return window.browserShell.updateOmnibarOverlay({
       promptId,
       suggestions,
       scope,
       selection,
       defaultIndex,
+      defaultMatchChanged,
+      resultSeq: metadata.resultSeq,
+      sessionId: metadata.sessionId,
+      done: metadata.done,
     }).then((updated) => {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.updateOverlay.result', updateStartedAtMs, {
+        promptId,
+        suggestionsCount: suggestions.length,
+        updated,
+      })
       if (updated) {
         lastNativeOverlayPayloadSignatureRef.current = signature
       }
       return updated
+    }, (error: unknown) => {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.updateOverlay.failed', updateStartedAtMs, {
+        error: error instanceof Error ? error.message : String(error),
+        promptId,
+        suggestionsCount: suggestions.length,
+      })
+      throw error
     })
   }, [])
 
@@ -1574,6 +1641,7 @@ function AddressBar({
   }, [searchProvider.name])
 
   const clearNativeSuggestState = useCallback(() => {
+    omniboxBatchGateRef.current.reset()
     if (suggestDebounceRef.current !== null) {
       window.clearTimeout(suggestDebounceRef.current)
       suggestDebounceRef.current = null
@@ -1660,6 +1728,22 @@ function AddressBar({
   }, [hideNativeOmnibar])
 
   useEffect(() => {
+    const handleCancelActiveAddressBar = (event: Event) => {
+      clearAddressBarFocusIntent()
+      // Every address bar instance hears this event; only the one that owns
+      // an open native omnibar session may clear suggest state and hide it.
+      if (!nativeOmnibarOpenRef.current || !nativeOmnibarPromptRef.current) return
+      const reason = (event as CustomEvent<{ reason?: string }>).detail?.reason ??
+        'external-cancel'
+      hideNativeOmnibar(reason)
+    }
+    window.addEventListener(CANCEL_ACTIVE_ADDRESS_BAR_EVENT, handleCancelActiveAddressBar)
+    return () => {
+      window.removeEventListener(CANCEL_ACTIVE_ADDRESS_BAR_EVENT, handleCancelActiveAddressBar)
+    }
+  }, [hideNativeOmnibar])
+
+  useEffect(() => {
     if (previousActiveTabIdRef.current === activeTabId) {
       return
     }
@@ -1676,7 +1760,7 @@ function AddressBar({
     if (!omnibox?.startZeroSuggestPrefetch || !url || url === 'about:blank') {
       return
     }
-    omnibox.startZeroSuggestPrefetch({ currentUrl: url })
+    omnibox.startZeroSuggestPrefetch({ currentUrl: omniboxCurrentPageUrl(url) })
   }, [url, webContents])
 
   const segments = useMemo(() => parseUrlSegments(url), [url])
@@ -1718,7 +1802,7 @@ function AddressBar({
       input,
       cursorPosition: input.length,
       focusType,
-      currentUrl: url,
+      currentUrl: omniboxCurrentPageUrl(url),
       preventInlineAutocomplete:
         options.preventInlineAutocomplete === true || Boolean(keywordModeEntryMethod),
       preferKeyword,
@@ -2009,18 +2093,45 @@ function AddressBar({
       query: string,
       options: { inputVersion?: number; preventInlineAutocomplete?: boolean } = {},
     ): Promise<{ count: number; updated: boolean } | null> => {
+      const updateStartedAtMs = window.performance.now()
+      recordBenchmarkEvent('addressBar.nativeOmnibar.requestUpdate.start', {
+        inputVersion: options.inputVersion ?? null,
+        promptId: targetPromptId,
+        queryLength: query.length,
+      })
       const next = await loadNativeSuggestions(targetPromptId, query, options)
-      if (!next) return null
-      if (nativeOmnibarPromptRef.current !== targetPromptId) return null
+      if (!next) {
+        recordBenchmarkDuration('addressBar.nativeOmnibar.requestUpdate.skipped', updateStartedAtMs, {
+          promptId: targetPromptId,
+          reason: 'no-suggestions',
+        })
+        return null
+      }
+      if (nativeOmnibarPromptRef.current !== targetPromptId) {
+        recordBenchmarkDuration('addressBar.nativeOmnibar.requestUpdate.skipped', updateStartedAtMs, {
+          promptId: targetPromptId,
+          reason: 'stale-prompt',
+        })
+        return null
+      }
       // Drop stale results whose query no longer matches what the user
       // has typed; otherwise an older in-flight suggest would briefly
       // overwrite the fresh fallback with a shorter first-row title.
       if (latestQueryRef.current !== query.trim()) {
+        recordBenchmarkDuration('addressBar.nativeOmnibar.requestUpdate.skipped', updateStartedAtMs, {
+          promptId: targetPromptId,
+          reason: 'stale-query',
+        })
         return null
       }
       const updated = await updateNativeOmnibarOverlay(targetPromptId, next, {
         selection: null,
         defaultIndex: null,
+      })
+      recordBenchmarkDuration('addressBar.nativeOmnibar.requestUpdate.result', updateStartedAtMs, {
+        promptId: targetPromptId,
+        suggestionsCount: next.length,
+        updated: Boolean(updated),
       })
       return { count: next.length, updated: Boolean(updated) }
     },
@@ -2034,9 +2145,15 @@ function AddressBar({
       preventInlineAutocomplete?: boolean
     } = {},
   ): boolean => {
+    const updateStartedAtMs = window.performance.now()
     const sessionId = nativeOmniboxSessionIdRef.current
     const omnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
     if (!sessionId || !omnibox?.updateSessionInput) {
+      recordBenchmarkDuration('addressBar.nativeOmniboxSession.updateInput.skipped', updateStartedAtMs, {
+        hasSessionId: Boolean(sessionId),
+        inputLength: input.length,
+        webContentsId: webContents?.id ?? null,
+      })
       return false
     }
     const params = buildNativeSuggestParams(input, options)
@@ -2044,13 +2161,36 @@ function AddressBar({
     try {
       void Promise.resolve(
         omnibox.updateSessionInput(sessionId, inputText, sessionOptions),
-      ).catch((error) => {
+      ).then(() => {
+        recordBenchmarkDuration('addressBar.nativeOmniboxSession.updateInput.result', updateStartedAtMs, {
+          inputLength: input.length,
+          sessionId,
+          webContentsId: webContents?.id ?? null,
+        })
+      }, (error) => {
+        recordBenchmarkDuration('addressBar.nativeOmniboxSession.updateInput.failed', updateStartedAtMs, {
+          error: error instanceof Error ? error.message : String(error),
+          inputLength: input.length,
+          sessionId,
+          webContentsId: webContents?.id ?? null,
+        })
         console.warn('[address-bar] native omnibox session input failed', error)
       })
     } catch (error) {
+      recordBenchmarkDuration('addressBar.nativeOmniboxSession.updateInput.failed', updateStartedAtMs, {
+        error: error instanceof Error ? error.message : String(error),
+        inputLength: input.length,
+        sessionId,
+        webContentsId: webContents?.id ?? null,
+      })
       console.warn('[address-bar] native omnibox session input failed', error)
       return false
     }
+    recordBenchmarkDuration('addressBar.nativeOmniboxSession.updateInput.dispatched', updateStartedAtMs, {
+      inputLength: input.length,
+      sessionId,
+      webContentsId: webContents?.id ?? null,
+    })
     return true
   }, [buildNativeSuggestParams, webContents])
 
@@ -2094,33 +2234,75 @@ function AddressBar({
     promptId: string,
     _initialInput: string,
   ): boolean => {
+    const sessionStartQueuedAtMs = window.performance.now()
     const omnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
     if (!omnibox?.startSession || !omnibox?.updateSessionInput || !omnibox?.onResultChanged) {
+      recordBenchmarkDuration('addressBar.nativeOmniboxSession.start.skipped', sessionStartQueuedAtMs, {
+        promptId,
+        reason: 'missing-api',
+        webContentsId: webContents?.id ?? null,
+      })
       return false
     }
     const startSession = omnibox.startSession
     const onResultChanged = omnibox.onResultChanged
     if (nativeOmniboxSessionIdRef.current || nativeOmniboxSessionStartingPromptRef.current === promptId) {
+      recordBenchmarkDuration('addressBar.nativeOmniboxSession.start.skipped', sessionStartQueuedAtMs, {
+        hasSessionId: Boolean(nativeOmniboxSessionIdRef.current),
+        promptId,
+        reason: 'already-started',
+        webContentsId: webContents?.id ?? null,
+      })
       return true
     }
     nativeOmniboxSessionStartingPromptRef.current = promptId
+    recordBenchmarkEvent('addressBar.nativeOmniboxSession.start.queued', {
+      inputLength: _initialInput.length,
+      promptId,
+      webContentsId: webContents?.id ?? null,
+    })
+    // Self-heal: omnibox session results arrive over the tab's per-tab event
+    // pipe (holder client_->OnOmniboxResultChanged). A browser-created tab
+    // (main-process Cmd+T burst, session restore) may have no pipe bound in
+    // this renderer, in which case the session starts fine but results never
+    // arrive. Rebinding here re-arms the suggest subscription per omnibox
+    // open, converting the single-shot failure mode into a self-recovery.
+    // No-op when the pipe is already live or on older forks.
+    try {
+      webContents?.ensureEventClientBinding?.()
+    } catch {
+      // Fork binding mid-teardown; suggestions fall back to one-shot suggest.
+    }
     void (async () => {
       let sessionId = ''
       try {
+        const nativeStartStartedAtMs = window.performance.now()
         const session = await startSession({
-          currentUrl: url,
+          currentUrl: omniboxCurrentPageUrl(url),
           maxResults: NATIVE_OMNIBOX_RESULT_BATCH_SIZE,
+        })
+        recordBenchmarkDuration('addressBar.nativeOmniboxSession.start.nativeResult', nativeStartStartedAtMs, {
+          hasSessionId: Boolean(session?.sessionId),
+          promptId,
+          webContentsId: webContents?.id ?? null,
         })
         sessionId = session?.sessionId ?? ''
         if (!sessionId) return
         if (nativeOmnibarPromptRef.current !== promptId) {
+          recordBenchmarkDuration('addressBar.nativeOmniboxSession.start.stalePrompt', sessionStartQueuedAtMs, {
+            promptId,
+            sessionId,
+            webContentsId: webContents?.id ?? null,
+          })
           await Promise.resolve(omnibox.closeSession?.(sessionId))
           return
         }
         nativeOmniboxSessionIdRef.current = sessionId
+        omniboxBatchGateRef.current.reset()
         nativeOmnibarResultUnsubscribeRef.current?.()
         nativeOmnibarResultUnsubscribeRef.current = onResultChanged((event) => {
           if (event.sessionId !== sessionId) return
+          const resultStartedAtMs = window.performance.now()
           void (async () => {
             const resultInput = event.result.input ?? latestOmnibarInputRef.current
             if (
@@ -2128,8 +2310,18 @@ function AddressBar({
               latestOmnibarInputRef.current !== resultInput ||
               latestQueryRef.current !== resultInput.trim()
             ) {
+              recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.skipped', resultStartedAtMs, {
+                promptId,
+                reason: 'stale-input-or-prompt',
+                sessionId,
+                suggestionsCount: event.result.suggestions.length,
+              })
               return
             }
+            const resultSeq = typeof event.result.resultSeq === 'number'
+              ? event.result.resultSeq
+              : null
+            omniboxBatchGateRef.current.noteReceived(resultInput, resultSeq)
             keywordSpaceTriggeringEnabledRef.current =
               event.result.keywordSpaceTriggeringEnabled !== false
             activeSuggestRequestRef.current = event.result.requestId || null
@@ -2161,6 +2353,11 @@ function AddressBar({
                 selection: null,
                 defaultIndex: null,
               })
+              recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.localScope', resultStartedAtMs, {
+                promptId,
+                sessionId,
+                suggestionsCount: localScopedSuggestions.length,
+              })
               return
             }
             let next = await mapNativeSuggestionResult(event.result, resultInput, promptId, {
@@ -2171,6 +2368,15 @@ function AddressBar({
               latestOmnibarInputRef.current !== resultInput ||
               latestQueryRef.current !== resultInput.trim()
             ) {
+              return
+            }
+            if (!omniboxBatchGateRef.current.shouldApply(resultInput, resultSeq)) {
+              recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.skipped', resultStartedAtMs, {
+                promptId,
+                reason: 'stale-result-sequence',
+                resultSeq,
+                sessionId,
+              })
               return
             }
             next = syncNativeKeywordModeFromSuggestions(resultInput, promptId, next)
@@ -2188,15 +2394,42 @@ function AddressBar({
             await updateNativeOmnibarOverlay(promptId, next, {
               selection: overlaySelectionFromSessionResult(event.result.selection, next),
               defaultIndex: defaultIndexFromSessionResult(event.result.defaultIndex),
+              defaultMatchChanged: event.result.defaultMatchChanged !== false,
+              resultSeq: resultSeq ?? undefined,
+              sessionId,
+              done: event.result.done === true,
+            })
+            recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.processed', resultStartedAtMs, {
+              done: event.result.done,
+              promptId,
+              sessionId,
+              suggestionsCount: next.length,
             })
           })().catch((error) => {
+            recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.failed', resultStartedAtMs, {
+              error: error instanceof Error ? error.message : String(error),
+              promptId,
+              sessionId,
+              suggestionsCount: event.result.suggestions.length,
+            })
             console.warn('[address-bar] native omnibox session result failed', error)
           })
         })
         if (latestOmnibarInputRef.current.trim().length > 0) {
           updateNativeOmniboxSessionInput(latestOmnibarInputRef.current)
         }
+        recordBenchmarkDuration('addressBar.nativeOmniboxSession.start.total', sessionStartQueuedAtMs, {
+          promptId,
+          sessionId,
+          webContentsId: webContents?.id ?? null,
+        })
       } catch (error) {
+        recordBenchmarkDuration('addressBar.nativeOmniboxSession.start.failed', sessionStartQueuedAtMs, {
+          error: error instanceof Error ? error.message : String(error),
+          promptId,
+          sessionId: sessionId || null,
+          webContentsId: webContents?.id ?? null,
+        })
         console.warn('[address-bar] native omnibox session start failed', error)
         if (sessionId) {
           await Promise.resolve(omnibox.closeSession?.(sessionId)).catch(() => undefined)
@@ -2521,13 +2754,38 @@ function AddressBar({
   const handleNativeOmnibar = useCallback(async (options: {
     selectInitialText?: boolean
   } = {}): Promise<boolean> => {
-    if (isPagePopupChrome) return false
+    const omnibarStartedAtMs = window.performance.now()
+    if (isPagePopupChrome) {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.skipped', omnibarStartedAtMs, {
+        reason: 'page-popup-chrome',
+      })
+      return false
+    }
     if (nativeOmnibarOpenRef.current) {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.retargetExisting', omnibarStartedAtMs, {
+        activeTabId,
+        reason: 'already-open',
+      })
       retargetOpenBlankNewtabOmnibar('focus-existing')
       return true
     }
+    if (typeof window.browserShell?.isOmnibarOverlayAvailable === 'function') {
+      const availabilityStartedAtMs = window.performance.now()
+      const available = await window.browserShell.isOmnibarOverlayAvailable()
+      recordBenchmarkDuration('addressBar.nativeOmnibar.availability', availabilityStartedAtMs, {
+        available,
+      })
+      if (!available) return false
+    }
     const node = addressBarRootRef.current
-    if (!node || !window.browserShell?.showOmnibarOverlay) return false
+    if (!node || !window.browserShell?.showOmnibarOverlay) {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.skipped', omnibarStartedAtMs, {
+        hasNode: Boolean(node),
+        hasOverlayApi: Boolean(window.browserShell?.showOmnibarOverlay),
+        reason: 'missing-node-or-api',
+      })
+      return false
+    }
 
     const opensAsEmptyChatInput = isChatPageUrl(url)
     const opensAsEmptyInput = isBlankUrl(url) || isNewtabUrl(url) || opensAsEmptyChatInput
@@ -2550,6 +2808,16 @@ function AddressBar({
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? `omnibar:${crypto.randomUUID()}`
         : `omnibar:${Math.random().toString(36).slice(2)}-${Date.now()}`
+    recordBenchmarkEvent('addressBar.nativeOmnibar.start', {
+      activeTabId,
+      initialValueLength: initialValue.length,
+      opensAsEmptyChatInput,
+      opensAsEmptyInput,
+      promptId,
+      selectInitialText,
+      url,
+      webContentsId: webContents?.id ?? null,
+    })
 
     nativeOmnibarOpenRef.current = true
     nativeOmnibarPromptRef.current = promptId
@@ -2591,17 +2859,32 @@ function AddressBar({
           searchDescription: lastSearchDescriptionRef.current,
         })
     storeNativeSuggestions(suggestions)
+    recordBenchmarkDuration('addressBar.nativeOmnibar.prepare', omnibarStartedAtMs, {
+      canUseStreamingOmniboxSession,
+      initialSuggestionsCount: suggestions.length,
+      initialValueLength: initialValue.length,
+      promptId,
+      webContentsId: webContents?.id ?? null,
+    })
     lastNativeOverlayPayloadSignatureRef.current = overlayPayloadSignature(
       suggestions,
       overlayScopeForKeywordMode(nativeKeywordModeRef.current),
       null,
       null,
+      true,
     )
     if (nativeOmnibarPromptRef.current !== promptId) {
       return true
     }
     const unsubscribeInput = window.browserShell.onOmnibarOverlayInput((event) => {
       if (event.promptId !== promptId) return
+      recordBenchmarkEvent('addressBar.nativeOmnibar.input', {
+        promptId,
+        selectedSuggestionType: event.selectedSuggestion?.type ?? null,
+        suggestionsCount: nativeSuggestionsRef.current.length,
+        type: event.type ?? 'input',
+        valueLength: event.value?.length ?? 0,
+      })
       if (event.type === 'selection') {
         if (event.selectedSuggestion?.type === 'keyword-scope-placeholder') {
           return
@@ -2809,6 +3092,15 @@ function AddressBar({
     })
     nativeOmnibarInputUnsubscribeRef.current = unsubscribeInput
     try {
+      const overlayShowStartedAtMs = window.performance.now()
+      recordBenchmarkEvent('addressBar.nativeOmnibar.showCall', {
+        accentColor: accentColor ?? null,
+        canUseStreamingOmniboxSession,
+        initialSuggestionsCount: suggestions.length,
+        initialValueLength: initialValue.length,
+        promptId,
+        webContentsId: webContents?.id ?? null,
+      })
       const overlayResponse = window.browserShell.showOmnibarOverlay({
         promptId,
         anchorRect: {
@@ -2824,6 +3116,10 @@ function AddressBar({
         scope: overlayScopeForKeywordMode(nativeKeywordModeRef.current),
         suggestions,
       })
+      recordBenchmarkDuration('addressBar.nativeOmnibar.showCallReturned', overlayShowStartedAtMs, {
+        promptId,
+        webContentsId: webContents?.id ?? null,
+      })
       const usesStreamingOmniboxSession = canUseStreamingOmniboxSession &&
         initialValue.trim().length > 0 &&
         startNativeOmniboxSession(promptId, initialValue)
@@ -2837,6 +3133,13 @@ function AddressBar({
       const response = await overlayResponse
 
       const responseAction = response.action as string
+      recordBenchmarkDuration('addressBar.nativeOmnibar.overlayResponse', overlayShowStartedAtMs, {
+        action: responseAction,
+        promptId,
+        selectedSuggestionType: response.selectedSuggestion?.type ?? null,
+        valueLength: response.value?.length ?? 0,
+        webContentsId: webContents?.id ?? null,
+      })
       if (responseAction === 'fallback') return false
       if (responseAction === 'chat') {
         const wc = webContents as (OmniboxCapableWebContents & {
@@ -2853,6 +3156,11 @@ function AddressBar({
         return true
       }
       if (responseAction === 'submit') {
+        recordBenchmarkEvent('addressBar.nativeOmnibar.submit.start', {
+          promptId,
+          responseValueLength: response.value?.length ?? 0,
+          webContentsId: webContents?.id ?? null,
+        })
         await waitForQueuedOmnibarInputEvents()
         const latestSubmittedInput = latestOmnibarInputRef.current.trim()
         let trimmed = (response.value ?? '').trim() || latestSubmittedInput
@@ -2891,6 +3199,17 @@ function AddressBar({
           }
           return true
         }
+        const selectedBrowserSearch = Boolean(
+          selectedSuggestion &&
+          selectedSuggestion.type !== 'page-search' &&
+          isSearchSubmitSuggestion(selectedSuggestion),
+        )
+        const typedNavigationReason = selectedSuggestion
+          ? null
+          : classifyNavigationInput(trimmed, { searchProvider }).reason
+        const typedBrowserSearch =
+          typedNavigationReason === 'search' || typedNavigationReason === 'unsafe-chrome-command'
+        const isOmniboxSearch = selectedBrowserSearch || typedBrowserSearch
         const localTabFallback = localSubmissionScope?.kind === 'tabs'
           ? nativeSuggestionsRef.current.find((suggestion) => isOpenTabSuggestion(suggestion))
           : undefined
@@ -2986,6 +3305,11 @@ function AddressBar({
           return true
         }
         if (openTabTarget) {
+          recordBenchmarkEvent('addressBar.nativeOmnibar.submit.switchToTab', {
+            promptId,
+            targetTabId: openTabTarget.tabId,
+            webContentsId: webContents?.id ?? null,
+          })
           await onSwitchToTab?.(openTabTarget.tabId)
           return true
         }
@@ -2997,6 +3321,9 @@ function AddressBar({
         ) {
           const openResult = await omnibox.openSelection(selectionPayload)
           if (openResult.handled) {
+            if (isOmniboxSearch) {
+              window.browserShell.productAnalytics?.capture('sol_omnibox_search')
+            }
             if (openResult.command) {
               await handleNativeOmniboxActionCommand(openResult.command)
             }
@@ -3008,10 +3335,20 @@ function AddressBar({
           await recordSelectionSafely()
         }
         if (trimmed === url) {
+          recordBenchmarkEvent('addressBar.nativeOmnibar.submit.reload', {
+            promptId,
+            reason: 'same-url',
+            webContentsId: webContents?.id ?? null,
+          })
           onReload?.()
           return true
         }
         if (isShowingFriendlyUrlValue && trimmed === initialValue.trim()) {
+          recordBenchmarkEvent('addressBar.nativeOmnibar.submit.reload', {
+            promptId,
+            reason: 'friendly-url',
+            webContentsId: webContents?.id ?? null,
+          })
           onReload?.()
           return true
         }
@@ -3023,17 +3360,36 @@ function AddressBar({
             ? selectedSuggestionAliasTarget
             : selectedSuggestion.url
           : ''
-        onSubmit(nativeTarget || normalizeAddressBarInput(
+        if (isOmniboxSearch) {
+          window.browserShell.productAnalytics?.capture('sol_omnibox_search')
+        }
+        const submitTarget = nativeTarget || normalizeAddressBarInput(
           trimmed,
           isValidAddressBarUrl,
           { searchProvider },
-        ))
+        )
+        recordBenchmarkEvent('addressBar.nativeOmnibar.submit.navigate', {
+          promptId,
+          selectedSuggestionType: selectedSuggestion?.type ?? null,
+          submitTarget,
+          webContentsId: webContents?.id ?? null,
+        })
+        onSubmit(submitTarget)
       }
       return true
     } catch (error) {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.failed', omnibarStartedAtMs, {
+        error: error instanceof Error ? error.message : String(error),
+        promptId,
+        webContentsId: webContents?.id ?? null,
+      })
       console.error('[address-bar] native omnibar overlay failed', error)
       return false
     } finally {
+      recordBenchmarkDuration('addressBar.nativeOmnibar.total', omnibarStartedAtMs, {
+        promptId,
+        webContentsId: webContents?.id ?? null,
+      })
       unsubscribeInput()
       if (nativeOmnibarInputUnsubscribeRef.current === unsubscribeInput) {
         nativeOmnibarInputUnsubscribeRef.current = null
@@ -3076,12 +3432,22 @@ function AddressBar({
     webContents,
   ])
 
-  const handleFocus = useCallback(() => {
-    if (isPagePopupChrome) return
-    void (async () => {
-      await handleNativeOmnibar({ selectInitialText: true })
-    })()
-  }, [handleNativeOmnibar, isPagePopupChrome])
+  const handleFocus = useCallback(async (): Promise<boolean> => {
+    if (isPagePopupChrome) return false
+    const openedNativeOmnibar = await handleNativeOmnibar({ selectInitialText: true })
+    if (openedNativeOmnibar) return true
+    const input = inputRef.current
+    if (!input) return false
+    input.focus({ preventScroll: true })
+    input.select()
+    const focused = document.activeElement === input
+    recordBenchmarkEvent('addressBar.htmlFallback.focused', {
+      activeTabId,
+      focused,
+      webContentsId: webContents?.id ?? null,
+    })
+    return focused
+  }, [activeTabId, handleNativeOmnibar, isPagePopupChrome, webContents?.id])
   const focusActiveAddressBarStateRef = useRef({
     activeTabId,
     handleFocus,
@@ -3107,13 +3473,38 @@ function AddressBar({
       const targetTabId = (event as CustomEvent<{ targetTabId?: number }>).detail
         ?.targetTabId
       if (typeof targetTabId === 'number' && currentActiveTabId !== targetTabId) return
-      focusAddressBar()
+      void focusAddressBar()
     }
     window.addEventListener(FOCUS_ACTIVE_ADDRESS_BAR_EVENT, handleFocusActiveAddressBar)
     return () => {
       window.removeEventListener(FOCUS_ACTIVE_ADDRESS_BAR_EVENT, handleFocusActiveAddressBar)
     }
   }, [])
+
+  const consumePendingAddressBarFocus = useCallback(() => {
+    const {
+      activeTabId: currentActiveTabId,
+      handleFocus: focusAddressBar,
+      shortcutsEnabled: currentShortcutsEnabled,
+    } = focusActiveAddressBarStateRef.current
+    if (!currentShortcutsEnabled) return
+    const intent = peekAddressBarFocusIntent()
+    if (!intent || intent.targetTabId !== currentActiveTabId) return
+    void focusAddressBar().then((focused) => {
+      if (!focused) return
+      consumeAddressBarFocusIntent(currentActiveTabId, intent.requestId)
+    })
+  }, [])
+
+  // The new active AddressBar may mount after the tab mutation ack. Keeping
+  // one durable intent lets that mount consume focus exactly once without a
+  // retry timer array or duplicate native omnibox sessions.
+  useEffect(() => subscribeAddressBarFocusIntent(consumePendingAddressBarFocus), [
+    consumePendingAddressBarFocus,
+  ])
+  useLayoutEffect(() => {
+    consumePendingAddressBarFocus()
+  }, [activeTabId, consumePendingAddressBarFocus, shortcutsEnabled])
 
   const handleBlur = useCallback(() => {
     clearNativeSuggestState()
@@ -3138,7 +3529,10 @@ function AddressBar({
     },
   })
 
-  const addressBarBackgroundClass = 'bg-transparent group-hover:bg-[var(--address-bar-hover-bg)]'
+  const addressBarVisuallyHovered = isHovered || bookmarkPopoverActive
+  const addressBarBackgroundClass = addressBarVisuallyHovered
+    ? 'bg-[var(--address-bar-hover-bg)]'
+    : 'bg-transparent group-hover:bg-[var(--address-bar-hover-bg)]'
 
   const addressBarSurfaceStyle = useMemo<React.CSSProperties>(
     () => ADDRESS_BAR_INACTIVE_HOVER_STYLE,
@@ -3147,7 +3541,7 @@ function AddressBar({
   const showActionIcons =
     !isPagePopupChrome
     && (alwaysShowSiteInfo ||
-      isHovered ||
+      addressBarVisuallyHovered ||
       siteMenuOpen ||
       splitMenuOpen ||
       Boolean(pendingPermission) ||
@@ -3194,6 +3588,8 @@ function AddressBar({
     chromeVariant,
     shortcutsEnabled,
     isHovered,
+    bookmarkPopoverActive,
+    addressBarVisuallyHovered,
     siteMenuOpen,
     splitMenuOpen,
     searchProvider,
@@ -3295,7 +3691,7 @@ function AddressBar({
                     displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
                     url={url}
                     segments={segments}
-                    isHovered={isHovered}
+                    isHovered={addressBarVisuallyHovered}
                     variant={chromeVariant}
                   />
                 </m.div>
@@ -3362,7 +3758,13 @@ function AddressBar({
               </button>
             </Tooltip>
           )}
-          {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
+          {showBookmarkAction && bookmark ? (
+            <BookmarkButton
+              {...bookmark}
+              anchorActive={shortcutsEnabled}
+              onPopoverActiveChange={setBookmarkPopoverActive}
+            />
+          ) : null}
           {showSplitAction ? (
             <Tooltip title="Split with tab" shortcutId="tabs.split">
               <button

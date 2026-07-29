@@ -290,10 +290,12 @@ test('Pi Codex runtime settings mirror the Codex app controls', () => {
   assert.equal(parsePiCodexIntelligenceLevel('off'), 'off')
   assert.equal(parsePiCodexIntelligenceLevel('minimal'), 'minimal')
   assert.equal(parsePiCodexIntelligenceLevel('low'), 'low')
+  assert.equal(parsePiCodexIntelligenceLevel('max'), 'max')
   assert.equal(parsePiCodexIntelligenceLevel('bogus'), 'xhigh')
   assert.equal(parsePiCodexSpeed('fast'), 'fast')
   assert.equal(parsePiCodexSpeed('bogus'), 'standard')
   assert.equal(labelForPiCodexIntelligenceLevel('xhigh'), 'Extra High')
+  assert.equal(labelForPiCodexIntelligenceLevel('max'), 'Max')
 })
 
 test('Pi fast mode is exposed only for OpenAI-backed response providers', () => {

@@ -45,7 +45,16 @@ import {
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { getRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/service.ts'
-import { buildCodexTurnInput, runCodexBridgeChat, steerCodexBridgeRun } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import {
+  awaitPermissionDecision,
+  resolvePermissionReply,
+} from '../../src/main/lib/agent-runtime/permission-router.ts'
+import {
+  buildCodexTurnInput,
+  handleCodexUserInputRequest,
+  runCodexBridgeChat,
+  steerCodexBridgeRun,
+} from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
@@ -207,6 +216,7 @@ test('codex agent harness manifest parses from source yaml and packaged copy', a
   assert.equal(sourceManifest.id, 'codex')
   assert.equal(sourceManifest.runtime.provider, 'codex-bridge')
   assert.equal(sourceManifest.runtime.rawAdapter, 'codex')
+  assert.ok(sourceManifest.capabilities?.includes('questions.sol-ui'))
   assert.equal(sourceManifest.binaries?.[0]?.versionSource, 'resources/agent-binaries.yaml#agents.codex.version')
   assert.equal(codexAgentHarnessManifestSourceLabel, 'src/main/extensions/agent-harnesses/codex/manifest.yaml')
   assert.equal(BUNDLED_AGENT_HARNESS_EXTENSIONS[0]?.manifestYaml, codexAgentHarnessManifestYaml)
@@ -404,6 +414,63 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
     'steer:request-1:keep going',
     'abort:request-1',
   ])
+})
+
+test('codex plan responses keep continuation semantics inside the harness extension', () => {
+  const plan = createCodexRuntimeExtension().plan
+  assert.ok(plan)
+  assert.deepEqual(plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'codex-bridge',
+    actionId: 'implement',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+  }), {
+    ok: true,
+    resolution: 'accepted',
+    continuation: {
+      kind: 'next-turn',
+      chatMode: 'agent',
+      message: 'Implement this approved plan:\n\n# Edited',
+    },
+  })
+  const revision = plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'codex-bridge',
+    actionId: 'revise',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+    guidance: 'Add tests.',
+  })
+  assert.equal(revision.resolution, 'revision-requested')
+  assert.equal(revision.continuation.kind, 'next-turn')
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /# Edited/)
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /Add tests\./)
+})
+
+test('codex extension relays permission and question replies into its own process router', async () => {
+  const pending = awaitPermissionDecision({
+    requestId: 'request-extension-question',
+    permissionId: 'permission-extension-question',
+    decisions: [{ id: 'allow_once', label: 'Submit answers' }],
+  })
+  const permissions = createCodexRuntimeExtension().permissions
+  assert.ok(permissions)
+  assert.equal(await permissions.respond({
+    requestId: 'request-extension-question',
+    permissionId: 'permission-extension-question',
+    decision: 'allow_once',
+    answers: { layout: 'Editorial' },
+  }), true)
+  assert.deepEqual(await pending, {
+    decision: 'allow_once',
+    guidance: undefined,
+    answers: { layout: 'Editorial' },
+  })
 })
 
 test('codex runtime extension owns settings status, actions, and API key submit semantics', async () => {
@@ -625,7 +692,18 @@ test('codex app-server client handles initialize, notifications, and server requ
     })
   `)
   const binaryRuntime = await writeFakeBundledCodex(dir, `
-    import ${JSON.stringify(serverPath)}
+    const expectedArgs = [
+      'app-server',
+      '--stdio',
+      '--disable',
+      'image_generation',
+      '--enable',
+      'apply_patch_streaming_events',
+    ]
+    if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(expectedArgs)) {
+      throw new Error('unexpected app-server arguments: ' + JSON.stringify(process.argv.slice(2)))
+    }
+    await import(${JSON.stringify(serverPath)})
   `)
   const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
 
@@ -776,6 +854,115 @@ test('codex dynamic tools report unsupported and plan-mode calls as failed tool 
   })
 })
 
+test('codex structured user input uses Sol question cards and native answer ids', async () => {
+  const events: Array<{ kind: string; payload?: Record<string, unknown> }> = []
+  const pending = handleCodexUserInputRequest({
+    params: {
+      itemId: 'question-tool-1',
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      questions: [
+        {
+          id: 'layout',
+          header: 'Layout',
+          question: 'Which direction should the landing page take?',
+          options: [
+            { label: 'Editorial', description: 'Content-led product story' },
+            { label: 'Visual', description: 'Browser imagery first' },
+          ],
+        },
+        {
+          id: 'token',
+          header: 'Token',
+          question: 'Enter the temporary token',
+          options: null,
+          isSecret: true,
+        },
+      ],
+    },
+    requestId: 'request-questions',
+    modelId: 'codex-bridge/gpt-5.5',
+    sink: {
+      emitCanonicalEvents: (nextEvents) => events.push(...nextEvents),
+      authFallback: () => {},
+      end: () => {},
+    },
+    normalizer: new CodexCanonicalEventNormalizer('codex-run-questions'),
+  })
+  const request = events[0]?.payload?.request as {
+    permissionId: string
+    kind: string
+    questions: Array<Record<string, unknown>>
+  }
+  assert.equal(events[0]?.kind, 'permission.requested')
+  assert.equal(events[0]?.payload?.toolName, 'CodexRequestUserInput')
+  assert.deepEqual(events[0]?.payload?.tool, {
+    kind: 'question',
+    protocol: 'native',
+    isExploreLike: false,
+  })
+  assert.equal(request.kind, 'question')
+  assert.deepEqual(request.questions, [
+    {
+      question: 'Which direction should the landing page take?',
+      answerKey: 'layout',
+      header: 'Layout',
+      options: [
+        { label: 'Editorial', description: 'Content-led product story' },
+        { label: 'Visual', description: 'Browser imagery first' },
+      ],
+    },
+    {
+      question: 'Enter the temporary token',
+      answerKey: 'token',
+      header: 'Token',
+      options: [],
+      isSecret: true,
+    },
+  ])
+
+  resolvePermissionReply({
+    requestId: 'request-questions',
+    permissionId: request.permissionId,
+    decision: 'allow_once',
+    answers: { layout: 'Editorial', token: 'transient-secret' },
+  })
+  assert.deepEqual(await pending, {
+    answers: {
+      layout: { answers: ['Editorial'] },
+      token: { answers: ['transient-secret'] },
+    },
+  })
+})
+
+test('codex structured user input honors native auto-resolution deadlines', async () => {
+  const eventKinds: string[] = []
+  const response = await handleCodexUserInputRequest({
+    params: {
+      itemId: 'question-tool-timeout',
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      autoResolutionMs: 0,
+      questions: [{
+        id: 'layout',
+        header: 'Layout',
+        question: 'Choose a layout',
+        options: [{ label: 'Editorial', description: 'Content-led' }],
+      }],
+    },
+    requestId: 'request-timeout',
+    modelId: 'codex-bridge/gpt-5.5',
+    sink: {
+      emitCanonicalEvents: (events) => eventKinds.push(...events.map((event) => event.kind)),
+      authFallback: () => {},
+      end: () => {},
+    },
+    normalizer: new CodexCanonicalEventNormalizer('codex-run-timeout'),
+  })
+  assert.deepEqual(response, { answers: {} })
+  assert.deepEqual(eventKinds, ['permission.requested', 'permission.expired'])
+})
+
 test('codex app-server notifications normalize directly to canonical Sol events', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-test')
 
@@ -815,9 +1002,67 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal((commandPayload?.tool as { kind?: string } | undefined)?.kind, 'grep')
   assert.equal((commandPayload?.tool as { protocol?: string } | undefined)?.protocol, 'bash')
 
+  const fileStartedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      turnId: 'turn-file-1',
+      item: {
+        id: 'file-1',
+        type: 'file_change',
+        status: 'in_progress',
+        changes: [],
+      },
+    },
+  })
+  assert.equal(fileStartedEvents[0]?.kind, 'tool.started')
+
+  const liveFileEvents = normalizer.normalize({
+    method: 'item/fileChange/patchUpdated',
+    params: {
+      turnId: 'turn-file-1',
+      itemId: 'file-1',
+      changes: [{
+        path: 'src/app.ts',
+        kind: { type: 'update' },
+        diff: '@@ -1 +1 @@\n-old\n+new\n',
+      }],
+    },
+  })
+  assert.deepEqual(liveFileEvents.map((event) => event.kind), ['file.patch.updated'])
+  assert.equal(liveFileEvents[0]?.status, 'running')
+  const liveFilePayload = liveFileEvents[0]?.payload as { file?: unknown; snapshotPaths?: unknown } | undefined
+  assert.deepEqual(liveFilePayload?.snapshotPaths, ['src/app.ts'])
+  assert.match(String((liveFilePayload?.file as { patch?: string } | undefined)?.patch), /diff --git a\/src\/app\.ts b\/src\/app\.ts/)
+
+  const turnDiffEvents = normalizer.normalize({
+    method: 'turn/diff/updated',
+    params: {
+      turnId: 'turn-file-1',
+      diff: 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1,2 @@\n-old\n+new\n+extra\n',
+    },
+  })
+  assert.deepEqual(turnDiffEvents.map((event) => event.kind), ['file.patch.updated'])
+  const turnDiffFile = turnDiffEvents[0]?.payload.file as { linesAdded?: number; linesRemoved?: number } | undefined
+  assert.deepEqual(
+    { linesAdded: turnDiffFile?.linesAdded, linesRemoved: turnDiffFile?.linesRemoved },
+    { linesAdded: 2, linesRemoved: 1 },
+  )
+
+  const clearedTurnDiffEvents = normalizer.normalize({
+    method: 'turn/diff/updated',
+    params: {
+      turnId: 'turn-file-1',
+      diff: '',
+    },
+  })
+  assert.deepEqual(clearedTurnDiffEvents.map((event) => event.kind), ['file.patch.updated'])
+  assert.deepEqual(clearedTurnDiffEvents[0]?.payload.snapshotPaths, [])
+  assert.equal(clearedTurnDiffEvents[0]?.payload.snapshotCleared, true)
+
   const fileEvents = normalizer.normalize({
     method: 'item/completed',
     params: {
+      turnId: 'turn-file-1',
       item: {
         id: 'file-1',
         type: 'file_change',
@@ -832,6 +1077,51 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   const filePatchPayload = filePatchEvent.payload as { toolId?: string; file?: unknown } | undefined
   assert.equal(filePatchPayload?.toolId, 'file-1')
   assert.equal((filePatchPayload?.file as { path?: string } | undefined)?.path, 'src/app.ts')
+
+  const modifiedContentEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'file-2',
+        type: 'file_change',
+        status: 'completed',
+        changes: [{
+          path: '/tmp/work/test.md',
+          kind: 'modify',
+          diff: '# Test Markdown File\n\nCreated by Codex.\n',
+        }],
+      },
+    },
+  })
+  const modifiedContent = (modifiedContentEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
+  assert.equal(modifiedContent?.kind, 'modify')
+  assert.equal(modifiedContent?.newFile, false)
+  assert.equal(modifiedContent?.linesAdded, 3)
+  assert.equal(modifiedContent?.afterFullFileContent, '# Test Markdown File\n\nCreated by Codex.\n')
+
+  const deletedFileEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'file-3',
+        type: 'fileChange',
+        status: 'completed',
+        changes: [{
+          path: '/tmp/work/test.md',
+          kind: { type: 'delete' },
+          diff: '# Test Markdown File\n\nDeleted by Codex.\n',
+        }],
+      },
+    },
+  })
+  const deletedFile = (deletedFileEvents[1]?.payload as { file?: Record<string, unknown> } | undefined)?.file
+  assert.equal(deletedFile?.kind, 'delete')
+  assert.equal(deletedFile?.newFile, false)
+  assert.equal(deletedFile?.linesAdded, 0)
+  assert.equal(deletedFile?.linesRemoved, 3)
+  assert.match(String(deletedFile?.patch), /deleted file mode 100644/)
+  assert.match(String(deletedFile?.patch), /\+\+\+ \/dev\/null/)
+  assert.match(String(deletedFile?.patch), /-# Test Markdown File/)
 
   const webEvents = normalizer.normalize({
     method: 'item/completed',
@@ -849,6 +1139,62 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal(webEvent.kind, 'tool.completed')
   const webPayload = webEvent.payload as { tool?: unknown } | undefined
   assert.equal((webPayload?.tool as { protocol?: string } | undefined)?.protocol, 'web')
+})
+
+test('codex final plan item carries an after-turn review proposal', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-plan', 'request-plan')
+  const [event] = normalizer.normalize({
+    method: 'item/completed',
+    params: { item: { id: 'plan-1', type: 'plan', text: '# Plan\n\n1. Change it.' } },
+  })
+  assert.equal(event?.kind, 'tool.completed')
+  assert.equal(event?.payload?.result && typeof event.payload.result, 'object')
+  assert.deepEqual(event?.payload?.planProposal, {
+    proposalId: 'codex-plan-codex-run-plan-plan-1',
+    requestId: 'request-plan',
+    provider: 'codex-bridge',
+    interaction: 'after-turn',
+    state: 'awaiting-response',
+    actions: [
+      { id: 'implement', label: 'Implement plan', intent: 'accept', primary: true },
+      { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+      { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+    ],
+  })
+})
+
+test('codex app-server citation markers are hidden across streamed deltas and completed text', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-citations')
+
+  const streamed = [
+    { itemId: 'message-1', delta: 'OpenRouter is compatible. \uE200ci' },
+    { itemId: 'message-1', delta: 'te\uE202turn0search4\uE202turn0' },
+    { itemId: 'message-1', delta: 'search7\uE201 Next sentence.' },
+  ].flatMap((params) => normalizer.normalize({
+    method: 'item/agentMessage/delta',
+    params,
+  }))
+
+  assert.deepEqual(
+    streamed.map((event) => (event.payload as { text?: string } | undefined)?.text),
+    ['OpenRouter is compatible. ', ' Next sentence.'],
+  )
+
+  const completed = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'message-1',
+        type: 'agentMessage',
+        text: 'OpenRouter is compatible. \uE200cite\uE202turn0search4\uE202turn0search7\uE201 Next sentence.',
+      },
+    },
+  })
+
+  assert.equal(
+    (completed[0]?.payload as { text?: string } | undefined)?.text,
+    'OpenRouter is compatible.  Next sentence.',
+  )
 })
 
 test('codex bridge runner emits canonical Sol events without the legacy Codex adapter', async () => {
@@ -1140,7 +1486,9 @@ test('codex runtime extension sends model overrides without provider config', ()
   assert.deepEqual(config.turn.collaborationMode, {
     mode: 'plan',
     settings: {
-      developer_instructions: config.thread.developerInstructions,
+      model: 'gpt-5.1-codex',
+      reasoning_effort: 'medium',
+      developer_instructions: null,
     },
   })
 })
@@ -1184,7 +1532,33 @@ test('codex runtime extension includes prepared attachment roots', () => {
   assert.deepEqual(config.turn.runtimeWorkspaceRoots, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
 })
 
-test('codex turn input materializes pasted text attachments into readable scoped mentions', async () => {
+test('codex turn input encodes file mentions as readable text, not app-server mention inputs', async () => {
+  const request = {
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+      mentionContexts: [
+        { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+        { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+        { kind: 'skill', path: '/skills/review/SKILL.md', label: 'review' },
+      ],
+    },
+  } as unknown as BrowserShellChatStartRequest
+
+  const prepared = await buildCodexTurnInput({ request })
+
+  assert.deepEqual(prepared.input, [
+    { type: 'text', text: 'Inspect this.', text_elements: [] },
+    { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+    {
+      type: 'text',
+      text: 'Referenced files:\n- /workspace/src/send.ts (send.ts)',
+      text_elements: [],
+    },
+  ])
+  assert.equal(prepared.input.some((item) => item.type === 'mention'), false)
+})
+
+test('codex turn input materializes pasted text attachments into readable scoped references', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sol-codex-pasted-text-'))
   const pastedText = [
     'out/main/chunks/browser-shell.js',
@@ -1242,12 +1616,13 @@ test('codex turn input materializes pasted text attachments into readable scoped
   let materializedDir: string | null = null
   try {
     const prepared = await buildCodexTurnInput({ request })
-    const mention = prepared.input.find((item) =>
-      item.type === 'mention' && item.name === 'pasted-text.txt',
-    ) as { path?: string } | undefined
-    assert.ok(mention?.path)
-    materializedDir = dirname(mention.path)
-    assert.equal(await readFile(mention.path, 'utf8'), pastedText)
+    const references = prepared.input.find((item) =>
+      item.type === 'text' && typeof item.text === 'string' && item.text.startsWith('Referenced files:'),
+    ) as { text?: string } | undefined
+    const referencedPath = /^- (.+) \(pasted-text\.txt\)$/m.exec(references?.text ?? '')?.[1]
+    assert.ok(referencedPath)
+    materializedDir = dirname(referencedPath)
+    assert.equal(await readFile(referencedPath, 'utf8'), pastedText)
     assert.deepEqual(prepared.extraWorkspaceRoots, [materializedDir])
 
     const preview = prepared.input.find((item) =>
@@ -1346,7 +1721,7 @@ test('codex runtime extension falls back to the default app-server model for tur
   assert.equal(config.turn.model, 'gpt-5.5')
 })
 
-test('codex runtime extension still maps Sol approval controls', () => {
+test('codex runtime extension maps approval controls and explicitly exits native plan mode', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     nativeConfig: {
@@ -1394,7 +1769,14 @@ test('codex runtime extension still maps Sol approval controls', () => {
   assert.equal('modelProvider' in config.turn, false)
   assert.equal('serviceTier' in config.turn, false)
   assert.equal(config.turn.effort, 'xhigh')
-  assert.equal('collaborationMode' in config.turn, false)
+  assert.deepEqual(config.turn.collaborationMode, {
+    mode: 'default',
+    settings: {
+      model: 'gpt-5.5',
+      reasoning_effort: 'xhigh',
+      developer_instructions: null,
+    },
+  })
 })
 
 test('codex runtime extension maps bypass to never + danger-full-access', () => {
@@ -1591,10 +1973,22 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.equal(threadStart.approvalPolicy, 'on-request')
     assert.equal(turnStart.model, 'gpt-5.1-codex')
     assert.equal(turnStart.effort, 'medium')
+    assert.deepEqual(turnStart.collaborationMode, {
+      mode: 'default',
+      settings: {
+        model: 'gpt-5.1-codex',
+        reasoning_effort: 'medium',
+        developer_instructions: null,
+      },
+    })
 
     assert.deepEqual(turnStart.input, [
       { type: 'text', text: 'Fix the send button', text_elements: [] },
-      { type: 'mention', name: 'notes.txt', path: fileAttachmentPath },
+      {
+        type: 'text',
+        text: `Referenced files:\n- ${fileAttachmentPath} (notes.txt)`,
+        text_elements: [],
+      },
       { type: 'image', url: 'data:image/png;base64,QUJD' },
     ])
     assert.equal(JSON.stringify(turnStart.input).includes('PI SYSTEM SHOULD NOT BE SENT'), false)

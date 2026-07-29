@@ -13,7 +13,11 @@ import { ChatSidePanel } from '@renderer/features/chat/components/chat-side-pane
 import { TwoPaneLayout } from '@renderer/features/shell/components/two-pane-layout'
 import { TabsBar } from '@renderer/features/tabs/components/tabs-bar'
 import { TabsSidebar } from '@renderer/features/tabs/components/tabs-sidebar'
-import { TabsContextProvider, useTabs } from '@renderer/features/tabs/context/tabs-context'
+import {
+  TabsContextProvider,
+  useTabsBar,
+  useTabsFrame,
+} from '@renderer/features/tabs/context/tabs-context'
 import {
   ensureFaviconDataUri,
   getCachedFaviconDataUri,
@@ -306,14 +310,13 @@ const ACTIVE_PAGE_TINT_FRAME_VARS = [
 ] as const
 
 function ActivePageTintFrameSync({ enabled }: { enabled: boolean }) {
-  const { activeTab, activeWebContents, tabs } = useTabs()
-  const activeWebContentsTab = React.useMemo(
-    () =>
-      activeWebContents
-        ? tabs.find((tab) => tab.tabId === activeWebContents.id) ?? null
-        : null,
-    [activeWebContents, tabs],
+  const { activeTabId, getWebContentsById, tabs } = useTabsFrame()
+  const activeWebContents = getWebContentsById(activeTabId)
+  const activeTab = React.useMemo(
+    () => tabs.find((tab) => tab.tabId === activeTabId) ?? null,
+    [activeTabId, tabs],
   )
+  const activeWebContentsTab = activeWebContents ? activeTab : null
   const tintTab = activeWebContentsTab ?? activeTab
   const activePageTintUrl = activeWebContents?.url || tintTab?.url || null
   const activeWebContentsTopEdgeColor =
@@ -374,7 +377,7 @@ function SidebarOverlayHotZoneInner() {
     addTab,
     restoreRecentlyClosedEntry,
     removeTab,
-    reorderTab,
+    reorderTabEntryBlock,
     splitTabWithTab,
     beginTabTearOutPreview,
     beginTabTearOutLift,
@@ -384,7 +387,7 @@ function SidebarOverlayHotZoneInner() {
     updateTabTearOutPreview,
     primeTabTearOutPreview,
     discardTabTearOutPrime,
-  } = useTabs()
+  } = useTabsBar()
   const promptIdRef = React.useRef(SIDEBAR_OVERLAY_PROMPT_ID)
   const overlayVisibleRef = React.useRef(false)
   const showInFlightRef = React.useRef(false)
@@ -632,7 +635,10 @@ function SidebarOverlayHotZoneInner() {
         typeof event.tabId === 'number' &&
         typeof event.targetIndex === 'number'
       ) {
-        reorderTab(event.tabId, event.targetIndex)
+        // Overlay indexes are entry-aligned (a split row is one item);
+        // move the whole block via the entry-index consumer so index
+        // bases cannot skew against the live tab strip.
+        reorderTabEntryBlock(event.tabId, event.targetIndex)
         return
       }
       if (
@@ -790,7 +796,7 @@ function SidebarOverlayHotZoneInner() {
     openProfileWindow,
     primeTabTearOutPreview,
     removeTab,
-    reorderTab,
+    reorderTabEntryBlock,
     returnTabTearOutToDockedReplica,
     restoreRecentlyClosedEntry,
     setActiveTab,
@@ -941,7 +947,10 @@ function AppShell() {
           // pane reclaims the full vertical strip on the right (its
           // own `BrowserTopBar` still drives URL / nav controls).
           <BrowserBenchmarkProfiler id="TabsSidebar">
-            <TabsSidebar collapsed={sidebarCollapsed} />
+            <TabsSidebar
+              collapsed={sidebarCollapsed}
+              onEnterFocusMode={handleToggleSidebar}
+            />
           </BrowserBenchmarkProfiler>
         ) : (
           // Top-of-window layout: tabs ride in the macOS titlebar.

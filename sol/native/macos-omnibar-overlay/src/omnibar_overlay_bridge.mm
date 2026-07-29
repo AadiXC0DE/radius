@@ -7,6 +7,8 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+#import "omnibar_inline_stickiness.h"
+
 #include <node_api.h>
 #include <memory>
 #include <string>
@@ -28,7 +30,7 @@ static constexpr CGFloat kOmnibarTailRowMinTextWidth = 280.0;
 static constexpr CGFloat kOmnibarTailPrefixWidthScale = 0.92;
 static constexpr CGFloat kOmnibarInputFontSize = 13.0;
 static constexpr CGFloat kOmnibarSuggestionFontSize = kOmnibarInputFontSize;
-static constexpr NSUInteger kOmnibarMaxVisibleSuggestions = 6;
+static constexpr NSUInteger kOmnibarMaxVisibleSuggestions = 8;
 static constexpr NSTimeInterval kOmnibarSuggestionShrinkDebounceSeconds = 0.12;
 
 NSString* GetStringArgument(napi_env env, napi_value value) {
@@ -1017,6 +1019,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   BOOL _usesTailLayout;
   CGFloat _tailTextX;
   BOOL _darkMode;
+  NSDictionary* _lastRenderedSuggestion;
+  NSString* _lastRenderedTypedPrefix;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode {
@@ -1256,6 +1260,14 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 }
 
 - (void)setSuggestion:(NSDictionary*)suggestion typedPrefix:(NSString*)typedPrefix {
+  NSString* normalizedTypedPrefix = typedPrefix ?: @"";
+  if (_lastRenderedSuggestion &&
+      [_lastRenderedSuggestion isEqualToDictionary:suggestion] &&
+      [_lastRenderedTypedPrefix isEqualToString:normalizedTypedPrefix]) {
+    return;
+  }
+  _lastRenderedSuggestion = [suggestion copy];
+  _lastRenderedTypedPrefix = [normalizedTypedPrefix copy];
   NSString* title = [suggestion[@"title"] isKindOfClass:[NSString class]]
       ? suggestion[@"title"]
       : @"";
@@ -1330,7 +1342,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     }
   }
   if (title.length == 0) title = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
-  NSString* prefix = [typedPrefix ?: @"" stringByTrimmingCharactersInSet:
+  NSString* prefix = [normalizedTypedPrefix stringByTrimmingCharactersInSet:
       NSCharacterSet.whitespaceAndNewlineCharacterSet];
   NSFont* titleRegularFont = [NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular];
   NSFont* titleMatchFont = titleRegularFont;
@@ -1604,6 +1616,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, assign) CGFloat textFieldRightX;
 @property(nonatomic, assign) BOOL previewingSelectionValue;
 @property(nonatomic, assign) BOOL inlineAutocompletionActive;
+@property(nonatomic, assign) BOOL lastDefaultMatchChanged;
+@property(nonatomic, assign) BOOL scopeStateInitialized;
 @property(nonatomic, assign) BOOL suppressTextChangeHandling;
 @property(nonatomic, assign) BOOL selectInitialTextOnShow;
 @property(nonatomic, assign) BOOL selectionHighlightVisible;
@@ -1673,10 +1687,18 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)updateSuggestions:(NSArray*)suggestions
                 selection:(NSDictionary*)selection
              defaultIndex:(NSNumber*)defaultIndex;
+- (void)updateSuggestions:(NSArray*)suggestions
+                selection:(NSDictionary*)selection
+             defaultIndex:(NSNumber*)defaultIndex
+      defaultMatchChanged:(BOOL)defaultMatchChanged;
 - (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized;
 - (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized
                          selection:(NSDictionary*)selection
                       defaultIndex:(NSNumber*)defaultIndex;
+- (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized
+                         selection:(NSDictionary*)selection
+                      defaultIndex:(NSNumber*)defaultIndex
+               defaultMatchChanged:(BOOL)defaultMatchChanged;
 - (void)scheduleResizeForSuggestionCount:(NSUInteger)count;
 - (void)resizeForSuggestionCount:(NSUInteger)count;
 - (void)syncShadowCanvasWithCardFrame;
@@ -1715,6 +1737,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.renderedSuggestionCount = 0;
   self.pendingShrinkSuggestionCount = 0;
   self.hasUserEditedInput = NO;
+  self.lastDefaultMatchChanged = YES;
   self.tabShortcutArmed = NO;
   self.tabSwitchConfirmationIdentity = @"";
   self.activeScopeKeyword = @"";
@@ -1725,6 +1748,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.inlineAutocompletionRange = NSMakeRange(NSNotFound, 0);
   self.previewingSelectionValue = NO;
   self.inlineAutocompletionActive = NO;
+  self.scopeStateInitialized = NO;
   self.suppressTextChangeHandling = NO;
   self.selectInitialTextOnShow = BoolFromPayload(payload, @"selectInitialText", YES);
   self.selectionHighlightVisible = NO;
@@ -1771,6 +1795,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
                   backing:NSBackingStoreBuffered
                     defer:NO];
   self.panel.delegate = self;
+  self.panel.title = @"Sol Omnibar";
   self.panel.opaque = NO;
   self.panel.backgroundColor = NSColor.clearColor;
   self.panel.hasShadow = NO;
@@ -1874,6 +1899,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   [content addSubview:self.scopeSeparator];
 
   self.textField = [[BSOmnibarTextField alloc] initWithFrame:NSMakeRect(cardX + 46, 20, cardWidth - 60, 26)];
+  self.textField.accessibilityIdentifier = @"sol.omnibar.input";
+  self.textField.accessibilityLabel = @"Address bar";
   self.textField.autoresizingMask = NSViewWidthSizable;
   self.textField.stringValue = initialValue;
   self.textField.placeholderString = placeholder;
@@ -2170,8 +2197,11 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 
 - (NSString*)editorDisplayValue {
   NSText* editor = self.textField.currentEditor;
-  if (editor) return editor.string ?: @"";
-  return self.textField.stringValue ?: @"";
+  // NSText exposes its mutable live backing string. Snapshot it before any
+  // inline restore mutates the editor, or the captured typed value can silently
+  // become the full completion tail.
+  if (editor) return [editor.string copy] ?: @"";
+  return [self.textField.stringValue copy] ?: @"";
 }
 
 - (void)clearInlineAutocompletionState {
@@ -2484,6 +2514,12 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     return NO;
   }
 
+  if (BSShouldPreserveInlineAutocompletion(
+          self.lastDefaultMatchChanged, self.inlineAutocompletionActive,
+          typedDisplay, self.inlineAutocompletionDisplayValue)) {
+    return YES;
+  }
+
   NSInteger suggestionIndex = [self inlineAutocompletionSuggestionIndex];
   if (suggestionIndex < 0) {
     if ([self preserveInlineAutocompletionThroughPrimerSuggestionsForTypedDisplay:typedDisplay
@@ -2665,11 +2701,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (void)updateScopeFromPayload:(id)scopePayload {
-  NSString* rawValue = self.textField
-      ? (self.previewingSelectionValue ? (self.userTypedRawValue ?: @"") : [self currentRawValue])
-      : @"";
-  BOOL shouldRestoreInitialSelection =
-      self.selectInitialTextOnShow && !self.hasUserEditedInput;
+  NSString* nextKeyword = @"";
+  NSString* nextLabel = @"";
+  NSString* nextPlaceholder = @"";
   if ([scopePayload isKindOfClass:[NSDictionary class]]) {
     NSDictionary* scope = (NSDictionary*)scopePayload;
     NSString* keyword = [self keywordFromScopePayload:scope];
@@ -2680,21 +2714,28 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
         ? [scope[@"placeholder"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
         : @"";
     if (keyword.length > 0 && label.length > 0) {
-      self.activeScopeKeyword = keyword;
-      self.activeScopeLabel = label;
-      self.activeScopePlaceholder = placeholder.length > 0 ? placeholder : @"Enter a word or two";
-      [self layoutInputAffordance];
-      [self setDisplayValueForRawValue:rawValue selectEnd:NO];
-      if (shouldRestoreInitialSelection) {
-        [self selectInitialEditorText];
-      }
-      return;
+      nextKeyword = keyword;
+      nextLabel = label;
+      nextPlaceholder = placeholder.length > 0 ? placeholder : @"Enter a word or two";
     }
   }
+  if (self.scopeStateInitialized &&
+      BSOmnibarScopeStateMatches(
+          self.activeScopeKeyword, self.activeScopeLabel,
+          self.activeScopePlaceholder, nextKeyword, nextLabel,
+          nextPlaceholder)) {
+    return;
+  }
 
-  self.activeScopeKeyword = @"";
-  self.activeScopeLabel = @"";
-  self.activeScopePlaceholder = @"";
+  NSString* rawValue = self.textField
+      ? (self.previewingSelectionValue ? (self.userTypedRawValue ?: @"") : [self currentRawValue])
+      : @"";
+  BOOL shouldRestoreInitialSelection =
+      self.selectInitialTextOnShow && !self.hasUserEditedInput;
+  self.scopeStateInitialized = YES;
+  self.activeScopeKeyword = nextKeyword;
+  self.activeScopeLabel = nextLabel;
+  self.activeScopePlaceholder = nextPlaceholder;
   [self layoutInputAffordance];
   [self setDisplayValueForRawValue:rawValue selectEnd:NO];
   if (shouldRestoreInitialSelection) {
@@ -2922,12 +2963,25 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (void)updateSuggestions:(NSArray*)suggestions {
-  [self updateSuggestions:suggestions selection:nil defaultIndex:nil];
+  [self updateSuggestions:suggestions
+                selection:nil
+             defaultIndex:nil
+      defaultMatchChanged:YES];
 }
 
 - (void)updateSuggestions:(NSArray*)suggestions
                 selection:(NSDictionary*)selection
              defaultIndex:(NSNumber*)defaultIndex {
+  [self updateSuggestions:suggestions
+                selection:selection
+             defaultIndex:defaultIndex
+      defaultMatchChanged:YES];
+}
+
+- (void)updateSuggestions:(NSArray*)suggestions
+                selection:(NSDictionary*)selection
+             defaultIndex:(NSNumber*)defaultIndex
+      defaultMatchChanged:(BOOL)defaultMatchChanged {
   NSMutableArray<NSDictionary*>* normalized = [NSMutableArray array];
   NSString* currentValue = [self currentTrimmedRawValue];
   BOOL shouldShowSuggestions =
@@ -2971,7 +3025,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       if (![latestValue isEqualToString:scheduledValue]) return;
       [strongSelf applyNormalizedSuggestions:normalized
                                    selection:selection
-                                defaultIndex:defaultIndex];
+                                defaultIndex:defaultIndex
+                         defaultMatchChanged:defaultMatchChanged];
     }];
     return;
   }
@@ -2979,16 +3034,31 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.suggestionShrinkDebounceTimer = nil;
   [self applyNormalizedSuggestions:normalized
                          selection:selection
-                      defaultIndex:defaultIndex];
+                      defaultIndex:defaultIndex
+               defaultMatchChanged:defaultMatchChanged];
 }
 
 - (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized {
-  [self applyNormalizedSuggestions:normalized selection:nil defaultIndex:nil];
+  [self applyNormalizedSuggestions:normalized
+                         selection:nil
+                      defaultIndex:nil
+               defaultMatchChanged:YES];
 }
 
 - (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized
                          selection:(NSDictionary*)selection
                       defaultIndex:(NSNumber*)defaultIndex {
+  [self applyNormalizedSuggestions:normalized
+                         selection:selection
+                      defaultIndex:defaultIndex
+               defaultMatchChanged:YES];
+}
+
+- (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized
+                         selection:(NSDictionary*)selection
+                      defaultIndex:(NSNumber*)defaultIndex
+               defaultMatchChanged:(BOOL)defaultMatchChanged {
+  self.lastDefaultMatchChanged = defaultMatchChanged;
   NSString* previousIdentity = self.selectedSuggestionIdentity ?: @"";
   self.suggestions = normalized;
   [self scheduleResizeForSuggestionCount:normalized.count];
@@ -3740,9 +3810,14 @@ bool UpdateOverlayImpl(NSString* promptId, NSDictionary* payload) {
       [payload[@"defaultIndex"] respondsToSelector:@selector(integerValue)]
           ? payload[@"defaultIndex"]
           : nil;
+  BOOL defaultMatchChanged = YES;
+  if ([payload[@"defaultMatchChanged"] isKindOfClass:[NSNumber class]]) {
+    defaultMatchChanged = [payload[@"defaultMatchChanged"] boolValue];
+  }
   [overlay updateSuggestions:suggestions
                    selection:selection
-                defaultIndex:defaultIndex];
+                defaultIndex:defaultIndex
+         defaultMatchChanged:defaultMatchChanged];
   return true;
 }
 

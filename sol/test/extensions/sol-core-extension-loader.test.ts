@@ -6,14 +6,32 @@ import test from 'node:test'
 import {
   resolveSolCoreExtensionPathFromAppPath,
 } from '../../src/shared/sol-core-surfaces/paths'
+import {
+  resolveSolWebUiResourceBundlesPathFromAppPath,
+} from '../../src/shared/sol-webui-resource-bundles/paths'
+import {
+  parseSolWebUiResourceBundleManifest,
+} from '../../src/shared/sol-webui-resource-bundles'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const loaderSource = readFileSync(
   resolve(repoRoot, 'src/main/features/sol-core-surfaces/loader.ts'),
   'utf8',
 )
+const webUiResourceLoaderSource = readFileSync(
+  resolve(repoRoot, 'src/main/features/sol-webui-resource-bundles/loader.ts'),
+  'utf8',
+)
 const profileCreateSource = readFileSync(
   resolve(repoRoot, 'src/main/features/profiles/import/create-or-import-profile.ts'),
+  'utf8',
+)
+const profileIpcSource = readFileSync(
+  resolve(repoRoot, 'src/main/features/profiles/ipc/register-profile-ipc.ts'),
+  'utf8',
+)
+const browserImportOrchestratorSource = readFileSync(
+  resolve(repoRoot, 'src/main/features/profiles/import/browser-import-orchestrator.ts'),
   'utf8',
 )
 const mainSource = readFileSync(resolve(repoRoot, 'src/main/index.ts'), 'utf8')
@@ -23,6 +41,50 @@ test('packaged Sol core extension path resolves to app.asar.unpacked', () => {
     resolveSolCoreExtensionPathFromAppPath('/Applications/Sol.app/Contents/Resources/app.asar'),
     '/Applications/Sol.app/Contents/Resources/app.asar.unpacked/out/sol-core-extension',
   )
+  assert.equal(
+    resolveSolWebUiResourceBundlesPathFromAppPath('/Applications/Sol.app/Contents/Resources/app.asar'),
+    '/Applications/Sol.app/Contents/Resources/app.asar.unpacked/out/sol-webui-resources',
+  )
+})
+
+test('Sol WebUI resource loader registers fork-owned pages per profile', () => {
+  assert.match(webUiResourceLoaderSource, /session\.fromPartition\(profile\.partition\)/)
+  assert.match(webUiResourceLoaderSource, /session\.contentViewPages/)
+  assert.match(webUiResourceLoaderSource, /registerResourceBundleManifest/)
+  assert.match(webUiResourceLoaderSource, /Sol WebUI resource bundles require the Sol Electron fork/)
+  assert.match(webUiResourceLoaderSource, /built-in Sol WebUI resource bundle manifest is missing/)
+  assert.match(webUiResourceLoaderSource, /parseSolWebUiResourceBundleManifest/)
+})
+
+test('Sol WebUI manifest parser preserves route and bridge declarations', () => {
+  const manifest = parseSolWebUiResourceBundleManifest({
+    schemaVersion: 1,
+    scheme: 'sol',
+    privileges: { standard: true, secure: true, bypassCSP: 'nope' },
+    permissions: ['sol.chat'],
+    bundles: [{
+      name: 'chat',
+      sourcePage: 'chat',
+      title: 'Chat',
+      patterns: ['chat', '/newtab'],
+      directory: 'pages/chat',
+      placements: ['tab', 'split'],
+      restore: 'restorable',
+      requiredPermissions: ['sol.chat'],
+      bridge: {
+        allowedEmbedderChannels: ['theme:changed'],
+        allowedPageChannels: ['sol-api:request'],
+      },
+    }],
+  })
+
+  assert.ok(manifest)
+  assert.deepEqual(manifest.privileges, { standard: true, secure: true })
+  assert.deepEqual(manifest.bundles[0]?.patterns, ['/chat', '/newtab'])
+  assert.deepEqual(manifest.bundles[0]?.bridge, {
+    allowedEmbedderChannels: ['theme:changed'],
+    allowedPageChannels: ['sol-api:request'],
+  })
 })
 
 test('Sol core extension loader is profile-scoped and does not persist built-in installs', () => {
@@ -43,9 +105,26 @@ test('Sol core extension loader is profile-scoped and does not persist built-in 
   assert.doesNotMatch(loaderSource, /const SOL_CORE_EXTENSION_HOST = /)
 })
 
-test('newly created profiles also receive the Sol core extension substrate', () => {
-  assert.match(profileCreateSource, /void loadSolCoreExtensionForProfile\(record\)/)
-  assert.match(profileCreateSource, /void loadSolCoreExtensionForProfile\(profile\)/)
+test('newly created and imported profiles receive the native Sol page substrate before use', () => {
+  const prepareSource = profileCreateSource.slice(
+    profileCreateSource.indexOf('export async function prepareProfileBuiltIns'),
+    profileCreateSource.indexOf('function normalizeProfileName'),
+  )
+  assert.match(prepareSource, /await registerSolWebUiResourceBundlesForProfile\(profile\)/)
+  assert.match(prepareSource, /await loadSolCoreExtensionForProfile\(profile\)/)
+  assert.ok(
+    prepareSource.indexOf('await registerSolWebUiResourceBundlesForProfile(profile)') <
+      prepareSource.indexOf('await loadSolCoreExtensionForProfile(profile)'),
+    'Sol WebUI resources must register before the Sol core extension in regular profiles',
+  )
+  assert.match(profileCreateSource, /function startPreparingProfileBuiltIns\(profile: BrowserShellProfileRecord\)/)
+  assert.match(profileCreateSource, /prepareProfileBuiltIns\(profile\)\.catch/)
+  assert.match(profileCreateSource, /startPreparingProfileBuiltIns\(record\)/)
+  assert.match(profileCreateSource, /startPreparingProfileBuiltIns\(profile\)/)
+  assert.match(profileIpcSource, /PROFILE_CREATE_CHANNEL[\s\S]*await prepareProfileBuiltIns\(profile\)/)
+  assert.match(profileIpcSource, /PROFILE_IMPORT_BROWSER_CHANNEL[\s\S]*await prepareProfileBuiltIns\(profile\)/)
+  assert.match(profileIpcSource, /PROFILE_IMPORT_CHANNEL[\s\S]*await prepareProfileBuiltIns\(profile\)/)
+  assert.match(browserImportOrchestratorSource, /await waitForImportedStartupTabs\(profile\.id\)[\s\S]*await prepareProfileBuiltIns\(profile\)/)
 })
 
 test('private browsing windows preload Sol core before creating the first tab', () => {
@@ -63,10 +142,16 @@ test('private browsing windows preload Sol core before creating the first tab', 
     /const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow\(incognitoOptInExtensionIds\)/,
   )
   assert.match(privateWindowSource, /const profile = createPrivateBrowsingProfile\(\{ privateAllowedExtensionIds \}\)/)
+  assert.match(privateWindowSource, /await registerSolWebUiResourceBundlesForProfile\(profile\)/)
   assert.match(privateWindowSource, /await loadSolCoreExtensionForProfile\(profile\)/)
   assert.match(
     privateWindowSource,
     /await loadIncognitoOptInExtensionsForPrivateProfile\(\s*sourceProfile,\s*profile,\s*incognitoOptInExtensionIdsForPrivateLoad\(incognitoOptInExtensionIds\),/,
+  )
+  assert.ok(
+    privateWindowSource.indexOf('await registerSolWebUiResourceBundlesForProfile(profile)') <
+      privateWindowSource.indexOf('await loadSolCoreExtensionForProfile(profile)'),
+    'Sol WebUI resources must register before the Sol core extension in private partitions',
   )
   assert.ok(
     privateWindowSource.indexOf('await loadSolCoreExtensionForProfile(profile)') <

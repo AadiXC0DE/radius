@@ -33,6 +33,8 @@ import {
 } from '@inspector/chat-core/agent/browser-harness'
 
 import { getSearchDetailLabel } from './exploreEventModel'
+import { describeFileChange } from './fileChangeModel'
+import { RollingDiffStats } from '../components/RollingDiffStats'
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils'
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
@@ -236,44 +238,18 @@ function pathFromTool(item: ToolItem): string {
   return shellArgPath(success) || shellArgPath(args) || ''
 }
 
-function countPatchLines(patch: string | undefined, prefix: '+' | '-'): number | undefined {
-  if (!patch) return undefined
-  let count = 0
-  for (const line of patch.split('\n')) {
-    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue
-    if (line.startsWith(prefix)) count += 1
-  }
-  return count
-}
-
 function fileChangeDetail(item: ToolItem): WorkDetail {
   const { args, success, streamingOutput } = extractPayload(item)
-  const path = pathFromTool(item) || 'file'
-  const beforeContent = toolContentToString(success.beforeFullFileContent)
-  const afterContent =
-    toolContentToString(success.afterFullFileContent) ||
-    fileContentFromToolContent(success.content) ||
-    toolContentToString(args.content)
-  const diff =
-    toolContentToString(success.diffString) ||
-    toolContentToString(success.diff) ||
-    fileContentFromToolContent(streamingOutput)
-  const plus = typeof success.linesAdded === 'number' ? success.linesAdded : countPatchLines(diff, '+')
-  const minus = typeof success.linesRemoved === 'number' ? success.linesRemoved : countPatchLines(diff, '-')
-  const explicitNewFile = success.newFile === true
-  const isDeleted = Boolean(beforeContent && !afterContent && !explicitNewFile)
-  const isCreated = explicitNewFile || Boolean(!beforeContent && afterContent)
-  const verb: WorkVerb = isDeleted ? 'deleted' : isCreated ? 'created' : 'edited'
-  const fileName = getFileName(path) || path
+  const change = describeFileChange({ args, success, streamingOutput })
 
   return {
     key: item.key,
-    verb,
-    filePath: path,
-    fileName,
-    label: fileName,
-    plus,
-    minus,
+    verb: change.verb,
+    filePath: change.path,
+    fileName: change.fileName,
+    label: change.fileName,
+    plus: change.plus,
+    minus: change.minus,
     tool: item,
   }
 }
@@ -528,10 +504,8 @@ function detailTitle(detail: WorkDetail, active: boolean): string {
   return [detailPrefix(detail.verb, active), label, ...deltas].filter(Boolean).join(' ')
 }
 
-function expandedFileChangeTitle(detail: WorkDetail): string {
-  if (detail.verb === 'created') return 'Created file'
-  if (detail.verb === 'deleted') return 'Deleted file'
-  return 'Edited file'
+function expandedFileChangeTitle(detail: WorkDetail, active = false): string {
+  return detailTitle(detail, active)
 }
 
 function isFileChangeDetail(detail: WorkDetail | undefined): detail is WorkDetail & { fileName: string } {
@@ -838,7 +812,7 @@ function FileChangeDisclosure({
 }) {
   const [open, setOpen] = React.useState(false)
   const { openInEditor, workspacePath } = useToolHostContext()
-  const expandedTitle = expandedFileChangeTitle(detail)
+  const expandedTitle = expandedFileChangeTitle(detail, active)
   const openDisclosure = React.useCallback(() => setOpen(true), [])
   const toggleDisclosure = React.useCallback(() => setOpen((prev) => !prev), [])
   const handleCollapsedClick = React.useCallback((event: React.MouseEvent) => {
@@ -891,7 +865,7 @@ function FileChangeDisclosure({
           style={active ? shimmerTextStyles : undefined}
           title={expandedTitle}
         >
-          {expandedTitle}
+          <WorkDetailContent detail={detail} active={active} fileNameMode="target" />
         </span>
         <ChevronRight
           className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`}
@@ -1369,27 +1343,24 @@ export function SharedInterleavedExploreView({
   )
   const inlineFileChangeTitle = singleFileChangeDetail && !directFileChangeDetail
     ? singleFileChangeDetail
-    : compactActiveFileChange && latestDetail.verb === 'edited'
+    : compactActiveFileChange
       ? latestDetail
       : null
   const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail
-  const expandedFileChangeTitleDetail = directFileChangeDetail ?? singleFileChangeDetail
-  const fileChangeTitleDetail = !showContent ? collapsedFileChangeTitleDetail : null
+  const fileChangeTitleDetail = collapsedFileChangeTitleDetail
   const fileChangeTitleIsRunning = fileChangeTitleDetail
     ? isDetailActive(fileChangeTitleDetail, isActive, true)
     : false
-  const displayedTitlePrefix = showContent && expandedFileChangeTitleDetail
-    ? expandedFileChangeTitle(expandedFileChangeTitleDetail)
-    : titlePrefix
+  const displayedTitlePrefix = titlePrefix
   const summaryTitleContent = fileChangeTitleDetail ? (
     <>
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target" />
-      {typeof fileChangeTitleDetail.plus === 'number' ? (
-        <span className="shrink-0 text-emerald-600 tabular-nums dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>
-      ) : null}
-      {typeof fileChangeTitleDetail.minus === 'number' ? (
-        <span className="shrink-0 text-red-500 tabular-nums dark:text-red-400">-{fileChangeTitleDetail.minus}</span>
+      {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (
+        <RollingDiffStats
+          linesAdded={fileChangeTitleDetail.plus ?? 0}
+          linesRemoved={fileChangeTitleDetail.minus ?? 0}
+        />
       ) : null}
     </>
   ) : (

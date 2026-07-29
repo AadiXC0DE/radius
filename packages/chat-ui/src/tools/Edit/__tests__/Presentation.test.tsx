@@ -98,6 +98,35 @@ describe('EditToolPresentation', () => {
     expect(container.querySelector('[data-diff-preview-row]')).toBeNull()
   })
 
+  it('keeps an active streamed patch compact while its counters increase', async () => {
+    const renderActiveEdit = async (linesAdded: number, linesRemoved: number) => {
+      await act(async () => {
+        root.render(
+          <EditToolPresentation
+            active
+            wasCancelled={false}
+            hasError={false}
+            fileName="Example.tsx"
+            diffContent={'diff --git a/Example.tsx b/Example.tsx\n--- a/Example.tsx\n+++ b/Example.tsx\n@@ -1 +1,2 @@\n-old\n+new\n+extra'}
+            linesAdded={linesAdded}
+            linesRemoved={linesRemoved}
+          />,
+        )
+      })
+    }
+
+    await renderActiveEdit(1, 1)
+    expect(container.textContent).toContain('Editing')
+    expect(container.textContent).toContain('Example.tsx')
+    expect(container.querySelectorAll('[aria-label="1"]')).toHaveLength(2)
+    expect(container.querySelector('diffs-container')).toBeNull()
+
+    await renderActiveEdit(3, 1)
+    expect(container.querySelector('[aria-label="3"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="1"]')).not.toBeNull()
+    expect(container.querySelector('diffs-container')).toBeNull()
+  })
+
   it('uses the Sol dark theme for completed diffs when the app is dark', async () => {
     document.documentElement.classList.add('dark')
     document.documentElement.setAttribute('data-theme', 'dark')
@@ -138,6 +167,36 @@ describe('EditToolPresentation', () => {
       () => diffHost?.shadowRoot?.textContent?.includes('color-scheme: dark;') ?? false,
       'dark diff theme',
     )
+  })
+
+  it('labels deleted-file patches as deleted instead of created', async () => {
+    const diffContent = [
+      'diff --git a/test.md b/test.md',
+      'deleted file mode 100644',
+      '--- a/test.md',
+      '+++ /dev/null',
+      '@@ -1 +0,0 @@',
+      '-# Test',
+    ].join('\n')
+
+    await act(async () => {
+      root.render(
+        <EditToolPresentation
+          active={false}
+          wasCancelled={false}
+          hasError={false}
+          fileName="test.md"
+          newFile={false}
+          diffContent={diffContent}
+          language="markdown"
+          linesAdded={0}
+          linesRemoved={1}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Deleted file')
+    expect(container.textContent).not.toContain('Created file')
   })
 
   it('omits unmodified-line count separators in inline chat diffs', async () => {

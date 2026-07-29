@@ -40,6 +40,10 @@ export type NativeOmnibarOverlayBridge = {
       scope?: OmnibarOverlayScope | null
       selection?: OmnibarOverlaySelection | null
       defaultIndex?: number | null
+      defaultMatchChanged?: boolean
+      resultSeq?: number
+      sessionId?: string
+      done?: boolean
     },
   ) => boolean
   hideOmnibarOverlay: (promptId: string) => boolean
@@ -70,10 +74,15 @@ function getCandidatePaths(): string[] {
     : null
   const appPath =
     typeof app?.getAppPath === 'function' ? app.getAppPath() : process.cwd()
-  const devCandidate = join(appPath, moduleRelativePath)
-  return [packagedCandidate, devCandidate].filter(
+  const devCandidates = [
+    join(appPath, moduleRelativePath),
+    join(appPath, '..', '..', moduleRelativePath),
+    join(process.cwd(), moduleRelativePath),
+    join(process.cwd(), 'sol', moduleRelativePath),
+  ]
+  return Array.from(new Set([packagedCandidate, ...devCandidates].filter(
     (value): value is string => Boolean(value),
-  )
+  )))
 }
 
 function loadBridgeModule(): NativeOmnibarOverlayModule | null {

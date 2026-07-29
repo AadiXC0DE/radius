@@ -92,6 +92,100 @@ function createMessageBuilder(): MessageBuilder<ChatMessage, ChatMessageMetadata
 }
 
 describe('StreamingSessionServiceImpl', () => {
+  it('reports transport acceptance before the response stream completes', async () => {
+    const chunks = createControlledChunks<UIMessageChunk<ChatMessage>>()
+    const transport: ChatTransport<ChatRequest<ChatMessage>, ChatMessage, ChatMessageMetadata> = {
+      async send() {
+        throw new Error('send should not be used when sendEvents is available')
+      },
+      async sendEvents() {
+        return chunks.iterable
+      },
+    }
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport,
+      hostCapabilities: {},
+      messageBuilder: createMessageBuilder(),
+    })
+    let accepted = false
+    let completed = false
+    let failure: unknown = null
+
+    const send = service.sendMessageWithPreflight('scope', 'session', { text: 'hello' }, {
+      onAccepted: () => {
+        accepted = true
+      },
+    }).then(() => {
+      completed = true
+    }).catch((error) => {
+      failure = error
+    })
+
+    await waitFor(() => accepted || failure !== null, 'transport acceptance')
+    if (failure) throw failure
+    expect(completed).toBe(false)
+    chunks.finish()
+    await send
+    expect(completed).toBe(true)
+  })
+
+  it('does not report acceptance when the transport rejects the request', async () => {
+    const transport: ChatTransport<ChatRequest<ChatMessage>, ChatMessage, ChatMessageMetadata> = {
+      async send() {
+        throw new Error('send should not be used when sendEvents is available')
+      },
+      async sendEvents() {
+        throw new Error('transport rejected')
+      },
+    }
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport,
+      hostCapabilities: {},
+      messageBuilder: createMessageBuilder(),
+    })
+    let accepted = false
+
+    await expect(service.sendMessageWithPreflight('scope', 'session', { text: 'hello' }, {
+      rollbackMessagesOnError: [],
+      onAccepted: () => {
+        accepted = true
+      },
+    })).rejects.toThrow('transport rejected')
+    expect(accepted).toBe(false)
+  })
+
+  it('does not report acceptance when preflight rejects before transport starts', async () => {
+    let transportStarted = false
+    const transport: ChatTransport<ChatRequest<ChatMessage>, ChatMessage, ChatMessageMetadata> = {
+      async send() {
+        throw new Error('send should not be used when sendEvents is available')
+      },
+      async sendEvents() {
+        transportStarted = true
+        return (async function* () {
+          yield { type: 'finish' } satisfies UIMessageChunk<ChatMessage>
+        })()
+      },
+    }
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport,
+      hostCapabilities: {},
+      messageBuilder: createMessageBuilder(),
+    })
+    let accepted = false
+
+    await expect(service.sendMessageWithPreflight('scope', 'session', { text: 'hello' }, {
+      preflight: async () => {
+        throw new Error('preflight rejected')
+      },
+      onAccepted: () => {
+        accepted = true
+      },
+    })).rejects.toThrow('preflight rejected')
+    expect(transportStarted).toBe(false)
+    expect(accepted).toBe(false)
+  })
+
   it('ignores chunks from a stale stream after a newer send aborts it', async () => {
     const streams: Array<{
       chunks: ControlledChunks<UIMessageChunk<ChatMessage>>

@@ -246,6 +246,51 @@ function assertPackagedSolCoreExtension(resourcesPath) {
   }
 }
 
+function assertPackagedHtmlAssetReferences(pageDirectory, label) {
+  const indexPath = path.join(pageDirectory, 'index.html')
+  const html = readFileSync(indexPath, 'utf8')
+  const references = [...html.matchAll(/\b(?:src|href)=["']([^"']+)["']/giu)]
+    .map((match) => match[1]?.trim() || '')
+    .filter((reference) => (
+      reference &&
+      !reference.startsWith('#') &&
+      !reference.startsWith('data:') &&
+      !/^[a-z][a-z\d+.-]*:/iu.test(reference)
+    ))
+
+  for (const reference of references) {
+    const withoutQuery = reference.split(/[?#]/u, 1)[0]
+    const relativePath = decodeURIComponent(withoutQuery).replace(/^\.\//u, '')
+    const assetPath = path.resolve(pageDirectory, relativePath)
+    const pagePrefix = `${path.resolve(pageDirectory)}${path.sep}`
+    if (assetPath !== indexPath && !assetPath.startsWith(pagePrefix)) {
+      fail(`${label} references an asset outside its page directory: ${reference}`)
+    }
+    assertFile(assetPath, `${label} referenced asset ${reference}`)
+  }
+}
+
+function assertPackagedSolWebUiResources(resourcesPath) {
+  const resourcesRoot = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'sol-webui-resources')
+  assertDirectory(resourcesRoot, 'Sol WebUI resources')
+
+  for (const [relativePath, label] of [
+    ['manifest.json', 'Sol WebUI resource manifest'],
+    [path.join('pages', 'chat', 'index.html'), 'Sol WebUI chat page'],
+    [path.join('pages', 'terminal', 'index.html'), 'Sol WebUI terminal page'],
+    [path.join('pages', 'diffs', 'index.html'), 'Sol WebUI diffs page'],
+  ]) {
+    assertFile(path.join(resourcesRoot, relativePath), label)
+  }
+
+  for (const page of ['chat', 'terminal', 'diffs']) {
+    assertPackagedHtmlAssetReferences(
+      path.join(resourcesRoot, 'pages', page),
+      `Sol WebUI ${page} page`,
+    )
+  }
+}
+
 function assertPackagedCodexBridgeRuntime(resourcesPath, arch) {
   const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
   const codexPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'bin', 'codex')
@@ -416,6 +461,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
 
   assertPackagedSharpRuntime(resourcesPath, arch)
   assertPackagedSolCoreExtension(resourcesPath)
+  assertPackagedSolWebUiResources(resourcesPath)
   assertPackagedCodexBridgeRuntime(resourcesPath, arch)
   assertPackagedTccBuildEnv(resourcesPath)
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
@@ -500,10 +546,36 @@ function makeFixture(root, arch) {
     path.join('out', 'sol-core-extension', 'pages', 'terminal', 'index.html'),
     path.join('out', 'sol-core-extension', 'pages', 'diffs', 'index.html'),
     path.join('out', 'sol-core-extension', 'pages', 'files', 'index.html'),
+    path.join('out', 'sol-webui-resources', 'manifest.json'),
+    path.join('out', 'sol-webui-resources', 'pages', 'chat', 'index.html'),
+    path.join('out', 'sol-webui-resources', 'pages', 'terminal', 'index.html'),
+    path.join('out', 'sol-webui-resources', 'pages', 'diffs', 'index.html'),
   ]) {
     const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
     mkdirSync(path.dirname(filePath), { recursive: true })
     writeFileSync(filePath, 'fake Sol Core extension file')
+  }
+
+
+  for (const resourceRoot of ['sol-core-extension', 'sol-webui-resources']) {
+    for (const page of ['chat', 'terminal', 'diffs']) {
+      const pageDirectory = path.join(
+        resourcesPath,
+        'app.asar.unpacked',
+        'out',
+        resourceRoot,
+        'pages',
+        page,
+      )
+      const assetsDirectory = path.join(pageDirectory, 'assets')
+      mkdirSync(assetsDirectory, { recursive: true })
+      writeFileSync(
+        path.join(pageDirectory, 'index.html'),
+        '<!doctype html><link rel="stylesheet" href="./assets/index.css"><script type="module" src="./assets/index.js"></script>',
+      )
+      writeFileSync(path.join(assetsDirectory, 'index.css'), 'body { color: black; }')
+      writeFileSync(path.join(assetsDirectory, 'index.js'), 'document.body.dataset.fixture = "ready";')
+    }
   }
 
   const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'

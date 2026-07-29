@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 
@@ -74,7 +75,15 @@ type PendingPiTitle = {
   reject: (error: Error) => void
 }
 
+type PendingPiSteer = {
+  requestId: string
+  resolve: () => void
+  reject: (error: Error) => void
+  timeout: NodeJS.Timeout
+}
+
 const HOST_READY_TIMEOUT_MS = 5_000
+const PI_STEER_ACK_TIMEOUT_MS = 5_000
 
 class SolAgentHostManager {
   private child: ChildProcessWithoutNullStreams | null = null
@@ -86,6 +95,7 @@ class SolAgentHostManager {
   private piConfigPromise: Promise<SolAgentHostPiConfig> | null = null
   private readonly pendingPiTurns = new Map<string, PendingPiTurn>()
   private readonly pendingPiTitles = new Map<string, PendingPiTitle>()
+  private readonly pendingPiSteers = new Map<string, PendingPiSteer>()
 
   constructor() {
     onSkillsChanged(() => {
@@ -162,12 +172,28 @@ class SolAgentHostManager {
     })
   }
 
-  steerPiTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {
-    this.sendIfStarted({
-      type: 'steer_pi_turn',
-      requestId,
-      message,
-      ...(images?.length ? { images } : {}),
+  async steerPiTurn(requestId: string, message: string, images?: SolAgentHostImage[]): Promise<void> {
+    const steerId = randomUUID()
+    return await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pendingPiSteers.delete(steerId)
+        reject(new Error('Timed out waiting for inference provider steer acceptance.'))
+      }, PI_STEER_ACK_TIMEOUT_MS)
+      timeout.unref?.()
+      this.pendingPiSteers.set(steerId, { requestId, resolve, reject, timeout })
+      try {
+        this.send({
+          type: 'steer_pi_turn',
+          requestId,
+          steerId,
+          message,
+          ...(images?.length ? { images } : {}),
+        })
+      } catch (error) {
+        clearTimeout(timeout)
+        this.pendingPiSteers.delete(steerId)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
     })
   }
 
@@ -351,6 +377,22 @@ class SolAgentHostManager {
         pending.resolve(message.payload)
         return
       }
+      case 'pi_turn_steered': {
+        const pending = this.pendingPiSteers.get(message.steerId)
+        if (!pending || pending.requestId !== message.requestId) return
+        clearTimeout(pending.timeout)
+        this.pendingPiSteers.delete(message.steerId)
+        pending.resolve()
+        return
+      }
+      case 'pi_turn_steer_failed': {
+        const pending = this.pendingPiSteers.get(message.steerId)
+        if (!pending || pending.requestId !== message.requestId) return
+        clearTimeout(pending.timeout)
+        this.pendingPiSteers.delete(message.steerId)
+        pending.reject(new Error(message.message))
+        return
+      }
       case 'pi_title_generated': {
         const pending = this.pendingPiTitles.get(message.requestId)
         if (!pending) return
@@ -413,6 +455,11 @@ class SolAgentHostManager {
     }
     for (const [requestId, pending] of this.pendingPiTitles) {
       this.pendingPiTitles.delete(requestId)
+      pending.reject(error)
+    }
+    for (const [steerId, pending] of this.pendingPiSteers) {
+      clearTimeout(pending.timeout)
+      this.pendingPiSteers.delete(steerId)
       pending.reject(error)
     }
   }

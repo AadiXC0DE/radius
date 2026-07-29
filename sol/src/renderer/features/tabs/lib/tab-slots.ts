@@ -5,6 +5,7 @@ export interface TabSlotLeaf {
   readonly kind: 'leaf'
   readonly id: string
   readonly tabId: number
+  readonly metadata?: unknown
 }
 
 export interface TabSlotSplit {
@@ -13,6 +14,7 @@ export interface TabSlotSplit {
   readonly axis: SplitAxis
   readonly children: readonly TabSlotNode[]
   readonly sizes?: readonly number[]
+  readonly metadata?: unknown
 }
 
 export type TabSlotNode = TabSlotLeaf | TabSlotSplit
@@ -20,6 +22,7 @@ export type TabSlotNode = TabSlotLeaf | TabSlotSplit
 export interface TabSlot {
   readonly id: string
   readonly root: TabSlotNode
+  readonly metadata?: unknown
 }
 
 export interface TabSlotsState {
@@ -42,9 +45,23 @@ export const EMPTY_TAB_SLOTS: TabSlotsState = {
   focusedCellId: null,
 }
 
+function cloneLayoutMetadata(metadata: unknown): unknown {
+  if (metadata === undefined || metadata === null) return metadata
+  try {
+    return JSON.parse(JSON.stringify(metadata)) as unknown
+  } catch {
+    return undefined
+  }
+}
+
 export function cloneTabSlotNode(node: TabSlotNode): TabSlotNode {
   if (node.kind === 'leaf') {
-    return { kind: 'leaf', id: node.id, tabId: node.tabId }
+    return {
+      kind: 'leaf',
+      id: node.id,
+      tabId: node.tabId,
+      ...(node.metadata !== undefined ? { metadata: cloneLayoutMetadata(node.metadata) } : {}),
+    }
   }
   return {
     kind: 'split',
@@ -52,6 +69,7 @@ export function cloneTabSlotNode(node: TabSlotNode): TabSlotNode {
     axis: node.axis,
     children: node.children.map(cloneTabSlotNode),
     ...(node.sizes ? { sizes: [...node.sizes] } : {}),
+    ...(node.metadata !== undefined ? { metadata: cloneLayoutMetadata(node.metadata) } : {}),
   }
 }
 
@@ -61,6 +79,7 @@ export function cloneTabSlotsState(layout: TabSlotsState | null | undefined): Ta
     slots: layout.slots.map((slot) => ({
       id: slot.id,
       root: cloneTabSlotNode(slot.root),
+      ...(slot.metadata !== undefined ? { metadata: cloneLayoutMetadata(slot.metadata) } : {}),
     })),
     activeSlotId: layout.activeSlotId,
     focusedCellId: layout.focusedCellId,
@@ -255,6 +274,20 @@ export function tabSlotsFromTabIds(
 
   const next = { slots: preserved, activeSlotId, focusedCellId }
   return tabSlotsStateEqual(previous, next) ? previous : next
+}
+
+/** Append browser-owned tabs without rebuilding every existing split slot. */
+export function appendTabsToSlots(
+  state: TabSlotsState,
+  tabIds: readonly number[],
+  activeTabId: number | null,
+): TabSlotsState {
+  const existing = new Set(state.slots.flatMap((slot) => visibleTabIds(slot.root)))
+  const appended = tabIds.filter((tabId) => !existing.has(tabId))
+  const next = appended.length > 0
+    ? { ...state, slots: [...state.slots, ...appended.map(makeSingleTabSlot)] }
+    : state
+  return activeTabId === null ? next : setActiveTab(next, activeTabId)
 }
 
 export function splitFocusedCellWithTab(

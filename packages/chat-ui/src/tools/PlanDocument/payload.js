@@ -4,7 +4,9 @@ export function extractPlanDocumentPayload(item, payload = item.payload) {
     if (item.tool?.kind !== 'plan' && item.toolName?.toLowerCase() !== 'codexplan')
         return null;
     const planPayload = payload;
-    const rawMarkdown = planPayload?.result?.success?.markdown ?? planPayload?.args?.markdown;
+    const rawMarkdown = planPayload?.result?.success?.markdown
+        ?? planPayload?.args?.markdown
+        ?? planPayload?.args?.plan;
     const markdown = typeof rawMarkdown === 'string'
         ? rawMarkdown
         : rawMarkdown == null

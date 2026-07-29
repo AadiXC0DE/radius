@@ -37,6 +37,8 @@ import {
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellPlanReplyPayload,
+  type BrowserShellPlanReplyResponse,
   type BrowserShellRuntimeProvider,
   PI_RUNTIME_PROVIDER_ID,
 } from '@shared/chat/contracts'
@@ -46,8 +48,8 @@ import {
 } from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
 import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
-import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
-import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
+import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/codex/codex-bridge-runtime'
+import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/claude-code/claude-code-runtime'
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
@@ -100,6 +102,19 @@ import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
+import {
+  captureTurnWorktreeSnapshot,
+  diffTurnWorktreeSnapshots,
+  disposeTurnWorktreeSnapshot,
+  type TurnWorktreeFileChange,
+  type TurnWorktreeSnapshot,
+} from './turn-worktree-snapshot'
+import { buildPostTurnPlanResolutionEvent } from './plan-reply-persistence'
+import { journalSafePermissionAnswers } from './permission-reply-persistence'
+import {
+  harnessProviderForRuntimeModel,
+  PlanContinuationRuntimeGate,
+} from './plan-continuation-runtime'
 
 const CHAT_SEND_DEBUG_ENABLED =
   process.env.SOL_CHAT_DEBUG === '1' ||
@@ -310,8 +325,38 @@ interface ActiveTurn {
   request: BrowserShellChatTurnStartRequest
   phase: ActiveTurnPhase
   controlLease: SolAgentHostBrowserHarnessControlLease
-  pendingPermissions: Map<string, { toolId?: string; request?: unknown }>
+  pendingPermissions: Map<string, PendingPermission>
+  worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
+}
+
+interface PendingPermission {
+  toolId?: string
+  toolName?: string
+  tool?: unknown
+  request?: unknown
+}
+
+function trackPendingPermissionEvent(active: ActiveTurn, event: CanonicalSolAgentEvent): void {
+  const permissionIdValue = event.payload.permissionId
+  const permissionId = typeof permissionIdValue === 'string' ? permissionIdValue : event.eventId
+  if (event.kind === 'permission.requested') {
+    const toolIdValue = event.payload.toolId
+    active.pendingPermissions.set(permissionId, {
+      toolId: typeof toolIdValue === 'string' ? toolIdValue : undefined,
+      toolName: typeof event.payload.toolName === 'string' ? event.payload.toolName : undefined,
+      tool: event.payload.tool,
+      request: event.payload.request,
+    })
+    return
+  }
+  if (
+    event.kind === 'permission.resolved'
+    || event.kind === 'permission.expired'
+    || event.kind === 'permission.cancelled'
+  ) {
+    active.pendingPermissions.delete(permissionId)
+  }
 }
 
 function resolveRuntimeCwd(request: Pick<BrowserShellChatTurnStartRequest, 'context' | 'sessionId' | 'chatTitle'>): string {
@@ -340,6 +385,13 @@ function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTer
   return kind === 'turn.completed' || kind === 'turn.error'
 }
 
+function eventUsesProjectWorktree(kind: SolAgentEventKind): boolean {
+  return kind === 'file.patch.updated'
+    || kind === 'tool.started'
+    || kind === 'tool.output.delta'
+    || kind === 'tool.completed'
+}
+
 /**
  * The harness provider that owns a runtime model id, or undefined for a plain Pi
  * model. The model id is authoritative: it is minted by the model catalog and
@@ -348,9 +400,7 @@ function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTer
  * of truth" bug). When the two disagree we trust the model.
  */
 function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProvider | undefined {
-  if (isClaudeCodeRuntimeModel(model)) return 'claude-code'
-  if (isCodexBridgeRuntimeModel(model)) return 'codex-bridge'
-  return undefined
+  return harnessProviderForRuntimeModel(model)
 }
 
 /** Pi is first-party (not a harness extension), so its transcript mode is declared here. */
@@ -440,6 +490,7 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
 export class ChatTurnService {
   private readonly activeByRequestId = new Map<string, ActiveTurn>()
   private readonly activeByTurnId = new Map<string, ActiveTurn>()
+  private readonly planContinuationRuntimeGate = new PlanContinuationRuntimeGate()
   /**
    * Highest activeTurnIndex minted for agent-initiated turns per conversation.
    * Deliberately process-lifetime (one small entry per conversation that ever
@@ -457,6 +508,20 @@ export class ChatTurnService {
     request: BrowserShellChatTurnStartRequest,
     webContents: WebContents,
   ): Promise<BrowserShellChatTurnStartResponse> {
+    const consumedPlanContinuation = this.planContinuationRuntimeGate.consume(request)
+    if (consumedPlanContinuation.continuation) {
+      const continuedRequest = consumedPlanContinuation.request
+      if (continuedRequest !== request) {
+        logChatSendDebug('chat-turn-service:plan-continuation-runtime-applied', {
+          requestId: request.requestId,
+          conversationId: request.conversationId,
+          provider: consumedPlanContinuation.continuation.provider,
+          previousChatMode: request.context.runtime.chatMode ?? 'agent',
+          nextChatMode: consumedPlanContinuation.continuation.chatMode,
+        })
+        request = continuedRequest
+      }
+    }
     logChatSendDebug('chat-turn-service:start-turn-received', summarizeStartRequest(request))
     const cwd = resolveRuntimeCwd(request)
     const source = activeTurnSourceForRequest(request)
@@ -523,6 +588,7 @@ export class ChatTurnService {
       turnId,
       now,
     })
+    const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId: request.requestId,
       conversationId: request.conversationId,
@@ -541,6 +607,15 @@ export class ChatTurnService {
       phase: 'starting',
       controlLease,
       pendingPermissions: new Map(),
+      worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch((error) => {
+        warnChatSendDebug('chat-turn-service:worktree-baseline-failed', {
+          requestId: request.requestId,
+          turnId,
+          projectPath: snapshotProjectPath,
+          message: error instanceof Error ? error.message : String(error),
+        })
+        return null
+      }),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
       }, HEARTBEAT_INTERVAL_MS),
@@ -633,6 +708,7 @@ export class ChatTurnService {
       request: { ...base.request, messages: [], activeTurnIndex },
     }
     const controlLease = createBrowserHarnessControlLease({ requestId, turnId, now })
+    const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId,
       conversationId: args.conversationId,
@@ -650,6 +726,7 @@ export class ChatTurnService {
       phase: 'running',
       controlLease,
       pendingPermissions: new Map(),
+      worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
       }, HEARTBEAT_INTERVAL_MS),
@@ -686,12 +763,8 @@ export class ChatTurnService {
       provider: args.source,
       origin: 'agent',
       reason: args.reason,
+      parentTurnIndex: baseIndex,
       ...(transcript ? { transcript } : {}),
-    })
-    this.appendServiceEvent(active, 'system.notice', {
-      level: 'info',
-      message: 'A background task finished — following up.',
-      display: 'notice',
     })
     this.broadcastConversationTurnStarted(active, args.reason, activeTurnIndex)
 
@@ -907,6 +980,13 @@ export class ChatTurnService {
     return this.journal.getFileChangesForTurn(turnId, projectPath)
   }
 
+  getConversationIdForTurn(turnId: string): string | null {
+    const normalizedTurnId = turnId.trim()
+    if (!normalizedTurnId) return null
+    return this.activeByTurnId.get(normalizedTurnId)?.conversationId
+      ?? this.journal.getTurnConversationId(normalizedTurnId)
+  }
+
   /** Resolve a stored image blob reference back to displayable bytes. */
   readChatBlob(refId: string): { mimeType: string; base64: string } | null {
     if (typeof refId !== 'string' || refId.length === 0) return null
@@ -1069,7 +1149,7 @@ export class ChatTurnService {
           images,
         })
       } else if (active.source === PI_RUNTIME_PROVIDER_ID) {
-        steerPiRun(active.requestId, message, images)
+        await steerPiRun(active.requestId, message, images)
       } else {
         throw new Error(`Harness unavailable for provider "${active.source}".`)
       }
@@ -1079,7 +1159,16 @@ export class ChatTurnService {
     }
   }
 
-  recordPermissionResolved(payload: BrowserShellPermissionReplyPayload): void {
+  pendingPermissionProvider(
+    requestId: string,
+    permissionId: string,
+  ): BrowserShellRuntimeProvider | null {
+    const active = this.activeByRequestId.get(requestId)
+    if (!active?.pendingPermissions.has(permissionId)) return null
+    return active.source
+  }
+
+  recordPermissionResolved(payload: BrowserShellPermissionReplyPayload): boolean {
     const active = this.activeByRequestId.get(payload.requestId)
     if (!active) {
       warnChatSendDebug('chat-turn-service:permission-reply-missing-active', {
@@ -1087,10 +1176,19 @@ export class ChatTurnService {
         permissionId: payload.permissionId,
         decision: payload.decision,
       })
-      return
+      return false
     }
     const pending = active.pendingPermissions.get(payload.permissionId)
+    if (!pending) {
+      warnChatSendDebug('chat-turn-service:permission-reply-missing-pending', {
+        requestId: payload.requestId,
+        permissionId: payload.permissionId,
+        decision: payload.decision,
+      })
+      return false
+    }
     active.pendingPermissions.delete(payload.permissionId)
+    const safeAnswers = journalSafePermissionAnswers(payload.answers, pending?.request)
     logChatSendDebug('chat-turn-service:permission-reply-resolved', {
       requestId: payload.requestId,
       turnId: active.turnId,
@@ -1102,13 +1200,41 @@ export class ChatTurnService {
       permissionId: payload.permissionId,
       decision: payload.decision,
       guidance: payload.guidance,
-      answers: payload.answers,
-      toolId: pending?.toolId,
-      request: pending?.request,
+      answers: safeAnswers,
+      toolId: pending.toolId,
+      toolName: pending.toolName,
+      tool: pending.tool,
+      request: pending.request,
     }, 'completed')
+    return true
+  }
+
+  /** Persist a post-turn plan decision so replay cannot reopen a resolved gate. */
+  recordPlanResolved(
+    payload: BrowserShellPlanReplyPayload,
+    response: Extract<BrowserShellPlanReplyResponse, { ok: true }>,
+  ): boolean {
+    // Blocking-current-turn harnesses emit their own authoritative resolution
+    // event through the still-live sink before resuming the native agent loop.
+    if (response.continuation.kind === 'current-turn') return true
+    const turns = this.journal.getConversationTurns(payload.conversationId)
+    const event = buildPostTurnPlanResolutionEvent(turns, payload, response)
+    if (!event) return false
+    this.journal.appendEvents([event])
+    this.journal.flushTurn(event.turnId)
+    if (response.continuation.kind === 'next-turn') {
+      this.planContinuationRuntimeGate.record(payload.conversationId, {
+        provider: payload.provider,
+        chatMode: response.continuation.chatMode,
+        expectedUserText: response.continuation.message,
+      })
+    }
+    return true
   }
 
   private async runAgentTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
+    await active.worktreeBaselinePromise
+    if (!this.activeByTurnId.has(active.turnId) || active.phase !== 'running') return
     const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
       await this.runRuntimeExtensionTurn(active, request, cwd, extension)
@@ -1349,7 +1475,7 @@ export class ChatTurnService {
       parentId: input.parentId,
       eventId: input.eventId,
       raw: input.raw,
-    })).map((solEvent) => solEvent.kind === 'file.patch.updated'
+    })).map((solEvent) => eventUsesProjectWorktree(solEvent.kind)
       ? {
           ...solEvent,
           payload: {
@@ -1359,15 +1485,7 @@ export class ChatTurnService {
         }
       : solEvent)
     for (const solEvent of events) {
-      if (solEvent.kind === 'permission.requested') {
-        const permissionId = typeof solEvent.payload.permissionId === 'string'
-          ? solEvent.payload.permissionId
-          : solEvent.eventId
-        active.pendingPermissions.set(permissionId, {
-          toolId: typeof solEvent.payload.toolId === 'string' ? solEvent.payload.toolId : undefined,
-          request: solEvent.payload.request,
-        })
-      }
+      trackPendingPermissionEvent(active, solEvent)
       if (isTerminalTurnEventKind(solEvent.kind)) {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
@@ -1403,7 +1521,7 @@ export class ChatTurnService {
       runId: active.runId,
       source: active.source,
       nextSeq: () => active.nextSeq++,
-    }).map((solEvent) => solEvent.kind === 'file.patch.updated'
+    }).map((solEvent) => eventUsesProjectWorktree(solEvent.kind)
       ? {
           ...solEvent,
           payload: {
@@ -1413,15 +1531,7 @@ export class ChatTurnService {
         }
       : solEvent)
     for (const solEvent of events) {
-      if (solEvent.kind === 'permission.requested') {
-        const permissionId = typeof solEvent.payload.permissionId === 'string'
-          ? solEvent.payload.permissionId
-          : solEvent.eventId
-        active.pendingPermissions.set(permissionId, {
-          toolId: typeof solEvent.payload.toolId === 'string' ? solEvent.payload.toolId : undefined,
-          request: solEvent.payload.request,
-        })
-      }
+      trackPendingPermissionEvent(active, solEvent)
       if (isTerminalTurnEventKind(solEvent.kind)) {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
@@ -1555,7 +1665,7 @@ export class ChatTurnService {
   }
 
   private endTurn(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
-    if (!this.activeByTurnId.has(active.turnId)) {
+    if (!this.activeByTurnId.has(active.turnId) || active.phase === 'ended') {
       warnChatSendDebug('chat-turn-service:end-turn-already-disposed', {
         requestId: active.requestId,
         turnId: active.turnId,
@@ -1565,6 +1675,89 @@ export class ChatTurnService {
       return
     }
     active.phase = 'ended'
+    void this.finalizeTurn(active, payload)
+  }
+
+  private async appendWorktreeSnapshotChanges(active: ActiveTurn): Promise<void> {
+    const before = await active.worktreeBaselinePromise
+    if (!before || !this.activeByTurnId.has(active.turnId)) return
+    let after: TurnWorktreeSnapshot | null = null
+    let snapshotChanges: TurnWorktreeFileChange[] = []
+    try {
+      after = await captureTurnWorktreeSnapshot(before.projectPath)
+      if (!after || !this.activeByTurnId.has(active.turnId)) return
+      snapshotChanges = await diffTurnWorktreeSnapshots(before, after)
+    } finally {
+      await Promise.all([
+        disposeTurnWorktreeSnapshot(before),
+        disposeTurnWorktreeSnapshot(after),
+      ])
+    }
+    if (snapshotChanges.length === 0) return
+
+    const existingPaths = new Set(
+      this.journal
+        .getFileChangesForTurn(active.turnId, before.projectPath)
+        .map((file) => file.path.replace(/\\/g, '/').replace(/^\/+/, '')),
+    )
+    const changes = snapshotChanges.filter((change) => !existingPaths.has(change.path))
+    if (changes.length === 0) return
+
+    const toolId = `turn-worktree:${active.turnId}`
+    const files = changes.map((change) => ({
+      path: change.path,
+      kind: change.kind,
+      linesAdded: change.linesAdded,
+      linesRemoved: change.linesRemoved,
+      patch: change.patch,
+      isBinary: change.isBinary,
+    }))
+    const inputs: RuntimeAgentCanonicalEventInput[] = [
+      {
+        kind: 'tool.completed',
+        status: 'completed',
+        parentId: toolId,
+        payload: {
+          toolId,
+          toolName: 'TurnWorktreeDiff',
+          label: files.length === 1 ? 'Edited 1 file' : `Edited ${files.length} files`,
+          args: {},
+          result: { success: { files } },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        },
+      },
+      ...files.map((file): RuntimeAgentCanonicalEventInput => ({
+        kind: 'file.patch.updated',
+        status: 'completed',
+        parentId: toolId,
+        payload: {
+          toolId,
+          toolName: 'TurnWorktreeDiff',
+          file,
+        },
+      })),
+    ]
+    this.appendCanonicalEventInputs(active, inputs)
+    logChatSendDebug('chat-turn-service:worktree-snapshot-changes', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      projectPath: before.projectPath,
+      fileCount: files.length,
+      paths: files.map((file) => file.path).slice(0, 25),
+    })
+  }
+
+  private async finalizeTurn(active: ActiveTurn, payload: BrowserShellChatEndPayload): Promise<void> {
+    try {
+      await this.appendWorktreeSnapshotChanges(active)
+    } catch (error) {
+      warnChatSendDebug('chat-turn-service:worktree-snapshot-diff-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        projectPath: active.request.context.identity.projectPath ?? active.cwd,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
     const status = turnStatusFromEnd(payload)
     const completedAt = Date.now()
     logChatSendDebug('chat-turn-service:end-turn', {
@@ -1888,6 +2081,9 @@ export class ChatTurnService {
       pendingPermissionCount: active.pendingPermissions.size,
     })
     this.releaseAgentControlledTabsAtTurnEnd(active)
+    void active.worktreeBaselinePromise
+      .then((snapshot) => disposeTurnWorktreeSnapshot(snapshot))
+      .catch(() => undefined)
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)

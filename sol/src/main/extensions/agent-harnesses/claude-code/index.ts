@@ -102,6 +102,11 @@ export function createClaudeCodeRuntimeConfiguration(args: {
     agentProgressSummaries: true,
     // Flag-settings layer: Sol's speed toggle is authoritative over user settings files.
     settings: { fastMode: claudeCodeFastModeFromSpeed(speed) },
+    // The SDK requires this spawn-time acknowledgement before a live plan
+    // session can restore the user's bypassPermissions mode after approval.
+    ...(request.context.runtime.permissionMode === 'bypass'
+      ? { allowDangerouslySkipPermissions: true }
+      : {}),
     ...(fallbackModel ? { fallbackModel } : {}),
   }
 
@@ -296,6 +301,13 @@ export function createClaudeCodeRuntimeExtension(
         })
       },
     },
+    plan: {
+      respond: async (input) => {
+        host?.requireCapability('chat.plan.respond')
+        const { resolveClaudeCodePlanResponse } = await import('../../../lib/claude-code/permissions.ts')
+        return resolveClaudeCodePlanResponse(input)
+      },
+    },
     turn: {
       start: (input) => {
         host?.requireCapability('chat.turn.start')
@@ -322,6 +334,7 @@ export const claudeCodeAgentHarnessExtensionModule: AgentHarnessExtensionModule 
     host.requireCapability('chat.turn.start')
     host.requireCapability('chat.turn.steer')
     host.requireCapability('chat.turn.abort')
+    host.requireCapability('chat.plan.respond')
     host.requireCapability('browser.dynamic-tools')
     host.requireCapability('permissions.sol-ui')
     host.log('debug', 'Activating Claude Code agent harness extension.', {

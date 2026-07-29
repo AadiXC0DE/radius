@@ -19,7 +19,7 @@ const repoRoot = join(import.meta.dirname, '../../..')
  *     BrowserShellStreamingSessionService, waking on streaming-state changes.
  *  2. Host composers enqueue directly (interactive extras — title generation,
  *     activity marking — run at enqueue time) and render chips from the store.
- *  3. Internal chat pages enqueue via queue/queue-remove/queue-clear commands
+ *  3. Internal chat pages enqueue via queue/queue-steer/queue-remove/queue-clear commands
  *     on the per-tab command bridge and render chips from the snapshot's
  *     composer.queuedMessages projection (its absence falls the page back to
  *     its legacy local queue, for older hosts).
@@ -39,12 +39,21 @@ test('one store, one drain loop, for every conversation and surface', async () =
   assert.match(storeSource, /scopeId: string\s*\n\s*sessionId: string\s*\n\s*conversationId: string/)
   assert.match(storeSource, /origin: 'composer' \| 'page'/)
   assert.match(storeSource, /chatContext: BrowserShellChatContextPayload/)
+  assert.match(storeSource, /quoteAttachments: BrowserShellChatQuoteAttachment\[\]/)
 
   // The drain is unconditional — no surface owns it, so it must not defer to
   // composer registration (registration only lifts retry suspensions).
   assert.match(storeSource, /private maybeDrain\(key: string\): void/)
   assert.doesNotMatch(storeSource, /if \(this\.composerRegistrations\.has\(key\)\) return/)
   assert.match(storeSource, /beginDrain\(scopeId: string, conversationId: string\): boolean/)
+  assert.match(storeSource, /private readonly steerReservations = new Set<string>\(\)/)
+  assert.match(storeSource, /beginSteerReservation\(scopeId: string, conversationId: string\): boolean/)
+  assert.match(storeSource, /if \(this\.steerReservations\.has\(key\)\) return/)
+  const steerReservationSource = storeSource.slice(
+    storeSource.indexOf('beginSteerReservation('),
+    storeSource.indexOf('endSteerReservation('),
+  )
+  assert.doesNotMatch(steerReservationSource, /this\.draining/)
 
   // Wakes on streaming-session state changes, drains fresh enqueues onto an
   // idle session immediately, and sends through the session service directly.
@@ -92,7 +101,11 @@ test('host composers enqueue with interactive extras and render chips from the s
   // Interactive extras run at enqueue time; the drain itself is store-owned
   // and headless, so the composer must NOT run its own drain loop.
   assert.match(surfaceSource, /markConversationMessageActivity\([\s\S]*?maybeGenerateConversationTitle\(\{[\s\S]*?browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'composer',[\s\S]*?chatContext,\s*\}\)/)
+  assert.match(surfaceSource, /quoteAttachments: \[\.\.\.quoteAttachments\]/)
+  assert.match(surfaceSource, /onRestoreQuoteAttachments\(queuedMessage\.quoteAttachments\)/)
   assert.doesNotMatch(surfaceSource, /browserShellQueuedMessagesStore\.beginDrain/)
+  assert.match(surfaceSource, /browserShellQueuedMessagesStore\.beginSteerReservation\(scopeId, conversationId\)/)
+  assert.match(surfaceSource, /\.finally\(finishSteerReservation\)/)
   assert.match(surfaceSource, /browserShellQueuedMessagesStore\.registerComposer\(/)
 })
 
@@ -110,23 +123,29 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
 
   // Protocol: queue commands + host projection on the composer snapshot.
   assert.match(contractsSource, /type: 'queue'\s*\n\s*chatId: string/)
+  assert.match(contractsSource, /type: 'queue-steer'; chatId: string; queuedMessageId: string/)
   assert.match(contractsSource, /type: 'queue-remove'; chatId: string; queuedMessageId: string/)
   assert.match(contractsSource, /type: 'queue-clear'; chatId: string/)
   assert.match(contractsSource, /queuedMessages\?: ChatPageQueuedMessageSnapshot\[\]/)
-  assert.match(handlingSource, /queue: true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
+  assert.match(contractsSource, /quoteAttachments: BrowserShellChatQuoteAttachment\[\]/)
+  assert.match(contractsSource, /type: 'queue'[\s\S]*?quoteAttachments\?: BrowserShellChatQuoteAttachment\[\]/)
+  assert.match(handlingSource, /queue: true,\s*\n\s*'queue-steer': true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
 
   // Bridge INGRESS: toChatPageCommand is a whitelist parser — a command type
   // it doesn't parse is silently dropped before the handler map ever sees it
   // (this exact gap shipped once: queue commands parsed to null, chips never
   // appeared, and the queued text was lost).
   assert.match(bridgeSource, /type === 'queue' && typeof message\.chatId === 'string'/)
-  assert.match(bridgeSource, /type === 'queue-remove' && typeof message\.chatId === 'string' && typeof message\.queuedMessageId === 'string'/)
+  assert.match(bridgeSource, /type === 'queue-steer' \|\| type === 'queue-remove'/)
   assert.match(bridgeSource, /type === 'queue-clear' && typeof message\.chatId === 'string'/)
 
   // Bridge: queue commands land in the host store (origin 'page') with the
   // session context snapshot; the snapshot projects the queue back, and store
   // changes trigger a snapshot resend.
   assert.match(bridgeSource, /enqueuePageChatMessage\(session\.context, \{/)
+  assert.match(bridgeSource, /const quoteAttachments = toQuoteAttachments\(message\.quoteAttachments\)/)
+  assert.match(bridgeSource, /quoteAttachments: command\.quoteAttachments/)
+  assert.match(bridgeSource, /quoteAttachments: entry\.quoteAttachments/)
   assert.match(storeSource, /export function enqueuePageChatMessage/)
   assert.match(storeSource, /origin: 'page'/)
   assert.match(storeSource, /chatContext: context/)
@@ -138,9 +157,31 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   // projection (page and host ship together, so no migration path exists).
   assert.match(pageSource, /const hostOwnsQueue = Array\.isArray\(hostQueuedMessages\)/)
   assert.match(pageSource, /type: 'queue',\s*\n\s*chatId: resolvedChatId/)
+  assert.match(pageSource, /type: 'queue-steer',\s*\n\s*chatId: resolvedChatId/)
   assert.match(pageSource, /type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id/)
   assert.match(pageSource, /type: 'queue-clear', chatId: resolvedChatId/)
   assert.match(pageSource, /if \(hostOwnsQueue\) return/)
+  assert.match(pageSource, /quoteAttachments: queued\.quoteAttachments/)
+  assert.match(pageSource, /setQuoteAttachments\(\(current\) => \[\.\.\.current, \.\.\.queued\.quoteAttachments\]\)/)
+  assert.match(bridgeSource, /nativeSteerImageAttachments\(queued\.prepared\.body\)/)
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(fallbackQueuedMessage\)/)
+
+  // Queue-steer owns the queue's single-flight reservation until the harness
+  // acknowledges delivery. If the active turn settles during that window,
+  // the watcher cannot drain the following entry ahead of rejection recovery.
+  const queueSteerIndex = bridgeSource.indexOf('const handleQueueSteerCommand =')
+  const reservationIndex = bridgeSource.indexOf('browserShellQueuedMessagesStore.beginSteerReservation(', queueSteerIndex)
+  const removalIndex = bridgeSource.indexOf('browserShellQueuedMessagesStore.remove(', reservationIndex)
+  const steerIndex = bridgeSource.indexOf('return handleSteerCommand({', removalIndex)
+  assert.ok(queueSteerIndex > 0)
+  assert.ok(reservationIndex > queueSteerIndex, 'queue drain is reserved before queue-steer mutates the queue')
+  assert.ok(removalIndex > reservationIndex, 'selected entry is removed only after the drain reservation')
+  assert.ok(steerIndex > removalIndex, 'steer starts after the queue is safely reserved')
+  assert.match(bridgeSource, /const settleQueueSteerReservation = \(\): void => \{[\s\S]*?\.endSteerReservation\([\s\S]*?\.requestDrain\(/)
+  assert.match(bridgeSource, /restoreFallbackQueuedMessage\(\)[\s\S]*?return \{ handled: true \}/)
+  assert.match(bridgeSource, /injectUserMessage\([\s\S]*?settleQueueSteerReservation\(\)/)
+  const queueSteerSource = bridgeSource.slice(queueSteerIndex, bridgeSource.indexOf('const commandHandlers:', queueSteerIndex))
+  assert.doesNotMatch(queueSteerSource, /browserShellQueuedMessagesStore\.beginDrain\(/)
 
   // An explicit per-message model pick survives leaving the queue: the queue
   // command carries `runtime` only for explicit picks, the bridge stamps it
@@ -151,5 +192,5 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(bridgeSource, /\.\.\.\(entry\.prepared\.runtime \? \{ runtime: entry\.prepared\.runtime \} : \{\}\)/)
   assert.match(pageSource, /\.\.\.\(queued\.modelSelection\s*\n\s*\? \{ runtime: runtimeCommandSnapshot\(runtimeForModelSelection\(queued\.modelSelection\)\) \}/)
   assert.match(pageSource, /if \(queued\.runtime\) \{[\s\S]*?handleModelChange\(queued\.runtime\.model/)
-  assert.match(pageSource, /\.\.\.\(queued\.runtime \? \{ runtime: runtimeCommandSnapshot\(queued\.runtime\) \} : \{\}\)/)
+  assert.match(bridgeSource, /\.\.\.\(queued\.prepared\.runtime \? \{ runtime: queued\.prepared\.runtime \} : \{\}\)/)
 })

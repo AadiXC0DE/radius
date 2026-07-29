@@ -1,4 +1,5 @@
 import {
+  type AgentPlanProposal,
   type AgentPermissionRequest,
   type ToolKind,
   type ToolMetadata,
@@ -6,7 +7,15 @@ import {
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
 
-type CodexFileChange = { path?: string; kind?: string; diff?: string }
+type CodexFileChangeKind =
+  | string
+  | {
+      type?: string
+      content?: string
+      unified_diff?: string
+      move_path?: string
+    }
+type CodexFileChange = { path?: string; kind?: CodexFileChangeKind; diff?: string }
 
 type CodexItem = {
   id?: string
@@ -33,6 +42,81 @@ type CodexMcpToolInfo = { serverId: string; toolName: string }
 type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
 
 const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
+const CODEX_CITATION_START = '\uE200cite\uE202'
+const CODEX_CITATION_END = '\uE201'
+
+type CodexCitationStreamState = {
+  open: boolean
+  pendingPrefix: string
+}
+
+function trailingMarkerPrefix(text: string, marker: string): string {
+  const maxLength = Math.min(text.length, marker.length - 1)
+  for (let length = maxLength; length > 0; length -= 1) {
+    const suffix = text.slice(-length)
+    if (marker.startsWith(suffix)) return suffix
+  }
+  return ''
+}
+
+function stripCodexCitationDelta(state: CodexCitationStreamState, delta: string): string {
+  let input = `${state.pendingPrefix}${delta}`
+  state.pendingPrefix = ''
+  let output = ''
+
+  while (input) {
+    if (state.open) {
+      const endIndex = input.indexOf(CODEX_CITATION_END)
+      if (endIndex === -1) return output
+      state.open = false
+      input = input.slice(endIndex + CODEX_CITATION_END.length)
+      continue
+    }
+
+    const startIndex = input.indexOf(CODEX_CITATION_START)
+    if (startIndex !== -1) {
+      output += input.slice(0, startIndex)
+      state.open = true
+      input = input.slice(startIndex + CODEX_CITATION_START.length)
+      continue
+    }
+
+    const pendingPrefix = trailingMarkerPrefix(input, CODEX_CITATION_START)
+    if (pendingPrefix) {
+      state.pendingPrefix = pendingPrefix
+      output += input.slice(0, -pendingPrefix.length)
+    } else {
+      output += input
+    }
+    return output
+  }
+
+  return output
+}
+
+function stripCodexCitationBlocks(text: string): string {
+  let input = text
+  let output = ''
+
+  while (input) {
+    const startIndex = input.indexOf(CODEX_CITATION_START)
+    if (startIndex === -1) {
+      output += input
+      break
+    }
+
+    output += input.slice(0, startIndex)
+    const endIndex = input.indexOf(
+      CODEX_CITATION_END,
+      startIndex + CODEX_CITATION_START.length,
+    )
+    if (endIndex === -1) break
+    input = input.slice(endIndex + CODEX_CITATION_END.length)
+  }
+
+  const pendingPrefix = trailingMarkerPrefix(output, CODEX_CITATION_START)
+  return pendingPrefix ? output.slice(0, -pendingPrefix.length) : output
+}
 
 // Every ServerNotification method in the pinned app-server protocol snapshot
 // (test/codex-bridge/protocol-snapshot/) must be either handled explicitly or
@@ -99,7 +183,6 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/tokenUsage/updated',
   'thread/unarchived',
   'thread/updated',
-  'turn/diff/updated',
   'turn/failed',
   'turn/moderationMetadata',
   'turn/progress',
@@ -225,47 +308,128 @@ function countContentLines(content?: string): number {
   return content.endsWith('\n') ? content.slice(0, -1).split('\n').length : content.split('\n').length
 }
 
-function summarizeFileChange(change?: CodexFileChange): {
-  hasUnifiedPatch: boolean
-  contentLikeDiff: string
-  isDelete: boolean
-  additions: number
-  deletions: number
-} {
-  const diffString = change?.diff
-  const hasUnifiedPatch = isUnifiedPatch(diffString)
-  const contentLikeDiff = diffString && !hasUnifiedPatch ? diffString : ''
-  const isDelete = change?.kind === 'delete'
+function codexFileChangeKind(change: CodexFileChange): 'add' | 'modify' | 'delete' {
+  const rawKind = typeof change.kind === 'string' ? change.kind : change.kind?.type
+  if (rawKind === 'add' || rawKind === 'delete') return rawKind
+  return 'modify'
+}
 
-  if (hasUnifiedPatch) {
-    const { additions, deletions } = summarizeDiff(diffString)
-    return { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions }
-  }
+function patchContentLines(content: string): string[] {
+  const normalized = content.replace(/\r\n/g, '\n')
+  const lines = normalized.split('\n')
+  return lines.at(-1) === '' ? lines.slice(0, -1) : lines
+}
 
-  return {
-    hasUnifiedPatch,
-    contentLikeDiff,
-    isDelete,
-    additions: contentLikeDiff && !isDelete ? countContentLines(contentLikeDiff) : 0,
-    deletions: contentLikeDiff && isDelete ? countContentLines(contentLikeDiff) : 0,
-  }
+function fullFilePatch(path: string, kind: 'add' | 'delete', content: string): string {
+  const lines = patchContentLines(content)
+  const prefixed = lines.map((line) => `${kind === 'add' ? '+' : '-'}${line}`).join('\n')
+  const hunk = lines.length > 0
+    ? kind === 'add'
+      ? `@@ -0,0 +1,${lines.length} @@\n${prefixed}\n`
+      : `@@ -1,${lines.length} +0,0 @@\n${prefixed}\n`
+    : ''
+  return [
+    `diff --git a/${path} b/${path}`,
+    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
+    kind === 'add' ? '--- /dev/null' : `--- a/${path}`,
+    kind === 'add' ? `+++ b/${path}` : '+++ /dev/null',
+    hunk,
+  ].filter(Boolean).join('\n')
+}
+
+function updatePatch(path: string, movePath: string | undefined, diff: string): string {
+  const destination = movePath || path
+  const trimmed = diff.trimStart()
+  if (/^diff --git /m.test(trimmed)) return trimmed
+  if (/^--- /m.test(trimmed)) return `diff --git a/${path} b/${destination}\n${trimmed}`
+  return `diff --git a/${path} b/${destination}\n--- a/${path}\n+++ b/${destination}\n${trimmed}`
+}
+
+function addDeletePatch(path: string, kind: 'add' | 'delete', diff: string): string {
+  const trimmed = diff.trimStart()
+  if (/^diff --git /m.test(trimmed)) return trimmed
+  if (!isUnifiedPatch(trimmed)) return fullFilePatch(path, kind, diff)
+  const header = [
+    `diff --git a/${path} b/${path}`,
+    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
+    kind === 'add' ? '--- /dev/null' : `--- a/${path}`,
+    kind === 'add' ? `+++ b/${path}` : '+++ /dev/null',
+  ].join('\n')
+  if (/^--- /m.test(trimmed)) return `diff --git a/${path} b/${path}\n${trimmed}`
+  return `${header}\n${trimmed}`
 }
 
 function normalizeFileChangeForDisplay(change: CodexFileChange) {
-  const diffString = change.diff
-  const { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions } =
-    summarizeFileChange(change)
+  const path = change.path ?? 'unknown'
+  const objectKind = typeof change.kind === 'object' && change.kind ? change.kind : undefined
+  const kind = codexFileChangeKind(change)
+  const structuredContent = stringField(objectKind?.content)
+  const structuredDiff = stringField(objectKind?.unified_diff)
+  const legacyDiff = stringField(change.diff)
+  const legacyHasPatch = isUnifiedPatch(legacyDiff)
+  const legacyContent = legacyDiff && !legacyHasPatch ? legacyDiff : ''
+  const content = structuredContent || legacyContent
+  const structuredPatch = structuredDiff || (objectKind ? legacyDiff : '')
+  const patch = objectKind && kind === 'modify' && structuredPatch
+    ? updatePatch(path, cleanedString(objectKind.move_path) ?? undefined, structuredPatch)
+    : objectKind && (kind === 'add' || kind === 'delete') && structuredPatch
+      ? addDeletePatch(path, kind, structuredPatch)
+      : (kind === 'add' || kind === 'delete') && structuredContent
+        ? fullFilePatch(path, kind, structuredContent)
+        : legacyHasPatch
+          ? legacyDiff
+          : ''
+  const { additions, deletions } = patch
+    ? summarizeDiff(patch)
+    : {
+        additions: content && kind !== 'delete' ? countContentLines(content) : 0,
+        deletions: content && kind === 'delete' ? countContentLines(content) : 0,
+      }
 
   return {
-    path: change.path ?? 'unknown',
-    kind: change.kind === 'add' || change.kind === 'delete' ? change.kind : 'modify',
-    ...(hasUnifiedPatch ? { patch: diffString, diffString, diff: diffString } : {}),
-    ...(contentLikeDiff && isDelete ? { beforeFullFileContent: contentLikeDiff } : {}),
-    ...(contentLikeDiff && !isDelete ? { afterFullFileContent: contentLikeDiff } : {}),
+    path,
+    kind,
+    ...(patch ? { patch, diffString: patch, diff: patch } : {}),
+    ...(content && kind === 'delete' ? { beforeFullFileContent: content } : {}),
+    ...(content && kind !== 'delete' ? { afterFullFileContent: content } : {}),
     linesAdded: additions,
     linesRemoved: deletions,
-    newFile: change.kind === 'add' || Boolean(contentLikeDiff && !isDelete),
+    newFile: kind === 'add',
   }
+}
+
+function pathFromDiffHeader(patch: string): string | null {
+  const plusLine = patch.split('\n').find((line) => line.startsWith('+++ '))
+  if (plusLine && !plusLine.includes('/dev/null')) {
+    return plusLine.slice(4).trim().replace(/^b\//, '').replace(/^"|"$/g, '')
+  }
+  const minusLine = patch.split('\n').find((line) => line.startsWith('--- '))
+  if (minusLine && !minusLine.includes('/dev/null')) {
+    return minusLine.slice(4).trim().replace(/^a\//, '').replace(/^"|"$/g, '')
+  }
+  const header = patch.match(/^diff --git a\/(.+?) b\/(.+)$/m)
+  return header?.[2]?.trim() ?? header?.[1]?.trim() ?? null
+}
+
+function splitTurnDiff(diff: string): CodexFileChange[] {
+  if (!diff.trim()) return []
+  const starts: number[] = []
+  const matcher = /^diff --git /gm
+  for (let match = matcher.exec(diff); match; match = matcher.exec(diff)) starts.push(match.index)
+  const patches = starts.length > 0
+    ? starts.map((start, index) => diff.slice(start, starts[index + 1] ?? diff.length).trimEnd())
+    : [diff.trimEnd()]
+
+  return patches.flatMap((patch) => {
+    const path = pathFromDiffHeader(patch)
+    if (!path) return []
+    const kind = /(?:^|\n)new file mode |--- \/dev\/null/m.test(patch)
+      ? 'add'
+      : /(?:^|\n)deleted file mode |\+\+\+ \/dev\/null/m.test(patch)
+        ? 'delete'
+        : 'modify'
+    return [{ path, kind, diff: patch }]
+  })
 }
 
 function commandToolKind(command: string | undefined): ToolKind {
@@ -361,6 +525,7 @@ function toolEvent(args: {
   args?: Record<string, unknown>
   result?: unknown
   text?: string
+  planProposal?: AgentPlanProposal
   tool?: ToolMetadata
   raw: CodexNotification
 }): RuntimeAgentCanonicalEventInput {
@@ -376,6 +541,7 @@ function toolEvent(args: {
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
+      ...(args.planProposal ? { planProposal: args.planProposal } : {}),
       ...(args.tool ? { tool: args.tool, kind: args.tool.kind, protocol: args.tool.protocol } : {}),
     },
     raw: args.raw,
@@ -391,6 +557,18 @@ function errorMessageFromNotification(message: CodexNotification, fallback = 'Co
     || stringField(error?.message)
     || stringField(params?.error)
     || fallback
+}
+
+function reconnectProgressFromMessage(message: string): { attempt?: number; maxAttempts?: number } | null {
+  const match = message.trim().match(/^reconnecting(?:\.{3}|…)?\s*(?:(\d+)\s*\/\s*(\d+))?$/i)
+  if (!match) return null
+
+  const attempt = match[1] ? Number.parseInt(match[1], 10) : undefined
+  const maxAttempts = match[2] ? Number.parseInt(match[2], 10) : undefined
+  return {
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+  }
 }
 
 function errorMessageFromItem(item: CodexItem): string {
@@ -413,8 +591,28 @@ export class CodexCanonicalEventNormalizer {
    */
   private readonly commandByToolId = new Map<string, string>()
   private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
+  private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
+  private readonly activeFileToolIdByTurnId = new Map<string, string>()
 
-  constructor(private readonly runId: string) {}
+  constructor(
+    private readonly runId: string,
+    private readonly requestId = runId,
+  ) {}
+
+  private planProposal(toolId: string): AgentPlanProposal {
+    return {
+      proposalId: toolId,
+      requestId: this.requestId,
+      provider: 'codex-bridge',
+      interaction: 'after-turn',
+      state: 'awaiting-response',
+      actions: [
+        { id: 'implement', label: 'Implement plan', intent: 'accept', primary: true },
+        { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+        { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+      ],
+    }
+  }
 
   normalize(message: CodexJsonRpcMessage): RuntimeAgentCanonicalEventInput[] {
     const raw = {
@@ -430,14 +628,22 @@ export class CodexCanonicalEventNormalizer {
     }
 
     if (method === 'item/agentMessage/delta') {
-      const text = stringField(params.delta) || stringField(params.text)
+      const rawText = stringField(params.delta) || stringField(params.text)
+      const itemId = stringField(params.itemId)
+      const citationStateKey = itemId || 'codex-agent-message'
+      let citationState = this.citationStateByItemId.get(citationStateKey)
+      if (!citationState) {
+        citationState = { open: false, pendingPrefix: '' }
+        this.citationStateByItemId.set(citationStateKey, citationState)
+      }
+      const text = stripCodexCitationDelta(citationState, rawText)
       if (!text || text.trim().toLowerCase() === 'none') return []
       return [{
         kind: 'message.delta',
         source: CODEX_BRIDGE_EVENT_SOURCE,
-        parentId: stringField(params.itemId) || undefined,
+        parentId: itemId || undefined,
         payload: {
-          itemId: stringField(params.itemId) || undefined,
+          itemId: itemId || undefined,
           text,
           role: 'assistant',
         },
@@ -507,6 +713,16 @@ export class CodexCanonicalEventNormalizer {
       })]
     }
 
+    if (method === 'item/fileChange/patchUpdated') {
+      const toolId = stringField(params.itemId) || `codex-file-${Date.now()}`
+      const turnId = stringField(params.turnId) || this.runId
+      const changes = Array.isArray(params.changes)
+        ? params.changes.filter((change): change is CodexFileChange => Boolean(recordField(change)))
+        : []
+      this.activeFileToolIdByTurnId.set(turnId, toolId)
+      return this.filePatchEvents(toolId, changes.map(normalizeFileChangeForDisplay), raw, 'item')
+    }
+
     if (method === 'item/mcpToolCall/progress') {
       const text = stringField(params.message)
       if (!text) return []
@@ -534,13 +750,12 @@ export class CodexCanonicalEventNormalizer {
       const nextText = `${this.planDeltaTextByCallId.get(toolId) ?? ''}${delta}`
       this.planDeltaTextByCallId.set(toolId, nextText)
       return [toolEvent({
-        kind: 'tool.completed',
-        status: 'completed',
+        kind: 'tool.started',
+        status: 'running',
         toolId,
         toolName: 'CodexPlan',
         label: 'Plan',
-        args: {},
-        result: { success: { markdown: nextText } },
+        args: { markdown: nextText },
         tool: planDocumentToolMetadata(),
         raw,
       })]
@@ -571,6 +786,19 @@ export class CodexCanonicalEventNormalizer {
       })]
     }
 
+    if (method === 'turn/diff/updated') {
+      const diff = stringField(params.diff)
+      const turnId = stringField(params.turnId) || this.runId
+      const toolId = this.activeFileToolIdByTurnId.get(turnId)
+      if (!toolId) return []
+      return this.filePatchEvents(
+        toolId,
+        splitTurnDiff(diff).map(normalizeFileChangeForDisplay),
+        raw,
+        'turn',
+      )
+    }
+
     if (method === 'turn/started') {
       const turn = recordField(params.turn)
       const error = recordField(turn?.error)
@@ -580,6 +808,7 @@ export class CodexCanonicalEventNormalizer {
 
     if (method === 'turn/completed' || method === 'turn/failed') {
       this.clearPlanDeltaText()
+      this.activeFileToolIdByTurnId.clear()
       return []
     }
 
@@ -603,8 +832,13 @@ export class CodexCanonicalEventNormalizer {
     request: AgentPermissionRequest
     toolId: string
   }): RuntimeAgentCanonicalEventInput {
-    const toolName = args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
-    const tool = args.method.includes('commandExecution')
+    const isQuestion = args.request.kind === 'question'
+    const toolName = isQuestion
+      ? 'CodexRequestUserInput'
+      : args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
+    const tool = isQuestion
+      ? { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
+      : args.method.includes('commandExecution')
       ? commandToolMetadata(stringField(args.params.command))
       : genericCodexToolMetadata(toolName)
     return {
@@ -624,6 +858,31 @@ export class CodexCanonicalEventNormalizer {
         method: args.method,
         params: args.params,
         inspector_run_id: this.runId,
+      },
+    }
+  }
+
+  permissionExpired(args: {
+    request: AgentPermissionRequest
+    toolId: string
+  }): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'permission.expired',
+      status: 'expired',
+      parentId: args.toolId,
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        permissionId: args.request.permissionId,
+        toolId: args.toolId,
+        toolName: 'CodexRequestUserInput',
+        request: args.request,
+        tool: { kind: 'question', protocol: 'native', isExploreLike: false },
+      },
+      raw: {
+        __adapter: CODEX_BRIDGE_EVENT_SOURCE,
+        method: 'item/tool/requestUserInput',
+        inspector_run_id: this.runId,
+        reason: 'auto-resolution-timeout',
       },
     }
   }
@@ -650,6 +909,45 @@ export class CodexCanonicalEventNormalizer {
     return this.turnError(notification, message, raw)
   }
 
+  private filePatchEvents(
+    toolId: string,
+    files: ReturnType<typeof normalizeFileChangeForDisplay>[],
+    raw: CodexNotification,
+    snapshotScope: 'item' | 'turn' = 'item',
+  ): RuntimeAgentCanonicalEventInput[] {
+    const snapshotPaths = files.map((file) => file.path)
+    const payloadBase = {
+      toolId,
+      toolName: 'CodexApplyPatch',
+      label: 'Applying patch',
+      args: { path: files.length === 1 ? files[0]?.path ?? 'file' : `${files.length} files` },
+      tool: patchToolMetadata(),
+      snapshotPaths,
+      snapshotScope,
+    }
+    if (files.length === 0) {
+      return [{
+        kind: 'file.patch.updated',
+        status: 'running',
+        parentId: toolId,
+        source: CODEX_BRIDGE_EVENT_SOURCE,
+        payload: { ...payloadBase, snapshotCleared: true },
+        raw,
+      }]
+    }
+    return files.map((file) => ({
+      kind: 'file.patch.updated',
+      status: 'running',
+      parentId: toolId,
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        ...payloadBase,
+        file,
+      },
+      raw,
+    }))
+  }
+
   private normalizeItemEvent(
     item: CodexItem,
     method: string,
@@ -658,7 +956,9 @@ export class CodexCanonicalEventNormalizer {
     switch (item.type) {
       case 'agentMessage':
       case 'agent_message': {
-        const text = item.text ?? ''
+        const text = stripCodexCitationBlocks(item.text ?? '')
+        if (item.id) this.citationStateByItemId.delete(item.id)
+        else this.citationStateByItemId.clear()
         if (text.trim().toLowerCase() === 'none') return []
         return [{
           kind: 'message.completed',
@@ -680,14 +980,16 @@ export class CodexCanonicalEventNormalizer {
         if (method !== 'item/completed') return []
         const text = item.text ?? ''
         if (!text.trim()) return []
+        const toolId = `codex-plan-${this.runId}-${item.id ?? 'plan'}`
         return [toolEvent({
           kind: 'tool.completed',
           status: 'completed',
-          toolId: `codex-plan-${this.runId}-${item.id ?? 'plan'}`,
+          toolId,
           toolName: 'CodexPlan',
           label: 'Plan',
           args: {},
           result: { success: { markdown: text } },
+          planProposal: this.planProposal(toolId),
           tool: planDocumentToolMetadata(),
           raw,
         })]
@@ -785,8 +1087,10 @@ export class CodexCanonicalEventNormalizer {
     const firstChange = changes[0]
     const isMultiFileChange = changes.length > 1
     const path = isMultiFileChange ? `${changes.length} files` : firstChange?.path ?? 'unknown'
+    const turnId = stringField(recordField(raw.params)?.turnId) || this.runId
 
     if (!isCompleted) {
+      this.activeFileToolIdByTurnId.set(turnId, toolId)
       return [toolEvent({
         kind: 'tool.started',
         status: 'running',
@@ -822,17 +1126,9 @@ export class CodexCanonicalEventNormalizer {
       tool: patchToolMetadata(),
       raw,
     })
-    const patchEvents = files.map((file) => ({
-      kind: 'file.patch.updated' as const,
+    const patchEvents = this.filePatchEvents(toolId, files, raw).map((patchEvent) => ({
+      ...patchEvent,
       status: 'completed' as const,
-      parentId: toolId,
-      source: CODEX_BRIDGE_EVENT_SOURCE,
-      payload: {
-        toolId,
-        toolName: 'CodexApplyPatch',
-        file,
-      },
-      raw,
     }))
     return [event, ...patchEvents]
   }
@@ -993,12 +1289,35 @@ export class CodexCanonicalEventNormalizer {
     message: string,
     originalRaw: unknown = raw,
   ): RuntimeAgentCanonicalEventInput {
+    const reconnectProgress = reconnectProgressFromMessage(message)
+    if (reconnectProgress) return this.reconnectNotice(raw, message, reconnectProgress)
+
     return {
       kind: 'turn.error',
       status: 'failed',
       source: CODEX_BRIDGE_EVENT_SOURCE,
       payload: { message },
       raw: originalRaw,
+    }
+  }
+
+  private reconnectNotice(
+    raw: CodexNotification,
+    message: string,
+    progress: { attempt?: number; maxAttempts?: number },
+  ): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'system.notice',
+      status: 'running',
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        level: 'info',
+        message,
+        display: 'status',
+        presentation: 'reconnecting',
+        details: progress,
+      },
+      raw,
     }
   }
 

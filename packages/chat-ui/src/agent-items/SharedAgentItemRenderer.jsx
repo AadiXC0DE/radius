@@ -24,13 +24,14 @@ import { getSetiIconData } from './setiFileIcon';
 import { useToolHostContext } from '../tools/ToolHostContext';
 const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
-    const { fileLinkFromMarkdownHref, normalizeMarkdownHref } = useToolHostContext();
-    const assistantMarkdownComponents = React.useMemo(() => normalizeMarkdownHref || fileLinkFromMarkdownHref
+    const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext();
+    const assistantMarkdownComponents = React.useMemo(() => normalizeMarkdownHref || fileLinkFromMarkdownHref || openMarkdownFileHref
         ? createAssistantMarkdownComponents({
             normalizeHref: normalizeMarkdownHref,
             fileLinkFromHref: fileLinkFromMarkdownHref,
+            openFileHref: openMarkdownFileHref,
         })
-        : defaultAssistantMarkdownComponents, [fileLinkFromMarkdownHref, normalizeMarkdownHref]);
+        : defaultAssistantMarkdownComponents, [fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref]);
     const renderDefault = () => {
         switch (item.kind) {
             case 'assistant':
@@ -44,7 +45,7 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererReg
             case 'tool':
                 return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading}/>;
             case 'system':
-                return <SystemNoticeView item={item}/>;
+                return <SystemNoticeView item={item} isStreaming={isStreaming}/>;
             case 'error':
                 return <SharedErrorNoticeView item={item}/>;
             case 'log':

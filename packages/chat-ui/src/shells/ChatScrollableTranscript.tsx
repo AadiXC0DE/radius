@@ -25,7 +25,7 @@ import type {
 
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
-import { BackgroundTasksStrip, collectRunningBackgroundTasks, type BackgroundTaskStopHandler } from '../agent-items/BackgroundTasksStrip'
+import { RollingDiffStats } from '../components/RollingDiffStats'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { isCompactionTool } from '../tools/helpers'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -123,6 +123,7 @@ export interface ChatTranscriptModelChangeEvent {
 
 export interface ChatFileChangeSummaryFile {
   path: string
+  projectPath?: string
   additions: number
   deletions: number
   displayDiffContent?: string
@@ -170,7 +171,6 @@ export interface ChatScrollableTranscriptProps<TUser extends ChatTranscriptUserE
   onEditingStateChange?: (isEditing: boolean) => void
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
-  onStopBackgroundTask?: BackgroundTaskStopHandler
   fileChangeSummaryActionsDisabled?: boolean
   suppressAgentRunCopyButton?: boolean
   /**
@@ -692,7 +692,43 @@ function getWorkTiming(items: AgentEventItem[], isActive: boolean): {
   return { startedAtMs, completedAtMs }
 }
 
+const TURN_WORKTREE_DIFF_TOOL_NAME = 'turnworktreediff'
+
+function isTurnWorktreeDiffTool(item: ToolItem): boolean {
+  return item.toolName?.trim().toLowerCase() === TURN_WORKTREE_DIFF_TOOL_NAME
+}
+
+/**
+ * TurnWorktreeDiff is turn-finalization metadata used to build the file summary.
+ * It arrives after the model's final assistant message, so rendering it as later
+ * work would demote that message into the collapsed "Worked" disclosure.
+ */
+function isTurnWorktreeDiffSnapshotSurface(item: AgentEventItem): boolean {
+  if (item.kind === 'tool') return isTurnWorktreeDiffTool(item)
+
+  if (item.kind === 'explore') {
+    return item.items.length > 0 && item.items.every(isTurnWorktreeDiffTool)
+  }
+
+  if (item.kind === 'interleaved-explore') {
+    let hasSnapshotTool = false
+    for (const child of item.items) {
+      if (child.kind === 'thinking-segment') {
+        if (child.text.trim()) return false
+        continue
+      }
+      if (!isTurnWorktreeDiffTool(child)) return false
+      hasSnapshotTool = true
+    }
+    return hasSnapshotTool
+  }
+
+  return false
+}
+
 function hasRenderableAgentItemSurface(item: AgentEventItem): boolean {
+  if (isTurnWorktreeDiffSnapshotSurface(item)) return false
+
   switch (item.kind) {
     case 'assistant':
       return item.text.trim().length > 0
@@ -750,6 +786,13 @@ function isSteeringTranscriptStatusItem(item: AgentEventItem): boolean {
   )
 }
 
+function isReconnectTranscriptStatusItem(item: AgentEventItem): boolean {
+  return (
+    isTranscriptStatusItem(item) &&
+    item.kind === 'system' &&
+    item.presentation === 'reconnecting'
+  )
+}
 
 /**
  * Plan documents (plan-mode proposals) are turn results, not work activity:
@@ -791,10 +834,9 @@ function mergeAgentRunIntoTurn(
   return {
     kind: 'agent',
     entry: {
-      key: next.entry.key,
-      runId: next.entry.runId,
+      ...existing.entry,
+      ...next.entry,
       ...(turnId ? { turnId } : {}),
-      turnIndex: next.entry.turnIndex,
       items: [...existing.entry.items, ...next.entry.items],
     },
   }
@@ -903,9 +945,8 @@ function expandInterleavedWorkInArrivalOrder(item: AgentEventItem): AgentEventIt
 }
 
 function hasRenderableWorkSurface(item: AgentEventItem): boolean {
-  // The "Steered conversation" notice is a collapsible work item (Codex steering
-  // model): it folds into "Worked for Xs" alongside tool calls.
-  if (isSteeringTranscriptStatusItem(item)) return true
+  // Transition notices stay in the collapsible work region alongside tool calls.
+  if (isSteeringTranscriptStatusItem(item) || isReconnectTranscriptStatusItem(item)) return true
   return (
     hasRenderableAgentItemSurface(item) &&
     !isTranscriptStatusItem(item) &&
@@ -941,6 +982,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function extractToolPayload(item: ToolItem): {
   args: Record<string, unknown>
   success: Record<string, unknown>
+  projectPath?: string
   streamingOutput?: string
 } {
   const payload = isPlainObject(item.payload) ? item.payload : {}
@@ -949,11 +991,22 @@ function extractToolPayload(item: ToolItem): {
   return {
     args: isPlainObject(payload.args) ? payload.args : {},
     success: isPlainObject(mergedSuccess) ? mergedSuccess : {},
+    projectPath: typeof payload.projectPath === 'string' && payload.projectPath.trim()
+      ? payload.projectPath.trim()
+      : isPlainObject(mergedSuccess) && typeof mergedSuccess.projectPath === 'string' && mergedSuccess.projectPath.trim()
+        ? mergedSuccess.projectPath.trim()
+        : undefined,
     streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
   }
 }
 
 function isFileChangeTool(item: ToolItem): boolean {
+  const payload = isPlainObject(item.payload) ? item.payload : {}
+  const result = isPlainObject(payload.result) ? payload.result : {}
+  // Canonical failed tool completions are projected as completed ToolItems
+  // with result.error. Their write arguments are attempted paths, not diffs.
+  if (result.error !== undefined && result.error !== null) return false
+
   const toolName = item.toolName?.toLowerCase() ?? ''
   return (
     item.tool?.kind === 'edit' ||
@@ -1066,28 +1119,61 @@ function collectFileChangeTools(items: AgentEventItem[]): ToolItem[] {
   return tools
 }
 
-function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
-  const byPath = new Map<string, ChatFileChangeSummaryFile>()
+function normalizeChatFileChangePath(path: string, projectPath?: string): string {
+  let normalized = path.trim().replace(/\\/g, '/')
+  const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? ''
+  if (normalizedProjectPath) {
+    const comparablePath = normalized.replace(/^\/+/, '')
+    const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '')
+    if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
+      normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '')
+    }
+  }
+  return normalized || path
+}
 
-  const addFile = (file: ChatFileChangeSummaryFile) => {
-    const current = byPath.get(file.path)
-    if (!current) {
-      byPath.set(file.path, file)
+export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
+  const byPath = new Map<string, { file: ChatFileChangeSummaryFile; authoritative: boolean }>()
+
+  const addFile = (file: ChatFileChangeSummaryFile, authoritative: boolean) => {
+    const normalizedFile = {
+      ...file,
+      path: normalizeChatFileChangePath(file.path, file.projectPath),
+    }
+    const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`
+    const current = byPath.get(identity)
+    if (!current || authoritative) {
+      byPath.set(identity, { file: normalizedFile, authoritative })
       return
     }
+    if (current.authoritative) return
 
-    byPath.set(file.path, {
-      path: current.path,
-      additions: current.additions + file.additions,
-      deletions: current.deletions + file.deletions,
-      displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
-      diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
-      firstChangedLine: current.firstChangedLine ?? file.firstChangedLine,
+    byPath.set(identity, {
+      authoritative: false,
+      file: {
+        path: current.file.path,
+        ...(current.file.projectPath ? { projectPath: current.file.projectPath } : {}),
+        additions: current.file.additions + normalizedFile.additions,
+        deletions: current.file.deletions + normalizedFile.deletions,
+        displayDiffContent: [current.file.displayDiffContent, normalizedFile.displayDiffContent].filter(Boolean).join('\n'),
+        diffContent: [current.file.diffContent, normalizedFile.diffContent].filter(Boolean).join('\n'),
+        firstChangedLine: current.file.firstChangedLine ?? normalizedFile.firstChangedLine,
+      },
     })
   }
 
-  collectFileChangeTools(items).forEach((tool, toolIndex) => {
-    const { args, success, streamingOutput } = extractToolPayload(tool)
+  const fileChangeTools = collectFileChangeTools(items)
+  const turnSnapshotTools = fileChangeTools.filter((tool) => {
+    const { success } = extractToolPayload(tool)
+    return success.snapshotScope === 'turn'
+  })
+  const summaryTools = turnSnapshotTools.length > 0
+    ? [turnSnapshotTools[turnSnapshotTools.length - 1]]
+    : fileChangeTools
+
+  summaryTools.forEach((tool, toolIndex) => {
+    const { args, success, projectPath, streamingOutput } = extractToolPayload(tool)
+    const authoritative = isTurnWorktreeDiffTool(tool) || success.snapshotScope === 'turn'
     const files = Array.isArray(success.files)
       ? success.files.filter(isPlainObject)
       : []
@@ -1099,20 +1185,38 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
         const displayDiffContent = getFileChangeDisplayDiff(fileSuccess)
         const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent)
         const firstChangedLine = typeof fileSuccess.firstChangedLine === 'number' ? fileSuccess.firstChangedLine : undefined
-        addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine })
+        addFile({
+          path,
+          ...(projectPath ? { projectPath } : {}),
+          additions,
+          deletions,
+          displayDiffContent,
+          diffContent,
+          firstChangedLine,
+        }, authoritative)
       })
       return
     }
+
+    if (Array.isArray(success.files)) return
 
     const path = getFileChangePath(args, success, toolIndex)
     const diffContent = getFileChangeDiff(success, args, streamingOutput)
     const displayDiffContent = getFileChangeDisplayDiff(success)
     const { additions, deletions } = getFileChangeLines(success, diffContent)
     const firstChangedLine = typeof success.firstChangedLine === 'number' ? success.firstChangedLine : undefined
-    addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine })
+    addFile({
+      path,
+      ...(projectPath ? { projectPath } : {}),
+      additions,
+      deletions,
+      displayDiffContent,
+      diffContent,
+      firstChangedLine,
+    }, authoritative)
   })
 
-  return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0)
+  return Array.from(byPath.values(), ({ file }) => file).filter((file) => file.path.trim().length > 0)
 }
 
 function pluralFiles(count: number): string {
@@ -1123,10 +1227,7 @@ const FILE_CHANGE_SUMMARY_VISIBLE_LIMIT = 3
 const FILE_CHANGE_SUMMARY_EXPAND_TRANSITION = { duration: 0.15, ease: 'easeOut' } as const
 
 const FileDeltaText: React.FC<{ additions?: number; deletions?: number }> = ({ additions = 0, deletions = 0 }) => (
-  <span className="inline-flex shrink-0 items-center gap-1 font-normal tabular-nums">
-    <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
-    <span className="text-red-500 dark:text-red-400">-{deletions}</span>
-  </span>
+  <RollingDiffStats linesAdded={additions} linesRemoved={deletions} className="font-normal" />
 )
 
 const FileChangesSummaryCard: React.FC<{
@@ -1213,7 +1314,7 @@ const FileChangesSummaryCard: React.FC<{
 
   const renderFileRow = (file: ChatFileChangeSummaryFile, showDivider: boolean) => (
     <div
-      key={file.path}
+      key={`${file.projectPath ?? ''}\0${file.path}`}
       className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}
     >
       <button
@@ -1337,7 +1438,7 @@ const FileChangesSummaryCard: React.FC<{
 
 type WorkDisclosureSegment =
   | { kind: 'work'; key: string; node: React.ReactNode }
-  | { kind: 'pinned'; key: string; node: React.ReactNode }
+  | { kind: 'pinned'; key: string; node: React.ReactNode; className?: string }
 
 const WorkedActivityDisclosure: React.FC<{
   workItems: AgentEventItem[]
@@ -1465,13 +1566,16 @@ const WorkedActivityDisclosure: React.FC<{
       )}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer
-          (shared toggle); pinned segments — the steer user bubbles — stay
-          top-level and visible even when the work collapses, so a steer reads as
-          an inline message within one continuous "Worked for Xs" region (the
-          Codex steering model: an "invisible" continuation tied to one header). */}
+          (shared toggle); pinned segments — steer bubbles and their steering
+          boundary labels — stay visible, so the boundary always sits between
+          the user message and the disclosure's footer divider. */}
       {segments.map((segment) =>
         segment.kind === 'pinned' ? (
-          <div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
+          <div
+            key={segment.key}
+            data-streaming-style-part="worked-disclosure-pinned"
+            className={segment.className}
+          >
             {segment.node}
           </div>
         ) : (
@@ -1661,7 +1765,6 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   visualStyle,
   onUndoFileChanges,
   onReviewFileChanges,
-  onStopBackgroundTask,
   fileChangeSummaryActionsDisabled,
   scrollContainerRef,
   stickyMask,
@@ -1680,7 +1783,6 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   visualStyle: 'default' | 'inline-start'
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
-  onStopBackgroundTask?: BackgroundTaskStopHandler
   fileChangeSummaryActionsDisabled?: boolean
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
   stickyMask: StickyTranscriptMask | null
@@ -1693,7 +1795,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   timeLabel?: string | null
   suppressCopyHistoryButton?: boolean
 }) {
-  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, agentRunEntries } = React.useContext(AgentStreamingContext)
+  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext)
 
   const itemCount = item.entry.items.length
   const itemKey = `agent-${item.entry.key}`
@@ -1800,10 +1902,11 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
           !isFinalAssistantText &&
           !isPlanDocumentItem(orderedAgentItem) &&
           !isCompactionToolItem(orderedAgentItem) &&
-          // The steering notice collapses into "Worked for Xs" like a tool call;
+          // Steering and reconnect notices belong to the active work region;
           // other status notices (stopped, provider-backoff) stay top-level.
           (!isTranscriptStatusItem(orderedAgentItem) ||
-            isSteeringTranscriptStatusItem(orderedAgentItem)),
+            isSteeringTranscriptStatusItem(orderedAgentItem) ||
+            isReconnectTranscriptStatusItem(orderedAgentItem)),
       })
     }
   }
@@ -1815,8 +1918,12 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const hasCompactionBoundary = finalEntries.some(
     (entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem),
   )
-  const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items])
-  const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0
+  const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items])
+  const hasCodexFileChange = React.useMemo(
+    () => collectFileChangeTools(item.entry.items).some((tool) => tool.toolName?.toLowerCase() === 'codexapplypatch'),
+    [item.entry.items],
+  )
+  const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0 && !hasCodexFileChange
 
   React.useEffect(() => {
     if (!isLastAgentRun && fileChanges.length === 0) return
@@ -1852,30 +1959,6 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     reviewSummaryAvailable,
   ])
 
-  // Session-scoped: a daemon launched three turns ago still belongs at the
-  // tail of the conversation, so the strip scans every run and renders only
-  // on the last one, once the turn has ended (mid-stream, the live task rows
-  // in the work block already show this work).
-  const runningBackgroundTasks = React.useMemo(
-    () => (isLastAgentRun && !isStreaming ? collectRunningBackgroundTasks(agentRunEntries) : []),
-    [agentRunEntries, isLastAgentRun, isStreaming],
-  )
-  const backgroundTasksStrip = runningBackgroundTasks.length > 0
-    ? (
-        <div
-          key={`${itemKey}-background-tasks`}
-          className={clsx(
-            visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
-            'pb-1 pt-1',
-            dimmedClasses,
-          )}
-          style={dimmedStyle}
-        >
-          <BackgroundTasksStrip tasks={runningBackgroundTasks} onStopTask={onStopBackgroundTask} />
-        </div>
-      )
-    : null
-
   const fileChangeSummary = reviewSummaryAvailable
     ? (
         <div
@@ -1902,6 +1985,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   type PendingWorkSegment =
     | { kind: 'work'; entry: (typeof renderedEntries)[number] }
     | { kind: 'pinned'; key: string; node: React.ReactNode }
+    | { kind: 'boundary'; entry: (typeof renderedEntries)[number] }
   const pendingSegments: PendingWorkSegment[] = []
   let workBlockIndex = 0
   let nextIntraTurnUserEntryIndex = 0
@@ -1912,10 +1996,11 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const flushWorkEntries = (hasFollowingContent: boolean) => {
     if (pendingSegments.length === 0) return
     const segs = pendingSegments.splice(0, pendingSegments.length)
-    const workEntriesInBlock = segs.flatMap((seg) => (seg.kind === 'work' ? [seg.entry] : []))
+    const workEntriesInBlock = segs.flatMap((seg) =>
+      seg.kind === 'work' || seg.kind === 'boundary' ? [seg.entry] : [])
 
     if (workEntriesInBlock.length === 0) {
-      // Only pinned steer bubbles accumulated (no work yet) — render top-level.
+      // Only pinned transition content accumulated (no work yet) — render top-level.
       for (const seg of segs) {
         if (seg.kind === 'pinned') {
           renderedItems.push(seg.node)
@@ -1938,8 +2023,8 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem))
     const isActiveWorkBlock = isStreaming && isLastAgentRun && (containsLastWorkEntry || blockHasLiveToolChild)
 
-    // Coalesce consecutive work entries into one collapsible body; a pinned steer
-    // bubble breaks the run but keeps the single shared header/toggle.
+    // Coalesce consecutive work entries into one collapsible body; pinned
+    // transition content breaks the body run but keeps one shared header/toggle.
     const disclosureSegments: WorkDisclosureSegment[] = []
     let workRun: typeof workEntriesInBlock = []
     const flushWorkRun = () => {
@@ -1956,7 +2041,16 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         workRun.push(seg.entry)
       } else {
         flushWorkRun()
-        disclosureSegments.push({ kind: 'pinned', key: seg.key, node: seg.node })
+        disclosureSegments.push(seg.kind === 'boundary'
+          ? {
+              kind: 'pinned',
+              key: `boundary-${seg.entry.key}`,
+              node: seg.entry.content,
+              // The disclosure shell already supplies the transcript inset;
+              // cancel the boundary item's nested AgentItemContentShell inset.
+              className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+            }
+          : { kind: 'pinned', key: seg.key, node: seg.node })
       }
     }
     flushWorkRun()
@@ -2015,10 +2109,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     return entry
   }
 
-  // Codex steering model: the steer user bubble is pinned inline (always visible)
-  // right before its "Steered conversation" notice, inside one continuous work
-  // region — the notice + surrounding tools collapse into "Worked for Xs" while
-  // the bubble stays top-level.
+  // Pin status rows that mark an in-progress transition inside one continuous
+  // work region. Steering additionally pins its user bubble; reconnecting stays
+  // visible while the surrounding tool activity shares one Working/Worked
+  // header and timer.
   for (const entry of renderedEntries) {
     if (entry.isWorkItem) {
       if (isSteeringTranscriptStatusItem(entry.agentItem)) {
@@ -2030,6 +2124,12 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
             node: renderIntraTurnUserEntry(bubble),
           })
         }
+        pendingSegments.push({ kind: 'boundary', entry })
+        continue
+      }
+      if (isReconnectTranscriptStatusItem(entry.agentItem)) {
+        pendingSegments.push({ kind: 'boundary', entry })
+        continue
       }
       pendingSegments.push({ kind: 'work', entry })
       continue
@@ -2040,15 +2140,11 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     lastRenderedContentKind = 'agent'
   }
 
-  flushWorkEntries(Boolean(fileChangeSummary) || Boolean(backgroundTasksStrip))
+  flushWorkEntries(Boolean(fileChangeSummary))
   // Steer bubbles whose "Steered conversation" notice has not arrived yet
   // (optimistic, pre-round-trip) render top-level at the tail.
   while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
     renderNextIntraTurnUserEntry()
-  }
-  if (backgroundTasksStrip) {
-    renderedItems.push(backgroundTasksStrip)
-    lastRenderedContentKind = 'agent'
   }
   if (fileChangeSummary) {
     renderedItems.push(fileChangeSummary)
@@ -2117,7 +2213,6 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   animateUserMessageEntrance: boolean
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
-  onStopBackgroundTask?: BackgroundTaskStopHandler
   fileChangeSummaryActionsDisabled?: boolean
   suppressAgentRunCopyButton: boolean
   onTurnGroupMeasuredHeightChange: (key: string, height: number) => void
@@ -2217,7 +2312,6 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   animateUserMessageEntrance,
   onUndoFileChanges,
   onReviewFileChanges,
-  onStopBackgroundTask,
   fileChangeSummaryActionsDisabled,
   suppressAgentRunCopyButton,
   onTurnGroupMeasuredHeightChange,
@@ -2414,7 +2508,6 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
           stickyMask={stickyMask}
           onUndoFileChanges={onUndoFileChanges}
           onReviewFileChanges={onReviewFileChanges}
-          onStopBackgroundTask={onStopBackgroundTask}
           fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
           renderAgentItem={renderAgentItem}
           intraTurnUserEntries={group.intraTurnUserEntries}
@@ -2461,7 +2554,6 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
     prev.onUndoFileChanges === next.onUndoFileChanges &&
     prev.onReviewFileChanges === next.onReviewFileChanges &&
-    prev.onStopBackgroundTask === next.onStopBackgroundTask &&
     prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
     prev.suppressAgentRunCopyButton === next.suppressAgentRunCopyButton &&
     prev.onTurnGroupMeasuredHeightChange === next.onTurnGroupMeasuredHeightChange &&
@@ -2597,7 +2689,6 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   onEditingStateChange,
   onUndoFileChanges,
   onReviewFileChanges,
-  onStopBackgroundTask,
   fileChangeSummaryActionsDisabled = false,
   renderWindow,
   deferHistoricalAgentContent,
@@ -2775,7 +2866,11 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
 
     return {
       groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
-      groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
+      groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(
+        entry.origin === 'agent'
+          ? entry.parentTurnIndex ?? entry.turnIndex
+          : entry.turnIndex,
+      )),
       hiddenTurnGroupCount: topLevelUserEntries.length - renderedTopLevelEntries.length,
       hiddenTurnGroupKeys: hiddenTopLevelEntries.map((entry) => entry.key),
     }
@@ -2875,11 +2970,26 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
           intraTurnUserEntries: intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? [],
         })
       } else if (item.kind === 'agent') {
+        const targetTurnIndex = item.entry.origin === 'agent'
+          ? item.entry.parentTurnIndex
+          : item.entry.turnIndex
         let existingGroup: TurnGroup<TUser> | undefined
-        for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
-          if (groups[groupIndex].userEntry.turnIndex === item.entry.turnIndex) {
-            existingGroup = groups[groupIndex]
-            break
+        if (targetTurnIndex !== undefined) {
+          for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+            if (groups[groupIndex].userEntry.turnIndex === targetTurnIndex) {
+              existingGroup = groups[groupIndex]
+              break
+            }
+          }
+        }
+        // Older journaled agent turns predate parentTurnIndex. They still belong
+        // to the latest user turn before their own synthetic turn index.
+        if (!existingGroup && item.entry.origin === 'agent') {
+          for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+            if (groups[groupIndex].userEntry.turnIndex < item.entry.turnIndex) {
+              existingGroup = groups[groupIndex]
+              break
+            }
           }
         }
         if (existingGroup) {
@@ -3604,7 +3714,6 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
                               onUndoFileChanges={onUndoFileChanges}
                               onReviewFileChanges={onReviewFileChanges}
-                              onStopBackgroundTask={onStopBackgroundTask}
                               fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
                               suppressAgentRunCopyButton={suppressAgentRunCopyButton}
                               onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange}

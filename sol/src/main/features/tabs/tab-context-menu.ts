@@ -1,7 +1,14 @@
 import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 
-import { BrowserWindow, Menu, ipcMain, shell, type MenuItemConstructorOptions } from 'electron'
+import {
+  BrowserWindow,
+  Menu,
+  ipcMain,
+  nativeImage,
+  shell,
+  type MenuItemConstructorOptions,
+} from 'electron'
 
 import {
   TAB_CONTEXT_MENU_SHOW_CHANNEL,
@@ -40,10 +47,34 @@ function pushSeparatorIfNeeded(items: MenuItemConstructorOptions[]): void {
   items.push({ type: 'separator' })
 }
 
-function reopenClosedEntryLabel(type: TabContextMenuShowRequest['recentlyClosedEntryType']): string {
-  if (type === 'tabGroup') return 'Reopen Closed Group'
-  if (type === 'window') return 'Reopen Closed Window'
-  return 'Reopen Closed Tab'
+function shortcutItem(
+  item: MenuItemConstructorOptions,
+  accelerator: string,
+): MenuItemConstructorOptions {
+  return {
+    ...item,
+    accelerator,
+    registerAccelerator: false,
+  }
+}
+
+const GROUP_COLOR_HEX: Record<string, string> = {
+  blue: '#3478f6',
+  cyan: '#32ade6',
+  gray: '#8e8e93',
+  green: '#30d158',
+  orange: '#ff9f0a',
+  pink: '#ff375f',
+  purple: '#bf5af2',
+  red: '#ff453a',
+  yellow: '#ffd60a',
+}
+
+function groupMenuIcon(color: string | undefined) {
+  const normalized = color?.trim().toLowerCase() ?? ''
+  const fill = GROUP_COLOR_HEX[normalized] ?? (/^#[0-9a-f]{6}$/i.test(normalized) ? normalized : '#1c1c1e')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="${fill}"/></svg>`
+  return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`)
 }
 
 export function registerTabContextMenuHandlers(): void {
@@ -61,8 +92,6 @@ export function registerTabContextMenuHandlers(): void {
       const availableGroups = (request.groups ?? []).filter((group) => {
         return group.id && group.id !== request.groupId
       })
-      const savedGroupId = request.savedGroupId?.trim() || undefined
-
       const response = await new Promise<TabContextMenuShowResponse>((resolve) => {
         const items: MenuItemConstructorOptions[] = []
         const resolveAction = (action: TabContextMenuAction) => resolve({ action })
@@ -79,26 +108,6 @@ export function registerTabContextMenuHandlers(): void {
           }
           resolveAction(action)
         }
-        const resolveGroupMuteAction = (muted: boolean) => {
-          const action = muted ? 'mute-group' : 'unmute-group'
-          const mutableWindow = sourceWindow as BrowserWindowWithTabMute
-          const groupTabIds = request.groupTabIds ?? []
-          if (
-            groupTabIds.length > 0 &&
-            typeof mutableWindow.setBrowserTabMuted === 'function'
-          ) {
-            let handled = false
-            for (const tabId of groupTabIds) {
-              handled = Boolean(mutableWindow.setBrowserTabMuted(tabId, muted)) || handled
-            }
-            if (handled) {
-              resolve({ action, handledInMain: true })
-              return
-            }
-          }
-          resolveAction(action)
-        }
-
         if (request.sectionId) {
           items.push({
             label: 'New Worktree',
@@ -115,80 +124,43 @@ export function registerTabContextMenuHandlers(): void {
             enabled: request.canCloseProjectSection !== false,
             click: () => resolveAction('close-project-section'),
           })
+        } else if (request.context === 'sidebar-background') {
+          items.push(shortcutItem({
+            label: 'New tab',
+            click: () => resolveAction('new-tab'),
+          }, 'CommandOrControl+T'))
+          items.push(shortcutItem({
+            label: 'Reopen closed tab',
+            enabled: request.canReopenClosedEntry === true,
+            click: () => resolveAction('reopen-closed-tab'),
+          }, 'CommandOrControl+Shift+T'))
+          items.push({
+            label: 'New group',
+            click: () => resolveAction('new-group'),
+          })
+          pushSeparatorIfNeeded(items)
+          items.push(shortcutItem({
+            label: 'Enter focus mode',
+            click: () => resolveAction('enter-focus-mode'),
+          }, 'CommandOrControl+S'))
         } else if (request.tabId !== undefined) {
           items.push({
-            label: 'New Tab',
-            click: () => resolveAction('new-tab'),
-          })
-          items.push({
-            label: 'New Tab to the Right',
-            click: () => resolveAction('new-tab-to-right'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Move Left',
-            enabled: request.canMoveTabLeft === true,
-            click: () => resolveAction('move-tab-left'),
-          })
-          items.push({
-            label: 'Move Right',
-            enabled: request.canMoveTabRight === true,
-            click: () => resolveAction('move-tab-right'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Add Right Split',
-            click: () => resolveAction('add-right-split'),
-          })
-          items.push({
-            label: 'Add Left Split',
-            click: () => resolveAction('add-left-split'),
-          })
-          if (request.canSeparateTabFromSplit === true) {
-            pushSeparatorIfNeeded(items)
-            items.push({
-              label: 'Separate Tab from Split',
-              click: () => resolveAction('separate-tab-from-split'),
-            })
-          }
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Reload Tab',
-            click: () => resolveAction('reload-tab'),
-          })
-          items.push({
-            label: 'Duplicate Tab',
-            click: () => resolveAction('duplicate-tab'),
-          })
-          if (request.canRenameTab === true) {
-            items.push({
-              label: 'Rename Tab',
-              click: () => resolveAction('rename-tab'),
-            })
-          }
-          items.push({
-            label: request.tabBookmarked ? 'Edit Bookmark...' : 'Bookmark Tab...',
-            enabled: request.tabBookmarkable === true,
-            click: () => resolveAction('bookmark-tab'),
-          })
-          items.push({
-            label: 'Copy URL',
-            click: () => resolveAction('copy-tab-url'),
-          })
-          items.push({
-            label: request.tabMuted ? 'Unmute Tab' : 'Mute Tab',
-            click: () => resolveMuteAction(request.tabMuted !== true),
-          })
-          if (request.tabMediaCapture === true) {
-            items.push({
-              label: 'Stop Sharing',
-              click: () => resolveAction('stop-media-capture'),
-            })
-          }
-          items.push({
-            label: request.tabPinned ? 'Unpin Tab' : 'Pin Tab',
+            label: request.tabPinned ? 'Unpin' : 'Pin',
             enabled: request.canPinTab !== false,
             click: () => resolveAction(request.tabPinned ? 'unpin-tab' : 'pin-tab'),
+          })
+          pushSeparatorIfNeeded(items)
+          items.push({
+            label: 'Chat With This Tab',
+            click: () => resolveAction('chat-with-tab'),
+          })
+          items.push({
+            label: 'Open as Split',
+            click: () => resolveAction('open-as-split'),
+          })
+          items.push({
+            label: 'Duplicate',
+            click: () => resolveAction('duplicate-tab'),
           })
           pushSeparatorIfNeeded(items)
           items.push({
@@ -197,8 +169,9 @@ export function registerTabContextMenuHandlers(): void {
           })
           if (availableGroups.length > 0) {
             items.push({
-              label: 'Add Tab to Group',
+              label: 'Move to Group',
               submenu: availableGroups.map((group) => ({
+                icon: groupMenuIcon(group.color),
                 label: group.name?.trim() || 'Untitled Group',
                 click: () => resolve({
                   action: 'add-tab-to-group',
@@ -207,103 +180,106 @@ export function registerTabContextMenuHandlers(): void {
               })),
             })
           }
-        }
-
-        if (finderTargetPath) {
+          items.push({
+            label: 'Move to Window',
+            submenu: [{
+              label: 'New Window',
+              click: () => resolveAction('move-tab-to-new-window'),
+            }],
+          })
+          pushSeparatorIfNeeded(items)
+          items.push(shortcutItem({
+            label: 'Add to Bookmarks...',
+            enabled: request.tabBookmarkable === true,
+            click: () => resolveAction('bookmark-tab'),
+          }, 'CommandOrControl+D'))
+          const bookmarkFolders = request.bookmarkFolders ?? []
+          items.push({
+            label: 'Add Bookmark to Folder',
+            enabled: request.tabBookmarkable === true && bookmarkFolders.length > 0,
+            submenu: bookmarkFolders.map((folder) => ({
+              label: folder.name?.trim() || 'Untitled Folder',
+              click: () => resolve({
+                action: 'bookmark-tab-in-folder',
+                targetBookmarkFolderId: folder.id,
+              }),
+            })),
+          })
+          pushSeparatorIfNeeded(items)
+          items.push(shortcutItem({
+            label: 'Copy Link',
+            click: () => resolveAction('copy-tab-url'),
+          }, 'CommandOrControl+Shift+C'))
           pushSeparatorIfNeeded(items)
           items.push({
-            label: 'Open in Finder',
-            click: () => {
-              openFinderPath(finderTargetPath)
-              resolve({ action: 'open-in-finder', handledInMain: true })
-            },
+            label: 'Rename...',
+            enabled: request.canRenameTab !== false,
+            click: () => resolveAction('rename-tab'),
+          })
+          items.push({
+            label: request.tabMuted ? 'Unmute' : 'Mute',
+            click: () => resolveMuteAction(request.tabMuted !== true),
           })
         }
 
-        if (request.groupId && request.canPinGroup) {
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: request.groupPinned ? 'Unpin Group' : 'Pin Group',
-            click: () => resolveAction(request.groupPinned ? 'unpin-group' : 'pin-group'),
-          })
-        }
-
-        if (request.groupId) {
-          const groupEditItems: MenuItemConstructorOptions[] = []
-          groupEditItems.push({
+        if (request.groupId && request.tabId === undefined) {
+          items.push(shortcutItem({
             label: 'New Tab in Group',
             click: () => resolveAction('new-tab-in-group'),
-          })
-          if (request.canCreateWorktree) {
-            groupEditItems.push({
-              label: 'Create Worktree',
-              click: () => resolveAction('create-worktree'),
-            })
-          }
+          }, 'CommandOrControl+N'))
+
+          pushSeparatorIfNeeded(items)
           if (request.canRenameGroup) {
-            groupEditItems.push({
+            items.push({
               label: 'Rename Group',
               click: () => resolveAction('rename-group'),
             })
           }
-          groupEditItems.push({
-            label: savedGroupId ? 'Unsave Group' : 'Save Group',
-            enabled: Boolean(savedGroupId) || request.canSaveGroup === true,
-            click: () => {
-              if (savedGroupId) {
-                resolve({
-                  action: 'remove-saved-group',
-                  targetSavedGroupId: savedGroupId,
-                })
-                return
-              }
-              resolveAction('save-group')
-            },
-          })
-          if (request.groupTabIds?.length) {
-            groupEditItems.push({
-              label: request.groupMuted ? 'Unmute Group' : 'Mute Group',
-              click: () => resolveGroupMuteAction(request.groupMuted !== true),
-            })
-          }
-          if (request.tabId === undefined && request.groupMediaCapture === true) {
-            groupEditItems.push({
-              label: 'Stop Sharing',
-              click: () => resolveAction('stop-media-capture'),
-            })
-          }
-          groupEditItems.push({
-            label: request.groupCollapsed ? 'Expand Group' : 'Collapse Group',
-            click: () => resolveAction('toggle-group-collapsed'),
-          })
-          groupEditItems.push({
-            label: 'Move Group Left',
-            enabled: request.canMoveGroupLeft === true,
-            click: () => resolveAction('move-group-left'),
-          })
-          groupEditItems.push({
-            label: 'Move Group Right',
-            enabled: request.canMoveGroupRight === true,
-            click: () => resolveAction('move-group-right'),
-          })
-          if (request.tabId !== undefined && request.canUngroupTab) {
-            groupEditItems.push({
-              label: 'Ungroup Tab',
-              click: () => resolveAction('ungroup-tab'),
+          if (request.canPinGroup) {
+            items.push({
+              label: request.groupPinned ? 'Unpin Group' : 'Pin Group',
+              click: () => resolveAction(request.groupPinned ? 'unpin-group' : 'pin-group'),
             })
           }
           if (request.groupTabIds?.length) {
-            groupEditItems.push({
+            items.push({
               label: 'Ungroup',
               click: () => resolveAction('ungroup-group'),
             })
           }
 
-          if (groupEditItems.length > 0) {
+          if (finderTargetPath || request.canCreateWorktree || request.canDeleteWorktree) {
             pushSeparatorIfNeeded(items)
-            items.push(...groupEditItems)
+          }
+          if (finderTargetPath) {
+            items.push({
+              label: 'Open in Finder',
+              click: () => {
+                openFinderPath(finderTargetPath)
+                resolve({ action: 'open-in-finder', handledInMain: true })
+              },
+            })
+          }
+          if (request.canCreateWorktree) {
+            items.push({
+              label: 'Create Worktree',
+              click: () => resolveAction('create-worktree'),
+            })
+          }
+          if (request.canDeleteWorktree) {
+            items.push({
+              label: 'Delete Worktree...',
+              click: () => resolveAction('delete-worktree'),
+            })
           }
 
+          if (request.groupMediaCapture === true) {
+            pushSeparatorIfNeeded(items)
+            items.push({
+              label: 'Stop Sharing',
+              click: () => resolveAction('stop-media-capture'),
+            })
+          }
           if (request.canDeleteGroup) {
             pushSeparatorIfNeeded(items)
             items.push({
@@ -311,50 +287,21 @@ export function registerTabContextMenuHandlers(): void {
               click: () => resolveAction('close-group'),
             })
           }
-          if (request.canDeleteWorktree) {
-            pushSeparatorIfNeeded(items)
-            items.push({
-              label: 'Delete Worktree…',
-              click: () => resolveAction('delete-worktree'),
-            })
-          }
-          if (request.tabId === undefined) {
-            items.push({
-              label: 'Close Other Tabs',
-              enabled: request.canCloseTabsOutsideGroup === true,
-              click: () => resolveAction('close-other-tabs'),
-            })
-            items.push({
-              label: 'Close Tabs to the Right',
-              enabled: request.canCloseTabsToRightOfGroup === true,
-              click: () => resolveAction('close-tabs-to-right'),
-            })
-            items.push({
-              label: reopenClosedEntryLabel(request.recentlyClosedEntryType),
-              enabled: request.canReopenClosedEntry === true,
-              click: () => resolveAction('reopen-closed-tab'),
-            })
-          }
         }
 
         if (request.tabId !== undefined) {
           pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Close Tab',
+          items.push(shortcutItem({
+            label: 'Close',
             click: () => resolveAction('close-tab'),
-          })
+          }, 'CommandOrControl+W'))
           items.push({
             label: 'Close Other Tabs',
             click: () => resolveAction('close-other-tabs'),
           })
           items.push({
-            label: 'Close Tabs to the Right',
+            label: 'Close Tabs Below',
             click: () => resolveAction('close-tabs-to-right'),
-          })
-          items.push({
-            label: reopenClosedEntryLabel(request.recentlyClosedEntryType),
-            enabled: request.canReopenClosedEntry === true,
-            click: () => resolveAction('reopen-closed-tab'),
           })
         }
 

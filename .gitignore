@@ -9,6 +9,7 @@ dist/
 out/
 .next/
 build/
+/sol/dist-local-*/
 
 # Agent-harness run artifacts (large, generated locally; ~10GB)
 tools/agent-harness/artifacts/
@@ -24,6 +25,7 @@ tools/agent-harness/artifacts/
 .npmrc.local
 .electron-local.mk
 .inspector-electron.mk
+.electron-build/
 
 # OS files
 .DS_Store
@@ -45,14 +47,38 @@ Thumbs.db
 !.agents/skills/sol-local-electron/**
 !.agents/skills/electron-fork-release/
 !.agents/skills/electron-fork-release/**
+!.agents/skills/electron-gcp-rbe-release/
+!.agents/skills/electron-gcp-rbe-release/**
+!.agents/skills/electron-fork-operating-model-resolver/
+!.agents/skills/electron-fork-operating-model-resolver/**
 !.agents/skills/sol-native-tabs/
 !.agents/skills/sol-native-tabs/**
 !.agents/skills/sol-contentview-overlays/
 !.agents/skills/sol-contentview-overlays/**
 !.agents/skills/sol-chat-surface-bindings/
 !.agents/skills/sol-chat-surface-bindings/**
+!.agents/skills/sol-newtab-presentation-prewarm-resolver/
+!.agents/skills/sol-newtab-presentation-prewarm-resolver/**
+!.agents/skills/sol-packaged-chat-newtab-resolver/
+!.agents/skills/sol-packaged-chat-newtab-resolver/**
+!.agents/skills/sol-native-tab-mutation-performance-resolver/
+!.agents/skills/sol-native-tab-mutation-performance-resolver/**
+!.agents/skills/sol-new-window-tab-creation-resolver/
+!.agents/skills/sol-new-window-tab-creation-resolver/**
 !.agents/skills/sol-agent-harnesses/
 !.agents/skills/sol-agent-harnesses/**
+!.agents/skills/macos-isolated-drag-capture/
+!.agents/skills/macos-isolated-drag-capture/**
+!.agents/skills/macos-tab-sidebar-correlated-capture/
+!.agents/skills/macos-tab-sidebar-correlated-capture/**
+!.agents/skills/macos-virtual-display-lab/
+!.agents/skills/macos-virtual-display-lab/**
+!.agents/skills/sol-tab-interaction-bug-resolver/
+!.agents/skills/sol-tab-interaction-bug-resolver/**
+!.agents/skills/sol-tabstrip-migration-resolver/
+!.agents/skills/sol-tabstrip-migration-resolver/**
+!.agents/skills/sol-omnibox-parity-port-resolver/
+!.agents/skills/sol-omnibox-parity-port-resolver/**
 .claude/
 .codex/
 .gemini/

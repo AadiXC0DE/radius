@@ -23,6 +23,18 @@ const chatBranchDropdownPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-branch-dropdown.tsx',
 )
+const projectGitBranchMenuPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/project-git/components/project-git-branch-menu.tsx',
+)
+const nativeTooltipPath = join(
+  import.meta.dirname,
+  '../../src/renderer/components/native-tooltip.tsx',
+)
+const projectGitBranchMenuPortalPath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/newtab/components/project-git-branch-menu-portal.tsx',
+)
 const chatSurfaceHelpersPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.helpers.ts',
@@ -38,6 +50,10 @@ const newtabPagePath = join(
 const chatInternalPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/chat/main.tsx',
+)
+const chatBootShellPath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/chat/boot-shell.ts',
 )
 const splitCellPath = join(
   import.meta.dirname,
@@ -63,6 +79,10 @@ const permissionSelectorPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/composer/PermissionSelector.tsx',
 )
+const chatInputPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/ChatInput.tsx',
+)
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const [source, inputFrameHeightVarSource, cssSource] = await Promise.all([
@@ -75,16 +95,6 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
     source,
     /const inputFrameClassName = isFullscreen\s+\? `pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 \$\{compactInputGap \? 'pt-1' : 'pt-4'\}`\s+: 'relative w-full shrink-0'/,
     'fullscreen should float the input frame with transparent top padding while docked stays full-width',
-  )
-  assert.match(
-    source,
-    /data-chat-input-frame-underlay=""/,
-    'fullscreen should render an opaque underlay below the composer top edge',
-  )
-  assert.match(
-    source,
-    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#000000\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
-    'the fullscreen input underlay should match the composer width, keep the scrollbar lane visible, and start below the frame top padding',
   )
   assert.match(
     source,
@@ -133,9 +143,23 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
 })
 
-test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
-  const [layoutSource, shellSource, helpersSource, cssSource] = await Promise.all([
+test('fullscreen composers do not mask transcript content with an opaque underlay', async () => {
+  const [layoutSource, bootShellSource] = await Promise.all([
     readFile(layoutPath, 'utf8'),
+    readFile(chatBootShellPath, 'utf8'),
+  ])
+
+  for (const source of [layoutSource, bootShellSource]) {
+    assert.doesNotMatch(
+      source,
+      /data-chat-input-frame-underlay/,
+      'fullscreen should not paint an opaque composer underlay over transcript content',
+    )
+  }
+})
+
+test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
+  const [shellSource, helpersSource, cssSource] = await Promise.all([
     readFile(chatPageShellPath, 'utf8'),
     readFile(chatSurfaceHelpersPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
@@ -145,11 +169,6 @@ test('fullscreen chat dark mode uses a black canvas with the lighter composer su
     shellSource,
     /className=\{`relative h-full w-full overflow-hidden bg-\[#fffefe\] dark:bg-\[#000000\]/,
     'ChatPageShell should use a black dark-mode canvas',
-  )
-  assert.match(
-    layoutSource,
-    /dark:bg-\[#000000\]/,
-    'the fullscreen input underlay should not reintroduce the old tinted dark canvas',
   )
   assert.match(
     helpersSource,
@@ -432,6 +451,27 @@ test('fullscreen chat keeps branch row compact below the composer', async () => 
   )
 })
 
+test('branch picker stays above queued composer messages', async () => {
+  const [css, chatInputSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatInputPath, 'utf8'),
+  ])
+
+  const branchLayer = css.match(
+    /\.browser-shell-chat-branch\s*\{[^}]*z-index:\s*(\d+);/s,
+  )?.[1]
+  const queuedMessagesLayer = chatInputSource.match(
+    /pointer-events-auto absolute bottom-full left-0 right-0 z-(\d+) px-2/,
+  )?.[1]
+
+  assert.ok(branchLayer, 'branch row should define a stacking layer')
+  assert.ok(queuedMessagesLayer, 'queued messages should define a stacking layer')
+  assert.ok(
+    Number(branchLayer) > Number(queuedMessagesLayer),
+    'branch menu stacking context should stay above queued messages',
+  )
+})
+
 test('fullscreen chat branch shortcut copies the branch and bumps the toast', async () => {
   const [appSource, branchSource, chatSurfaceSource, css] = await Promise.all([
     readFile(appPath, 'utf8'),
@@ -596,6 +636,103 @@ test('internal start-chat permissions menu stacks above project controls without
     css,
     /\.newtab-controls\[data-permission-menu-open='true'\]/,
     'the project controls should not disappear when the permissions menu opens',
+  )
+})
+
+test('branch pickers cap and reveal long branch names with matching tooltips', async () => {
+  const [
+    css,
+    chatPageSource,
+    newtabSource,
+    branchDropdownSource,
+    branchMenuSource,
+    nativeTooltipSource,
+  ] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatInternalPagePath, 'utf8'),
+    readFile(newtabPagePath, 'utf8'),
+    readFile(chatBranchDropdownPath, 'utf8'),
+    readFile(projectGitBranchMenuPath, 'utf8'),
+    readFile(nativeTooltipPath, 'utf8'),
+  ])
+
+  assert.match(
+    chatPageSource,
+    /className="newtab-bottom-control newtab-branch-control"/,
+    'the internal chat start composer should opt its branch trigger into the width cap',
+  )
+  assert.match(
+    newtabSource,
+    /className="newtab-bottom-control newtab-branch-control"/,
+    'the newtab composer should opt its branch trigger into the width cap',
+  )
+  assert.match(
+    css,
+    /\.newtab-branch-control\s*\{[^}]*max-width:\s*min\(220px, 100%\);/s,
+    'long branch names should not stretch the picker beyond the shared chat branch width',
+  )
+  assert.match(
+    css,
+    /\.browser-shell-chat-branch-trigger\s*\{[^}]*max-width:\s*min\(220px, 100%\);/s,
+    'the shared chat branch trigger should use the same tighter width cap',
+  )
+  assert.match(
+    css,
+    /\.newtab-bottom-control > span\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s,
+    'capped branch names should render with an ellipsis',
+  )
+  assert.match(
+    chatPageSource,
+    /<Tooltip[\s\S]*?title=\{branchTriggerLabel\}[\s\S]*?anchorRef=\{branchTriggerRef\}[\s\S]*?placement="above"[\s\S]*?wrapLongTitle[\s\S]*?ref=\{branchTriggerRef\}[\s\S]*?className="newtab-bottom-control newtab-branch-control"/,
+    'the internal start-chat branch trigger should reveal its full label above the control',
+  )
+  assert.match(
+    newtabSource,
+    /<Tooltip[\s\S]*?title=\{currentBranch\}[\s\S]*?anchorRef=\{branchTriggerRef\}[\s\S]*?placement="above"[\s\S]*?wrapLongTitle[\s\S]*?ref=\{branchTriggerRef\}[\s\S]*?className="newtab-bottom-control newtab-branch-control"/,
+    'the newtab branch trigger should reveal its full label above the control',
+  )
+  assert.match(
+    branchDropdownSource,
+    /const branchTriggerRef = React\.useRef<HTMLButtonElement \| null>\(null\)[\s\S]*?<Tooltip[\s\S]*?title=\{triggerLabel\}[\s\S]*?anchorRef=\{branchTriggerRef\}[\s\S]*?placement="above"[\s\S]*?wrapLongTitle[\s\S]*?ref=\{branchTriggerRef\}[\s\S]*?className="browser-shell-chat-branch-trigger"/,
+    'the shared chat branch trigger should use the same full-name tooltip',
+  )
+  assert.match(
+    branchMenuSource,
+    /<Tooltip[\s\S]*?key=\{branch\.name\}[\s\S]*?title=\{branch\.name\}[\s\S]*?placement="above"[\s\S]*?fullWidth[\s\S]*?wrapLongTitle[\s\S]*?wrapperRole="none"[\s\S]*?role="menuitemradio"/,
+    'every branch row in the popup should reveal the full branch name above the row',
+  )
+  assert.match(
+    nativeTooltipSource,
+    /anchorRef\?: React\.RefObject<HTMLElement \| null>[\s\S]*if \(document\.documentElement\.dataset\.page\) return false[\s\S]*const node = anchorRef\?\.current \?\? wrapperRef\.current[\s\S]*const centerX = rect\.left \+ rect\.width \/ 2[\s\S]*maxWidth: wrapLongTitle \? centeredMaxWidth : undefined[\s\S]*maxWidth:\s*wrapLongTitle \? fallbackTooltip\.maxWidth : 280[\s\S]*whiteSpace:\s*wrapLongTitle \? 'normal' : 'nowrap'[\s\S]*overflowWrap:\s*wrapLongTitle \? 'anywhere' : undefined/,
+    'long branch tooltip text should stay inside its fallback bubble and remain fully readable',
+  )
+})
+
+test('branch popup keeps a compact scrollable height', async () => {
+  const [css, portalSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(projectGitBranchMenuPortalPath, 'utf8'),
+  ])
+
+  assert.match(
+    portalSource,
+    /const DROPDOWN_MAX_HEIGHT = 280[\s\S]*const maxHeight = Math\.max\(72, Math\.min\(DROPDOWN_MAX_HEIGHT, availableHeight\)\)[\s\S]*maxHeight,/,
+    'the portalled branch popup should not grow to all available viewport space',
+  )
+  assert.match(
+    css,
+    /\.newtab-branch-menu\s*\{[^}]*max-height:\s*280px;/s,
+    'the internal-page branch popup should stay compact',
+  )
+  assert.match(
+    css,
+    /\.browser-shell-chat-branch-menu\s*\{[^}]*max-height:\s*280px;/s,
+    'the shared chat branch popup should use the same compact cap',
+  )
+  assert.match(
+    css,
+    /\.browser-shell-chat-branch-list\s*\{[^}]*max-height:\s*168px;/s,
+    'the shared branch list should scroll within the compact popup',
   )
 })
 

@@ -21,7 +21,22 @@
       "title": "Chat",
       "placements": ["tab", "split"],
       "restore": "restorable",
-      "requiredPermissions": ["sol.chat", "sol.terminal", "sol.workspace"]
+      "requiredPermissions": ["sol.chat", "sol.terminal", "sol.workspace"],
+      "webUiResource": {
+        "patterns": ["/chat"]
+      }
+    },
+    {
+      "name": "newtab",
+      "sourcePage": "newtab",
+      "path": "pages/newtab/index.html",
+      "title": "New Tab",
+      "placements": ["newtab", "tab", "split"],
+      "restore": "restorable",
+      "requiredPermissions": ["sol.chat", "sol.terminal", "sol.workspace"],
+      "webUiResource": {
+        "patterns": ["/newtab", "/new-tab-page"]
+      }
     },
     {
       "name": "terminal",
@@ -30,7 +45,10 @@
       "title": "Terminal",
       "placements": ["tab", "split", "dock", "popout"],
       "restore": "restorable",
-      "requiredPermissions": ["sol.terminal", "sol.workspace"]
+      "requiredPermissions": ["sol.terminal", "sol.workspace"],
+      "webUiResource": {
+        "patterns": ["/terminal"]
+      }
     },
     {
       "name": "diffs",
@@ -39,7 +57,10 @@
       "title": "Diffs",
       "placements": ["tab", "dock"],
       "restore": "restorable",
-      "requiredPermissions": ["sol.diffs", "sol.workspace"]
+      "requiredPermissions": ["sol.diffs", "sol.workspace"],
+      "webUiResource": {
+        "patterns": ["/diffs"]
+      }
     },
     {
       "name": "files",

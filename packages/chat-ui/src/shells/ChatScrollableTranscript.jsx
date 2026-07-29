@@ -14,7 +14,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
-import { BackgroundTasksStrip, collectRunningBackgroundTasks } from '../agent-items/BackgroundTasksStrip';
+import { RollingDiffStats } from '../components/RollingDiffStats';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
@@ -340,7 +340,40 @@ function getWorkTiming(items, isActive) {
     }
     return { startedAtMs, completedAtMs };
 }
+const TURN_WORKTREE_DIFF_TOOL_NAME = 'turnworktreediff';
+function isTurnWorktreeDiffTool(item) {
+    return item.toolName?.trim().toLowerCase() === TURN_WORKTREE_DIFF_TOOL_NAME;
+}
+/**
+ * TurnWorktreeDiff is turn-finalization metadata used to build the file summary.
+ * It arrives after the model's final assistant message, so rendering it as later
+ * work would demote that message into the collapsed "Worked" disclosure.
+ */
+function isTurnWorktreeDiffSnapshotSurface(item) {
+    if (item.kind === 'tool')
+        return isTurnWorktreeDiffTool(item);
+    if (item.kind === 'explore') {
+        return item.items.length > 0 && item.items.every(isTurnWorktreeDiffTool);
+    }
+    if (item.kind === 'interleaved-explore') {
+        let hasSnapshotTool = false;
+        for (const child of item.items) {
+            if (child.kind === 'thinking-segment') {
+                if (child.text.trim())
+                    return false;
+                continue;
+            }
+            if (!isTurnWorktreeDiffTool(child))
+                return false;
+            hasSnapshotTool = true;
+        }
+        return hasSnapshotTool;
+    }
+    return false;
+}
 function hasRenderableAgentItemSurface(item) {
+    if (isTurnWorktreeDiffSnapshotSurface(item))
+        return false;
     switch (item.kind) {
         case 'assistant':
             return item.text.trim().length > 0;
@@ -390,6 +423,11 @@ function isSteeringTranscriptStatusItem(item) {
         item.kind === 'system' &&
         (item.presentation === 'steering' || item.message.trim() === 'Steered conversation'));
 }
+function isReconnectTranscriptStatusItem(item) {
+    return (isTranscriptStatusItem(item) &&
+        item.kind === 'system' &&
+        item.presentation === 'reconnecting');
+}
 /**
  * Plan documents (plan-mode proposals) are turn results, not work activity:
  * they must stay visible after the run completes instead of collapsing into
@@ -424,10 +462,9 @@ function mergeAgentRunIntoTurn(existing, next) {
     return {
         kind: 'agent',
         entry: {
-            key: next.entry.key,
-            runId: next.entry.runId,
+            ...existing.entry,
+            ...next.entry,
             ...(turnId ? { turnId } : {}),
-            turnIndex: next.entry.turnIndex,
             items: [...existing.entry.items, ...next.entry.items],
         },
     };
@@ -508,9 +545,8 @@ function expandInterleavedWorkInArrivalOrder(item) {
     return expanded.length > 0 ? expanded : [item];
 }
 function hasRenderableWorkSurface(item) {
-    // The "Steered conversation" notice is a collapsible work item (Codex steering
-    // model): it folds into "Worked for Xs" alongside tool calls.
-    if (isSteeringTranscriptStatusItem(item))
+    // Transition notices stay in the collapsible work region alongside tool calls.
+    if (isSteeringTranscriptStatusItem(item) || isReconnectTranscriptStatusItem(item))
         return true;
     return (hasRenderableAgentItemSurface(item) &&
         !isTranscriptStatusItem(item) &&
@@ -541,10 +577,21 @@ function extractToolPayload(item) {
     return {
         args: isPlainObject(payload.args) ? payload.args : {},
         success: isPlainObject(mergedSuccess) ? mergedSuccess : {},
+        projectPath: typeof payload.projectPath === 'string' && payload.projectPath.trim()
+            ? payload.projectPath.trim()
+            : isPlainObject(mergedSuccess) && typeof mergedSuccess.projectPath === 'string' && mergedSuccess.projectPath.trim()
+                ? mergedSuccess.projectPath.trim()
+                : undefined,
         streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
     };
 }
 function isFileChangeTool(item) {
+    const payload = isPlainObject(item.payload) ? item.payload : {};
+    const result = isPlainObject(payload.result) ? payload.result : {};
+    // Canonical failed tool completions are projected as completed ToolItems
+    // with result.error. Their write arguments are attempted paths, not diffs.
+    if (result.error !== undefined && result.error !== null)
+        return false;
     const toolName = item.toolName?.toLowerCase() ?? '';
     return (item.tool?.kind === 'edit' ||
         item.tool?.kind === 'write' ||
@@ -641,25 +688,57 @@ function collectFileChangeTools(items) {
         visit(item);
     return tools;
 }
-function collectFileChanges(items) {
+function normalizeChatFileChangePath(path, projectPath) {
+    let normalized = path.trim().replace(/\\/g, '/');
+    const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? '';
+    if (normalizedProjectPath) {
+        const comparablePath = normalized.replace(/^\/+/, '');
+        const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '');
+        if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
+            normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '');
+        }
+    }
+    return normalized || path;
+}
+export function collectChatFileChanges(items) {
     const byPath = new Map();
-    const addFile = (file) => {
-        const current = byPath.get(file.path);
-        if (!current) {
-            byPath.set(file.path, file);
+    const addFile = (file, authoritative) => {
+        const normalizedFile = {
+            ...file,
+            path: normalizeChatFileChangePath(file.path, file.projectPath),
+        };
+        const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`;
+        const current = byPath.get(identity);
+        if (!current || authoritative) {
+            byPath.set(identity, { file: normalizedFile, authoritative });
             return;
         }
-        byPath.set(file.path, {
-            path: current.path,
-            additions: current.additions + file.additions,
-            deletions: current.deletions + file.deletions,
-            displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
-            diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
-            firstChangedLine: current.firstChangedLine ?? file.firstChangedLine,
+        if (current.authoritative)
+            return;
+        byPath.set(identity, {
+            authoritative: false,
+            file: {
+                path: current.file.path,
+                ...(current.file.projectPath ? { projectPath: current.file.projectPath } : {}),
+                additions: current.file.additions + normalizedFile.additions,
+                deletions: current.file.deletions + normalizedFile.deletions,
+                displayDiffContent: [current.file.displayDiffContent, normalizedFile.displayDiffContent].filter(Boolean).join('\n'),
+                diffContent: [current.file.diffContent, normalizedFile.diffContent].filter(Boolean).join('\n'),
+                firstChangedLine: current.file.firstChangedLine ?? normalizedFile.firstChangedLine,
+            },
         });
     };
-    collectFileChangeTools(items).forEach((tool, toolIndex) => {
-        const { args, success, streamingOutput } = extractToolPayload(tool);
+    const fileChangeTools = collectFileChangeTools(items);
+    const turnSnapshotTools = fileChangeTools.filter((tool) => {
+        const { success } = extractToolPayload(tool);
+        return success.snapshotScope === 'turn';
+    });
+    const summaryTools = turnSnapshotTools.length > 0
+        ? [turnSnapshotTools[turnSnapshotTools.length - 1]]
+        : fileChangeTools;
+    summaryTools.forEach((tool, toolIndex) => {
+        const { args, success, projectPath, streamingOutput } = extractToolPayload(tool);
+        const authoritative = isTurnWorktreeDiffTool(tool) || success.snapshotScope === 'turn';
         const files = Array.isArray(success.files)
             ? success.files.filter(isPlainObject)
             : [];
@@ -670,28 +749,43 @@ function collectFileChanges(items) {
                 const displayDiffContent = getFileChangeDisplayDiff(fileSuccess);
                 const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent);
                 const firstChangedLine = typeof fileSuccess.firstChangedLine === 'number' ? fileSuccess.firstChangedLine : undefined;
-                addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
+                addFile({
+                    path,
+                    ...(projectPath ? { projectPath } : {}),
+                    additions,
+                    deletions,
+                    displayDiffContent,
+                    diffContent,
+                    firstChangedLine,
+                }, authoritative);
             });
             return;
         }
+        if (Array.isArray(success.files))
+            return;
         const path = getFileChangePath(args, success, toolIndex);
         const diffContent = getFileChangeDiff(success, args, streamingOutput);
         const displayDiffContent = getFileChangeDisplayDiff(success);
         const { additions, deletions } = getFileChangeLines(success, diffContent);
         const firstChangedLine = typeof success.firstChangedLine === 'number' ? success.firstChangedLine : undefined;
-        addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
+        addFile({
+            path,
+            ...(projectPath ? { projectPath } : {}),
+            additions,
+            deletions,
+            displayDiffContent,
+            diffContent,
+            firstChangedLine,
+        }, authoritative);
     });
-    return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0);
+    return Array.from(byPath.values(), ({ file }) => file).filter((file) => file.path.trim().length > 0);
 }
 function pluralFiles(count) {
     return `${count} ${count === 1 ? 'file' : 'files'}`;
 }
 const FILE_CHANGE_SUMMARY_VISIBLE_LIMIT = 3;
 const FILE_CHANGE_SUMMARY_EXPAND_TRANSITION = { duration: 0.15, ease: 'easeOut' };
-const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<span className="inline-flex shrink-0 items-center gap-1 font-normal tabular-nums">
-    <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
-    <span className="text-red-500 dark:text-red-400">-{deletions}</span>
-  </span>);
+const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<RollingDiffStats linesAdded={additions} linesRemoved={deletions} className="font-normal"/>);
 const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
     const [isFileListExpanded, setIsFileListExpanded] = React.useState(false);
     const overflowListId = React.useId();
@@ -760,7 +854,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
     const overflowFiles = files.slice(FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
     const hiddenFileCount = overflowFiles.length;
     const hasOverflowFiles = hiddenFileCount > 0;
-    const renderFileRow = (file, showDivider) => (<div key={file.path} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
+    const renderFileRow = (file, showDivider) => (<div key={`${file.projectPath ?? ''}\0${file.path}`} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
       <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
         <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
           {file.path}
@@ -892,11 +986,10 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
       {shouldShowHeaderDivider && (<div data-streaming-style-part="worked-disclosure-divider" className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"/>)}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer
-            (shared toggle); pinned segments — the steer user bubbles — stay
-            top-level and visible even when the work collapses, so a steer reads as
-            an inline message within one continuous "Worked for Xs" region (the
-            Codex steering model: an "invisible" continuation tied to one header). */}
-      {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
+            (shared toggle); pinned segments — steer bubbles and their steering
+            boundary labels — stay visible, so the boundary always sits between
+            the user message and the disclosure's footer divider. */}
+      {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
           </div>) : (<AnimatePresence key={segment.key} initial={false}>
             {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }} style={{ overflow: 'hidden' }}>
@@ -1002,8 +1095,8 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentI
 function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
     return (<div data-chat-deferred-agent-content={kind === 'deferred' ? 'true' : undefined} data-chat-suspended-agent-content={kind === 'suspended' ? 'true' : undefined} aria-hidden="true" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2')} style={{ minHeight }}/>);
 }
-function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, onStopBackgroundTask, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyHistoryButton = false, }) {
-    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, agentRunEntries } = React.useContext(AgentStreamingContext);
+function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyHistoryButton = false, }) {
+    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
     const itemCount = item.entry.items.length;
     const itemKey = `agent-${item.entry.key}`;
     const isLastAgentRun = lastAgentRunKey === itemKey;
@@ -1073,10 +1166,11 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 isWorkItem: !isFinalAssistantText &&
                     !isPlanDocumentItem(orderedAgentItem) &&
                     !isCompactionToolItem(orderedAgentItem) &&
-                    // The steering notice collapses into "Worked for Xs" like a tool call;
+                    // Steering and reconnect notices belong to the active work region;
                     // other status notices (stopped, provider-backoff) stay top-level.
                     (!isTranscriptStatusItem(orderedAgentItem) ||
-                        isSteeringTranscriptStatusItem(orderedAgentItem)),
+                        isSteeringTranscriptStatusItem(orderedAgentItem) ||
+                        isReconnectTranscriptStatusItem(orderedAgentItem)),
             });
         }
     }
@@ -1085,8 +1179,9 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0);
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
-    const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items]);
-    const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
+    const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items]);
+    const hasCodexFileChange = React.useMemo(() => collectFileChangeTools(item.entry.items).some((tool) => tool.toolName?.toLowerCase() === 'codexapplypatch'), [item.entry.items]);
+    const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0 && !hasCodexFileChange;
     React.useEffect(() => {
         if (!isLastAgentRun && fileChanges.length === 0)
             return;
@@ -1121,16 +1216,6 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         onReviewFileChanges,
         reviewSummaryAvailable,
     ]);
-    // Session-scoped: a daemon launched three turns ago still belongs at the
-    // tail of the conversation, so the strip scans every run and renders only
-    // on the last one, once the turn has ended (mid-stream, the live task rows
-    // in the work block already show this work).
-    const runningBackgroundTasks = React.useMemo(() => (isLastAgentRun && !isStreaming ? collectRunningBackgroundTasks(agentRunEntries) : []), [agentRunEntries, isLastAgentRun, isStreaming]);
-    const backgroundTasksStrip = runningBackgroundTasks.length > 0
-        ? (<div key={`${itemKey}-background-tasks`} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-1 pt-1', dimmedClasses)} style={dimmedStyle}>
-          <BackgroundTasksStrip tasks={runningBackgroundTasks} onStopTask={onStopBackgroundTask}/>
-        </div>)
-        : null;
     const fileChangeSummary = reviewSummaryAvailable
         ? (<div key={`${itemKey}-files-changed`} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-3 pt-1', dimmedClasses)} style={dimmedStyle}>
           <FileChangesSummaryCard run={item.entry} files={fileChanges} onUndoFileChanges={isLastAgentRun ? onUndoFileChanges : undefined} onReviewFileChanges={isLastAgentRun ? onReviewFileChanges : undefined} actionsDisabled={fileChangeSummaryActionsDisabled}/>
@@ -1146,9 +1231,9 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         if (pendingSegments.length === 0)
             return;
         const segs = pendingSegments.splice(0, pendingSegments.length);
-        const workEntriesInBlock = segs.flatMap((seg) => (seg.kind === 'work' ? [seg.entry] : []));
+        const workEntriesInBlock = segs.flatMap((seg) => seg.kind === 'work' || seg.kind === 'boundary' ? [seg.entry] : []);
         if (workEntriesInBlock.length === 0) {
-            // Only pinned steer bubbles accumulated (no work yet) — render top-level.
+            // Only pinned transition content accumulated (no work yet) — render top-level.
             for (const seg of segs) {
                 if (seg.kind === 'pinned') {
                     renderedItems.push(seg.node);
@@ -1169,8 +1254,8 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry);
         const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem));
         const isActiveWorkBlock = isStreaming && isLastAgentRun && (containsLastWorkEntry || blockHasLiveToolChild);
-        // Coalesce consecutive work entries into one collapsible body; a pinned steer
-        // bubble breaks the run but keeps the single shared header/toggle.
+        // Coalesce consecutive work entries into one collapsible body; pinned
+        // transition content breaks the body run but keeps one shared header/toggle.
         const disclosureSegments = [];
         let workRun = [];
         const flushWorkRun = () => {
@@ -1189,7 +1274,16 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
             }
             else {
                 flushWorkRun();
-                disclosureSegments.push({ kind: 'pinned', key: seg.key, node: seg.node });
+                disclosureSegments.push(seg.kind === 'boundary'
+                    ? {
+                        kind: 'pinned',
+                        key: `boundary-${seg.entry.key}`,
+                        node: seg.entry.content,
+                        // The disclosure shell already supplies the transcript inset;
+                        // cancel the boundary item's nested AgentItemContentShell inset.
+                        className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+                    }
+                    : { kind: 'pinned', key: seg.key, node: seg.node });
             }
         }
         flushWorkRun();
@@ -1221,10 +1315,10 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         nextIntraTurnUserEntryIndex += 1;
         return entry;
     };
-    // Codex steering model: the steer user bubble is pinned inline (always visible)
-    // right before its "Steered conversation" notice, inside one continuous work
-    // region — the notice + surrounding tools collapse into "Worked for Xs" while
-    // the bubble stays top-level.
+    // Pin status rows that mark an in-progress transition inside one continuous
+    // work region. Steering additionally pins its user bubble; reconnecting stays
+    // visible while the surrounding tool activity shares one Working/Worked
+    // header and timer.
     for (const entry of renderedEntries) {
         if (entry.isWorkItem) {
             if (isSteeringTranscriptStatusItem(entry.agentItem)) {
@@ -1236,6 +1330,12 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                         node: renderIntraTurnUserEntry(bubble),
                     });
                 }
+                pendingSegments.push({ kind: 'boundary', entry });
+                continue;
+            }
+            if (isReconnectTranscriptStatusItem(entry.agentItem)) {
+                pendingSegments.push({ kind: 'boundary', entry });
+                continue;
             }
             pendingSegments.push({ kind: 'work', entry });
             continue;
@@ -1244,15 +1344,11 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         renderedItems.push(entry.content);
         lastRenderedContentKind = 'agent';
     }
-    flushWorkEntries(Boolean(fileChangeSummary) || Boolean(backgroundTasksStrip));
+    flushWorkEntries(Boolean(fileChangeSummary));
     // Steer bubbles whose "Steered conversation" notice has not arrived yet
     // (optimistic, pre-round-trip) render top-level at the tail.
     while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
         renderNextIntraTurnUserEntry();
-    }
-    if (backgroundTasksStrip) {
-        renderedItems.push(backgroundTasksStrip);
-        lastRenderedContentKind = 'agent';
     }
     if (fileChangeSummary) {
         renderedItems.push(fileChangeSummary);
@@ -1324,7 +1420,7 @@ function buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeigh
             : {}),
     };
 }
-function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, onStopBackgroundTask, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
+function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
     const turnGroupRef = React.useRef(null);
     const stickyRef = React.useRef(null);
     const userMessageFrameRef = React.useRef(null);
@@ -1445,7 +1541,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
         </div>
       </div>
 
-      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} onStopBackgroundTask={onStopBackgroundTask} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyHistoryButton={suppressAgentRunCopyButton}/>) : null}
+      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyHistoryButton={suppressAgentRunCopyButton}/>) : null}
     </div>);
 }
 function areTurnGroupContentPropsEqual(prev, next) {
@@ -1471,7 +1567,6 @@ function areTurnGroupContentPropsEqual(prev, next) {
         prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
         prev.onUndoFileChanges === next.onUndoFileChanges &&
         prev.onReviewFileChanges === next.onReviewFileChanges &&
-        prev.onStopBackgroundTask === next.onStopBackgroundTask &&
         prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
         prev.suppressAgentRunCopyButton === next.suppressAgentRunCopyButton &&
         prev.onTurnGroupMeasuredHeightChange === next.onTurnGroupMeasuredHeightChange &&
@@ -1557,7 +1652,7 @@ function captureTranscriptScrollAnchor(container, anchorRef, shouldAutoScrollRef
 // ----------------------------------------------------------------------------
 // Main component
 // ----------------------------------------------------------------------------
-export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, onStopBackgroundTask, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, }) {
+export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, }) {
     const prevUserMessageCountRef = React.useRef(0);
     const firstUserMessageEntranceKeyRef = React.useRef(null);
     const prevCountsForUndoBaselineRef = React.useRef({ user: 0, agent: 0 });
@@ -1701,7 +1796,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const renderedTurnIndexes = new Set(renderedTopLevelEntries.map((entry) => entry.turnIndex));
         return {
             groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
-            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
+            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.origin === 'agent'
+                ? entry.parentTurnIndex ?? entry.turnIndex
+                : entry.turnIndex)),
             hiddenTurnGroupCount: topLevelUserEntries.length - renderedTopLevelEntries.length,
             hiddenTurnGroupKeys: hiddenTopLevelEntries.map((entry) => entry.key),
         };
@@ -1790,11 +1887,26 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 });
             }
             else if (item.kind === 'agent') {
+                const targetTurnIndex = item.entry.origin === 'agent'
+                    ? item.entry.parentTurnIndex
+                    : item.entry.turnIndex;
                 let existingGroup;
-                for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
-                    if (groups[groupIndex].userEntry.turnIndex === item.entry.turnIndex) {
-                        existingGroup = groups[groupIndex];
-                        break;
+                if (targetTurnIndex !== undefined) {
+                    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+                        if (groups[groupIndex].userEntry.turnIndex === targetTurnIndex) {
+                            existingGroup = groups[groupIndex];
+                            break;
+                        }
+                    }
+                }
+                // Older journaled agent turns predate parentTurnIndex. They still belong
+                // to the latest user turn before their own synthetic turn index.
+                if (!existingGroup && item.entry.origin === 'agent') {
+                    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+                        if (groups[groupIndex].userEntry.turnIndex < item.entry.turnIndex) {
+                            existingGroup = groups[groupIndex];
+                            break;
+                        }
                     }
                 }
                 if (existingGroup) {
@@ -2350,7 +2462,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                             {modelChangeEvent ? (<ModelChangeDivider event={modelChangeEvent} visualStyle={visualStyle}/>) : null}
                             <MemoizedTurnGroupContent group={group} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && renderedIndex === renderedTurnGroups.length - 1
                         ? lastGroupState.minHeight
-                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={renderedIndex === renderedTurnGroups.length - 1} stickyUserMessage={stickyUserMessage} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} onStopBackgroundTask={onStopBackgroundTask} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
+                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={renderedIndex === renderedTurnGroups.length - 1} stickyUserMessage={stickyUserMessage} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
                           </React.Fragment>);
             })}
                     </div>

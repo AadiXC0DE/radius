@@ -21,6 +21,10 @@ import {
   type ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import {
+  BackgroundTasksStrip,
+  type BackgroundTaskStripEntry,
+} from '@inspector/chat-ui/agent-items'
 
 import {
   useChatConversations,
@@ -40,9 +44,20 @@ import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
+import {
+  createChatBackgroundTasksRegistry,
+  useChatBackgroundTasks,
+} from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
+import {
+  createChatSurfaceQuoteAttachment,
+  enqueueChatSurfaceQuoteAttachment,
+  mergeQuoteAttachmentsIntoFeature,
+  subscribeToChatSurfaceQuoteAttachments,
+  type ChatSurfaceQuoteAttachment,
+} from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use-ensure-runtime-provider'
 import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hooks/use-favicon-streaming-transition'
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
@@ -88,7 +103,10 @@ import {
 import { mergeAttachmentItems } from '@renderer/features/chat/input/merge-attachment-items'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import {
+  useTabsBar,
+  useTabsFrameActions,
+} from '@renderer/features/tabs/context/tabs-context'
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
@@ -116,12 +134,22 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
-import {
-  ProjectTerminalDock,
-  type ProjectTerminalDockHandle,
-  type ProjectTerminalSplitOptions,
+import type {
+  ProjectTerminalDockHandle,
+  ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
+import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
+import { PlanProgressActivity } from '@renderer/features/chat/plan-progress/plan-progress-pill'
+
+// The terminal dock (xterm + addons + framer-motion) renders closed until the
+// user opens it, so it loads as its own lazy chunk instead of weighing down
+// every chat surface's initial bundle (notably the sol-core chat page, where
+// parse time is the newtab's first-paint budget). Usages wrap it in
+// <React.Suspense fallback={null}> — invisible while closed.
+const ProjectTerminalDock = React.lazy(async () => ({
+  default: (await import('@renderer/features/terminal/project-terminal-dock')).ProjectTerminalDock,
+}))
 import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat/debug/chat-review-diff-debug-log'
 
 import { AgentItemRenderer } from './agent-item-renderer'
@@ -130,6 +158,7 @@ import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
+import { ChatTextSelectionToolbar } from './chat-text-selection-toolbar'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
@@ -463,17 +492,32 @@ interface ShellChatSurfaceController {
   surfaceId?: string
 }
 
+const browserShellBackgroundTasksRegistry = createChatBackgroundTasksRegistry({
+  getTasks: (conversationId) => window.browserShell.chatBackgroundTasksGet({ conversationId }),
+  subscribe: (listener) => window.browserShell.onChatBackgroundTasksChanged(listener),
+})
+
 export function ChatSurfaceCore({
   controller,
 }: {
   controller: ChatSurfaceController
 }) {
+  const messagesContent = controller.textSelectionActions
+    ? (
+        <ChatTextSelectionToolbar
+          onAddToChat={controller.textSelectionActions.onAddToChat}
+          onAskInSideChat={controller.textSelectionActions.onAskInSideChat}
+        >
+          {controller.messagesContent}
+        </ChatTextSelectionToolbar>
+      )
+    : controller.messagesContent
+
   return (
     <BrowserShellToolHostProvider
       isStreaming={controller.toolHost.isStreaming}
       workspacePath={controller.toolHost.workspacePath}
       onPlanReply={controller.toolHost.onPlanReply}
-      onPlanDismiss={controller.toolHost.onPlanDismiss}
     >
       <ChatSurfaceLayout
         className={controller.className}
@@ -484,7 +528,7 @@ export function ChatSurfaceCore({
         bottomDockResizing={controller.bottomDockResizing}
         bottomDock={controller.bottomDock}
         compactInputGap={controller.compactInputGap}
-        messagesContent={controller.messagesContent}
+        messagesContent={messagesContent}
         permissionBanner={controller.permissionBanner}
         authFallbackBanner={controller.authFallbackBanner}
         errorBanner={controller.errorBanner}
@@ -516,6 +560,10 @@ export interface ChatSurfaceController {
   bottomDock: React.ReactNode
   compactInputGap: boolean
   messagesContent: React.ReactNode
+  textSelectionActions?: {
+    onAddToChat: (text: string) => void
+    onAskInSideChat: (text: string) => void
+  }
   permissionBanner: React.ReactNode
   authFallbackBanner: React.ReactNode
   errorBanner: React.ReactNode
@@ -529,7 +577,6 @@ export interface ChatSurfaceController {
     isStreaming: boolean
     workspacePath?: string
     onPlanReply?: ToolHostContextValue['onPlanReply']
-    onPlanDismiss?: ToolHostContextValue['onPlanDismiss']
   }
 }
 
@@ -548,6 +595,8 @@ function ShellChatSurfaceControllerHost({
     surfaceId,
   } = controller
   const host = useBrowserShellChatHost()
+  const activeHostBrowserViewContext = host.activeBrowserViewContext
+  const openDockedChat = host.openDocked
   const hostActions = useChatHostActions()
   const { mode } = useChatPanel()
   const pendingSeed = host.pendingSeedByBrowserTabId[activeConversation.browserTabId] ?? null
@@ -601,6 +650,51 @@ function ShellChatSurfaceControllerHost({
       ? `sidechat:${activeConversation.browserViewContext.id}`
       : `chat-page:${activeConversation.browserTabId}`
   )
+  const [quoteAttachmentsBySurfaceId, setQuoteAttachmentsBySurfaceId] = React.useState<
+    Record<string, ChatSurfaceQuoteAttachment[]>
+  >({})
+  const quoteAttachments = quoteAttachmentsBySurfaceId[resolvedSurfaceId] ?? []
+
+  React.useEffect(() => subscribeToChatSurfaceQuoteAttachments(
+    resolvedSurfaceId,
+    (attachment) => {
+      setQuoteAttachmentsBySurfaceId((current) => ({
+        ...current,
+        [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), attachment],
+      }))
+    },
+  ), [resolvedSurfaceId])
+
+  const removeQuoteAttachment = React.useCallback((id: string) => {
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: (current[resolvedSurfaceId] ?? [])
+        .filter((attachment) => attachment.id !== id),
+    }))
+  }, [resolvedSurfaceId])
+
+  const clearQuoteAttachments = React.useCallback(() => {
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [],
+    }))
+  }, [resolvedSurfaceId])
+
+  const restoreQuoteAttachments = React.useCallback((attachments: readonly ChatSurfaceQuoteAttachment[]) => {
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), ...attachments],
+    }))
+  }, [resolvedSurfaceId])
+
+  const addQuoteAttachment = React.useCallback((text: string) => {
+    const attachment = createChatSurfaceQuoteAttachment(text)
+    if (!attachment) return
+    setQuoteAttachmentsBySurfaceId((current) => ({
+      ...current,
+      [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), attachment],
+    }))
+  }, [resolvedSurfaceId])
 
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -609,6 +703,10 @@ function ShellChatSurfaceControllerHost({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
+  const backgroundTasks = useChatBackgroundTasks(
+    activeConversationId,
+    browserShellBackgroundTasksRegistry,
+  )
   const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }) => {
     try {
       const response = await window.browserShell.chatBackgroundTaskStop({
@@ -620,6 +718,24 @@ function ShellChatSurfaceControllerHost({
       return 'unreachable' as const
     }
   }, [activeConversationId])
+  const backgroundTaskEntries = React.useMemo<BackgroundTaskStripEntry[]>(
+    () => backgroundTasks.map((task) => ({
+      key: task.taskId,
+      taskId: task.taskId,
+      label: task.description,
+      detail: task.lastActivity ?? task.kind,
+      isSubagent: task.isSubagent,
+    })),
+    [backgroundTasks],
+  )
+  const backgroundTasksContent = backgroundTaskEntries.length > 0 ? (
+    <div className="px-2 pb-1">
+      <BackgroundTasksStrip
+        tasks={backgroundTaskEntries}
+        onStopTask={handleStopBackgroundTask}
+      />
+    </div>
+  ) : null
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
   const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
@@ -719,6 +835,33 @@ function ShellChatSurfaceControllerHost({
     pendingChatInputFocusCleanupRef.current = null
   }, [])
 
+  const handleAddSelectionToChat = React.useCallback((text: string) => {
+    addQuoteAttachment(text)
+    focusChatInput()
+  }, [addQuoteAttachment, focusChatInput])
+
+  const handleAskSelectionInSideChat = React.useCallback((text: string) => {
+    const browserViewContext = activeConversation.browserViewContext
+      ?? activeHostBrowserViewContext
+      ?? {
+        id: `tab-slot:browser-tab:${activeConversation.browserTabId}`,
+        slotId: `browser-tab:${activeConversation.browserTabId}`,
+        focusedBrowserTabId: activeConversation.browserTabId,
+        visibleBrowserTabIds: [activeConversation.browserTabId],
+      }
+    openDockedChat(
+      undefined,
+      activeConversation.browserTabId,
+      browserViewContext,
+    )
+    enqueueChatSurfaceQuoteAttachment(`sidechat:${browserViewContext.id}`, text)
+  }, [
+    activeConversation.browserTabId,
+    activeConversation.browserViewContext,
+    activeHostBrowserViewContext,
+    openDockedChat,
+  ])
+
   // Ensure unknown persisted providers normalize to the bundled runtime before any
   // other hook reads runtime.provider downstream.
   useEnsureRuntimeProvider(activeConversation, host)
@@ -804,7 +947,7 @@ function ShellChatSurfaceControllerHost({
     [agentRuns, isDocumentVisible],
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
-  const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
+  const { activePlanReply, handlePlanReply } = usePlanReplyFlow({
     activeConversation,
     agentRuns,
     userMessageEntries,
@@ -922,7 +1065,7 @@ function ShellChatSurfaceControllerHost({
     setIsTerminalResizing(false)
     closeTerminal()
   }, [closeTerminal])
-  const { splitTabWithUrl } = useTabs()
+  const { splitTabWithUrl } = useTabsFrameActions()
   const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
     identity: {
       projectPath: chatContext.identity.projectPath,
@@ -1012,7 +1155,9 @@ function ShellChatSurfaceControllerHost({
       projectPath: reviewDiffTarget.projectPath,
       projectLabel: reviewDiffTarget.projectLabel,
       initialFilePath: context.selectedFilePath,
+      conversationId: activeConversation.conversation.id,
       turnId,
+      turnIndex: context.run.turnIndex,
       turnFiles: context.files,
     })
     debugChatReviewDiff('review:open-split', {
@@ -1049,6 +1194,7 @@ function ShellChatSurfaceControllerHost({
     chatContext.identity.sourceProjectPath,
     chatContext.identity.workspaceRootPath,
     reviewDiffTarget,
+    activeConversation.conversation.id,
     splitTabWithUrl,
   ])
   const buildTerminalPopoutUrl = React.useCallback((
@@ -1093,6 +1239,27 @@ function ShellChatSurfaceControllerHost({
   const isSyntheticMarkdownStreaming = Boolean(syntheticMarkdownStream.agentRuns)
   const displayedIsStreaming = isSyntheticMarkdownStreaming ? syntheticMarkdownStream.isStreaming : isStreaming
   const transcriptIsStreaming = isDocumentVisible ? displayedIsStreaming : false
+  const activePlanTurn = displayedIsStreaming && pendingPermissionSurface.pendingPermissionItem === null
+    ? {
+        turnId: session.activeTurnId,
+        turnIndex: session.activeTurnIndex,
+      }
+    : null
+  const planProgressState = React.useMemo(
+    () => derivePlanProgressState(
+      displayedAgentRuns,
+      activePlanTurn?.turnIndex ?? null,
+      activePlanTurn?.turnId ?? null,
+      session.planProgress,
+    ),
+    [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns, session.planProgress],
+  )
+  const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
+  const composerActivityContent = (
+    <PlanProgressActivity plan={planProgressState.activePlan}>
+      {backgroundTasksContent}
+    </PlanProgressActivity>
+  )
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
   React.useEffect(() => {
@@ -1159,7 +1326,7 @@ function ShellChatSurfaceControllerHost({
     <CitationSourceProvider sources={citationSources}>
       <ChatScrollableTranscript<(typeof userMessageEntries)[number]>
         userMessageEntries={displayedUserMessageEntries}
-        agentRunEntries={displayedAgentRuns}
+        agentRunEntries={displayedTranscriptAgentRuns}
         modelChangeEvents={syntheticMarkdownStream.userMessageEntries ? [] : modelChangeEvents}
         renderUserMessage={renderUserMessage}
         renderAgentItem={renderAgentItem}
@@ -1178,7 +1345,6 @@ function ShellChatSurfaceControllerHost({
         visualStyle={visualStyle}
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
-        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount={isDocumentVisible && scrollToBottomOnMount}
@@ -1213,25 +1379,31 @@ function ShellChatSurfaceControllerHost({
         bottomDockOpen: isTerminalOpen,
         bottomDockResizing: isTerminalOpen && isTerminalResizing,
         bottomDock: (
-          <ProjectTerminalDock
-            ref={terminalDockRef}
-            allowHomeDirectory
-            browserTabId={activeConversation.browserTabId}
-            conversationId={activeConversation.conversation.id}
-            height={terminalHeightPx}
-            isOpen={isTerminalOpen}
-            onClose={handleCloseTerminal}
-            onHeightChange={setTerminalHeightPx}
-            onOpenTerminalInSplit={handleOpenTerminalInSplit}
-            onResizeStateChange={setIsTerminalResizing}
-            onTerminalFocusChange={handleTerminalFocusChange}
-            projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
-            projectPath={chatContext.identity.projectPath}
-            scopeId={activeConversation.scopeId}
-          />
+          <React.Suspense fallback={null}>
+            <ProjectTerminalDock
+              ref={terminalDockRef}
+              allowHomeDirectory
+              browserTabId={activeConversation.browserTabId}
+              conversationId={activeConversation.conversation.id}
+              height={terminalHeightPx}
+              isOpen={isTerminalOpen}
+              onClose={handleCloseTerminal}
+              onHeightChange={setTerminalHeightPx}
+              onOpenTerminalInSplit={handleOpenTerminalInSplit}
+              onResizeStateChange={setIsTerminalResizing}
+              onTerminalFocusChange={handleTerminalFocusChange}
+              projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
+              projectPath={chatContext.identity.projectPath}
+              scopeId={activeConversation.scopeId}
+            />
+          </React.Suspense>
         ),
         compactInputGap: Boolean(activePlanReply),
         messagesContent,
+        textSelectionActions: {
+          onAddToChat: handleAddSelectionToChat,
+          onAskInSideChat: handleAskSelectionInSideChat,
+        },
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
           ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
             ? (
@@ -1286,14 +1458,13 @@ function ShellChatSurfaceControllerHost({
               <PlanReplyCard
                 key={activePlanReply.item.key}
                 markdown={activePlanReply.markdown}
-                runId={activePlanReply.item.runId}
-                callId={activePlanReply.item.callId}
-                planKey={activePlanReply.item.key}
+                proposal={activePlanReply.proposal}
               />
             )
           : (
               <ShellChatComposerControllerHost
                 activeConversation={activeConversation}
+                activityContent={composerActivityContent}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}
@@ -1307,6 +1478,10 @@ function ShellChatSurfaceControllerHost({
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
                 pendingSeedImageAttachments={pendingSeedImageAttachments}
+                quoteAttachments={quoteAttachments}
+                onClearQuoteAttachments={clearQuoteAttachments}
+                onRemoveQuoteAttachment={removeQuoteAttachment}
+                onRestoreQuoteAttachments={restoreQuoteAttachments}
                 runtime={runtime}
                 session={session}
                 showBranchDropdown={showBranchControls && presentation === 'fullscreen'}
@@ -1320,7 +1495,6 @@ function ShellChatSurfaceControllerHost({
           isStreaming,
           workspacePath: chatContext.identity.projectPath || chatContext.identity.cwdPath,
           onPlanReply: handlePlanReply,
-          onPlanDismiss: handlePlanDismiss,
         },
       }}
     />
@@ -1332,6 +1506,7 @@ type ChatInputProps = React.ComponentProps<typeof ChatInput>
 
 interface ShellChatComposerControllerHostProps {
   activeConversation: ActiveConversationIdentity
+  activityContent?: React.ReactNode
   attachments: ReturnType<typeof useBrowserShellImageAttachments>
   capabilities: BrowserShellChatSession['chatContext']['capabilities']
   chatContext: BrowserShellChatSession['chatContext']
@@ -1345,6 +1520,10 @@ interface ShellChatComposerControllerHostProps {
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
   pendingSeedImageAttachments: ChatAttachment[]
+  quoteAttachments: readonly ChatSurfaceQuoteAttachment[]
+  onClearQuoteAttachments: () => void
+  onRemoveQuoteAttachment: (id: string) => void
+  onRestoreQuoteAttachments: (attachments: readonly ChatSurfaceQuoteAttachment[]) => void
   runtime: BrowserShellChatSession['chatContext']['runtime']
   session: BrowserShellChatSession
   showBranchDropdown: boolean
@@ -1355,6 +1534,7 @@ interface ShellChatComposerControllerHostProps {
 }
 
 export interface ChatComposerController {
+  activityContent?: React.ReactNode
   input: string
   setInput: ChatInputProps['onChange']
   placeholder?: string
@@ -1388,6 +1568,7 @@ export interface ChatComposerCoreProps {
 
 function ShellChatComposerControllerHost({
   activeConversation,
+  activityContent,
   attachments,
   capabilities,
   chatContext,
@@ -1401,6 +1582,10 @@ function ShellChatComposerControllerHost({
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
   pendingSeedImageAttachments,
+  quoteAttachments,
+  onClearQuoteAttachments,
+  onRemoveQuoteAttachment,
+  onRestoreQuoteAttachments,
   runtime,
   session,
   showBranchDropdown,
@@ -1646,7 +1831,7 @@ function ShellChatComposerControllerHost({
     tabs: openBrowserTabs,
     activeTabId: activeBrowserTabId,
     setPopoverPreviewTabId,
-  } = useTabs()
+  } = useTabsBar()
   const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
     const mentionableTabs: BrowserShellMentionTab[] = []
     for (const tab of openBrowserTabs) {
@@ -1667,6 +1852,18 @@ function ShellChatComposerControllerHost({
   )
   const mentionTabsRef = useLatestRef(mentionTabs)
   const activeBrowserViewTabIdsRef = useLatestRef(activeBrowserViewTabIds)
+  const mentionWorkspaceRoots = React.useMemo(() => {
+    const path = chatContext.identity.workspaceRootPath?.trim()
+      || chatContext.identity.projectPath?.trim()
+      || chatContext.identity.cwdPath?.trim()
+    return path ? [{ path, label: chatContext.identity.projectLabel }] : []
+  }, [
+    chatContext.identity.cwdPath,
+    chatContext.identity.projectLabel,
+    chatContext.identity.projectPath,
+    chatContext.identity.workspaceRootPath,
+  ])
+  const mentionWorkspaceRootsRef = useLatestRef(mentionWorkspaceRoots)
   // Stable getter that always restores the *current* conversation's
   // dismissed page card. Captured by reference so the TipTap extensions
   // memo does not need to rebuild on every conversation switch.
@@ -1685,6 +1882,7 @@ function ShellChatComposerControllerHost({
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
+      getMentionWorkspaceRoots: () => mentionWorkspaceRootsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
       onMentionTabPreviewChange: setPopoverPreviewTabId,
       slashCommandOptions: {
@@ -1693,7 +1891,7 @@ function ShellChatComposerControllerHost({
         onRunSlashCommand: (text) => runSlashCommandRef.current(text),
       },
     }),
-    [activeBrowserViewTabIdsRef, isStreamingRef, mentionTabsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
+    [activeBrowserViewTabIdsRef, isStreamingRef, mentionTabsRef, mentionWorkspaceRootsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
   )
 
   // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +
@@ -1790,8 +1988,10 @@ function ShellChatComposerControllerHost({
     chatContext,
     pendingSeed,
     imageAttachments,
+    quoteAttachments,
     pageReferences: currentTabPageReferences,
     clearAttachments,
+    clearQuoteAttachments: onClearQuoteAttachments,
     clearPageAttachments: clearCurrentTabPageAttachments,
     persistInput: commitInput,
     resolveAttachedChatPages,
@@ -1849,6 +2049,7 @@ function ShellChatComposerControllerHost({
         text: prepared.displayText,
         inputText: content.text,
         html: content.html,
+        quoteAttachments: [...quoteAttachments],
         prepared,
         // Snapshot the send context so the store's drain can deliver this
         // with the same runtime/body stamping whether or not we stay mounted.
@@ -1857,6 +2058,7 @@ function ShellChatComposerControllerHost({
       commitInput('')
       clearSubmittedComposerEditorContent(editorRef)
       clearAttachments()
+      onClearQuoteAttachments()
       clearCurrentTabPageAttachments()
     },
     [
@@ -1869,8 +2071,10 @@ function ShellChatComposerControllerHost({
       commitInput,
       editorRef,
       markConversationMessageActivity,
+      onClearQuoteAttachments,
       pendingSeed,
       prepareSendWithContent,
+      quoteAttachments,
       updateConversationLabel,
     ],
   )
@@ -1879,8 +2083,15 @@ function ShellChatComposerControllerHost({
     commitInput('')
     clearSubmittedComposerEditorContent(editorRef)
     clearAttachments()
+    onClearQuoteAttachments()
     clearCurrentTabPageAttachments()
-  }, [clearAttachments, clearCurrentTabPageAttachments, commitInput, editorRef])
+  }, [
+    clearAttachments,
+    clearCurrentTabPageAttachments,
+    commitInput,
+    editorRef,
+    onClearQuoteAttachments,
+  ])
   const proceedHeldStaleSend = React.useCallback((held: PreparedChatSend) => {
     clearComposerAfterHeldSend()
     void handleSendPrepared(held).catch(() => undefined)
@@ -1890,9 +2101,14 @@ function ShellChatComposerControllerHost({
     // ahead of the held message and the store drains in order, waiting for
     // the compact turn to settle before delivering the message. If preparing
     // the compact send fails, the held message just drains as a plain send.
+    const heldQuoteAttachments = [...quoteAttachments]
     clearComposerAfterHeldSend()
     void (async () => {
-      const enqueue = (prepared: PreparedChatSend, inputText: string) => {
+      const enqueue = (
+        prepared: PreparedChatSend,
+        inputText: string,
+        queuedQuoteAttachments: readonly ChatSurfaceQuoteAttachment[],
+      ) => {
         browserShellQueuedMessagesStore.enqueue({
           scopeId: activeConversation.scopeId,
           sessionId: chatContext.identity.sessionId,
@@ -1901,17 +2117,18 @@ function ShellChatComposerControllerHost({
           text: prepared.displayText,
           inputText,
           html: '',
+          quoteAttachments: [...queuedQuoteAttachments],
           prepared,
           chatContext,
         })
       }
       try {
         const compact = await prepareSendText(summarizeCommand, [])
-        if (compact) enqueue(compact, summarizeCommand)
+        if (compact) enqueue(compact, summarizeCommand, [])
       } catch {
         // Fall through: the held message still drains as a plain send.
       }
-      enqueue(held, held.text)
+      enqueue(held, held.text, heldQuoteAttachments)
     })()
   }, [
     activeConversation.conversation.id,
@@ -1919,6 +2136,7 @@ function ShellChatComposerControllerHost({
     chatContext,
     clearComposerAfterHeldSend,
     prepareSendText,
+    quoteAttachments,
   ])
   const requestStaleResumeAdvice = React.useCallback(
     (request: Parameters<typeof window.browserShell.chatTurnResumeAdvice>[0]) =>
@@ -2005,6 +2223,7 @@ function ShellChatComposerControllerHost({
       if (queuedImageAttachments.length > 0) {
         void restoreAttachments(queuedImageAttachments)
       }
+      onRestoreQuoteAttachments(queuedMessage.quoteAttachments)
       if (
         queuedMessageReferencesCurrentTab(
           queuedMessage.prepared,
@@ -2036,6 +2255,7 @@ function ShellChatComposerControllerHost({
       hostActions,
       input,
       inputHtmlValue,
+      onRestoreQuoteAttachments,
       queuedMessages,
       restoreAttachments,
     ],
@@ -2052,6 +2272,13 @@ function ShellChatComposerControllerHost({
       }
       const scopeId = activeConversation.scopeId
       const conversationId = activeConversation.conversation.id
+      if (!browserShellQueuedMessagesStore.beginSteerReservation(scopeId, conversationId)) {
+        return
+      }
+      const finishSteerReservation = () => {
+        browserShellQueuedMessagesStore.endSteerReservation(scopeId, conversationId)
+        browserShellQueuedMessagesStore.requestDrain(scopeId, conversationId)
+      }
       browserShellQueuedMessagesStore.remove(scopeId, conversationId, id)
       if (isStreaming) {
         void handleSteerPrepared(queuedMessage.prepared)
@@ -2062,6 +2289,7 @@ function ShellChatComposerControllerHost({
           .catch(() => {
             browserShellQueuedMessagesStore.requeueFront(queuedMessage)
           })
+          .finally(finishSteerReservation)
         return
       }
 
@@ -2073,6 +2301,7 @@ function ShellChatComposerControllerHost({
         .catch(() => {
           browserShellQueuedMessagesStore.requeueFront(queuedMessage)
         })
+        .finally(finishSteerReservation)
     },
     [
       activeConversation.conversation.id,
@@ -2175,6 +2404,14 @@ function ShellChatComposerControllerHost({
       }),
     [attachments, capabilities.attachments, handleOpenAttachment],
   )
+  const baseAttachmentFeatureWithQuotes = React.useMemo(
+    () => mergeQuoteAttachmentsIntoFeature(
+      baseAttachmentFeature,
+      quoteAttachments,
+      onRemoveQuoteAttachment,
+    ),
+    [baseAttachmentFeature, onRemoveQuoteAttachment, quoteAttachments],
+  )
 
   const currentTabPageAttachmentTabIds = React.useMemo(
     () => currentTabPageItems.flatMap((item) => {
@@ -2198,7 +2435,7 @@ function ShellChatComposerControllerHost({
   const attachmentFeature = React.useMemo(
     () =>
       mergeAttachmentItems({
-        baseFeature: baseAttachmentFeature,
+        baseFeature: baseAttachmentFeatureWithQuotes,
         currentTabPageItem,
         currentTabPageItems,
         mentionedTabPageItems,
@@ -2208,7 +2445,7 @@ function ShellChatComposerControllerHost({
         onRemoveMentionedTab: (id) => removeMentionedTabFromEditor(editorRef.current, id),
       }),
     [
-      baseAttachmentFeature,
+      baseAttachmentFeatureWithQuotes,
       currentTabPageItem,
       currentTabPageItems,
       editorRef,
@@ -2350,6 +2587,7 @@ function ShellChatComposerControllerHost({
   )
   const composerController = React.useMemo<ChatComposerController>(
     () => ({
+      activityContent,
       input,
       setInput,
       isStreaming,
@@ -2373,6 +2611,7 @@ function ShellChatComposerControllerHost({
     }),
     [
       activeConversation.browserTabId,
+      activityContent,
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
@@ -2407,6 +2646,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className={composerStackClassName}>
+      {controller.activityContent}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}

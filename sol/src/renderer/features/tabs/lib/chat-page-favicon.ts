@@ -1,6 +1,6 @@
 import { isChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import { parseFileViewerPageUrl } from '../../../../shared/internal-pages/urls.ts'
-import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/urls.ts'
+import { parseSolCoreSurfaceUrl } from '../../../../shared/sol-core-surfaces/urls.ts'
 import type { TerminalCliAppId } from '../../../../shared/terminal/cli-apps.ts'
 
 const SOL_INTERNAL_PAGE_FAVICON_LIGHT_COLOR = '#22201A'
@@ -218,7 +218,7 @@ function isDiffsPageProtocol(url: URL): boolean {
 function isDiffsPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
   try {
-    if (parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName === 'diffs') return true
+    if (parseSolCoreSurfaceUrl(rawUrl)?.surfaceName === 'diffs') return true
     const url = new URL(rawUrl)
     return isDiffsPageProtocol(url) && url.hostname === 'diffs'
   } catch {

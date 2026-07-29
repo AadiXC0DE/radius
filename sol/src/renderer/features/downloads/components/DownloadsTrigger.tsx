@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import Tooltip from '@renderer/components/native-tooltip'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { DownloadsBrowserSurface } from '@shared/downloads/contracts'
 import { CHROME_DOWNLOADS_URL } from '@shared/internal-pages/urls'
@@ -40,7 +40,11 @@ export function DownloadsTrigger() {
     isDownloadIconShimmering,
     clearDownloads,
   } = useDownloadsHistory(downloadsApi)
-  const { activeTab, addTab } = useTabs()
+  const { activeTabId, addTab, tabs } = useTabsBar()
+  const activeTab = useMemo(
+    () => tabs.find((tab) => tab.tabId === activeTabId) ?? null,
+    [activeTabId, tabs],
+  )
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [isOpen, setIsOpen] = useState(false)
   const [isNativeAvailable, setIsNativeAvailable] = useState(false)

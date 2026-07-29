@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Check, GitBranch, Plus, Search } from 'lucide-react'
 
 import type { ProjectGitBranch } from '@shared/project-git/contracts'
+import Tooltip from '@renderer/components/native-tooltip'
 
 export interface ProjectGitBranchMenuProps {
   branches: ProjectGitBranch[]
@@ -128,27 +129,34 @@ export function ProjectGitBranchMenu({
             const selected = branch.name === currentBranch
             const isPending = branch.name === pendingBranchName
             return (
-              <button
+              <Tooltip
                 key={branch.name}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selected}
-                className={`${classPrefix}-item`}
-                onClick={() => onSelect(branch.name)}
-                disabled={isPending}
                 title={branch.name}
+                placement="above"
+                fullWidth
+                wrapLongTitle
+                wrapperRole="none"
               >
-                <GitBranch size={14} strokeWidth={1.8} />
-                <span className={`${classPrefix}-item-text`}>
-                  <span className={`${classPrefix}-item-name`}>{branch.name}</span>
-                  {branch.uncommittedFileCount > 0 ? (
-                    <span className={`${classPrefix}-item-meta`}>
-                      Uncommitted: {branch.uncommittedFileCount} file{branch.uncommittedFileCount === 1 ? '' : 's'}
-                    </span>
-                  ) : null}
-                </span>
-                {selected ? <Check size={15} strokeWidth={1.8} /> : null}
-              </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  className={`${classPrefix}-item`}
+                  onClick={() => onSelect(branch.name)}
+                  disabled={isPending}
+                >
+                  <GitBranch size={14} strokeWidth={1.8} />
+                  <span className={`${classPrefix}-item-text`}>
+                    <span className={`${classPrefix}-item-name`}>{branch.name}</span>
+                    {branch.uncommittedFileCount > 0 ? (
+                      <span className={`${classPrefix}-item-meta`}>
+                        Uncommitted: {branch.uncommittedFileCount} file{branch.uncommittedFileCount === 1 ? '' : 's'}
+                      </span>
+                    ) : null}
+                  </span>
+                  {selected ? <Check size={15} strokeWidth={1.8} /> : null}
+                </button>
+              </Tooltip>
             )
           })
         ) : (

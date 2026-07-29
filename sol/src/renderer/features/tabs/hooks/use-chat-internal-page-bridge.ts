@@ -36,6 +36,7 @@ export function useChatInternalPageBridge({
   openChatSplit,
   openUrlInSplit,
   getWebContentsById,
+  focusContentViewGuestForTab,
   setPopoverPreviewTabId,
 }: {
   activeTab: BrowserTab | null
@@ -49,6 +50,7 @@ export function useChatInternalPageBridge({
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
   openUrlInSplit: (url: string) => Promise<number | null>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
+  focusContentViewGuestForTab: (tabId: number) => boolean
   setPopoverPreviewTabId: (tabId: number | null) => void
 }) {
   const currentProfile = useCurrentProfile()
@@ -99,8 +101,11 @@ export function useChatInternalPageBridge({
   const deps: ChatCommandBridgeDeps = {
     openChatInCurrentTab,
     openChatSplit,
+    openDocked: host.openDocked,
+    activeBrowserViewContext: host.activeBrowserViewContext,
     openUrlInSplit,
     getWebContentsById,
+    focusContentViewGuestForTab,
     selectConversationForTab: host.selectConversationForTab,
     resolveChatContext: host.resolveChatContext,
     getBrowserTabExtras: host.getBrowserTabExtras,

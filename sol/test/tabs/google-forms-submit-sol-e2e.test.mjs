@@ -28,9 +28,75 @@ const CHROMIUM_UNSAFE_PORTS = new Set([
   6697,
   10080,
 ])
+let nativeMouseHelperPromise = null
 
 function sleep(ms) {
   return new Promise((resolveSleep) => globalThis.setTimeout(resolveSleep, ms))
+}
+
+async function nativeMouseHelperPath() {
+  if (process.platform !== 'darwin') {
+    throw new Error('Native Google Forms e2e requires macOS')
+  }
+  if (!nativeMouseHelperPromise) {
+    nativeMouseHelperPromise = (async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'sol-google-forms-native-click-'))
+      const sourcePath = join(dir, 'native-click.m')
+      const binaryPath = join(dir, 'native-click')
+      await writeFile(sourcePath, `
+#import <ApplicationServices/ApplicationServices.h>
+#import <stdlib.h>
+#import <unistd.h>
+
+static void PostMouse(CGEventSourceRef source, CGEventType type, CGPoint point, int clickState) {
+  CGEventRef event = CGEventCreateMouseEvent(source, type, point, kCGMouseButtonLeft);
+  if (!event) exit(3);
+  CGEventSetIntegerValueField(event, kCGMouseEventClickState, clickState);
+  CGEventPost(kCGHIDEventTap, event);
+  CFRelease(event);
+}
+
+int main(int argc, char** argv) {
+  if (argc < 3) return 2;
+  CGPoint point = CGPointMake(strtod(argv[1], NULL), strtod(argv[2], NULL));
+  CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+  if (!source) return 4;
+  PostMouse(source, kCGEventMouseMoved, point, 0);
+  usleep(80000);
+  PostMouse(source, kCGEventLeftMouseDown, point, 1);
+  usleep(50000);
+  PostMouse(source, kCGEventLeftMouseUp, point, 1);
+  CFRelease(source);
+  return 0;
+}
+`, 'utf8')
+      const compile = spawnSync('/usr/bin/clang', [
+        '-framework',
+        'ApplicationServices',
+        sourcePath,
+        '-o',
+        binaryPath,
+      ], {
+        encoding: 'utf8',
+      })
+      if (compile.status !== 0) {
+        throw new Error(`Failed to compile native Google Forms click helper:\n${compile.stdout}\n${compile.stderr}`)
+      }
+      return binaryPath
+    })()
+  }
+  return await nativeMouseHelperPromise
+}
+
+function activateElectronForNativeClicks() {
+  if (process.platform !== 'darwin') return
+  spawnSync('/usr/bin/osascript', [
+    '-e',
+    'tell application id "com.github.Electron" to activate',
+  ], {
+    encoding: 'utf8',
+    timeout: 2_000,
+  })
 }
 
 function uniquePort(base) {
@@ -390,23 +456,63 @@ async function guestPoint(hostClient, tabId, selector) {
   }
 }
 
-async function clickHostPoint(hostClient, tabId, point) {
-  const response = await hostClient.evaluate(
-    `window.browserShell.dispatchSplitContentViewClickThrough(${JSON.stringify({
-      targetWebContentsId: tabId,
-      hostX: point.x,
-      hostY: point.y,
-      guestX: point.guestX,
-      guestY: point.guestY,
-      button: 'left',
-      clickCount: 1,
-      runId: 'sol-google-forms-submit-e2e',
-    })})`,
-    { awaitPromise: true },
-  )
-  if (!response?.ok) {
-    throw new Error(`click-through failed for tab ${tabId}: ${JSON.stringify(response)}`)
+async function hostPointToScreenPoint(hostClient, point) {
+  const metrics = await hostClient.evaluate(`(() => ({
+    screenX: window.screenX,
+    screenY: window.screenY,
+    outerHeight: window.outerHeight,
+    innerHeight: window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+  }))()`)
+  return {
+    x: Math.round(metrics.screenX + point.x),
+    y: Math.round(metrics.screenY + (metrics.outerHeight - metrics.innerHeight) + point.y),
+    metrics,
   }
+}
+
+async function clickNativeHostPoint(hostClient, point) {
+  activateElectronForNativeClicks()
+  const helperPath = await nativeMouseHelperPath()
+  const screenPoint = await hostPointToScreenPoint(hostClient, point)
+  const click = spawnSync(helperPath, [
+    String(screenPoint.x),
+    String(screenPoint.y),
+  ], {
+    encoding: 'utf8',
+  })
+  if (click.status !== 0) {
+    throw new Error(`Native Google Forms click failed at ${JSON.stringify(screenPoint)}:\n${click.stdout}\n${click.stderr}`)
+  }
+  await sleep(120)
+  return screenPoint
+}
+
+async function clickHostPoint(hostClient, _tabId, point) {
+  if (process.platform === 'darwin') {
+    await clickNativeHostPoint(hostClient, point)
+    return
+  }
+  await hostClient.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: point.x,
+    y: point.y,
+    button: 'none',
+  })
+  await hostClient.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: point.x,
+    y: point.y,
+    button: 'left',
+    clickCount: 1,
+  })
+  await hostClient.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: point.x,
+    y: point.y,
+    button: 'left',
+    clickCount: 1,
+  })
 }
 
 async function trustedGuestClick(hostClient, tabId, selector) {

@@ -4,6 +4,7 @@ import { parseDiffFromFile, type FileDiffMetadata } from '@pierre/diffs'
 import { FileDiff as PierreFileDiff, PatchDiff } from '@pierre/diffs/react'
 
 import { GradientSpinner } from '../../components/GradientSpinner'
+import { RollingDiffStats } from '../../components/RollingDiffStats'
 import { isReplayDebugEnabled } from '../../helpers/replayDebug'
 import { toolContentToString } from '../../helpers/toolViewUtils'
 
@@ -190,19 +191,21 @@ function PlainPatchFallback({
 
 function getEditStatusLabel({
   active,
+  deletedFile,
   hasError,
   wasCancelled,
   newFile,
 }: {
   active: boolean
+  deletedFile: boolean
   hasError: boolean
   wasCancelled: boolean
   newFile: boolean
 }) {
-  if (active) return newFile ? 'Creating' : 'Editing'
+  if (active) return newFile ? 'Creating' : deletedFile ? 'Deleting' : 'Editing'
   if (hasError) return 'Failed'
   if (wasCancelled) return 'Cancelled'
-  return newFile ? 'Created' : 'Edited'
+  return newFile ? 'Created' : deletedFile ? 'Deleted' : 'Edited'
 }
 
 function splitContentLines(content: string) {
@@ -607,6 +610,10 @@ export function EditToolPresentation({
   const newContent = toolContentToString(rawNewContent)
   const streamingOutput = toolContentToString(rawStreamingOutput)
   const explicitPatch = React.useMemo(() => diffContent.trim(), [diffContent])
+  const deletedFile = !newFile && (
+    Boolean(oldContent && !newContent)
+    || /(^deleted file mode )|(^\+\+\+ \/dev\/null$)/m.test(explicitPatch)
+  )
   const synthesizedNewFilePatch = React.useMemo(() => {
     if (explicitPatch || oldContent || !newContent || !newFile) return ''
     return createNewFilePatch(displayName, newContent)
@@ -690,11 +697,11 @@ export function EditToolPresentation({
     displayAdded === displayRemoved && replacements && replacements > 0
       ? replacements
       : displayRemoved
-  const hasChangeCounts = !active && !hasError && (effectiveAdded > 0 || effectiveRemoved > 0)
-  const expandedStatusLabel = newFile ? 'Created file' : 'Edited file'
-  const statusLabel = getEditStatusLabel({ active, hasError, wasCancelled, newFile })
+  const hasChangeCounts = !hasError && (effectiveAdded > 0 || effectiveRemoved > 0)
+  const expandedStatusLabel = newFile ? 'Created file' : deletedFile ? 'Deleted file' : 'Edited file'
+  const statusLabel = getEditStatusLabel({ active, deletedFile, hasError, wasCancelled, newFile })
   const showStatusLabel = active || hasError || wasCancelled
-  const compact = (active && !streamingOutput) || (!active && !showDiff && !diffContent && !hasRenderableFiles)
+  const compact = active || (!showDiff && !diffContent && !hasRenderableFiles)
   const [copiedPatch, setCopiedPatch] = React.useState(false)
   const copyTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -729,14 +736,12 @@ export function EditToolPresentation({
       }
     : undefined
   const changeCounts = hasChangeCounts ? (
-    <span className="flex shrink-0 items-center gap-1 text-current">
-      {effectiveAdded > 0 ? (
-        <span className="font-normal text-(--chat-browser-status-success)">+{effectiveAdded}</span>
-      ) : null}
-      {effectiveRemoved > 0 ? (
-        <span className="font-normal text-(--chat-browser-status-danger)">-{effectiveRemoved}</span>
-      ) : null}
-    </span>
+    <RollingDiffStats
+      linesAdded={effectiveAdded}
+      linesRemoved={effectiveRemoved}
+      additionsClassName="font-normal text-(--chat-browser-status-success)"
+      deletionsClassName="font-normal text-(--chat-browser-status-danger)"
+    />
   ) : null
   const copyButton = copyPatch ? (
     <button
@@ -772,13 +777,14 @@ export function EditToolPresentation({
             <span className="truncate text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline" style={active ? shimmerStyle : undefined}>
               {displayName}
             </span>
+            {changeCounts}
           </span>
         </span>
       </div>
     )
   }
 
-  if (!active && showDiff) {
+  if (showDiff) {
     const diffCard = (
       <div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs">
         <header className="flex min-h-7 min-w-0 items-center gap-1 bg-(--chat-surface-muted) px-2 py-1 text-[13px] leading-4">
@@ -832,7 +838,7 @@ export function EditToolPresentation({
           onClick={() => setContentVisible(!contentVisible)}
         >
           <span className="shrink-0 font-normal">
-            {contentVisible ? expandedStatusLabel : statusLabel}
+            {contentVisible ? (active ? statusLabel : expandedStatusLabel) : statusLabel}
           </span>
           {!contentVisible ? (
             <>

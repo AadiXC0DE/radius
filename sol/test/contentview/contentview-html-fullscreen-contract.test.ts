@@ -36,3 +36,26 @@ test('contentview HTML fullscreen clears when the owner leaves the visible tab s
   assert.match(sessionSource, /setHtmlFullscreenWebContentsId\(null\)/)
   assert.match(sessionSource, /clear stale html fullscreen owner/)
 })
+
+test('nested split fullscreen collapses every non-owner branch', () => {
+  const styles = source('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(
+    styles,
+    /browser-split-child:not\(:has\(\.browser-split-cell\[data-html-fullscreen='true'\]\)\)[\s\S]*display:\s*none\s*!important/,
+  )
+  assert.match(
+    styles,
+    /browser-split-child:has\(\.browser-split-cell\[data-html-fullscreen='true'\]\)[\s\S]*flex:\s*1 1 100%\s*!important/,
+  )
+})
+
+test('fullscreen chat synchronizes native contentview visibility after layout commit', () => {
+  const layout = source('src/renderer/features/shell/components/two-pane-layout.tsx')
+
+  assert.match(
+    layout,
+    /React\.useLayoutEffect\(\(\) => \{[\s\S]*querySelectorAll<ContentViewElement>\('contentview'\)[\s\S]*syncViewportRect\?\.\(\)/,
+  )
+  assert.match(layout, /\}, \[isFullscreen\]\)/)
+})

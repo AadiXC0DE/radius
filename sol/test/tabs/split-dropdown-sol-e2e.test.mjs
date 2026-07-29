@@ -1363,13 +1363,14 @@ test('Sol split tab first click opens an inactive pane internal project dropdown
       `window.__browserShellBenchmark.focusSplitCell(${JSON.stringify(rightLeaf.cellId)})`,
       { awaitPromise: true },
     )
+    activateElectronForNativeClicks()
     const rightInputPoint = await guestPoint(hostClient, rightLeaf.tabId, 'body')
-    await clickHostPoint(hostClient, rightInputPoint)
+    await clickHostPoint(hostClient, rightInputPoint, { native: true })
     await sleep(500)
 
     await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
     const leftProjectPoint = await guestPoint(hostClient, leftLeaf.tabId, '.newtab-project-control')
-    await clickHostPoint(hostClient, leftProjectPoint)
+    await clickHostPoint(hostClient, leftProjectPoint, { native: true })
     await sleep(900)
 
     const leftResult = await collectGuestDiagnostics(
@@ -1399,7 +1400,7 @@ test('Sol split tab first click opens an inactive pane internal project dropdown
 
     await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
     const rightProjectPoint = await guestPoint(hostClient, rightLeaf.tabId, '.newtab-project-control')
-    await clickHostPoint(hostClient, rightProjectPoint)
+    await clickHostPoint(hostClient, rightProjectPoint, { native: true })
     await sleep(900)
 
     const rightResult = await collectGuestDiagnostics(
@@ -1487,8 +1488,9 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
       `window.__browserShellBenchmark.focusSplitCell(${JSON.stringify(rightLeaf.cellId)})`,
       { awaitPromise: true },
     )
+    activateElectronForNativeClicks()
     const rightBodyPoint = await guestPoint(hostClient, rightLeaf.tabId, 'body')
-    await clickHostPoint(hostClient, rightBodyPoint)
+    await clickHostPoint(hostClient, rightBodyPoint, { native: true })
     await sleep(300)
 
     const readTrustedState = (tabId) => collectGuestDiagnostics(
@@ -1517,9 +1519,10 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
         };
       })()`,
     )
+
     await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
     const leftProjectPoint = await guestPoint(hostClient, leftLeaf.tabId, '#dropdown-trigger')
-    await clickHostPoint(hostClient, leftProjectPoint)
+    await clickHostPoint(hostClient, leftProjectPoint, { native: true })
     await sleep(900)
     const leftResult = await readTrustedState(leftLeaf.tabId)
     assert.equal(leftResult.triggerExists, true, 'trusted fixture trigger should exist in the left page')
@@ -1529,7 +1532,7 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
 
     await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
     const rightProjectPoint = await guestPoint(hostClient, rightLeaf.tabId, '#dropdown-trigger')
-    await clickHostPoint(hostClient, rightProjectPoint)
+    await clickHostPoint(hostClient, rightProjectPoint, { native: true })
     await sleep(900)
     const rightResult = await readTrustedState(rightLeaf.tabId)
     assert.equal(rightResult.triggerExists, true, 'trusted fixture trigger should exist in the right page')
@@ -1538,45 +1541,45 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
     assert.equal(rightResult.trustedDropdownClickCount, 1, 'right page should receive one trusted dropdown click')
 
     const leftActionPoint = await guestPoint(hostClient, leftLeaf.tabId, '#action-button')
-    await clickHostPoint(hostClient, leftActionPoint)
+    await clickHostPoint(hostClient, leftActionPoint, { native: true })
     await sleep(500)
     const leftActionResult = await readTrustedState(leftLeaf.tabId)
     assert.equal(leftActionResult.trustedActionCount, 1, 'first click should activate the left trusted button')
 
     const rightActionPoint = await guestPoint(hostClient, rightLeaf.tabId, '#action-button')
-    await clickHostPoint(hostClient, rightActionPoint)
+    await clickHostPoint(hostClient, rightActionPoint, { native: true })
     await sleep(500)
     const rightActionResult = await readTrustedState(rightLeaf.tabId)
     assert.equal(rightActionResult.trustedActionCount, 1, 'first click should activate the right trusted button')
 
     const leftInputPoint = await guestPoint(hostClient, leftLeaf.tabId, '#text-input')
-    await clickHostPoint(hostClient, leftInputPoint)
+    await clickHostPoint(hostClient, leftInputPoint, { native: true })
     await sleep(500)
     const leftInputResult = await readTrustedState(leftLeaf.tabId)
     assert.equal(leftInputResult.activeElementId, 'text-input', 'first click should focus the left trusted input')
 
     const rightInputPoint = await guestPoint(hostClient, rightLeaf.tabId, '#text-input')
-    await clickHostPoint(hostClient, rightInputPoint)
+    await clickHostPoint(hostClient, rightInputPoint, { native: true })
     await sleep(500)
     const rightInputResult = await readTrustedState(rightLeaf.tabId)
     assert.equal(rightInputResult.activeElementId, 'text-input', 'first click should focus the right trusted input')
 
-    await clickHostPoint(hostClient, leftProjectPoint)
+    await clickHostPoint(hostClient, leftProjectPoint, { native: true })
     await sleep(500)
     const leftSecondDropdownResult = await readTrustedState(leftLeaf.tabId)
     assert.equal(leftSecondDropdownResult.trustedDropdownClickCount, 2, 'subsequent cross-pane click should still reach the left dropdown')
 
-    await clickHostPoint(hostClient, rightProjectPoint)
+    await clickHostPoint(hostClient, rightProjectPoint, { native: true })
     await sleep(500)
     const rightSecondDropdownResult = await readTrustedState(rightLeaf.tabId)
     assert.equal(rightSecondDropdownResult.trustedDropdownClickCount, 2, 'subsequent cross-pane click should still reach the right dropdown')
 
-    await clickHostPoint(hostClient, leftActionPoint)
+    await clickHostPoint(hostClient, leftActionPoint, { native: true })
     await sleep(500)
     const leftSecondActionResult = await readTrustedState(leftLeaf.tabId)
     assert.equal(leftSecondActionResult.trustedActionCount, 2, 'subsequent cross-pane click should still activate the left trusted button')
 
-    await clickHostPoint(hostClient, rightActionPoint)
+    await clickHostPoint(hostClient, rightActionPoint, { native: true })
     await sleep(500)
     const rightSecondActionResult = await readTrustedState(rightLeaf.tabId)
     assert.equal(rightSecondActionResult.trustedActionCount, 2, 'subsequent cross-pane click should still activate the right trusted button')
@@ -1987,6 +1990,29 @@ test('Sol split tab native clicks dispatch trusted controls across panes repeate
       })()`,
     )
 
+    const readHostSplitFocus = () => hostClient.evaluate(`(() => ({
+      cells: [...document.querySelectorAll('.browser-split-cell[data-split="true"]')].map((cell) => ({
+        focused: cell.dataset.focused === 'true',
+        webContentsId: cell.querySelector('contentview')?.getBoundWebContentsId?.() ?? null,
+      })),
+      hasResizePreview: Boolean(document.querySelector('.browser-split-resize-preview')),
+    }))()`)
+
+    const assertHostSplitFocus = async (expectedTabId, label) => {
+      const focus = await readHostSplitFocus()
+      const focused = focus.cells.filter((cell) => cell.focused)
+      const diagnostics = await hostClient.evaluate('window.__browserShellBenchmark.diagnostics?.()')
+      const focusEvents = diagnostics?.events?.filter((event) =>
+        /focus|highlight|nativeWindow|activeContentView/i.test(event.name),
+      ).slice(-80)
+      assert.deepEqual(
+        focused.map((cell) => cell.webContentsId),
+        [expectedTabId],
+        `${label}; evidence=${JSON.stringify({ focus, focusEvents })}`,
+      )
+      return focus
+    }
+
     await hostClient.evaluate(
       `window.__browserShellBenchmark.focusSplitCell(${JSON.stringify(rightLeaf.cellId)})`,
       { awaitPromise: true },
@@ -2063,6 +2089,38 @@ test('Sol split tab native clicks dispatch trusted controls across panes repeate
     assert.equal(rightInputAgainResult.activeElementId, 'text-input', 'subsequent native cross-pane click should leave the right trusted input focused')
     assert.match(rightInputAgainResult.inputValue, /right/, 'subsequent native typing should preserve previous right trusted input text')
     assert.match(rightInputAgainResult.inputValue, /again/, 'subsequent native typing should land in the right trusted input')
+
+    await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
+    for (let index = 0; index < 12; index += 1) {
+      const leaf = index % 2 === 0 ? leftLeaf : rightLeaf
+      const point = index % 2 === 0 ? leftInputPoint : rightInputPoint
+      await clickHostPoint(hostClient, point, { native: true })
+      await sleep(120)
+      await assertHostSplitFocus(leaf.tabId, `rapid native input alternation ${index} should own the blue split focus`)
+    }
+
+    await clickHostPoint(hostClient, rightInputPoint, { native: true })
+    await sleep(200)
+    await assertHostSplitFocus(rightLeaf.tabId, 'right input should own focus before divider resize')
+    const resizeHandleRect = await hostClient.evaluate(`(() => {
+      const rect = document.querySelector('.browser-split-resize-handle[data-axis="horizontal"]').getBoundingClientRect();
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    })()`)
+    const resizeStart = {
+      x: Math.round(resizeHandleRect.left + resizeHandleRect.width / 2),
+      y: Math.round(resizeHandleRect.top + resizeHandleRect.height / 2),
+    }
+    await dragNativeHostPoints(
+      hostClient,
+      resizeStart,
+      { x: resizeStart.x - 72, y: resizeStart.y },
+      { settleMs: 400, steps: 18 },
+    )
+    const focusAfterResize = await assertHostSplitFocus(
+      rightLeaf.tabId,
+      'divider resize should preserve the previously focused right pane',
+    )
+    assert.equal(focusAfterResize.hasResizePreview, false, 'live divider resize should not render a second blue focus-like guide')
 
     await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
     const leftSelectionPoints = await selectionInputDragPoints(hostClient, leftLeaf.tabId)

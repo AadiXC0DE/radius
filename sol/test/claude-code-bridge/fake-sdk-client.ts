@@ -1,6 +1,10 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 
 import type { ClaudeCodeSdkClientLike } from '../../src/main/lib/claude-code/session-manager.ts'
+import type {
+  ClaudeCodeUserInputImage,
+  ClaudeCodeUserMessagePriority,
+} from '../../src/main/lib/claude-code/sdk-client.ts'
 
 /**
  * Shared in-memory stand-in for the Claude Code SDK client: tests push
@@ -8,7 +12,11 @@ import type { ClaudeCodeSdkClientLike } from '../../src/main/lib/claude-code/ses
  * (Not picked up by the `*.test.ts` runner glob.)
  */
 export class FakeSdkClient implements ClaudeCodeSdkClientLike {
-  sent: Array<{ text: string }> = []
+  sent: Array<{
+    text: string
+    images: readonly ClaudeCodeUserInputImage[]
+    priority?: ClaudeCodeUserMessagePriority
+  }> = []
   interrupts = 0
   closed = false
   modelChanges: string[] = []
@@ -50,8 +58,14 @@ export class FakeSdkClient implements ClaudeCodeSdkClientLike {
     }
   }
 
-  sendUserMessage(text: string): void {
-    this.sent.push({ text })
+  sendUserMessage(
+    text: string,
+    images: readonly ClaudeCodeUserInputImage[] = [],
+    priority?: ClaudeCodeUserMessagePriority,
+  ): boolean {
+    if (this.closed) return false
+    this.sent.push({ text, images, ...(priority ? { priority } : {}) })
+    return true
   }
 
   async interrupt(): Promise<void> {

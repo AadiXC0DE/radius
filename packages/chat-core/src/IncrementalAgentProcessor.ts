@@ -28,6 +28,7 @@ import { groupInterleavedBatches } from './agent/group-interleaved'
 import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics'
 import { legacyInterleavedModeForSource, type InterleavedToolGrouping } from './agent/legacy-harness-compat'
 import { reconcileText } from './agent/reconcile-text'
+import { mergeFilePatchSnapshot } from './agent/file-patch-snapshot'
 
 import type {
   ThinkingItem,
@@ -85,6 +86,12 @@ function isSyntheticPermissionCallId(callId: string): boolean {
  */
 function isInProgressToolStatus(status: ToolItem['status']): boolean {
   return status === 'started' || status === 'streaming'
+}
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
 }
 
 /**
@@ -798,6 +805,9 @@ export class IncrementalAgentProcessor {
     if (evt.tool) {
       item.tool = evt.tool
     }
+    if (evt.planProposal) {
+      item.planProposal = evt.planProposal
+    }
     if (evt.labelAuthoritative === true && evt.toolLabel) {
       // Adapter-vouched relabel (live background-task activity, completion
       // past-tense). Ordinary re-emits never touch labels — see the flag docs.
@@ -900,7 +910,10 @@ export class IncrementalAgentProcessor {
       // the command/path the user is approving.
       item.status = 'pending'
       if (evt.args) {
-        item.payload = { args: evt.args }
+        item.payload = {
+          args: evt.args,
+          ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+        }
       }
       if (evt.permissionRequest) {
         item.permissionRequest = evt.permissionRequest
@@ -911,7 +924,10 @@ export class IncrementalAgentProcessor {
       // confirms the tool actually started executing.
       this.dispelPermissionRequest(item)
       if (evt.args) {
-        item.payload = { args: evt.args }
+        item.payload = {
+          args: evt.args,
+          ...(evt.projectPath ? { projectPath: evt.projectPath } : {}),
+        }
       }
       // Retroactive bash classification: when a Bash tool's command arrives
       // (after the initial empty-args started event), classify it as
@@ -935,18 +951,25 @@ export class IncrementalAgentProcessor {
         }
       }
     } else if (evt.subtype === 'streaming') {
-      const existingPayload = (item.payload as { args?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as {
+        args?: unknown
+        projectPath?: string
+        result?: unknown
+        streamingOutput?: string
+      }) ?? {}
       const existingOutput = existingPayload.streamingOutput ?? ''
-      const rawType = evt.raw && typeof evt.raw === 'object'
-        ? (evt.raw as { type?: unknown }).type
-        : undefined
-      const nextStreamingOutput = rawType === 'file.patch.updated'
+      const rawRecord = recordValue(evt.raw)
+      const rawType = rawRecord?.type ?? rawRecord?.kind
+      const isFilePatchSnapshot = rawType === 'file.patch.updated'
+      const nextStreamingOutput = isFilePatchSnapshot
         ? (evt.streamingOutput ?? '')
         : existingOutput + (evt.streamingOutput ?? '')
-      item.payload = {
-        ...existingPayload,
-        streamingOutput: nextStreamingOutput,
-      }
+      item.payload = isFilePatchSnapshot
+        ? mergeFilePatchSnapshot(existingPayload, evt)
+        : {
+            ...existingPayload,
+            streamingOutput: nextStreamingOutput,
+          }
       // Set status to streaming to show streaming content in UI
       if (item.status !== 'completed') {
         item.status = 'streaming'
@@ -1043,15 +1066,27 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as {
+        args?: unknown
+        projectPath?: string
+        result?: unknown
+        streamingOutput?: string
+      }) ?? {}
       // Merge args from started event with args from completed event
       // The completed event may have more complete args (e.g., old_string/new_string for edits)
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
+      const existingSuccess = recordValue(recordValue(existingPayload.result)?.success)
+      const completionResult = recordValue(evt.result)
       item.payload = {
         args: mergedArgs,
-        result: evt.result,
+        ...(evt.projectPath || existingPayload.projectPath
+          ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+          : {}),
+        result: existingSuccess?.snapshotScope === 'turn' && completionResult?.error === undefined
+          ? existingPayload.result
+          : evt.result,
         ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
       }
     } else if (evt.subtype === 'cancelled' || evt.subtype === 'skipped') {
@@ -1060,12 +1095,15 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; result?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; result?: unknown; streamingOutput?: string }) ?? {}
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
       item.payload = {
         args: mergedArgs,
+        ...(evt.projectPath || existingPayload.projectPath
+          ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
+          : {}),
         ...(evt.result !== undefined
           ? { result: evt.result }
           : existingPayload.result !== undefined

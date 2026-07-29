@@ -703,13 +703,18 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     hydrateConversation: (request: unknown) => requestOne(client, 'agent.hydrateConversation', request),
     resumeAdvice: (request: unknown) => requestOne(client, 'agent.resumeAdvice', request),
     dismissResumeWarning: (request: unknown) => requestOne(client, 'agent.dismissResumeWarning', request),
+    getBackgroundTasks: (request: unknown) => requestOne(client, 'agent.getBackgroundTasks', request),
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
+    replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),
+    replyToPlan: (request: unknown) => requestOne(client, 'agent.replyToPlan', request),
     onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEvents', [turnId], callback),
     onTurnEnd: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEnd', [turnId], callback),
     onConversationTurnStarted: (callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnStarted', [], callback),
+    onBackgroundTasksChanged: (callback: (payload: unknown) => void) =>
+      client.subscribe('agent.backgroundTasksChanged', [], callback),
   }
 
   const projectGitState = createSnapshotState(
@@ -908,9 +913,10 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       })
       return Promise.resolve()
     }),
-    chatPermissionReply: existingBrowserShell.chatPermissionReply ?? ((payload: unknown) => {
-      bridgeOrThrow().postMessage('chat:command', { type: 'permission-reply', payload })
-    }),
+    chatPermissionReply: existingBrowserShell.chatPermissionReply ?? ((payload: unknown) =>
+      requestOne(client, 'agent.replyToPermission', payload)),
+    chatPlanReply: existingBrowserShell.chatPlanReply ?? ((payload: unknown) =>
+      requestOne(client, 'agent.replyToPlan', payload)),
     debugLog: existingBrowserShell.debugLog ?? debugLog,
     // The sol-core contentview preload exposes webUtils.getPathForFile so
     // internal pages can resolve dropped Files to absolute paths.

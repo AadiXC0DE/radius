@@ -609,7 +609,7 @@ export function registerExtensionActionHandlers(
         anchorRect,
         requestedWidth: request.width,
         requestedHeight: request.height,
-        autoSize: true,
+        autoSize: request.autoSize !== false,
         dimensions: popupSurfaceDimensions,
         browserSurface: extensionActionPopupBrowserSurface(popupSurface, {
           popupUrl: request.popupUrl,

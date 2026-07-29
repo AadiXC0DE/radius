@@ -218,7 +218,7 @@ test('Electron webcontents-only viewports survive transient DOM reorder disconne
   assert.match(disconnectedStart, /__webContentsOnlyDisconnectTeardownReady/)
   assert.match(disconnectedStart, /window\.setTimeout/)
   assert.match(disconnectedStart, /this\.isConnected/)
-  assert.match(disconnectedStart, /this\.disconnectedCallback\(\)/)
+  assert.match(disconnectedStart, /this\.__runDisconnectedCallbackTeardown\(\)/)
   assert.match(disconnectedStart, /return/)
   assert.ok(disconnectedStart.indexOf('window.setTimeout') < disconnectedStart.indexOf('viewport.destroy?.()'))
   assert.ok(disconnectedStart.indexOf('return;') < disconnectedStart.indexOf('const native = nativeImpls.get(this)'))
@@ -247,21 +247,22 @@ test('Electron viewport binding is idempotent across repeated split-move rect sy
   assert.ok(clientReset < clientBind)
 })
 
-test('split move records layout and viewport sync checkpoints for white-pane debugging', () => {
+test('split move synchronizes viewport geometry immediately and after layout', () => {
   const moveSplitTab = sourceSection(
     solContentViewRuntimeSource,
     'const moveSplitTab = React.useCallback',
     'const focusSplitCell = React.useCallback',
   )
 
-  assert.match(moveSplitTab, /logSplitMoveViewportDebug\('H1', 'request'/)
-  assert.match(moveSplitTab, /summarizeSplitLayoutForMoveDebug\(tabSlotsRef\.current\)/)
-  assert.match(moveSplitTab, /summarizeSplitViewportCellsForMoveDebug\(\s*tabSlotsRef\.current,\s*activeContentViewRegistry\.getCell/)
-  assert.match(moveSplitTab, /logSplitMoveViewportDebug\('H1', 'native-result'/)
-  assert.match(moveSplitTab, /const immediateViewportSync = syncSplitViewportRectsForLayout/)
-  assert.match(moveSplitTab, /logSplitMoveViewportDebug\('H1', 'viewport-sync-immediate'/)
-  assert.match(moveSplitTab, /const rafViewportSync = syncSplitViewportRectsForLayout/)
-  assert.match(moveSplitTab, /logSplitMoveViewportDebug\('H1', 'viewport-sync-raf'/)
+  assert.match(
+    moveSplitTab,
+    /syncSplitViewportRectsForLayout\(\s*nextLayout,\s*activeContentViewRegistry\.getCell,\s*\)/,
+  )
+  assert.match(
+    moveSplitTab,
+    /window\.requestAnimationFrame\(\(\) => \{\s*syncSplitViewportRectsForLayout\(\s*tabSlotsRef\.current,\s*activeContentViewRegistry\.getCell,\s*\)\s*\}\)/,
+  )
+  assert.doesNotMatch(moveSplitTab, /logSplitMoveViewportDebug/)
 })
 
 test('renderer viewport logs forced split-move sync and native bind diagnostics', () => {

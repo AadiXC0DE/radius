@@ -78,9 +78,12 @@ export type ToolItem = {
    * (`started` / `cancelled`).
    */
   permissionRequest?: import('./types').AgentPermissionRequest
+  /** Native plan review state declared by the originating harness. */
+  planProposal?: import('./types').AgentPlanProposal
   /** Structured payload with args, result, and streaming output */
   payload?: {
     args?: Record<string, unknown>
+    projectPath?: string
     result?: {
       success?: unknown
       error?: unknown
@@ -154,7 +157,7 @@ export type SystemItem = {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped' | 'provider-backoff' | 'steering'
+  presentation?: 'stopped' | 'provider-backoff' | 'reconnecting' | 'steering'
   details?: Record<string, unknown>
   runId?: string
 }
@@ -234,6 +237,8 @@ export type AgentRunEntry = {
   turnIndex: number
   runId: string
   turnId?: string
+  origin?: 'user' | 'agent'
+  parentTurnIndex?: number
   items: AgentEventItem[]
 }
 

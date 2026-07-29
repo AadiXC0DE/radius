@@ -9,6 +9,7 @@ import type { AgentRunEntry } from '@inspector/chat-core'
 import type {
   BrowserShellChatContextPayload,
   BrowserShellChatEndPayload,
+  BrowserShellChatQuoteAttachment,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -141,8 +142,9 @@ export interface ChatPageSeedSnapshot {
 /**
  * A host-queued composer message, projected for chip rendering and
  * edit-restore. `text` is the chip display text; `inputText`/`html` restore
- * the composer on edit. Attachments stay host-side (the queued send delivers
- * them). `runtime` is present only when the message was queued with an
+ * the composer on edit. Attachments stay host-side; `queue-steer` asks the
+ * host to use the original prepared payload instead of reserializing it
+ * through this projection. `runtime` is present only when the message was queued with an
  * explicit per-message model pick — edit restores it to the model picker and
  * steer re-stamps it, so the pick survives leaving the queue.
  */
@@ -151,6 +153,7 @@ export interface ChatPageQueuedMessageSnapshot {
   text: string
   inputText: string
   html: string
+  quoteAttachments: BrowserShellChatQuoteAttachment[]
   runtime?: BrowserShellRuntimeSelection
 }
 
@@ -160,7 +163,7 @@ export interface ChatPageComposerSnapshot {
   /**
    * Host-owned queued messages for this conversation. Present (possibly
    * empty) whenever the host owns queueing — the page renders chips from
-   * this list and posts queue/queue-remove/queue-clear commands instead of
+   * this list and posts queue/queue-steer/queue-remove/queue-clear commands instead of
    * keeping a local queue. Absent on older hosts, which tells the page to
    * fall back to its legacy page-local queue.
    */
@@ -193,6 +196,7 @@ export interface ChatPageSurfaceSnapshot {
 
 export interface ChatPageReviewDiffFile {
   path: string
+  projectPath?: string | null
   additions: number
   deletions: number
   displayDiffContent?: string | null
@@ -221,9 +225,20 @@ export interface ChatPageSnapshot {
   surface?: ChatPageSurfaceSnapshot
 }
 
+export interface ChatPageCommandResult {
+  clientMessageId: string
+  ok: boolean
+  error?: string
+}
+
 export type ChatPageCommand =
-  | { type: 'ready'; chatId: string | null }
+  | {
+      type: 'ready'
+      chatId: string | null
+      presentationGeneration?: string | null
+    }
   | { type: 'open-side-panel'; chatId: string }
+  | { type: 'ask-in-side-chat'; chatId: string; text: string }
   | {
       type: 'send'
       chatId: string
@@ -261,13 +276,21 @@ export type ChatPageCommand =
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
+      quoteAttachments?: BrowserShellChatQuoteAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
+  | { type: 'queue-steer'; chatId: string; queuedMessageId: string }
   | { type: 'queue-remove'; chatId: string; queuedMessageId: string }
   | { type: 'queue-clear'; chatId: string }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'preview-tab'; tabId: number | null }
+  | {
+      type: 'focus-chat-action'
+      browserTabId: number
+      actionKind: 'question' | 'plan'
+      actionId: string
+    }
   | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'set-default-chat-model'; model: string }
@@ -279,6 +302,7 @@ export type ChatPageCommand =
       projectPath: string | null
       projectLabel?: string | null
       turnId?: string | null
+      turnIndex?: number | null
       initialFilePath?: string | null
       files: ChatPageReviewDiffFile[]
     }
@@ -337,9 +361,14 @@ export const CHAT_PAGE = defineInternalPage({
       workspaceId?: string
       sourceProjectPath?: string
     }>(),
+    // Warm newtab adoption handshake: the page confirms it reset its
+    // composer/conversation state for the given adopt attempt and is safe
+    // to present (see @shared/tabs/warm-newtab-surface).
+    'newtab:adopt-ack': channel<{ adoptId: string }>(),
   },
   hostMessages: {
     'chat:snapshot': channel<ChatPageSnapshot>(),
+    'chat:command-result': channel<ChatPageCommandResult>(),
     'chat:visibility-state': channel<ChatPageVisibilityStatePayload>(),
     'theme:changed': channel<{ theme: 'light' | 'dark' }>(),
     'profiles:updated': channel<{
@@ -372,6 +401,12 @@ export const CHAT_PAGE = defineInternalPage({
       text: string
       error?: string
     }>(),
+    // Warm newtab adoption handshake (see @shared/tabs/warm-newtab-surface):
+    // 'newtab:adopt' asks the hidden warm surface to reset synchronously and
+    // ack; 'newtab:adopt-commit' lands after the tab is active so the page
+    // re-announces chat:command {type:'ready'} and takes editor focus.
+    'newtab:adopt': channel<{ adoptId: string }>(),
+    'newtab:adopt-commit': channel<{ adoptId: string; browserTabId: number }>(),
   },
 })
 

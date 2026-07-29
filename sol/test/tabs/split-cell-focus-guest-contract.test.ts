@@ -17,4 +17,5 @@ test('split cell focus synchronously focuses the bound native guest', () => {
   assert.match(contentviewRuntimeSource, /focusTerminalContentView\([\s\S]*focusedContentView \?\? targetHandle/)
   assert.match(contentviewRuntimeSource, /\|\| focusContentViewGuest\(focusedContentView\)/)
   assert.match(contentviewRuntimeSource, /focusSplitCell\.focusGuest/)
+  assert.match(contentviewRuntimeSource, /cause: \{ source: 'sol', label: 'runtime\.focus-split-cell' \}/)
 })

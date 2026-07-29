@@ -64,6 +64,30 @@ test('initial runtime selection honors a valid declared model and clamps its set
   assert.equal(selection.speed, 'standard')
 })
 
+test('initial runtime selection preserves Opus 5 max effort without leaking it to other models', () => {
+  const opus5 = resolveInitialRuntimeSelection({
+    model: 'claude-code/opus-5',
+    intelligenceLevel: 'max',
+    speed: 'fast',
+  })
+  assert.equal(opus5.model, 'claude-code/opus-5')
+  assert.equal(opus5.intelligenceLevel, 'max')
+  assert.equal(opus5.speed, 'fast')
+
+  const opus48 = resolveInitialRuntimeSelection({
+    model: 'claude-code/opus-4-8',
+    intelligenceLevel: 'max',
+  })
+  assert.equal(opus48.model, 'claude-code/opus-4-8')
+  assert.equal(opus48.intelligenceLevel, 'xhigh')
+
+  const codex = resolveInitialRuntimeSelection({
+    model: 'codex-bridge/gpt-5.5',
+    intelligenceLevel: 'max',
+  })
+  assert.equal(codex.intelligenceLevel, 'xhigh')
+})
+
 test('initial runtime selection falls back when the declared model is not in a catalog', () => {
   const staleModel = resolveInitialRuntimeSelection({ model: 'claude-code/removed-model' })
   assert.equal(staleModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
@@ -611,6 +635,7 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(inputSource, /medium: 2/)
   assert.match(inputSource, /high: 3/)
   assert.match(inputSource, /xhigh: 4/)
+  assert.match(inputSource, /max: 4/)
   assert.match(inputSource, /const THINKING_LEVEL_TOTAL_BARS = 4/)
   assert.match(inputSource, /function isThinkingOffValue/)
   assert.match(inputSource, /function ThinkingLevelIndicatorIcon/)

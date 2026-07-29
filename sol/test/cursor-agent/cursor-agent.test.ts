@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -103,6 +103,7 @@ test('cursor agent harness manifest and settings parse from source and generated
   assert.deepEqual(sourceManifest.binaries, undefined)
   assert.ok(sourceManifest.capabilities?.includes('chat.turn.start'))
   assert.ok(sourceManifest.capabilities?.includes('chat.turn.abort'))
+  assert.ok(sourceManifest.capabilities?.includes('chat.plan.respond'))
   assert.ok(sourceManifest.capabilities?.includes('browser.dynamic-tools'))
 
   const settingsConfig = parseAgentHarnessSettingsConfig(
@@ -248,6 +249,37 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     async () => extension.models!.fetch!(),
     /Cursor API key is not configured/,
   )
+})
+
+test('cursor plan responses keep continuation semantics inside the harness extension', () => {
+  const plan = createCursorRuntimeExtension().plan
+  assert.ok(plan)
+  assert.deepEqual(plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'cursor',
+    actionId: 'dismiss',
+    markdown: '# Plan',
+  }), {
+    ok: true,
+    resolution: 'dismissed',
+    continuation: { kind: 'none' },
+  })
+  const revision = plan.respond({
+    proposalId: 'plan-1',
+    requestId: 'request-1',
+    conversationId: 'conversation-1',
+    provider: 'cursor',
+    actionId: 'revise',
+    markdown: '# Original',
+    editedMarkdown: '# Edited',
+    guidance: 'Handle rollback.',
+  })
+  assert.equal(revision.resolution, 'revision-requested')
+  assert.equal(revision.continuation.kind, 'next-turn')
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /# Edited/)
+  assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /Handle rollback\./)
 })
 
 test('cursor user config resolves environment keys before harness auth file keys', async () => {
@@ -623,6 +655,33 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
   assert.deepEqual(lateAssistantEvents, [])
 })
 
+test('cursor createPlan completion carries an after-turn plan proposal', () => {
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-plan', 'request-plan')
+  const events = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-completed',
+    callId: 'create-plan-1',
+    toolCall: {
+      type: 'createPlan',
+      args: { plan: '# Plan\n\n1. Change it.' },
+      result: { status: 'success', value: {} },
+    },
+  }))
+  const payload = eventPayload(events)
+  assert.equal(asRecord(payload.tool).kind, 'plan')
+  assert.deepEqual(payload.planProposal, {
+    proposalId: 'create-plan-1',
+    requestId: 'request-plan',
+    provider: 'cursor',
+    interaction: 'after-turn',
+    state: 'awaiting-response',
+    actions: [
+      { id: 'implement', label: 'Build from this plan', intent: 'accept', primary: true },
+      { id: 'revise', label: 'Revise the plan', intent: 'revise', requiresGuidance: true },
+      { id: 'dismiss', label: 'Dismiss', intent: 'dismiss' },
+    ],
+  })
+})
+
 test('cursor file labels strip shell quotes from path args', () => {
   // The model sometimes passes shell-quoted paths; the label must not keep a
   // dangling quote (`Listing some-dir"`).
@@ -806,6 +865,51 @@ test('cursor harness runner is safe to import in the external worker process', a
   const source = await readFile(CURSOR_AGENT_RUNNER_PATH, 'utf8')
   assert.doesNotMatch(source, /from ['"]electron['"]/)
   assert.match(source, /SOL_USER_DATA_PATH/)
+})
+
+test('cursor user messages include file mentions and exclude browser context paths', async () => {
+  const { buildCursorUserMessage } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  const message = await buildCursorUserMessage({
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+      mentionContexts: [
+        { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+        { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+      ],
+    },
+  } as unknown as import('../../src/shared/chat/contracts.ts').BrowserShellChatStartRequest)
+
+  assert.match(message.text, /- File: send\.ts \(\/workspace\/src\/send\.ts\)/)
+  assert.doesNotMatch(message.text, /browser-tab/)
+})
+
+test('cursor user messages materialize inline pasted files before referencing them', async () => {
+  const { buildCursorUserMessage } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  const pastedText = 'Cursor must be able to read this inline attachment.'
+  const message = await buildCursorUserMessage({
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+      attachments: [{
+        id: `cursor-paste-${Date.now()}`,
+        source: 'paste',
+        attachmentKind: 'text',
+        originalName: 'pasted-text.txt',
+        mimeType: 'text/plain',
+        size: Buffer.byteLength(pastedText),
+        createdAt: Date.now(),
+        dataUrl: `data:text/plain;base64,${Buffer.from(pastedText).toString('base64')}`,
+      }],
+    },
+  } as unknown as import('../../src/shared/chat/contracts.ts').BrowserShellChatStartRequest)
+
+  const referenced = /- File: pasted-text\.txt \(([^)]+)\)/.exec(message.text)
+  assert.ok(referenced?.[1])
+  try {
+    assert.equal(await readFile(referenced[1], 'utf8'), pastedText)
+    assert.match(message.text, /\[Attached Files\]/)
+  } finally {
+    await rm(dirname(referenced[1]), { recursive: true, force: true })
+  }
 })
 
 test('cursor auto-review follows the session permission mode', async () => {

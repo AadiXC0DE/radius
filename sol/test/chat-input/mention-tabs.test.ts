@@ -125,6 +125,39 @@ test('extractMentionContextsFromJSON keeps browser-tab mentions and tags with ki
   assert.equal(skillMention.kind, 'skill')
 })
 
+test('extractMentionContextsFromJSON preserves absolute file mention paths', () => {
+  const contexts = extractMentionContextsFromJSON({
+    type: 'doc',
+    content: [{
+      type: 'paragraph',
+      content: [{
+        type: 'mention',
+        attrs: {
+          id: '/workspace/src/send.ts',
+          label: 'send.ts',
+          path: '/workspace/src/send.ts',
+          kind: 'file',
+        },
+      }],
+    }],
+  })
+
+  assert.deepEqual(contexts, [{
+    path: '/workspace/src/send.ts',
+    kind: 'file',
+    id: '/workspace/src/send.ts',
+    label: 'send.ts',
+    startLine: undefined,
+    endLine: undefined,
+    commandId: undefined,
+    url: undefined,
+    favicon: undefined,
+    tabContexts: undefined,
+    tabId: undefined,
+    embeddedTabIds: undefined,
+  }])
+})
+
 test('extractMentionContextsFromJSON prefers explicit tabId and kind metadata when present', () => {
   const contexts = extractMentionContextsFromJSON({
     type: 'doc',
@@ -230,12 +263,12 @@ test('tab mention menu previews the selected browser tab in tab chrome', () => {
   )
   assert.match(
     suggestionMenuSource,
-    /onMouseEnter=\{\(\) => \{\s*setSelectedIndex\(index\)\s*emitSelectedItemChange\(index\)/,
+    /onMouseEnter=\{\(\) => \{\s*(?:if \(row\.disabled\) return\s*)?setSelectedIndex\(index\)\s*emitSelectedItemChange\(index\)/,
     'shared suggestion menu should emit preview changes during pointer navigation',
   )
   assert.match(
     tabSuggestionSource,
-    /function previewTabIdForMentionItem\(item: BrowserTabMentionItem \| null \| undefined\): number \| null \{\s*return item\?\.kind === 'tab' \? item\.tab\.tabId : null/,
+    /function previewTabIdForMentionItem\(item: BrowserShellMentionItem \| null \| undefined\): number \| null \{\s*return item\?\.kind === 'tab' \? item\.tab\.tabId : null/,
     'tab suggestion selection should preview only concrete browser-tab rows',
   )
   assert.match(
@@ -250,7 +283,7 @@ test('tab mention menu previews the selected browser tab in tab chrome', () => {
   )
   assert.match(
     inputExtensionsSource,
-    /onMentionTabPreviewChange,\s*\)/,
+    /onMentionTabPreviewChange,\s*getMentionWorkspaceRoots,\s*\)/,
     'chat input extensions should forward the tab preview callback into the mention suggestion',
   )
   assert.match(
@@ -280,7 +313,7 @@ test('tab mention menu previews the selected browser tab in tab chrome', () => {
   )
   assert.match(
     chatBridgeSource,
-    /const startContext = buildStartComposerContext\(activeTab, getDeps\(\)\.browserTabs, getDeps\(\)\.currentProfileId\)\s*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext\)/,
+    /const startContext = buildStartComposerContext\(\s*activeTab,\s*getDeps\(\)\.browserTabs,\s*getDeps\(\)\.currentProfileId,?\s*\)\s*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext\)/,
     'no-chat internal snapshots should include start-composer tab context',
   )
 })

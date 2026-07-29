@@ -20,6 +20,10 @@ import {
 import { applyNativeSurfaceShortcutPolicy } from '@main/features/browser-surfaces/native-surface-shortcut-policy'
 import { logShortcutDebug, shouldLogShortcutDebug } from '@main/lib/shortcut-debug'
 import {
+  SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL,
+  type SidebarDragDebugMarkerEvent,
+} from '@shared/tabs/sidebar-drag-debug'
+import {
   clearShortcutRegistrationStatuses,
   getEffectiveShortcutEntries,
   onKeybindingsChanged,
@@ -46,10 +50,10 @@ import {
 // simple fire-and-forget action and lives in the registry.
 
 export type BrowserShortcutMainHandlers = Partial<
-  Record<BrowserShortcutId, () => void>
+  Record<BrowserShortcutId, (options: BrowserShortcutDispatchOptions) => void>
 >
 
-interface BrowserShortcutDispatchOptions {
+export interface BrowserShortcutDispatchOptions {
   allowVisibleFallback?: boolean
   source?: 'keyboard' | 'menu'
   targetWindow?: BrowserWindow
@@ -82,9 +86,11 @@ const registeredAccelerators = new Map<string, BrowserShortcutId>()
 const registeredExtensionAccelerators = new Set<string>()
 const CHAT_PANEL_ESCAPE_ACCELERATOR = 'Esc'
 const TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command+J'
+const SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR = 'CommandOrControl+A'
 let chatPanelEscapeShortcutActive = false
 let chatPanelEscapeShortcutRegistered = false
 let terminalToggleMacAliasRegistered = false
+let sidebarDragDebugMarkerShortcutRegistered = false
 // Electron throws a synchronous `TypeError` when an accelerator string
 // cannot be converted (e.g. a Chrome `commands` token like `Alt+Period`
 // that slipped through translation, or a malformed custom keybinding).
@@ -154,7 +160,7 @@ function dispatchShortcut(
     }
     if (handler) {
       try {
-        handler()
+        handler(options)
       } catch (error) {
         console.error(
           `[browser-shortcuts] main handler for "${id}" threw`,
@@ -201,8 +207,14 @@ export function dispatchBrowserShortcut(
  * `globalShortcut`. Used by the application menu so a menu pick fires
  * exactly the same code path as the keyboard accelerator.
  */
-export function runBrowserShortcut(id: BrowserShortcutId): void {
-  dispatchShortcut(id, { allowVisibleFallback: true, source: 'menu' })
+export function runBrowserShortcut(
+  id: BrowserShortcutId,
+  options: { source?: BrowserShortcutDispatchOptions['source'] } = {},
+): void {
+  dispatchShortcut(id, {
+    allowVisibleFallback: true,
+    source: options.source ?? 'menu',
+  })
 }
 
 function unregisterAll(): void {
@@ -210,12 +222,44 @@ function unregisterAll(): void {
   unsubscribeKeybindingsChanged = null
   unregisterChatPanelEscapeShortcut()
   unregisterTerminalToggleMacAliasShortcut()
+  unregisterSidebarDragDebugMarkerShortcut()
   unregisterExtensionCommandShortcuts()
   for (const accelerator of registeredAccelerators.keys()) {
     safeUnregister(accelerator)
   }
   registeredAccelerators.clear()
   clearShortcutRegistrationStatuses()
+}
+
+function sidebarDragDebugMarkerEnabled(): boolean {
+  return !app.isPackaged && process.env.SOL_SIDEBAR_DRAG_DEBUG_MARKER === '1'
+}
+
+function unregisterSidebarDragDebugMarkerShortcut(): void {
+  if (!sidebarDragDebugMarkerShortcutRegistered) return
+  safeUnregister(SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR)
+  sidebarDragDebugMarkerShortcutRegistered = false
+}
+
+function updateSidebarDragDebugMarkerShortcutRegistration(): void {
+  const target = getFocusedBrowserShellWindow()
+  if (!sidebarDragDebugMarkerEnabled() || !target) {
+    unregisterSidebarDragDebugMarkerShortcut()
+    return
+  }
+  if (sidebarDragDebugMarkerShortcutRegistered) return
+  if (safeIsRegistered(SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR)) return
+  const registered = globalShortcut.register(SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR, () => {
+    const focusedTarget = getFocusedBrowserShellWindow()
+    if (!focusedTarget || focusedTarget.isDestroyed()) return
+    const payload: SidebarDragDebugMarkerEvent = {
+      mainReceivedMonotonicNs: process.hrtime.bigint().toString(),
+      mainReceivedWallUnixMs: Date.now(),
+      source: 'global-shortcut',
+    }
+    focusedTarget.webContents.send(SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL, payload)
+  })
+  sidebarDragDebugMarkerShortcutRegistered = registered
 }
 
 function isFocusedBrowserShellWindow(): boolean {
@@ -345,6 +389,7 @@ function updateRegistration(): void {
 
   unregisterExtensionCommandShortcuts()
   updateChatPanelEscapeShortcutRegistration()
+  updateSidebarDragDebugMarkerShortcutRegistration()
   if (!focusedIsBrowserShell) return
   const registrationStatuses = new Map<
     BrowserShortcutId,

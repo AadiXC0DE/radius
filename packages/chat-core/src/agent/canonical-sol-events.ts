@@ -134,7 +134,10 @@ function recordPayload(value: unknown): Record<string, unknown> | undefined {
 }
 
 function systemPresentationPayload(value: unknown): AgentSystemEvent['presentation'] | undefined {
-  return value === 'stopped' || value === 'provider-backoff' || value === 'steering'
+  return value === 'stopped'
+    || value === 'provider-backoff'
+    || value === 'reconnecting'
+    || value === 'steering'
     ? value
     : undefined
 }
@@ -266,8 +269,11 @@ function inferPatchPathFromToolText(text: string): string {
 }
 
 function normalizePatchKind(value: unknown, payload: Record<string, unknown>): NormalizedFilePatch['kind'] {
+  const kindRecord = recordPayload(value)
+  if (kindRecord) return normalizePatchKind(kindRecord.type, payload)
   if (value === 'add' || value === 'added' || value === 'new') return 'add'
   if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed') return 'delete'
+  if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated') return 'modify'
   if (payload.newFile === true) return 'add'
   if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string') return 'add'
   if (typeof payload.beforeFullFileContent === 'string' && typeof payload.afterFullFileContent !== 'string') return 'delete'
@@ -493,6 +499,91 @@ function filePatchesFromToolEvent(event: AgentToolCallEvent): NormalizedFilePatc
   })
 }
 
+type FilePatchToolEventInput = {
+  args: Record<string, unknown>
+  success: Record<string, unknown>
+  streamingOutput: string
+  tool: AgentToolCallEvent['tool']
+}
+
+function filePatchSnapshotScope(payload: Record<string, unknown>): 'turn' | 'item' | undefined {
+  return payload.snapshotScope === 'turn' || payload.snapshotScope === 'item'
+    ? payload.snapshotScope
+    : undefined
+}
+
+function filePatchResult(file: NormalizedFilePatch): Record<string, unknown> {
+  return {
+    path: file.path,
+    kind: file.kind,
+    ...(file.patch ? { patch: file.patch, diffString: file.patch } : {}),
+    ...(file.displayDiff ? { diff: file.displayDiff } : file.patch ? { diff: file.patch } : {}),
+    ...(file.firstChangedLine !== undefined ? { firstChangedLine: file.firstChangedLine } : {}),
+    ...(file.linesAdded !== undefined ? { linesAdded: file.linesAdded } : {}),
+    ...(file.linesRemoved !== undefined ? { linesRemoved: file.linesRemoved } : {}),
+    newFile: file.kind === 'add',
+  }
+}
+
+function filePatchToolEvent(
+  event: CanonicalSolAgentEvent,
+  { args, success, streamingOutput, tool }: FilePatchToolEventInput,
+): AgentToolCallEvent {
+  return {
+    type: 'tool_call',
+    subtype: 'streaming',
+    runId: event.runId,
+    timestampMs: event.createdAt,
+    callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
+    toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
+    toolLabel: stringPayload(event.payload.label, 'Applying patch'),
+    args,
+    result: { success },
+    streamingOutput,
+    raw: event,
+    __adapter: event.source,
+    tool,
+  }
+}
+
+function projectCanonicalFilePatchEvent(event: CanonicalSolAgentEvent): AgentToolCallEvent[] {
+  const rawFile = recordPayload(event.payload.file) ?? event.payload
+  const file = filePatchFromPayload(rawFile)
+  const tool = payloadToolMetadata(event.payload) ?? {
+    kind: 'edit',
+    protocol: 'native',
+    isExploreLike: false,
+  }
+  const snapshotScope = filePatchSnapshotScope(event.payload)
+  const args = recordPayload(event.payload.args) ?? {}
+  if (!file) {
+    if (!Array.isArray(event.payload.snapshotPaths)) return []
+    return [filePatchToolEvent(event, {
+      args,
+      success: {
+        files: [],
+        linesAdded: 0,
+        linesRemoved: 0,
+        snapshotCleared: true,
+        ...(snapshotScope ? { snapshotScope } : {}),
+      },
+      streamingOutput: '',
+      tool,
+    })]
+  }
+  const result = filePatchResult(file)
+  return [filePatchToolEvent(event, {
+    args: { ...args, path: file.path },
+    success: {
+      ...result,
+      files: [result],
+      ...(snapshotScope ? { snapshotScope } : {}),
+    },
+    streamingOutput: file.patch ?? '',
+    tool,
+  })]
+}
+
 export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEvent): AgentEvent[] {
   const base = {
     runId: event.runId,
@@ -587,11 +678,17 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
         toolLabel: stringPayload(event.payload.label, stringPayload(event.payload.toolName, 'Running tool')),
         ...(event.payload.labelAuthoritative === true ? { labelAuthoritative: true } : {}),
         args: event.payload.args as Record<string, unknown> | undefined,
+        ...(typeof event.payload.projectPath === 'string' && event.payload.projectPath.trim()
+          ? { projectPath: event.payload.projectPath.trim() }
+          : {}),
         ...(event.kind === 'tool.output.delta'
           ? { streamingOutput: stringPayload(event.payload.text) }
           : {}),
         ...(event.kind === 'tool.completed'
           ? { result: normalizeToolResult(event.payload.result, event.status) }
+          : {}),
+        ...(event.payload.planProposal
+          ? { planProposal: event.payload.planProposal as AgentToolCallEvent['planProposal'] }
           : {}),
         ...(tool ? { tool } : {}),
       }
@@ -601,21 +698,25 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     case 'permission.requested': {
       const request = event.payload.request as AgentPermissionRequest | undefined
       if (!request) return []
+      const toolName = stringPayload(event.payload.toolName, 'permission')
+      const fallbackTool: ToolMetadata = request.kind === 'question'
+        ? { kind: 'question', protocol: 'native', isExploreLike: false }
+        : { kind: 'terminal', protocol: 'bash', isExploreLike: false }
       const toolCall: AgentToolCallEvent = {
         ...base,
         type: 'tool_call',
         subtype: 'pending',
         callId: stringPayload(event.payload.toolId, request.permissionId),
-        toolName: stringPayload(event.payload.toolName, 'permission'),
+        toolName,
         toolLabel: request.summary,
         args: { permissionRequest: request },
         requiresApproval: true,
         permissionRequest: request,
-        tool: {
-          kind: 'terminal',
-          protocol: 'bash',
-          isExploreLike: false,
-        },
+        tool: upgradeLegacyToolMetadata(
+          toolName,
+          payloadToolMetadata(event.payload) ?? fallbackTool,
+          event.source,
+        ),
       }
       return [toolCall]
     }
@@ -624,19 +725,40 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     case 'permission.expired':
     case 'permission.cancelled': {
       const request = event.payload.request as AgentPermissionRequest | undefined
+      const isQuestion = request?.kind === 'question'
+      const decision = stringPayload(event.payload.decision)
+      const questionCount = Math.max(request?.questions?.length ?? 0, 1)
+      const questionNoun = questionCount === 1 ? 'question' : 'questions'
+      const questionLabel = event.kind === 'permission.resolved'
+        ? decision === 'deny'
+          ? `Skipped ${questionCount} ${questionNoun}`
+          : `Answered ${questionCount} ${questionNoun}`
+        : event.kind === 'permission.expired'
+          ? `${questionCount === 1 ? 'Question' : 'Questions'} timed out`
+          : `${questionCount === 1 ? 'Question' : 'Questions'} cancelled`
+      const toolName = stringPayload(
+        event.payload.toolName,
+        isQuestion ? 'CodexRequestUserInput' : 'permission',
+      )
+      const fallbackTool: ToolMetadata = isQuestion
+        ? { kind: 'question', protocol: 'native', isExploreLike: false }
+        : { kind: 'terminal', protocol: 'bash', isExploreLike: false }
       const toolCall: AgentToolCallEvent = {
         ...base,
         type: 'tool_call',
-        subtype: event.kind === 'permission.resolved' ? 'started' : 'cancelled',
+        subtype: isQuestion
+          ? event.kind === 'permission.resolved' && decision !== 'deny' ? 'completed' : 'cancelled'
+          : event.kind === 'permission.resolved' ? 'started' : 'cancelled',
         callId: stringPayload(event.payload.toolId, stringPayload(event.payload.permissionId, event.eventId)),
-        toolName: stringPayload(event.payload.toolName, 'permission'),
-        toolLabel: request?.summary ?? 'Permission request',
+        toolName,
+        toolLabel: isQuestion ? questionLabel : request?.summary ?? 'Permission request',
+        labelAuthoritative: isQuestion,
         args: request ? { permissionRequest: request } : undefined,
-        tool: {
-          kind: 'terminal',
-          protocol: 'bash',
-          isExploreLike: false,
-        },
+        tool: upgradeLegacyToolMetadata(
+          toolName,
+          payloadToolMetadata(event.payload) ?? fallbackTool,
+          event.source,
+        ),
       }
       return [toolCall]
     }
@@ -657,7 +779,7 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     }
 
     case 'file.patch.updated':
-      return []
+      return projectCanonicalFilePatchEvent(event)
 
     case 'system.notice': {
       const presentation = systemPresentationPayload(event.payload.presentation)
@@ -705,6 +827,7 @@ function eventToolPayload(event: AgentToolCallEvent): Record<string, unknown> {
     tool: metadata,
     kind: metadata?.kind,
     protocol: metadata?.protocol,
+    planProposal: event.planProposal,
   }
 }
 

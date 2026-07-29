@@ -24,6 +24,8 @@ import { useShortcutDisplay } from '@renderer/lib/shortcuts/keybindings-state'
 
 export interface NativeTooltipProps {
   title: string
+  /** Use an explicit interactive element for positioning instead of the tooltip wrapper. */
+  anchorRef?: React.RefObject<HTMLElement | null>
   /**
    * Keyboard shortcut (e.g. `"⌘T"`, `"⇧⌘A"`). Rendered as keycap
    * boxes on the same line to the right of the title. Use this for
@@ -47,11 +49,16 @@ export interface NativeTooltipProps {
   disabled?: boolean
   /** Make the wrapper occupy 100% width, like the legacy tooltip. */
   fullWidth?: boolean
+  /** Let unusually long titles wrap within the viewport instead of spilling outside the bubble. */
+  wrapLongTitle?: boolean
+  /** Keep structural wrappers out of composite widget semantics such as menus. */
+  wrapperRole?: 'none' | 'presentation'
   children: React.ReactElement
 }
 
 function nativeTooltipAvailable(): boolean {
   if (typeof window === 'undefined') return false
+  if (document.documentElement.dataset.page) return false
   const api = window.browserShell?.tooltip
   return Boolean(api && typeof api.show === 'function')
 }
@@ -66,18 +73,22 @@ function anchorRectFor(node: HTMLElement): DOMRect {
 
 type FallbackTooltipState = {
   left: number
+  maxWidth?: number
   top: number
   transform: string
 }
 
 export default function NativeTooltip({
   title,
+  anchorRef,
   shortcut,
   shortcutId,
   placement,
   delayMs,
   disabled,
   fullWidth,
+  wrapLongTitle,
+  wrapperRole,
   children,
 }: NativeTooltipProps) {
   const reactId = useId()
@@ -97,7 +108,7 @@ export default function NativeTooltip({
 
   const sendShow = useCallback(() => {
     if (disabled || !nativeReady) return
-    const node = wrapperRef.current
+    const node = anchorRef?.current ?? wrapperRef.current
     if (!node) return
     const rect = anchorRectFor(node)
     void window.browserShell.tooltip
@@ -118,7 +129,7 @@ export default function NativeTooltip({
         // Best-effort: tooltips are advisory, never let a failure
         // bubble up into the render loop.
       })
-  }, [disabled, nativeReady, promptId, title, resolvedShortcut, placement, delayMs])
+  }, [anchorRef, disabled, nativeReady, promptId, title, resolvedShortcut, placement, delayMs])
 
   const sendHide = useCallback(() => {
     if (!nativeReady) return
@@ -135,17 +146,27 @@ export default function NativeTooltip({
 
   const showFallback = useCallback(() => {
     if (disabled || nativeReady) return
-    const node = wrapperRef.current
+    const node = anchorRef?.current ?? wrapperRef.current
     if (!node) return
     const rect = anchorRectFor(node)
     const resolvedPlacement = placement ?? 'below'
     const gap = 7
+    const centerX = rect.left + rect.width / 2
+    const viewportPadding = 8
+    const centeredMaxWidth = Math.max(
+      120,
+      Math.floor(2 * Math.min(
+        centerX - viewportPadding,
+        window.innerWidth - centerX - viewportPadding,
+      )),
+    )
     setFallbackTooltip({
-      left: rect.left + rect.width / 2,
+      left: centerX,
+      maxWidth: wrapLongTitle ? centeredMaxWidth : undefined,
       top: resolvedPlacement === 'above' ? rect.top - gap : rect.bottom + gap,
       transform: resolvedPlacement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
     })
-  }, [disabled, nativeReady, placement])
+  }, [anchorRef, disabled, nativeReady, placement, wrapLongTitle])
 
   const scheduleFallbackShow = useCallback(() => {
     clearFallbackTimer()
@@ -227,7 +248,7 @@ export default function NativeTooltip({
               display: 'inline-flex',
               alignItems: 'center',
               gap: 8,
-              maxWidth: 280,
+              maxWidth: wrapLongTitle ? fallbackTooltip.maxWidth : 280,
               padding: '4px 7px',
               borderRadius: 5,
               background: 'rgba(0, 0, 0, 0.88)',
@@ -236,7 +257,8 @@ export default function NativeTooltip({
               fontSize: 11,
               fontWeight: 500,
               lineHeight: '14px',
-              whiteSpace: 'nowrap',
+              whiteSpace: wrapLongTitle ? 'normal' : 'nowrap',
+              overflowWrap: wrapLongTitle ? 'anywhere' : undefined,
               boxShadow: '0 8px 24px rgba(0, 0, 0, 0.22)',
             }}
           >
@@ -252,6 +274,7 @@ export default function NativeTooltip({
   return (
     <div
       ref={wrapperRef}
+      role={wrapperRole}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onMouseDown={handleMouseDown}

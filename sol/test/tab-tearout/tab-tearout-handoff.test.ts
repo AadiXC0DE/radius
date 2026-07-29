@@ -3,187 +3,119 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 
-import { adoptPendingTearOutTab } from '../../src/renderer/features/tabs/lib/tab-tearout-handoff.ts'
-import { TabManager } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
-
-type ManagedWebContents = ReturnType<TabManager['open']>
-
-class FakeWebContents extends EventTarget {
-  readonly id: number
-  readonly url: string
-  readonly title = ''
-  readonly loading = false
-  readonly canGoBack = false
-  readonly canGoForward = false
-  isDestroyed = false
-
-  constructor(id: number, url: string) {
-    super()
-    this.id = id
-    this.url = url
-  }
-
-  observeState(): () => void {
-    return () => {}
-  }
-
-  destroy(): void {
-    this.isDestroyed = true
-    this.dispatchEvent(new Event('destroyed'))
-  }
-}
-
-function installFakeWebContentsNamespace() {
-  let nextId = 1
-  const byId = new Map<number, FakeWebContents>()
-  const previousWindow = (globalThis as { window?: unknown }).window
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      browserShell: {
-        getContentViewKeybindingsPreloadPath: () => undefined,
-      },
-      webContents: {
-        create({ url }: { url?: string }) {
-          const wc = new FakeWebContents(nextId++, url || 'about:blank')
-          byId.set(wc.id, wc)
-          return wc
-        },
-        fromId(id: number) {
-          return byId.get(id) ?? null
-        },
-      },
-    },
-  })
-
-  return () => {
-    if (previousWindow === undefined) {
-      delete (globalThis as { window?: unknown }).window
-    } else {
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        value: previousWindow,
-      })
-    }
-  }
-}
-
-function pendingFor(wc: FakeWebContents, insertionIndex?: number) {
-  return {
-    insertionIndex,
-    previewSessionId: 'preview-1',
-    tab: {
-      active: true,
-      favicons: [],
-      tabId: wc.id,
-      title: 'Torn out tab',
-      url: wc.url,
-      webContentsId: wc.id,
-    },
-    transferToken: `tab:${wc.id}`,
-  }
-}
-
-function asFakeWebContents(wc: ManagedWebContents): FakeWebContents {
-  return wc as unknown as FakeWebContents
-}
-
-function asManagedWebContents(wc: FakeWebContents): ManagedWebContents {
-  return wc as unknown as ManagedWebContents
-}
-
-test('single-tab tear-out adopts the same live WebContents handle without destroying it', () => {
-  const restoreWindow = installFakeWebContentsNamespace()
-  try {
-    const source = new TabManager({ defaultUrl: 'about:blank' })
-    const target = new TabManager({ defaultUrl: 'about:blank' })
-    const sourceTab = asFakeWebContents(source.open('https://source.example/'))
-
-    const detached = source.removeWithoutDestroy(asManagedWebContents(sourceTab))
-    assert.equal(detached, sourceTab)
-    assert.equal(source.size(), 0)
-    assert.equal(sourceTab.isDestroyed, false)
-
-    const adoption = adoptPendingTearOutTab({
-      activeTabId: null,
-      lookupWebContentsById: (id) => window.webContents?.fromId?.(id) ?? null,
-      manager: target,
-      pending: pendingFor(sourceTab),
-    })
-
-    assert.equal(adoption?.adoptedWebContents, sourceTab)
-    assert.deepEqual(target.list(), [sourceTab])
-    assert.deepEqual(adoption?.orderedTabIds, [sourceTab.id])
-    assert.equal(adoption?.nextActiveTabId, sourceTab.id)
-    assert.equal(sourceTab.isDestroyed, false)
-  } finally {
-    restoreWindow()
-  }
-})
-
-test('new-window tear-out replaces any pre-existing target tabs with the pulled tab only', () => {
-  const restoreWindow = installFakeWebContentsNamespace()
-  try {
-    const source = new TabManager({ defaultUrl: 'about:blank' })
-    const target = new TabManager({ defaultUrl: 'about:blank' })
-    const staleA = asFakeWebContents(target.open('https://stale-a.example/'))
-    const staleB = asFakeWebContents(target.open('https://stale-b.example/'))
-    const sourceTab = asFakeWebContents(source.open('https://source.example/'))
-
-    source.removeWithoutDestroy(asManagedWebContents(sourceTab))
-    const adoption = adoptPendingTearOutTab({
-      activeTabId: staleA.id,
-      lookupWebContentsById: (id) => window.webContents?.fromId?.(id) ?? null,
-      manager: target,
-      pending: pendingFor(sourceTab),
-    })
-
-    assert.deepEqual(target.list(), [sourceTab])
-    assert.deepEqual(adoption?.orderedTabIds, [sourceTab.id])
-    assert.equal(adoption?.nextActiveTabId, sourceTab.id)
-    assert.equal(staleA.isDestroyed, true)
-    assert.equal(staleB.isDestroyed, true)
-    assert.equal(sourceTab.isDestroyed, false)
-  } finally {
-    restoreWindow()
-  }
-})
-
-test('cross-window tear-out inserts the adopted handle at the target index without stealing focus', () => {
-  const restoreWindow = installFakeWebContentsNamespace()
-  try {
-    const source = new TabManager({ defaultUrl: 'about:blank' })
-    const target = new TabManager({ defaultUrl: 'about:blank' })
-    const first = asFakeWebContents(target.open('https://target-a.example/'))
-    const second = asFakeWebContents(target.open('https://target-b.example/'))
-    const sourceTab = asFakeWebContents(source.open('https://source.example/'))
-
-    source.removeWithoutDestroy(asManagedWebContents(sourceTab))
-    const adoption = adoptPendingTearOutTab({
-      activeTabId: first.id,
-      lookupWebContentsById: (id) => window.webContents?.fromId?.(id) ?? null,
-      manager: target,
-      pending: pendingFor(sourceTab, 1),
-    })
-
-    assert.deepEqual(target.list(), [first, sourceTab, second])
-    assert.deepEqual(adoption?.orderedTabIds, [first.id, sourceTab.id, second.id])
-    assert.equal(adoption?.nextActiveTabId, first.id)
-    assert.equal(sourceTab.isDestroyed, false)
-  } finally {
-    restoreWindow()
-  }
-})
-
-test('contentview runtime uses the handoff path instead of the old disabled cancel fallback', () => {
+function readRuntimeSource(): string {
   const repoRoot = resolve(import.meta.dirname, '../..')
-  const runtimeSource = readFileSync(
+  return readFileSync(
     resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
     'utf8',
   )
-  const commitStart = runtimeSource.indexOf('const commitTabTearOut = React.useCallback')
-  const commitEnd = runtimeSource.indexOf('const beginTabGroupTearOutPreview', commitStart)
-  const commitSource = runtimeSource.slice(commitStart, commitEnd)
+}
+
+function readMainTearOutSource(): string {
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  return readFileSync(
+    resolve(repoRoot, 'src/main/features/tabs/tab-tearout.ts'),
+    'utf8',
+  )
+}
+
+function sliceBetween(source: string, startMarker: string, endMarker: string): string {
+  const start = source.indexOf(startMarker)
+  assert.notEqual(start, -1, `missing start marker: ${startMarker}`)
+  const end = source.indexOf(endMarker, start)
+  assert.notEqual(end, -1, `missing end marker: ${endMarker}`)
+  return source.slice(start, end)
+}
+
+test('single-tab tear-out target adoption delegates to the native current-window transaction', () => {
+  const runtimeSource = readRuntimeSource()
+  const adoptionSource = sliceBetween(
+    runtimeSource,
+    'if (!pending.tab) {',
+    'await window.browserShell.markTabTearOutTargetAdopted',
+  )
+
+  assert.match(adoptionSource, /getWebContentsNamespace\(\)\.adoptTabsIntoCurrentWindow\(/)
+  assert.match(adoptionSource, /pending\.tab\.webContentsId/)
+  assert.match(adoptionSource, /index: pending\.insertionIndex/)
+  assert.match(adoptionSource, /runtime\.adopt-pending-tearout-tab/)
+  assert.match(
+    adoptionSource,
+    /adoptNativeTearOutWindowSnapshot\(\s*result\.snapshot,\s*result\.acceptedLayoutRevision,\s*'tearout-adopt-tab',\s*result\.handles,/,
+  )
+  assert.doesNotMatch(runtimeSource, /adoptPendingTearOutTab/)
+  assert.doesNotMatch(adoptionSource, /tabSlotsFromTabIds\(adoption\.orderedTabIds/)
+  assert.doesNotMatch(adoptionSource, /manager\.move\(adopted/)
+})
+
+test('new-window single-tab tear-out clears prewarmed target tabs only after validating native adoption', () => {
+  const runtimeSource = readRuntimeSource()
+  const captureSource = sliceBetween(
+    runtimeSource,
+    'if (!pending.tab) {',
+    'const result = getWebContentsNamespace().adoptTabsIntoCurrentWindow',
+  )
+  const adoptionSource = sliceBetween(
+    runtimeSource,
+    'if (!pending.tab) {',
+    'adoptNativeTearOutWindowSnapshot(',
+  )
+
+  assert.match(captureSource, /const prewarmedTargetHandles = pending\.insertionIndex === undefined/)
+  assert.match(captureSource, /\[\.\.\.manager\.list\(\)\]/)
+  assert.doesNotMatch(captureSource, /manager\.close\(handle\)/)
+  assert.match(
+    adoptionSource,
+    /if \(!adoptedTab \|\| adoptedTab\.isDestroyed\)[\s\S]*?for \(const handle of prewarmedTargetHandles\)[\s\S]*?manager\.close\(handle\)/,
+  )
+})
+
+test('single-tab tear-out mirrors active tab, pinned tabs, and split layout from the native snapshot', () => {
+  const runtimeSource = readRuntimeSource()
+  const snapshotSource = sliceBetween(
+    runtimeSource,
+    'const adoptNativeTearOutWindowSnapshot = React.useCallback',
+    'const consumePendingTearOutAdoption = React.useCallback',
+  )
+
+  assert.match(snapshotSource, /manager\.adopt\(handle\)/)
+  assert.match(snapshotSource, /manager\.syncLocalOrderFromSnapshotIds\(snapshot\.ids, snapshotHandles\)/)
+  assert.match(
+    snapshotSource,
+    /activeTabIdFromNativeSnapshot\(\s*snapshot,\s*getFocusedLeaf\(tabSlotsRef\.current\)\?\.tabId \?\? null,\s*\)/,
+  )
+  assert.match(snapshotSource, /pinnedTabIdsFromNativeSnapshot\(snapshot\)/)
+  assert.match(snapshotSource, /acceptedNativeLayoutRevisionRef\.current = Math\.max/)
+  assert.match(snapshotSource, /acceptedLayoutRevision/)
+  assert.match(snapshotSource, /snapshot\.layoutRevision/)
+  assert.match(snapshotSource, /cloneTabSlotsState\(snapshot\.layout as TabSlotsState\)/)
+  assert.match(snapshotSource, /setActiveTabSlot\(nextLayoutBase, nextActiveTabId\)/)
+  assert.match(snapshotSource, /syncNativeHighlight: false/)
+  assert.match(snapshotSource, /buildTabGroupsFromNativeSnapshots\(nativeSnapshots, snapshot\.groups, prev\)/)
+  assert.match(snapshotSource, /mergeNativeAndProductTabGroups\(prev, nativeNext, snapshot\.ids\)/)
+})
+
+test('external pending adoption reveals a hidden standalone window only after renderer adoption', () => {
+  const tearOutSource = readMainTearOutSource()
+  const adoptedHandlerSource = sliceBetween(
+    tearOutSource,
+    'ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL',
+    'ipcMain.handle(TEAROUT_CONSUME_PENDING_CHANNEL',
+  )
+
+  assert.match(adoptedHandlerSource, /request\.previewSessionId\.startsWith\('external:'\)/)
+  assert.match(adoptedHandlerSource, /BrowserWindow\.fromWebContents\(event\.sender\)/)
+  assert.match(adoptedHandlerSource, /!targetWindow\.isVisible\(\)/)
+  assert.match(adoptedHandlerSource, /targetWindow\.show\(\)/)
+})
+
+test('contentview runtime uses the handoff path instead of the old disabled cancel fallback', () => {
+  const runtimeSource = readRuntimeSource()
+  const commitSource = sliceBetween(
+    runtimeSource,
+    'const commitTabTearOut = React.useCallback',
+    'const beginTabGroupTearOutPreview',
+  )
 
   assert.match(commitSource, /manager\.removeWithoutDestroy\(wc\)/)
   assert.match(commitSource, /window\.browserShell\.commitTabTearOut\(\{/)
@@ -192,17 +124,64 @@ test('contentview runtime uses the handoff path instead of the old disabled canc
   assert.doesNotMatch(commitSource, /tab tear-out commit is disabled/)
 })
 
-test('group tear-out new-window adoption clears target tabs before opening pulled group', () => {
-  const repoRoot = resolve(import.meta.dirname, '../..')
-  const runtimeSource = readFileSync(
-    resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
-    'utf8',
+test('group tear-out target adoption moves native groups instead of reopening tabs', () => {
+  const runtimeSource = readRuntimeSource()
+  const groupSource = sliceBetween(
+    runtimeSource,
+    'if (pending.group) {',
+    'if (!pending.tab) {',
   )
-  const groupStart = runtimeSource.indexOf('if (pending.group) {')
-  const groupEnd = runtimeSource.indexOf('const adoption = adoptPendingTearOutTab', groupStart)
-  const groupSource = runtimeSource.slice(groupStart, groupEnd)
 
-  assert.match(groupSource, /pending\.insertionIndex === undefined/)
-  assert.match(groupSource, /for \(const handle of \[\.\.\.manager\.list\(\)\]\)/)
-  assert.match(groupSource, /manager\.close\(handle\)/)
+  assert.match(groupSource, /moveTabGroupToCurrentWindow\(nativeGroupId/)
+  assert.match(groupSource, /runtime\.adopt-pending-native-group/)
+  assert.match(groupSource, /adoptTabsIntoCurrentWindow\(\s*pendingGroupWebContentsIds/)
+  assert.match(groupSource, /runtime\.adopt-pending-group-tabs/)
+  assert.match(groupSource, /adoptNativeTearOutWindowSnapshot\(/)
+  assert.match(groupSource, /'tearout-adopt-group'/)
+  assert.doesNotMatch(groupSource, /manager\.open\(/)
+  assert.doesNotMatch(groupSource, /initialObservedState/)
+})
+
+test('group tear-out new-window adoption clears target tabs only after validating native adoption', () => {
+  const runtimeSource = readRuntimeSource()
+  const captureSource = sliceBetween(
+    runtimeSource,
+    'if (pending.group) {',
+    'const targetIndex = Math.max',
+  )
+  const groupSource = sliceBetween(
+    runtimeSource,
+    'if (pending.group) {',
+    'if (!pending.tab) {',
+  )
+
+  assert.match(captureSource, /const prewarmedTargetHandles = pending\.insertionIndex === undefined/)
+  assert.match(captureSource, /\[\.\.\.manager\.list\(\)\]/)
+  assert.doesNotMatch(captureSource, /manager\.close\(handle\)/)
+  assert.match(
+    groupSource,
+    /for \(const handle of prewarmedTargetHandles\) \{\s*if \(handle\.isDestroyed \|\| pendingGroupWebContentsIds\.includes\(handle\.id\)\) continue\s*manager\.close\(handle\)/,
+  )
+})
+
+test('group tear-out source cleanup detaches live handles for native target adoption', () => {
+  const runtimeSource = readRuntimeSource()
+  const detachSource = sliceBetween(
+    runtimeSource,
+    'const detachGroupAfterTearOutCommit = React.useCallback',
+    'const commitTabGroupTearOut = React.useCallback',
+  )
+  const commitSource = sliceBetween(
+    runtimeSource,
+    'const commitTabGroupTearOut = React.useCallback',
+    'const toggleDevTools = React.useCallback',
+  )
+
+  assert.match(detachSource, /manager\.removeWithoutDestroy\(handle\)/)
+  assert.match(detachSource, /removeTabFromSlots\(next, tabId\)/)
+  assert.doesNotMatch(detachSource, /manager\.close\(handle\)/)
+  assert.doesNotMatch(detachSource, /window\.close\(\)/)
+  assert.match(commitSource, /const closeSourceWindow = remainingTabCount === 0/)
+  assert.match(commitSource, /tearOutSourceClosePendingRef\.current = true/)
+  assert.match(commitSource, /closeSourceWindow,/)
 })

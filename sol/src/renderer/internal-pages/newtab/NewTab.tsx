@@ -14,10 +14,9 @@ import {
   Zap,
 } from 'lucide-react'
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
-import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
+import { PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
-
 import {
   CHAT_PAGE,
   NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
@@ -25,7 +24,7 @@ import {
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
-import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
+import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import {
@@ -103,6 +102,18 @@ import { useNewtabMenuState } from './use-newtab-menu-state'
 import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
 import { useNewtabSnapshot } from './use-newtab-snapshot'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
+
+const DEFAULT_BROWSER_PROMPT_DEBUG_LOGS =
+  import.meta.env.VITE_DEFAULT_BROWSER_PROMPT_DEBUG_LOGS === '1'
+
+function logDefaultBrowserPromptDebug(message: string, detail?: unknown): void {
+  if (!DEFAULT_BROWSER_PROMPT_DEBUG_LOGS) return
+  if (detail === undefined) {
+    console.info(message)
+    return
+  }
+  console.info(message, detail)
+}
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const NEWTAB_INPUT_PLACEHOLDER = 'Ask anything. / for skills, @ for plugins or files'
@@ -298,7 +309,7 @@ export default function NewTab() {
       handleProjectBranchesUpdated(payload)
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
-      console.info('[newtab:default-browser] status', { isDefault, canPrompt })
+      logDefaultBrowserPromptDebug('[newtab:default-browser] status', { isDefault, canPrompt })
       setDefaultBrowserPromptState((current) => {
         if (isDefault || !canPrompt) return 'dismissed'
         if (current === 'pending') return 'visible'
@@ -510,7 +521,7 @@ export default function NewTab() {
 
   React.useEffect(() => {
     post('newtab:ready', { url: info?.url ?? null })
-    console.info('[newtab:default-browser] request-status', {
+    logDefaultBrowserPromptDebug('[newtab:default-browser] request-status', {
       url: info?.url ?? null,
     })
     sendNewtabDefaultBrowserStatusRequest(post)
@@ -518,10 +529,17 @@ export default function NewTab() {
 
   const trimmedQuery = query.trim()
   const hasTyped = trimmedQuery.length > 0
-  const editorExtensions = React.useMemo(() => createChatInputExtensions({
+  const mentionWorkspaceRootsRef = React.useRef<Array<{ path: string; label?: string }>>([])
+  React.useEffect(() => {
+    mentionWorkspaceRootsRef.current = projectAttachmentPath
+      ? [{ path: projectAttachmentPath, label: projectAttachment.projectLabel }]
+      : []
+  }, [projectAttachment.projectLabel, projectAttachmentPath])
+  const editorExtensions = React.useMemo(() => createBrowserShellChatInputExtensions({
     placeholder: NEWTAB_INPUT_PLACEHOLDER,
     slashCommandSuggestion: createSkillSlashCommandSuggestion(suggestionLoader),
-    mentionNodeView: BrowserShellMentionNode,
+    enableBrowserTabMentions: false,
+    getMentionWorkspaceRoots: () => mentionWorkspaceRootsRef.current,
     enableSlashCommands: true,
   }), [suggestionLoader])
   const hasAttachedFiles = attachedFiles.length > 0
@@ -697,7 +715,7 @@ export default function NewTab() {
   }, [post])
 
   const handleSetDefaultBrowserClick = React.useCallback(() => {
-    console.info('[newtab:default-browser] set-default-click', {
+    logDefaultBrowserPromptDebug('[newtab:default-browser] set-default-click', {
       bridgeReady: Boolean(info),
       internalPageUrl: info?.url ?? null,
       promptState: defaultBrowserPromptState,
@@ -1111,18 +1129,25 @@ export default function NewTab() {
 
               {showBranchControl && currentBranch ? (
                 <div className="newtab-menu-anchor">
-                  <button
-                    ref={branchTriggerRef}
-                    type="button"
-                    className="newtab-bottom-control"
-                    onClick={toggleBranchMenu}
-                    aria-expanded={activeMenu === 'branch'}
-                    aria-haspopup="menu"
+                  <Tooltip
+                    title={currentBranch}
+                    anchorRef={branchTriggerRef}
+                    placement="above"
+                    wrapLongTitle
                   >
-                    <GitBranch size={15} strokeWidth={1.8} />
-                    <span>{currentBranch}</span>
-                    <ChevronDown size={14} strokeWidth={1.8} />
-                  </button>
+                    <button
+                      ref={branchTriggerRef}
+                      type="button"
+                      className="newtab-bottom-control newtab-branch-control"
+                      onClick={toggleBranchMenu}
+                      aria-expanded={activeMenu === 'branch'}
+                      aria-haspopup="menu"
+                    >
+                      <GitBranch size={15} strokeWidth={1.8} />
+                      <span>{currentBranch}</span>
+                      <ChevronDown size={14} strokeWidth={1.8} />
+                    </button>
+                  </Tooltip>
                   <ProjectGitBranchMenuPortal
                     isOpen={activeMenu === 'branch'}
                     triggerRef={branchTriggerRef}

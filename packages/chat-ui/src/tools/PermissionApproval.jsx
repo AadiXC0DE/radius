@@ -10,6 +10,7 @@
  */
 import * as React from 'react';
 import { CornerDownLeft } from 'lucide-react';
+import { actionCardHeadingClassName, actionCardPrimaryButtonClassName, actionCardSecondaryButtonClassName, actionCardSurfaceClassName, } from '../components/actionCardStyles';
 import { useToolHostContext } from './ToolHostContext';
 export function providerDisplayName(provider) {
     if (provider === 'claude-code')
@@ -88,6 +89,7 @@ export const PermissionApprovalCard = ({ item }) => {
     const [selected, setSelected] = React.useState(defaultDecision);
     const [guidance, setGuidance] = React.useState('');
     const [pending, setPending] = React.useState(false);
+    const [submitError, setSubmitError] = React.useState(null);
     const guidanceTextareaRef = React.useRef(null);
     const selectedRef = React.useRef(selected);
     selectedRef.current = selected;
@@ -108,13 +110,23 @@ export const PermissionApprovalCard = ({ item }) => {
             return;
         }
         setPending(true);
-        onPermissionReply?.({
+        setSubmitError(null);
+        const reply = onPermissionReply?.({
             permissionId: request.permissionId,
             requestId: request.requestId,
             decision,
             guidance: decision === 'deny' && supportsDenyGuidance
                 ? trimmedGuidance || undefined
                 : undefined,
+        });
+        void Promise.resolve(reply).then((response) => {
+            if (response?.ok === false) {
+                setPending(false);
+                setSubmitError(response.error);
+            }
+        }).catch((error) => {
+            setPending(false);
+            setSubmitError(error instanceof Error ? error.message : 'Failed to send your response. Please try again.');
         });
     }, [guidance, onPermissionReply, pending, request]);
     const submitRef = React.useRef(submit);
@@ -196,21 +208,21 @@ export const PermissionApprovalCard = ({ item }) => {
         selected === denyOption?.id &&
         guidance.trim().length === 0;
     const submitLabel = selectedRequiresGuidance ? 'Add note' : pending ? 'Submitting…' : 'Submit';
-    const actionButtons = (<div className="ml-auto flex items-center gap-2">
-      <button type="button" onClick={() => submit(denyDecision, { allowEmptyGuidance: true })} disabled={disabled} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">
+    const actionButtons = (<div className="ml-auto flex items-center gap-1.5">
+      <button type="button" onClick={() => submit(denyDecision, { allowEmptyGuidance: true })} disabled={disabled} className={actionCardSecondaryButtonClassName}>
         Skip
       </button>
-      <button type="button" onClick={() => submit()} disabled={disabled} aria-disabled={selectedRequiresGuidance || undefined} title={selectedRequiresGuidance ? `Enter guidance to tell ${providerName} what to do differently` : undefined} className={`inline-flex h-9 items-center gap-2 rounded-full bg-[var(--chat-input-send-bg)] px-3.5 text-sm font-medium text-[var(--chat-input-send-fg)] shadow-sm transition-colors hover:bg-[var(--chat-input-send-bg-hover)] disabled:cursor-not-allowed disabled:opacity-60 ${selectedRequiresGuidance ? 'opacity-70' : ''}`}>
+      <button type="button" onClick={() => submit()} disabled={disabled} aria-disabled={selectedRequiresGuidance || undefined} title={selectedRequiresGuidance ? `Enter guidance to tell ${providerName} what to do differently` : undefined} className={`${actionCardPrimaryButtonClassName} ${selectedRequiresGuidance ? 'opacity-70' : ''}`}>
         <span>{submitLabel}</span>
         <CornerDownLeft className="size-3.5 opacity-70"/>
       </button>
     </div>);
-    return (<div className="my-2 overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3 pb-3 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950" data-permission-approval-card="" data-provider={request.provider}>
-      <div className="px-2 pb-2">
-        <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
+    return (<div className={`my-1.5 ${actionCardSurfaceClassName}`} data-permission-approval-card="" data-provider={request.provider}>
+      <div className="px-1 pb-1.5">
+        <div className={actionCardHeadingClassName}>
           {request.summary}
         </div>
-        {preview ? (<div className="mt-3 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[13px] text-neutral-400 dark:text-neutral-500">
+        {preview ? (<div className="mt-1.5 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs text-neutral-400 dark:text-neutral-500">
             {preview}
           </div>) : null}
       </div>
@@ -220,7 +232,7 @@ export const PermissionApprovalCard = ({ item }) => {
             const isSelected = option.id === selected;
             const optionNumber = request.decisions.findIndex((decision) => decision.id === option.id) + 1;
             const hasInlineActions = !shouldRenderDenyGuidance && option.id === lastButtonDecisionId;
-            const optionButton = (<button key={option.id} type="button" onClick={() => submit(option.id)} disabled={disabled} title={option.description} className={`group flex min-h-9 min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${hasInlineActions ? 'flex-1' : 'w-full'} ${isSelected
+            const optionButton = (<button key={option.id} type="button" onClick={() => submit(option.id)} disabled={disabled} title={option.description} className={`group flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors ${hasInlineActions ? 'flex-1' : 'w-full'} ${isSelected
                     ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
                     : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
               <span className={`w-4 shrink-0 text-[15px] tabular-nums ${isSelected ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600'}`}>
@@ -231,15 +243,15 @@ export const PermissionApprovalCard = ({ item }) => {
               </span>
             </button>);
             if (hasInlineActions) {
-                return (<div key={option.id} className="flex min-h-9 items-center gap-2">
+                return (<div key={option.id} className="flex min-h-8 items-center gap-1.5">
                 {optionButton}
                 {actionButtons}
               </div>);
             }
             return (optionButton);
         })}
-        {shouldRenderDenyGuidance && denyOption ? (<div className="flex min-h-9 flex-wrap items-end gap-2 sm:flex-nowrap">
-            <label title={denyOption.description} className={`group flex min-h-9 min-w-[14rem] flex-1 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${denyOption.id === selected
+        {shouldRenderDenyGuidance && denyOption ? (<div className="flex min-h-8 flex-wrap items-end gap-1.5 sm:flex-nowrap">
+            <label title={denyOption.description} className={`group flex min-h-8 min-w-[14rem] flex-1 items-start gap-2 rounded-md px-2 py-1 text-left transition-colors ${denyOption.id === selected
                 ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
                 : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text'}`}>
               <span className={`mt-0.5 w-4 shrink-0 text-[15px] tabular-nums ${denyOption.id === selected
@@ -250,10 +262,13 @@ export const PermissionApprovalCard = ({ item }) => {
               <textarea ref={guidanceTextareaRef} aria-label={`Tell ${providerName} what to do differently`} value={guidance} onFocus={() => setSelected(denyOption.id)} onChange={(event) => {
                 setGuidance(event.target.value);
                 setSelected(denyOption.id);
-            }} disabled={disabled} rows={1} placeholder={`Tell ${providerName} what to do differently`} data-permission-guidance-input="" className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
+            }} disabled={disabled} rows={1} placeholder={`Tell ${providerName} what to do differently`} data-permission-guidance-input="" className="min-h-5 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
             </label>
             {actionButtons}
           </div>) : null}
       </div>
+      {submitError ? (<p role="alert" className="px-1 pt-1.5 text-xs text-red-600 dark:text-red-400">
+          {submitError}
+        </p>) : null}
     </div>);
 };

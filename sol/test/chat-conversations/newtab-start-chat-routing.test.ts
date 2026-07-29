@@ -79,6 +79,28 @@ test('fullscreen start submit is optimistic while delivery stays host-owned', ()
   assert.match(queueSource, /origin: 'page'/)
 })
 
+test('presentation seed cannot authorize a chat turn before Sol runtime state arrives', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const snapshotSource = readSolSource('src/renderer/internal-pages/newtab/use-newtab-snapshot.ts')
+
+  assert.match(
+    snapshotSource,
+    /const runtimeDefaultsAuthoritative = authoritativeSettingsApplied \|\| hostGlobalApplied/,
+  )
+  assert.match(
+    chatPageSource,
+    /const runtimeSelectionAuthoritative = runtimeDefaultsAuthoritative \|\| Boolean\(snapshot\?\.runtime\)/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!runtimeSelectionAuthoritative\) \{\s*return false\s*\}/,
+  )
+  assert.match(
+    chatPageSource,
+    /if \(!info \|\| !runtimeSelectionAuthoritative\) return[\s\S]*setPrelaunchSubmit\(null\)/,
+  )
+})
+
 test('fullscreen start transition respects reduced motion', () => {
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
 
@@ -110,7 +132,7 @@ test('blank Sol Core chat start surface keeps a fallback terminal dock identity'
   assert.doesNotMatch(chatPageSource, /const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'/)
 })
 
-test('Sol Core chat page owns the former newtab UI and conversation chats', () => {
+test('Sol Core chat page owns the newtab UI and conversation chats', () => {
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
   const mainSource = readSolSource('src/main/index.ts')
@@ -138,7 +160,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /<ChatSurfaceCore/)
   assert.match(chatPageSource, /<ChatScrollableTranscript/)
   assert.match(chatPageSource, /<ChatComposerCore/)
-  assert.match(chatPageSource, /useNewtabSnapshot\(info\)/)
+  assert.match(chatPageSource, /useNewtabSnapshot\(info, BOOTSTRAP_PRESENTATION_SEED\)/)
   assert.match(chatPageSource, /NEWTAB_GLOBAL_SNAPSHOT_CHANNEL/)
   assert.match(chatPageSource, /NEWTAB_TAB_SNAPSHOT_CHANNEL/)
   assert.match(chatPageSource, /ProjectDropdown/)
@@ -180,7 +202,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /window\.getSelection\(\)\?\.removeAllRanges\(\)/)
   assert.match(chatPageSource, /onClose=\{closeTerminalAndFocusChatInput\}/)
   assert.match(chatPageSource, /closeMenu\(\)[\s\S]*setIsTerminalOpen/)
-  assert.match(chatPageSource, /<ProjectGitBranchMenuPortal[\s\S]*triggerRef=\{branchTriggerRef\}[\s\S]*classPrefix="newtab-branch"[\s\S]*portalOwnerId=\{portalOwnerId\}/)
+  assert.match(chatPageSource, /<ProjectGitBranchMenuPortal[\s\S]*triggerRef=\{branchTriggerRef\}[\s\S]*classPrefix="newtab-branch"[\s\S]*placement="above"[\s\S]*portalOwnerId=\{portalOwnerId\}/)
   assert.match(chatContractSource, /export interface ChatPageSurfaceSnapshot/)
   assert.match(chatContractSource, /surface\?: ChatPageSurfaceSnapshot/)
   assert.match(chatBridgeSource, /installChatCommandBridge/)
@@ -284,7 +306,11 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(inputFrameHeightSource, /const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX/)
   assert.match(inputFrameHeightSource, /restingInputBottom/)
   assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*325ms/)
-  assert.match(urlSource, /buildSolCoreExtensionSurfaceUrl\('chat'/)
+  assert.match(urlSource, /export const NEWTAB_URL = 'sol:\/\/chat\/'/)
+  assert.match(urlSource, /return url\.hostname === 'chat' && !url\.searchParams\.has\('id'\)/)
+  assert.match(urlSource, /const solCoreChatUrl = buildSolCoreSurfaceUrl\('chat'/)
+  assert.doesNotMatch(urlSource, /const solCoreNewtabUrl = buildSolCoreSurfaceUrl\('newtab'/)
+  assert.match(urlSource, /buildSolCoreSurfaceUrl\('chat'/)
   assert.match(mainSource, /await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)/)
   assert.doesNotMatch(mainSource, /registerInternalPagesForAllProfiles/)
   assert.match(buildInternalPagesSource, /sol-core-surfaces/)
@@ -379,6 +405,8 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessage/)
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessageWithPreflight/)
   assert.match(bridgeSource, /baseMessages,\s*\n\s*kind: 'resubmit'/)
+  assert.match(bridgeSource, /onAccepted: \(\) => settleResubmitResult\(\{ ok: true \}\)/)
+  assert.match(bridgeSource, /\.catch\(\(error\) => \{[\s\S]*settleResubmitResult\([\s\S]*chat-bridge:send-message-rejected/)
   assert.match(bridgeSource, /chat-bridge:resubmit-message-start/)
   assert.match(bridgeSource, /type === 'generate-title'/)
   assert.match(bridgeSource, /maybeGenerateConversationTitle/)
@@ -424,13 +452,22 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /type: 'open-settings'/)
   assert.match(chatContractSource, /'chat:command': channel<ChatPageCommand>/)
   assert.match(chatContractSource, /'chat:snapshot': channel<ChatPageSnapshot>/)
+  assert.match(chatContractSource, /'chat:command-result': channel<ChatPageCommandResult>/)
   assert.match(chatPageSource, /installSolCoreSurfaceBrowserShellShim\(\)/)
   assert.match(chatPageSource, /function getSolCoreChatApi/)
-  assert.match(chatPageSource, /postChatCommand\(\{ type: 'ready', chatId \}\)/)
+  assert.match(chatPageSource, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
   assert.match(chatPageSource, /chatApi\.onSnapshot/)
   assert.match(chatPageSource, /post\('chat:command', command\)/)
   assert.match(chatPageSource, /pendingUserMessages/)
   assert.match(chatPageSource, /internal-page:resubmit-requested/)
+  assert.match(chatPageSource, /const resubmitAttachments = resolveResubmitAttachments\(payload\)/)
+  assert.match(chatPageSource, /chatCommandResultWaiter\.wait\(clientMessageId\)/)
+  assert.match(chatPageSource, /const commandResult = await commandResultPromise/)
+  assert.match(
+    chatPageSource,
+    /const submitted = await submitText\(payload\.combinedMessage,[\s\S]*attachments: resubmitAttachments,[\s\S]*includeComposerAttachments: false,[\s\S]*clearComposerOnSend: false,[\s\S]*messageIndex: payload\.messageIndex/,
+  )
+  assert.match(chatPageSource, /if \(isStreaming && !options\.resubmit\)/)
   assert.match(chatPageSource, /resubmit: \{\s*messageIndex: payload\.messageIndex/)
   assert.match(chatPageSource, /buildPendingPermissionSurface/)
   assert.match(chatPageSource, /clientMessageId/)

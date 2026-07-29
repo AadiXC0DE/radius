@@ -166,6 +166,13 @@ type TearOutPreviewSession = {
    * adopted-channel ack so we can route teardown correctly.
    */
   committedCrossWindow: { adoptingWindowId: number } | null
+  /**
+   * Armed at commit: if the adopting window never acks via
+   * `markTabTearOutTargetAdopted` (renderer adopt failure, dead window),
+   * the pending adoption is re-routed to the source window so the dragged
+   * tab is never stranded. Cleared on ack and on session cleanup.
+   */
+  adoptAckTimeoutId?: ReturnType<typeof setTimeout>
 }
 
 type TabBarLayoutCacheEntry = {
@@ -193,6 +200,11 @@ const tabBarLayoutCache = new Map<number, TabBarLayoutCacheEntry>()
 /** A cached layout older than this is considered stale and ignored by the
  *  hit-test, defending against missed window-move polls. */
 const TAB_BAR_LAYOUT_STALE_MS = 5_000
+
+/** How long a committed tear-out may wait for the adopting window's
+ *  `markTabTearOutTargetAdopted` ack before the pending adoption falls back
+ *  to the source window (renderer adopt failure, dead target window). */
+const TEAROUT_ADOPT_ACK_TIMEOUT_MS = 5_000
 
 /** Tracks which window currently holds an active cross-window hover for a
  *  given session. Defensive: at most one target per session at a time. */
@@ -249,6 +261,10 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
   }
 
   tearOutPreviewSessions.delete(previewSessionId)
+  if (session.adoptAckTimeoutId !== undefined) {
+    clearTimeout(session.adoptAckTimeoutId)
+    session.adoptAckTimeoutId = undefined
+  }
   pendingAdoptions.delete(session.targetWindow.id)
   prewarmedTargetWindowIds.delete(session.targetWindow.id)
   // Always tear down any cross-window hover state for this session so a
@@ -404,6 +420,67 @@ export function registerTabTearOutHandlers(
       return { windowId: candidate.id, insertionIndex, slotSizePx, orientation }
     }
     return null
+  }
+
+  /**
+   * Convert an entry-aligned insertion index (index into the published
+   * slots, where a split row is one slot) into a tab-strip insertion index
+   * by summing the tab counts of the entries before it. Renderer adoption
+   * (`adoptTabsIntoCurrentWindow`) addresses tab-strip indexes.
+   */
+  function tabAlignedInsertionIndex(windowId: number, entryInsertionIndex: number): number {
+    const cached = tabBarLayoutCache.get(windowId)
+    if (!cached) return entryInsertionIndex
+    const slots = cached.layout.slots
+    const clamped = Math.max(0, Math.min(slots.length, entryInsertionIndex))
+    let tabIndex = 0
+    for (let i = 0; i < clamped; i++) {
+      tabIndex += Math.max(1, slots[i].tabIds?.length ?? 1)
+    }
+    if (entryInsertionIndex > slots.length) {
+      tabIndex += entryInsertionIndex - slots.length
+    }
+    return tabIndex
+  }
+
+  /**
+   * If the adopting window never acks the handoff, re-route the pending
+   * adoption to the source window (append at end) so the dragged tab is
+   * never stranded in limbo, then tear the preview session down.
+   */
+  function armAdoptAckFallback(
+    previewSessionId: string,
+    session: TearOutPreviewSession,
+    adoptingWindowId: number,
+  ): void {
+    if (session.adoptAckTimeoutId !== undefined) {
+      clearTimeout(session.adoptAckTimeoutId)
+    }
+    session.adoptAckTimeoutId = setTimeout(() => {
+      session.adoptAckTimeoutId = undefined
+      if (tearOutPreviewSessions.get(previewSessionId) !== session) return
+      const pending = pendingAdoptions.get(adoptingWindowId) ?? null
+      if (pending) pendingAdoptions.delete(adoptingWindowId)
+      const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
+      // Never close the source after a failed handoff, even if the dragged
+      // tab was its last one — the tab is about to come back.
+      session.closeSourceWindow = false
+      cleanupPreviewSession(previewSessionId, undefined, 'cancel')
+      if (
+        pending &&
+        pending.previewSessionId === previewSessionId &&
+        sourceWindow &&
+        !sourceWindow.isDestroyed()
+      ) {
+        // A defined insertionIndex keeps the source renderer's adopt path
+        // out of its "replace prewarmed placeholder tabs" branch; the
+        // renderer clamps it to the end of the strip.
+        queuePendingTabAdoption(sourceWindow, {
+          ...pending,
+          insertionIndex: Number.MAX_SAFE_INTEGER,
+        })
+      }
+    }, TEAROUT_ADOPT_ACK_TIMEOUT_MS)
   }
 
   function buildHoverTabSnapshot(
@@ -1000,9 +1077,16 @@ export function registerTabTearOutHandlers(
           group: request.group ?? session.group,
           previewSessionId: request.previewSessionId,
           tab: request.tab ?? session.tab,
+          tabs: request.tabs,
           transferToken: request.transferToken,
-          insertionIndex: crossWindowHover.insertionIndex,
+          // The hover hit-test yields an entry-aligned index (split rows
+          // publish one slot); adoption addresses tab-strip indexes.
+          insertionIndex: tabAlignedInsertionIndex(
+            adoptingWindow.id,
+            crossWindowHover.insertionIndex,
+          ),
         })
+        armAdoptAckFallback(request.previewSessionId, session, adoptingWindow.id)
         adoptingWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
           previewSessionId: request.previewSessionId,
         })
@@ -1045,17 +1129,29 @@ export function registerTabTearOutHandlers(
       group: request.group ?? session.group,
       previewSessionId: request.previewSessionId,
       tab: request.tab ?? session.tab,
+      tabs: request.tabs,
       transferToken: request.transferToken,
     })
+    armAdoptAckFallback(request.previewSessionId, session, targetWindow.id)
     targetWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
       previewSessionId: request.previewSessionId,
     })
   })
 
-  ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL, (_event, request: TargetTearOutAdoptedRequest) => {
+  ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL, (event, request: TargetTearOutAdoptedRequest) => {
     const session = tearOutPreviewSessions.get(request.previewSessionId)
     if (!session) {
+      if (request.previewSessionId.startsWith('external:')) {
+        const targetWindow = BrowserWindow.fromWebContents(event.sender)
+        if (targetWindow && !targetWindow.isDestroyed() && !targetWindow.isVisible()) {
+          targetWindow.show()
+        }
+      }
       return
+    }
+    if (session.adoptAckTimeoutId !== undefined) {
+      clearTimeout(session.adoptAckTimeoutId)
+      session.adoptAckTimeoutId = undefined
     }
 
     if (session.committedCrossWindow) {

@@ -7,7 +7,10 @@ import {
 } from '@renderer/features/tabs/lib/sidebar-drag-sessions'
 import { buildSidebarDragSourceGroupPlaceholder } from '@renderer/features/tabs/lib/sidebar-drag-source-placeholder'
 import { beginSidebarDragPerformanceSession } from '@renderer/features/tabs/lib/sidebar-drag-performance'
-import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
+import {
+  narrowSidebarTabSlotEntryToLeaves,
+  type TabSlotEntry,
+} from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import {
   getScreenPointFromPointer,
   getScreenRect,
@@ -131,6 +134,14 @@ export function useSidebarTabDragController({
         tab: dragTab,
         tabs,
       })
+      // A partial-leaf drag (one leaf grabbed out of a split row) drags only
+      // the grabbed leaves: the ghost and native snapshot must render the
+      // dragged leaves, not the whole split entry.
+      const dragSourceSlotEntry = narrowSidebarTabSlotEntryToLeaves(
+        entry,
+        draggedTabIds,
+        new Map(tabs.map((candidate) => [candidate.tabId, candidate])),
+      )
       onBeforeDragStart({
         activeDrag: {
           draggedTabIds,
@@ -160,7 +171,7 @@ export function useSidebarTabDragController({
         pointerId: event.pointerId,
         sourceGroupId: group.id,
         sourceGroupPlaceholder,
-        sourceSlotEntry: entry,
+        sourceSlotEntry: dragSourceSlotEntry,
         sourceTabOrderIndex: sourceGroupPlaceholder.tabOrderIndex,
         startX: event.clientX,
         startY: event.clientY,
@@ -214,6 +225,13 @@ export function useSidebarTabDragController({
       const tabElement = tabElementRefs.current.get(dragTab.tabId) ?? tabElementRefs.current.get(tab.tabId) ?? null
       const tabRect = readPointerDownTabRect(event, tabElement)
       selectTabSynchronously(selection.tabId, selection.options)
+      // See handleGroupTabPointerDown: partial-leaf drags must not present
+      // the whole split entry as the dragged block.
+      const dragSourceSlotEntry = narrowSidebarTabSlotEntryToLeaves(
+        entry,
+        draggedTabIds,
+        new Map(tabs.map((candidate) => [candidate.tabId, candidate])),
+      )
       onBeforeDragStart({
         activeDrag: {
           draggedTabIds,
@@ -239,7 +257,7 @@ export function useSidebarTabDragController({
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
         sourceGroupId: null,
-        sourceSlotEntry: entry,
+        sourceSlotEntry: dragSourceSlotEntry,
         sourceTabOrderIndex: Math.max(
           0,
           tabs.findIndex((candidate) => candidate.tabId === dragTab.tabId),

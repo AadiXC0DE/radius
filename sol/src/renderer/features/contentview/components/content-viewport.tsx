@@ -95,6 +95,17 @@ export interface ContentViewRetainedPreviewHiddenDetail {
 const SOL_CONTENTVIEW_BRANDING = resolveSolWebUiBranding()
 const CLEANSHOT_FOCUS_DEBUG_RUN_ID = 'cleanshot-input-focus-r1'
 
+function shouldLogContentViewportDebug(): boolean {
+  if (import.meta.env.VITE_SOL_VERBOSE_CONTENTVIEW_FOCUS_DEBUG === '1') {
+    return true
+  }
+  try {
+    return window.localStorage.getItem('sol:verbose-contentview-focus-debug') === '1'
+  } catch {
+    return false
+  }
+}
+
 function rectForDebug(element: Element | null | undefined) {
   if (!element) return null
   const rect = element.getBoundingClientRect()
@@ -150,6 +161,7 @@ function logContentViewportDebug(
   data: Record<string, unknown> = {},
   hypothesisId = focusDebugHypothesisForEvent(event),
 ) {
+  if (!shouldLogContentViewportDebug()) return
   const payload = {
     ...data,
     activeElement: summarizeElementForFocusDebug(document.activeElement),
@@ -202,6 +214,7 @@ export interface ContentViewportProps extends NativeContentViewProps {
     element: BoundContentViewElement,
     webContents: WebContentsLike,
   ) => void
+  bindDelayMs?: number
   onNativeRetainedPreviewHidden?: (
     detail: ContentViewRetainedPreviewHiddenDetail,
     element: BoundContentViewElement,
@@ -254,6 +267,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       onGuestFocus,
       onHtmlFullscreenChange,
       onNativeRetainedPreviewHidden,
+      bindDelayMs = 0,
       browserLogo = SOL_CONTENTVIEW_BRANDING.browserLogo,
       browserName = SOL_CONTENTVIEW_BRANDING.browserName,
       inputMode,
@@ -283,6 +297,11 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       elementRef.current = value as BoundContentViewElement | null
       setElement(elementRef.current)
     }, [])
+
+    useEffect(() => {
+      if (!element) return
+      element.setFirstMouseBehavior?.('focus-and-forward')
+    }, [element])
 
     useImperativeHandle(forwardedRef, () => ({
       get element() {
@@ -438,11 +457,17 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             rect: rectForDebug(view),
             currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
           })
-          recordBenchmarkEvent('contentViewport.bind.start', { webContentsId: webContents.id })
+          recordBenchmarkEvent('contentViewport.bind.start', {
+            currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            rect: rectForDebug(view),
+            webContentsId: webContents.id,
+            webContentsUrl: (webContents as { url?: string }).url ?? null,
+          })
           const startedAtMs = window.performance.now()
           const result = view.bindWebContents(webContents)
           recordBenchmarkDuration('contentViewport.bindWebContents', startedAtMs, {
             webContentsId: webContents.id,
+            webContentsUrl: (webContents as { url?: string }).url ?? null,
           })
           logContentViewportDebug('bind:returned', {
             webContentsId: webContents.id,
@@ -450,11 +475,22 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             hasPromise: Boolean(result && typeof result.then === 'function'),
             boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
           })
+          recordBenchmarkEvent('contentViewport.bind.returned', {
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            elapsedMs: window.performance.now() - startedAtMs,
+            hasPromise: Boolean(result && typeof result.then === 'function'),
+            webContentsId: webContents.id,
+          })
           if (cancelled || webContents.isDestroyed) {
             logContentViewportDebug('bind:cancelled-after-return', {
               webContentsId: webContents.id,
               cancelled,
               isDestroyed: webContents.isDestroyed,
+            })
+            recordBenchmarkEvent('contentViewport.bind.cancelledAfterReturn', {
+              cancelled,
+              isDestroyed: webContents.isDestroyed,
+              webContentsId: webContents.id,
             })
             unbind(view)
             return
@@ -464,6 +500,11 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             webContentsId: webContents.id,
             rect: rectForDebug(view),
             boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
+          recordBenchmarkEvent('contentViewport.bind.onBoundCallback', {
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            rect: rectForDebug(view),
+            webContentsId: webContents.id,
           })
           if (result && typeof result.then === 'function') {
             void result.then(
@@ -485,6 +526,11 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
                   cancelled,
                   error: error instanceof Error ? error.message : String(error),
                 })
+                recordBenchmarkEvent('contentViewport.bind.promiseError', {
+                  cancelled,
+                  error: error instanceof Error ? error.message : String(error),
+                  webContentsId: webContents.id,
+                })
                 if (!cancelled) onBindErrorRef.current?.(error)
               },
             )
@@ -501,10 +547,33 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         }
       }
 
-      bind()
+      let bindTimerId: number | null = null
+      const normalizedBindDelayMs = Number.isFinite(bindDelayMs)
+        ? Math.max(0, Math.min(1000, Math.trunc(bindDelayMs)))
+        : 0
+      if (normalizedBindDelayMs > 0) {
+        recordBenchmarkEvent('contentViewport.bind.deferred', {
+          bindDelayMs: normalizedBindDelayMs,
+          webContentsId: webContents.id,
+        })
+        bindTimerId = window.setTimeout(() => {
+          bindTimerId = null
+          bind()
+        }, normalizedBindDelayMs)
+      } else {
+        bind()
+      }
 
       return () => {
         cancelled = true
+        if (bindTimerId !== null) {
+          window.clearTimeout(bindTimerId)
+          bindTimerId = null
+          recordBenchmarkEvent('contentViewport.bind.cancelledBeforeStart', {
+            bindDelayMs: normalizedBindDelayMs,
+            webContentsId: webContents.id,
+          })
+        }
         const view = element
         const boundWebContentsId = view.getBoundWebContentsId?.() ?? view.webContents?.id
         logContentViewportDebug('bind:cleanup', {
@@ -517,7 +586,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           unbind(view)
         }
       }
-    }, [element, webContents])
+    }, [bindDelayMs, element, webContents])
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
@@ -763,6 +832,13 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       }
       const handleNavigationEvent = (event: Event) => {
         const ev = event as CustomEvent<{ url?: string }> & { url?: string }
+        recordBenchmarkEvent(`contentViewport.navigation.${event.type}`, {
+          eventUrl: ev.url ?? ev.detail?.url ?? null,
+          loading: Boolean((webContents as { loading?: boolean }).loading),
+          loadProgress: (webContents as { loadProgress?: number }).loadProgress ?? null,
+          webContentsId: webContents.id,
+          webContentsUrl: (webContents as { url?: string }).url ?? null,
+        })
         logContentViewportDebug(`navigation-${event.type}`, {
           eventUrl: ev.url ?? ev.detail?.url ?? null,
           webContentsId: webContents.id,
@@ -868,6 +944,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       <contentview
         ref={setElementRef}
         webcontents-only=""
+        firstmousebehavior="focus-and-forward"
         inputMode={inputMode}
         {...contentViewAttributes}
         style={{

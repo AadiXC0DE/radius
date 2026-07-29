@@ -87,11 +87,14 @@ test('recently closed tabs and groups carry live restore tokens into restore sna
   )
 })
 
-test('contentview runtime stashes a tab under the recorded recently-closed token before native close', () => {
+test('contentview runtime stashes restore-worthy tabs before native close', () => {
   const runtime = readFileSync(runtimeSourcePath, 'utf8')
 
   assert.match(runtime, /function createLiveRestoreToken\(wcId: number\): string/)
-  assert.match(runtime, /restoreToken: createLiveRestoreToken\(wc\.id\)/)
+  assert.match(runtime, /function liveRestoreSkipReasonForRecentlyClosedTab\(/)
+  assert.match(runtime, /if \(isNewtabUrl\(userFacingUrl\)\) return 'newtab'/)
+  assert.match(runtime, /const restoreToken = liveRestoreSkipReason === null \? createLiveRestoreToken\(wc\.id\) : undefined/)
+  assert.match(runtime, /\.\.\.\(restoreToken \? \{ restoreToken \} : \{\}\)/)
   assert.match(runtime, /const stashRecentlyClosedTabForRestore = React\.useCallback/)
   assert.match(runtime, /stashForRestore\.call\(wc, request\.restoreToken\)/)
 
@@ -101,7 +104,7 @@ test('contentview runtime stashes a tab under the recorded recently-closed token
   assert.ok(lastTabStart >= 0 && lastTabEnd > lastTabStart)
   assert.ok(
     lastTabClose.indexOf('stashRecentlyClosedTabForRestore(onlyTab, recentlyClosedRequest)') <
-      lastTabClose.indexOf('const closed = await requestNativeClose(onlyTab)'),
+      lastTabClose.indexOf('const closeResult = await requestNativeClose(onlyTab)'),
   )
 
   const tabStart = runtime.indexOf('const recentlyClosedRequest = isPrintPreviewUrl(wc.url)')
@@ -110,7 +113,7 @@ test('contentview runtime stashes a tab under the recorded recently-closed token
   assert.ok(tabStart >= 0 && tabEnd > tabStart)
   assert.ok(
     tabClose.indexOf('stashRecentlyClosedTabForRestore(wc, recentlyClosedRequest)') <
-      tabClose.indexOf('const closed = await requestNativeClose(wc)'),
+      tabClose.indexOf('const closeResult = await requestNativeClose(wc'),
   )
 
   const groupStart = runtime.indexOf('const recentlyClosedGroupRequest')
@@ -119,6 +122,6 @@ test('contentview runtime stashes a tab under the recorded recently-closed token
   assert.match(groupClose, /for \(const \[handleIndex, handle\] of handlesToClose\.entries\(\)\)/)
   assert.ok(
     groupClose.indexOf('stashRecentlyClosedTabForRestore(handle, recentlyClosedGroupRequest?.tabs[handleIndex])') <
-      groupClose.indexOf('const closed = await manager.requestClose(handle)'),
+      groupClose.indexOf('closeResult = await manager.requestCloseTabs(handlesToClose'),
   )
 })

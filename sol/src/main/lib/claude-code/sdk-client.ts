@@ -14,6 +14,8 @@ export interface ClaudeCodeUserInputImage {
   data: string
 }
 
+export type ClaudeCodeUserMessagePriority = NonNullable<SDKUserMessage['priority']>
+
 /**
  * An unbounded async iterable of user messages that stays open until `end()` so
  * the Claude Agent SDK stays in streaming-input mode (required for steering and
@@ -24,15 +26,16 @@ class ClaudeCodeInputStream implements AsyncIterable<SDKUserMessage> {
   private pendingResolve: ((result: IteratorResult<SDKUserMessage>) => void) | null = null
   private ended = false
 
-  push(message: SDKUserMessage): void {
-    if (this.ended) return
+  push(message: SDKUserMessage): boolean {
+    if (this.ended) return false
     if (this.pendingResolve) {
       const resolve = this.pendingResolve
       this.pendingResolve = null
       resolve({ value: message, done: false })
-      return
+      return true
     }
     this.queue.push(message)
+    return true
   }
 
   end(): void {
@@ -64,6 +67,7 @@ class ClaudeCodeInputStream implements AsyncIterable<SDKUserMessage> {
 export function claudeCodeUserMessage(
   text: string,
   images: readonly ClaudeCodeUserInputImage[] = [],
+  priority?: ClaudeCodeUserMessagePriority,
 ): SDKUserMessage {
   const content: Array<Record<string, unknown>> = []
   if (text.trim()) content.push({ type: 'text', text })
@@ -81,6 +85,7 @@ export function claudeCodeUserMessage(
       content: content.length > 0 ? (content as never) : (text as never),
     },
     parent_tool_use_id: null,
+    ...(priority ? { priority } : {}),
   }
 }
 
@@ -129,10 +134,14 @@ export class ClaudeCodeSdkClient {
   }
 
   /** Push a user message (initial turn input or mid-turn steering). */
-  sendUserMessage(text: string, images: readonly ClaudeCodeUserInputImage[] = []): void {
-    if (this.closed) return
-    if (!text.trim() && images.length === 0) return
-    this.input.push(claudeCodeUserMessage(text, images))
+  sendUserMessage(
+    text: string,
+    images: readonly ClaudeCodeUserInputImage[] = [],
+    priority?: ClaudeCodeUserMessagePriority,
+  ): boolean {
+    if (this.closed) return false
+    if (!text.trim() && images.length === 0) return false
+    return this.input.push(claudeCodeUserMessage(text, images, priority))
   }
 
   async interrupt(): Promise<void> {

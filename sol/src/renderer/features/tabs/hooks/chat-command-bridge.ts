@@ -8,6 +8,7 @@ import type {
 import type { StreamingSessionState } from '@inspector/chat-core'
 import type {
   ChatPageCommand,
+  ChatPageCommandResult,
   ChatPageConversationSnapshot,
   ChatPageGitSnapshot,
   ChatPageProjectSnapshot,
@@ -25,7 +26,9 @@ import type { CommandOutcome } from '@shared/internal-pages/chat-command-handlin
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
+  BrowserShellBrowserViewContext,
   BrowserShellChatContextPayload,
+  BrowserShellChatQuoteAttachment,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -49,7 +52,12 @@ import { BrowserShellStreamingSessionService } from '@renderer/features/chat/hos
 import {
   browserShellQueuedMessagesStore,
   enqueuePageChatMessage,
+  type QueuedConversationMessage,
 } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
+import {
+  chatSteerBlockReason,
+  nativeSteerImageAttachments,
+} from '@renderer/features/chat/host/chat-steer-policy'
 import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
 import {
   hydrateBrowserShellChatTurnJournal,
@@ -59,6 +67,7 @@ import { browserShellChatPersistence } from '@renderer/features/chat/transport/b
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { enqueueChatSurfaceQuoteAttachment } from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildChatHoverPreviewText } from '@renderer/features/tabs/lib/chat-hover-preview-text'
@@ -142,6 +151,7 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       projectPath: command.projectPath,
       projectLabel: command.projectLabel ?? null,
       turnId: command.turnId ?? null,
+      turnIndex: command.turnIndex ?? null,
       initialFilePath: command.initialFilePath ?? null,
       fileCount: command.files.length,
       filePaths: command.files.map((file) => file.path).slice(0, 25),
@@ -225,17 +235,30 @@ function toChatAttachments(value: unknown): ChatAttachment[] | undefined {
   return attachments.length > 0 ? attachments : undefined
 }
 
+function toQuoteAttachments(value: unknown): BrowserShellChatQuoteAttachment[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const attachments = value.flatMap((item) => {
+    const record = toMessagePayload(item)
+    const id = typeof record.id === 'string' ? record.id.trim() : ''
+    const text = typeof record.text === 'string' ? record.text.trim().slice(0, 20_000) : ''
+    return id && text ? [{ id, text }] : []
+  }).slice(0, 10)
+  return attachments.length > 0 ? attachments : undefined
+}
+
 function toReviewDiffFiles(value: unknown): ChatPageReviewDiffFile[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => {
     const record = toMessagePayload(item)
     const path = typeof record.path === 'string' ? record.path.trim() : ''
     if (!path) return []
+    const projectPath = typeof record.projectPath === 'string' ? record.projectPath.trim() : ''
     const additions = Number(record.additions)
     const deletions = Number(record.deletions)
     const firstChangedLine = Number(record.firstChangedLine)
     return [{
       path,
+      ...(projectPath ? { projectPath } : {}),
       additions: Number.isFinite(additions) ? additions : 0,
       deletions: Number.isFinite(deletions) ? deletions : 0,
       ...(typeof record.displayDiffContent === 'string' ? { displayDiffContent: record.displayDiffContent } : {}),
@@ -296,7 +319,9 @@ function toSteerImage(
   if (!dataUrl) return null
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
   if (!match) return null
-  return { type: 'image', mimeType: attachment.mimeType || match[1], data: match[2] }
+  const mimeType = attachment.mimeType || match[1]
+  if (!mimeType.toLowerCase().startsWith('image/') || !match[1].toLowerCase().startsWith('image/')) return null
+  return { type: 'image', mimeType, data: match[2] }
 }
 
 function toChatPageCommand(payload: unknown): ChatPageCommand | null {
@@ -314,6 +339,18 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       chatId: message.chatId,
     }
   }
+  if (
+    type === 'ask-in-side-chat'
+    && typeof message.chatId === 'string'
+    && typeof message.text === 'string'
+    && message.text.trim()
+  ) {
+    return {
+      type,
+      chatId: message.chatId,
+      text: message.text.trim(),
+    }
+  }
   if (type === 'preview-tab') {
     const tabId = typeof message.tabId === 'number' && Number.isFinite(message.tabId)
       ? message.tabId
@@ -321,6 +358,21 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     return {
       type,
       tabId,
+    }
+  }
+  if (
+    type === 'focus-chat-action' &&
+    typeof message.browserTabId === 'number' &&
+    Number.isSafeInteger(message.browserTabId) &&
+    (message.actionKind === 'question' || message.actionKind === 'plan') &&
+    typeof message.actionId === 'string' &&
+    message.actionId.trim()
+  ) {
+    return {
+      type,
+      browserTabId: message.browserTabId,
+      actionKind: message.actionKind,
+      actionId: message.actionId.trim(),
     }
   }
   if ((type === 'send' || type === 'steer') && typeof message.chatId === 'string') {
@@ -356,6 +408,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     const text = typeof message.text === 'string' ? message.text : ''
     if (!text.trim()) return null
     const runtime = toRuntimeSelectionPatch(message.runtime)
+    const quoteAttachments = toQuoteAttachments(message.quoteAttachments)
     return {
       type,
       chatId: message.chatId,
@@ -370,12 +423,17 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       ...(toChatAttachments(message.imageAttachments)
         ? { imageAttachments: toChatAttachments(message.imageAttachments) }
         : {}),
+      ...(quoteAttachments ? { quoteAttachments } : {}),
       ...(toTabAttachments(message.tabAttachments)
         ? { tabAttachments: toTabAttachments(message.tabAttachments) }
         : {}),
     }
   }
-  if (type === 'queue-remove' && typeof message.chatId === 'string' && typeof message.queuedMessageId === 'string') {
+  if (
+    (type === 'queue-steer' || type === 'queue-remove')
+    && typeof message.chatId === 'string'
+    && typeof message.queuedMessageId === 'string'
+  ) {
     return { type, chatId: message.chatId, queuedMessageId: message.queuedMessageId }
   }
   if (type === 'queue-clear' && typeof message.chatId === 'string') {
@@ -418,6 +476,9 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       projectPath: typeof message.projectPath === 'string' ? message.projectPath : null,
       projectLabel: typeof message.projectLabel === 'string' ? message.projectLabel : null,
       turnId: typeof message.turnId === 'string' ? message.turnId : null,
+      turnIndex: typeof message.turnIndex === 'number' && Number.isSafeInteger(message.turnIndex) && message.turnIndex >= 0
+        ? message.turnIndex
+        : null,
       initialFilePath: typeof message.initialFilePath === 'string' ? message.initialFilePath : null,
       files: toReviewDiffFiles(message.files),
     }
@@ -623,8 +684,11 @@ export interface ChatCommandBridgeDeps {
     options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
   ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
+  openDocked: ChatHost['openDocked']
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null
   openUrlInSplit: (url: string) => Promise<number | null>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
+  focusContentViewGuestForTab: (tabId: number) => boolean
   selectConversationForTab: ChatHost['selectConversationForTab']
   resolveChatContext: ChatHost['resolveChatContext']
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
@@ -678,6 +742,8 @@ export function installChatCommandBridge(
   // SAME key is a no-op so a conversation switch never tears down subscriptions
   // it doesn't need to — and never touches the connection-level command listener.
   let boundSessionKey: string | null = null
+  let pendingChatActionFocusRequestId = 0
+  const pendingChatActionFocusTimerIds = new Set<ReturnType<typeof window.setTimeout>>()
   const handledClientMessageIds = new Set<string>()
   const lastFaviconStatusByConversationId = new Map<string, 'streaming' | 'done' | null>()
   // Last chat:snapshot content signature delivered per conversation. The host
@@ -795,6 +861,7 @@ export function installChatCommandBridge(
                         text: entry.text,
                         inputText: entry.inputText,
                         html: entry.html,
+                        quoteAttachments: entry.quoteAttachments,
                         // Present only for an explicit per-message model pick.
                         ...(entry.prepared.runtime ? { runtime: entry.prepared.runtime } : {}),
                       })),
@@ -1046,6 +1113,7 @@ export function installChatCommandBridge(
     try {
       const hydrated = await hydrateBrowserShellChatTurnJournal({
         conversationId: selected.conversation.id,
+        projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,
         scopeId: context.identity.scopeId,
         sessionId: context.identity.sessionId,
       })
@@ -1297,6 +1365,20 @@ export function installChatCommandBridge(
     void openChatSplit({ chatId })
   }
 
+  const handleAskInSideChat = (chatId: string, text: string): CommandOutcome => {
+    const activeTab = getTab()
+    if (!activeTab) return { handled: false, reason: 'ask-in-side-chat: no active tab' }
+    const selected = getDeps().selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
+    if (!selected) return { handled: false, reason: 'ask-in-side-chat: no selected conversation' }
+    const browserViewContext = getDeps().activeBrowserViewContext
+    if (!browserViewContext) {
+      return { handled: false, reason: 'ask-in-side-chat: no active browser view' }
+    }
+    getDeps().openDocked(undefined, activeTab.tabId, browserViewContext)
+    enqueueChatSurfaceQuoteAttachment(`sidechat:${browserViewContext.id}`, text)
+    return { handled: true }
+  }
+
   const ensureCommandSession = (
     chatId: string,
     runtimePatch?: Partial<BrowserShellRuntimeSelection>,
@@ -1367,7 +1449,26 @@ export function installChatCommandBridge(
 
   const handleSteerCommand = (
     command: Extract<ChatPageCommand, { type: 'steer' }>,
+    fallbackQueuedMessage?: QueuedConversationMessage,
   ): CommandOutcome => {
+    let queueSteerReservationSettled = false
+    const settleQueueSteerReservation = (): void => {
+      if (!fallbackQueuedMessage || queueSteerReservationSettled) return
+      queueSteerReservationSettled = true
+      browserShellQueuedMessagesStore.endSteerReservation(
+        fallbackQueuedMessage.scopeId,
+        fallbackQueuedMessage.conversationId,
+      )
+      browserShellQueuedMessagesStore.requestDrain(
+        fallbackQueuedMessage.scopeId,
+        fallbackQueuedMessage.conversationId,
+      )
+    }
+    const restoreFallbackQueuedMessage = (): void => {
+      if (!fallbackQueuedMessage) return
+      browserShellQueuedMessagesStore.requeueFront(fallbackQueuedMessage)
+      settleQueueSteerReservation()
+    }
     // The bridge receives each chat:command twice (internalPages.onMessage +
     // the raw-IPC listener). handleSendCommand dedupes by clientMessageId;
     // steer must too, or one steer becomes two chatTurnSteer calls (two
@@ -1383,29 +1484,56 @@ export function installChatCommandBridge(
       handledClientMessageIds.add(command.clientMessageId)
     }
     const session = ensureCommandSession(command.chatId, command.runtime, 'steer')
-    if (!session) return { handled: false, reason: 'steer: no session for chat' }
+    if (!session) {
+      restoreFallbackQueuedMessage()
+      return { handled: false, reason: 'steer: no session for chat' }
+    }
     const trimmed = command.text.trim()
-    if (!trimmed) return { handled: false, reason: 'steer: empty text' }
-    // An undeliverable steer becomes a normal send: the message starts (or
-    // steers into) the next turn instead of being dropped. clientMessageId is
-    // preserved so the page's optimistic steer bubble reconciles with the sent
-    // message. The dedupe id is released first because handleSendCommand
-    // re-adds it — the duplicate raw-IPC copy of this steer still dedupes.
-    const fallBackToSend = (reason: string): CommandOutcome => {
-      logChatSendDebug('chat-bridge:steer-fallback-send', {
+    if (!trimmed) {
+      restoreFallbackQueuedMessage()
+      return { handled: false, reason: 'steer: empty text' }
+    }
+    // An undeliverable steer stays in the host queue until the active turn
+    // settles. Sending it immediately would route through startTurn's
+    // send-while-active shortcut and attempt the same rejected steer again.
+    const fallBackToQueue = (reason: string): CommandOutcome => {
+      logChatSendDebug('chat-bridge:steer-fallback-queue', {
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
         reason,
       })
-      if (command.clientMessageId) handledClientMessageIds.delete(command.clientMessageId)
-      handleSendCommand({ ...command, type: 'send' })
+      if (fallbackQueuedMessage) {
+        restoreFallbackQueuedMessage()
+        return { handled: true }
+      }
+      getDeps().markConversationMessageActivity(
+        session.identity.scopeId,
+        session.identity.conversation.id,
+      )
+      enqueuePageChatMessage(session.context, {
+        clientMessageId: command.clientMessageId,
+        text: trimmed,
+        displayText: trimmed,
+        inputText: trimmed,
+        htmlContent: command.htmlContent,
+        mentionContexts: command.mentionContexts,
+        imageAttachments: command.imageAttachments,
+        tabAttachments: command.tabAttachments,
+        ...(command.runtime ? { runtime: session.context.runtime } : {}),
+      })
       return { handled: true }
     }
+    const blockReason = chatSteerBlockReason({
+      imageAttachments: command.imageAttachments,
+      mentionContexts: command.mentionContexts,
+      tabAttachments: command.tabAttachments,
+    })
+    if (blockReason) return fallBackToQueue(blockReason)
     const { scopeId, sessionId } = session.context.identity
     const { activeTurnId, activeRequestId, isStreaming } =
       browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
     if (!isStreaming || !activeTurnId || !activeRequestId) {
-      return fallBackToSend('no active turn to steer')
+      return fallBackToQueue('no active turn to steer')
     }
     const images = (command.imageAttachments ?? [])
       .map(toSteerImage)
@@ -1427,7 +1555,7 @@ export function installChatCommandBridge(
           clientMessageId: command.clientMessageId ?? null,
           error: response?.error ?? null,
         })
-        fallBackToSend(response?.error ?? 'steer rejected')
+        fallBackToQueue(response?.error ?? 'steer rejected')
         return
       }
       // Durable, service-owned steer message: injectUserMessage adds it to the
@@ -1453,19 +1581,29 @@ export function installChatCommandBridge(
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         },
       })
+      settleQueueSteerReservation()
     }).catch((error) => {
-      // Never leak an IPC rejection as an unhandled promise rejection.
       warnChatSendDebug('chat-bridge:steer-failed', {
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
         message: error instanceof Error ? error.message : String(error),
       })
+      fallBackToQueue(error instanceof Error ? error.message : String(error))
     })
     return { handled: true }
   }
 
   const handleSendCommand = (command: Extract<ChatPageCommand, { type: 'send' }>) => {
     const { markConversationMessageActivity, updateConversationInputState, clearPendingSeedForBrowserTab } = getDeps()
+    let resubmitResultSettled = false
+    const settleResubmitResult = (result: Omit<ChatPageCommandResult, 'clientMessageId'>): void => {
+      if (resubmitResultSettled || !command.resubmit || !command.clientMessageId) return
+      resubmitResultSettled = true
+      fanOutInternalPageMessage(wc, 'chat:command-result', {
+        clientMessageId: command.clientMessageId,
+        ...result,
+      } satisfies ChatPageCommandResult)
+    }
     logChatSendDebug('chat-bridge:send-command-received', {
       browserTabId: getTab()?.tabId ?? -1,
       ...summarizeChatPageCommand(command),
@@ -1486,6 +1624,7 @@ export function installChatCommandBridge(
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
       })
+      settleResubmitResult({ ok: false, error: 'No chat session is available for this message.' })
       return
     }
     const trimmed = command.text.trim()
@@ -1494,6 +1633,7 @@ export function installChatCommandBridge(
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
       })
+      settleResubmitResult({ ok: false, error: 'The edited message is empty.' })
       return
     }
 
@@ -1562,6 +1702,7 @@ export function installChatCommandBridge(
           const messageIndex = command.resubmit.messageIndex
           const target = snapshot[messageIndex]
           if (messageIndex < 0 || messageIndex >= snapshot.length || target?.role !== 'user') {
+            const error = 'The edited message no longer exists in this conversation.'
             warnChatSendDebug('chat-bridge:resubmit-invalid-index', {
               chatId: command.chatId,
               clientMessageId: command.clientMessageId ?? null,
@@ -1569,7 +1710,7 @@ export function installChatCommandBridge(
               snapshotMessageCount: snapshot.length,
               targetRole: target?.role ?? null,
             })
-            return Promise.resolve()
+            return Promise.reject(new Error(error))
           }
           const baseMessages = snapshot.slice(0, messageIndex)
           logChatSendDebug('chat-bridge:resubmit-message-start', {
@@ -1589,6 +1730,7 @@ export function installChatCommandBridge(
               baseMessages,
               kind: 'resubmit',
               rollbackMessagesOnError: snapshot,
+              onAccepted: () => settleResubmitResult({ ok: true }),
             },
             session.context.identity.cwdPath,
           )
@@ -1601,6 +1743,10 @@ export function installChatCommandBridge(
       session.context.identity.cwdPath,
     )
     void sendPromise.then(() => {
+      settleResubmitResult({
+        ok: false,
+        error: 'The edited message ended before the host accepted it.',
+      })
       const isStreaming = BrowserShellStreamingSessionService.isStreaming(
         session.context.identity.scopeId,
         session.context.identity.sessionId,
@@ -1621,6 +1767,10 @@ export function installChatCommandBridge(
         session.context,
       )
     }).catch((error) => {
+      settleResubmitResult({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
       const isStreaming = BrowserShellStreamingSessionService.isStreaming(
         session.context.identity.scopeId,
         session.context.identity.sessionId,
@@ -1685,6 +1835,7 @@ export function installChatCommandBridge(
             logChatSendDebug('chat-bridge:review-diff-turn-files-posted', {
               tabId,
               projectPath: payload.projectPath,
+              conversationId: payload.conversationId ?? null,
               turnId: payload.turnId ?? null,
               fileCount: payload.files.length,
               attempt,
@@ -1699,6 +1850,7 @@ export function installChatCommandBridge(
       warnChatSendDebug('chat-bridge:review-diff-turn-files-post-failed', {
         tabId,
         projectPath: payload.projectPath,
+        conversationId: payload.conversationId ?? null,
         turnId: payload.turnId ?? null,
         fileCount: payload.files.length,
       })
@@ -1810,6 +1962,7 @@ export function installChatCommandBridge(
       htmlContent: command.htmlContent,
       mentionContexts: command.mentionContexts,
       imageAttachments: command.imageAttachments,
+      quoteAttachments: command.quoteAttachments,
       tabAttachments: command.tabAttachments,
       // Presence marks an explicit per-message pick for edit/steer restore.
       ...(command.runtime ? { runtime: session.context.runtime } : {}),
@@ -1819,8 +1972,69 @@ export function installChatCommandBridge(
       clientMessageId: command.clientMessageId ?? null,
       textLength: trimmed.length,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
+      quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
     })
     return { handled: true }
+  }
+
+  const handleQueueSteerCommand = (
+    command: Extract<ChatPageCommand, { type: 'queue-steer' }>,
+  ): CommandOutcome => {
+    const session = ensureCommandSession(command.chatId)
+    if (!session) return { handled: false, reason: 'queue-steer: no session for chat' }
+    const { scopeId, sessionId } = session.context.identity
+    const queued = browserShellQueuedMessagesStore
+      .getQueue(scopeId, session.identity.conversation.id)
+      .find((message) => message.id === command.queuedMessageId)
+    if (!queued) return { handled: false, reason: 'queue-steer: queued message not found' }
+
+    const blockReason = chatSteerBlockReason(queued.prepared.body)
+    const active = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+    if (
+      blockReason
+      || !active.isStreaming
+      || !active.activeTurnId
+      || !active.activeRequestId
+    ) {
+      // Unsupported context remains queued for the next normal turn. If the
+      // turn has already settled, explicitly nudge the host-owned drain.
+      if (!active.isStreaming) {
+        browserShellQueuedMessagesStore.requestDrain(scopeId, session.identity.conversation.id)
+      }
+      return { handled: true }
+    }
+
+    // Reserve FIFO ordering before exposing the following entry. This must be
+    // independent from the normal drain lock: a background send holds that
+    // lock for its active turn, but the user still needs to click Steer while
+    // that turn is running.
+    if (!browserShellQueuedMessagesStore.beginSteerReservation(
+      scopeId,
+      session.identity.conversation.id,
+    )) {
+      return { handled: true }
+    }
+    browserShellQueuedMessagesStore.remove(
+      scopeId,
+      session.identity.conversation.id,
+      queued.id,
+    )
+    try {
+      return handleSteerCommand({
+        type: 'steer',
+        chatId: command.chatId,
+        clientMessageId: `queue-steer-${queued.id}-${Date.now()}`,
+        ...(queued.prepared.runtime ? { runtime: queued.prepared.runtime } : {}),
+        text: queued.prepared.text,
+        ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+        imageAttachments: nativeSteerImageAttachments(queued.prepared.body),
+      }, queued)
+    } catch (error) {
+      browserShellQueuedMessagesStore.requeueFront(queued)
+      browserShellQueuedMessagesStore.endSteerReservation(scopeId, session.identity.conversation.id)
+      browserShellQueuedMessagesStore.requestDrain(scopeId, session.identity.conversation.id)
+      throw error
+    }
   }
 
   const commandHandlers: {
@@ -1834,12 +2048,14 @@ export function installChatCommandBridge(
       handleOpenSidePanel(command.chatId)
       return { handled: true }
     },
+    'ask-in-side-chat': (command) => handleAskInSideChat(command.chatId, command.text),
     send: (command) => {
       handleSendCommand(command)
       return { handled: true }
     },
     steer: (command) => handleSteerCommand(command),
     queue: handleQueueCommand,
+    'queue-steer': handleQueueSteerCommand,
     'queue-remove': (command) => {
       const session = ensureCommandSession(command.chatId)
       if (!session) return { handled: false, reason: 'queue-remove: no session for chat' }
@@ -1919,6 +2135,37 @@ export function installChatCommandBridge(
       void window.browserShell.chatTurnContinue({ turnId: activeTurnId })
       return { handled: true }
     },
+    'focus-chat-action': (command) => {
+      const bridgeTabId = getTab()?.tabId ?? null
+      if (bridgeTabId !== command.browserTabId) {
+        return { handled: false, reason: 'focus-chat-action: bridge tab mismatch' }
+      }
+
+      pendingChatActionFocusRequestId += 1
+      const requestId = pendingChatActionFocusRequestId
+      for (const timerId of pendingChatActionFocusTimerIds) window.clearTimeout(timerId)
+      pendingChatActionFocusTimerIds.clear()
+      const attempt = (): boolean => {
+        if (disposed || requestId !== pendingChatActionFocusRequestId) return true
+        const focused = getDeps().focusContentViewGuestForTab(command.browserTabId)
+        if (focused) {
+          pendingChatActionFocusRequestId += 1
+          for (const timerId of pendingChatActionFocusTimerIds) window.clearTimeout(timerId)
+          pendingChatActionFocusTimerIds.clear()
+        }
+        return focused
+      }
+      if (!attempt()) {
+        for (const delayMs of [50, 150]) {
+          const timerId = window.setTimeout(() => {
+            pendingChatActionFocusTimerIds.delete(timerId)
+            attempt()
+          }, delayMs)
+          pendingChatActionFocusTimerIds.add(timerId)
+        }
+      }
+      return { handled: true }
+    },
     'preview-tab': (command) => {
       getDeps().setPopoverPreviewTabId(command.tabId)
       return { handled: true }
@@ -1938,11 +2185,14 @@ export function installChatCommandBridge(
       const browserTabId = session.identity.browserTabId
       const turnId = command.turnId?.trim() || null
       const initialFilePath = command.initialFilePath?.trim() || null
+      const conversationId = session.identity.conversation.id
       const projectLabel = command.projectLabel ?? session.context.identity.projectLabel ?? null
       const diffUrl = buildSolCoreProjectGitDiffPageUrl({
         projectPath,
         projectLabel,
+        conversationId,
         turnId,
+        turnIndex: command.turnIndex,
         initialFilePath,
         turnFiles: command.files,
       })
@@ -1951,6 +2201,7 @@ export function installChatCommandBridge(
         browserTabId,
         projectPath,
         projectLabel,
+        conversationId,
         turnId,
         initialFilePath,
         diffUrl,
@@ -1963,6 +2214,7 @@ export function installChatCommandBridge(
           browserTabId,
           tabId,
           projectPath,
+          conversationId,
           turnId,
           fileCount: command.files.length,
         })
@@ -1970,6 +2222,7 @@ export function installChatCommandBridge(
         setProjectGitDiffTabStatsFromFiles(tabId, command.files)
         void postReviewDiffTurnFilesToSplit(tabId, {
           projectPath,
+          conversationId,
           turnId,
           files: command.files,
         })
@@ -1978,6 +2231,7 @@ export function installChatCommandBridge(
           chatId: command.chatId,
           browserTabId,
           projectPath,
+          conversationId,
           turnId,
           message: error instanceof Error ? error.message : String(error),
         })
@@ -2033,6 +2287,11 @@ export function installChatCommandBridge(
   const commandCleanups: Array<() => void> = [
     () => chatCommandListenerCleanup?.(),
     () => getDeps().setPopoverPreviewTabId(null),
+    () => {
+      pendingChatActionFocusRequestId += 1
+      for (const timerId of pendingChatActionFocusTimerIds) window.clearTimeout(timerId)
+      pendingChatActionFocusTimerIds.clear()
+    },
   ]
   if (!attachChatCommandListener()) {
     void (async () => {

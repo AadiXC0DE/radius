@@ -38,6 +38,7 @@ const CLAUDE_HARNESS_INDEX_PATH = join(
 )
 
 test('runtime model id normalizes to the claude-code namespace', () => {
+  assert.equal(claudeCodeRuntimeModelId('opus-5'), 'claude-code/opus-5')
   assert.equal(claudeCodeRuntimeModelId('opus-4-8'), 'claude-code/opus-4-8')
   assert.equal(claudeCodeRuntimeModelId('claude-code/sonnet-5'), 'claude-code/sonnet-5')
   assert.equal(claudeCodeRuntimeModelId(null), CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
@@ -46,20 +47,23 @@ test('runtime model id normalizes to the claude-code namespace', () => {
 })
 
 test('runtime model maps to native SDK model id', () => {
+  assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/opus-5'), 'claude-opus-5')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/opus-4-8'), 'claude-opus-4-8')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/fable-5'), 'claude-fable-5')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/sonnet-5'), 'claude-sonnet-5')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/haiku-4-5'), 'claude-haiku-4-5')
-  // Default falls back to Opus 4.8.
-  assert.equal(claudeCodeSdkModelFromRuntimeModel(null), 'claude-opus-4-8')
+  // Default follows Claude Code's current Opus model.
+  assert.equal(claudeCodeSdkModelFromRuntimeModel(null), 'claude-opus-5')
 })
 
-test('fast mode is offered for Opus 4.8 only and speed clamps elsewhere', () => {
+test('fast mode is offered for Opus 5 and Opus 4.8 only and speed clamps elsewhere', () => {
+  assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/opus-5', 'fast'), 'fast')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/opus-4-8', 'fast'), 'fast')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/fable-5', 'fast'), 'standard')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/sonnet-5', 'fast'), 'standard')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/haiku-4-5', 'fast'), 'standard')
   const speedIds = (model: string) => speedOptionsForClaudeCodeRuntimeModel(model).map((option) => option.id)
+  assert.ok(speedIds('claude-code/opus-5').includes('fast'))
   assert.ok(speedIds('claude-code/opus-4-8').includes('fast'))
   assert.deepEqual(speedIds('claude-code/fable-5'), ['standard'])
   assert.deepEqual(speedIds('claude-code/sonnet-5'), ['standard'])
@@ -75,10 +79,28 @@ test('fable-5 drops the off thinking level and clamps stored off to high', () =>
   assert.equal(clampClaudeCodeIntelligenceLevelForRuntimeModel('claude-code/opus-4-8', 'off'), 'off')
 })
 
+test('opus-5 alone exposes max effort and preserves the existing Claude ladders', () => {
+  assert.deepEqual(
+    [...supportedIntelligenceLevelsForClaudeCodeRuntimeModel('claude-code/opus-5')],
+    ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+  )
+  assert.equal(
+    supportedIntelligenceLevelsForClaudeCodeRuntimeModel('claude-code/opus-4-8').includes('max'),
+    false,
+  )
+  assert.equal(
+    supportedIntelligenceLevelsForClaudeCodeRuntimeModel('claude-code/sonnet-5').includes('max'),
+    false,
+  )
+  assert.equal(clampClaudeCodeIntelligenceLevelForRuntimeModel('claude-code/opus-5', 'max'), 'max')
+  assert.equal(clampClaudeCodeIntelligenceLevelForRuntimeModel('claude-code/opus-4-8', 'max'), 'high')
+})
+
 function startRequestForRuntime(runtime: {
   model?: string
   intelligenceLevel?: string
   speed?: string
+  permissionMode?: string
 }): BrowserShellChatStartRequest {
   return {
     context: {
@@ -96,7 +118,7 @@ test('runtime configuration maps model constraints to SDK options', () => {
   }).options
   assert.equal(fable.effort, 'high')
   assert.equal('thinking' in fable, false)
-  assert.equal(fable.fallbackModel, 'claude-opus-4-8')
+  assert.equal(fable.fallbackModel, 'claude-opus-5')
   assert.deepEqual(fable.settings, { fastMode: false })
 
   // Opus 4.8 honors fast mode and keeps thinking-off behavior.
@@ -114,6 +136,14 @@ test('runtime configuration maps model constraints to SDK options', () => {
   assert.deepEqual(opusOff.thinking, { type: 'disabled' })
   assert.equal(opusOff.effort, undefined)
   assert.deepEqual(opusOff.settings, { fastMode: false })
+
+  const opus5Max = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({ model: 'claude-code/opus-5', intelligenceLevel: 'max', speed: 'fast' }),
+    cwd: '/tmp',
+  }).options
+  assert.equal(opus5Max.effort, 'max')
+  assert.equal('thinking' in opus5Max, false)
+  assert.deepEqual(opus5Max.settings, { fastMode: true })
 })
 
 test('runtime configuration grants extra workspace roots as additional directories', () => {
@@ -125,8 +155,33 @@ test('runtime configuration grants extra workspace roots as additional directori
   assert.deepEqual(options.additionalDirectories, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
 })
 
+test('runtime configuration explicitly enables the SDK bypass capability only when requested', () => {
+  const bypass = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({
+      model: 'claude-code/opus-5',
+      intelligenceLevel: 'high',
+      speed: 'standard',
+      permissionMode: 'bypass',
+    }),
+    cwd: '/tmp/project',
+  }).options
+  const ask = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({
+      model: 'claude-code/opus-5',
+      intelligenceLevel: 'high',
+      speed: 'standard',
+      permissionMode: 'ask',
+    }),
+    cwd: '/tmp/project',
+  }).options
+
+  assert.equal(bypass.allowDangerouslySkipPermissions, true)
+  assert.equal(ask.allowDangerouslySkipPermissions, undefined)
+})
+
 test('fallback model is wired for fable-5 only', () => {
-  assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/fable-5'), 'claude-opus-4-8')
+  assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/fable-5'), 'claude-opus-5')
+  assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/opus-5'), undefined)
   assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/opus-4-8'), undefined)
   assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/sonnet-5'), undefined)
 })
@@ -136,20 +191,32 @@ test('intelligence level maps to SDK effort, off disables thinking', () => {
   assert.equal(claudeCodeEffortFromIntelligenceLevel('low'), 'low')
   assert.equal(claudeCodeEffortFromIntelligenceLevel('high'), 'high')
   assert.equal(claudeCodeEffortFromIntelligenceLevel('xhigh'), 'xhigh')
+  assert.equal(claudeCodeEffortFromIntelligenceLevel('max'), 'max')
 })
 
-test('model catalog exposes Opus/Fable/Sonnet/Haiku under the claude-code provider', () => {
+test('model catalog exposes current and legacy Claude models under the claude-code provider', () => {
   const catalog = createClaudeCodeModelCatalog()
   assert.equal(catalog.provider, CLAUDE_CODE_PROVIDER_ID)
   assert.equal(catalog.defaultModel, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
   const labels = catalog.models.map((model) => model.label)
-  assert.deepEqual(labels, ['Opus 4.8', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
+  assert.deepEqual(labels, ['Opus 5', 'Opus 4.8', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
   assert.equal(catalog.models.every((model) => model.thinking === true), true)
   const byLabel = new Map(catalog.models.map((model) => [model.label, model]))
+  assert.equal(byLabel.get('Opus 5')?.rank, 'Default')
+  assert.equal(byLabel.get('Opus 5')?.supportsPrioritySpeed, true)
+  assert.deepEqual(byLabel.get('Opus 5')?.supportedThinkingLevels, ['off', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(byLabel.get('Opus 4.8')?.rank, undefined)
   assert.equal(byLabel.get('Opus 4.8')?.supportsPrioritySpeed, true)
   assert.equal(byLabel.get('Fable 5')?.supportsPrioritySpeed, false)
   assert.deepEqual(byLabel.get('Fable 5')?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh'])
   assert.ok(byLabel.get('Opus 4.8')?.supportedThinkingLevels?.includes('off'))
+})
+
+test('Opus 5 model identifiers declare the one-million-token context window', async () => {
+  const source = await readFile(join(process.cwd(), '../packages/chat-core/src/context/config.ts'), 'utf8')
+  assert.match(source, /'claude-opus-5': 1_000_000/)
+  assert.match(source, /'anthropic\/claude-opus-5': 1_000_000/)
+  assert.match(source, /'claude-code\/opus-5': 1_000_000/)
 })
 
 test('API key setup writes a Sol-owned credentials file and reports connected', async () => {

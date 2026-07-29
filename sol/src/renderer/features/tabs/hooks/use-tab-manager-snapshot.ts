@@ -226,6 +226,9 @@ function tabFromWebContents(
     canGoForward: Boolean(observedState?.canGoForward ?? readNativeBoolean(active, () => webContents.canGoForward, false)),
     devToolsOpened: Boolean(observedState?.devToolsOpened ?? readNativeBoolean(active, () => typed.devToolsOpened, false)),
     favicons: getWebContentsFavicons(webContents, observedState, url, active),
+    ...(observedState && Object.prototype.hasOwnProperty.call(observedState, 'metadata')
+      ? { metadata: observedState.metadata }
+      : {}),
   }
 }
 

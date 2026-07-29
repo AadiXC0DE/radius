@@ -1,0 +1,110 @@
+import type { AgentToolCallEvent } from './types'
+import type { ToolItem } from './output-types'
+
+type FilePatchPayload = {
+  args?: unknown
+  result?: unknown
+  streamingOutput?: string
+}
+
+type SnapshotScope = 'item' | 'turn'
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function fileResultPath(file: Record<string, unknown>): string | null {
+  return typeof file.path === 'string' && file.path.trim() ? file.path : null
+}
+
+function snapshotScope(value: unknown): SnapshotScope | undefined {
+  return value === 'turn' || value === 'item' ? value : undefined
+}
+
+function snapshotPaths(event: AgentToolCallEvent): Set<string> | null {
+  const rawPayload = recordValue(recordValue(event.raw)?.payload)
+  if (!Array.isArray(rawPayload?.snapshotPaths)) return null
+  return new Set(rawPayload.snapshotPaths.filter((path): path is string => typeof path === 'string'))
+}
+
+function snapshotFiles(success: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(success.files)
+    ? success.files.map(recordValue).filter((file): file is Record<string, unknown> => Boolean(file))
+    : []
+}
+
+function mergeSnapshotFiles(
+  existingFiles: Record<string, unknown>[],
+  incomingFiles: Record<string, unknown>[],
+  retainedPaths: Set<string> | null,
+): Record<string, unknown>[] {
+  const filesByPath = new Map<string, Record<string, unknown>>()
+
+  for (const file of existingFiles) {
+    const path = fileResultPath(file)
+    if (path && (!retainedPaths || retainedPaths.has(path))) filesByPath.set(path, file)
+  }
+  for (const file of incomingFiles) {
+    const path = fileResultPath(file)
+    if (path) filesByPath.set(path, file)
+  }
+
+  return Array.from(filesByPath.values())
+}
+
+function totalLines(files: Record<string, unknown>[], key: 'linesAdded' | 'linesRemoved'): number {
+  return files.reduce(
+    (total, file) => total + (typeof file[key] === 'number' ? file[key] : 0),
+    0,
+  )
+}
+
+export function mergeFilePatchSnapshot(
+  existingPayload: FilePatchPayload,
+  event: AgentToolCallEvent,
+): ToolItem['payload'] {
+  const existingSuccess = recordValue(recordValue(existingPayload.result)?.success) ?? {}
+  const incomingSuccess = recordValue(recordValue(event.result)?.success) ?? {}
+  const existingScope = snapshotScope(existingSuccess.snapshotScope)
+  const incomingScope = snapshotScope(incomingSuccess.snapshotScope)
+
+  if (existingScope === 'turn' && incomingScope !== 'turn') {
+    return {
+      ...existingPayload,
+      args: { ...(recordValue(event.args) ?? {}), ...(recordValue(existingPayload.args) ?? {}) },
+    }
+  }
+
+  const files = mergeSnapshotFiles(
+    snapshotFiles(existingSuccess),
+    snapshotFiles(incomingSuccess),
+    snapshotPaths(event),
+  )
+  const path = files.length === 1 ? fileResultPath(files[0]) ?? 'file' : `${files.length} files`
+  const singleFile = files.length === 1 ? files[0] : undefined
+  const scope = incomingScope ?? existingScope
+
+  return {
+    args: {
+      ...(recordValue(existingPayload.args) ?? {}),
+      ...(recordValue(event.args) ?? {}),
+      path,
+    },
+    result: {
+      success: {
+        ...(singleFile ?? {}),
+        path,
+        files,
+        linesAdded: totalLines(files, 'linesAdded'),
+        linesRemoved: totalLines(files, 'linesRemoved'),
+        newFile: files.length > 0 && files.every((file) => file.newFile === true),
+        ...(scope ? { snapshotScope: scope } : {}),
+      },
+    },
+    ...(event.streamingOutput || existingPayload.streamingOutput
+      ? { streamingOutput: event.streamingOutput ?? existingPayload.streamingOutput }
+      : {}),
+  }
+}

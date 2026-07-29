@@ -60,6 +60,7 @@ export type BrowserShellPersistedTabEntry = {
 
 export type BrowserShellPersistedTabGroup = {
   id: string
+  savedGroupId?: string
   nativeGroupId?: number
   name: string
   collapsed: boolean
@@ -78,6 +79,7 @@ export type BrowserShellPersistedTabLayoutLeaf = {
   kind: 'leaf'
   id: string
   tabId: string
+  metadata?: unknown
 }
 
 export type BrowserShellPersistedTabLayoutSplit = {
@@ -86,6 +88,7 @@ export type BrowserShellPersistedTabLayoutSplit = {
   axis: BrowserShellPersistedTabLayoutAxis
   children: BrowserShellPersistedTabLayoutNode[]
   sizes?: number[]
+  metadata?: unknown
 }
 
 export type BrowserShellPersistedTabLayoutNode =
@@ -95,6 +98,7 @@ export type BrowserShellPersistedTabLayoutNode =
 export type BrowserShellPersistedTabLayoutSlot = {
   id: string
   root: BrowserShellPersistedTabLayoutNode
+  metadata?: unknown
 }
 
 export type BrowserShellPersistedTabLayoutState = {
@@ -175,7 +179,10 @@ function groupPreserveWhenEmpty(record: Record<string, unknown>, metadata: unkno
   if (recordValue(metadata)?.preserveWhenEmpty === true) return true
   const group = groupMetadataFromSessionMetadata(metadata)
   return group?.preserveWhenEmpty === true ||
-    Boolean(persistedProjectFolderIdFromGroupMetadata(metadata))
+    (
+      Boolean(stringValue(record['savedGroupId'])) &&
+      Boolean(persistedProjectFolderIdFromGroupMetadata(metadata))
+    )
 }
 
 export function normalizeBrowserShellNavigationHistory(
@@ -273,11 +280,13 @@ function normalizeGroup(
     ? persistedProjectFolderIdFromGroupMetadata(metadata)
     : null
   const nativeGroupId = numberValue(record['nativeGroupId'])
+  const savedGroupId = stringValue(record['savedGroupId'])
   const color = stringValue(record['color'])
   const orderIndex = nonNegativeIntegerValue(record['orderIndex'])
   const emptyGroupOrderIndex = nonNegativeIntegerValue(record['emptyGroupOrderIndex'])
   return {
     id: emptyProjectFolderId ? `project-chat:${emptyProjectFolderId}` : id,
+    ...(savedGroupId ? { savedGroupId } : {}),
     ...(nativeGroupId && nativeGroupId > 0 ? { nativeGroupId } : {}),
     name,
     collapsed: Boolean(record['collapsed']),
@@ -306,6 +315,9 @@ function normalizeLayoutNode(
       kind: 'leaf',
       id: stringValue(record['id']) ?? `cell-${tabId}`,
       tabId,
+      ...(cloneJsonValue(record['metadata']) !== undefined
+        ? { metadata: cloneJsonValue(record['metadata']) }
+        : {}),
     }
   }
   if (record['kind'] !== 'split') return null
@@ -324,6 +336,9 @@ function normalizeLayoutNode(
     axis: record['axis'] === 'vertical' ? 'vertical' : 'horizontal',
     children,
     ...(sizes.length === children.length ? { sizes } : {}),
+    ...(cloneJsonValue(record['metadata']) !== undefined
+      ? { metadata: cloneJsonValue(record['metadata']) }
+      : {}),
   }
 }
 
@@ -354,6 +369,9 @@ function normalizeLayoutState(
       return {
         id: stringValue(slotRecord['id']) ?? `slot-${firstTabIdInLayoutNode(root)}`,
         root,
+        ...(cloneJsonValue(slotRecord['metadata']) !== undefined
+          ? { metadata: cloneJsonValue(slotRecord['metadata']) }
+          : {}),
       }
     })
     .filter((slot): slot is BrowserShellPersistedTabLayoutSlot => Boolean(slot))
@@ -452,6 +470,54 @@ export function normalizeBrowserShellTabSessionSnapshot(
     activeTabId,
     ...(layout ? { layout } : {}),
     ...(window ? { window } : {}),
+  }
+}
+
+function metadataWithoutPreservedEmptyGroupPolicy(metadata: unknown): unknown | undefined {
+  const cloned = cloneJsonValue(metadata)
+  const root = recordValue(cloned)
+  const sol = recordValue(root?.sol)
+  const group = recordValue(sol?.group)
+  if (!root || !sol || !group) return cloned
+  delete group.preserveWhenEmpty
+  delete group.emptyGroupOrderIndex
+  return root
+}
+
+export function browserShellTabSessionSnapshotForNativeRestore(
+  snapshot: BrowserShellTabSessionSnapshot,
+): BrowserShellTabSessionSnapshot {
+  return {
+    ...snapshot,
+    groups: snapshot.groups
+      .map((group) => {
+        if (group.tabIds.length === 0) {
+          return {
+            ...group,
+            preserveWhenEmpty: true,
+          }
+        }
+        const liveGroup = { ...group }
+        delete liveGroup.preserveWhenEmpty
+        delete liveGroup.emptyGroupOrderIndex
+        const metadata = metadataWithoutPreservedEmptyGroupPolicy(group.metadata)
+        return {
+          ...liveGroup,
+          ...(metadata !== undefined ? { metadata } : {}),
+        }
+      }),
+  }
+}
+
+export function browserShellProfileTabSessionSnapshotForNativeRestore(
+  snapshot: BrowserShellProfileTabSessionSnapshot,
+): BrowserShellProfileTabSessionSnapshot {
+  return {
+    ...snapshot,
+    windows: snapshot.windows.map((window) => ({
+      ...window,
+      ...browserShellTabSessionSnapshotForNativeRestore(window),
+    })),
   }
 }
 

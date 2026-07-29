@@ -12,6 +12,7 @@ export interface BrowserShellPagePopupWindowFeatures {
 }
 
 export interface BrowserShellOpenPagePopupWindowRequest {
+  presentation?: 'page-popup' | 'browser-window'
   webContentsId: number
   sourceTabId?: number
   url?: string

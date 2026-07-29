@@ -56,15 +56,16 @@ function SharedAgentItemRendererImpl({
   solRendererRegistry,
   nestedInSharedHeading = false,
 }: SharedAgentItemRendererProps) {
-  const { fileLinkFromMarkdownHref, normalizeMarkdownHref } = useToolHostContext()
+  const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext()
   const assistantMarkdownComponents = React.useMemo(
-    () => normalizeMarkdownHref || fileLinkFromMarkdownHref
+    () => normalizeMarkdownHref || fileLinkFromMarkdownHref || openMarkdownFileHref
       ? createAssistantMarkdownComponents({
           normalizeHref: normalizeMarkdownHref,
           fileLinkFromHref: fileLinkFromMarkdownHref,
+          openFileHref: openMarkdownFileHref,
         })
       : defaultAssistantMarkdownComponents,
-    [fileLinkFromMarkdownHref, normalizeMarkdownHref],
+    [fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref],
   )
   const renderDefault = (): React.ReactNode => {
     switch (item.kind) {
@@ -95,7 +96,7 @@ function SharedAgentItemRendererImpl({
     case 'tool':
       return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading} />
     case 'system':
-      return <SystemNoticeView item={item as unknown as SharedSystemItem} />
+      return <SystemNoticeView item={item as unknown as SharedSystemItem} isStreaming={isStreaming} />
     case 'error':
       return <SharedErrorNoticeView item={item} />
     case 'log':

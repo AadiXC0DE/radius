@@ -179,6 +179,66 @@ function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRun
   }
 }
 
+function assistantRunWithFailedWrite(key: string, turnIndex: number): AgentRunEntry {
+  const filePath = '/Users/test/.sol/worktrees/example/inspector-monorepo/test.md'
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-work`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-write`,
+            runId: key,
+            callId: `${key}-write-call`,
+            label: 'Wrote',
+            status: 'completed',
+            toolName: 'Write',
+            tool: { kind: 'write', protocol: 'native', isExploreLike: false },
+            payload: {
+              args: {
+                file_path: filePath,
+                content: '# Test\n\nThis is a test markdown file.\n',
+              },
+              result: {
+                error: {
+                  message: 'File has not been read yet. Read it first before writing to it.',
+                },
+              },
+            },
+          },
+        ],
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'The file already exists, so nothing changed.',
+        isFinal: true,
+      },
+    ],
+  }
+}
+
+function assistantRunWithCodexEdit(key: string, turnIndex: number): AgentRunEntry {
+  const run = assistantRunWithPiEditDetails(key, turnIndex)
+  const work = run.items[0]
+  if (work.kind !== 'interleaved-explore' || work.items[0]?.kind !== 'tool') return run
+  work.items[0] = {
+    ...work.items[0],
+    toolName: 'CodexApplyPatch',
+    tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+  }
+  return run
+}
+
 function assistantRunWithPiEditFileList(key: string, turnIndex: number, fileCount: number): AgentRunEntry {
   return {
     key,
@@ -235,6 +295,101 @@ function assistantRunWithPiEditFileList(key: string, turnIndex: number, fileCoun
   }
 }
 
+function assistantRunWithTrailingWorktreeDiff(key: string, turnIndex: number): AgentRunEntry {
+  const projectPath = '/Users/test/.sol/worktrees/example/inspector-monorepo'
+  const absoluteFilePath = `${projectPath}/test.md`
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'assistant',
+        key: `${key}-preamble`,
+        runId: key,
+        segmentId: `${key}-preamble-segment`,
+        text: 'I\u2019ll remove test.md from the repository root.',
+        isFinal: true,
+      },
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-edit-work`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-edit`,
+            runId: key,
+            callId: `${key}-edit-call`,
+            label: 'Applying patch',
+            status: 'completed',
+            toolName: 'CodexApplyPatch',
+            tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+            payload: {
+              projectPath,
+              args: { path: absoluteFilePath },
+              result: {
+                success: {
+                  path: absoluteFilePath,
+                  kind: 'add',
+                  patch: '@@ -0,0 +1,3 @@\n+# Test\n+\n+This is a test Markdown file.',
+                  linesAdded: 3,
+                  linesRemoved: 0,
+                },
+              },
+            },
+          },
+        ],
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'Deleted test.md.',
+        isFinal: true,
+      },
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-worktree-diff`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-worktree-diff-tool`,
+            runId: key,
+            callId: `${key}-worktree-diff-call`,
+            label: 'Edited 1 file',
+            status: 'completed',
+            toolName: 'TurnWorktreeDiff',
+            tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+            payload: {
+              projectPath,
+              args: {},
+              result: {
+                success: {
+                  files: [
+                    {
+                      path: 'test.md',
+                      kind: 'delete',
+                      linesAdded: 0,
+                      linesRemoved: 3,
+                      patch: '@@ -1,3 +0,0 @@\n-# Test\n-\n-This is a test Markdown file.',
+                      isBinary: false,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  }
+}
+
 function timedInterleavedWorkRun(
   key: string,
   turnIndex: number,
@@ -265,6 +420,61 @@ function timedInterleavedWorkRun(
             toolName: 'read',
           },
         ],
+      },
+    ],
+  }
+}
+
+function reconnectingWorkRun(key: string, turnIndex: number, isStreaming: boolean): AgentRunEntry {
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-pre-reconnect-work`,
+        runId: key,
+        isActive: isStreaming,
+        startedAtMs: Date.UTC(2026, 6, 28, 5, 28),
+        completedAtMs: isStreaming ? undefined : Date.UTC(2026, 6, 28, 5, 28, 4),
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-pre-reconnect-tool`,
+            runId: key,
+            callId: `${key}-pre-reconnect-tool-call`,
+            label: 'Running command',
+            status: isStreaming ? 'streaming' : 'completed',
+            toolName: 'command',
+          },
+        ],
+      },
+      {
+        kind: 'system',
+        key: `${key}-reconnecting-1`,
+        runId: key,
+        level: 'info',
+        message: 'Reconnecting... 1/5',
+        display: 'status',
+        presentation: 'reconnecting',
+      },
+      {
+        kind: 'system',
+        key: `${key}-reconnecting-2`,
+        runId: key,
+        level: 'info',
+        message: 'Reconnecting... 2/5',
+        display: 'status',
+        presentation: 'reconnecting',
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'Continuing after reconnect',
+        isFinal: !isStreaming,
       },
     ],
   }
@@ -474,6 +684,51 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(latestTime?.className).toContain('group-hover:max-w-[5rem]')
   })
 
+  it('renders an agent-initiated continuation under its parent user turn', async () => {
+    const continuationRun: AgentRunEntry = {
+      ...assistantRun('background-completion', 2),
+      origin: 'agent',
+      parentTurnIndex: 0,
+      items: [
+        {
+          kind: 'assistant',
+          key: 'background-completion-assistant',
+          runId: 'background-completion',
+          segmentId: 'background-completion-segment',
+          text: 'Background task finished: demo',
+          isFinal: true,
+        },
+      ],
+    }
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+            continuationRun,
+          ]}
+          renderUserMessage={(entry) => <div data-user-entry={entry.key}>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const turnGroups = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-chat-turn-group="true"]'),
+    )
+    expect(turnGroups).toHaveLength(2)
+    expect(turnGroups[0].textContent).toContain('Background task finished: demo')
+    expect(turnGroups[1].textContent).not.toContain('Background task finished: demo')
+  })
+
   it('hides the latest copy button while the agent run is streaming', async () => {
     await act(async () => {
       root.render(
@@ -500,7 +755,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(row?.className).toContain('pointer-events-none')
   })
 
-  it('keeps steered turns in order when multiple agent runs share a turn', async () => {
+  it('keeps the steering boundary below its message when Worked is collapsed or expanded', async () => {
     const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
       if (item.kind === 'assistant') return <p>{item.text}</p>
       if (item.kind === 'system') return <span>{item.message}</span>
@@ -531,21 +786,91 @@ describe('ChatScrollableTranscript assistant actions', () => {
       )
     })
 
-    const transcriptText = container.textContent ?? ''
-    const initialReplyIndex = transcriptText.indexOf('Reply 0')
-    const providerStatusIndex = transcriptText.indexOf('Waiting for model capacity.')
-    const steerMarkerIndex = transcriptText.indexOf('Steered conversation')
-    const postSteerWorkedIndex = transcriptText.indexOf('Worked', steerMarkerIndex)
-    const steerBubbleIndex = transcriptText.indexOf('Please steer this turn')
-    const postSteerReplyIndex = transcriptText.indexOf('Reply after steer')
+    const disclosure = Array.from(container.querySelectorAll<HTMLElement>(
+      '[data-streaming-style-part="worked-disclosure"]',
+    )).find((candidate) => candidate.textContent?.includes('Please steer this turn'))
+    const disclosureButton = disclosure?.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="worked-disclosure-button"]',
+    )
+    const pinnedSegments = disclosure?.querySelectorAll<HTMLElement>(
+      '[data-streaming-style-part="worked-disclosure-pinned"]',
+    )
+    expect(disclosureButton?.getAttribute('aria-expanded')).toBe('false')
+    expect(Array.from(pinnedSegments ?? []).map((segment) => segment.textContent)).toEqual([
+      'Please steer this turn',
+      'Steered conversation',
+    ])
+    expect(pinnedSegments?.[0]?.className).not.toContain('-ml-3.5')
+    expect(pinnedSegments?.[1]?.className).toContain('-ml-3.5')
 
-    expect(initialReplyIndex).toBeGreaterThanOrEqual(0)
-    expect(providerStatusIndex).toBeGreaterThanOrEqual(0)
-    expect(providerStatusIndex).toBeGreaterThan(initialReplyIndex)
-    expect(steerMarkerIndex).toBeGreaterThan(providerStatusIndex)
-    expect(postSteerWorkedIndex).toBeGreaterThan(steerMarkerIndex)
-    expect(steerBubbleIndex).toBeGreaterThan(postSteerWorkedIndex)
-    expect(postSteerReplyIndex).toBeGreaterThan(steerBubbleIndex)
+    await act(async () => {
+      disclosureButton?.click()
+    })
+
+    expect(disclosureButton?.getAttribute('aria-expanded')).toBe('true')
+    expect(Array.from(disclosure?.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-pinned"]',
+    ) ?? []).map((segment) => segment.textContent)).toEqual([
+      'Please steer this turn',
+      'Steered conversation',
+    ])
+  })
+
+  it('keeps reconnecting inside one shared Working disclosure', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.UTC(2026, 6, 28, 5, 28, 7))
+    const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
+      if (item.kind === 'assistant') return <p>{item.text}</p>
+      if (item.kind === 'system') return <span>{item.message}</span>
+      if (item.kind === 'interleaved-explore') return <div>Running command</div>
+      return null
+    }
+    const renderTranscript = (isStreaming: boolean) => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 28, 5, 27)),
+          ]}
+          agentRunEntries={[
+            reconnectingWorkRun('run-1', 0, isStreaming),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderStatusAwareAgentItem}
+          visualStyle="inline-start"
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderTranscript(true)
+    })
+
+    expect(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure"]',
+    )).toHaveLength(1)
+    expect(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-title"]',
+    )).toHaveLength(1)
+    expect(container.textContent).toContain('Working for 7s')
+    expect(Array.from(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-pinned"]',
+    )).map((segment) => segment.textContent)).toEqual([
+      'Reconnecting... 1/5',
+      'Reconnecting... 2/5',
+    ])
+
+    await act(async () => {
+      renderTranscript(false)
+    })
+
+    expect(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure"]',
+    )).toHaveLength(1)
+    expect(container.textContent).toContain('Worked for 4s')
+    expect(container.textContent).toContain('Reconnecting... 1/5')
+    expect(container.textContent).toContain('Reconnecting... 2/5')
   })
 
   it('renders model change dividers before the message that switched models', async () => {
@@ -1642,10 +1967,91 @@ describe('ChatScrollableTranscript assistant actions', () => {
     const summary = container.querySelector<HTMLElement>('[data-streaming-style-part="files-changed-summary"]')
     expect(summary).not.toBeNull()
     expect(summary?.textContent).toContain('Edited 1 file')
-    expect(summary?.textContent).toContain('+8')
-    expect(summary?.textContent).toContain('-3')
-    expect(summary?.textContent).not.toContain('+0')
-    expect(summary?.textContent).not.toContain('-0')
+    expect(summary?.querySelector('[aria-label="8"]')).not.toBeNull()
+    expect(summary?.querySelector('[aria-label="3"]')).not.toBeNull()
+    expect(summary?.querySelector('[aria-label="0"]')).toBeNull()
+  })
+
+  it('keeps Codex file changes in the edit event instead of adding a separate summary card', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithCodexEdit('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-streaming-style-part="files-changed-summary"]')).toBeNull()
+  })
+
+  it('does not report a file change when a write tool fails', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 22, 21, 31)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithFailedWrite('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('The file already exists, so nothing changed.')
+    expect(container.querySelector('[data-streaming-style-part="files-changed-summary"]')).toBeNull()
+    expect(container.textContent).not.toContain('Edited 1 file')
+    expect(container.textContent).not.toContain('+0-0')
+  })
+
+  it('keeps the final reply visible when TurnWorktreeDiff arrives after it', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 22, 18, 7)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithTrailingWorktreeDiff('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const transcriptText = container.textContent ?? ''
+    const workedIndex = transcriptText.indexOf('Worked')
+    const finalReplyIndex = transcriptText.indexOf('Deleted test.md.')
+    const summaryIndex = transcriptText.indexOf('Edited 1 file')
+
+    expect(workedIndex).toBeGreaterThanOrEqual(0)
+    expect(finalReplyIndex).toBeGreaterThan(workedIndex)
+    expect(summaryIndex).toBeGreaterThan(finalReplyIndex)
+    expect(container.querySelectorAll('[data-streaming-style-part="worked-disclosure-button"]')).toHaveLength(1)
+
+    const summary = container.querySelector<HTMLElement>('[data-streaming-style-part="files-changed-summary"]')
+    expect(summary).not.toBeNull()
+    expect(summary?.textContent).toContain('Edited 1 file')
+    expect(summary?.textContent).toContain('test.md')
+    expect(summary?.textContent).toContain('+0-3')
+    expect(summary?.textContent).not.toContain('/Users/test/')
+    expect(summary?.textContent).not.toContain('+3-0')
   })
 
   it('limits changed file summary rows to three until expanded', async () => {

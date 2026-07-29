@@ -31,7 +31,10 @@ export function installTextContextMenu(): void {
       if (template.length === 0) return
       const menu = Menu.buildFromTemplate(template)
       const ownerWindow = BrowserWindow.fromWebContents(wc)
-      menu.popup(ownerWindow ? { window: ownerWindow } : {})
+      menu.popup({
+        ...(ownerWindow ? { window: ownerWindow } : {}),
+        frame: params.frame,
+      })
     })
   })
 }

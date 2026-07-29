@@ -1,6 +1,7 @@
 import type {
   AgentRunEntry,
   CanonicalSolAgentEvent,
+  SolReducedPlanProgress,
 } from '@inspector/chat-core'
 import * as solEventReducerModule from '../../../../../packages/chat-core/src/agent/sol-event-reducer.ts'
 import type {
@@ -58,6 +59,7 @@ const RESUME_POLL_INTERVAL_MS = 2_000
 
 export interface SurfaceChatTurns {
   agentRuns: AgentRunEntry[]
+  planProgress: SolReducedPlanProgress[]
   isStreaming: boolean
   end: BrowserShellChatEndPayload | null
 }
@@ -97,12 +99,33 @@ export function getSolCoreChatTurnApi(): SolCoreChatTurnApi | null {
   return chat as SolCoreChatTurnApi
 }
 
-function maxSeqForTurn(events: readonly CanonicalSolAgentEvent[], turnId: string): number {
-  let max = 0
-  for (const event of events) {
-    if (event.turnId === turnId && event.seq > max) max = event.seq
+function createContiguousTurnSequenceCursor(
+  events: readonly CanonicalSolAgentEvent[],
+  turnId: string,
+): {
+  afterSeq: () => number
+  hasGap: () => boolean
+  observe: (nextEvents: readonly CanonicalSolAgentEvent[]) => boolean
+} {
+  let contiguousSeq = 0
+  const futureSeqs = new Set<number>()
+
+  const observe = (nextEvents: readonly CanonicalSolAgentEvent[]): boolean => {
+    for (const event of nextEvents) {
+      if (event.turnId !== turnId || event.seq <= contiguousSeq) continue
+      futureSeqs.add(event.seq)
+    }
+
+    while (futureSeqs.delete(contiguousSeq + 1)) contiguousSeq += 1
+    return futureSeqs.size > 0
   }
-  return max
+
+  observe(events)
+  return {
+    afterSeq: () => contiguousSeq,
+    hasGap: () => futureSeqs.size > 0,
+    observe,
+  }
 }
 
 function asEventsPayload(payload: unknown): BrowserShellChatTurnEventsPayload | null {
@@ -134,6 +157,7 @@ function projectAgentRunsWithTurnMetadata(
 
   const runTurnIndex = new Map<string, number>()
   const runTurnId = new Map<string, string>()
+  const agentRunParentTurnIndex = new Map<string, number>()
   for (const event of events) {
     const turnIndex = turnIndexByTurnId.get(event.turnId)
     if (turnIndex !== undefined && !runTurnIndex.has(event.runId)) {
@@ -142,19 +166,31 @@ function projectAgentRunsWithTurnMetadata(
     if (!runTurnId.has(event.runId)) {
       runTurnId.set(event.runId, event.turnId)
     }
+    if (event.kind === 'turn.started' && event.payload.origin === 'agent') {
+      const parentTurnIndex = normalizeTurnIndex(event.payload.parentTurnIndex)
+      if (parentTurnIndex !== null) agentRunParentTurnIndex.set(event.runId, parentTurnIndex)
+    }
   }
 
   return agentRuns.map((run) => ({
     ...run,
     turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
     turnId: runTurnId.get(run.runId) ?? run.turnId,
+    ...(agentRunParentTurnIndex.has(run.runId)
+      ? {
+          origin: 'agent' as const,
+          parentTurnIndex: agentRunParentTurnIndex.get(run.runId),
+        }
+      : {}),
     items: run.items.slice(),
   }))
 }
 
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
+const EMPTY_PLAN_PROGRESS: SolReducedPlanProgress[] = []
 const EMPTY_SNAPSHOT: SurfaceChatTurns = {
   agentRuns: EMPTY_AGENT_RUNS,
+  planProgress: EMPTY_PLAN_PROGRESS,
   isStreaming: false,
   end: null,
 }
@@ -196,6 +232,7 @@ export class SurfaceChatTurnRuntime {
   // Local reduction of the current conversation.
   private reducer = new SolAgentEventReducer()
   private agentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
+  private planProgress: SolReducedPlanProgress[] = EMPTY_PLAN_PROGRESS
   private readonly turnIndexByTurnId = new Map<string, number>()
   private discoveredTurnId: string | null = null
   // The last turn we observed end for. Used to (a) stop the resume poll once a
@@ -242,6 +279,7 @@ export class SurfaceChatTurnRuntime {
     this.endedTurnId = null
     this.end = null
     this.agentRuns = EMPTY_AGENT_RUNS
+    this.planProgress = EMPTY_PLAN_PROGRESS
     // Drop the previous conversation's hint. The hook forwards the new hint via
     // setVolatileInputs in a later effect of the same commit, so reconciling
     // here against the stale value would briefly attach to the old
@@ -444,6 +482,11 @@ export class SurfaceChatTurnRuntime {
     const reducer = this.reducer
     const epoch = this.attachEpoch
     const live = (): boolean => this.attachEpoch === epoch
+    const sequenceCursor = createContiguousTurnSequenceCursor(
+      reducer.getState().events,
+      turnId,
+    )
+    let backfillInFlight: Promise<void> | null = null
     // Re-subscribing re-initializes the end state for this attachment.
     this.end = null
     this.cancelScheduledCommit()
@@ -451,23 +494,39 @@ export class SurfaceChatTurnRuntime {
 
     const applyEvents = (events: CanonicalSolAgentEvent[]): void => {
       if (!live() || events.length === 0) return
+      const hasSequenceGap = sequenceCursor.observe(events)
       reducer.apply(events, { isStreaming: true })
       this.updateAgentRunsFromReducer()
       this.scheduleCommit()
+      if (hasSequenceGap) void backfill()
     }
 
-    const backfill = async (): Promise<void> => {
-      try {
-        const afterSeq = maxSeqForTurn(reducer.getState().events, turnId)
-        const response = (await api.resumeTurn({ turnId, afterSeq })) as
-          | BrowserShellChatTurnResumeResponse
-          | undefined
-        if (!live() || !response?.ok) return
-        applyEvents(response.events)
-        if (response.end) this.markEnded(turnId, response.end)
-      } catch {
-        // Live subscription remains the primary path.
-      }
+    const backfill = (): Promise<void> => {
+      if (backfillInFlight) return backfillInFlight
+      backfillInFlight = (async () => {
+        let progressed = false
+        try {
+          const afterSeq = sequenceCursor.afterSeq()
+          const response = (await api.resumeTurn({ turnId, afterSeq })) as
+            | BrowserShellChatTurnResumeResponse
+            | undefined
+          if (!live() || !response?.ok) return
+          applyEvents(response.events)
+          progressed = sequenceCursor.afterSeq() > afterSeq
+          if (response.end) this.markEnded(turnId, response.end)
+        } catch {
+          // Live subscription remains the primary path.
+        } finally {
+          backfillInFlight = null
+          // A live gap can appear while an earlier resume request is in flight.
+          // If that response advanced the contiguous cursor but did not close
+          // the gap, immediately request the next slice instead of waiting for
+          // the two-second safety poll. No-progress responses fall back to the
+          // poll so an incomplete journal cannot spin a hot retry loop.
+          if (live() && progressed && sequenceCursor.hasGap()) void backfill()
+        }
+      })()
+      return backfillInFlight
     }
 
     // Marking a turn ended trips the resurrection guard, which tears this
@@ -480,7 +539,7 @@ export class SurfaceChatTurnRuntime {
     // resume fails.
     const finalizeEnd = async (endPayload: BrowserShellChatEndPayload): Promise<void> => {
       try {
-        const afterSeq = maxSeqForTurn(reducer.getState().events, turnId)
+        const afterSeq = sequenceCursor.afterSeq()
         const response = (await api.resumeTurn({ turnId, afterSeq })) as
           | BrowserShellChatTurnResumeResponse
           | undefined
@@ -571,6 +630,7 @@ export class SurfaceChatTurnRuntime {
       state.events,
       this.turnIndexByTurnId,
     )
+    this.planProgress = state.planProgress
   }
 
   private scheduleCommit(): void {
@@ -597,11 +657,17 @@ export class SurfaceChatTurnRuntime {
     const prev = this.store.getSnapshot()
     if (
       prev.agentRuns === this.agentRuns &&
+      prev.planProgress === this.planProgress &&
       prev.isStreaming === isStreaming &&
       prev.end === this.end
     ) {
       return
     }
-    this.store.setState({ agentRuns: this.agentRuns, isStreaming, end: this.end })
+    this.store.setState({
+      agentRuns: this.agentRuns,
+      planProgress: this.planProgress,
+      isStreaming,
+      end: this.end,
+    })
   }
 }

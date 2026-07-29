@@ -5,6 +5,7 @@ import type { Editor } from '@tiptap/react'
 import { PluginKey } from '@tiptap/pm/state'
 
 import { BrowserShellTabFavicon } from './browser-shell-tab-favicon'
+import { BrowserShellFileIcon } from './browser-shell-file-icon'
 import {
   buildBrowserTabMentionContent,
   buildTabGroupMentionContent,
@@ -25,8 +26,13 @@ import {
   scheduleBrowserShellSuggestionMenuPosition,
 } from './browser-shell-suggestion-menu'
 import { hostOrUrl } from './browser-shell-url-labels'
+import {
+  searchWorkspaceFileMentions,
+  type BrowserShellMentionWorkspaceRoot,
+  type WorkspaceFileMentionResult,
+} from './workspace-file-mention-search'
 
-type BrowserTabMentionItem = {
+type BrowserShellMentionItem = {
   id: string
   label: string
   meta?: string
@@ -35,34 +41,37 @@ type BrowserTabMentionItem = {
   (
     | { kind: 'tab'; tab: BrowserShellMentionTab }
     | { kind: 'synthetic'; synthetic: BrowserShellVisibleSyntheticMention }
+    | { kind: 'file'; file: WorkspaceFileMentionResult }
   )
 
 type GetMentionTabs = () => readonly BrowserShellMentionTab[]
 type GetSplitTabIds = () => readonly number[]
+type GetMentionWorkspaceRoots = () => readonly BrowserShellMentionWorkspaceRoot[]
 
 export const browserTabMentionPluginKey = new PluginKey('browserShellTabMention')
 
-function tabMentionMenuRow(item: BrowserTabMentionItem): BrowserShellSuggestionMenuRow {
+function mentionMenuRow(item: BrowserShellMentionItem): BrowserShellSuggestionMenuRow {
   return {
     id: item.id,
     title: item.label,
     description: item.meta,
     icon: item.icon,
+    heading: item.kind === 'file' ? 'Files' : 'Tabs',
   }
 }
 
-function previewTabIdForMentionItem(item: BrowserTabMentionItem | null | undefined): number | null {
+function previewTabIdForMentionItem(item: BrowserShellMentionItem | null | undefined): number | null {
   return item?.kind === 'tab' ? item.tab.tabId : null
 }
 
 const BrowserTabMentionList = React.forwardRef<
   BrowserShellSuggestionMenuRef,
-  Pick<SuggestionProps<BrowserTabMentionItem>, 'items' | 'command'> & {
+  Pick<SuggestionProps<BrowserShellMentionItem>, 'items' | 'command'> & {
     onMentionTabPreviewChange: (tabId: number | null) => void
   }
 >(function BrowserTabMentionList(props, ref) {
   const { command, items, onMentionTabPreviewChange } = props
-  const handleSelectedItemChange = React.useCallback((item: BrowserTabMentionItem | null) => {
+  const handleSelectedItemChange = React.useCallback((item: BrowserShellMentionItem | null) => {
     onMentionTabPreviewChange(previewTabIdForMentionItem(item))
   }, [onMentionTabPreviewChange])
 
@@ -71,9 +80,9 @@ const BrowserTabMentionList = React.forwardRef<
       ref={ref}
       items={items}
       command={command}
-      heading="Tabs"
-      emptyLabel="No open tabs match"
-      getRow={tabMentionMenuRow}
+      heading="Context"
+      emptyLabel="No tabs or files match"
+      getRow={mentionMenuRow}
       onSelectedItemChange={handleSelectedItemChange}
     />
   )
@@ -84,6 +93,7 @@ export function createBrowserTabMentionSuggestion(
   getSplitTabIds: GetSplitTabIds = () => [],
   onActiveTabMentioned: () => void = () => {},
   onMentionTabPreviewChange: (tabId: number | null) => void = () => {},
+  getMentionWorkspaceRoots: GetMentionWorkspaceRoots = () => [],
 ) {
   return {
     char: '@',
@@ -96,12 +106,22 @@ export function createBrowserTabMentionSuggestion(
     }: {
       editor: Editor
       range: { from: number; to: number }
-      props: BrowserTabMentionItem
+      props: BrowserShellMentionItem
     }) => {
       const node =
         props.kind === 'tab'
           ? buildBrowserTabMentionContent(props.tab)
-          : buildTabGroupMentionContent(props.synthetic)
+          : props.kind === 'synthetic'
+            ? buildTabGroupMentionContent(props.synthetic)
+            : {
+                type: 'mention',
+                attrs: {
+                  id: props.file.absolutePath,
+                  label: props.label,
+                  path: props.file.absolutePath,
+                  kind: 'file',
+                },
+              }
       editor.chain()
         .focus()
         .insertContentAt(range, [
@@ -118,13 +138,13 @@ export function createBrowserTabMentionSuggestion(
         onActiveTabMentioned()
       }
     },
-    items: ({ query }: { query?: string }): BrowserTabMentionItem[] => {
+    items: async ({ query }: { query?: string }): Promise<BrowserShellMentionItem[]> => {
       const rawTabs = getMentionTabs()
       const splitTabIds = getSplitTabIds()
       const tabs = filterBrowserShellMentionTabs(rawTabs, query ?? '')
       const synthetic = syntheticMentionsForTabs(rawTabs, splitTabIds)
       const trimmed = (query ?? '').trim().toLowerCase()
-      const syntheticItems: BrowserTabMentionItem[] = []
+      const syntheticItems: BrowserShellMentionItem[] = []
       for (const s of synthetic) {
         if (trimmed && !s.label.toLowerCase().includes(trimmed)) continue
         syntheticItems.push({
@@ -136,7 +156,7 @@ export function createBrowserTabMentionSuggestion(
           synthetic: s,
         })
       }
-      const tabItems: BrowserTabMentionItem[] = tabs.map((tab) => {
+      const tabItems: BrowserShellMentionItem[] = tabs.map((tab) => {
         const label = tab.title?.trim() || tab.url || `Tab ${tab.tabId}`
         return {
           id: `tab:${tab.tabId}`,
@@ -153,7 +173,24 @@ export function createBrowserTabMentionSuggestion(
           tab,
         }
       })
-      return [...syntheticItems, ...tabItems]
+      const roots = getMentionWorkspaceRoots()
+      const files = roots.length
+        ? await searchWorkspaceFileMentions({ roots, query: query ?? '' })
+        : []
+      const showRootLabel = roots.length > 1
+      const fileItems: BrowserShellMentionItem[] = files.map((file) => {
+        const normalizedPath = file.path.replace(/\\/g, '/')
+        const label = normalizedPath.slice(normalizedPath.lastIndexOf('/') + 1) || normalizedPath
+        return {
+          id: `file:${file.absolutePath}`,
+          label,
+          meta: showRootLabel ? `${file.rootLabel} · ${file.path}` : file.path,
+          icon: <BrowserShellFileIcon path={file.path} />,
+          kind: 'file',
+          file,
+        }
+      })
+      return [...syntheticItems, ...tabItems, ...fileItems]
     },
     render: () => {
       let component: ReactRenderer | null = null
@@ -163,7 +200,7 @@ export function createBrowserTabMentionSuggestion(
         listRef = nextRef
       }
 
-      const showMenu = (props: SuggestionProps<BrowserTabMentionItem>) => {
+      const showMenu = (props: SuggestionProps<BrowserShellMentionItem>) => {
         const suggestionState = getSuggestionPluginState(props, browserTabMentionPluginKey)
         if (!isCurrentSuggestionState(props, suggestionState)) {
           if (suggestionState?.active !== true) destroyComponent()
@@ -191,10 +228,10 @@ export function createBrowserTabMentionSuggestion(
       }
 
       return {
-        onStart: (props: SuggestionProps<BrowserTabMentionItem>) => {
+        onStart: (props: SuggestionProps<BrowserShellMentionItem>) => {
           showMenu(props)
         },
-        onUpdate: (props: SuggestionProps<BrowserTabMentionItem>) => {
+        onUpdate: (props: SuggestionProps<BrowserShellMentionItem>) => {
           showMenu(props)
         },
         onKeyDown: (props: { event: KeyboardEvent }) => {

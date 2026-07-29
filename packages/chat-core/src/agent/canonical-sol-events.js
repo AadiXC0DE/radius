@@ -46,7 +46,10 @@ function recordPayload(value) {
         : undefined;
 }
 function systemPresentationPayload(value) {
-    return value === 'stopped' || value === 'provider-backoff' || value === 'steering'
+    return value === 'stopped'
+        || value === 'provider-backoff'
+        || value === 'reconnecting'
+        || value === 'steering'
         ? value
         : undefined;
 }
@@ -159,10 +162,15 @@ function inferPatchPathFromToolText(text) {
     return '';
 }
 function normalizePatchKind(value, payload) {
+    const kindRecord = recordPayload(value);
+    if (kindRecord)
+        return normalizePatchKind(kindRecord.type, payload);
     if (value === 'add' || value === 'added' || value === 'new')
         return 'add';
     if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed')
         return 'delete';
+    if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated')
+        return 'modify';
     if (payload.newFile === true)
         return 'add';
     if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string')
@@ -384,6 +392,78 @@ function filePatchesFromToolEvent(event) {
         result: event.result,
     });
 }
+function filePatchSnapshotScope(payload) {
+    return payload.snapshotScope === 'turn' || payload.snapshotScope === 'item'
+        ? payload.snapshotScope
+        : undefined;
+}
+function filePatchResult(file) {
+    return {
+        path: file.path,
+        kind: file.kind,
+        ...(file.patch ? { patch: file.patch, diffString: file.patch } : {}),
+        ...(file.displayDiff ? { diff: file.displayDiff } : file.patch ? { diff: file.patch } : {}),
+        ...(file.firstChangedLine !== undefined ? { firstChangedLine: file.firstChangedLine } : {}),
+        ...(file.linesAdded !== undefined ? { linesAdded: file.linesAdded } : {}),
+        ...(file.linesRemoved !== undefined ? { linesRemoved: file.linesRemoved } : {}),
+        newFile: file.kind === 'add',
+    };
+}
+function filePatchToolEvent(event, { args, success, streamingOutput, tool }) {
+    return {
+        type: 'tool_call',
+        subtype: 'streaming',
+        runId: event.runId,
+        timestampMs: event.createdAt,
+        callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
+        toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
+        toolLabel: stringPayload(event.payload.label, 'Applying patch'),
+        args,
+        result: { success },
+        streamingOutput,
+        raw: event,
+        __adapter: event.source,
+        tool,
+    };
+}
+function projectCanonicalFilePatchEvent(event) {
+    const rawFile = recordPayload(event.payload.file) ?? event.payload;
+    const file = filePatchFromPayload(rawFile);
+    const tool = payloadToolMetadata(event.payload) ?? {
+        kind: 'edit',
+        protocol: 'native',
+        isExploreLike: false,
+    };
+    const snapshotScope = filePatchSnapshotScope(event.payload);
+    const args = recordPayload(event.payload.args) ?? {};
+    if (!file) {
+        if (!Array.isArray(event.payload.snapshotPaths))
+            return [];
+        return [filePatchToolEvent(event, {
+                args,
+                success: {
+                    files: [],
+                    linesAdded: 0,
+                    linesRemoved: 0,
+                    snapshotCleared: true,
+                    ...(snapshotScope ? { snapshotScope } : {}),
+                },
+                streamingOutput: '',
+                tool,
+            })];
+    }
+    const result = filePatchResult(file);
+    return [filePatchToolEvent(event, {
+            args: { ...args, path: file.path },
+            success: {
+                ...result,
+                files: [result],
+                ...(snapshotScope ? { snapshotScope } : {}),
+            },
+            streamingOutput: file.patch ?? '',
+            tool,
+        })];
+}
 export function projectCanonicalSolEventToAgentEvents(event) {
     const base = {
         runId: event.runId,
@@ -467,11 +547,17 @@ export function projectCanonicalSolEventToAgentEvents(event) {
                 toolLabel: stringPayload(event.payload.label, stringPayload(event.payload.toolName, 'Running tool')),
                 ...(event.payload.labelAuthoritative === true ? { labelAuthoritative: true } : {}),
                 args: event.payload.args,
+                ...(typeof event.payload.projectPath === 'string' && event.payload.projectPath.trim()
+                    ? { projectPath: event.payload.projectPath.trim() }
+                    : {}),
                 ...(event.kind === 'tool.output.delta'
                     ? { streamingOutput: stringPayload(event.payload.text) }
                     : {}),
                 ...(event.kind === 'tool.completed'
                     ? { result: normalizeToolResult(event.payload.result, event.status) }
+                    : {}),
+                ...(event.payload.planProposal
+                    ? { planProposal: event.payload.planProposal }
                     : {}),
                 ...(tool ? { tool } : {}),
             };
@@ -481,21 +567,21 @@ export function projectCanonicalSolEventToAgentEvents(event) {
             const request = event.payload.request;
             if (!request)
                 return [];
+            const toolName = stringPayload(event.payload.toolName, 'permission');
+            const fallbackTool = request.kind === 'question'
+                ? { kind: 'question', protocol: 'native', isExploreLike: false }
+                : { kind: 'terminal', protocol: 'bash', isExploreLike: false };
             const toolCall = {
                 ...base,
                 type: 'tool_call',
                 subtype: 'pending',
                 callId: stringPayload(event.payload.toolId, request.permissionId),
-                toolName: stringPayload(event.payload.toolName, 'permission'),
+                toolName,
                 toolLabel: request.summary,
                 args: { permissionRequest: request },
                 requiresApproval: true,
                 permissionRequest: request,
-                tool: {
-                    kind: 'terminal',
-                    protocol: 'bash',
-                    isExploreLike: false,
-                },
+                tool: upgradeLegacyToolMetadata(toolName, payloadToolMetadata(event.payload) ?? fallbackTool, event.source),
             };
             return [toolCall];
         }
@@ -503,19 +589,33 @@ export function projectCanonicalSolEventToAgentEvents(event) {
         case 'permission.expired':
         case 'permission.cancelled': {
             const request = event.payload.request;
+            const isQuestion = request?.kind === 'question';
+            const decision = stringPayload(event.payload.decision);
+            const questionCount = Math.max(request?.questions?.length ?? 0, 1);
+            const questionNoun = questionCount === 1 ? 'question' : 'questions';
+            const questionLabel = event.kind === 'permission.resolved'
+                ? decision === 'deny'
+                    ? `Skipped ${questionCount} ${questionNoun}`
+                    : `Answered ${questionCount} ${questionNoun}`
+                : event.kind === 'permission.expired'
+                    ? `${questionCount === 1 ? 'Question' : 'Questions'} timed out`
+                    : `${questionCount === 1 ? 'Question' : 'Questions'} cancelled`;
+            const toolName = stringPayload(event.payload.toolName, isQuestion ? 'CodexRequestUserInput' : 'permission');
+            const fallbackTool = isQuestion
+                ? { kind: 'question', protocol: 'native', isExploreLike: false }
+                : { kind: 'terminal', protocol: 'bash', isExploreLike: false };
             const toolCall = {
                 ...base,
                 type: 'tool_call',
-                subtype: event.kind === 'permission.resolved' ? 'started' : 'cancelled',
+                subtype: isQuestion
+                    ? event.kind === 'permission.resolved' && decision !== 'deny' ? 'completed' : 'cancelled'
+                    : event.kind === 'permission.resolved' ? 'started' : 'cancelled',
                 callId: stringPayload(event.payload.toolId, stringPayload(event.payload.permissionId, event.eventId)),
-                toolName: stringPayload(event.payload.toolName, 'permission'),
-                toolLabel: request?.summary ?? 'Permission request',
+                toolName,
+                toolLabel: isQuestion ? questionLabel : request?.summary ?? 'Permission request',
+                labelAuthoritative: isQuestion,
                 args: request ? { permissionRequest: request } : undefined,
-                tool: {
-                    kind: 'terminal',
-                    protocol: 'bash',
-                    isExploreLike: false,
-                },
+                tool: upgradeLegacyToolMetadata(toolName, payloadToolMetadata(event.payload) ?? fallbackTool, event.source),
             };
             return [toolCall];
         }
@@ -534,7 +634,7 @@ export function projectCanonicalSolEventToAgentEvents(event) {
             return [context];
         }
         case 'file.patch.updated':
-            return [];
+            return projectCanonicalFilePatchEvent(event);
         case 'system.notice': {
             const presentation = systemPresentationPayload(event.payload.presentation);
             const details = recordPayload(event.payload.details);
@@ -570,6 +670,7 @@ function eventToolPayload(event) {
         tool: metadata,
         kind: metadata?.kind,
         protocol: metadata?.protocol,
+        planProposal: event.planProposal,
     };
 }
 export function agentEventToCanonicalSolEvents(event, context) {

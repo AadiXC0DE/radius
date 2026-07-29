@@ -13,7 +13,7 @@ import {
   type SolCoreApiUnsubscribeRequest,
 } from '@shared/sol-core-surfaces/api-bridge'
 import {
-  parseSolCoreExtensionSurfaceUrl,
+  parseSolCoreSurfaceUrl,
   readSolCoreSurfaceInstanceFromMetadata,
   SOL_CORE_SURFACE_PATHS,
   type SolCoreSurfaceName,
@@ -243,13 +243,13 @@ function postHostApiReady(wc: SolCoreSurfaceHostApiWebContents): void {
 function getSolCoreSurfaceNameForUrl(rawUrl: string | undefined): SolCoreSurfaceName | null {
   if (!rawUrl) return null
 
-  const directSurfaceName = parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName
+  const directSurfaceName = parseSolCoreSurfaceUrl(rawUrl)?.surfaceName
   if (directSurfaceName) return directSurfaceName
 
   const resolvedUrl = resolveInternalPageAlias(rawUrl)
   if (resolvedUrl === rawUrl) return null
 
-  return parseSolCoreExtensionSurfaceUrl(resolvedUrl)?.surfaceName ?? null
+  return parseSolCoreSurfaceUrl(resolvedUrl)?.surfaceName ?? null
 }
 
 function getActiveSolCoreSurfaceName(wc: SolCoreSurfaceHostApiWebContents): SolCoreSurfaceName | null {

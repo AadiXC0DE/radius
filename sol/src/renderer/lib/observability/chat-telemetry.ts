@@ -1,4 +1,10 @@
 import type { ChatTelemetry } from '@inspector/contracts'
+import {
+  messageSentAnalyticsProvider,
+  messageSentProductAnalyticsProperties,
+} from '@renderer/features/chat/runtime/message-sent-product-analytics'
+import { runtimeCatalogForProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 
 import { withSentryRenderer } from './sentry-runtime'
 
@@ -52,6 +58,14 @@ const captureError = (
 
 export const browserShellChatTelemetry: ChatTelemetry = {
   onMessageSent(payload) {
+    const provider = messageSentAnalyticsProvider(payload)
+    const harnessId = provider
+      ? runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider)?.harnessId
+      : undefined
+    window.browserShell.productAnalytics?.capture(
+      'sol_message_sent',
+      messageSentProductAnalyticsProperties(payload, harnessId),
+    )
     counter('chat.message_sent', {
       hasAttachments: payload.hasAttachments,
       hasMentions: payload.hasMentions,

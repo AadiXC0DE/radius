@@ -13,6 +13,11 @@ export type {
   AgentPermissionDecisionId,
   AgentPermissionDecisionOption,
   AgentPermissionRequest,
+  AgentPlanAction,
+  AgentPlanActionIntent,
+  AgentPlanInteraction,
+  AgentPlanProposal,
+  AgentPlanProposalState,
   AgentQuestion,
   AgentQuestionOption,
   AgentThinkingEvent,
@@ -90,6 +95,9 @@ export type {
 
 export type {
   SolAgentEventReducerState,
+  SolReducedPlanProgress,
+  SolReducedPlanStep,
+  SolReducedPlanStepStatus,
 } from './sol-event-reducer'
 
 export type {

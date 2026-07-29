@@ -3,6 +3,7 @@ import { Check, ChevronDown, CircleX, Copy, PencilLine, X } from 'lucide-react';
 import { parseDiffFromFile } from '@pierre/diffs';
 import { FileDiff as PierreFileDiff, PatchDiff } from '@pierre/diffs/react';
 import { GradientSpinner } from '../../components/GradientSpinner';
+import { RollingDiffStats } from '../../components/RollingDiffStats';
 import { isReplayDebugEnabled } from '../../helpers/replayDebug';
 import { toolContentToString } from '../../helpers/toolViewUtils';
 const plainTextStyles = {
@@ -138,14 +139,14 @@ function PlainPatchFallback({ content, }) {
       {content}
     </pre>);
 }
-function getEditStatusLabel({ active, hasError, wasCancelled, newFile, }) {
+function getEditStatusLabel({ active, deletedFile, hasError, wasCancelled, newFile, }) {
     if (active)
-        return newFile ? 'Creating' : 'Editing';
+        return newFile ? 'Creating' : deletedFile ? 'Deleting' : 'Editing';
     if (hasError)
         return 'Failed';
     if (wasCancelled)
         return 'Cancelled';
-    return newFile ? 'Created' : 'Edited';
+    return newFile ? 'Created' : deletedFile ? 'Deleted' : 'Edited';
 }
 function splitContentLines(content) {
     if (!content)
@@ -430,6 +431,8 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
     const newContent = toolContentToString(rawNewContent);
     const streamingOutput = toolContentToString(rawStreamingOutput);
     const explicitPatch = React.useMemo(() => diffContent.trim(), [diffContent]);
+    const deletedFile = !newFile && (Boolean(oldContent && !newContent)
+        || /(^deleted file mode )|(^\+\+\+ \/dev\/null$)/m.test(explicitPatch));
     const synthesizedNewFilePatch = React.useMemo(() => {
         if (explicitPatch || oldContent || !newContent || !newFile)
             return '';
@@ -493,11 +496,11 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
     const effectiveRemoved = displayAdded === displayRemoved && replacements && replacements > 0
         ? replacements
         : displayRemoved;
-    const hasChangeCounts = !active && !hasError && (effectiveAdded > 0 || effectiveRemoved > 0);
-    const expandedStatusLabel = newFile ? 'Created file' : 'Edited file';
-    const statusLabel = getEditStatusLabel({ active, hasError, wasCancelled, newFile });
+    const hasChangeCounts = !hasError && (effectiveAdded > 0 || effectiveRemoved > 0);
+    const expandedStatusLabel = newFile ? 'Created file' : deletedFile ? 'Deleted file' : 'Edited file';
+    const statusLabel = getEditStatusLabel({ active, deletedFile, hasError, wasCancelled, newFile });
     const showStatusLabel = active || hasError || wasCancelled;
-    const compact = (active && !streamingOutput) || (!active && !showDiff && !diffContent && !hasRenderableFiles);
+    const compact = active || (!showDiff && !diffContent && !hasRenderableFiles);
     const [copiedPatch, setCopiedPatch] = React.useState(false);
     const copyTimeoutRef = React.useRef(null);
     const handleCopyPatch = React.useCallback((event) => {
@@ -529,10 +532,7 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
             'data-replay-has-diff': showDiff ? 'true' : 'false',
         }
         : undefined;
-    const changeCounts = hasChangeCounts ? (<span className="flex shrink-0 items-center gap-1 text-current">
-      {effectiveAdded > 0 ? (<span className="font-normal text-(--chat-browser-status-success)">+{effectiveAdded}</span>) : null}
-      {effectiveRemoved > 0 ? (<span className="font-normal text-(--chat-browser-status-danger)">-{effectiveRemoved}</span>) : null}
-    </span>) : null;
+    const changeCounts = hasChangeCounts ? (<RollingDiffStats linesAdded={effectiveAdded} linesRemoved={effectiveRemoved} additionsClassName="font-normal text-(--chat-browser-status-success)" deletionsClassName="font-normal text-(--chat-browser-status-danger)"/>) : null;
     const copyButton = copyPatch ? (<button type="button" className="inline-flex size-5 shrink-0 items-center justify-center rounded text-(--browser-chrome-icon) transition-colors hover:bg-black/5 hover:text-(--chat-message-text) dark:hover:bg-white/10" aria-label={copiedPatch ? 'Copied diff' : 'Copy diff'} title={copiedPatch ? 'Copied' : 'Copy diff'} onClick={handleCopyPatch}>
       {copiedPatch ? (<Check className="size-3.5" strokeWidth={1.8}/>) : (<Copy className="size-3.5" strokeWidth={1.8}/>)}
     </button>) : null;
@@ -547,11 +547,12 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
             <span className="truncate text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline" style={active ? shimmerStyle : undefined}>
               {displayName}
             </span>
+            {changeCounts}
           </span>
         </span>
       </div>);
     }
-    if (!active && showDiff) {
+    if (showDiff) {
         const diffCard = (<div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs">
         <header className="flex min-h-7 min-w-0 items-center gap-1 bg-(--chat-surface-muted) px-2 py-1 text-[13px] leading-4">
           {fileNameSlot ?? (<span className="min-w-0 truncate font-normal text-(--theme-fg-muted)">
@@ -580,7 +581,7 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
         return (<div className="min-w-0 max-w-full space-y-1.5 text-xs" {...replayDebugAttrs}>
         <button type="button" className="group inline-flex max-w-full items-center gap-1.5 self-start text-left text-sm leading-5 text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100" onClick={() => setContentVisible(!contentVisible)}>
           <span className="shrink-0 font-normal">
-            {contentVisible ? expandedStatusLabel : statusLabel}
+            {contentVisible ? (active ? statusLabel : expandedStatusLabel) : statusLabel}
           </span>
           {!contentVisible ? (<>
               <span className="min-w-0 truncate text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline">

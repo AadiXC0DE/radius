@@ -6,31 +6,34 @@ const browserSplitCellSource = readFileSync(
   new URL('../../src/renderer/features/shell/components/browser-split-cell.tsx', import.meta.url),
   'utf8',
 )
-const mainSource = readFileSync(
-  new URL('../../src/main/index.ts', import.meta.url),
+const contentViewportSource = readFileSync(
+  new URL('../../src/renderer/features/contentview/components/content-viewport.tsx', import.meta.url),
+  'utf8',
+)
+const rendererGlobalTypesSource = readFileSync(
+  new URL('../../src/renderer/global.d.ts', import.meta.url),
+  'utf8',
+)
+const forkContentViewElementSource = readFileSync(
+  new URL('../../../electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts', import.meta.url),
   'utf8',
 )
 
-test('split cell contentview pointer down focuses and dispatches native inactive-pane clicks', () => {
+test('split cell leaves inactive-pane first click delivery to native contentview', () => {
   assert.match(browserSplitCellSource, /const handlePointerDownCapture = React\.useCallback/)
   assert.match(browserSplitCellSource, /getContentViewEventTarget\(event\.target\)/)
-  assert.match(browserSplitCellSource, /const shouldFocusForClickThrough = event\.button === 0 && !cellAlreadyFocused/)
-  assert.match(browserSplitCellSource, /focusContentViewEventTarget\(contentViewTarget\)/)
-  assert.match(browserSplitCellSource, /pendingContentViewClickReplayRef\.current = \{/)
-  assert.match(browserSplitCellSource, /setPointerCapture/)
+  assert.match(browserSplitCellSource, /const shouldPromoteCell = !cellAlreadyFocused/)
+  assert.match(browserSplitCellSource, /nativeFirstMouseBehavior/)
   assert.match(browserSplitCellSource, /focusLatestCell\('contentview-pointer-down-capture'\)/)
-  assert.match(browserSplitCellSource, /const handlePointerUpCapture = React\.useCallback/)
-  assert.match(browserSplitCellSource, /resolveSplitContentViewPointerReplay/)
-  assert.match(browserSplitCellSource, /replayGuestPointerThrough\(pending, replayRequest, replayKind\)/)
-  assert.match(browserSplitCellSource, /dispatchSplitContentViewClickThrough/)
-  assert.match(browserSplitCellSource, /dragEndHostX/)
-  assert.match(browserSplitCellSource, /targetWebContentsId/)
-  assert.match(browserSplitCellSource, /guestX/)
-  assert.match(browserSplitCellSource, /buildGuestClickReplayScript/)
   assert.match(browserSplitCellSource, /onPointerDownCapture=\{handlePointerDownCapture\}/)
-  assert.match(browserSplitCellSource, /onPointerUpCapture=\{handlePointerUpCapture\}/)
   assert.match(browserSplitCellSource, /onFocusCapture=\{handleFocusCapture\}/)
   assert.match(browserSplitCellSource, /guest-focus-request/)
+
+  assert.doesNotMatch(browserSplitCellSource, /handlePointerUpCapture/)
+  assert.doesNotMatch(browserSplitCellSource, /resolveSplitContentViewPointerReplay/)
+  assert.doesNotMatch(browserSplitCellSource, /dispatchSplitContentViewClickThrough/)
+  assert.doesNotMatch(browserSplitCellSource, /buildGuestClickReplayScript/)
+  assert.doesNotMatch(browserSplitCellSource, /setPointerCapture/)
 })
 
 test('split cell contentview focus capture does not steal guest focus routing', () => {
@@ -41,12 +44,12 @@ test('split cell contentview focus capture does not steal guest focus routing', 
   assert.match(browserSplitCellSource, /focusLatestCell\('focus-capture'\)/)
 })
 
-test('split contentview native bridge can replay drag-through mouse moves', () => {
-  assert.match(mainSource, /const dragEndHostX = normalizeSplitClickThroughCoordinate\(request\?\.dragEndHostX\)/)
-  assert.match(mainSource, /const hasDragEnd = dragEndHostX !== null && dragEndHostY !== null/)
-  assert.match(mainSource, /splitClickThroughButtonDownModifier\(button\)/)
-  assert.match(mainSource, /for \(let step = 1; step <= dragSteps; step \+= 1\)/)
-  assert.match(mainSource, /main\.splitContentViewClickThrough\.beforeMouseDragMove/)
-  assert.match(mainSource, /type: 'mouseMove'/)
-  assert.match(mainSource, /\.\.\.mouseUpEvent/)
+test('Sol browser contentviews opt into native first-mouse forwarding', () => {
+  assert.match(contentViewportSource, /setFirstMouseBehavior\?\.\('focus-and-forward'\)/)
+  assert.match(contentViewportSource, /firstmousebehavior="focus-and-forward"/)
+  assert.match(rendererGlobalTypesSource, /type ContentViewFirstMouseBehavior = 'legacy' \| 'focus-and-forward'/)
+  assert.match(rendererGlobalTypesSource, /setFirstMouseBehavior\?\(mode: ContentViewFirstMouseBehavior\)/)
+  assert.match(forkContentViewElementSource, /type ContentViewFirstMouseBehavior = 'legacy' \| 'focus-and-forward'/)
+  assert.match(forkContentViewElementSource, /setFirstMouseBehavior\(mode: ContentViewFirstMouseBehavior\)/)
+  assert.match(forkContentViewElementSource, /firstMouseBehavior: true/)
 })
