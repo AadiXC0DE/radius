@@ -392,46 +392,13 @@ function filePatchesFromToolEvent(event) {
         result: event.result,
     });
 }
-function projectCanonicalFilePatchEvent(event) {
-    const rawFile = recordPayload(event.payload.file) ?? event.payload;
-    const file = filePatchFromPayload(rawFile);
-    const tool = payloadToolMetadata(event.payload) ?? {
-        kind: 'edit',
-        protocol: 'native',
-        isExploreLike: false,
-    };
-    const snapshotScope = event.payload.snapshotScope === 'turn' || event.payload.snapshotScope === 'item'
-        ? event.payload.snapshotScope
+function filePatchSnapshotScope(payload) {
+    return payload.snapshotScope === 'turn' || payload.snapshotScope === 'item'
+        ? payload.snapshotScope
         : undefined;
-    const args = recordPayload(event.payload.args) ?? {};
-    if (!file) {
-        if (!Array.isArray(event.payload.snapshotPaths))
-            return [];
-        return [{
-                type: 'tool_call',
-                subtype: 'streaming',
-                runId: event.runId,
-                timestampMs: event.createdAt,
-                callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
-                toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
-                toolLabel: stringPayload(event.payload.label, 'Applying patch'),
-                args,
-                result: {
-                    success: {
-                        files: [],
-                        linesAdded: 0,
-                        linesRemoved: 0,
-                        snapshotCleared: true,
-                        ...(snapshotScope ? { snapshotScope } : {}),
-                    },
-                },
-                streamingOutput: '',
-                raw: event,
-                __adapter: event.source,
-                tool,
-            }];
-    }
-    const fileResult = {
+}
+function filePatchResult(file) {
+    return {
         path: file.path,
         kind: file.kind,
         ...(file.patch ? { patch: file.patch, diffString: file.patch } : {}),
@@ -441,27 +408,61 @@ function projectCanonicalFilePatchEvent(event) {
         ...(file.linesRemoved !== undefined ? { linesRemoved: file.linesRemoved } : {}),
         newFile: file.kind === 'add',
     };
-    return [{
-            type: 'tool_call',
-            subtype: 'streaming',
-            runId: event.runId,
-            timestampMs: event.createdAt,
-            callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
-            toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
-            toolLabel: stringPayload(event.payload.label, 'Applying patch'),
-            args: { ...args, path: file.path },
-            result: {
+}
+function filePatchToolEvent(event, { args, success, streamingOutput, tool }) {
+    return {
+        type: 'tool_call',
+        subtype: 'streaming',
+        runId: event.runId,
+        timestampMs: event.createdAt,
+        callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
+        toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
+        toolLabel: stringPayload(event.payload.label, 'Applying patch'),
+        args,
+        result: { success },
+        streamingOutput,
+        raw: event,
+        __adapter: event.source,
+        tool,
+    };
+}
+function projectCanonicalFilePatchEvent(event) {
+    const rawFile = recordPayload(event.payload.file) ?? event.payload;
+    const file = filePatchFromPayload(rawFile);
+    const tool = payloadToolMetadata(event.payload) ?? {
+        kind: 'edit',
+        protocol: 'native',
+        isExploreLike: false,
+    };
+    const snapshotScope = filePatchSnapshotScope(event.payload);
+    const args = recordPayload(event.payload.args) ?? {};
+    if (!file) {
+        if (!Array.isArray(event.payload.snapshotPaths))
+            return [];
+        return [filePatchToolEvent(event, {
+                args,
                 success: {
-                    ...fileResult,
-                    files: [fileResult],
+                    files: [],
+                    linesAdded: 0,
+                    linesRemoved: 0,
+                    snapshotCleared: true,
                     ...(snapshotScope ? { snapshotScope } : {}),
                 },
+                streamingOutput: '',
+                tool,
+            })];
+    }
+    const result = filePatchResult(file);
+    return [filePatchToolEvent(event, {
+            args: { ...args, path: file.path },
+            success: {
+                ...result,
+                files: [result],
+                ...(snapshotScope ? { snapshotScope } : {}),
             },
             streamingOutput: file.patch ?? '',
-            raw: event,
-            __adapter: event.source,
             tool,
-        }];
+        })];
 }
 export function projectCanonicalSolEventToAgentEvents(event) {
     const base = {

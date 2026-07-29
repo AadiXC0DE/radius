@@ -6,13 +6,14 @@ import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
+import { describeFileChange } from './fileChangeModel';
 import { RollingDiffStats } from '../components/RollingDiffStats';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils';
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
 import { useToolHostContext } from '../tools/ToolHostContext';
-const FILE_LINK_CLASS_NAME = 'chat-interleaved-file-link inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
+const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
 function isToolVisible(tool) {
     if (tool.status === 'started' || tool.status === 'streaming') {
         const toolName = tool.toolName?.toLowerCase() ?? '';
@@ -137,59 +138,17 @@ function pathFromTool(item) {
     const { args, success } = extractPayload(item);
     return shellArgPath(success) || shellArgPath(args) || '';
 }
-function countPatchLines(patch, prefix) {
-    if (!patch)
-        return undefined;
-    let count = 0;
-    for (const line of patch.split('\n')) {
-        if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@'))
-            continue;
-        if (line.startsWith(prefix))
-            count += 1;
-    }
-    return count;
-}
 function fileChangeDetail(item) {
     const { args, success, streamingOutput } = extractPayload(item);
-    const successFiles = Array.isArray(success.files)
-        ? success.files.filter((file) => Boolean(file && typeof file === 'object'))
-        : [];
-    const singleFileSuccess = successFiles.length === 1 ? successFiles[0] : undefined;
-    const fileSuccess = singleFileSuccess ? { ...singleFileSuccess, ...success } : success;
-    const path = shellArgPath(fileSuccess) || shellArgPath(args) || 'file';
-    const beforeContent = toolContentToString(fileSuccess.beforeFullFileContent);
-    const afterContent = toolContentToString(fileSuccess.afterFullFileContent) ||
-        fileContentFromToolContent(fileSuccess.content) ||
-        toolContentToString(args.content);
-    const diff = toolContentToString(fileSuccess.diffString) ||
-        toolContentToString(fileSuccess.diff) ||
-        fileContentFromToolContent(streamingOutput);
-    const plus = typeof fileSuccess.linesAdded === 'number' ? fileSuccess.linesAdded : countPatchLines(diff, '+');
-    const minus = typeof fileSuccess.linesRemoved === 'number' ? fileSuccess.linesRemoved : countPatchLines(diff, '-');
-    const rawKind = typeof fileSuccess.kind === 'string'
-        ? fileSuccess.kind
-        : fileSuccess.kind && typeof fileSuccess.kind === 'object' && typeof fileSuccess.kind.type === 'string'
-            ? fileSuccess.kind.type
-            : '';
-    const explicitKind = rawKind.toLowerCase();
-    const hasExplicitKind = explicitKind.length > 0;
-    const explicitNewFile = hasExplicitKind
-        ? explicitKind === 'add' || explicitKind === 'create'
-        : fileSuccess.newFile === true;
-    const explicitDeletedFile = explicitKind === 'delete' || explicitKind === 'deleted' || explicitKind === 'remove';
-    const hasExplicitModificationKind = explicitKind === 'modify' || explicitKind === 'modified' || explicitKind === 'update';
-    const isDeleted = explicitDeletedFile || (!hasExplicitModificationKind && Boolean(beforeContent && !afterContent && !explicitNewFile));
-    const isCreated = explicitNewFile || (!hasExplicitModificationKind && !explicitDeletedFile && Boolean(!beforeContent && afterContent));
-    const verb = isDeleted ? 'deleted' : isCreated ? 'created' : 'edited';
-    const fileName = getFileName(path) || path;
+    const change = describeFileChange({ args, success, streamingOutput });
     return {
         key: item.key,
-        verb,
-        filePath: path,
-        fileName,
-        label: fileName,
-        plus,
-        minus,
+        verb: change.verb,
+        filePath: change.path,
+        fileName: change.fileName,
+        label: change.fileName,
+        plus: change.plus,
+        minus: change.minus,
         tool: item,
     };
 }

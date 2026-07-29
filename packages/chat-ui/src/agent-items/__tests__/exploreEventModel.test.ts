@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BookOpenText, Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal } from 'lucide-react'
 import type { ToolItem } from '@inspector/chat-core'
 import { getBrowserHarnessTranscriptTitle } from '@inspector/chat-core/agent/browser-harness'
+
+vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 
 import {
   generateExploreSummary,

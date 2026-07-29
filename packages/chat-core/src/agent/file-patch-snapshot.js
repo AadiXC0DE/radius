@@ -1,0 +1,76 @@
+function recordValue(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : undefined;
+}
+function fileResultPath(file) {
+    return typeof file.path === 'string' && file.path.trim() ? file.path : null;
+}
+function snapshotScope(value) {
+    return value === 'turn' || value === 'item' ? value : undefined;
+}
+function snapshotPaths(event) {
+    const rawPayload = recordValue(recordValue(event.raw)?.payload);
+    if (!Array.isArray(rawPayload?.snapshotPaths))
+        return null;
+    return new Set(rawPayload.snapshotPaths.filter((path) => typeof path === 'string'));
+}
+function snapshotFiles(success) {
+    return Array.isArray(success.files)
+        ? success.files.map(recordValue).filter((file) => Boolean(file))
+        : [];
+}
+function mergeSnapshotFiles(existingFiles, incomingFiles, retainedPaths) {
+    const filesByPath = new Map();
+    for (const file of existingFiles) {
+        const path = fileResultPath(file);
+        if (path && (!retainedPaths || retainedPaths.has(path)))
+            filesByPath.set(path, file);
+    }
+    for (const file of incomingFiles) {
+        const path = fileResultPath(file);
+        if (path)
+            filesByPath.set(path, file);
+    }
+    return Array.from(filesByPath.values());
+}
+function totalLines(files, key) {
+    return files.reduce((total, file) => total + (typeof file[key] === 'number' ? file[key] : 0), 0);
+}
+export function mergeFilePatchSnapshot(existingPayload, event) {
+    const existingSuccess = recordValue(recordValue(existingPayload.result)?.success) ?? {};
+    const incomingSuccess = recordValue(recordValue(event.result)?.success) ?? {};
+    const existingScope = snapshotScope(existingSuccess.snapshotScope);
+    const incomingScope = snapshotScope(incomingSuccess.snapshotScope);
+    if (existingScope === 'turn' && incomingScope !== 'turn') {
+        return {
+            ...existingPayload,
+            args: { ...(recordValue(event.args) ?? {}), ...(recordValue(existingPayload.args) ?? {}) },
+        };
+    }
+    const files = mergeSnapshotFiles(snapshotFiles(existingSuccess), snapshotFiles(incomingSuccess), snapshotPaths(event));
+    const path = files.length === 1 ? fileResultPath(files[0]) ?? 'file' : `${files.length} files`;
+    const singleFile = files.length === 1 ? files[0] : undefined;
+    const scope = incomingScope ?? existingScope;
+    return {
+        args: {
+            ...(recordValue(existingPayload.args) ?? {}),
+            ...(recordValue(event.args) ?? {}),
+            path,
+        },
+        result: {
+            success: {
+                ...(singleFile ?? {}),
+                path,
+                files,
+                linesAdded: totalLines(files, 'linesAdded'),
+                linesRemoved: totalLines(files, 'linesRemoved'),
+                newFile: files.length > 0 && files.every((file) => file.newFile === true),
+                ...(scope ? { snapshotScope: scope } : {}),
+            },
+        },
+        ...(event.streamingOutput || existingPayload.streamingOutput
+            ? { streamingOutput: event.streamingOutput ?? existingPayload.streamingOutput }
+            : {}),
+    };
+}

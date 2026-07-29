@@ -13,6 +13,7 @@ import { groupInterleavedBatches } from './agent/group-interleaved';
 import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics';
 import { legacyInterleavedModeForSource } from './agent/legacy-harness-compat';
 import { reconcileText } from './agent/reconcile-text';
+import { mergeFilePatchSnapshot } from './agent/file-patch-snapshot';
 function isSyntheticPermissionCallId(callId) {
     return (callId.startsWith('codex-permission-') ||
         callId.startsWith('claude-permission-') ||
@@ -32,73 +33,6 @@ function recordValue(value) {
     return value && typeof value === 'object' && !Array.isArray(value)
         ? value
         : undefined;
-}
-function fileResultPath(file) {
-    return typeof file.path === 'string' && file.path.trim() ? file.path : null;
-}
-function mergeFilePatchSnapshot(existingPayload, event) {
-    const raw = recordValue(event.raw);
-    const rawPayload = recordValue(raw?.payload);
-    const snapshotPaths = Array.isArray(rawPayload?.snapshotPaths)
-        ? new Set(rawPayload.snapshotPaths.filter((path) => typeof path === 'string'))
-        : null;
-    const existingResult = recordValue(existingPayload.result);
-    const existingSuccess = recordValue(existingResult?.success) ?? {};
-    const incomingResult = recordValue(event.result);
-    const incomingSuccess = recordValue(incomingResult?.success) ?? {};
-    const existingSnapshotScope = existingSuccess.snapshotScope;
-    const incomingSnapshotScope = incomingSuccess.snapshotScope;
-    if (existingSnapshotScope === 'turn' && incomingSnapshotScope !== 'turn') {
-        return {
-            ...existingPayload,
-            args: { ...(recordValue(event.args) ?? {}), ...(recordValue(existingPayload.args) ?? {}) },
-        };
-    }
-    const existingFiles = Array.isArray(existingSuccess.files)
-        ? existingSuccess.files.map(recordValue).filter((file) => Boolean(file))
-        : [];
-    const incomingFiles = Array.isArray(incomingSuccess.files)
-        ? incomingSuccess.files.map(recordValue).filter((file) => Boolean(file))
-        : [];
-    const filesByPath = new Map();
-    for (const file of existingFiles) {
-        const path = fileResultPath(file);
-        if (path && (!snapshotPaths || snapshotPaths.has(path)))
-            filesByPath.set(path, file);
-    }
-    for (const file of incomingFiles) {
-        const path = fileResultPath(file);
-        if (path)
-            filesByPath.set(path, file);
-    }
-    const files = Array.from(filesByPath.values());
-    const linesAdded = files.reduce((total, file) => total + (typeof file.linesAdded === 'number' ? file.linesAdded : 0), 0);
-    const linesRemoved = files.reduce((total, file) => total + (typeof file.linesRemoved === 'number' ? file.linesRemoved : 0), 0);
-    const path = files.length === 1 ? fileResultPath(files[0]) ?? 'file' : `${files.length} files`;
-    const existingArgs = recordValue(existingPayload.args) ?? {};
-    const incomingArgs = recordValue(event.args) ?? {};
-    const singleFile = files.length === 1 ? files[0] : undefined;
-    return {
-        args: { ...existingArgs, ...incomingArgs, path },
-        result: {
-            success: {
-                ...(singleFile ?? {}),
-                path,
-                files,
-                linesAdded,
-                linesRemoved,
-                newFile: files.length > 0 && files.every((file) => file.newFile === true),
-                ...(incomingSnapshotScope === 'turn' || incomingSnapshotScope === 'item'
-                    ? { snapshotScope: incomingSnapshotScope }
-                    : existingSnapshotScope === 'turn' || existingSnapshotScope === 'item'
-                        ? { snapshotScope: existingSnapshotScope }
-                        : {}),
-            },
-        },
-        ...(event.streamingOutput || existingPayload.streamingOutput
-            ? { streamingOutput: event.streamingOutput ?? existingPayload.streamingOutput }
-            : {}),
-    };
 }
 /**
  * Stateful processor that efficiently handles incremental event updates.

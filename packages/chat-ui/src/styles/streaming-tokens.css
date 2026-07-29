@@ -46,7 +46,7 @@
   -webkit-text-fill-color: currentColor;
 }
 
-.chat-interleaved-file-link {
+[data-interleaved-file-link] {
   -webkit-text-fill-color: currentColor;
 }
 
