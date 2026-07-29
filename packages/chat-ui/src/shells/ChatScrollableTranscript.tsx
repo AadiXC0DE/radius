@@ -786,6 +786,13 @@ function isSteeringTranscriptStatusItem(item: AgentEventItem): boolean {
   )
 }
 
+function isReconnectTranscriptStatusItem(item: AgentEventItem): boolean {
+  return (
+    isTranscriptStatusItem(item) &&
+    item.kind === 'system' &&
+    item.presentation === 'reconnecting'
+  )
+}
 
 /**
  * Plan documents (plan-mode proposals) are turn results, not work activity:
@@ -938,9 +945,8 @@ function expandInterleavedWorkInArrivalOrder(item: AgentEventItem): AgentEventIt
 }
 
 function hasRenderableWorkSurface(item: AgentEventItem): boolean {
-  // The "Steered conversation" notice is a collapsible work item (Codex steering
-  // model): it folds into "Worked for Xs" alongside tool calls.
-  if (isSteeringTranscriptStatusItem(item)) return true
+  // Transition notices stay in the collapsible work region alongside tool calls.
+  if (isSteeringTranscriptStatusItem(item) || isReconnectTranscriptStatusItem(item)) return true
   return (
     hasRenderableAgentItemSurface(item) &&
     !isTranscriptStatusItem(item) &&
@@ -1896,10 +1902,11 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
           !isFinalAssistantText &&
           !isPlanDocumentItem(orderedAgentItem) &&
           !isCompactionToolItem(orderedAgentItem) &&
-          // The steering notice collapses into "Worked for Xs" like a tool call;
+          // Steering and reconnect notices belong to the active work region;
           // other status notices (stopped, provider-backoff) stay top-level.
           (!isTranscriptStatusItem(orderedAgentItem) ||
-            isSteeringTranscriptStatusItem(orderedAgentItem)),
+            isSteeringTranscriptStatusItem(orderedAgentItem) ||
+            isReconnectTranscriptStatusItem(orderedAgentItem)),
       })
     }
   }
@@ -1993,7 +2000,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
       seg.kind === 'work' || seg.kind === 'boundary' ? [seg.entry] : [])
 
     if (workEntriesInBlock.length === 0) {
-      // Only pinned steer bubbles accumulated (no work yet) — render top-level.
+      // Only pinned transition content accumulated (no work yet) — render top-level.
       for (const seg of segs) {
         if (seg.kind === 'pinned') {
           renderedItems.push(seg.node)
@@ -2016,8 +2023,8 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem))
     const isActiveWorkBlock = isStreaming && isLastAgentRun && (containsLastWorkEntry || blockHasLiveToolChild)
 
-    // Coalesce consecutive work entries into one collapsible body; a pinned steer
-    // bubble breaks the run but keeps the single shared header/toggle.
+    // Coalesce consecutive work entries into one collapsible body; pinned
+    // transition content breaks the body run but keeps one shared header/toggle.
     const disclosureSegments: WorkDisclosureSegment[] = []
     let workRun: typeof workEntriesInBlock = []
     const flushWorkRun = () => {
@@ -2102,10 +2109,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     return entry
   }
 
-  // Codex steering model: pin both the steer bubble and its boundary label
-  // inside one continuous work region. Surrounding tools still collapse into
-  // "Worked for Xs", but the bubble + "Steered conversation" remain visible in
-  // that order above the region's footer divider.
+  // Pin status rows that mark an in-progress transition inside one continuous
+  // work region. Steering additionally pins its user bubble; reconnecting stays
+  // visible while the surrounding tool activity shares one Working/Worked
+  // header and timer.
   for (const entry of renderedEntries) {
     if (entry.isWorkItem) {
       if (isSteeringTranscriptStatusItem(entry.agentItem)) {
@@ -2117,6 +2124,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
             node: renderIntraTurnUserEntry(bubble),
           })
         }
+        pendingSegments.push({ kind: 'boundary', entry })
+        continue
+      }
+      if (isReconnectTranscriptStatusItem(entry.agentItem)) {
         pendingSegments.push({ kind: 'boundary', entry })
         continue
       }

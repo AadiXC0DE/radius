@@ -425,6 +425,61 @@ function timedInterleavedWorkRun(
   }
 }
 
+function reconnectingWorkRun(key: string, turnIndex: number, isStreaming: boolean): AgentRunEntry {
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-pre-reconnect-work`,
+        runId: key,
+        isActive: isStreaming,
+        startedAtMs: Date.UTC(2026, 6, 28, 5, 28),
+        completedAtMs: isStreaming ? undefined : Date.UTC(2026, 6, 28, 5, 28, 4),
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-pre-reconnect-tool`,
+            runId: key,
+            callId: `${key}-pre-reconnect-tool-call`,
+            label: 'Running command',
+            status: isStreaming ? 'streaming' : 'completed',
+            toolName: 'command',
+          },
+        ],
+      },
+      {
+        kind: 'system',
+        key: `${key}-reconnecting-1`,
+        runId: key,
+        level: 'info',
+        message: 'Reconnecting... 1/5',
+        display: 'status',
+        presentation: 'reconnecting',
+      },
+      {
+        kind: 'system',
+        key: `${key}-reconnecting-2`,
+        runId: key,
+        level: 'info',
+        message: 'Reconnecting... 2/5',
+        display: 'status',
+        presentation: 'reconnecting',
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'Continuing after reconnect',
+        isFinal: !isStreaming,
+      },
+    ],
+  }
+}
+
 function renderAgentItem(item: AgentEventItem): React.ReactNode {
   if (item.kind === 'assistant') return <p>{item.text}</p>
   return null
@@ -759,6 +814,63 @@ describe('ChatScrollableTranscript assistant actions', () => {
       'Please steer this turn',
       'Steered conversation',
     ])
+  })
+
+  it('keeps reconnecting inside one shared Working disclosure', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.UTC(2026, 6, 28, 5, 28, 7))
+    const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
+      if (item.kind === 'assistant') return <p>{item.text}</p>
+      if (item.kind === 'system') return <span>{item.message}</span>
+      if (item.kind === 'interleaved-explore') return <div>Running command</div>
+      return null
+    }
+    const renderTranscript = (isStreaming: boolean) => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 28, 5, 27)),
+          ]}
+          agentRunEntries={[
+            reconnectingWorkRun('run-1', 0, isStreaming),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderStatusAwareAgentItem}
+          visualStyle="inline-start"
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderTranscript(true)
+    })
+
+    expect(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure"]',
+    )).toHaveLength(1)
+    expect(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-title"]',
+    )).toHaveLength(1)
+    expect(container.textContent).toContain('Working for 7s')
+    expect(Array.from(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-pinned"]',
+    )).map((segment) => segment.textContent)).toEqual([
+      'Reconnecting... 1/5',
+      'Reconnecting... 2/5',
+    ])
+
+    await act(async () => {
+      renderTranscript(false)
+    })
+
+    expect(container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure"]',
+    )).toHaveLength(1)
+    expect(container.textContent).toContain('Worked for 4s')
+    expect(container.textContent).toContain('Reconnecting... 1/5')
+    expect(container.textContent).toContain('Reconnecting... 2/5')
   })
 
   it('renders model change dividers before the message that switched models', async () => {
