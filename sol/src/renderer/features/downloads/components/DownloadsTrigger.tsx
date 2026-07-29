@@ -7,6 +7,7 @@ import type { DownloadsBrowserSurface } from '@shared/downloads/contracts'
 import { CHROME_DOWNLOADS_URL } from '@shared/internal-pages/urls'
 
 import { useDownloadsHistory } from '../hooks/useDownloadsHistory'
+import { DOWNLOADS_COMPLETION_SHIMMER_MS } from '../minimum-download-progress'
 import { DownloadTrayIcon } from './DownloadTrayIcon'
 
 function buildDownloadsBrowserSurface(activeTab: BrowserTab | null): DownloadsBrowserSurface {
@@ -31,9 +32,12 @@ export function DownloadsTrigger() {
   const downloadsApi = window.browserShell.downloads
   const {
     recentDownloads,
-    hasActiveDownload,
     shouldShowDownloadsButton,
-    activeDownloadProgress,
+    showDownloadProgress,
+    downloadProgress,
+    isDownloadProgressCompleting,
+    downloadProgressCompletionMs,
+    isDownloadIconShimmering,
     clearDownloads,
   } = useDownloadsHistory(downloadsApi)
   const { activeTabId, addTab, tabs } = useTabsBar()
@@ -125,15 +129,34 @@ export function DownloadsTrigger() {
         onClick={toggleDownloads}
         data-testid="browser-downloads-button"
       >
-        <DownloadTrayIcon
-          className={`browser-downloads-trigger-icon ${hasActiveDownload ? 'is-active' : 'is-idle'}`}
-          showCircle={!hasActiveDownload}
-        />
-        {hasActiveDownload && (
-          <span className="browser-downloads-trigger-progress" aria-hidden="true">
+        <span className="browser-downloads-trigger-icon-stack">
+          <DownloadTrayIcon
+            className={`browser-downloads-trigger-icon ${showDownloadProgress ? 'is-active' : 'is-idle'}`}
+            showCircle={!showDownloadProgress}
+          />
+          {isDownloadIconShimmering && (
+            <DownloadTrayIcon
+              className="browser-downloads-trigger-icon browser-downloads-trigger-icon-shimmer"
+              showCircle={!showDownloadProgress}
+              style={{
+                '--browser-download-icon-shimmer-ms': `${DOWNLOADS_COMPLETION_SHIMMER_MS}ms`,
+              } as React.CSSProperties}
+            />
+          )}
+        </span>
+        {showDownloadProgress && (
+          <span
+            className={`browser-downloads-trigger-progress ${isDownloadProgressCompleting ? 'is-completing' : ''}`}
+            aria-hidden="true"
+          >
             <span
               className="browser-downloads-trigger-progress-fill"
-              style={{ width: `${Math.max(0, Math.min(1, activeDownloadProgress)) * 100}%` }}
+              style={isDownloadProgressCompleting
+                ? {
+                    '--browser-download-progress-start': Math.max(0, Math.min(1, downloadProgress)),
+                    '--browser-download-progress-completion-ms': `${downloadProgressCompletionMs}ms`,
+                  } as React.CSSProperties
+                : { transform: `scaleX(${Math.max(0, Math.min(1, downloadProgress))})` }}
             />
           </span>
         )}

@@ -35,6 +35,7 @@ import {
   refreshBrowserShortcutRegistration,
   type ExtensionCommandShortcut,
 } from '@main/lib/browser-shortcuts'
+import { toElectronAccelerator } from './extension-command-accelerator'
 import {
   findHostBrowserShellWindow,
   getFocusedBrowserShellWindow,
@@ -121,7 +122,8 @@ function normalizeExtensionCommand(
 ): ExtensionCommandShortcut | null {
   if (!raw || typeof raw !== 'object') return null
   const record = raw as Record<string, unknown>
-  const accelerator = typeof record.accelerator === 'string' ? record.accelerator.trim() : ''
+  const accelerator =
+    typeof record.accelerator === 'string' ? toElectronAccelerator(record.accelerator.trim()) : ''
   const extensionId = typeof record.extensionId === 'string' ? record.extensionId.trim() : ''
   const commandName = typeof record.commandName === 'string' ? record.commandName.trim() : ''
   const enabled = record.enabled !== false

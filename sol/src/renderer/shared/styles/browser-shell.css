@@ -11401,10 +11401,49 @@ diffs-container {
   color: var(--theme-fg-primary, #f5f5f5);
 }
 
+.browser-downloads-trigger-icon-stack,
 .browser-downloads-trigger-icon {
   width: 22px;
   height: 22px;
   display: block;
+}
+
+.browser-downloads-trigger-icon-stack {
+  position: relative;
+}
+
+.browser-downloads-trigger-icon-shimmer {
+  position: absolute;
+  inset: 0;
+  color: inherit;
+  filter: grayscale(1) brightness(1.62) contrast(1.12);
+  pointer-events: none;
+  animation: browser-downloads-trigger-icon-shimmer
+    var(--browser-download-icon-shimmer-ms, 0.52s)
+    ease-in-out
+    both;
+}
+
+@keyframes browser-downloads-trigger-icon-shimmer {
+  0% {
+    clip-path: polygon(-48% 0, -30% 0, 0 100%, -18% 100%);
+    opacity: 0;
+  }
+
+  18% {
+    clip-path: polygon(-18% 0, 0 0, 30% 100%, 12% 100%);
+    opacity: 0.74;
+  }
+
+  82% {
+    clip-path: polygon(70% 0, 88% 0, 118% 100%, 100% 100%);
+    opacity: 0.74;
+  }
+
+  100% {
+    clip-path: polygon(100% 0, 118% 0, 148% 100%, 130% 100%);
+    opacity: 0;
+  }
 }
 
 .browser-downloads-trigger-progress {
@@ -11425,6 +11464,29 @@ diffs-container {
   border-radius: inherit;
   transform-origin: left center;
   background: #0b82ff;
+  transition: transform 0.16s ease-out;
+}
+
+.browser-downloads-trigger-progress.is-completing .browser-downloads-trigger-progress-fill {
+  /*
+   * Front-load the simulated transfer, then let it creep near completion
+   * before the final flush. A single ease-out reads as a timer rather than a
+   * download, especially for files that finish almost immediately.
+   */
+  animation: browser-downloads-trigger-complete
+    var(--browser-download-progress-completion-ms, 0.9s)
+    linear(0, 0.52 18%, 0.7 42%, 0.82 68%, 0.88 82%, 0.89 92%, 1)
+    forwards;
+}
+
+@keyframes browser-downloads-trigger-complete {
+  from {
+    transform: scaleX(var(--browser-download-progress-start, 0.1));
+  }
+
+  to {
+    transform: scaleX(1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
