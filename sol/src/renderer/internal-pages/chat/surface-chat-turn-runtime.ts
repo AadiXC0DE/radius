@@ -99,12 +99,33 @@ export function getSolCoreChatTurnApi(): SolCoreChatTurnApi | null {
   return chat as SolCoreChatTurnApi
 }
 
-function maxSeqForTurn(events: readonly CanonicalSolAgentEvent[], turnId: string): number {
-  let max = 0
-  for (const event of events) {
-    if (event.turnId === turnId && event.seq > max) max = event.seq
+function createContiguousTurnSequenceCursor(
+  events: readonly CanonicalSolAgentEvent[],
+  turnId: string,
+): {
+  afterSeq: () => number
+  hasGap: () => boolean
+  observe: (nextEvents: readonly CanonicalSolAgentEvent[]) => boolean
+} {
+  let contiguousSeq = 0
+  const futureSeqs = new Set<number>()
+
+  const observe = (nextEvents: readonly CanonicalSolAgentEvent[]): boolean => {
+    for (const event of nextEvents) {
+      if (event.turnId !== turnId || event.seq <= contiguousSeq) continue
+      futureSeqs.add(event.seq)
+    }
+
+    while (futureSeqs.delete(contiguousSeq + 1)) contiguousSeq += 1
+    return futureSeqs.size > 0
   }
-  return max
+
+  observe(events)
+  return {
+    afterSeq: () => contiguousSeq,
+    hasGap: () => futureSeqs.size > 0,
+    observe,
+  }
 }
 
 function asEventsPayload(payload: unknown): BrowserShellChatTurnEventsPayload | null {
@@ -461,6 +482,11 @@ export class SurfaceChatTurnRuntime {
     const reducer = this.reducer
     const epoch = this.attachEpoch
     const live = (): boolean => this.attachEpoch === epoch
+    const sequenceCursor = createContiguousTurnSequenceCursor(
+      reducer.getState().events,
+      turnId,
+    )
+    let backfillInFlight: Promise<void> | null = null
     // Re-subscribing re-initializes the end state for this attachment.
     this.end = null
     this.cancelScheduledCommit()
@@ -468,23 +494,39 @@ export class SurfaceChatTurnRuntime {
 
     const applyEvents = (events: CanonicalSolAgentEvent[]): void => {
       if (!live() || events.length === 0) return
+      const hasSequenceGap = sequenceCursor.observe(events)
       reducer.apply(events, { isStreaming: true })
       this.updateAgentRunsFromReducer()
       this.scheduleCommit()
+      if (hasSequenceGap) void backfill()
     }
 
-    const backfill = async (): Promise<void> => {
-      try {
-        const afterSeq = maxSeqForTurn(reducer.getState().events, turnId)
-        const response = (await api.resumeTurn({ turnId, afterSeq })) as
-          | BrowserShellChatTurnResumeResponse
-          | undefined
-        if (!live() || !response?.ok) return
-        applyEvents(response.events)
-        if (response.end) this.markEnded(turnId, response.end)
-      } catch {
-        // Live subscription remains the primary path.
-      }
+    const backfill = (): Promise<void> => {
+      if (backfillInFlight) return backfillInFlight
+      backfillInFlight = (async () => {
+        let progressed = false
+        try {
+          const afterSeq = sequenceCursor.afterSeq()
+          const response = (await api.resumeTurn({ turnId, afterSeq })) as
+            | BrowserShellChatTurnResumeResponse
+            | undefined
+          if (!live() || !response?.ok) return
+          applyEvents(response.events)
+          progressed = sequenceCursor.afterSeq() > afterSeq
+          if (response.end) this.markEnded(turnId, response.end)
+        } catch {
+          // Live subscription remains the primary path.
+        } finally {
+          backfillInFlight = null
+          // A live gap can appear while an earlier resume request is in flight.
+          // If that response advanced the contiguous cursor but did not close
+          // the gap, immediately request the next slice instead of waiting for
+          // the two-second safety poll. No-progress responses fall back to the
+          // poll so an incomplete journal cannot spin a hot retry loop.
+          if (live() && progressed && sequenceCursor.hasGap()) void backfill()
+        }
+      })()
+      return backfillInFlight
     }
 
     // Marking a turn ended trips the resurrection guard, which tears this
@@ -497,7 +539,7 @@ export class SurfaceChatTurnRuntime {
     // resume fails.
     const finalizeEnd = async (endPayload: BrowserShellChatEndPayload): Promise<void> => {
       try {
-        const afterSeq = maxSeqForTurn(reducer.getState().events, turnId)
+        const afterSeq = sequenceCursor.afterSeq()
         const response = (await api.resumeTurn({ turnId, afterSeq })) as
           | BrowserShellChatTurnResumeResponse
           | undefined

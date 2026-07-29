@@ -227,6 +227,18 @@ function assistantRunWithFailedWrite(key: string, turnIndex: number): AgentRunEn
   }
 }
 
+function assistantRunWithCodexEdit(key: string, turnIndex: number): AgentRunEntry {
+  const run = assistantRunWithPiEditDetails(key, turnIndex)
+  const work = run.items[0]
+  if (work.kind !== 'interleaved-explore' || work.items[0]?.kind !== 'tool') return run
+  work.items[0] = {
+    ...work.items[0],
+    toolName: 'CodexApplyPatch',
+    tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+  }
+  return run
+}
+
 function assistantRunWithPiEditFileList(key: string, turnIndex: number, fileCount: number): AgentRunEntry {
   return {
     key,
@@ -1843,10 +1855,30 @@ describe('ChatScrollableTranscript assistant actions', () => {
     const summary = container.querySelector<HTMLElement>('[data-streaming-style-part="files-changed-summary"]')
     expect(summary).not.toBeNull()
     expect(summary?.textContent).toContain('Edited 1 file')
-    expect(summary?.textContent).toContain('+8')
-    expect(summary?.textContent).toContain('-3')
-    expect(summary?.textContent).not.toContain('+0')
-    expect(summary?.textContent).not.toContain('-0')
+    expect(summary?.querySelector('[aria-label="8"]')).not.toBeNull()
+    expect(summary?.querySelector('[aria-label="3"]')).not.toBeNull()
+    expect(summary?.querySelector('[aria-label="0"]')).toBeNull()
+  })
+
+  it('keeps Codex file changes in the edit event instead of adding a separate summary card', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithCodexEdit('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-streaming-style-part="files-changed-summary"]')).toBeNull()
   })
 
   it('does not report a file change when a write tool fails', async () => {

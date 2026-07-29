@@ -9,4 +9,5 @@ export { ImagePreviewModal } from './ImagePreviewModal';
 export { PageReferenceCard } from './PageReferenceCard';
 export { QuoteReferenceCard } from './QuoteReferenceCard';
 export { ReviewActionsPanel } from './ReviewActionsPanel';
+export { RollingDiffStats, RollingNumber } from './RollingDiffStats';
 export { SystemNoticeView, } from './SystemNoticeView';

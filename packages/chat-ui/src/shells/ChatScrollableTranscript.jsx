@@ -14,6 +14,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
+import { RollingDiffStats } from '../components/RollingDiffStats';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
@@ -723,9 +724,17 @@ export function collectChatFileChanges(items) {
             },
         });
     };
-    collectFileChangeTools(items).forEach((tool, toolIndex) => {
+    const fileChangeTools = collectFileChangeTools(items);
+    const turnSnapshotTools = fileChangeTools.filter((tool) => {
+        const { success } = extractToolPayload(tool);
+        return success.snapshotScope === 'turn';
+    });
+    const summaryTools = turnSnapshotTools.length > 0
+        ? [turnSnapshotTools[turnSnapshotTools.length - 1]]
+        : fileChangeTools;
+    summaryTools.forEach((tool, toolIndex) => {
         const { args, success, projectPath, streamingOutput } = extractToolPayload(tool);
-        const authoritative = isTurnWorktreeDiffTool(tool);
+        const authoritative = isTurnWorktreeDiffTool(tool) || success.snapshotScope === 'turn';
         const files = Array.isArray(success.files)
             ? success.files.filter(isPlainObject)
             : [];
@@ -748,6 +757,8 @@ export function collectChatFileChanges(items) {
             });
             return;
         }
+        if (Array.isArray(success.files))
+            return;
         const path = getFileChangePath(args, success, toolIndex);
         const diffContent = getFileChangeDiff(success, args, streamingOutput);
         const displayDiffContent = getFileChangeDisplayDiff(success);
@@ -770,10 +781,7 @@ function pluralFiles(count) {
 }
 const FILE_CHANGE_SUMMARY_VISIBLE_LIMIT = 3;
 const FILE_CHANGE_SUMMARY_EXPAND_TRANSITION = { duration: 0.15, ease: 'easeOut' };
-const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<span className="inline-flex shrink-0 items-center gap-1 font-normal tabular-nums">
-    <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
-    <span className="text-red-500 dark:text-red-400">-{deletions}</span>
-  </span>);
+const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<RollingDiffStats linesAdded={additions} linesRemoved={deletions} className="font-normal"/>);
 const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
     const [isFileListExpanded, setIsFileListExpanded] = React.useState(false);
     const overflowListId = React.useId();
@@ -1167,7 +1175,8 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
     const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items]);
-    const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
+    const hasCodexFileChange = React.useMemo(() => collectFileChangeTools(item.entry.items).some((tool) => tool.toolName?.toLowerCase() === 'codexapplypatch'), [item.entry.items]);
+    const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0 && !hasCodexFileChange;
     React.useEffect(() => {
         if (!isLastAgentRun && fileChanges.length === 0)
             return;

@@ -70,7 +70,9 @@ export interface SolReducedPermissionState {
 
 export interface SolReducedFileChange {
   eventId: string
+  turnId: string
   toolId?: string
+  snapshotScope: 'item' | 'turn'
   path: string
   kind: string
   linesAdded: number
@@ -121,7 +123,8 @@ export class SolAgentEventReducer {
   private readonly toolsById = new Map<string, SolReducedToolState>()
   private readonly planProgressByTurnId = new Map<string, SolReducedPlanProgress>()
   private readonly permissionsById = new Map<string, SolReducedPermissionState>()
-  private readonly fileChangesByEventId = new Map<string, SolReducedFileChange>()
+  private readonly fileChangesByKey = new Map<string, SolReducedFileChange>()
+  private readonly turnsWithTurnSnapshots = new Set<string>()
   private latestContextState: ContextWindowState | null = null
   private latestTurnId: string | null = null
   private readonly lastSeqByTurnId = new Map<string, number>()
@@ -214,7 +217,10 @@ export class SolAgentEventReducer {
     const pendingPermissionIds = permissions
       .filter((permission) => permission.status === 'blocked')
       .map((permission) => permission.permissionId)
-    const fileChanges = Array.from(this.fileChangesByEventId.values()).sort((a, b) => a.seq - b.seq)
+    const allFileChanges = Array.from(this.fileChangesByKey.values()).sort((a, b) => a.seq - b.seq)
+    const fileChanges = allFileChanges.filter((file) => (
+      file.snapshotScope === 'turn' || !this.turnsWithTurnSnapshots.has(file.turnId)
+    ))
     const fileChangeSummary = summarizeFileChanges(fileChanges)
     const latestTurnId = this.latestTurnId
 
@@ -247,7 +253,8 @@ export class SolAgentEventReducer {
     this.toolsById.clear()
     this.planProgressByTurnId.clear()
     this.permissionsById.clear()
-    this.fileChangesByEventId.clear()
+    this.fileChangesByKey.clear()
+    this.turnsWithTurnSnapshots.clear()
     this.latestContextState = null
     this.latestTurnId = null
     this.lastSeqByTurnId.clear()
@@ -306,8 +313,29 @@ export class SolAgentEventReducer {
         this.applyPlanProgressEvent(event)
         return
       case 'file.patch.updated': {
+        const snapshotScope = event.payload.snapshotScope === 'turn' ? 'turn' : 'item'
+        if (snapshotScope === 'turn') this.turnsWithTurnSnapshots.add(event.turnId)
+        const toolId = stringValue(event.payload.toolId, event.parentId)
+        const scopeKey = snapshotScope === 'turn'
+          ? `turn:${event.turnId}`
+          : toolId
+            ? `tool:${toolId}`
+            : `event:${event.eventId}`
+        const snapshotPaths = Array.isArray(event.payload.snapshotPaths)
+          ? new Set(event.payload.snapshotPaths.filter((path): path is string => typeof path === 'string'))
+          : null
+        if (snapshotPaths) {
+          for (const [key, existing] of this.fileChangesByKey) {
+            if (key.startsWith(`${scopeKey}\0`) && !snapshotPaths.has(existing.path)) {
+              this.fileChangesByKey.delete(key)
+            }
+          }
+        }
         const fileChange = reduceFileChangeEvent(event)
-        if (fileChange) this.fileChangesByEventId.set(fileChange.eventId, fileChange)
+        if (fileChange) {
+          const key = `${scopeKey}\0${fileChange.path}`
+          this.fileChangesByKey.set(key, fileChange)
+        }
         return
       }
       case 'turn.completed':
@@ -668,7 +696,9 @@ function reduceFileChangeEvent(event: CanonicalSolAgentEvent): SolReducedFileCha
       : undefined
   return {
     eventId: event.eventId,
+    turnId: event.turnId,
     toolId: stringValue(event.payload.toolId, event.parentId),
+    snapshotScope: event.payload.snapshotScope === 'turn' ? 'turn' : 'item',
     path,
     kind: stringValue(file?.kind, stringValue(event.payload.kind, 'modify')),
     linesAdded: numberValue(file?.linesAdded, numberValue(event.payload.linesAdded)),

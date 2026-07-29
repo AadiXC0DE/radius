@@ -185,6 +185,63 @@ test('publishes reduced plan progress and clears it when the surface changes con
   runtime.endConversation()
 })
 
+test('immediately backfills skipped live patch sequences before a later event can hide them', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-patch-gap' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  api.emitEvents('turn-patch-gap', [
+    event('turn-patch-gap', 1, 'turn.started'),
+    event('turn-patch-gap', 2, 'message.completed', {
+      itemId: 'assistant-before-edit',
+      text: 'Applying the edit now.',
+    }),
+  ])
+  await flushCoalescedCommit()
+
+  const patchEvent = event('turn-patch-gap', 3, 'file.patch.updated', {
+    toolId: 'edit-call-1',
+    snapshotScope: 'item',
+    snapshotPaths: ['index.html'],
+    file: {
+      path: 'index.html',
+      kind: 'modify',
+      linesAdded: 17,
+      linesRemoved: 7,
+      patch: '@@ -1 +1 @@\n-old\n+new',
+    },
+  })
+  api.resumeByTurn.set('turn-patch-gap', {
+    ok: true,
+    events: [patchEvent],
+  })
+  const resumeCallsBeforeGap = api.resumeCalls.length
+
+  // Simulate the transport dropping seq 3 but delivering seq 4. A max-seq
+  // cursor would resume after 4 forever and the live edit row would only appear
+  // when completion metadata arrived. The contiguous cursor must notice the gap
+  // and immediately resume after seq 2.
+  api.emitEvents('turn-patch-gap', [
+    event('turn-patch-gap', 4, 'turn.heartbeat', { message: 'Still working.' }),
+  ])
+  await flushCoalescedCommit()
+
+  const gapResumeCalls = api.resumeCalls.slice(resumeCallsBeforeGap)
+  assert.ok(
+    gapResumeCalls.some((call) => call.turnId === 'turn-patch-gap' && call.afterSeq === 2),
+    'sequence gap triggered an immediate resume from the last contiguous event',
+  )
+  const serializedRuns = JSON.stringify(runtime.getSnapshot().agentRuns)
+  assert.equal(serializedRuns.includes('index.html'), true)
+  assert.equal(serializedRuns.includes('"linesAdded":17'), true)
+  assert.equal(serializedRuns.includes('"linesRemoved":7'), true)
+  runtime.endConversation()
+})
+
 test('does not resurrect a stopped turn when a stale hint points back to it', async () => {
   const api = new FakeChatTurnApi()
   api.activeResponse = { ok: true, turnId: 'turn-1' }

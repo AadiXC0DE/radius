@@ -169,6 +169,8 @@ function normalizePatchKind(value, payload) {
         return 'add';
     if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed')
         return 'delete';
+    if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated')
+        return 'modify';
     if (payload.newFile === true)
         return 'add';
     if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string')
@@ -390,6 +392,78 @@ function filePatchesFromToolEvent(event) {
         result: event.result,
     });
 }
+function filePatchSnapshotScope(payload) {
+    return payload.snapshotScope === 'turn' || payload.snapshotScope === 'item'
+        ? payload.snapshotScope
+        : undefined;
+}
+function filePatchResult(file) {
+    return {
+        path: file.path,
+        kind: file.kind,
+        ...(file.patch ? { patch: file.patch, diffString: file.patch } : {}),
+        ...(file.displayDiff ? { diff: file.displayDiff } : file.patch ? { diff: file.patch } : {}),
+        ...(file.firstChangedLine !== undefined ? { firstChangedLine: file.firstChangedLine } : {}),
+        ...(file.linesAdded !== undefined ? { linesAdded: file.linesAdded } : {}),
+        ...(file.linesRemoved !== undefined ? { linesRemoved: file.linesRemoved } : {}),
+        newFile: file.kind === 'add',
+    };
+}
+function filePatchToolEvent(event, { args, success, streamingOutput, tool }) {
+    return {
+        type: 'tool_call',
+        subtype: 'streaming',
+        runId: event.runId,
+        timestampMs: event.createdAt,
+        callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
+        toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
+        toolLabel: stringPayload(event.payload.label, 'Applying patch'),
+        args,
+        result: { success },
+        streamingOutput,
+        raw: event,
+        __adapter: event.source,
+        tool,
+    };
+}
+function projectCanonicalFilePatchEvent(event) {
+    const rawFile = recordPayload(event.payload.file) ?? event.payload;
+    const file = filePatchFromPayload(rawFile);
+    const tool = payloadToolMetadata(event.payload) ?? {
+        kind: 'edit',
+        protocol: 'native',
+        isExploreLike: false,
+    };
+    const snapshotScope = filePatchSnapshotScope(event.payload);
+    const args = recordPayload(event.payload.args) ?? {};
+    if (!file) {
+        if (!Array.isArray(event.payload.snapshotPaths))
+            return [];
+        return [filePatchToolEvent(event, {
+                args,
+                success: {
+                    files: [],
+                    linesAdded: 0,
+                    linesRemoved: 0,
+                    snapshotCleared: true,
+                    ...(snapshotScope ? { snapshotScope } : {}),
+                },
+                streamingOutput: '',
+                tool,
+            })];
+    }
+    const result = filePatchResult(file);
+    return [filePatchToolEvent(event, {
+            args: { ...args, path: file.path },
+            success: {
+                ...result,
+                files: [result],
+                ...(snapshotScope ? { snapshotScope } : {}),
+            },
+            streamingOutput: file.patch ?? '',
+            tool,
+        })];
+}
 export function projectCanonicalSolEventToAgentEvents(event) {
     const base = {
         runId: event.runId,
@@ -560,7 +634,7 @@ export function projectCanonicalSolEventToAgentEvents(event) {
             return [context];
         }
         case 'file.patch.updated':
-            return [];
+            return projectCanonicalFilePatchEvent(event);
         case 'system.notice': {
             const presentation = systemPresentationPayload(event.payload.presentation);
             const details = recordPayload(event.payload.details);

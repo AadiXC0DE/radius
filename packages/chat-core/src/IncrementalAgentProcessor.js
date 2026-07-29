@@ -13,6 +13,7 @@ import { groupInterleavedBatches } from './agent/group-interleaved';
 import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics';
 import { legacyInterleavedModeForSource } from './agent/legacy-harness-compat';
 import { reconcileText } from './agent/reconcile-text';
+import { mergeFilePatchSnapshot } from './agent/file-patch-snapshot';
 function isSyntheticPermissionCallId(callId) {
     return (callId.startsWith('codex-permission-') ||
         callId.startsWith('claude-permission-') ||
@@ -27,6 +28,11 @@ function isSyntheticPermissionCallId(callId) {
  */
 function isInProgressToolStatus(status) {
     return status === 'started' || status === 'streaming';
+}
+function recordValue(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : undefined;
 }
 /**
  * Stateful processor that efficiently handles incremental event updates.
@@ -828,16 +834,18 @@ export class IncrementalAgentProcessor {
         else if (evt.subtype === 'streaming') {
             const existingPayload = item.payload ?? {};
             const existingOutput = existingPayload.streamingOutput ?? '';
-            const rawType = evt.raw && typeof evt.raw === 'object'
-                ? evt.raw.type
-                : undefined;
-            const nextStreamingOutput = rawType === 'file.patch.updated'
+            const rawRecord = recordValue(evt.raw);
+            const rawType = rawRecord?.type ?? rawRecord?.kind;
+            const isFilePatchSnapshot = rawType === 'file.patch.updated';
+            const nextStreamingOutput = isFilePatchSnapshot
                 ? (evt.streamingOutput ?? '')
                 : existingOutput + (evt.streamingOutput ?? '');
-            item.payload = {
-                ...existingPayload,
-                streamingOutput: nextStreamingOutput,
-            };
+            item.payload = isFilePatchSnapshot
+                ? mergeFilePatchSnapshot(existingPayload, evt)
+                : {
+                    ...existingPayload,
+                    streamingOutput: nextStreamingOutput,
+                };
             // Set status to streaming to show streaming content in UI
             if (item.status !== 'completed') {
                 item.status = 'streaming';
@@ -946,12 +954,16 @@ export class IncrementalAgentProcessor {
             const existingArgs = existingPayload.args ?? {};
             const newArgs = evt.args ?? {};
             const mergedArgs = { ...existingArgs, ...newArgs };
+            const existingSuccess = recordValue(recordValue(existingPayload.result)?.success);
+            const completionResult = recordValue(evt.result);
             item.payload = {
                 args: mergedArgs,
                 ...(evt.projectPath || existingPayload.projectPath
                     ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
                     : {}),
-                result: evt.result,
+                result: existingSuccess?.snapshotScope === 'turn' && completionResult?.error === undefined
+                    ? existingPayload.result
+                    : evt.result,
                 ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
             };
         }

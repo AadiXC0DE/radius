@@ -273,6 +273,7 @@ function normalizePatchKind(value: unknown, payload: Record<string, unknown>): N
   if (kindRecord) return normalizePatchKind(kindRecord.type, payload)
   if (value === 'add' || value === 'added' || value === 'new') return 'add'
   if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed') return 'delete'
+  if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated') return 'modify'
   if (payload.newFile === true) return 'add'
   if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string') return 'add'
   if (typeof payload.beforeFullFileContent === 'string' && typeof payload.afterFullFileContent !== 'string') return 'delete'
@@ -498,6 +499,91 @@ function filePatchesFromToolEvent(event: AgentToolCallEvent): NormalizedFilePatc
   })
 }
 
+type FilePatchToolEventInput = {
+  args: Record<string, unknown>
+  success: Record<string, unknown>
+  streamingOutput: string
+  tool: AgentToolCallEvent['tool']
+}
+
+function filePatchSnapshotScope(payload: Record<string, unknown>): 'turn' | 'item' | undefined {
+  return payload.snapshotScope === 'turn' || payload.snapshotScope === 'item'
+    ? payload.snapshotScope
+    : undefined
+}
+
+function filePatchResult(file: NormalizedFilePatch): Record<string, unknown> {
+  return {
+    path: file.path,
+    kind: file.kind,
+    ...(file.patch ? { patch: file.patch, diffString: file.patch } : {}),
+    ...(file.displayDiff ? { diff: file.displayDiff } : file.patch ? { diff: file.patch } : {}),
+    ...(file.firstChangedLine !== undefined ? { firstChangedLine: file.firstChangedLine } : {}),
+    ...(file.linesAdded !== undefined ? { linesAdded: file.linesAdded } : {}),
+    ...(file.linesRemoved !== undefined ? { linesRemoved: file.linesRemoved } : {}),
+    newFile: file.kind === 'add',
+  }
+}
+
+function filePatchToolEvent(
+  event: CanonicalSolAgentEvent,
+  { args, success, streamingOutput, tool }: FilePatchToolEventInput,
+): AgentToolCallEvent {
+  return {
+    type: 'tool_call',
+    subtype: 'streaming',
+    runId: event.runId,
+    timestampMs: event.createdAt,
+    callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
+    toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
+    toolLabel: stringPayload(event.payload.label, 'Applying patch'),
+    args,
+    result: { success },
+    streamingOutput,
+    raw: event,
+    __adapter: event.source,
+    tool,
+  }
+}
+
+function projectCanonicalFilePatchEvent(event: CanonicalSolAgentEvent): AgentToolCallEvent[] {
+  const rawFile = recordPayload(event.payload.file) ?? event.payload
+  const file = filePatchFromPayload(rawFile)
+  const tool = payloadToolMetadata(event.payload) ?? {
+    kind: 'edit',
+    protocol: 'native',
+    isExploreLike: false,
+  }
+  const snapshotScope = filePatchSnapshotScope(event.payload)
+  const args = recordPayload(event.payload.args) ?? {}
+  if (!file) {
+    if (!Array.isArray(event.payload.snapshotPaths)) return []
+    return [filePatchToolEvent(event, {
+      args,
+      success: {
+        files: [],
+        linesAdded: 0,
+        linesRemoved: 0,
+        snapshotCleared: true,
+        ...(snapshotScope ? { snapshotScope } : {}),
+      },
+      streamingOutput: '',
+      tool,
+    })]
+  }
+  const result = filePatchResult(file)
+  return [filePatchToolEvent(event, {
+    args: { ...args, path: file.path },
+    success: {
+      ...result,
+      files: [result],
+      ...(snapshotScope ? { snapshotScope } : {}),
+    },
+    streamingOutput: file.patch ?? '',
+    tool,
+  })]
+}
+
 export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEvent): AgentEvent[] {
   const base = {
     runId: event.runId,
@@ -693,7 +779,7 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     }
 
     case 'file.patch.updated':
-      return []
+      return projectCanonicalFilePatchEvent(event)
 
     case 'system.notice': {
       const presentation = systemPresentationPayload(event.payload.presentation)

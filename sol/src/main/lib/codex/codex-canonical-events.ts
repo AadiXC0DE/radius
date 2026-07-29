@@ -7,7 +7,14 @@ import {
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
 
-type CodexFileChangeKind = string | { type?: string }
+type CodexFileChangeKind =
+  | string
+  | {
+      type?: string
+      content?: string
+      unified_diff?: string
+      move_path?: string
+    }
 type CodexFileChange = { path?: string; kind?: CodexFileChangeKind; diff?: string }
 
 type CodexItem = {
@@ -176,7 +183,6 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/tokenUsage/updated',
   'thread/unarchived',
   'thread/updated',
-  'turn/diff/updated',
   'turn/failed',
   'turn/moderationMetadata',
   'turn/progress',
@@ -302,93 +308,128 @@ function countContentLines(content?: string): number {
   return content.endsWith('\n') ? content.slice(0, -1).split('\n').length : content.split('\n').length
 }
 
-function codexFileChangeKind(change?: CodexFileChange): string {
-  const kind = change?.kind
-  if (typeof kind === 'string') return kind
-  return typeof kind?.type === 'string' ? kind.type : ''
+function codexFileChangeKind(change: CodexFileChange): 'add' | 'modify' | 'delete' {
+  const rawKind = typeof change.kind === 'string' ? change.kind : change.kind?.type
+  if (rawKind === 'add' || rawKind === 'delete') return rawKind
+  return 'modify'
 }
 
-function splitPatchContentLines(content: string): string[] {
-  if (!content) return []
-  const withoutFinalNewline = content.endsWith('\n') ? content.slice(0, -1) : content
-  return withoutFinalNewline.split('\n')
+function patchContentLines(content: string): string[] {
+  const normalized = content.replace(/\r\n/g, '\n')
+  const lines = normalized.split('\n')
+  return lines.at(-1) === '' ? lines.slice(0, -1) : lines
 }
 
-function patchPathLabel(path: string, prefix: 'a' | 'b'): string {
-  const normalizedPath = path.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\t/g, ' ')
-  return `${prefix}/${normalizedPath || 'unknown'}`
-}
-
-function createFullFilePatch(path: string, kind: 'add' | 'delete', content: string): string {
-  const lines = splitPatchContentLines(content)
-  const oldPath = kind === 'add' ? '/dev/null' : patchPathLabel(path, 'a')
-  const newPath = kind === 'delete' ? '/dev/null' : patchPathLabel(path, 'b')
-  const oldRange = kind === 'add' ? '0,0' : `1,${lines.length}`
-  const newRange = kind === 'delete' ? '0,0' : `1,${lines.length}`
-  const bodyPrefix = kind === 'add' ? '+' : '-'
-  const header = [
-    `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
-    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
-    `--- ${oldPath}`,
-    `+++ ${newPath}`,
-  ]
+function fullFilePatch(path: string, kind: 'add' | 'delete', content: string): string {
+  const lines = patchContentLines(content)
+  const prefixed = lines.map((line) => `${kind === 'add' ? '+' : '-'}${line}`).join('\n')
   const hunk = lines.length > 0
-    ? [
-        `@@ -${oldRange} +${newRange} @@`,
-        ...lines.map((line) => `${bodyPrefix}${line}`),
-      ]
-    : []
-  return [...header, ...hunk, ''].join('\n')
+    ? kind === 'add'
+      ? `@@ -0,0 +1,${lines.length} @@\n${prefixed}\n`
+      : `@@ -1,${lines.length} +0,0 @@\n${prefixed}\n`
+    : ''
+  return [
+    `diff --git a/${path} b/${path}`,
+    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
+    kind === 'add' ? '--- /dev/null' : `--- a/${path}`,
+    kind === 'add' ? `+++ b/${path}` : '+++ /dev/null',
+    hunk,
+  ].filter(Boolean).join('\n')
 }
 
-function summarizeFileChange(change?: CodexFileChange): {
-  hasUnifiedPatch: boolean
-  contentLikeDiff: string
-  isDelete: boolean
-  additions: number
-  deletions: number
-} {
-  const diffString = change?.diff
-  const hasUnifiedPatch = isUnifiedPatch(diffString)
-  const contentLikeDiff = diffString && !hasUnifiedPatch ? diffString : ''
-  const isDelete = codexFileChangeKind(change) === 'delete'
+function updatePatch(path: string, movePath: string | undefined, diff: string): string {
+  const destination = movePath || path
+  const trimmed = diff.trimStart()
+  if (/^diff --git /m.test(trimmed)) return trimmed
+  if (/^--- /m.test(trimmed)) return `diff --git a/${path} b/${destination}\n${trimmed}`
+  return `diff --git a/${path} b/${destination}\n--- a/${path}\n+++ b/${destination}\n${trimmed}`
+}
 
-  if (hasUnifiedPatch) {
-    const { additions, deletions } = summarizeDiff(diffString)
-    return { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions }
-  }
-
-  return {
-    hasUnifiedPatch,
-    contentLikeDiff,
-    isDelete,
-    additions: contentLikeDiff && !isDelete ? countContentLines(contentLikeDiff) : 0,
-    deletions: contentLikeDiff && isDelete ? countContentLines(contentLikeDiff) : 0,
-  }
+function addDeletePatch(path: string, kind: 'add' | 'delete', diff: string): string {
+  const trimmed = diff.trimStart()
+  if (/^diff --git /m.test(trimmed)) return trimmed
+  if (!isUnifiedPatch(trimmed)) return fullFilePatch(path, kind, diff)
+  const header = [
+    `diff --git a/${path} b/${path}`,
+    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
+    kind === 'add' ? '--- /dev/null' : `--- a/${path}`,
+    kind === 'add' ? `+++ b/${path}` : '+++ /dev/null',
+  ].join('\n')
+  if (/^--- /m.test(trimmed)) return `diff --git a/${path} b/${path}\n${trimmed}`
+  return `${header}\n${trimmed}`
 }
 
 function normalizeFileChangeForDisplay(change: CodexFileChange) {
-  const diffString = change.diff
-  const { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions } =
-    summarizeFileChange(change)
-  const isNewFile = codexFileChangeKind(change) === 'add' || Boolean(contentLikeDiff && !isDelete)
-  const kind = isDelete ? 'delete' : isNewFile ? 'add' : 'modify'
-  const patch = hasUnifiedPatch
-    ? diffString
-    : contentLikeDiff && kind !== 'modify'
-      ? createFullFilePatch(change.path ?? 'unknown', kind, contentLikeDiff)
-      : undefined
+  const path = change.path ?? 'unknown'
+  const objectKind = typeof change.kind === 'object' && change.kind ? change.kind : undefined
+  const kind = codexFileChangeKind(change)
+  const structuredContent = stringField(objectKind?.content)
+  const structuredDiff = stringField(objectKind?.unified_diff)
+  const legacyDiff = stringField(change.diff)
+  const legacyHasPatch = isUnifiedPatch(legacyDiff)
+  const legacyContent = legacyDiff && !legacyHasPatch ? legacyDiff : ''
+  const content = structuredContent || legacyContent
+  const structuredPatch = structuredDiff || (objectKind ? legacyDiff : '')
+  const patch = objectKind && kind === 'modify' && structuredPatch
+    ? updatePatch(path, cleanedString(objectKind.move_path) ?? undefined, structuredPatch)
+    : objectKind && (kind === 'add' || kind === 'delete') && structuredPatch
+      ? addDeletePatch(path, kind, structuredPatch)
+      : (kind === 'add' || kind === 'delete') && structuredContent
+        ? fullFilePatch(path, kind, structuredContent)
+        : legacyHasPatch
+          ? legacyDiff
+          : ''
+  const { additions, deletions } = patch
+    ? summarizeDiff(patch)
+    : {
+        additions: content && kind !== 'delete' ? countContentLines(content) : 0,
+        deletions: content && kind === 'delete' ? countContentLines(content) : 0,
+      }
 
   return {
-    path: change.path ?? 'unknown',
+    path,
     kind,
     ...(patch ? { patch, diffString: patch, diff: patch } : {}),
-    ...(contentLikeDiff && isDelete ? { beforeFullFileContent: contentLikeDiff } : {}),
-    ...(contentLikeDiff && !isDelete ? { afterFullFileContent: contentLikeDiff } : {}),
+    ...(content && kind === 'delete' ? { beforeFullFileContent: content } : {}),
+    ...(content && kind !== 'delete' ? { afterFullFileContent: content } : {}),
     linesAdded: additions,
     linesRemoved: deletions,
-    newFile: isNewFile,
+    newFile: kind === 'add',
   }
+}
+
+function pathFromDiffHeader(patch: string): string | null {
+  const plusLine = patch.split('\n').find((line) => line.startsWith('+++ '))
+  if (plusLine && !plusLine.includes('/dev/null')) {
+    return plusLine.slice(4).trim().replace(/^b\//, '').replace(/^"|"$/g, '')
+  }
+  const minusLine = patch.split('\n').find((line) => line.startsWith('--- '))
+  if (minusLine && !minusLine.includes('/dev/null')) {
+    return minusLine.slice(4).trim().replace(/^a\//, '').replace(/^"|"$/g, '')
+  }
+  const header = patch.match(/^diff --git a\/(.+?) b\/(.+)$/m)
+  return header?.[2]?.trim() ?? header?.[1]?.trim() ?? null
+}
+
+function splitTurnDiff(diff: string): CodexFileChange[] {
+  if (!diff.trim()) return []
+  const starts: number[] = []
+  const matcher = /^diff --git /gm
+  for (let match = matcher.exec(diff); match; match = matcher.exec(diff)) starts.push(match.index)
+  const patches = starts.length > 0
+    ? starts.map((start, index) => diff.slice(start, starts[index + 1] ?? diff.length).trimEnd())
+    : [diff.trimEnd()]
+
+  return patches.flatMap((patch) => {
+    const path = pathFromDiffHeader(patch)
+    if (!path) return []
+    const kind = /(?:^|\n)new file mode |--- \/dev\/null/m.test(patch)
+      ? 'add'
+      : /(?:^|\n)deleted file mode |\+\+\+ \/dev\/null/m.test(patch)
+        ? 'delete'
+        : 'modify'
+    return [{ path, kind, diff: patch }]
+  })
 }
 
 function commandToolKind(command: string | undefined): ToolKind {
@@ -551,6 +592,7 @@ export class CodexCanonicalEventNormalizer {
   private readonly commandByToolId = new Map<string, string>()
   private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
   private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
+  private readonly activeFileToolIdByTurnId = new Map<string, string>()
 
   constructor(
     private readonly runId: string,
@@ -671,6 +713,16 @@ export class CodexCanonicalEventNormalizer {
       })]
     }
 
+    if (method === 'item/fileChange/patchUpdated') {
+      const toolId = stringField(params.itemId) || `codex-file-${Date.now()}`
+      const turnId = stringField(params.turnId) || this.runId
+      const changes = Array.isArray(params.changes)
+        ? params.changes.filter((change): change is CodexFileChange => Boolean(recordField(change)))
+        : []
+      this.activeFileToolIdByTurnId.set(turnId, toolId)
+      return this.filePatchEvents(toolId, changes.map(normalizeFileChangeForDisplay), raw, 'item')
+    }
+
     if (method === 'item/mcpToolCall/progress') {
       const text = stringField(params.message)
       if (!text) return []
@@ -734,6 +786,19 @@ export class CodexCanonicalEventNormalizer {
       })]
     }
 
+    if (method === 'turn/diff/updated') {
+      const diff = stringField(params.diff)
+      const turnId = stringField(params.turnId) || this.runId
+      const toolId = this.activeFileToolIdByTurnId.get(turnId)
+      if (!toolId) return []
+      return this.filePatchEvents(
+        toolId,
+        splitTurnDiff(diff).map(normalizeFileChangeForDisplay),
+        raw,
+        'turn',
+      )
+    }
+
     if (method === 'turn/started') {
       const turn = recordField(params.turn)
       const error = recordField(turn?.error)
@@ -743,6 +808,7 @@ export class CodexCanonicalEventNormalizer {
 
     if (method === 'turn/completed' || method === 'turn/failed') {
       this.clearPlanDeltaText()
+      this.activeFileToolIdByTurnId.clear()
       return []
     }
 
@@ -841,6 +907,45 @@ export class CodexCanonicalEventNormalizer {
       error: { message },
     }
     return this.turnError(notification, message, raw)
+  }
+
+  private filePatchEvents(
+    toolId: string,
+    files: ReturnType<typeof normalizeFileChangeForDisplay>[],
+    raw: CodexNotification,
+    snapshotScope: 'item' | 'turn' = 'item',
+  ): RuntimeAgentCanonicalEventInput[] {
+    const snapshotPaths = files.map((file) => file.path)
+    const payloadBase = {
+      toolId,
+      toolName: 'CodexApplyPatch',
+      label: 'Applying patch',
+      args: { path: files.length === 1 ? files[0]?.path ?? 'file' : `${files.length} files` },
+      tool: patchToolMetadata(),
+      snapshotPaths,
+      snapshotScope,
+    }
+    if (files.length === 0) {
+      return [{
+        kind: 'file.patch.updated',
+        status: 'running',
+        parentId: toolId,
+        source: CODEX_BRIDGE_EVENT_SOURCE,
+        payload: { ...payloadBase, snapshotCleared: true },
+        raw,
+      }]
+    }
+    return files.map((file) => ({
+      kind: 'file.patch.updated',
+      status: 'running',
+      parentId: toolId,
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        ...payloadBase,
+        file,
+      },
+      raw,
+    }))
   }
 
   private normalizeItemEvent(
@@ -982,8 +1087,10 @@ export class CodexCanonicalEventNormalizer {
     const firstChange = changes[0]
     const isMultiFileChange = changes.length > 1
     const path = isMultiFileChange ? `${changes.length} files` : firstChange?.path ?? 'unknown'
+    const turnId = stringField(recordField(raw.params)?.turnId) || this.runId
 
     if (!isCompleted) {
+      this.activeFileToolIdByTurnId.set(turnId, toolId)
       return [toolEvent({
         kind: 'tool.started',
         status: 'running',
@@ -1019,17 +1126,9 @@ export class CodexCanonicalEventNormalizer {
       tool: patchToolMetadata(),
       raw,
     })
-    const patchEvents = files.map((file) => ({
-      kind: 'file.patch.updated' as const,
+    const patchEvents = this.filePatchEvents(toolId, files, raw).map((patchEvent) => ({
+      ...patchEvent,
       status: 'completed' as const,
-      parentId: toolId,
-      source: CODEX_BRIDGE_EVENT_SOURCE,
-      payload: {
-        toolId,
-        toolName: 'CodexApplyPatch',
-        file,
-      },
-      raw,
     }))
     return [event, ...patchEvents]
   }

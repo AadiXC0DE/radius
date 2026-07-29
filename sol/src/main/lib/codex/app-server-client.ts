@@ -72,7 +72,18 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     if (this.child) return
     const env = this.options.env ?? process.env
     const command = requireCodexAppServerCommand()
-    const child = spawn(command, ['app-server', '--stdio'], {
+    // Sol does not yet surface Codex's hosted image-generation item. Leaving the
+    // stable-by-default tool enabled also makes Azure OpenAI reject every turn
+    // unless an image deployment is supplied through its provider-specific
+    // header, even for ordinary coding prompts.
+    const child = spawn(command, [
+      'app-server',
+      '--stdio',
+      '--disable',
+      'image_generation',
+      '--enable',
+      'apply_patch_streaming_events',
+    ], {
       cwd: this.options.cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],

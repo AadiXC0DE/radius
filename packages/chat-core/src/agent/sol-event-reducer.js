@@ -35,7 +35,8 @@ export class SolAgentEventReducer {
     toolsById = new Map();
     planProgressByTurnId = new Map();
     permissionsById = new Map();
-    fileChangesByEventId = new Map();
+    fileChangesByKey = new Map();
+    turnsWithTurnSnapshots = new Set();
     latestContextState = null;
     latestTurnId = null;
     lastSeqByTurnId = new Map();
@@ -126,7 +127,8 @@ export class SolAgentEventReducer {
         const pendingPermissionIds = permissions
             .filter((permission) => permission.status === 'blocked')
             .map((permission) => permission.permissionId);
-        const fileChanges = Array.from(this.fileChangesByEventId.values()).sort((a, b) => a.seq - b.seq);
+        const allFileChanges = Array.from(this.fileChangesByKey.values()).sort((a, b) => a.seq - b.seq);
+        const fileChanges = allFileChanges.filter((file) => (file.snapshotScope === 'turn' || !this.turnsWithTurnSnapshots.has(file.turnId)));
         const fileChangeSummary = summarizeFileChanges(fileChanges);
         const latestTurnId = this.latestTurnId;
         this.state = {
@@ -156,7 +158,8 @@ export class SolAgentEventReducer {
         this.toolsById.clear();
         this.planProgressByTurnId.clear();
         this.permissionsById.clear();
-        this.fileChangesByEventId.clear();
+        this.fileChangesByKey.clear();
+        this.turnsWithTurnSnapshots.clear();
         this.latestContextState = null;
         this.latestTurnId = null;
         this.lastSeqByTurnId.clear();
@@ -212,9 +215,30 @@ export class SolAgentEventReducer {
                 this.applyPlanProgressEvent(event);
                 return;
             case 'file.patch.updated': {
+                const snapshotScope = event.payload.snapshotScope === 'turn' ? 'turn' : 'item';
+                if (snapshotScope === 'turn')
+                    this.turnsWithTurnSnapshots.add(event.turnId);
+                const toolId = stringValue(event.payload.toolId, event.parentId);
+                const scopeKey = snapshotScope === 'turn'
+                    ? `turn:${event.turnId}`
+                    : toolId
+                        ? `tool:${toolId}`
+                        : `event:${event.eventId}`;
+                const snapshotPaths = Array.isArray(event.payload.snapshotPaths)
+                    ? new Set(event.payload.snapshotPaths.filter((path) => typeof path === 'string'))
+                    : null;
+                if (snapshotPaths) {
+                    for (const [key, existing] of this.fileChangesByKey) {
+                        if (key.startsWith(`${scopeKey}\0`) && !snapshotPaths.has(existing.path)) {
+                            this.fileChangesByKey.delete(key);
+                        }
+                    }
+                }
                 const fileChange = reduceFileChangeEvent(event);
-                if (fileChange)
-                    this.fileChangesByEventId.set(fileChange.eventId, fileChange);
+                if (fileChange) {
+                    const key = `${scopeKey}\0${fileChange.path}`;
+                    this.fileChangesByKey.set(key, fileChange);
+                }
                 return;
             }
             case 'turn.completed':
@@ -548,7 +572,9 @@ function reduceFileChangeEvent(event) {
             : undefined;
     return {
         eventId: event.eventId,
+        turnId: event.turnId,
         toolId: stringValue(event.payload.toolId, event.parentId),
+        snapshotScope: event.payload.snapshotScope === 'turn' ? 'turn' : 'item',
         path,
         kind: stringValue(file?.kind, stringValue(event.payload.kind, 'modify')),
         linesAdded: numberValue(file?.linesAdded, numberValue(event.payload.linesAdded)),
