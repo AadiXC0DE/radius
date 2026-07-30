@@ -2471,6 +2471,25 @@ html, body, #app {
   transition: bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: calc(100% - 2rem);
+  max-width: 48rem;
+  transform: translateX(-50%);
+  background: linear-gradient(to bottom, transparent 0, #fffefe 16px, #fffefe 100%);
+  pointer-events: none;
+}
+
+:root.dark [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before,
+:root[data-theme='dark'] [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before {
+  background: linear-gradient(to bottom, transparent 0, #000000 16px, #000000 100%);
+}
+
 :root[data-internal-chat-start-transition='true']
   [data-browser-shell-chat-presentation='fullscreen']
   [data-chat-input-frame] {
