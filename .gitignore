@@ -51,6 +51,8 @@ Thumbs.db
 !.agents/skills/electron-gcp-rbe-release/**
 !.agents/skills/electron-fork-operating-model-resolver/
 !.agents/skills/electron-fork-operating-model-resolver/**
+!.agents/skills/release-kit-brand-guidelines/
+!.agents/skills/release-kit-brand-guidelines/**
 !.agents/skills/sol-native-tabs/
 !.agents/skills/sol-native-tabs/**
 !.agents/skills/sol-contentview-overlays/
