@@ -132,7 +132,9 @@ mac:
   helperNPBundleId: com.inspector.solbrowser.helper.NP
   hardenedRuntime: true
   gatekeeperAssess: false
-  notarize: true
+  # ReleaseKit submits the updater ZIP and DMG from its trusted post-build
+  # phase. Repository build commands never receive notarization credentials.
+  notarize: false
   extendInfo:
     ElectronTeamID: "B4BHNQSDZ5"
     NSCameraUsageDescription: "Sol requests access to the device's camera."
