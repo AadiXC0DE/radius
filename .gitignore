@@ -49,6 +49,8 @@ Thumbs.db
 !.agents/skills/electron-fork-release/**
 !.agents/skills/electron-gcp-rbe-release/
 !.agents/skills/electron-gcp-rbe-release/**
+!.agents/skills/buildbarn-operations/
+!.agents/skills/buildbarn-operations/**
 !.agents/skills/electron-fork-operating-model-resolver/
 !.agents/skills/electron-fork-operating-model-resolver/**
 !.agents/skills/release-kit-brand-guidelines/
