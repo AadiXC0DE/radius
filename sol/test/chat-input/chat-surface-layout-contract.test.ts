@@ -143,10 +143,11 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
 })
 
-test('fullscreen composers do not mask transcript content with an opaque underlay', async () => {
-  const [layoutSource, bootShellSource] = await Promise.all([
+test('fullscreen composer backing fades in above the card and covers through the footer', async () => {
+  const [layoutSource, bootShellSource, cssSource] = await Promise.all([
     readFile(layoutPath, 'utf8'),
     readFile(chatBootShellPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
   ])
 
   for (const source of [layoutSource, bootShellSource]) {
@@ -156,6 +157,17 @@ test('fullscreen composers do not mask transcript content with an opaque underla
       'fullscreen should not paint an opaque composer underlay over transcript content',
     )
   }
+
+  assert.match(
+    cssSource,
+    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% - 2rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
+    'fullscreen frame backing should fade in across the top gap and remain opaque through the footer',
+  )
+  assert.match(
+    cssSource,
+    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before,[\s\S]*:root\[data-theme='dark'\] \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*linear-gradient\(to bottom, transparent 0, #000000 16px, #000000 100%\);/s,
+    'fullscreen frame backing should match the dark page canvas',
+  )
 })
 
 test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
