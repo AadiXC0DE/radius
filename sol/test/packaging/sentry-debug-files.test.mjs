@@ -76,10 +76,10 @@ test('Sentry debug file uploader skips non-production Release Kit builds without
 })
 
 test('Release Kit Sol recipe uploads native Sentry debug files after packaging', () => {
-  const recipe = readFileSync(path.join(repoRoot, 'release-kit.yml'), 'utf8')
+  const recipe = readFileSync(path.join(projectRoot, '.release-kit/config.yml'), 'utf8')
   const packageJson = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
 
-  assert.match(recipe, /scripts\/upload-sentry-debug-files\.mjs "\$APP_OUT_DIR" --arch "\$\{RELEASE_KIT_ARCH\}"/)
+  assert.match(recipe, /scripts\/upload-sentry-debug-files\.mjs "\$APP_OUT_DIR" --arch "\$\{RELEASE_KIT_MATRIX_ARCH\}"/)
   assert.equal(packageJson.devDependencies['@sentry/cli'], '2.58.5')
 })
 
