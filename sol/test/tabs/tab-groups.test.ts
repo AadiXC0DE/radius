@@ -202,6 +202,32 @@ test('project group native metadata links the saved GUID without preserving a fa
   assert.equal(metadata?.sol?.group?.preserveWhenEmpty, undefined)
 })
 
+test('native session normalization recovers saved group identity from group metadata', () => {
+  const snapshot = normalizeBrowserShellTabSessionSnapshot({
+    version: 2,
+    tabs: [{ id: 'tab-1', url: 'https://example.test' }],
+    groups: [{
+      id: 'native-52',
+      name: 'Durable Project',
+      collapsed: false,
+      createdAt: 1,
+      tabIds: ['tab-1'],
+      metadata: {
+        sol: {
+          group: {
+            kind: 'project-chat',
+            projectId: 'project:durable',
+            savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
+          },
+        },
+      },
+    }],
+    activeTabId: 'tab-1',
+  })
+
+  assert.equal(snapshot?.groups[0]?.savedGroupId, '69c9f77c-9597-45aa-aaf7-a829d349c42e')
+})
+
 test('native session restore preserves durable empty project records explicitly', () => {
   const snapshot = normalizeBrowserShellTabSessionSnapshot({
     version: 2,
@@ -1626,6 +1652,146 @@ test('native session projection persists exact Chromium membership with Sol meta
       { url: 'https://two.example/second' },
       { url: 'https://two.example/' },
     ],
+  })
+})
+
+test('native session projection preserves Electron persistent tab identity over stale product metadata', () => {
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1],
+      states: [{
+        id: 1,
+        url: 'https://project.example/',
+        highlighted: true,
+        groupId: -1,
+        metadata: {
+          electronPersistentTab: {
+            id: 'profile-tab-id',
+            kind: 'project',
+            groupId: 'profile-group-id',
+          },
+          sol: { source: 'native' },
+        },
+      }],
+      groups: [],
+      layout: {
+        slots: [{ id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } }],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [{
+      tabId: 1,
+      url: 'https://project.example/',
+      metadata: {
+        electronPersistentTab: { kind: 'project' },
+        sol: { source: 'product' },
+      },
+    }],
+    [],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual(result.value.tabs[0]?.metadata, {
+    electronPersistentTab: {
+      id: 'profile-tab-id',
+      kind: 'project',
+      groupId: 'profile-group-id',
+    },
+    sol: { source: 'product' },
+  })
+})
+
+test('native session projection preserves Electron pinned-group identity over a local group id', () => {
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1],
+      states: [{
+        id: 1,
+        url: 'https://group.example/',
+        highlighted: true,
+        groupId: 9,
+        metadata: {
+          electronPersistentTab: {
+            id: 'profile-group-tab-id',
+            kind: 'group',
+            groupId: 'profile-group-id',
+          },
+        },
+      }],
+      groups: [{ id: 9, title: 'Pinned Group', collapsed: false, color: 'blue', index: 0 }],
+      layout: {
+        slots: [{ id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } }],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [{
+      tabId: 1,
+      url: 'https://group.example/',
+      metadata: {
+        electronPersistentTab: {
+          kind: 'group',
+          groupId: 'native-9',
+        },
+      },
+    }],
+    [{
+      id: 'native-9',
+      nativeGroupId: 9,
+      name: 'Pinned Group',
+      tabIds: [1],
+      collapsed: false,
+      pinned: true,
+      createdAt: 1,
+    }],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual(result.value.tabs[0]?.metadata, {
+    electronPersistentTab: {
+      id: 'profile-group-tab-id',
+      kind: 'group',
+      groupId: 'profile-group-id',
+    },
+  })
+})
+
+test('native session projection keeps native metadata when no product projection exists', () => {
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1],
+      states: [{
+        id: 1,
+        url: 'https://pinned.example/',
+        highlighted: true,
+        groupId: -1,
+        metadata: {
+          electronPersistentTab: { id: 'profile-tab-id', kind: 'pinned' },
+          sol: { source: 'native' },
+        },
+      }],
+      groups: [],
+      layout: {
+        slots: [{ id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } }],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [],
+    [],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual(result.value.tabs[0]?.metadata, {
+    electronPersistentTab: { id: 'profile-tab-id', kind: 'pinned' },
+    sol: { source: 'native' },
   })
 })
 

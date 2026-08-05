@@ -79,6 +79,7 @@ function browserWindowBoundsForDebug(window: BrowserWindow): Record<string, unkn
 }
 
 type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
+  profilePersistentTabs?: boolean
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
   browserTabSessionOptions?: {
     allowPopups?: boolean
@@ -266,6 +267,7 @@ export function buildBrowserWindowOptions(
           vibrancy: 'under-window' as const,
           visualEffectState: 'followWindow' as const,
         }),
+    ...(!isPagePopup ? { profilePersistentTabs: true } : {}),
     webPreferences: {
       preload: preloadPath,
       ...(hostPartition ? { partition: hostPartition } : {}),
@@ -276,19 +278,21 @@ export function buildBrowserWindowOptions(
       webviewTag: false,
     } as WebPreferences,
   }
-  if (resolvedBrowserTabSessionWindow?.tabs.length) {
-    options.browserTabSessionWindow = browserShellTabSessionSnapshotForNativeRestore(
-      resolvedBrowserTabSessionWindow,
-    )
+  if (!isPagePopup) {
     options.browserTabSessionOptions = {
       allowPopups: true,
       allowChromeHistory: true,
       allowChromeSettings: true,
       allowChromeWebUI: true,
       webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
-      maxTabs: resolvedBrowserTabSessionWindow.tabs.length,
+      maxTabs: Math.max(resolvedBrowserTabSessionWindow?.tabs.length ?? 0, 1),
       ...(contentPartition ? { partition: contentPartition } : {}),
     }
+  }
+  if (resolvedBrowserTabSessionWindow?.tabs.length) {
+    options.browserTabSessionWindow = browserShellTabSessionSnapshotForNativeRestore(
+      resolvedBrowserTabSessionWindow,
+    )
   }
   return options
 }

@@ -61,6 +61,14 @@ import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
+  browserShellMetadataHasPersistentTabIdentity,
+  browserShellMetadataWithTabExtras,
+  browserShellTabExtrasFromMetadata,
+  browserShellTabExtrasStore,
+  resolveBrowserShellTabExtrasSync,
+  type BrowserShellTabExtrasSyncSnapshot,
+} from '@renderer/features/tabs/state/tab-extras-store'
+import {
   useContentFetchWiring,
   type ContentFetchWebContentsLike,
 } from '@renderer/features/content-fetch/use-content-fetch-wiring'
@@ -1024,6 +1032,7 @@ type TabsBarContextProps = Pick<
   | 'addTab'
   | 'addTabToRight'
   | 'addTabToGroupRight'
+  | 'attachProjectToBrowserTabAndGroup'
   | 'beginTabGroupTearOutPreview'
   | 'beginTabTearOutLift'
   | 'beginTabTearOutPreview'
@@ -1484,6 +1493,107 @@ export function TabsContextProvider({
     })
   }, [openOrFocusChatTab])
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
+  const runtimeUpdateWebContentsObservedState = runtime.updateWebContentsObservedState
+  const tabExtrasSyncSnapshotsRef = React.useRef(
+    new Map<number, BrowserShellTabExtrasSyncSnapshot>(),
+  )
+  const tabMetadataResyncTimersRef = React.useRef(new Map<number, number>())
+
+  React.useEffect(() => () => {
+    for (const timerId of tabMetadataResyncTimersRef.current.values()) {
+      window.clearTimeout(timerId)
+    }
+    tabMetadataResyncTimersRef.current.clear()
+  }, [])
+
+  React.useEffect(() => {
+    const liveTabIds = new Set<number>()
+    const persistentGroupIdByTabId = new Map<number, string>()
+    for (const group of runtime.tabGroups) {
+      if (group.pinned !== true) continue
+      for (const tabId of group.tabIds) {
+        persistentGroupIdByTabId.set(tabId, group.id)
+      }
+    }
+    for (const tab of runtime.browser.tabs) {
+      liveTabIds.add(tab.tabId)
+      const handle = runtimeGetWebContentsById(tab.tabId) as (WebContentsHandle & {
+        readonly metadata?: unknown
+        setMetadata?: (metadata: unknown) => boolean
+      }) | null
+      if (!handle || handle.isDestroyed || typeof handle.setMetadata !== 'function') continue
+
+      let currentMetadata = tab.metadata
+      try {
+        if (handle.metadata !== undefined) currentMetadata = handle.metadata
+      } catch {
+        // Keep the renderer projection as a fallback for a destroyed/racing handle.
+      }
+      const metadataExtras = browserShellTabExtrasFromMetadata(currentMetadata)
+      const storedExtras = tabExtrasById[tab.tabId]
+      const currentSnapshot = { metadataExtras, storedExtras }
+      const resolution = resolveBrowserShellTabExtrasSync(
+        tabExtrasSyncSnapshotsRef.current.get(tab.tabId),
+        currentSnapshot,
+        browserShellMetadataHasPersistentTabIdentity(currentMetadata),
+      )
+      tabExtrasSyncSnapshotsRef.current.set(tab.tabId, currentSnapshot)
+      if (resolution.replaceStoredExtras) {
+        browserShellTabExtrasStore.replacePersistedExtras(tab.tabId, metadataExtras ?? {})
+      }
+
+      const nextMetadata = browserShellMetadataWithTabExtras(
+        currentMetadata,
+        resolution.effectiveExtras,
+        tab.pinned,
+        persistentGroupIdByTabId.get(tab.tabId),
+      )
+      let metadataWasSet = false
+      if (JSON.stringify(nextMetadata) !== JSON.stringify(currentMetadata ?? {})) {
+        try {
+          metadataWasSet = handle.setMetadata(nextMetadata) !== false
+        } catch (error) {
+          console.warn('[browser-shell] failed to synchronize persistent tab metadata', error)
+        }
+      }
+      if (JSON.stringify(nextMetadata) !== JSON.stringify(tab.metadata ?? {})) {
+        runtimeUpdateWebContentsObservedState(tab.tabId, { metadata: nextMetadata })
+      }
+      if (metadataWasSet) {
+        const existingTimer = tabMetadataResyncTimersRef.current.get(tab.tabId)
+        if (existingTimer !== undefined) window.clearTimeout(existingTimer)
+        const timerId = window.setTimeout(() => {
+          tabMetadataResyncTimersRef.current.delete(tab.tabId)
+          const liveHandle = runtimeGetWebContentsById(tab.tabId) as (WebContentsHandle & {
+            readonly metadata?: unknown
+          }) | null
+          if (!liveHandle || liveHandle.isDestroyed) return
+          try {
+            if (liveHandle.metadata !== undefined) {
+              runtimeUpdateWebContentsObservedState(tab.tabId, { metadata: liveHandle.metadata })
+            }
+          } catch {
+            // The tab may have closed between the lookup and the native read.
+          }
+        }, 50)
+        tabMetadataResyncTimersRef.current.set(tab.tabId, timerId)
+      }
+    }
+    for (const tabId of tabExtrasSyncSnapshotsRef.current.keys()) {
+      if (liveTabIds.has(tabId)) continue
+      tabExtrasSyncSnapshotsRef.current.delete(tabId)
+      const timerId = tabMetadataResyncTimersRef.current.get(tabId)
+      if (timerId !== undefined) window.clearTimeout(timerId)
+      tabMetadataResyncTimersRef.current.delete(tabId)
+    }
+  }, [
+    runtime.browser.tabs,
+    runtime.tabGroups,
+    runtimeGetWebContentsById,
+    runtimeUpdateWebContentsObservedState,
+    tabExtrasById,
+  ])
+
   const resolveChatTabTitleTarget = React.useCallback((tab: BrowserTab) => {
     if (!isChatPageUrl(tab.url)) return null
     const request = {
@@ -2627,6 +2737,7 @@ export function TabsContextProvider({
     addTab,
     addTabToRight,
     addTabToGroupRight,
+    attachProjectToBrowserTabAndGroup,
     beginTabGroupTearOutPreview: runtime.beginTabGroupTearOutPreview,
     beginTabTearOutLift: runtime.beginTabTearOutLift,
     beginTabTearOutPreview: runtime.beginTabTearOutPreview,
@@ -2690,6 +2801,8 @@ export function TabsContextProvider({
       addTab: (...args) => currentActions().addTab(...args),
       addTabToRight: (...args) => currentActions().addTabToRight(...args),
       addTabToGroupRight: (...args) => currentActions().addTabToGroupRight(...args),
+      attachProjectToBrowserTabAndGroup: (...args) =>
+        currentActions().attachProjectToBrowserTabAndGroup(...args),
       beginTabGroupTearOutPreview: (...args) => currentActions().beginTabGroupTearOutPreview(...args),
       beginTabTearOutLift: (...args) => currentActions().beginTabTearOutLift(...args),
       beginTabTearOutPreview: (...args) => currentActions().beginTabTearOutPreview(...args),
