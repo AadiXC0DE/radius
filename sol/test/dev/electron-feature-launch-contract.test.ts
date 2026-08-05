@@ -40,3 +40,11 @@ test('the interactive dashboard can build if needed and launch Sol', () => {
   assert.match(electronLanes, /value: 'run-current'/)
   assert.match(electronLanes, /if \(action === 'run-current'\)[\s\S]*runLane\(\)/)
 })
+
+test('the dashboard distinguishes creating a lane from selecting one', () => {
+  assert.match(electronLanes, /menuAction\('＋', 'Create feature lane'/)
+  assert.match(electronLanes, /menuAction\('↗', 'Select existing lane'/)
+  assert.match(electronLanes, /Switch to stable or a feature lane without renaming its branch or workspace/)
+  assert.doesNotMatch(electronLanes, /New or existing feature lane/)
+  assert.doesNotMatch(electronLanes, /Change current lane/)
+})
