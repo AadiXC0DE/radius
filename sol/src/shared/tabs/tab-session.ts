@@ -174,13 +174,21 @@ function persistedProjectFolderIdFromGroupMetadata(metadata: unknown): string | 
     : null
 }
 
+function persistedSavedGroupId(
+  record: Record<string, unknown>,
+  metadata: unknown,
+): string | undefined {
+  return stringValue(record['savedGroupId'])
+    ?? stringValue(groupMetadataFromSessionMetadata(metadata)?.['savedGroupId'])
+}
+
 function groupPreserveWhenEmpty(record: Record<string, unknown>, metadata: unknown): boolean {
   if (record['preserveWhenEmpty'] === true) return true
   if (recordValue(metadata)?.preserveWhenEmpty === true) return true
   const group = groupMetadataFromSessionMetadata(metadata)
   return group?.preserveWhenEmpty === true ||
     (
-      Boolean(stringValue(record['savedGroupId'])) &&
+      Boolean(persistedSavedGroupId(record, metadata)) &&
       Boolean(persistedProjectFolderIdFromGroupMetadata(metadata))
     )
 }
@@ -280,7 +288,7 @@ function normalizeGroup(
     ? persistedProjectFolderIdFromGroupMetadata(metadata)
     : null
   const nativeGroupId = numberValue(record['nativeGroupId'])
-  const savedGroupId = stringValue(record['savedGroupId'])
+  const savedGroupId = persistedSavedGroupId(record, metadata)
   const color = stringValue(record['color'])
   const orderIndex = nonNegativeIntegerValue(record['orderIndex'])
   const emptyGroupOrderIndex = nonNegativeIntegerValue(record['emptyGroupOrderIndex'])

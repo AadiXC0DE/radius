@@ -19,7 +19,150 @@ export type BrowserShellTabExtras = {
 
 export type BrowserShellTabExtrasState = Record<number, BrowserShellTabExtras>
 
+export type BrowserShellTabExtrasSyncSnapshot = {
+  metadataExtras?: BrowserShellTabExtras
+  storedExtras?: BrowserShellTabExtras
+}
+
+export type BrowserShellTabExtrasSyncResolution = {
+  effectiveExtras?: BrowserShellTabExtras
+  replaceStoredExtras: boolean
+}
+
 const STORAGE_KEY = 'browser-shell.tab-extras.v1'
+
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+function workspaceKindValue(value: unknown): BrowserShellWorkspaceKind | undefined {
+  return value === 'project' || value === 'worktree' ? value : undefined
+}
+
+function persistedExtras(extras: BrowserShellTabExtras | undefined): BrowserShellTabExtras {
+  if (!extras) return {}
+  const { activeConversationId: _sessionOnlyActiveConversationId, ...persisted } = extras
+  return JSON.parse(JSON.stringify(persisted)) as BrowserShellTabExtras
+}
+
+export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShellTabExtras | undefined {
+  const tabExtras = recordValue(recordValue(metadata)?.['sol'])?.['tabExtras']
+  const value = recordValue(tabExtras)
+  if (!value) return undefined
+  const git = recordValue(value['git'])
+  const profileId = stringValue(value['profileId'])
+  const projectPath = stringValue(value['projectPath'])
+  const projectLabel = stringValue(value['projectLabel'])
+  const workspaceKind = workspaceKindValue(value['workspaceKind'])
+  const workspaceId = stringValue(value['workspaceId'])
+  const sourceProjectPath = stringValue(value['sourceProjectPath'])
+  const browsingSessionId = stringValue(value['browsingSessionId'])
+  const persistenceRootPath = stringValue(value['persistenceRootPath'])
+  const worktreePath = stringValue(git?.['worktreePath'])
+  const branch = stringValue(git?.['branch'])
+  const extras: BrowserShellTabExtras = {
+    ...(profileId ? { profileId } : {}),
+    ...(projectPath ? { projectPath } : {}),
+    ...(projectLabel ? { projectLabel } : {}),
+    ...(workspaceKind ? { workspaceKind } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    ...(browsingSessionId ? { browsingSessionId } : {}),
+    ...(persistenceRootPath ? { persistenceRootPath } : {}),
+    ...(worktreePath || branch
+      ? {
+          git: {
+            ...(worktreePath ? { worktreePath } : {}),
+            ...(branch ? { branch } : {}),
+          },
+        }
+      : {}),
+  }
+  return Object.keys(extras).length > 0 ? extras : undefined
+}
+
+export function browserShellMetadataWithTabExtras(
+  metadata: unknown,
+  extras: BrowserShellTabExtras | undefined,
+  pinned: boolean,
+  persistentGroupId?: string,
+): Record<string, unknown> {
+  const root = { ...(recordValue(metadata) ?? {}) }
+  const sol = { ...(recordValue(root['sol']) ?? {}) }
+  const nextExtras = persistedExtras(extras)
+  if (Object.keys(nextExtras).length > 0) sol['tabExtras'] = nextExtras
+  else delete sol['tabExtras']
+  if (Object.keys(sol).length > 0) root['sol'] = sol
+  else delete root['sol']
+
+  const existingMarker = recordValue(root['electronPersistentTab'])
+  if (nextExtras.projectPath) {
+    root['electronPersistentTab'] = {
+      ...(existingMarker ?? {}),
+      kind: 'project',
+    }
+  } else if (persistentGroupId) {
+    root['electronPersistentTab'] = {
+      ...(existingMarker ?? {}),
+      kind: 'group',
+      groupId: stringValue(existingMarker?.['groupId']) ?? persistentGroupId,
+    }
+  } else if (existingMarker?.['kind'] === 'project' || existingMarker?.['kind'] === 'group') {
+    const { groupId: _persistentGroupId, ...markerWithoutGroup } = existingMarker
+    root['electronPersistentTab'] = {
+      ...markerWithoutGroup,
+      kind: pinned ? 'pinned' : 'none',
+    }
+  }
+  return root
+}
+
+export function browserShellTabExtrasEqual(
+  left: BrowserShellTabExtras | undefined,
+  right: BrowserShellTabExtras | undefined,
+): boolean {
+  return JSON.stringify(persistedExtras(left)) === JSON.stringify(persistedExtras(right))
+}
+
+export function browserShellMetadataHasPersistentTabIdentity(metadata: unknown): boolean {
+  const marker = recordValue(recordValue(metadata)?.['electronPersistentTab'])
+  const id = stringValue(marker?.['id'])
+  const kind = marker?.['kind']
+  return Boolean(id && (kind === 'pinned' || kind === 'project' || kind === 'group'))
+}
+
+export function resolveBrowserShellTabExtrasSync(
+  previous: BrowserShellTabExtrasSyncSnapshot | undefined,
+  current: BrowserShellTabExtrasSyncSnapshot,
+  metadataHasPersistentTabIdentity: boolean,
+): BrowserShellTabExtrasSyncResolution {
+  const metadataChanged = previous
+    ? !browserShellTabExtrasEqual(previous.metadataExtras, current.metadataExtras)
+    : false
+  const storedExtrasChanged = previous
+    ? !browserShellTabExtrasEqual(previous.storedExtras, current.storedExtras)
+    : false
+
+  const preferMetadata = previous
+    ? metadataChanged && !storedExtrasChanged
+    : metadataHasPersistentTabIdentity || current.storedExtras === undefined
+  const effectiveExtras = preferMetadata
+    ? current.metadataExtras
+    : current.storedExtras ?? current.metadataExtras
+
+  return {
+    effectiveExtras,
+    replaceStoredExtras:
+      preferMetadata &&
+      !browserShellTabExtrasEqual(current.metadataExtras, current.storedExtras),
+  }
+}
 
 function canUseStorage(): boolean {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
@@ -86,6 +229,20 @@ export const browserShellTabExtrasStore = {
     let next: BrowserShellTabExtras = {}
     base.setState((prev) => {
       next = { ...prev[tabId], ...patch }
+      if (shallowExtrasEqual(prev[tabId], next)) return prev
+      return { ...prev, [tabId]: next }
+    })
+    return next
+  },
+
+  replacePersistedExtras(tabId: number, extras: BrowserShellTabExtras): BrowserShellTabExtras {
+    let next: BrowserShellTabExtras = {}
+    base.setState((prev) => {
+      const activeConversationId = prev[tabId]?.activeConversationId
+      next = {
+        ...persistedExtras(extras),
+        ...(activeConversationId ? { activeConversationId } : {}),
+      }
       if (shallowExtrasEqual(prev[tabId], next)) return prev
       return { ...prev, [tabId]: next }
     })
