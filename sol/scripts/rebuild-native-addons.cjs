@@ -55,7 +55,11 @@ const electronHeadersDistUrl =
   process.env.npm_config_disturl ||
   process.env.npm_config_dist_url ||
   process.env.npm_config_electron_mirror ||
-  'https://electron.example.invalid'
+  electronPackage.releaseKitElectronMirror
+if (!electronHeadersDistUrl) {
+  console.error('[native] Electron package does not declare a releaseKitElectronMirror.')
+  process.exit(1)
+}
 let electronHeadersTarball = process.env.SOL_ELECTRON_HEADERS_TARBALL || ''
 
 const forceRebuild = process.env.SOL_FORCE_REBUILD_NATIVE === '1'
