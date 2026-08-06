@@ -52,12 +52,16 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
       ...process.env,
       ELECTRON_CURRENT_LINK: current,
       ELECTRON_FEATURE_LANES_ROOT: features,
+      ELECTRON_FEATURE_WORKSPACES_ROOT: join(root, 'workspace-features'),
       ELECTRON_LANES_ROOT: root,
       ELECTRON_STABLE_ROOT: stable,
+      ELECTRON_STABLE_WORKSPACE_ROOT: join(root, 'workspace-stable'),
+      ELECTRON_WORKSPACES_ROOT: join(root, 'workspaces'),
       ELECTRON_IDE_CAPTURE: ideCapture,
       ELECTRON_LANE_IDE: fakeIde,
       EDITOR: '/bin/false',
       FORMAT: 'json',
+      INSPECTOR_WORKSPACE_REPO_ROOT: stable,
       NO_COLOR: '1',
       VISUAL: '/bin/false',
     }
@@ -74,7 +78,8 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
     assert.equal(resolve(readlinkSync(current)), resolve(stable))
     assert.deepEqual(state.lanes.map((lane: { label: string }) => lane.label), ['stable', 'feature/example'])
     assert.equal(state.lanes[0].freshness, 'missing')
-    assert.equal(state.lanes[1].status, 'Merged · safe to remove')
+    assert.equal(state.lanes[1].status, 'Legacy · merged')
+    assert.equal(state.lanes[1].legacy, true)
     assert.equal(state.lanes[1].safeToRemove, true)
     assert.match(state.lanes[1].sourceFingerprint, /^v1:/)
     assert.equal(realpathSync(state.lanes[1].gitWorktree), realpathSync(join(feature, 'src', 'electron')))
@@ -118,7 +123,7 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     }))
-    assert.equal(synced.lanes[1].status, 'Behind stable')
+    assert.equal(synced.lanes[1].lifecycle, 'behind-stable')
 
     const out = join(stable, 'src', 'out', 'TestingSisoLocal')
     const binary = join(out, 'Electron.app', 'Contents', 'MacOS', 'Electron')
@@ -146,7 +151,7 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     }))
-    assert.equal(ready.lanes[0].status, 'Ready')
+    assert.equal(ready.lanes[0].status, 'Legacy · ready')
     assert.equal(ready.lanes[0].buildReason, 'receipt-matches')
 
     writeFileSync(join(stable, 'src', 'electron', 'README.md'), 'dirty source\n')
@@ -156,7 +161,7 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     }))
-    assert.equal(stale.lanes[0].status, 'Needs build')
+    assert.equal(stale.lanes[0].status, 'Legacy · dirty')
     assert.equal(stale.lanes[0].buildReason, 'source-changed')
   } finally {
     rmSync(root, { recursive: true, force: true })

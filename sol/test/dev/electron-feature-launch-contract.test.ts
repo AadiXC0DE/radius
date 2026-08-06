@@ -8,7 +8,7 @@ const makefile = readFileSync(resolve(repoRoot, 'Makefile'), 'utf8')
 const electronLanes = readFileSync(resolve(repoRoot, 'scripts/electron-lanes.mjs'), 'utf8')
 
 test('make electron is the complete Electron development CLI', () => {
-  assert.match(makefile, /electron:.*dashboard, or build \+ launch Sol with NAME=feature\/foo/)
+  assert.match(makefile, /electron:.*workspace dashboard, or create\/build\/launch with NAME=feature\/foo/)
   assert.match(makefile, /if \[ -n "\$\$name" \]; then action="run"; else action="menu"; fi/)
   assert.match(makefile, /node scripts\/electron-lanes\.mjs "\$\$action" "\$\$name"/)
   assert.doesNotMatch(makefile, /\.electron-source-commit|\.electron-source-state/)
@@ -21,7 +21,9 @@ test('make electron is the complete Electron development CLI', () => {
   assert.match(electronLanes, /make electron ACTION=status FORMAT=json/)
   assert.match(electronLanes, /make electron ACTION=sync/)
   assert.match(electronLanes, /make electron ACTION=open \[NAME=feature\/foo\]/)
+  assert.match(electronLanes, /make electron ACTION=open-workspace \[NAME=feature\/foo\]/)
   assert.match(electronLanes, /make -s electron ACTION=path \[NAME=feature\/foo\]/)
+  assert.match(electronLanes, /make -s electron ACTION=workspace-path \[NAME=feature\/foo\]/)
   assert.match(electronLanes, /make electron ACTION=doctor \[FORMAT=json\]/)
 })
 
@@ -50,26 +52,40 @@ test('the interactive dashboard can build if needed and launch Sol', () => {
   assert.match(electronLanes, /if \(action === 'run-current'\)[\s\S]*runLane\(\)/)
 })
 
-test('the dashboard distinguishes creating a lane from selecting one', () => {
-  assert.match(electronLanes, /menuAction\('＋', 'Create feature lane'/)
-  assert.match(electronLanes, /menuAction\('◎', 'Select existing lane'/)
-  assert.match(electronLanes, /chooseLane\('Select existing Electron lane:'/)
+test('the dashboard distinguishes creating a workspace from selecting one', () => {
+  assert.match(electronLanes, /menuAction\('＋', 'Create feature workspace'/)
+  assert.match(electronLanes, /menuAction\('◎', 'Select existing workspace'/)
+  assert.match(electronLanes, /chooseLane\('Select existing Electron workspace:'/)
   assert.doesNotMatch(electronLanes, /New or existing feature lane/)
   assert.doesNotMatch(electronLanes, /Change current lane/)
 })
 
 test('dashboard and agent commands share source-path and IDE resolution', () => {
   assert.match(electronLanes, /menuSection\('Run & develop'\)/)
+  assert.match(electronLanes, /menuAction\('↗', 'Open complete workspace in IDE'/)
   assert.match(electronLanes, /menuAction\('↗', 'Open Electron source in IDE'/)
   assert.match(electronLanes, /menuAction\('□', 'Copy Electron source path'/)
-  assert.match(electronLanes, /menuAction\('↻', 'Sync current lane'/)
-  assert.match(electronLanes, /menuAction\('⌫', 'Remove merged lane'/)
+  assert.match(electronLanes, /menuAction\('↻', 'Sync current workspace'/)
+  assert.match(electronLanes, /menuAction\('⌫', 'Remove merged workspace'/)
   assert.match(electronLanes, /menuAction\('✓', 'Doctor \/ environment status'/)
   assert.match(electronLanes, /function resolveLaneRoot\(name = ''\)/)
   assert.match(electronLanes, /\['ELECTRON_LANE_IDE', process\.env\.ELECTRON_LANE_IDE\][\s\S]*\['VISUAL', process\.env\.VISUAL\][\s\S]*\['EDITOR', process\.env\.EDITOR\]/)
   assert.match(electronLanes, /\['cursor', 'code', 'zed'\]/)
   assert.match(electronLanes, /command === 'open'[\s\S]*openElectronSource\(resolveLaneRoot\(argument\)\)/)
   assert.match(electronLanes, /command === 'path'[\s\S]*electronSourcePath\(resolveLaneRoot\(argument\)\)/)
+})
+
+test('a canonical lane owns matching Inspector, electron-dev, and fork worktrees', () => {
+  assert.match(electronLanes, /const FEATURE_WORKSPACES_ROOT/)
+  assert.match(electronLanes, /function ensureInspectorWorktree/)
+  assert.match(electronLanes, /function ensureElectronDevCheckout/)
+  assert.match(electronLanes, /function ensureElectronForkCheckout/)
+  assert.match(electronLanes, /function setupInspectorWorkspace/)
+  assert.match(electronLanes, /electronDevRoot: canonicalElectronDev/)
+  assert.match(electronLanes, /const launchRoot = layout\.workspaceRoot \|\| ROOT/)
+  assert.match(electronLanes, /componentsClean/)
+  assert.match(electronLanes, /componentsPreserved/)
+  assert.match(electronLanes, /Legacy \/ unpaired|LEGACY \/ UNPAIRED/)
 })
 
 test('lane state is reconciled from Git and one build receipt', () => {
