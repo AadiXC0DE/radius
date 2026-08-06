@@ -204,6 +204,31 @@ function recordValue(value: unknown): Record<string, unknown> | null {
     : null
 }
 
+function metadataWithNativePersistentTabIdentity(
+  productMetadata: unknown,
+  nativeMetadata: unknown,
+): unknown | undefined {
+  const product = cloneJsonValue(productMetadata)
+  const native = cloneJsonValue(nativeMetadata)
+  const nativeMarker = recordValue(recordValue(native)?.electronPersistentTab)
+  const nativeId = nativeMarker?.id
+  const nativeKind = nativeMarker?.kind
+  if (
+    typeof nativeId !== 'string' ||
+    nativeId.length === 0 ||
+    (nativeKind !== 'pinned' && nativeKind !== 'project' && nativeKind !== 'group')
+  ) {
+    return product !== undefined ? product : native
+  }
+
+  const root = { ...(recordValue(product) ?? recordValue(native) ?? {}) }
+  root.electronPersistentTab = {
+    ...(recordValue(root.electronPersistentTab) ?? {}),
+    ...nativeMarker,
+  }
+  return root
+}
+
 export function chatRestoreMetadataFromNativeMetadata(
   metadata: unknown,
 ): PersistedTabChatRestoreMetadata | undefined {
@@ -606,7 +631,10 @@ export function projectNativeTabSessionSnapshot(
       ?.map((favicon) => typeof favicon === 'string' ? favicon : '')
       .filter(Boolean)
     const favicons = productTab?.favicons?.length ? productTab.favicons : nativeFavicons
-    const metadata = productTab?.metadata !== undefined ? productTab.metadata : state.metadata
+    const metadata = metadataWithNativePersistentTabIdentity(
+      productTab?.metadata,
+      state.metadata,
+    )
     return {
       tabId: state.id,
       url: state.url as string,
