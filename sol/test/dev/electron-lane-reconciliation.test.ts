@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -21,6 +21,8 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
     const features = join(root, 'features')
     const feature = join(features, 'feature--example')
     const current = join(root, 'electron-current')
+    const fakeIde = join(root, 'fake-ide.sh')
+    const ideCapture = join(root, 'opened-path.txt')
 
     mkdirSync(seed, { recursive: true })
     git(root, 'init', '--bare', origin)
@@ -42,6 +44,9 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
     git(join(feature, 'src'), 'clone', '--branch', 'stable', origin, 'electron')
     git(join(feature, 'src', 'electron'), 'switch', '-c', 'feature/example')
 
+    writeFileSync(fakeIde, '#!/bin/sh\nprintf "%s" "$1" > "$ELECTRON_IDE_CAPTURE"\n')
+    chmodSync(fakeIde, 0o755)
+
     symlinkSync(join(root, 'missing-lane'), current)
     const env = {
       ...process.env,
@@ -49,8 +54,12 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
       ELECTRON_FEATURE_LANES_ROOT: features,
       ELECTRON_LANES_ROOT: root,
       ELECTRON_STABLE_ROOT: stable,
+      ELECTRON_IDE_CAPTURE: ideCapture,
+      ELECTRON_LANE_IDE: fakeIde,
+      EDITOR: '/bin/false',
       FORMAT: 'json',
       NO_COLOR: '1',
+      VISUAL: '/bin/false',
     }
     const output = execFileSync(process.execPath, [controller, 'status'], {
       cwd: repoRoot,
@@ -70,6 +79,20 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
     assert.match(state.lanes[1].sourceFingerprint, /^v1:/)
     assert.equal(realpathSync(state.lanes[1].gitWorktree), realpathSync(join(feature, 'src', 'electron')))
     assert.ok(state.lanes[1].gitDir)
+
+    const sourcePath = execFileSync(process.execPath, [controller, 'path', 'feature/example'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    assert.equal(sourcePath, realpathSync(join(feature, 'src', 'electron')))
+    execFileSync(process.execPath, [controller, 'open', 'feature/example'], {
+      cwd: repoRoot,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    assert.equal(readFileSync(ideCapture, 'utf8'), realpathSync(join(feature, 'src', 'electron')))
 
     git(join(feature, 'src', 'electron'), 'config', 'user.name', 'Electron Lane Test')
     git(join(feature, 'src', 'electron'), 'config', 'user.email', 'electron-lane-test@example.com')

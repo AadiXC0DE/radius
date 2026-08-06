@@ -20,6 +20,9 @@ test('make electron is the complete Electron development CLI', () => {
   assert.match(electronLanes, /make electron ACTION=run \[NAME=feature\/foo\]/)
   assert.match(electronLanes, /make electron ACTION=status FORMAT=json/)
   assert.match(electronLanes, /make electron ACTION=sync/)
+  assert.match(electronLanes, /make electron ACTION=open \[NAME=feature\/foo\]/)
+  assert.match(electronLanes, /make -s electron ACTION=path \[NAME=feature\/foo\]/)
+  assert.match(electronLanes, /make electron ACTION=doctor \[FORMAT=json\]/)
 })
 
 test('one command creates, builds, and launches an Electron feature branch with Sol', () => {
@@ -49,10 +52,24 @@ test('the interactive dashboard can build if needed and launch Sol', () => {
 
 test('the dashboard distinguishes creating a lane from selecting one', () => {
   assert.match(electronLanes, /menuAction\('＋', 'Create feature lane'/)
-  assert.match(electronLanes, /\.\.\.lanes\.map\(\(lane\) => \(\{/)
-  assert.match(electronLanes, /value: \{ action: 'select-lane', root: lane\.root \}/)
+  assert.match(electronLanes, /menuAction\('◎', 'Select existing lane'/)
+  assert.match(electronLanes, /chooseLane\('Select existing Electron lane:'/)
   assert.doesNotMatch(electronLanes, /New or existing feature lane/)
   assert.doesNotMatch(electronLanes, /Change current lane/)
+})
+
+test('dashboard and agent commands share source-path and IDE resolution', () => {
+  assert.match(electronLanes, /menuSection\('Run & develop'\)/)
+  assert.match(electronLanes, /menuAction\('↗', 'Open Electron source in IDE'/)
+  assert.match(electronLanes, /menuAction\('□', 'Copy Electron source path'/)
+  assert.match(electronLanes, /menuAction\('↻', 'Sync current lane'/)
+  assert.match(electronLanes, /menuAction\('⌫', 'Remove merged lane'/)
+  assert.match(electronLanes, /menuAction\('✓', 'Doctor \/ environment status'/)
+  assert.match(electronLanes, /function resolveLaneRoot\(name = ''\)/)
+  assert.match(electronLanes, /\['ELECTRON_LANE_IDE', process\.env\.ELECTRON_LANE_IDE\][\s\S]*\['VISUAL', process\.env\.VISUAL\][\s\S]*\['EDITOR', process\.env\.EDITOR\]/)
+  assert.match(electronLanes, /\['cursor', 'code', 'zed'\]/)
+  assert.match(electronLanes, /command === 'open'[\s\S]*openElectronSource\(resolveLaneRoot\(argument\)\)/)
+  assert.match(electronLanes, /command === 'path'[\s\S]*electronSourcePath\(resolveLaneRoot\(argument\)\)/)
 })
 
 test('lane state is reconciled from Git and one build receipt', () => {
