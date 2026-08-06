@@ -50,12 +50,19 @@ const electronHeadersVersion =
   process.env.npm_config_target ||
   electronPackage.electronUpstream ||
   electronPackageVersion
+const electronHeadersArtifactVersion =
+  process.env.SOL_ELECTRON_HEADERS_ARTIFACT_VERSION ||
+  electronPackageVersion
 const electronHeadersDistUrl =
   process.env.SOL_ELECTRON_HEADERS_DIST_URL ||
   process.env.npm_config_disturl ||
   process.env.npm_config_dist_url ||
   process.env.npm_config_electron_mirror ||
-  'https://electron.example.invalid'
+  electronPackage.releaseKitElectronMirror
+if (!electronHeadersDistUrl) {
+  console.error('[native] Electron package does not declare a releaseKitElectronMirror.')
+  process.exit(1)
+}
 let electronHeadersTarball = process.env.SOL_ELECTRON_HEADERS_TARBALL || ''
 
 const forceRebuild = process.env.SOL_FORCE_REBUILD_NATIVE === '1'
@@ -271,8 +278,8 @@ async function ensureElectronHeadersTarball() {
   if (!/^https?:\/\//.test(electronHeadersDistUrl)) return
 
   const baseUrl = electronHeadersDistUrl.replace(/\/+$/, '')
-  const filename = `node-v${electronHeadersVersion}-headers.tar.gz`
-  const versionDir = `v${electronHeadersVersion}`
+  const filename = `node-v${electronHeadersArtifactVersion}-headers.tar.gz`
+  const versionDir = `v${electronHeadersArtifactVersion}`
   const cacheDir = path.join(homedir(), 'Library', 'Caches', 'sol-electron-headers', versionDir)
   const tarballPath = path.join(cacheDir, filename)
   const shasumsUrl = `${baseUrl}/${versionDir}/SHASUMS256.txt`
