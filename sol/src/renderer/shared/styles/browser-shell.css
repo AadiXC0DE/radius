@@ -1438,6 +1438,15 @@ html, body, #app {
   text-overflow: ellipsis;
 }
 
+.browser-bookmarks-bar__folder-chevron {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  margin-left: -2px;
+  color: var(--theme-fg-muted);
+  stroke-width: 1.8;
+}
+
 .browser-bookmarks-bar__rename-input,
 .browser-bookmarks-bar__overflow-rename-input {
   min-width: 0;
@@ -1543,159 +1552,6 @@ html, body, #app {
   overflow: hidden;
   visibility: hidden;
   pointer-events: none;
-}
-
-.browser-bookmark-address-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 125;
-  width: min(348px, calc(100vw - 48px));
-  max-width: calc(100vw - 48px);
-  height: fit-content;
-  max-height: calc(100vh - 48px);
-  margin: auto;
-  padding: 24px 24px 18px;
-  border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 80%, rgba(0, 0, 0, 0.14));
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--theme-surface-panel) 94%, white);
-  color: var(--theme-fg-primary);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-}
-
-.browser-bookmark-address-modal::backdrop {
-  background: rgba(0, 0, 0, 0.36);
-}
-
-:root.dark .browser-bookmark-address-modal,
-:root[data-theme='dark'] .browser-bookmark-address-modal,
-.dark .browser-bookmark-address-modal {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(28, 29, 32, 0.98);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
-}
-
-.browser-bookmark-address-modal-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  margin-bottom: 12px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--theme-surface-input) 82%, white);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
-}
-
-:root.dark .browser-bookmark-address-modal-icon,
-:root[data-theme='dark'] .browser-bookmark-address-modal-icon,
-.dark .browser-bookmark-address-modal-icon {
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: none;
-}
-
-.browser-bookmark-address-modal h2 {
-  margin: 0 0 10px;
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.2;
-}
-
-.browser-bookmark-address-modal-input {
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  border: 2px solid #4a95ff;
-  border-radius: 7px;
-  outline: 0;
-  background: color-mix(in srgb, var(--theme-surface-input) 86%, white);
-  color: var(--theme-fg-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.2;
-}
-
-:root.dark .browser-bookmark-address-modal-input,
-:root[data-theme='dark'] .browser-bookmark-address-modal-input,
-.dark .browser-bookmark-address-modal-input {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.browser-bookmark-address-modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 22px;
-}
-
-.browser-bookmark-address-modal-secondary,
-.browser-bookmark-address-modal-primary {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: 32px;
-  gap: 7px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 9px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.browser-bookmark-address-modal-secondary {
-  background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
-  color: var(--theme-fg-primary);
-}
-
-.browser-bookmark-address-modal-primary {
-  background: #1e1e22;
-  color: #ffffff;
-}
-
-:root.dark .browser-bookmark-address-modal-primary,
-:root[data-theme='dark'] .browser-bookmark-address-modal-primary,
-.dark .browser-bookmark-address-modal-primary {
-  background: #f8fafc;
-  color: #111827;
-}
-
-.browser-bookmark-address-modal-primary:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.browser-bookmark-address-modal-secondary kbd {
-  min-width: 24px;
-  padding: 2px 5px 1px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--theme-surface-panel) 82%, white);
-  color: inherit;
-  font: inherit;
-  font-size: 10px;
-  font-weight: 650;
-  line-height: 1;
-  opacity: 0.48;
-  text-align: center;
-}
-
-:root.dark .browser-bookmark-address-modal-secondary kbd,
-:root[data-theme='dark'] .browser-bookmark-address-modal-secondary kbd,
-.dark .browser-bookmark-address-modal-secondary kbd {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.browser-bookmark-address-modal-return-glyph {
-  margin-left: 3px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
-  opacity: 0.72;
 }
 
 .browser-nav-arrow-button {

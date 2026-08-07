@@ -5,27 +5,16 @@ import {
   type BookmarkPopoverShowResponse,
 } from '@shared/bookmarks/contracts'
 import { isBookmarkableUrl } from '@renderer/features/bookmarks/lib/url'
+import {
+  collectBookmarkFolderEntries,
+  ROOT_BOOKMARKS_BAR_ID,
+  type BookmarkNode,
+} from '@renderer/features/bookmarks/lib/bookmark-tree'
 
 // Permanent bookmark-node ids preserved at the cv.bookmarks Mojo
 // boundary (see CONTENTVIEW-CAPABILITY-MATRIX.md). We rely on these
 // being stable so we don't have to walk the whole tree every time we
 // need a default parent folder.
-const ROOT_BOOKMARKS_BAR_ID = '1'
-const ROOT_OTHER_BOOKMARKS_ID = '2'
-const ROOT_MOBILE_BOOKMARKS_ID = '3'
-
-// Local mirror of the BookmarkNode shape from
-// src/electron/lib/renderer/content-view/content-view-bookmarks.ts. The
-// ambient ContentViewElement type references ContentViewBookmarkNode but
-// the d.ts never defines it, so we describe the bits we touch here.
-type BookmarkNode = {
-  id: string
-  parentId?: string
-  url?: string
-  title: string
-  children?: BookmarkNode[]
-}
-
 // Lightweight mirror of the BookmarksNamespace surface we actually use.
 // Cast at the access site since the ambient declaration lacks fields.
 type BookmarksNamespaceLike = {
@@ -264,46 +253,14 @@ export function useBookmarkState(
 async function collectFolderEntries(
   ns: BookmarksNamespaceLike,
 ): Promise<BookmarkPopoverFolderEntry[]> {
-  // Flat list per the v1 plan: roots "1" Bookmarks Bar + "2" Other
-  // Bookmarks, plus their direct folder children. Mobile ("3") and URL
-  // nodes everywhere are skipped.
-  const entries: BookmarkPopoverFolderEntry[] = []
   let tree: BookmarkNode[]
   try {
     tree = await ns.getTree()
   } catch (error) {
     console.warn('[browser-shell] cv.bookmarks.getTree failed', error)
-    return entries
+    return []
   }
-
-  // The tree may be rooted at "0" with [bar, other, mobile] as children,
-  // OR returned as the root array `[bar, other, mobile]` directly. Walk
-  // both shapes.
-  const tops: BookmarkNode[] = []
-  for (const node of tree) {
-    if (node.id === '0' && Array.isArray(node.children)) {
-      tops.push(...node.children)
-    } else {
-      tops.push(node)
-    }
-  }
-
-  const orderedRootIds = [ROOT_BOOKMARKS_BAR_ID, ROOT_OTHER_BOOKMARKS_ID]
-  for (const rootId of orderedRootIds) {
-    const root = tops.find((node) => node.id === rootId)
-    if (!root) continue
-    entries.push({
-      id: root.id,
-      title: rootId === ROOT_BOOKMARKS_BAR_ID ? 'Bookmarks Bar' : 'Other Bookmarks',
-    })
-    for (const child of root.children ?? []) {
-      if (typeof child.url === 'string' && child.url.length > 0) continue
-      if (child.id === ROOT_MOBILE_BOOKMARKS_ID) continue
-      entries.push({ id: child.id, title: child.title || 'Untitled folder' })
-    }
-  }
-
-  return entries
+  return collectBookmarkFolderEntries(tree)
 }
 
 async function moveBookmark(

@@ -1,16 +1,10 @@
 import * as React from 'react'
 
-import type { BookmarkBarItem } from '@renderer/features/bookmarks/components/bookmarks-bar'
-
-const ROOT_BOOKMARKS_BAR_ID = '1'
-
-type BookmarkNode = {
-  id: string
-  parentId?: string
-  url?: string
-  title: string
-  children?: BookmarkNode[]
-}
+import {
+  buildBookmarksBarItems,
+  type BookmarkBarItem,
+  type BookmarkNode,
+} from '@renderer/features/bookmarks/lib/bookmark-tree'
 
 type BookmarksNamespaceLike = {
   getTree: () => Promise<BookmarkNode[]>
@@ -34,71 +28,8 @@ function getBookmarksNamespace(host: BookmarksHost | null): BookmarksNamespaceLi
   return host?.bookmarks ?? null
 }
 
-function getBookmarkFaviconUrl(url: string): string | undefined {
-  try {
-    const parsedUrl = new URL(url)
-    return `${parsedUrl.origin}/favicon.ico`
-  } catch {
-    return undefined
-  }
-}
-
-function getTopLevelBookmarkRoots(tree: BookmarkNode[]): BookmarkNode[] {
-  const roots: BookmarkNode[] = []
-  for (const node of tree) {
-    if (node.id === '0' && Array.isArray(node.children)) {
-      roots.push(...node.children)
-    } else {
-      roots.push(node)
-    }
-  }
-  return roots
-}
-
-function findBookmarksBarRoot(tree: BookmarkNode[]): BookmarkNode | null {
-  const roots = getTopLevelBookmarkRoots(tree)
-  return (
-    roots.find((node) => node.id === ROOT_BOOKMARKS_BAR_ID) ??
-    roots.find((node) => /bookmark/i.test(node.title || '')) ??
-    null
-  )
-}
-
-function collectBookmarkItems(
-  node: BookmarkNode,
-  folderPath: string[],
-  output: BookmarkBarItem[],
-): void {
-  if (typeof node.url === 'string' && node.url.trim()) {
-    const url = node.url.trim()
-    output.push({
-      id: node.id,
-      title: node.title?.trim() || url,
-      url,
-      faviconUrl: getBookmarkFaviconUrl(url),
-      folderTitle: folderPath.at(-1),
-    })
-    return
-  }
-
-  const nextFolderPath = node.title?.trim() ? [...folderPath, node.title.trim()] : folderPath
-  for (const child of node.children ?? []) {
-    collectBookmarkItems(child, nextFolderPath, output)
-  }
-}
-
 function buildBookmarksBarState(tree: BookmarkNode[]): BookmarksBarState {
-  const root = findBookmarksBarRoot(tree)
-  if (!root) {
-    return { items: [] }
-  }
-
-  const items: BookmarkBarItem[] = []
-  for (const child of root.children ?? []) {
-    collectBookmarkItems(child, [root.title || 'Bookmarks Bar'], items)
-  }
-
-  return { items }
+  return { items: buildBookmarksBarItems(tree) }
 }
 
 export function useBookmarksBarItems(host: BookmarksHost | null): BookmarksBarState {

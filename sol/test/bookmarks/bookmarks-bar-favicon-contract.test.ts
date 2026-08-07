@@ -17,7 +17,7 @@ test('bookmarks bar resolves favicons through saved page favicon storage', async
   assert.match(browserTopBarSource, /faviconSource=\{webContents\}/)
 })
 
-test('bookmarks bar exposes link-only context actions', async () => {
+test('bookmarks bar exposes bookmark and folder context actions', async () => {
   const bookmarksBarSource = await readFile(
     new URL('../../src/renderer/features/bookmarks/components/bookmarks-bar.tsx', import.meta.url),
     'utf8',
@@ -30,19 +30,56 @@ test('bookmarks bar exposes link-only context actions', async () => {
     new URL('../../src/main/features/bookmarks/bookmark-overflow-menu.ts', import.meta.url),
     'utf8',
   )
+  const folderMenuSource = await readFile(
+    new URL('../../src/main/features/bookmarks/bookmark-folder-menu.ts', import.meta.url),
+    'utf8',
+  )
+  const nativeDialogSource = await readFile(
+    new URL(
+      '../../native/macos-worktree-delete-dialog/src/worktree_delete_dialog_bridge.mm',
+      import.meta.url,
+    ),
+    'utf8',
+  )
 
   assert.match(bookmarksBarSource, /showBookmarkContextMenu/)
-  assert.match(bookmarksBarSource, /setRenaming\(\{ bookmark, value: bookmarkTitle\(bookmark\) \}\)/)
-  assert.match(bookmarksBarSource, /setAddressDialog\(\{ bookmark, value: bookmark\.url \}\)/)
-  assert.match(bookmarksBarSource, /bookmarksNamespace\?\.remove\(bookmark\.id\)/)
+  assert.match(bookmarksBarSource, /setRenaming\(\{ item, value: itemTitle\(item\) \}\)/)
+  assert.match(bookmarksBarSource, /if \(item\.type !== 'bookmark'\) return/)
+  assert.match(bookmarksBarSource, /showBookmarkAddressDialog\(\{ url: item\.url \}\)/)
+  assert.match(bookmarksBarSource, /move-to-other-bookmarks/)
+  assert.match(bookmarksBarSource, /showBookmarkNewFolderDialog\(\)/)
+  assert.match(bookmarksBarSource, /parentId: ROOT_BOOKMARKS_BAR_ID/)
+  assert.match(bookmarksBarSource, /onOpenUrl\('chrome:\/\/bookmarks'\)/)
+  assert.doesNotMatch(bookmarksBarSource, /<dialog/)
+  assert.match(bookmarksBarSource, /bookmarksNamespace\.remove\(item\.id\)/)
+  assert.match(bookmarksBarSource, /showBookmarkFolderMenu/)
+  assert.match(bookmarksBarSource, /ensureSavedPageFaviconDataUri\([\s\S]*item\.url,[\s\S]*faviconSource,[\s\S]*16/)
+  assert.match(bookmarksBarSource, /faviconUrl,/)
+  assert.match(bookmarksBarSource, /browser-bookmarks-bar__folder-chevron/)
+  assert.match(folderMenuSource, /submenu: children\.length > 0/)
+  assert.match(folderMenuSource, /nativeImage\.createFromDataURL/)
+  assert.match(folderMenuSource, /label: 'Manage Bookmarks\.\.\.'/)
   assert.match(bookmarkMenuSource, /label: 'Rename\.\.\.'/)
   assert.match(bookmarkMenuSource, /label: 'Edit Address\.\.\.'/)
+  assert.match(bookmarkMenuSource, /kind === 'bookmark'/)
+  assert.match(bookmarkMenuSource, /label: 'Move To'/)
+  assert.match(bookmarkMenuSource, /label: 'Other Bookmarks'/)
+  assert.match(bookmarkMenuSource, /label: 'New Folder\.\.\.'/)
   assert.match(bookmarkMenuSource, /label: 'Delete'/)
-  assert.doesNotMatch(bookmarkMenuSource, /Move To/)
-  assert.doesNotMatch(bookmarkMenuSource, /Manage Bookmarks/)
+  assert.match(bookmarkMenuSource, /label: 'Manage Bookmarks\.\.\.'/)
   assert.match(mainBookmarksSource, /BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL/)
+  assert.match(mainBookmarksSource, /dialogStyle: 'bookmark-address'/)
+  assert.match(mainBookmarksSource, /title: 'New Folder'/)
+  assert.match(mainBookmarksSource, /placeholder: 'Enter a title\.\.\.'/)
+  assert.match(nativeDialogSource, /BuildBookmarkAddressCard/)
+  assert.match(nativeDialogSource, /BSBookmarkAddressCancelButton/)
+  assert.match(nativeDialogSource, /NSString\* shortcut = @"esc"/)
+  assert.match(nativeDialogSource, /session\.dismissesOnOutsideClick = NO/)
+  assert.match(nativeDialogSource, /ColorRGB\(74, 149, 255\)/)
   assert.match(bookmarkMenuSource, /label: 'Show Bookmarks Bar'/)
   assert.match(bookmarkMenuSource, /label: 'On New Tab Only'/)
+  assert.match(bookmarkMenuSource, /label: 'New Folder\.\.\.'/)
+  assert.match(bookmarkMenuSource, /label: 'Manage Bookmarks\.\.\.'/)
 })
 
 test('bookmarks bar visibility is driven by settings and bar context menu', async () => {
@@ -82,5 +119,7 @@ test('bookmarks bar visibility is driven by settings and bar context menu', asyn
   assert.match(cellTopBarSource, /bookmarkBarVisibility=\{bookmarkBarVisibility\}/)
   assert.match(browserTopBarSource, /visibility=\{bookmarkBarVisibility\}/)
   assert.match(bookmarksBarSource, /showBookmarkBarContextMenu/)
+  assert.match(bookmarksBarSource, /result\.action === 'new-folder'/)
+  assert.match(bookmarksBarSource, /result\.action === 'manage-bookmarks'/)
   assert.match(bookmarksBarSource, /updateSettingsPreferences\(\{\s*bookmarkBarVisibility: result\.visibility,/)
 })

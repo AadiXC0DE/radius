@@ -136,10 +136,15 @@ import type {
   TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import type {
+  BookmarkAddressDialogShowRequest,
+  BookmarkAddressDialogShowResponse,
   BookmarkBarContextMenuShowRequest,
   BookmarkBarContextMenuShowResponse,
   BookmarkContextMenuShowRequest,
   BookmarkContextMenuShowResponse,
+  BookmarkFolderMenuShowRequest,
+  BookmarkFolderMenuShowResponse,
+  BookmarkNewFolderDialogShowResponse,
   BookmarkOverflowMenuShowRequest,
   BookmarkOverflowMenuShowResponse,
   BookmarkPopoverHideRequest,
@@ -2118,9 +2123,16 @@ declare global {
       showBookmarkContextMenu: (
         request: BookmarkContextMenuShowRequest,
       ) => Promise<BookmarkContextMenuShowResponse>
+      showBookmarkAddressDialog: (
+        request: BookmarkAddressDialogShowRequest,
+      ) => Promise<BookmarkAddressDialogShowResponse>
+      showBookmarkNewFolderDialog: () => Promise<BookmarkNewFolderDialogShowResponse>
       showBookmarkBarContextMenu: (
         request: BookmarkBarContextMenuShowRequest,
       ) => Promise<BookmarkBarContextMenuShowResponse>
+      showBookmarkFolderMenu: (
+        request: BookmarkFolderMenuShowRequest,
+      ) => Promise<BookmarkFolderMenuShowResponse>
       showBookmarkOverflowMenu: (
         request: BookmarkOverflowMenuShowRequest,
       ) => Promise<BookmarkOverflowMenuShowResponse>

@@ -126,6 +126,7 @@ export function showBookmarkContextMenuAt(
   sourceWindow: BrowserWindow,
   x: number,
   y: number,
+  kind: 'bookmark' | 'folder' = 'bookmark',
 ): Promise<BookmarkContextMenuShowResponse> {
   return new Promise<BookmarkContextMenuShowResponse>((resolve) => {
     const resolveAction = (action: BookmarkContextMenuAction) => resolve({ action })
@@ -134,14 +135,33 @@ export function showBookmarkContextMenuAt(
         label: 'Rename...',
         click: () => resolveAction('rename'),
       },
-      {
+      ...(kind === 'bookmark' ? [{
         label: 'Edit Address...',
         click: () => resolveAction('edit-address'),
+      } satisfies MenuItemConstructorOptions] : []),
+      {
+        label: 'Move To',
+        submenu: [
+          {
+            label: 'Other Bookmarks',
+            click: () => resolveAction('move-to-other-bookmarks'),
+          },
+          { type: 'separator' },
+          {
+            label: 'New Folder...',
+            click: () => resolveAction('new-folder'),
+          },
+        ],
       },
       { type: 'separator' },
       {
         label: 'Delete',
         click: () => resolveAction('delete'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Manage Bookmarks...',
+        click: () => resolveAction('manage-bookmarks'),
       },
     ]
     const menu = Menu.buildFromTemplate(items)
@@ -175,12 +195,21 @@ export function showBookmarkBarContextMenuAt(
     ]
     const menu = Menu.buildFromTemplate([
       {
+        label: 'New Folder...',
+        click: () => resolve({ action: 'new-folder', visibility: null }),
+      },
+      {
+        label: 'Manage Bookmarks...',
+        click: () => resolve({ action: 'manage-bookmarks', visibility: null }),
+      },
+      { type: 'separator' },
+      {
         label: 'Show Bookmarks Bar',
         submenu: options.map((option) => ({
           label: option.label,
           type: 'radio',
           checked: option.visibility === currentVisibility,
-          click: () => resolve({ visibility: option.visibility }),
+          click: () => resolve({ action: null, visibility: option.visibility }),
         })),
       },
     ])
@@ -189,7 +218,7 @@ export function showBookmarkBarContextMenuAt(
       window: sourceWindow,
       x,
       y,
-      callback: () => resolve({ visibility: null }),
+      callback: () => resolve({ action: null, visibility: null }),
     })
   })
 }

@@ -22,6 +22,7 @@ export type WorktreeCreateDialogPayload = WorktreeDeleteDialogPayload & {
   validationMessage?: string
   placeholder?: string
   allowEmptyValue?: boolean
+  dialogStyle?: 'bookmark-address'
 }
 
 export type WorktreeCreateDialogResult =
