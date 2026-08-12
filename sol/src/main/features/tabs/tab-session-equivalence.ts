@@ -1,7 +1,5 @@
 import type { BrowserShellProfileTabSessionSnapshot } from '@shared/tabs/tab-session'
 
-export type TabSessionReadMode = 'legacy' | 'shadow' | 'bridge'
-
 export type TabSessionSnapshotSummary = {
   revision: number | null
   windowCount: number
@@ -15,33 +13,18 @@ export type TabSessionSnapshotSummary = {
 
 export type TabSessionSnapshotDivergence = {
   path: string
-  nativeValue: unknown
-  legacyValue: unknown
+  actualValue: unknown
+  expectedValue: unknown
 }
 
 export type TabSessionSnapshotComparison = {
   equivalent: boolean
   divergences: TabSessionSnapshotDivergence[]
-  nativeSummary: TabSessionSnapshotSummary
-  legacySummary: TabSessionSnapshotSummary
-}
-
-export type TabSessionReadSelection = {
-  snapshot: BrowserShellProfileTabSessionSnapshot | null
-  source: 'legacy' | 'native' | 'none'
-  fallback: boolean
-  trigger: string | null
-  comparison: TabSessionSnapshotComparison | null
+  actualSummary: TabSessionSnapshotSummary
+  expectedSummary: TabSessionSnapshotSummary
 }
 
 const MAX_DIVERGENCES = 32
-
-export function resolveTabSessionReadMode(
-  value = process.env['SOL_TAB_SESSION_READ_MODE'],
-): TabSessionReadMode {
-  if (value === 'legacy' || value === 'shadow' || value === 'bridge') return value
-  return 'bridge'
-}
 
 function comparableValue(value: unknown, key = ''): unknown {
   if (key === 'updatedAt') return undefined
@@ -67,42 +50,42 @@ function comparableValue(value: unknown, key = ''): unknown {
 }
 
 function collectDivergences(
-  nativeValue: unknown,
-  legacyValue: unknown,
+  actualValue: unknown,
+  expectedValue: unknown,
   path: string,
   divergences: TabSessionSnapshotDivergence[],
 ): void {
   if (divergences.length >= MAX_DIVERGENCES) return
-  if (Object.is(nativeValue, legacyValue)) return
+  if (Object.is(actualValue, expectedValue)) return
 
-  if (Array.isArray(nativeValue) && Array.isArray(legacyValue)) {
-    if (nativeValue.length !== legacyValue.length) {
+  if (Array.isArray(actualValue) && Array.isArray(expectedValue)) {
+    if (actualValue.length !== expectedValue.length) {
       divergences.push({
         path: `${path}.length`,
-        nativeValue: nativeValue.length,
-        legacyValue: legacyValue.length,
+        actualValue: actualValue.length,
+        expectedValue: expectedValue.length,
       })
     }
-    const length = Math.min(nativeValue.length, legacyValue.length)
+    const length = Math.min(actualValue.length, expectedValue.length)
     for (let index = 0; index < length && divergences.length < MAX_DIVERGENCES; index += 1) {
-      collectDivergences(nativeValue[index], legacyValue[index], `${path}[${index}]`, divergences)
+      collectDivergences(actualValue[index], expectedValue[index], `${path}[${index}]`, divergences)
     }
     return
   }
 
   if (
-    nativeValue &&
-    legacyValue &&
-    typeof nativeValue === 'object' &&
-    typeof legacyValue === 'object'
+    actualValue &&
+    expectedValue &&
+    typeof actualValue === 'object' &&
+    typeof expectedValue === 'object'
   ) {
-    const nativeRecord = nativeValue as Record<string, unknown>
-    const legacyRecord = legacyValue as Record<string, unknown>
-    const keys = new Set([...Object.keys(nativeRecord), ...Object.keys(legacyRecord)])
+    const actualRecord = actualValue as Record<string, unknown>
+    const expectedRecord = expectedValue as Record<string, unknown>
+    const keys = new Set([...Object.keys(actualRecord), ...Object.keys(expectedRecord)])
     for (const key of [...keys].sort()) {
       collectDivergences(
-        nativeRecord[key],
-        legacyRecord[key],
+        actualRecord[key],
+        expectedRecord[key],
         `${path}.${key}`,
         divergences,
       )
@@ -111,7 +94,7 @@ function collectDivergences(
     return
   }
 
-  divergences.push({ path, nativeValue, legacyValue })
+  divergences.push({ path, actualValue, expectedValue })
 }
 
 function splitCount(value: unknown): number {
@@ -149,93 +132,20 @@ export function summarizeTabSessionSnapshot(
 }
 
 export function compareTabSessionSnapshots(
-  nativeSnapshot: BrowserShellProfileTabSessionSnapshot,
-  legacySnapshot: BrowserShellProfileTabSessionSnapshot,
+  actualSnapshot: BrowserShellProfileTabSessionSnapshot,
+  expectedSnapshot: BrowserShellProfileTabSessionSnapshot,
 ): TabSessionSnapshotComparison {
   const divergences: TabSessionSnapshotDivergence[] = []
   collectDivergences(
-    comparableValue(nativeSnapshot),
-    comparableValue(legacySnapshot),
+    comparableValue(actualSnapshot),
+    comparableValue(expectedSnapshot),
     '$',
     divergences,
   )
   return {
     equivalent: divergences.length === 0,
     divergences,
-    nativeSummary: summarizeTabSessionSnapshot(nativeSnapshot),
-    legacySummary: summarizeTabSessionSnapshot(legacySnapshot),
+    actualSummary: summarizeTabSessionSnapshot(actualSnapshot),
+    expectedSummary: summarizeTabSessionSnapshot(expectedSnapshot),
   }
-}
-
-export function selectTabSessionRead(input: {
-  mode: TabSessionReadMode
-  nativeSnapshot: BrowserShellProfileTabSessionSnapshot | null
-  legacySnapshot: BrowserShellProfileTabSessionSnapshot | null
-}): TabSessionReadSelection {
-  const { legacySnapshot, mode, nativeSnapshot } = input
-  const comparison = nativeSnapshot && legacySnapshot
-    ? compareTabSessionSnapshots(nativeSnapshot, legacySnapshot)
-    : null
-
-  if (mode === 'legacy' || mode === 'shadow') {
-    if (legacySnapshot) {
-      return {
-        snapshot: legacySnapshot,
-        source: 'legacy',
-        fallback: false,
-        trigger: mode === 'shadow' && comparison && !comparison.equivalent
-          ? 'shadow-divergence'
-          : null,
-        comparison,
-      }
-    }
-    if (nativeSnapshot) {
-      return {
-        snapshot: nativeSnapshot,
-        source: 'native',
-        fallback: true,
-        trigger: 'legacy-snapshot-missing',
-        comparison,
-      }
-    }
-    return { snapshot: null, source: 'none', fallback: false, trigger: null, comparison }
-  }
-
-  if (nativeSnapshot && legacySnapshot) {
-    if (comparison?.equivalent) {
-      return {
-        snapshot: nativeSnapshot,
-        source: 'native',
-        fallback: false,
-        trigger: null,
-        comparison,
-      }
-    }
-    return {
-      snapshot: legacySnapshot,
-      source: 'legacy',
-      fallback: true,
-      trigger: 'snapshot-divergence',
-      comparison,
-    }
-  }
-  if (nativeSnapshot) {
-    return {
-      snapshot: nativeSnapshot,
-      source: 'native',
-      fallback: false,
-      trigger: 'legacy-snapshot-missing',
-      comparison,
-    }
-  }
-  if (legacySnapshot) {
-    return {
-      snapshot: legacySnapshot,
-      source: 'legacy',
-      fallback: false,
-      trigger: 'native-snapshot-missing',
-      comparison,
-    }
-  }
-  return { snapshot: null, source: 'none', fallback: false, trigger: null, comparison }
 }

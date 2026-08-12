@@ -15,7 +15,7 @@ async function readRuntimeSource(): Promise<string> {
 test('closing the last tab opens a replacement new tab instead of closing the window', async () => {
   const source = await readRuntimeSource()
   const lastTabCloseBranch = source.match(
-    /if \(allTabs\.length <= 1\) \{(?<body>[\s\S]*?)\n\s*\}\n\n\s*const index = allTabs\.findIndex/,
+    /if \(orderedTabIdsBeforeClose\.length <= 1\) \{(?<body>[\s\S]*?)\n\s*\}\n\n\s*const index = orderedTabIdsBeforeClose\.indexOf/,
   )?.groups?.body
 
   assert.ok(lastTabCloseBranch, 'expected closeTab to have an explicit last-tab branch')
@@ -24,38 +24,24 @@ test('closing the last tab opens a replacement new tab instead of closing the wi
   )?.groups?.body
 
   assert.ok(replacementTabBranch, 'expected last-tab replacement branch after closeWindowOnLastTab guard')
-  assert.match(replacementTabBranch, /const closeResult = await requestNativeClose\(onlyTab\)/)
-  assert.match(replacementTabBranch, /if \(!closeResult\) return false/)
+  assert.match(replacementTabBranch, /const closeOutcome = await workspaceModel\.closeActiveTab\(\{/)
+  assert.match(replacementTabBranch, /closeWindowOnLastTab,/)
+  assert.match(replacementTabBranch, /workspaceSnapshot: closeOutcome\.snapshot/)
   assert.match(replacementTabBranch, /const existingReplacement = manager\.list\(\)\[0\] \?\? null/)
-  assert.match(replacementTabBranch, /const replacementTabId = existingReplacement\?\.id \?\? await createTab\(undefined, true\)/)
-  assert.match(replacementTabBranch, /setActiveTabId\(replacementTabId\)/)
-  assert.match(replacementTabBranch, /autoLastTabReplacementIdRef\.current = replacementTabId/)
-  assert.match(replacementTabBranch, /tabSlotsFromTabIds\(\n\s+manager\.list\(\)\.map\(\(handle\) => handle\.id\),\n\s+replacementTabId,\n\s+removeTabFromSlots\(tabSlotsRef\.current, tabId\)\.state,/)
-  assert.match(replacementTabBranch, /syncTabs\(\{\}, replacementTabId\)/)
-  assert.doesNotMatch(replacementTabBranch, /manager\.close\(onlyTab\)/)
-  assert.doesNotMatch(replacementTabBranch, /window\.close\(\)/)
+  assert.match(replacementTabBranch, /createOrAdoptActiveTab\(undefined, \{ source: 'last-tab-replacement' \}\)/)
+  assert.match(replacementTabBranch, /workspaceModel\.markAutoLastTabReplacement\(replacementTabId\)/)
+  assert.doesNotMatch(replacementTabBranch, /requestNativeClose/)
+  assert.doesNotMatch(replacementTabBranch, /autoLastTabReplacementIdRef/)
 })
 
 test('closing the untouched auto-opened last-tab replacement closes the window', async () => {
-  const source = await readRuntimeSource()
-  const lastTabCloseBranch = source.match(
-    /if \(allTabs\.length <= 1\) \{(?<body>[\s\S]*?)\n\s*\}\n\n\s*const index = allTabs\.findIndex/,
-  )?.groups?.body
-
-  assert.ok(lastTabCloseBranch, 'expected closeTab to have an explicit last-tab branch')
-  const autoReplacementCloseBranch = lastTabCloseBranch.match(
-    /const shouldCloseWindowForAutoReplacement = autoLastTabReplacementIdRef\.current === tabId(?<body>[\s\S]*?)\n\s*if \(closeWindowOnLastTab\)/,
-  )?.groups?.body
-
-  assert.ok(autoReplacementCloseBranch, 'expected auto replacement close branch before generic last-tab handling')
-  assert.match(autoReplacementCloseBranch, /if \(shouldCloseWindowForAutoReplacement\) \{/)
-  assert.match(autoReplacementCloseBranch, /lastTabWindowCloseInFlightRef\.current = true/)
-  assert.match(autoReplacementCloseBranch, /const closeResult = await requestNativeClose\(onlyTab\)/)
-  assert.match(autoReplacementCloseBranch, /if \(!closeResult\) \{\s+lastTabWindowCloseInFlightRef\.current = false\s+return false\s+\}/)
-  assert.match(autoReplacementCloseBranch, /autoLastTabReplacementIdRef\.current = null/)
-  assert.match(autoReplacementCloseBranch, /adoptNativeCloseSnapshot\(closeResult, \{\s+activeTabId: null,\s+reason: 'close-auto-last-tab-window',\s+\}\)/)
-  assert.match(autoReplacementCloseBranch, /window\.close\(\)/)
-  assert.doesNotMatch(autoReplacementCloseBranch, /const replacementTabId = .*createTab/)
+  const model = await readFile(
+    resolve(import.meta.dirname, '../../src/renderer/features/tabs/workspace/tab-workspace-model.ts'),
+    'utf8',
+  )
+  assert.match(model, /this\.untouchedAutoReplacementTabId === activeTabId/)
+  assert.match(model, /\? 'close-window'\s+: 'replace'/)
+  assert.match(model, /this\.clearAutoLastTabReplacement\(activeTabId\)/)
 })
 
 test('auto-opened last-tab replacement marker clears once the tab is used', async () => {
@@ -67,52 +53,42 @@ test('auto-opened last-tab replacement marker clears once the tab is used', asyn
   assert.match(source, /clearAutoLastTabReplacement\('tab-created'\)/)
   assert.match(source, /clearAutoLastTabReplacement\('split-tab-created'\)/)
   assert.match(source, /clearAutoLastTabReplacement\('tab-duplicated'\)/)
-  assert.match(source, /clearAutoLastTabReplacement\('tab-count-increased', replacementTabId\)/)
-  assert.match(source, /if \(!currentUrl \|\| currentUrl === 'about:blank' \|\| currentUrl === 'about:srcdoc'\) return/)
-  assert.match(source, /clearAutoLastTabReplacement\('replacement-tab-navigated', replacementTabId\)/)
+  assert.match(source, /workspaceModel\.clearAutoLastTabReplacement\(tabId\)/)
+  assert.doesNotMatch(source, /autoLastTabReplacementIdRef/)
 })
 
-test('native zero-tab reconciliation creates a replacement tab unless closeTab already owns it or the window is closing', async () => {
+test('native zero-tab reconciliation never creates a replacement tab', async () => {
   const source = await readRuntimeSource()
-  const zeroTabReconcileBranch = source.match(
-    /if \(reconciledIds\.length === 0 && beforeHandles\.length > 0\) \{(?<body>[\s\S]*?)\n\s*\}\n\n\s*if \(snapshotStatesById\.size > 0\)/,
-  )?.groups?.body
-
-  assert.ok(zeroTabReconcileBranch, 'expected reconciliation to handle a zero-tab native snapshot')
-  assert.match(zeroTabReconcileBranch, /const intentionalLastTabCloseInFlight = beforeHandles\.some\(\(handle\) =>\n\s+closingTabIdsRef\.current\.has\(handle\.id\),\n\s+\)/)
-  assert.match(zeroTabReconcileBranch, /const closeTabOwnedLastTabReplacementInFlight = lastTabReplacementOwnerRef\.current !== null/)
-  assert.match(zeroTabReconcileBranch, /const closeWindowAfterLastTabInFlight = lastTabWindowCloseInFlightRef\.current/)
-  assert.match(zeroTabReconcileBranch, /intentionalLastTabCloseInFlight \|\|\n\s+closeTabOwnedLastTabReplacementInFlight \|\|\n\s+closeWindowAfterLastTabInFlight/)
-  assert.match(zeroTabReconcileBranch, /const replacement = manager\.open\(resolveInternalPageAlias\(initialUrl\)\)/)
-  assert.match(zeroTabReconcileBranch, /setActiveTabId\(replacement\.id\)/)
-  assert.match(zeroTabReconcileBranch, /syncTabs\(\{\}, replacement\.id\)/)
-  assert.doesNotMatch(zeroTabReconcileBranch, /window\.close\(\)/)
-
-  const guardIndex = zeroTabReconcileBranch.indexOf('intentionalLastTabCloseInFlight')
-  const ownerGuardIndex = zeroTabReconcileBranch.indexOf('closeTabOwnedLastTabReplacementInFlight')
-  const windowCloseGuardIndex = zeroTabReconcileBranch.indexOf('closeWindowAfterLastTabInFlight')
-  const replacementIndex = zeroTabReconcileBranch.indexOf('const replacement = manager.open')
-  assert.ok(
-    guardIndex >= 0 &&
-      ownerGuardIndex > guardIndex &&
-      windowCloseGuardIndex > ownerGuardIndex &&
-      replacementIndex > windowCloseGuardIndex,
-    'expected close-owned and window-closing guards to run before native reconciliation creates another tab',
+  const reconcile = source.slice(
+    source.indexOf('const reconcileNativeWindowHandles = React.useCallback'),
+    source.indexOf('foldCommittedNativeSnapshotRef.current =', source.indexOf('const reconcileNativeWindowHandles = React.useCallback')),
   )
+  assert.doesNotMatch(reconcile, /manager\.open\(/)
+  assert.doesNotMatch(reconcile, /opened-zero-tab-replacement/)
+  assert.doesNotMatch(source, /lastTabReplacementOwnerRef|lastTabWindowCloseInFlightRef/)
 })
 
 test('closing the active tab carries the intended successor into the native close request', async () => {
   const source = await readRuntimeSource()
+  const workspaceModel = await readFile(
+    resolve(import.meta.dirname, '../../src/renderer/features/tabs/workspace/tab-workspace-model.ts'),
+    'utf8',
+  )
 
   assert.match(
     source,
-    /requestNativeClose\(wc, nextActiveTabId\)/,
+    /workspaceModel\.closeTabs\(\[tabId\]/,
     'expected active close to hand the successor to native so the close commits it atomically',
   )
   assert.match(
-    source,
-    /const currentActiveTabId = activeTabIdRef\.current/,
-    'expected native reconciliation to use the latest active ref instead of a stale React state closure',
+    workspaceModel,
+    /const plannedSuccessorTabId = successorAfterClosingTabs\(before, requestedTabIdSet\)/,
+    'expected the workspace model to choose the successor from its latest committed snapshot',
+  )
+  assert.match(
+    workspaceModel,
+    /nextActiveTabId: plannedSuccessorTabId/,
+    'expected the workspace command to pass the successor into the atomic native close',
   )
 })
 
@@ -121,19 +97,26 @@ test('active tab creation commits the active tab ref before syncing tab snapshot
   const createTabIndex = source.indexOf('const createTab = React.useCallback')
   const nativeCreateIndex = source.indexOf('const wc = manager.open(nativeLoadTarget', createTabIndex)
   const activeRefCommitIndex = source.indexOf('activeTabIdRef.current = wc.id', createTabIndex)
-  const syncIndex = source.indexOf('syncTabs({}, activate ? wc.id : undefined)', createTabIndex)
+  const syncIndex = source.indexOf('refreshTabPresentation({}, activate ? wc.id : undefined)', createTabIndex)
 
   assert.ok(createTabIndex >= 0, 'expected createTab to be implemented in the runtime hook')
   assert.ok(nativeCreateIndex >= 0, 'expected createTab to use native manager.open')
   assert.ok(activeRefCommitIndex > nativeCreateIndex, 'expected active create to commit the active tab ref')
-  assert.ok(syncIndex > activeRefCommitIndex, 'expected syncTabs to see the committed active tab ref')
+  assert.ok(syncIndex > activeRefCommitIndex, 'expected refreshTabPresentation to see the committed active tab ref')
 })
 
 test('deleting the final tab group asks native close before closing the window', async () => {
   const source = await readRuntimeSource()
-  const deleteGroupBody = source.match(
-    /const deleteTabGroup = React\.useCallback\(async \(groupId: string\) => \{(?<body>[\s\S]*?)\n\s*\}, \[\n\s*activeTabId,/,
-  )?.groups?.body
+  const deleteGroupStart = source.indexOf(
+    'const deleteTabGroup = React.useCallback(async (groupId: string) => {',
+  )
+  const deleteGroupEnd = source.indexOf(
+    'const beginTabTearOutPreview = React.useCallback',
+    deleteGroupStart,
+  )
+  const deleteGroupBody = deleteGroupStart >= 0 && deleteGroupEnd > deleteGroupStart
+    ? source.slice(deleteGroupStart, deleteGroupEnd)
+    : undefined
 
   assert.ok(deleteGroupBody, 'expected deleteTabGroup to be implemented in the runtime hook')
   const nativeCloseIndex = deleteGroupBody.indexOf('closeResult = await manager.requestCloseTabs(handlesToClose')

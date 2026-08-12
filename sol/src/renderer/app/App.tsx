@@ -71,6 +71,7 @@ const handleBenchmarkProfilerRender: React.ProfilerOnRenderCallback = (
   startTime,
   commitTime,
 ) => {
+  if (window.__browserShellBenchmarkProfilerEnabled !== true) return
   recordBenchmarkSample(`reactProfiler.${id}.${phase}`, actualDuration, {
     baseDuration,
     startTime,
@@ -85,7 +86,6 @@ function BrowserBenchmarkProfiler({
   children: React.ReactNode
   id: string
 }) {
-  if (window.__browserShellBenchmarkProfilerEnabled !== true) return <>{children}</>
   return (
     <React.Profiler id={id} onRender={handleBenchmarkProfilerRender}>
       {children}
@@ -864,7 +864,6 @@ function AppShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const chatPanel = useChatPanelSurfaceState()
   const chatPanelOpen = chatPanel.mode !== 'closed'
-  const rightPanelOpen = chatPanelOpen
   const isPwaWindow = windowContext.mode === 'pwa'
   const isPagePopupWindow = windowContext.mode === 'page-popup'
   const isStandaloneWindow = isPwaWindow || isPagePopupWindow
@@ -968,7 +967,7 @@ function AppShell() {
           }
         >
           <TwoPaneLayout
-            open={!isStandaloneWindow && rightPanelOpen}
+            open={!isStandaloneWindow && chatPanelOpen}
             openStateKey={chatPanel.activeBrowserViewId}
             mode={chatPanel.mode}
             onOpenChange={(open) => {

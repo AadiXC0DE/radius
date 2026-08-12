@@ -47,21 +47,8 @@ test('empty project folder groups use the native tab-session writer', () => {
     /function canWriteWindowSnapshotToNative\(snapshot: BrowserShellTabSessionSnapshot\): boolean \{\s*return snapshot\.tabs\.length > 0 \|\| snapshot\.groups\.length > 0\s*\}/,
     'window snapshots with preserved empty groups should use the native tab-session writer',
   )
-  assert.match(
-    storeSource,
-    /function mergePreservedEmptyGroups\(/,
-    'native snapshots that drop preserved empty groups should be repaired from the file snapshot',
-  )
-  assert.match(
-    storeSource,
-    /mergePreservedEmptyGroupsIntoProfileSnapshot\(nativeRead\.snapshot, legacySnapshot\)/,
-    'profile restore should keep file-backed preserved empty groups when native omits them',
-  )
-  assert.match(
-    storeSource,
-    /const selection = selectTabSessionRead\(/,
-    'startup restore should pass the merged profile snapshots through the route-8 equivalence gate',
-  )
+  assert.doesNotMatch(storeSource, /mergePreservedEmptyGroups/)
+  assert.doesNotMatch(storeSource, /legacySnapshot|selectTabSessionRead/)
   assert.doesNotMatch(
     storeSource,
     /windowHasEmptySolProjectFolderGroups|read-profile-using-file-empty-sol-project-groups|startup-windows-using-profile-empty-sol-project-groups/,
@@ -69,37 +56,23 @@ test('empty project folder groups use the native tab-session writer', () => {
   )
   const windowWriter = storeSource.slice(
     storeSource.indexOf('function writeProfileWindowSnapshot('),
-    storeSource.indexOf('function readProfileSnapshot(', storeSource.indexOf('function writeProfileWindowSnapshot(')),
+    storeSource.indexOf('export function readTabSessionSnapshot(', storeSource.indexOf('function writeProfileWindowSnapshot(')),
   )
   assert.match(windowWriter, /browserSession\.setBrowserTabSessionWindow\(/)
   assert.match(
     windowWriter,
-    /writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)[\s\S]*browserSession\.setBrowserTabSessionWindow\(/,
-    'reversible cutover writes the last-known-good legacy snapshot before mirroring to native persistence',
+    /compareTabSessionSnapshots\(readback, expectedProfileSnapshot\)\.equivalent/,
+    'native window writes must round-trip the complete product snapshot, including empty groups',
   )
 })
 
-test('route-8 read cutover cannot conceal divergence or fallback', () => {
+test('native session ownership has no route-8 rollback modes or file fallback', () => {
   const storeSource = readSolSource('src/main/features/tabs/tab-session-store.ts')
   const equivalenceSource = readSolSource('src/main/features/tabs/tab-session-equivalence.ts')
 
-  assert.match(equivalenceSource, /return 'bridge'/, 'the Electron-backed bridge should be the default')
-  assert.match(equivalenceSource, /trigger: 'snapshot-divergence'/)
-  assert.match(equivalenceSource, /source: 'legacy',[\s\S]*fallback: true/)
-  assert.match(storeSource, /status: 'failed'/)
-  assert.match(storeSource, /selectedRecoveryPath/)
-  assert.match(storeSource, /nativeRevision/)
-  assert.match(storeSource, /legacyRevision/)
-  assert.match(storeSource, /divergences: selection\.comparison\?\.divergences \?\? \[\]/)
-  assert.match(storeSource, /\.route8-diagnostics\.json/)
-  assert.match(storeSource, /const keepLegacyWriter = readMode !== 'bridge'/)
-  assert.match(storeSource, /if \(!verification\.trigger\) \{\s*removeLegacySnapshotFiles\(profileId\)/)
-  assert.match(storeSource, /native-migration-readback-diverged/)
-  assert.match(
-    storeSource,
-    /compareTabSessionSnapshots\(migratedSnapshot, legacySnapshot\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
-    'legacy files may be retired only after native readback is equivalent',
-  )
+  assert.doesNotMatch(equivalenceSource, /TabSessionReadMode|selectTabSessionRead|SOL_TAB_SESSION_READ_MODE/)
+  assert.doesNotMatch(storeSource, /legacy|shadow|route8|writeProfileSnapshotFile|readProfileSnapshotFile/)
+  assert.match(storeSource, /return normalizeProfileSnapshot\(browserSession\.getBrowserTabSession\(\)\)/)
 
   const profileWriter = storeSource.slice(
     storeSource.indexOf('function writeProfileSnapshot('),
@@ -107,21 +80,19 @@ test('route-8 read cutover cannot conceal divergence or fallback', () => {
   )
   assert.match(
     profileWriter,
-    /writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], normalized\)[\s\S]*browserSession\.setBrowserTabSession\([\s\S]*verifyNativeProfileSnapshotWrite\(browserSession, normalized\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
-    'bridge writes must keep the current legacy snapshot until native readback is equivalent',
+    /browserSession\.setBrowserTabSession\([\s\S]*compareTabSessionSnapshots\(readback, normalized\)\.equivalent/,
+    'profile writes must use the native store and verify a complete readback',
   )
 
   const windowWriter = storeSource.slice(
     storeSource.indexOf('function writeProfileWindowSnapshot('),
-    storeSource.indexOf('function readProfileSnapshot(', storeSource.indexOf('function writeProfileWindowSnapshot(')),
+    storeSource.indexOf('export function readTabSessionSnapshot(', storeSource.indexOf('function writeProfileWindowSnapshot(')),
   )
   assert.match(
     windowWriter,
-    /writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)[\s\S]*browserSession\.setBrowserTabSessionWindow\([\s\S]*verifyNativeProfileSnapshotWrite\(browserSession, profileSnapshotForFile\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
-    'window writes must keep the current legacy snapshot until native readback is equivalent',
+    /browserSession\.setBrowserTabSessionWindow\([\s\S]*compareTabSessionSnapshots\(readback, expectedProfileSnapshot\)\.equivalent/,
+    'window writes must use the native store and verify a complete readback',
   )
-  assert.match(storeSource, /native-profile-\$\{verification\.trigger\}/)
-  assert.match(storeSource, /native-window-\$\{verification\.trigger\}/)
 })
 
 test('renderer startup and restored-tab bootstrap cannot strand the static splash', () => {

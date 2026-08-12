@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -26,6 +27,7 @@ export type BoundContentViewElement = ContentViewElement
 
 type ContentViewBindDiagnostics = {
   lastBindResult?: {
+    previousWebContentsId?: number
     retainedFramePreviewAvailable?: boolean
     retainedFramePreviewShown?: boolean
     holderShouldShow?: boolean
@@ -334,7 +336,45 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       },
     }), [webContents.id])
 
-    useEffect(() => {
+    // The DOM element owns the lifetime of its native Viewport. A tab change
+    // reuses the same element and lets Viewport.Bind replace the holder in one
+    // browser-side operation; only an actual element teardown sends Unbind.
+    useLayoutEffect(() => {
+      if (!element) return
+      return () => {
+        const boundWebContentsId = element.getBoundWebContentsId?.() ?? element.webContents?.id ?? null
+        if (!boundWebContentsId) return
+        try {
+          const startedAtMs = window.performance.now()
+          logContentViewportDebug('unbind:element-teardown:start', {
+            boundWebContentsId,
+            rect: rectForDebug(element),
+          })
+          const result = element.unbindWebContents()
+          recordBenchmarkDuration('contentViewport.unbindWebContents', startedAtMs, {
+            reason: 'element-teardown',
+            webContentsId: boundWebContentsId,
+          })
+          if (result && typeof result.then === 'function') {
+            void result.catch((error) => {
+              logContentViewportDebug('unbind:element-teardown:error', {
+                boundWebContentsId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              onBindErrorRef.current?.(error)
+            })
+          }
+        } catch (error) {
+          logContentViewportDebug('unbind:element-teardown:throw', {
+            boundWebContentsId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+          onBindErrorRef.current?.(error)
+        }
+      }
+    }, [element])
+
+    useLayoutEffect(() => {
       if (!element || webContents.isDestroyed) return
 
       let cancelled = false
@@ -386,6 +426,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         })
         recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
           webContentsId: webContents.id,
+          previousWebContentsId: bindResult.previousWebContentsId,
           retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
           retainedFramePreviewShown: Boolean(bindResult.retainedFramePreviewShown),
           holderShouldShow: Boolean(bindResult.holderShouldShow),
@@ -451,18 +492,33 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         try {
           const view = elementRef.current
           bindAttempted = true
+          const currentBoundWebContentsId =
+            view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null
           logContentViewportDebug('bind:start', {
             webContentsId: webContents.id,
             webContentsUrl: (webContents as { url?: string }).url ?? null,
             rect: rectForDebug(view),
-            currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            currentBoundWebContentsId,
           })
           recordBenchmarkEvent('contentViewport.bind.start', {
-            currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            currentBoundWebContentsId,
             rect: rectForDebug(view),
             webContentsId: webContents.id,
             webContentsUrl: (webContents as { url?: string }).url ?? null,
           })
+          if (currentBoundWebContentsId === webContents.id) {
+            // Renderer WebContents wrappers are non-owning and may be
+            // replaced while Chromium keeps the same native tab alive. The
+            // contentview is already attached to that native identity; only
+            // refresh renderer callbacks/registries instead of forcing a
+            // second native detach/attach and compositor synchronization.
+            onBoundRef.current?.(view, webContents)
+            notifyBoundReady(view)
+            recordBenchmarkEvent('contentViewport.bind.sameNativeIdentitySkipped', {
+              webContentsId: webContents.id,
+            })
+            return
+          }
           const startedAtMs = window.performance.now()
           const result = view.bindWebContents(webContents)
           recordBenchmarkDuration('contentViewport.bindWebContents', startedAtMs, {
@@ -574,17 +630,13 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             webContentsId: webContents.id,
           })
         }
-        const view = element
-        const boundWebContentsId = view.getBoundWebContentsId?.() ?? view.webContents?.id
-        logContentViewportDebug('bind:cleanup', {
+        const boundWebContentsId = element.getBoundWebContentsId?.() ?? element.webContents?.id
+        logContentViewportDebug('bind:cleanup-retain-for-rebind', {
           webContentsId: webContents.id,
           bindAttempted,
           boundWebContentsId: boundWebContentsId ?? null,
-          rect: rectForDebug(view),
+          rect: rectForDebug(element),
         })
-        if (bindAttempted || boundWebContentsId === webContents.id) {
-          unbind(view)
-        }
       }
     }, [bindDelayMs, element, webContents])
 
@@ -695,6 +747,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         })
         recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
           webContentsId: webContents.id,
+          previousWebContentsId: bindResult.previousWebContentsId,
           retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
           retainedFramePreviewShown: Boolean(bindResult.retainedFramePreviewShown),
           holderShouldShow: Boolean(bindResult.holderShouldShow),

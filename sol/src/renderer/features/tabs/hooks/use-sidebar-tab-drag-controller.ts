@@ -1,5 +1,4 @@
-import { useCallback, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
-import { flushSync } from 'react-dom'
+import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 
 import {
   createPressedSidebarTabDragSession,
@@ -22,6 +21,10 @@ import type {
   BrowserTabSelectionOptions,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT,
+  type SidebarAcceptedTabCloseDetail,
+} from '@renderer/features/tabs/lib/sidebar-close-presentation'
 
 type SidebarTabHoverController = {
   hide: () => void
@@ -100,13 +103,108 @@ export function useSidebarTabDragController({
   tabs,
 }: UseSidebarTabDragControllerOptions) {
   const dragSessionRef = useRef<SidebarTabDragSession | null>(null)
+  const presentTabSelection = useCallback((tabId: number) => {
+    const presentationByElement = new Map<HTMLElement, boolean>()
+    const presentationBySurface = new Map<HTMLElement, boolean>()
+    for (const [candidateTabId, element] of tabElementRefs.current) {
+      const active = candidateTabId === tabId
+      presentationByElement.set(
+        element,
+        presentationByElement.get(element) === true || active,
+      )
+      const surface = element.closest<HTMLElement>(
+        '.tabs-sidebar__tab, .tabs-sidebar__pinned-tab',
+      ) ?? element
+      presentationBySurface.set(
+        surface,
+        presentationBySurface.get(surface) === true || active,
+      )
+    }
+    for (const [element, active] of presentationByElement) {
+      const next = active ? 'true' : 'false'
+      if (element.dataset.active !== next) element.dataset.active = next
+    }
+    for (const [surface, active] of presentationBySurface) {
+      const next = active ? 'true' : 'false'
+      if (surface.dataset.active !== next) surface.dataset.active = next
+    }
+
+    const sidebar = presentationByElement.keys().next().value
+      ?.closest<HTMLElement>('.tabs-sidebar') ?? null
+    if (!sidebar) return
+    const target = tabElementRefs.current.get(tabId) ?? null
+    const targetGroupId = target
+      ?.closest<HTMLElement>('.tabs-sidebar__group-row--tab')
+      ?.dataset.groupId ?? null
+    for (const header of sidebar.querySelectorAll<HTMLElement>(
+      '.tabs-sidebar__group-row--header[data-group-id]',
+    )) {
+      const next = header.dataset.groupId === targetGroupId ? 'true' : 'false'
+      if (header.dataset.active !== next) header.dataset.active = next
+    }
+  }, [tabElementRefs])
+
+  useEffect(() => {
+    const presentAcceptedClose = (event: Event) => {
+      const detail = (event as CustomEvent<SidebarAcceptedTabCloseDetail>).detail
+      const closedTabIds = new Set(detail.closedTabIds)
+      const affectedRows = new Set<HTMLElement>()
+      for (const tabId of closedTabIds) {
+        const element = tabElementRefs.current.get(tabId)
+        const row = element?.closest<HTMLElement>('li[data-row-kind]') ?? null
+        if (row) affectedRows.add(row)
+      }
+      for (const row of affectedRows) {
+        const tabElements = Array.from(row.querySelectorAll<HTMLElement>('[data-tab-id]'))
+        if (tabElements.some((element) => {
+          const tabId = Number(element.dataset.tabId)
+          return Number.isInteger(tabId) && !closedTabIds.has(tabId)
+        })) {
+          for (const element of tabElements) {
+            const tabId = Number(element.dataset.tabId)
+            if (closedTabIds.has(tabId)) element.hidden = true
+          }
+        } else {
+          row.hidden = true
+        }
+      }
+
+      const sidebar = tabElementRefs.current.values().next().value
+        ?.closest<HTMLElement>('.tabs-sidebar') ?? null
+      if (sidebar) {
+        for (const groupId of detail.removedGroupIds) {
+          const header = Array.from(sidebar.querySelectorAll<HTMLElement>(
+            '.tabs-sidebar__group-row--header[data-group-id]',
+          )).find((candidate) => candidate.dataset.groupId === groupId)
+          if (header) header.hidden = true
+        }
+      }
+      if (detail.activeTabId !== null) presentTabSelection(detail.activeTabId)
+    }
+    window.addEventListener(SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT, presentAcceptedClose)
+    return () => window.removeEventListener(SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT, presentAcceptedClose)
+  }, [presentTabSelection, tabElementRefs])
+
   const selectTabSynchronously = useCallback(
     (tabId: number, options?: BrowserTabSelectionOptions) => {
-      flushSync(() => {
-        void setActiveTab(tabId, options)
+      // Selected-row paint is presentation, not tab-model authority. Project
+      // it directly onto the two mounted row surfaces before entering the
+      // synchronous native activation. React then reconciles the same
+      // data-active attributes from Chromium's committed active id.
+      presentTabSelection(tabId)
+      void Promise.resolve(setActiveTab(tabId, options)).finally(() => {
+        try {
+          const committedTabId = window.webContents.getCurrentWindowSnapshot().activeTabId
+          if (committedTabId !== null && committedTabId !== tabId) {
+            presentTabSelection(committedTabId)
+          }
+        } catch {
+          // The normal React projection remains the fallback if the native
+          // snapshot is unavailable during window teardown.
+        }
       })
     },
-    [setActiveTab],
+    [presentTabSelection, setActiveTab],
   )
 
   const handleGroupTabPointerDown = useCallback(

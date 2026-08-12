@@ -74,25 +74,20 @@ test('fork placements snap to split-block boundaries', () => {
   assert.match(fromIds, /snapPlacementIndexToSplitBlockBoundary\(index, currentWindowHandles\(\)\)/)
 })
 
-test('Cmd+Shift+[/] traversal steps over slots, one stop per split', () => {
+test('Cmd+Shift+[/] traversal delegates slot stepping and focus memory to the fork', () => {
   const source = readRepoFile('src/renderer/features/tabs/context/tabs-context.tsx')
   const traversal = sliceBetween(
     source,
     'const switchToAdjacentTab',
     "useBrowserShortcut('tabs.new'",
   )
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
-  // Slot-based cycle over runtime.tabSlots, not the raw strip id walk.
-  assert.match(traversal, /runtime\.tabSlots/)
-  assert.match(traversal, /currentSlotIndex \+ direction \+ slotEntries\.length\) % slotEntries\.length/)
-  // Re-enters a split on the pane the user last focused, falling back to the
-  // first leaf.
-  assert.match(traversal, /lastActiveTabIdBySlotIdRef\.current\.get\(nextEntry\.slot\.slotId\)/)
-  assert.match(traversal, /\?\? nextEntry\.leaves\[0\]/)
-  assert.match(traversal, /switchTab\(targetLeaf\.tabId, \{ focusedCellId: targetLeaf\.id \}\)/)
-  // Active tab still resolves at invoke time from the committed ref so held
-  // chords cannot re-target a stale tab.
-  assert.match(traversal, /runtime\.getActiveTabId\(\) \?\? activeTabId/)
+  assert.match(traversal, /runtime\.switchToAdjacentTabSlot\(direction\)/)
+  assert.doesNotMatch(traversal, /runtime\.tabSlots/)
+  assert.doesNotMatch(traversal, /lastActiveTabIdBySlotIdRef/)
+  assert.match(runtime, /activateAdjacentTabSlot\(/)
+  assert.match(runtime, /switchAdjacentTabSlot\.nativeActivation/)
 })
 
 test('group-collapse adoption keeps split partners adjacent to their grouped anchor', () => {
@@ -112,19 +107,18 @@ test('group-collapse adoption keeps split partners adjacent to their grouped anc
   assert.doesNotMatch(toggle, /tabs: missingSplitTabIds,/)
 })
 
-test('post-split group sync trusts the native inherited group before issuing a JOIN', () => {
-  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
-  const sync = sliceBetween(
-    source,
-    'const addSplitPairToExistingGroup',
-    'React.useEffect(() =>',
+test('post-split group membership is folded from the committed native snapshot', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const model = readRepoFile('src/renderer/features/tabs/workspace/tab-workspace-model.ts')
+  const fold = sliceBetween(
+    model,
+    '  private foldCommittedSplitSnapshot(',
+    '  /**\n   * Stage-B write-through pathfinder: rename a workspace group.',
   )
 
-  assert.match(sync, /nativeSnapshot\?: BrowserShellElectronWebContentsCurrentWindowSnapshot/)
-  assert.match(sync, /missingNativeGroupTabIds = missingGroupTabIds\.filter/)
-  assert.match(sync, /nativeSnapshot\?\.states\.find/)
-  assert.match(sync, /tabs: missingNativeGroupTabIds/)
-  assert.doesNotMatch(sync, /tabs: missingGroupTabIds/)
+  assert.match(fold, /projectGroupsFromCommittedSnapshot\(snapshot, before\.groups\)/)
+  assert.doesNotMatch(runtime, /addSplitPairToExistingGroup/)
+  assert.doesNotMatch(runtime, /runtime\.add-split-pair-to-existing-group/)
 })
 
 test('session restore normalizes legacy non-contiguous splits once per window', () => {

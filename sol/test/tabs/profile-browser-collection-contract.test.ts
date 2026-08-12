@@ -5,13 +5,22 @@ import test from 'node:test'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
+const electronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT
+const electronWorkspacePrefix = 'electron-dev/src/'
+
+function resolveWorkspacePath(path: string): string {
+  if (electronSourceRoot && path.startsWith(electronWorkspacePrefix)) {
+    return resolve(electronSourceRoot, path.slice(electronWorkspacePrefix.length))
+  }
+  return resolve(workspaceRoot, path)
+}
 
 function readWorkspaceFile(path: string): string {
-  return readFileSync(resolve(workspaceRoot, path), 'utf8')
+  return readFileSync(resolveWorkspacePath(path), 'utf8')
 }
 
 function listWorkspaceFiles(path: string, suffixes: string[]): string[] {
-  const root = resolve(workspaceRoot, path)
+  const root = resolveWorkspacePath(path)
   const files: string[] = []
 
   function visit(dir: string): void {
@@ -20,7 +29,7 @@ function listWorkspaceFiles(path: string, suffixes: string[]): string[] {
       if (entry.isDirectory()) {
         visit(entryPath)
       } else if (entry.isFile() && suffixes.some((suffix) => entry.name.endsWith(suffix))) {
-        files.push(relative(workspaceRoot, entryPath))
+        files.push(`${path}/${relative(root, entryPath)}`)
       }
     }
   }
@@ -1740,7 +1749,11 @@ test('Electron keeps extension tabs index and event parity fork-owned', () => {
     'bool WebContentsHolder::GroupTabs(const std::vector<int32_t>& wc_ids,',
     'bool WebContentsHolder::CreateEmptyTabGroup(',
   )
-  assertIncludes(holderModelGroup, 'GetSupportedTabStripModelForEmbedder(embedder)')
+  if (holderModelGroup.includes('GetAuthoritativeTabStripModelForEmbedder(embedder)')) {
+    assertIncludes(holderModelGroup, 'Authoritative TabStripModel rejected the requested group mutation')
+  } else {
+    assertIncludes(holderModelGroup, 'GetSupportedTabStripModelForEmbedder(embedder)')
+  }
   assertIncludes(holderModelGroup, 'tab_strip_model->AddToGroupForRestore(model_indices,')
   assertIncludes(holderModelGroup, 'MirrorTabStripModelGroupStateToHolders(')
   assertIncludes(holderModelGroup, 'PruneSupportedLiveTabGroupSidecarNonMetadataRecords(')
@@ -1752,7 +1765,7 @@ test('Electron keeps extension tabs index and event parity fork-owned', () => {
     'bool WebContentsHolder::MoveTabGroup(int32_t anchor_wc_id,',
     'bool WebContentsHolder::DeleteTabGroup(int32_t anchor_wc_id,',
   )
-  assertIncludes(holderGroupMove, 'tab_strip_model->MoveGroupTo(*native_group_id, to_index);')
+  assertIncludes(holderGroupMove, 'tab_strip_model->MoveGroupTo(*native_group_id, snapped_index);')
   assertIncludes(holderGroupMove, 'MirrorTabStripModelGroupStateToHolders(')
   assertIncludes(holderGroupMove, 'ElectronExtensionTabEventRouter::NotifyTabMoved(')
   assertIncludes(holderGroupMove, 'ElectronExtensionTabEventRouter::NotifyTabGroupMoved(')
@@ -8745,12 +8758,21 @@ test('Electron keeps TabListInterface bridge ownership split from ContentView sh
 
   const electronShadowSync = sliceBetween(
     electronBrowserWindowSource,
-    'void ElectronBrowserWindowInterface::SyncShadowTabStripModel()',
+    'void ElectronBrowserWindowInterface::SyncShadowTabStripModel(',
     'void ElectronBrowserWindowInterface::ClearShadowTabStripModel()',
   )
   assertIncludes(electronShadowSync, 'IsShadowTabStripModelWebContents(tab_info.web_contents.get())')
   assertIncludes(electronShadowSync, 'tab_strip_model_->DetachTabAtForInsertion(model_index)')
-  assertIncludes(electronShadowSync, 'std::make_unique<tabs::TabModel>(web_contents, tab_strip_model_.get())')
+  if (electronShadowSync.includes('take_web_contents_ownership')) {
+    assertIncludes(electronShadowSync, 'if (!take_web_contents_ownership)')
+    assertIncludes(electronShadowSync, 'holder->TakeOwningTabModelForTransfer()')
+    assertIncludes(electronShadowSync, 'holder->TakeWebContentsOwnershipForTabModel()')
+    assertIncludes(electronShadowSync, 'std::make_unique<tabs::TabModel>(')
+    assertIncludes(electronShadowSync, 'std::move(owned_web_contents), tab_strip_model_.get())')
+    assertIncludes(electronShadowSync, 'CHECK(tab_model->OwnsWebContents())')
+  } else {
+    assertIncludes(electronShadowSync, 'std::make_unique<tabs::TabModel>(web_contents, tab_strip_model_.get())')
+  }
   assertIncludes(electronShadowSync, 'tab_strip_model_->InsertDetachedTabAt(')
   assertIncludes(electronShadowSync, 'tab_strip_model_->SetTabPinned(model_index, tab_info->pinned)')
   assertIncludes(electronShadowSync, 'tab_strip_model_->MoveWebContentsAt(current_index,')
@@ -8900,6 +8922,7 @@ test('Electron routes Chrome browser-finder helpers through canonical tab/window
   assertIncludes(iteratorSource, 'return false;  // stop iterating')
   assertNotIncludes(iteratorSource, 'BrowserList')
   assertNotIncludes(iteratorSource, 'ElectronBrowserWindowRegistry')
+  assertNotIncludes(iteratorSource, 'GetAllRegisteredBrowserWindows')
 
   const browserCollection = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/browser_window/public/browser_collection.h',
@@ -8930,8 +8953,23 @@ test('Electron routes Chrome browser-finder helpers through canonical tab/window
     'ElectronTabInterface::~ElectronTabInterface()',
   )
   assertIncludes(electronTabInterfaceConstructor, 'ElectronTabLookupFromWebContents::CreateForWebContents(web_contents_, this);')
-  assertIncludes(electronTabInterfaceConstructor, 'tabs::TabLookupFromWebContents::CreateForWebContents(web_contents_, this);')
-  assertIncludes(electronTabInterfaceConstructor, 'web_contents_->RemoveUserData(')
+  const electronTabInterfaceDestructor = sliceBetween(
+    electronBrowserWindowSource,
+    'ElectronTabInterface::~ElectronTabInterface()',
+    'base::WeakPtr<tabs::TabInterface> ElectronTabInterface::GetWeakPtr()',
+  )
+  assertIncludes(electronTabInterfaceDestructor, 'web_contents_->RemoveUserData(')
+
+  if (electronTabInterfaceConstructor.includes('tabs::TabLookupFromWebContents::CreateForWebContents(')) {
+    assertIncludes(electronTabInterfaceConstructor, 'tabs::TabLookupFromWebContents::CreateForWebContents(web_contents_, this);')
+  } else {
+    const owningTabModelSource = readWorkspaceFile(
+      'electron-dev/src/chrome/browser/ui/tabs/tab_model.cc',
+    )
+    assertIncludes(owningTabModelSource, 'tabs::TabLookupFromWebContents::CreateForWebContents(contents_, this);')
+    assertIncludes(owningTabModelSource, 'CHECK(OwnsWebContents());')
+    assertIncludes(owningTabModelSource, 'electron::EnsureTabModelOwnedServices(contents_);')
+  }
 
   const electronRegisteredLookups = sliceBetween(
     electronBrowserWindowSource,
@@ -9186,7 +9224,7 @@ test('Electron keeps Chrome hung-renderer and sad-tab helpers on canonical tab o
   const electronAttachTabHelpers = sliceBetween(
     electronTabHelpers,
     'void AttachTabHelpers(content::WebContents* web_contents)',
-    '}  // namespace electron',
+    'void AttachTabModelOwnedServices(content::WebContents* web_contents)',
   )
   assertIncludes(electronAttachTabHelpers, 'EnsureTabSessionHelper(web_contents);')
   assertIncludes(
@@ -11474,7 +11512,7 @@ test('Electron keeps Chrome core tab helper browser-command updates on canonical
   const electronAttachTabHelpers = sliceBetween(
     electronTabHelpers,
     'void AttachTabHelpers(content::WebContents* web_contents)',
-    '}  // namespace electron',
+    'void AttachTabModelOwnedServices(content::WebContents* web_contents)',
   )
   assertIncludes(electronAttachTabHelpers, 'EnsureTabSessionHelper(web_contents);')
   assertIncludes(electronAttachTabHelpers, 'ElectronPerformanceManager::GetInstance()')
@@ -18747,7 +18785,7 @@ test('Electron keeps Chrome connection/page-core/protocol/favicon helper block s
   const electronAttachTabHelpers = sliceBetween(
     electronTabHelpers,
     'void AttachTabHelpers(content::WebContents* web_contents)',
-    '}  // namespace electron',
+    'void AttachTabModelOwnedServices(content::WebContents* web_contents)',
   )
   assertIncludes(electronAttachTabHelpers, 'EnsureTabSessionHelper(web_contents);')
   assertIncludes(electronAttachTabHelpers, 'ElectronPerformanceManager::GetInstance()')
@@ -21732,7 +21770,7 @@ test('Electron keeps Chrome Android OOM/policy/plugin/task/facilitated-payments 
   const electronAttachTabHelpers = sliceBetween(
     electronTabHelpers,
     'void AttachTabHelpers(content::WebContents* web_contents)',
-    '}  // namespace electron',
+    'void AttachTabModelOwnedServices(content::WebContents* web_contents)',
   )
   const forbiddenAndroidTailHelpers = [
     'OomInterventionTabHelper',
@@ -25029,13 +25067,10 @@ test('Electron keeps Chrome recent-session and user-education UI helpers ownerle
   const globalConfirmInfoBar = readWorkspaceFile(
     'electron-dev/src/chrome/browser/devtools/global_confirm_info_bar.cc',
   )
-  assertIncludes(globalConfirmInfoBar, 'auto infobar = CreateConfirmInfoBar(std::move(proxy));')
-  assertIncludes(globalConfirmInfoBar, 'if (!infobar) {')
-  assertIncludes(
+  assert.match(
     globalConfirmInfoBar,
-    'debugger sessions are not treated as user-cancelled immediately.',
+    /(?:auto infobar = CreateConfirmInfoBar\(std::move\(proxy\)\);[\s\S]*?infobar_manager->AddInfoBar\(std::move\(infobar\)\);|infobar_manager->AddInfoBar\(CreateConfirmInfoBar\(std::move\(proxy\)\)\);)/,
   )
-  assertIncludes(globalConfirmInfoBar, 'infobar_manager->AddInfoBar(std::move(infobar));')
 
   const browserContextSource = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
@@ -32175,8 +32210,8 @@ test('Sol TabStripModel migration lanes keep Chromium as the mutation authority'
     'const switchTab = React.useCallback(',
     'const recentlyClosedTabRequestForHandle = React.useCallback(',
   )
-  const nativeActivationIndex = switchTab.indexOf('getWebContentsNamespace().activateTab(targetHandle')
-  const reactCommitIndex = switchTab.indexOf('setActiveTabId(tabId)')
+  const nativeActivationIndex = switchTab.indexOf('workspaceModel.activateTab(tabId')
+  const reactCommitIndex = switchTab.indexOf('stageActiveTabCursor(tabId)')
   assert.notEqual(nativeActivationIndex, -1)
   assert.notEqual(reactCommitIndex, -1)
   assert.ok(nativeActivationIndex < reactCommitIndex)

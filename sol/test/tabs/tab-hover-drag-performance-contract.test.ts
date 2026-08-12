@@ -1437,7 +1437,7 @@ test('bulk tab reorder does not move every native tab on each drag tick', async 
   )
   assert.match(
     contentviewRuntime,
-    /manager\.syncLocalOrderFromSnapshotIds\(result\.snapshot\.ids, movingHandles\)/,
+    /manager\.foldNativeSnapshotOrder\(result\.snapshot\.ids, movingHandles\)/,
     'block reorder should fold the accepted native snapshot into TabManager',
   )
 

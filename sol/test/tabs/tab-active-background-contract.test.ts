@@ -20,6 +20,12 @@ function transitionDeclaration(rule: string): string {
 
 test('activating a tab does not animate the selected surface from transparent', () => {
   const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const tabSurfaceSelectors = [
+    '.tab',
+    '.horizontal-pinned-tab',
+    '.tabs-sidebar__tab',
+    '.tabs-sidebar__pinned-tab',
+  ]
   const activeSurfaceSelectors = [
     '.tab[data-active=\'true\']',
     '.horizontal-pinned-tab[data-active=\'true\']',
@@ -30,15 +36,23 @@ test('activating a tab does not animate the selected surface from transparent', 
   for (const selector of activeSurfaceSelectors) {
     assert.doesNotMatch(
       transitionDeclaration(cssRule(stylesSource, selector)),
-      /\bbackground(?:-color)?\b/,
-      `${selector} should switch active background immediately`,
+      /\b(?:background(?:-color)?|border-color|box-shadow|color)\b/,
+      `${selector} should switch selected paint immediately`,
+    )
+  }
+
+  for (const selector of tabSurfaceSelectors) {
+    assert.doesNotMatch(
+      transitionDeclaration(cssRule(stylesSource, selector)),
+      /\b(?:background(?:-color)?|border-color|box-shadow|color)\b/,
+      `${selector} should not animate the previously selected paint after activation`,
     )
   }
 
   assert.doesNotMatch(
-    transitionDeclaration(cssRule(stylesSource, '.tabs-sidebar__tab')),
-    /\bbackground(?:-color)?\b/,
-    'regular sidetabs should not animate the hover surface through transparent before activation',
+    transitionDeclaration(cssRule(stylesSource, '.tabs-sidebar__group-background-span')),
+    /\bopacity\b/,
+    'project/group selection backgrounds should appear and disappear in the activation frame',
   )
   assert.match(
     cssRule(stylesSource, '.tabs-sidebar:not([data-tab-dragging=\'true\']) .tabs-sidebar__tab:not([data-active=\'true\']):active'),
@@ -57,6 +71,52 @@ test('activating a tab does not animate the selected surface from transparent', 
     transitionDeclaration(cssRule(stylesSource, ':root.dark .tab-flare svg')),
     /\bfill\b/,
   )
+})
+
+test('sidebar pointer activation is not replayed by the following click', () => {
+  const actionsSource = readBrowserShellSource(
+    'src/renderer/features/tabs/hooks/use-sidebar-row-actions.ts',
+  )
+  const sidebarSource = readBrowserShellSource(
+    'src/renderer/features/tabs/components/tabs-sidebar.tsx',
+  )
+
+  assert.match(actionsSource, /activeTabId:\s*number \| null/)
+  assert.match(actionsSource, /const activeTabIdRef = useRef\(activeTabId\)/)
+  assert.match(actionsSource, /if \(activeTabIdRef\.current === tabId\) return/)
+  assert.match(sidebarSource, /useSidebarRowActions\(\{[\s\S]*?activeTabId,/)
+  for (const path of [
+    'src/renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row.tsx',
+    'src/renderer/features/tabs/components/tabs-sidebar-group-tab-row.tsx',
+    'src/renderer/features/tabs/components/tabs-sidebar-pinned-section.tsx',
+  ]) {
+    assert.match(
+      readBrowserShellSource(path),
+      /onClick=\{\(event\) => \{\s*if \(event\.currentTarget\.dataset\.active === 'true'\) return/,
+      `${path} should not replay a pointer-down selection on click`,
+    )
+  }
+})
+
+test('sidebar selection and structure consume one coherent workspace generation directly', () => {
+  const contextSource = readBrowserShellSource(
+    'src/renderer/features/tabs/context/tabs-context.tsx',
+  )
+  const runtimeSource = readBrowserShellSource(
+    'src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
+  const sidebarSource = readBrowserShellSource(
+    'src/renderer/features/tabs/components/tabs-sidebar.tsx',
+  )
+  assert.doesNotMatch(contextSource, /useCoalescedTabsBarState/)
+  assert.doesNotMatch(contextSource, /TABS_BAR_CLOSE_QUIET_WINDOW_MS/)
+  assert.match(contextSource, /const tabsBarContextValue = useMemo<TabsBarContextProps>\(\(\) => \(\{[\s\S]*\.\.\.tabsBarState/)
+  assert.match(runtimeSource, /const renderedActiveTabId = workspaceSnapshot\.activeTabId/)
+  assert.match(runtimeSource, /const renderedTabGroups = workspaceSnapshot\.groups/)
+  assert.match(runtimeSource, /const renderedTabGroupSections = workspaceSnapshot\.sections/)
+  assert.doesNotMatch(runtimeSource, /hasPublishedWorkspaceSnapshot/)
+  assert.match(sidebarSource, /const sidebarTabGroups = tabGroupSections/)
+  assert.doesNotMatch(sidebarSource, /function orderPinnedGroupsBySidebarSection/)
 })
 
 test('pinned tab hover surfaces are suppressed while dragging a tab', () => {
@@ -175,21 +235,16 @@ test('sidebar group background is only exposed by active or drop-preview states'
 test('sidebar tabs activate on pointer down before entering visual drag state', () => {
   const source = readBrowserShellSource('src/renderer/features/tabs/hooks/use-sidebar-tab-drag-controller.ts')
   const flowSource = readBrowserShellSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
-  assert.match(
-    source,
-    /import \{ flushSync \} from 'react-dom'/,
-    'sidebar tab activation should be flushed during pointer down',
-  )
-
   const selectTabStart = source.indexOf('const selectTabSynchronously = useCallback(')
   assert.notEqual(selectTabStart, -1, 'selectTabSynchronously should exist')
   const selectTabEnd = source.indexOf('const handleGroupTabPointerDown = useCallback(', selectTabStart)
   const selectTabSource = source.slice(selectTabStart, selectTabEnd)
   assert.match(
     selectTabSource,
-    /flushSync\(\(\) => \{\s*void setActiveTab\(tabId, options\)\s*\}\)/s,
-    'sidebar pointer activation should flush setActiveTab synchronously',
+    /presentTabSelection\(tabId\)[\s\S]*setActiveTab\(tabId, options\)/,
+    'sidebar pointer activation should paint the selected row before native activation',
   )
+  assert.match(source, /if \(element\.dataset\.active !== next\) element\.dataset\.active = next/)
 
   const pointerDownHandlers = [
     'handleGroupTabPointerDown',

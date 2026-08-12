@@ -18,6 +18,18 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
 }
 
 const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+// Stage-B write-through: the drag commit's native phase lives in the model.
+const workspaceMoveSource = readSource('src/renderer/features/tabs/workspace/tab-workspace-model.ts')
+const modelMoveSource = sliceBetween(
+  workspaceMoveSource,
+  'async moveTabsToSlot(',
+  'private async createNativeGroupForRecordAsync(',
+)
+const runtimeMoveSource = sliceBetween(
+  runtimeSource,
+  'const moveTabToSidebarSlot = React.useCallback',
+  'const captureActiveTab = React.useCallback',
+)
 const browserShellStyles = readSource('src/renderer/shared/styles/browser-shell.css')
 const dragGeometrySource = readSource('src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
 const tabsContextSource = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
@@ -78,55 +90,44 @@ test('empty project rows extend the prepared pinned-group drop target', () => {
 })
 
 test('existing-group sidebar inserts commit through a single JOIN moveTabs op', () => {
-  const moveSource = sliceBetween(
-    runtimeSource,
-    'const moveTabToSidebarSlot = React.useCallback',
-    'const captureActiveTab = React.useCallback',
-  )
-  assert.match(moveSource, /runtime\.sidebar-slot\.join-group/)
-  assert.match(moveSource, /type: 'moveTabs'/)
-  assert.match(moveSource, /placement: \{\s*group: \{\s*id: nativeGroupId,/)
+  assert.match(modelMoveSource, /workspace\.sidebar-slot\.join-group/)
+  assert.match(modelMoveSource, /type: 'moveTabs'/)
+  assert.match(modelMoveSource, /placement: \{\s*group: \{\s*id: nativeGroupId,/)
   // The legacy two-op decomposition (renderer pre-reorder, then groupTabs)
   // must be gone: no groupTabs op and no reorder before the JOIN transaction.
-  assert.doesNotMatch(moveSource, /type: 'groupTabs'/)
+  assert.doesNotMatch(modelMoveSource, /type: 'groupTabs'/)
   assert.doesNotMatch(
-    moveSource,
-    /reorderManagerToTabIds\(nextOrder\)[\s\S]*?runtime\.sidebar-slot\.join-group/,
+    modelMoveSource,
+    /reorderManagerToTabIds\(nextOrder\)[\s\S]*?sidebar-slot\.join-group/,
   )
   // Sol-authored commits fence their own echoes.
   assert.match(
-    moveSource,
-    /flushSync\(\(\) => \{\s*options\.onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction\(committedTransactionResult\)/,
+    runtimeMoveSource,
+    /flushSync\(\(\) => \{\s*options\.onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction\(outcome\.committedResult\)/,
   )
 })
 
 test('the first drop into an empty durable group commits its creation without a redundant JOIN', () => {
-  const moveSource = sliceBetween(
-    runtimeSource,
-    'const moveTabToSidebarSlot = React.useCallback',
-    'const captureActiveTab = React.useCallback',
+  assert.match(
+    modelMoveSource,
+    /if \(targetGroupRecord\.tabIds\.length === 0\) \{\s*createdEmptyTargetGroupResult = created\.result\s*\}/,
   )
   assert.match(
-    moveSource,
-    /if \(targetGroupRecord\.tabIds\.length === 0\) \{\s*createdEmptyTargetGroupResult = createResult\.result\s*\}/,
+    modelMoveSource,
+    /const result = createdEmptyTargetGroupResult \?\? await this\.native\.applyTransactionAsync\(\{[\s\S]*?label: 'workspace\.sidebar-slot\.join-group'/,
   )
-  assert.match(
-    moveSource,
-    /const result = createdEmptyTargetGroupResult \?\? await applyNativeTabTransactionAsync\(\{[\s\S]*?label: 'runtime\.sidebar-slot\.join-group'/,
-  )
-  assert.match(moveSource, /committedTransactionResult = result/)
-  assert.doesNotMatch(moveSource, /if \(!createdEmptyTargetGroupResult\)/)
+  assert.match(modelMoveSource, /committedResult = result/)
+  assert.doesNotMatch(modelMoveSource, /if \(!createdEmptyTargetGroupResult\)/)
 })
 
 test('sidebar drops never apply local order after native transaction failure', () => {
-  const moveSource = sliceBetween(
-    runtimeSource,
-    'const moveTabToSidebarSlot = React.useCallback',
-    'const captureActiveTab = React.useCallback',
+  assert.match(
+    modelMoveSource,
+    /catch \(error\) \{\s*console\.warn\('\[workspace-model\] failed to sync native sidebar tab grouping', error\)\s*return null\s*\}/,
   )
   assert.match(
-    moveSource,
-    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native sidebar tab grouping', error\)\s*releaseFailedTransactionSnapshot\(\)\s*return null\s*\}/,
+    runtimeMoveSource,
+    /if \(!outcome\) \{\s*releaseFailedTransactionSnapshot\(\)\s*return null\s*\}/,
   )
 })
 
@@ -137,11 +138,15 @@ test('group reorder derives committed order from native instead of a local predi
     'const moveTabToSidebarSlot = React.useCallback',
   )
   assert.doesNotMatch(reorderSource, /manager\.reorderLocal\(/)
-  assert.match(reorderSource, /manager\.syncLocalOrderFromSnapshotIds\(result\.snapshot\.ids\)/)
   assert.doesNotMatch(reorderSource, /manager\.syncLocalOrderFromNative\(\)/)
-  assert.match(reorderSource, /committedOrder = manager\.list\(\)\.map\(\(handle\) => handle\.id\)/)
-  assert.match(reorderSource, /orderTabSlotsByTabIds\(tabSlotsRef\.current, committedOrder\)/)
-  assert.match(reorderSource, /noteAcceptedNativeTabTransaction\(result\)/)
+  // Stage-B write-through: the model issues the native move (its capability
+  // bumps the accepted fences) and the delegate renders slots only from the
+  // committed order the model returns.
+  assert.match(reorderSource, /const committed = model\.reorderGroup\(groupId, newIndex, options\)/)
+  assert.match(
+    reorderSource,
+    /orderTabSlotsByTabIds\(\s*tabSlotsRef\.current,\s*\[\.\.\.committed\.committedOrderedTabIds\],\s*\)/,
+  )
 })
 
 test('drop commits bump the accepted revision fences like the AndSync variant', () => {
@@ -153,17 +158,20 @@ test('drop commits bump the accepted revision fences like the AndSync variant', 
     runtimeSource,
     /noteAcceptedNativeTabTransaction[\s\S]*?acceptedNativeTabRevisionRef\.current = Math\.max\(\s*acceptedNativeTabRevisionRef\.current,\s*result\.acceptedRevision,\s*result\.snapshot\.revision,/,
   )
+  assert.match(
+    modelMoveSource,
+    /commitBaseSnapshot = this\.native\.readNativeSnapshot\(\)/,
+    'release must fence from one fresh Chromium snapshot rather than a lagging React revision ref',
+  )
+  assert.match(modelMoveSource, /expectedRevision = commitBaseSnapshot\.revision > 0/)
+  assert.match(modelMoveSource, /liveTabIds = commitBaseSnapshot\.ids\.filter\(\(tabId\) => options\.liveHandleIds\.has\(tabId\)\)/)
+  assert.match(modelMoveSource, /commitBaseSnapshot\.states\.map\(\(state\) => \[state\.id, state\.groupId \?\? -1\]\)/)
 })
 
 test('anchor-tab commits re-resolve the drop index against the live order', () => {
-  const moveSource = sliceBetween(
-    runtimeSource,
-    'const moveTabToSidebarSlot = React.useCallback',
-    'const captureActiveTab = React.useCallback',
-  )
-  assert.match(moveSource, /options: MoveTabToSidebarSlotOptions = \{\}/)
-  assert.match(moveSource, /liveTabIdsWithoutBlock\.indexOf\(anchorTabId\)/)
-  assert.match(moveSource, /anchorPosition === 'after' \? anchorIndex \+ 1 : anchorIndex/)
+  assert.match(runtimeMoveSource, /options: MoveTabToSidebarSlotOptions = \{\}/)
+  assert.match(modelMoveSource, /liveTabIdsWithoutBlock\.indexOf\(options\.anchorTabId\)/)
+  assert.match(modelMoveSource, /anchorPosition === 'after' \? anchorIndex \+ 1 : anchorIndex/)
   const shimsSource = readSource('src/renderer/features/tabs/hooks/use-sidebar-tab-reorder-shims.ts')
   assert.match(shimsSource, /anchorTabId: beforeAnchorTabId, anchorPosition: 'before'/)
   assert.match(shimsSource, /anchorTabId: afterAnchorTabId, anchorPosition: 'after'/)
@@ -190,7 +198,8 @@ test('split-row tear-out carries the whole block and re-splits on the target', (
   )
   assert.match(adoptionSource, /pending\.tabs && pending\.tabs\.length > 1/)
   assert.match(adoptionSource, /runtime\.adopt-pending-tearout-resplit/)
-  assert.match(adoptionSource, /type: 'splitTabs' as const/)
+  assert.match(adoptionSource, /workspaceModel\.splitTabs\(/)
+  assert.match(adoptionSource, /adoptedHandles\.slice\(1\)\.map\(\(handle\) => handle\.id\)/)
   // Single-tab adopt clamps the source-published index like the group path.
   assert.match(
     adoptionSource,
@@ -293,17 +302,13 @@ test('normal sidebar release starts ghost landing before native commit and hands
   )
 })
 
-test('same-membership reorders bypass the create-close sidebar coalescing delay', () => {
-  const coalescingSource = sliceBetween(
-    tabsContextSource,
-    'function useCoalescedTabsBarState(',
-    'function createBrowserViewContext(',
-  )
+test('same-membership reorders publish through the coherent tabs-bar snapshot without delay', () => {
+  assert.doesNotMatch(tabsContextSource, /useCoalescedTabsBarState/)
+  assert.doesNotMatch(tabsContextSource, /TABS_BAR_NATIVE_MUTATION_COALESCE_MS/)
   assert.match(
-    coalescingSource,
-    /shouldBypassTabsBarStateCoalescingForReorder\([\s\S]*?coalescedState\.tabs[\s\S]*?state\.tabs/,
+    tabsContextSource,
+    /const tabsBarContextValue = useMemo<TabsBarContextProps>\(\(\) => \(\{[\s\S]*?\.\.\.tabsBarState/,
   )
-  assert.match(coalescingSource, /return publishReorderImmediately \? state : coalescedState/)
 })
 
 test('sidebar ghost landing preserves motion suppression while preserving the hidden row', () => {
@@ -390,7 +395,7 @@ test('event-before-reply snapshots are quarantined until atomic presentation han
     'const unsubscribe = getWebContentsNamespace().onCurrentWindowSnapshotChanged(reconcile)',
   )
 
-  assert.match(moveSource, /transactionSnapshotGate\.begin\(operationId\)[\s\S]*?applyNativeTabTransactionAsync/)
+  assert.match(moveSource, /transactionSnapshotGate\.begin\(operationId\)[\s\S]*?model\.moveTabsToSlot\(/)
   assert.match(snapshotSource, /sidebarNativeTransactionSnapshotGateRef\.current\.quarantine\(snapshot\)[\s\S]*?return/)
   assert.match(
     moveSource,

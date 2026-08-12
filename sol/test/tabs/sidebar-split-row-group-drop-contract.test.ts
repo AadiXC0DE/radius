@@ -458,26 +458,35 @@ test('grabbing a split segment starts a WHOLE-ROW drag (all leaves), keyed to th
 })
 
 test('JOIN commits fold the transaction snapshot membership into the target group model', () => {
+  // Stage-B write-through: the native phase and the read-your-writes group
+  // projection live in the workspace model; the runtime delegate mirrors the
+  // exact coherent snapshot returned by the semantic command.
+  const workspaceSource = readSource('src/renderer/features/tabs/workspace/tab-workspace-model.ts')
   const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
-  const moveSource = runtimeSource.slice(
-    runtimeSource.indexOf('const moveTabToSidebarSlot = React.useCallback'),
-    runtimeSource.indexOf('const captureActiveTab = React.useCallback'),
-  )
   // The JOIN fence marks the commit's own echo stale, so no reconcile
   // re-derives group membership afterwards; the commit itself must read its
   // writes from the transaction result snapshot.
   assert.match(
-    moveSource,
-    /tabIdsForNativeGroupFromSnapshot\(result\.snapshot, nativeGroupId, uniqueTabIds\)/,
+    workspaceSource,
+    /tabIdsForNativeGroupInSnapshot\(result\.snapshot, nativeGroupId, uniqueTabIds\)/,
   )
   assert.match(
-    moveSource,
-    /nativeJoinMemberTabIds && targetGroup[\s\S]*?nativeTabGroupModelWithoutEmptyOrder\(group, nativeJoinMemberTabIds\)/,
+    workspaceSource,
+    /nativeJoinMemberTabIds && targetGroup[\s\S]*?groupRecordWithMemberTabIds\(group, outcome\.nativeJoinMemberTabIds \?\? \[\]\)/,
   )
-  // The snapshot fold happens inside setTabGroups on top of the optimistic
-  // block move, not instead of it.
+  // The projection applies on top of the optimistic block move, then joins
+  // that group container with the same committed native generation.
   assert.match(
-    moveSource,
-    /setTabGroups\(\(prev\) => \{[\s\S]*?moveTabGroupMembershipBlock\(prev, uniqueTabIds, targetGroup\)[\s\S]*?nativeJoinMemberTabIds/,
+    workspaceSource,
+    /moveTabGroupMembershipBlock\(prev, outcome\.uniqueTabIds, targetGroup\)/,
   )
+  assert.match(
+    workspaceSource,
+    /projectGroupsFromCommittedSnapshot\([\s\S]*?committedSnapshot,[\s\S]*?composeGroupsAfterSlotMove\(currentGroups, targetGroup, commit\)/,
+  )
+  assert.match(
+    runtimeSource,
+    /tabGroupsRef\.current = outcome\.groups[\s\S]*?foldWorkspaceGroups\(outcome\.groups as TabGroup\[\]\)/,
+  )
+  assert.doesNotMatch(runtimeSource, /foldWorkspaceGroups\(\(prev\) => composeGroupsAfterSlotMove/)
 })

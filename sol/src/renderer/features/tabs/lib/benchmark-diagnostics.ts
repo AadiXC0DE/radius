@@ -78,6 +78,7 @@ function shouldRecordTabPerformanceDebugLog(name: string): boolean {
     name.startsWith('tabManager.closeActiveTab.') ||
     name.startsWith('tabManager.webContents.lifecycle.') ||
     name.startsWith('switchTab.') ||
+    name.startsWith('switchAdjacentTabSlot.') ||
     name.startsWith('activeWebContents.observeState.') ||
     name.startsWith('syncTabs.syncNativeHighlightedTab.') ||
     name.startsWith('nativeHighlight.') ||

@@ -922,15 +922,23 @@ export function useSidebarDragGeometry({
     const strip = stripRef.current
     if (!strip) return
     const frameCache = sidebarDragFrameGeometryRef.current
-    const updateLayoutCaches = () => {
-      publishLayoutNow()
-      refreshSidebarDragGeometry()
+    let publishTimerId: number | null = null
+    const schedulePublishedLayout = () => {
+      if (publishTimerId !== null) window.clearTimeout(publishTimerId)
+      // Row close/create bursts do not need synchronous drag geometry. Local
+      // pointer-down refreshes prepared geometry explicitly; this publication
+      // only keeps cross-window tear-out targets fresh, so debounce forced
+      // layout reads behind the mutation burst.
+      publishTimerId = window.setTimeout(() => {
+        publishTimerId = null
+        publishLayoutNow()
+      }, 160)
     }
-    updateLayoutCaches()
-    const ro = new ResizeObserver(updateLayoutCaches)
+    schedulePublishedLayout()
+    const ro = new ResizeObserver(schedulePublishedLayout)
     ro.observe(strip)
     const scrollParent = strip.parentElement
-    scrollParent?.addEventListener('scroll', updateLayoutCaches, { passive: true })
+    scrollParent?.addEventListener('scroll', schedulePublishedLayout, { passive: true })
     // The pinned groups section CSS-transitions its flow size (height/margin)
     // during group pin/unpin previews, which moves the whole strip below it.
     // Slot-change refreshes fire one frame into that transition and bake
@@ -939,33 +947,34 @@ export function useSidebarDragGeometry({
     const handleSectionFlowTransitionSettled = (event: TransitionEvent) => {
       const target = event.target as HTMLElement | null
       if (!target?.classList?.contains('tabs-sidebar__pinned-groups-section')) return
-      updateLayoutCaches()
+      schedulePublishedLayout()
     }
     scrollParent?.addEventListener('transitionend', handleSectionFlowTransitionSettled)
     scrollParent?.addEventListener('transitioncancel', handleSectionFlowTransitionSettled)
-    window.addEventListener('resize', updateLayoutCaches)
+    window.addEventListener('resize', schedulePublishedLayout)
     let lastScreenX = window.screenX
     let lastScreenY = window.screenY
     const pollIntervalId = window.setInterval(() => {
       if (window.screenX !== lastScreenX || window.screenY !== lastScreenY) {
         lastScreenX = window.screenX
         lastScreenY = window.screenY
-        updateLayoutCaches()
+        schedulePublishedLayout()
       }
     }, 200)
     return () => {
       ro.disconnect()
-      scrollParent?.removeEventListener('scroll', updateLayoutCaches)
+      scrollParent?.removeEventListener('scroll', schedulePublishedLayout)
       scrollParent?.removeEventListener('transitionend', handleSectionFlowTransitionSettled)
       scrollParent?.removeEventListener('transitioncancel', handleSectionFlowTransitionSettled)
-      window.removeEventListener('resize', updateLayoutCaches)
+      window.removeEventListener('resize', schedulePublishedLayout)
       window.clearInterval(pollIntervalId)
+      if (publishTimerId !== null) window.clearTimeout(publishTimerId)
       if (frameCache.rafId !== null) {
         window.cancelAnimationFrame(frameCache.rafId)
         frameCache.rafId = null
       }
     }
-  }, [publishLayoutNow, refreshSidebarDragGeometry])
+  }, [publishLayoutNow])
 
   useEffect(() => {
     const inStripDragActive =

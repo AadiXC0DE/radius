@@ -538,6 +538,7 @@ declare global {
     readonly VITE_SOL_TAB_FLICKER_DEBUG_URL?: string
     readonly VITE_SOL_SHORTCUT_DEBUG?: string
     readonly VITE_SOL_SHORTCUT_DEBUG_URL?: string
+    readonly VITE_SOL_WORKSPACE_MODEL_PARITY?: string
   }
 
   interface ImportMeta {
@@ -550,6 +551,20 @@ declare global {
     title: string
     active: boolean
     loading: boolean
+  }
+
+  type BrowserShellBenchmarkTabGroupSnapshot = {
+    id: string
+    savedGroupId?: string
+    nativeGroupId?: number
+    nativeOrderIndex?: number
+    name: string
+    tabIds: number[]
+    collapsed: boolean
+    pinned?: boolean
+    kind?: 'user' | 'project-chat' | 'agent'
+    projectId?: string
+    emptyGroupOrderIndex?: number
   }
 
   type BrowserShellBenchmarkTabLoadResult = {
@@ -825,13 +840,49 @@ declare global {
       workspaceId?: string
       sourceProjectPath?: string
     }) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    detachProjectFromNewtab: (browserTabId: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     openTabSet: (
       request: BrowserShellBenchmarkOpenTabSetRequest,
     ) => Promise<BrowserShellBenchmarkOpenTabSetResponse>
     openBlankTabs: (count: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     runShortcut: (id: BrowserShortcutId, count?: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     focusTab: (tabId: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    tabGroups: () => BrowserShellBenchmarkTabGroupSnapshot[]
+    createGroupWithTab: (tabId: number, options?: {
+      name?: string
+      kind?: 'user' | 'project-chat' | 'agent'
+      managed?: boolean
+      collapsed?: boolean
+      pinned?: boolean
+      pinnedGroupIndex?: number
+      projectId?: string
+      workspaceKind?: BrowserShellWorkspaceKind
+    }) => string
+    addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => Promise<boolean>
+    addTabToGroupRight: (groupId: string) => Promise<number | null>
+    addTabToGroupRightFromUi: (groupId: string) => Promise<number | null>
+    moveTabToSidebarSlot: (
+      tabIds: readonly number[],
+      targetOrderIndex: number,
+      targetGroup: { groupId: string; tabIndex?: number } | null,
+    ) => Promise<{ acceptedRevision: number } | null>
+    ungroupTab: (tabId: number) => Promise<void>
+    reorderTabGroup: (groupId: string, newIndex: number) => Promise<void>
+    workspaceModelParity: () => {
+      mismatches: string[]
+      workspaceRevision: number
+      nativeRevision: number
+      nativeLayoutRevision: number
+      modelIds: number[]
+      modelDisplayIds: number[]
+      renderedIds: number[]
+      modelActive: number | null
+      renderedActive: number | null
+      modelGroupCount: number
+      renderedGroupCount: number
+    }
     splitActiveWithTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkSplitResponse>
+    splitActiveWithNewTabs: (count: number) => Promise<BrowserShellBenchmarkSplitResponse>
     focusSplitCell: (cellId: string) => Promise<BrowserShellBenchmarkSplitResponse>
     closeTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     closeActiveTabs: (count: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
@@ -1165,6 +1216,7 @@ declare global {
     groupId?: number
     index?: number
     placement?: BrowserShellElectronWebContentsPlacement
+    groupPlacement?: BrowserShellElectronWebContentsPlacement
     title?: string
     color?: string
     collapsed?: boolean
@@ -1351,6 +1403,12 @@ declare global {
     acceptedLayoutRevision: number
   }
 
+  interface BrowserShellElectronWebContentsActivateAdjacentTabSlotResult
+    extends BrowserShellElectronWebContentsActivateTabResult {
+    changed: boolean
+    focusedCellId: string | null
+  }
+
   interface BrowserShellElectronWebContentsSplitTabWithNewTabResult {
     tab: ElectronWebContents
     layout: BrowserShellElectronWebContentsTabLayoutState
@@ -1455,6 +1513,7 @@ declare global {
       deferredLoadOnlyIfHighlighted?: boolean
       detached?: boolean
       initiallyHidden?: boolean
+      readAnythingSource?: BrowserShellElectronWebContentsRef
       muted?: boolean
       audioSuppressedUntilPresented?: boolean
       metadata?: unknown
@@ -1612,13 +1671,15 @@ declare global {
       tab: BrowserShellElectronWebContentsRef,
       options?: { cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput },
     ): BrowserShellElectronWebContentsActivateTabResult
+    activateAdjacentTabSlot(
+      direction: 'previous' | 'next',
+    ): BrowserShellElectronWebContentsActivateAdjacentTabSlotResult
     materializeTab(
       webContentsId: number,
     ): BrowserShellElectronWebContentsMaterializeTabResult
     validateCurrentWindowTabModel(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabModelValidationResult
-    performTabTransaction<T>(operation: () => T): T
     applyTabTransaction(
       transaction: BrowserShellElectronWebContentsTabTransaction,
     ): BrowserShellElectronWebContentsTabTransactionResult

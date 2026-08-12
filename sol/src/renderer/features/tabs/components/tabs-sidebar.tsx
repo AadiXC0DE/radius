@@ -141,7 +141,7 @@ import {
 } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import {
   isProjectFolderTabGroup,
-  type TabGroup,
+  orderPinnedTabGroupsBySection,
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import {
@@ -168,7 +168,12 @@ const SIDEBAR_SCROLL_AFFORDANCE_EPSILON_PX = 0.5
 // the complete row set while ordinary Cmd+T/Cmd+W mutations only mount the
 // visible neighborhood. A two-to-four-row cushion is enough for wheel/trackpad
 // scroll without paying to mount another viewport of hidden tab chrome.
-const SIDEBAR_VIRTUALIZATION_THRESHOLD_ROWS = 24
+// Keep close bursts windowed through the common 20-30 tab range. At 24 rows
+// the old threshold abruptly mounted the whole sidebar and enabled row FLIP
+// motion in the middle of repeated Cmd+W, producing 100-150ms frames. Drag and
+// edit flows still explicitly disable virtualization when full geometry is
+// required.
+const SIDEBAR_VIRTUALIZATION_THRESHOLD_ROWS = 12
 const SIDEBAR_VIRTUALIZATION_OVERSCAN_PX = 160
 // Mirrors browser-shell.css: `.tabs-sidebar__list` spacing. Keep this tied to
 // the layout model so virtual spacers and row layout drift together.
@@ -180,6 +185,7 @@ const SIDEBAR_VIRTUALIZATION_LIST_GAP_PX = SIDEBAR_LAYOUT_METRICS.listGap
 // enable gate below would cancel the settle entirely, so hold through the
 // animation plus a two-frame margin.
 const SIDEBAR_VIRTUALIZATION_SETTLE_HOLD_MS = 240
+const SIDEBAR_STRUCTURAL_MEASUREMENT_DELAY_MS = 160
 const SIDEBAR_SECTION_COLLAPSE_STORAGE_KEY = 'browser-shell:sidebar-sections:collapsed:v1'
 const PROJECTS_EMPTY_ROW_HEIGHT_PX = SIDEBAR_TAB_GEOMETRY.normalHeight
 const PROJECTS_EMPTY_SECTION_BOTTOM_GUTTER_PX = 8
@@ -397,21 +403,6 @@ function projectPinnedTabGroupsForReorder<T extends { id: string }>(
   const targetIndex = Math.max(0, Math.min(preview.targetGroupIndex, next.length))
   next.splice(targetIndex, 0, draggedGroup)
   return next
-}
-
-function orderPinnedGroupsBySidebarSection<T extends Pick<TabGroup, 'kind' | 'projectId'>>(
-  groups: readonly T[],
-): T[] {
-  const projectGroups: T[] = []
-  const ordinaryGroups: T[] = []
-  for (const group of groups) {
-    if (isProjectFolderTabGroup(group)) {
-      projectGroups.push(group)
-    } else {
-      ordinaryGroups.push(group)
-    }
-  }
-  return [...projectGroups, ...ordinaryGroups]
 }
 
 function pinnedGroupRowBelongsTo(
@@ -1066,7 +1057,7 @@ interface TabsSidebarProps {
 function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSidebarProps = {}) {
   const {
     tabs,
-    tabGroups,
+    tabGroupSections,
     projectsById,
     editingTabGroupId,
     tabSlots,
@@ -1130,7 +1121,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   // and render through the same pinned-groups section as user-pinned groups.
   // Managed group affordances are still gated on `group.managed` at action
   // sites (see `useSidebarRowActions`, `pinnedGroupRowDragHandlers`).
-  const sidebarTabGroups = tabGroups
+  const sidebarTabGroups = tabGroupSections
   const sidebarCaptureElementRef = useRef<HTMLElement | null>(null)
   const sidebarCaptureGeometryRevisionRef = useRef(0)
   const footerRef = useRef<HTMLDivElement | null>(null)
@@ -1300,6 +1291,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   })
   const scrollAreaElementRef = useRef<HTMLDivElement | null>(null)
   const scrollDividerRafRef = useRef<number | null>(null)
+  const scrollDividerTimeoutRef = useRef<number | null>(null)
   const scrollAreaResizeObserverRef = useRef<ResizeObserver | null>(null)
   const [normalRowsVirtualWindow, setNormalRowsVirtualWindow] = useState<{
     bottom: number
@@ -1650,10 +1642,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     () => sidebarTabGroups.filter((group) => group.pinned),
     [sidebarTabGroups],
   )
-  const orderedStatePinnedTabGroups = useMemo(
-    () => orderPinnedGroupsBySidebarSection(statePinnedTabGroups),
-    [statePinnedTabGroups],
-  )
+  // Committed section order comes from TabWorkspaceModel. Drag previews may
+  // derive a temporary visual order below, but steady-state sidebar layout
+  // must not independently reclassify Projects versus Tabs.
+  const orderedStatePinnedTabGroups = statePinnedTabGroups
   const stateProjectPinnedTabGroups = useMemo(
     () => orderedStatePinnedTabGroups.filter((group) => isProjectFolderTabGroup(group)),
     [orderedStatePinnedTabGroups],
@@ -1796,7 +1788,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     [pinnedGroupReorderPreview, previewPinnedTabGroups],
   )
   const visualPinnedTabGroups = useMemo(
-    () => orderPinnedGroupsBySidebarSection(
+    () => orderPinnedTabGroupsBySection(
       projectSidebarTabGroupsForPreview(reorderedPreviewPinnedTabGroups, renderPendingGroupDrop),
     ),
     [reorderedPreviewPinnedTabGroups, renderPendingGroupDrop],
@@ -2067,8 +2059,25 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       previous === nextScrolledUnderFooter ? previous : nextScrolledUnderFooter
     )
   }, [stripRef, updateNormalRowsVirtualWindow])
-  const scheduleSidebarScrollAffordanceUpdate = useCallback((element?: HTMLDivElement | null) => {
+  const scheduleSidebarScrollAffordanceUpdate = useCallback((
+    element?: HTMLDivElement | null,
+    delayMs = 0,
+  ) => {
     const target = element ?? scrollAreaElementRef.current
+    if (delayMs > 0) {
+      if (scrollDividerTimeoutRef.current !== null) {
+        window.clearTimeout(scrollDividerTimeoutRef.current)
+      }
+      scrollDividerTimeoutRef.current = window.setTimeout(() => {
+        scrollDividerTimeoutRef.current = null
+        scheduleSidebarScrollAffordanceUpdate(target)
+      }, delayMs)
+      return
+    }
+    if (scrollDividerTimeoutRef.current !== null) {
+      window.clearTimeout(scrollDividerTimeoutRef.current)
+      scrollDividerTimeoutRef.current = null
+    }
     if (scrollDividerRafRef.current !== null) return
     scrollDividerRafRef.current = window.requestAnimationFrame(() => {
       scrollDividerRafRef.current = null
@@ -2089,7 +2098,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     if (!element || !ResizeObserverCtor) return
 
     const observer = new ResizeObserverCtor(() => {
-      scheduleSidebarScrollAffordanceUpdate(element)
+      scheduleSidebarScrollAffordanceUpdate(element, SIDEBAR_STRUCTURAL_MEASUREMENT_DELAY_MS)
     })
     observer.observe(element)
     scrollAreaResizeObserverRef.current = observer
@@ -2100,6 +2109,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     scheduleSidebarScrollAffordanceUpdate(element)
   }, [scheduleSidebarScrollAffordanceUpdate])
   useEffect(() => () => {
+    if (scrollDividerTimeoutRef.current !== null) {
+      window.clearTimeout(scrollDividerTimeoutRef.current)
+      scrollDividerTimeoutRef.current = null
+    }
     if (scrollDividerRafRef.current !== null) {
       window.cancelAnimationFrame(scrollDividerRafRef.current)
       scrollDividerRafRef.current = null
@@ -2108,7 +2121,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     scrollAreaResizeObserverRef.current = null
   }, [])
   useLayoutEffect(() => {
-    scheduleSidebarScrollAffordanceUpdate()
+    scheduleSidebarScrollAffordanceUpdate(undefined, SIDEBAR_STRUCTURAL_MEASUREMENT_DELAY_MS)
   }, [
     collapsed,
     renderedPinnedGroupLayout.totalHeight,
@@ -3906,6 +3919,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     handleNewTab,
     rowActions,
   } = useSidebarRowActions({
+    activeTabId,
     addTab,
     addTabToGroup,
     addTabToRight,

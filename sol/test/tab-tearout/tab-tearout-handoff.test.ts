@@ -79,7 +79,7 @@ test('single-tab tear-out mirrors active tab, pinned tabs, and split layout from
   )
 
   assert.match(snapshotSource, /manager\.adopt\(handle\)/)
-  assert.match(snapshotSource, /manager\.syncLocalOrderFromSnapshotIds\(snapshot\.ids, snapshotHandles\)/)
+  assert.match(snapshotSource, /manager\.foldNativeSnapshotOrder\(snapshot\.ids, snapshotHandles\)/)
   assert.match(
     snapshotSource,
     /activeTabIdFromNativeSnapshot\(\s*snapshot,\s*getFocusedLeaf\(tabSlotsRef\.current\)\?\.tabId \?\? null,\s*\)/,

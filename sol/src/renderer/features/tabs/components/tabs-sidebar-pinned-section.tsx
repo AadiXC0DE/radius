@@ -456,7 +456,10 @@ function TabsSidebarPinnedSectionComponent({
                   })
                 }
                 onMouseLeave={() => actions.tabMouseLeave(tab.tabId)}
-                onClick={() => actions.selectTab(tab.tabId)}
+                onClick={(event) => {
+                  if (event.currentTarget.dataset.active === 'true') return
+                  actions.selectTab(tab.tabId)
+                }}
                 onContextMenu={(event) => actions.showTabContextMenu(event, tab.tabId, null)}
                 onPointerDown={(event) => onPinnedTabPointerDown(event, entry)}
               >

@@ -146,9 +146,6 @@ function installFakeWebContentsNamespace(options: {
           return currentWindowSnapshot()
         },
         moveTabs() {},
-        performTabTransaction<T>(operation: () => T): T {
-          return operation()
-        },
         applyTabTransaction(transaction: {
           operations?: Array<{
             type: string
@@ -244,6 +241,9 @@ function installFakeWebContentsNamespace(options: {
         },
         fromId(id: number) {
           return created.find((wc) => wc.id === id) ?? null
+        },
+        fromIds(ids: readonly number[]) {
+          return ids.map((id) => created.find((wc) => wc.id === id) ?? null)
         },
       },
     },

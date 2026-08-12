@@ -5,12 +5,17 @@ import test from 'node:test'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
+const electronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT
 
 function readRepoFile(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
 function readWorkspaceFile(path: string): string {
+  const electronWorkspacePrefix = 'electron-dev/src/'
+  if (electronSourceRoot && path.startsWith(electronWorkspacePrefix)) {
+    return readFileSync(resolve(electronSourceRoot, path.slice(electronWorkspacePrefix.length)), 'utf8')
+  }
   return readFileSync(resolve(workspaceRoot, path), 'utf8')
 }
 
@@ -52,7 +57,7 @@ test('native stream returns a compact create ack before the deferred canonical n
   )
   assert.match(
     rendererWebContents,
-    /event\.type === 'current-window-tab-layout-changed'[\s\S]*?const orderedTabIds = tabStripSnapshot\.ids;[\s\S]*?parseTabLayoutSnapshot\([\s\S]*?orderedTabIds\)[\s\S]*?notifyCurrentWindowTabLayoutListeners\([\s\S]*?orderedTabIds/,
+    /event\.type === 'current-window-tab-layout-changed'[\s\S]*?const orderedTabIds = tabStripSnapshot\.ids;[\s\S]*?parseTabLayoutSnapshot\([\s\S]*?orderedTabIds\s*\)[\s\S]*?notifyCurrentWindowTabLayoutListeners\([\s\S]*?orderedTabIds/,
   )
   assert.match(
     rendererWebContents,
@@ -74,31 +79,38 @@ test('Sol create ack projection is incremental and the observer echo only conver
   const ack = sliceBetween(
     runtime,
     'const adoptNativeTabMutationAck = React.useCallback',
-    'const adoptNativeNewTabShortcutAppend = React.useCallback',
+    'const scheduleDeferredNativeLayoutSync = React.useCallback',
   )
   assert.match(ack, /projectCreatedTabs\(/)
   assert.match(ack, /ack\.orderedTabIds/)
   assert.match(ack, /acceptedBeforeIds = nativeSnapshotKnownRef\.current/)
   assert.match(ack, /tabSlotsFromTabIds\(orderedTabIds/)
-  assert.match(ack, /resolveMissing: false/)
+  assert.match(ack, /manager\.foldNativeSnapshotOrder\(orderedTabIds, activeHandles \?\? \[\]\)/)
+  assert.match(ack, /workspaceModel\.foldNativeCommit\(\{[\s\S]*ids: orderedTabIds,[\s\S]*statesById: nextNativeStates,[\s\S]*activeTabId,[\s\S]*splits: nextLayout/)
   assert.match(ack, /newlyActiveTabIds/)
   assert.match(ack, /tabFromNativeSnapshotState\(/)
   assert.match(ack, /onCurrentWindowTabMutationAck/)
   assert.match(ack, /nativeTabMutationAck\.create\.activeCommitEnqueued/)
   assert.match(ack, /nativeTabMutationAck\.create\.commitEnqueued/)
-  assert.doesNotMatch(ack, /syncTabs\(/)
+  assert.doesNotMatch(ack, /refreshTabPresentation\(/)
   assert.doesNotMatch(ack, /flushSync\(/)
   assert.doesNotMatch(ack, /React\.startTransition\(/)
   assert.doesNotMatch(ack, /getCurrentWindowWebContentsHandlesById\(\s*newTabIds/)
 
   const observer = sliceBetween(
     runtime,
-    'const adoptNativeNewTabShortcutAppend = React.useCallback',
-    'const scheduleDeferredNativeLayoutSync = React.useCallback',
+    'return getWebContentsNamespace().onCurrentWindowChanged((webContentsIds, details) => {',
+    'let reconcileScheduled = false',
   )
-  assert.match(observer, /pendingNativeCreateAckTabIdsRef/)
-  assert.match(observer, /nativeWindowChanged\.createAckConverged/)
-  assert.match(runtime, /nativeWindowSnapshot\.createAckCanonicalFolded/)
+  assert.match(observer, /nativeWindowChanged\.awaitingCompleteSnapshot/)
+  assert.doesNotMatch(observer, /adoptNativeNewTabShortcutAppend/)
+  assert.doesNotMatch(observer, /acceptedNativeTabRevisionRef\.current = Math\.max/)
+  assert.doesNotMatch(observer, /setTabSlots\(/)
+  assert.doesNotMatch(observer, /setTabGroups\(/)
+  assert.doesNotMatch(observer, /setBrowser\(/)
+  assert.doesNotMatch(observer, /flushSync\(/)
+  assert.doesNotMatch(runtime, /pendingNativeCreateAckTabIdsRef/)
+  assert.doesNotMatch(runtime, /nativeWindowSnapshot\.createAckCanonicalFolded/)
 })
 
 test('blank newtab focus uses one durable intent instead of retry timers', () => {
@@ -143,8 +155,9 @@ test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () =
     'const closeActiveTab = React.useCallback',
     'closeBrowserTabFromInternalPageRef.current',
   )
-  assert.match(runtime, /const CLOSE_ACTIVE_BURST_ENABLED = false/)
-  assert.match(close, /manager\.requestCloseActiveTab\(/)
+  assert.doesNotMatch(runtime, /CLOSE_ACTIVE_BURST|pendingOptimisticClose|queueCloseActiveBurst/)
+  assert.match(close, /workspaceModel\.closeActiveTab\(/)
+  assert.match(close, /workspaceSnapshot: workspaceCloseOutcome\.snapshot/)
   assert.match(close, /closeActiveTab\.nativeSuccessor/)
 
   const adoption = sliceBetween(
@@ -153,8 +166,10 @@ test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () =
     'const closeTab = React.useCallback',
   )
   assert.match(adoption, /projectClosedTabs\(/)
-  assert.match(adoption, /removeTabFromSlots\(/)
-  assert.doesNotMatch(adoption, /syncTabs\(/)
+  assert.match(adoption, /closeTabsPreservingActiveSlotIdentity\(/)
+  assert.match(adoption, /browserDebugRef\.current = projectedBrowserState/)
+  assert.match(adoption, /unstable_batchedUpdates\(/)
+  assert.doesNotMatch(adoption, /refreshTabPresentation\(/)
   assert.doesNotMatch(adoption, /tabSlotsFromTabIds\(/)
   assert.doesNotMatch(adoption, /flushSync\(/)
 
@@ -241,7 +256,8 @@ test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () =
   const tabManager = readRepoFile('src/renderer/features/tabs/runtime/tab-manager.ts')
   assert.match(tabManager, /closeNativeActiveTabFast/)
   assert.match(tabManager, /browser-window-ipc/)
-  assert.match(tabManager, /projectCompactNativeCloseAck/)
+  assert.doesNotMatch(tabManager, /projectCompactNativeCloseAck/)
+  assert.match(tabManager, /foldNativeSnapshotOrder/)
   const preload = readRepoFile('src/preload/lib/browser-shell.ts')
   assert.match(preload, /NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL/)
   assert.match(preload, /ipcRenderer\.invoke/)
@@ -294,12 +310,12 @@ test('deferred canonical snapshots cannot overwrite a newer accepted create orde
   const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const scheduler = sliceBetween(
     runtime,
-    'const scheduleDeferredSyncTabs = React.useCallback',
+    'const scheduleDeferredTabPresentationRefresh = React.useCallback',
     'const adoptNativeTabMutationAck = React.useCallback',
   )
   assert.match(scheduler, /deferredSnapshot\.revision < nativeSnapshotRevisionRef\.current/)
   assert.match(scheduler, /orderedNumberListsEqual\([\s\S]*deferredSnapshot\.ids,[\s\S]*nativeSnapshotIdsRef\.current/)
-  assert.match(scheduler, /syncTabs\.deferredNativeSnapshotSuperseded/)
+  assert.match(scheduler, /refreshTabPresentation\.deferredNativeSnapshotSuperseded/)
 })
 
 test('native membership resolves the tab model in the holder BrowserContext', () => {
@@ -402,7 +418,7 @@ test('BrowserWindow snapshot serialization reads attached native identity in O(1
   assert.doesNotMatch(identity, /GetExtensionTabsForBrowserContext/)
 })
 
-test('new-tab canonical reconciliation keeps native membership separate from sparse handles', () => {
+test('new-tab ACK and canonical reconciliation keep native membership separate from sparse handles', () => {
   const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const handleResolver = sliceBetween(
     runtime,
@@ -411,20 +427,19 @@ test('new-tab canonical reconciliation keeps native membership separate from spa
   )
   assert.match(handleResolver, /rebindEventClient: options\.rebindEventClient \?\? false/)
 
-  const observer = sliceBetween(
+  const ack = sliceBetween(
     runtime,
-    'const adoptNativeNewTabShortcutAppend = React.useCallback',
+    'const adoptNativeTabMutationAck = React.useCallback',
     'const scheduleDeferredNativeLayoutSync = React.useCallback',
   )
-  assert.match(observer, /Native IDs\/states define strip membership/)
-  assert.match(observer, /visibleCapabilityIds/)
-  assert.match(observer, /resolveVisibleHandles/)
-  assert.match(observer, /resolveMissing: false/)
+  assert.match(ack, /newlyActiveTabIds/)
+  assert.match(ack, /getCurrentWindowWebContentsHandlesById\(\s*newlyActiveTabIds/)
+  assert.match(ack, /manager\.foldNativeSnapshotOrder\(orderedTabIds, activeHandles \?\? \[\]\)/)
   assert.doesNotMatch(
-    observer,
-    /getCurrentWindowWebContentsHandlesById\(nativeIds, beforeHandles/,
+    ack,
+    /getCurrentWindowWebContentsHandlesById\(\s*orderedTabIds/,
   )
-  assert.doesNotMatch(observer, /for \(const handle of nativeHandles\)/)
+  assert.doesNotMatch(ack, /for \(const handle of nativeHandles\)/)
 })
 
 test('full snapshots can replace membership only from a complete native state tuple', () => {
@@ -459,26 +474,24 @@ test('full snapshots can replace membership only from a complete native state tu
   assert.match(snapshotObserver, /nativeWindowSnapshot\.membershipReplacementRejected/)
 })
 
-test('manager snapshot sync cannot overwrite a create ACK that the native mirror has not observed', () => {
+test('manager snapshot sync relies on the accepted native revision fence instead of create timers', () => {
   const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const managerEffect = sliceBetween(
     runtime,
     'React.useEffect(() => {\n    const previousSnapshot = previousManagerSnapshotRef.current',
-    "React.useEffect(() => {\n    const activeDeferredNewtab",
+    'React.useEffect(() => {\n    return () => {',
   )
-  assert.match(managerEffect, /pendingNativeCreateAckTabIdsRef\.current/)
-  assert.match(managerEffect, /tabStripStore\?\.getSnapshot\(\)\.ids/)
-  assert.match(managerEffect, /nativeCreateAckMirrorBehind/)
-  assert.match(managerEffect, /managerSnapshot\.nativeCreateAckMirrorBehindSkipped/)
-  assert.match(managerEffect, /requestAnimationFrame\(\(\) => \{[\s\S]*skipSyncForBehindNativeCreateAckMirror\('animation-frame'\)/)
+  assert.match(managerEffect, /requestAnimationFrame\(\(\) => \{[\s\S]*refreshTabPresentationRef\.current\(\)/)
   assert.match(managerEffect, /return undefined/)
+  assert.doesNotMatch(managerEffect, /pendingNativeCreateAckTabIdsRef/)
+  assert.doesNotMatch(managerEffect, /nativeCreateAckMirrorBehind/)
   const metadataEffect = sliceBetween(
     runtime,
-    'React.useEffect(() => {\n    const pendingCreateAckIds = pendingNativeCreateAckTabIdsRef.current',
+    "React.useEffect(() => {\n    refreshTabPresentationRef.current({}, undefined, { reason: 'tab-display-metadata-version' })",
     'const setTabTitleOverride = React.useCallback',
   )
-  assert.match(metadataEffect, /tabDisplayMetadata\.nativeCreateAckMirrorBehindSkipped/)
   assert.match(metadataEffect, /reason: 'tab-display-metadata-version'/)
+  assert.doesNotMatch(metadataEffect, /tabStripStore/)
 })
 
 test('performance harness verifies replacement prewarm before a follow-up Cmd+T', () => {
@@ -538,8 +551,16 @@ test('performance harness enforces resolver frame gates and tab-command correctn
   assert.match(benchmark, /hostCloseActive\.correctnessFailures/)
   assert.match(benchmark, /hostNewTabFocus\.correctnessFailures/)
   assert.match(benchmark, /--probe-recently-closed-restore/)
+  assert.match(benchmark, /--enable-warm-newtab/)
   assert.match(benchmark, /hostRecentlyClosedRestore\.correctnessFailures/)
   assert.match(benchmark, /restoredSameTabId/)
+  assert.match(benchmark, /restoredFreshTabId/)
+  assert.match(benchmark, /restoreTokenConsistency/)
+  assert.match(benchmark, /restoredIdentityMatchesPolicy/)
+  assert.match(
+    benchmark,
+    /const restoredIdentityMatchesPolicy = recordedRestoreToken\s+\? restoredSameTabId\s+: restoredFreshTabId/,
+  )
   assert.match(benchmark, /missing required sample/)
   assert.match(benchmark, /stressCloseActiveTabs/)
   assert.match(benchmark, /macos-omnibox-overlay-probe\.swift/)
