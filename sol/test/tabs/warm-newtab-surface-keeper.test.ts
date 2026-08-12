@@ -9,10 +9,24 @@ import {
   WARM_NEWTAB_PAGE_ADOPT_ACK_CHANNEL,
   WARM_NEWTAB_PAGE_ADOPT_CHANNEL,
   WARM_NEWTAB_PAGE_ADOPT_COMMIT_CHANNEL,
+  WARM_NEWTAB_SURFACE_DISABLE_ENV,
+  WARM_NEWTAB_SURFACE_ENABLE_ENV,
+  isWarmNewtabSurfaceDisabled,
 } from '../../src/shared/tabs/warm-newtab-surface.ts'
 
 type Listener = (payload: unknown) => void
 const PRESENTATION_GENERATION = 'presentation:test'
+
+test('warm newtab surface is opt-in and force-disable wins', () => {
+  assert.equal(isWarmNewtabSurfaceDisabled({}), true)
+  assert.equal(isWarmNewtabSurfaceDisabled({
+    [WARM_NEWTAB_SURFACE_ENABLE_ENV]: '1',
+  }), false)
+  assert.equal(isWarmNewtabSurfaceDisabled({
+    [WARM_NEWTAB_SURFACE_ENABLE_ENV]: '1',
+    [WARM_NEWTAB_SURFACE_DISABLE_ENV]: '1',
+  }), true)
+})
 
 class FakeSurfaceHandle implements WarmNewtabSurfaceHandle {
   readonly id: number

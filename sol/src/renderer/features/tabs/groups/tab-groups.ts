@@ -179,6 +179,10 @@ export type NativeTabGroupSnapshot = {
 }
 
 type SolNativeGroupMetadata = {
+  electronPersistentTabGroupPlacement?: {
+    sectionRank: number
+    sectionOrder: number
+  }
   sol?: {
     group?: Partial<Pick<
       TabGroup,
@@ -236,6 +240,17 @@ export function chatRestoreMetadataFromNativeMetadata(
   return normalizePersistedTabChatRestoreMetadata(sol?.chat)
 }
 
+/**
+ * Durable workspace identity carried by a native group (metadata
+ * `sol.group.id`). Null when the group was never stamped (adopted foreign
+ * groups, groups created before identity stamping).
+ */
+export function solGroupIdFromNativeGroupMetadata(metadata: unknown): string | null {
+  const group = recordValue(recordValue(recordValue(metadata)?.sol)?.group)
+  const id = group?.id
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
+
 function groupMetadataFromNativeMetadata(metadata: unknown): SolNativeGroupRestoreMetadata | undefined {
   const group = recordValue(recordValue(metadata)?.sol)?.group
   if (!group || typeof group !== 'object' || Array.isArray(group)) return undefined
@@ -287,7 +302,45 @@ export function tabMetadataWithChatRestore(
   return Object.keys(base).length > 0 ? base : undefined
 }
 
-export function nativeMetadataForGroup(group: TabGroup): SolNativeGroupMetadata | undefined {
+export function nativePersistentTabGroupPlacement(
+  group: TabGroup,
+  groups: readonly TabGroup[] = [group],
+): SolNativeGroupMetadata['electronPersistentTabGroupPlacement'] | undefined {
+  if (group.pinned !== true) return undefined
+  const project = isProjectFolderTabGroup(group)
+  const peers = orderPinnedTabGroupsBySection(groups).filter((candidate) =>
+    candidate.pinned === true && isProjectFolderTabGroup(candidate) === project
+  )
+  return {
+    sectionRank: project ? 0 : 1,
+    sectionOrder: Math.max(0, peers.findIndex((candidate) => candidate.id === group.id)),
+  }
+}
+
+export function nativePersistentTabGroupPlacementFromMetadata(
+  metadata: unknown,
+): SolNativeGroupMetadata['electronPersistentTabGroupPlacement'] | undefined {
+  const placement = recordValue(recordValue(metadata)?.electronPersistentTabGroupPlacement)
+  const sectionRank = placement?.sectionRank
+  const sectionOrder = placement?.sectionOrder
+  if (
+    typeof sectionRank !== 'number' ||
+    !Number.isInteger(sectionRank) ||
+    sectionRank < 0 ||
+    typeof sectionOrder !== 'number' ||
+    !Number.isInteger(sectionOrder) ||
+    sectionOrder < 0
+  ) {
+    return undefined
+  }
+  return { sectionRank, sectionOrder }
+}
+
+export function nativeMetadataForGroup(
+  group: TabGroup,
+  groups: readonly TabGroup[] = [group],
+): SolNativeGroupMetadata | undefined {
+  const persistentPlacement = nativePersistentTabGroupPlacement(group, groups)
   const metadata = {
     id: group.id,
     ...(group.savedGroupId ? { savedGroupId: group.savedGroupId } : {}),
@@ -304,13 +357,19 @@ export function nativeMetadataForGroup(group: TabGroup): SolNativeGroupMetadata 
       : {}),
     createdAt: group.createdAt,
   }
-  return { sol: { group: metadata } }
+  return {
+    ...(persistentPlacement
+      ? { electronPersistentTabGroupPlacement: persistentPlacement }
+      : {}),
+    sol: { group: metadata },
+  }
 }
 
 export function buildTabGroupsFromNativeSnapshots(
   tabs: readonly { tabId: number; groupId: number }[],
   nativeGroups: readonly NativeTabGroupSnapshot[],
   previousGroups: readonly TabGroup[] = [],
+  options: { includePreservedEmptyProjectGroups?: boolean } = {},
 ): TabGroup[] {
   const orderedGroupTabIds = new Map<number, number[]>()
   for (const tab of tabs) {
@@ -402,6 +461,26 @@ export function buildTabGroupsFromNativeSnapshots(
 
   const groups = Array.from(orderedGroupTabIds.entries()).map(([nativeGroupId, tabIds], index) =>
     buildGroup(nativeGroupId, tabIds, index))
+  // Preserved-empty project groups are republished in the native snapshot's
+  // group list with no member tabs (restore re-creates their sidecar records).
+  // Restore projections opt in to materialize them as detached project
+  // records — building only member-backed groups silently dropped every empty
+  // project whenever any live group existed, so empty projects vanished
+  // across a restart. Steady-state folds must NOT opt in: a sidecar is a
+  // restore description, not a command, and resurrecting one would undo an
+  // explicit Sol-side group deletion.
+  if (options.includePreservedEmptyProjectGroups) {
+    for (const [nativeGroupId, nativeGroup] of nativeById) {
+      if (orderedGroupTabIds.has(nativeGroupId)) continue
+      const metadata = groupMetadataFromNativeMetadata(nativeGroup.metadata)
+      if (!metadata || !isProjectFolderTabGroup({ kind: metadata.kind, projectId: metadata.projectId })) {
+        continue
+      }
+      groups.push(normalizeEmptyProjectFolderTabGroup(
+        buildGroup(nativeGroupId, [], groups.length),
+      ))
+    }
+  }
   return groups
     .map((group, originalIndex) => ({
       group,
@@ -486,6 +565,10 @@ function matchingProductGroup(
     if (nativeGroup.savedGroupId || group.savedGroupId) {
       return Boolean(nativeGroup.savedGroupId) && nativeGroup.savedGroupId === group.savedGroupId
     }
+    // `sol.group.id` is the durable workspace identity. Older/native-minimal
+    // snapshots may carry that identity before every project annotation has
+    // been mirrored; an exact id match must still rebind the live group.
+    if (nativeGroup.id === group.id) return true
     if (isProjectFolderTabGroup(nativeGroup) || isProjectFolderTabGroup(group)) {
       return (
         isProjectFolderTabGroup(nativeGroup) &&
@@ -494,8 +577,7 @@ function matchingProductGroup(
       )
     }
     return (
-      (typeof nativeGroupId === 'number' && nativeGroupId === productNativeGroupId) ||
-      nativeGroup.id === group.id
+      typeof nativeGroupId === 'number' && nativeGroupId === productNativeGroupId
     )
   })
 }
@@ -753,6 +835,16 @@ export function addTabToGroup(
   return moveTabGroupMembership(groups, tabId, { groupId, tabIndex })
 }
 
+export function nativeTabGroupTitleProperties(
+  group: TabGroup,
+  groups: readonly TabGroup[] = [group],
+): { metadata: unknown; title: string } {
+  return {
+    metadata: nativeMetadataForGroup(group, groups),
+    title: group.name,
+  }
+}
+
 export function renameTabGroup(
   groups: readonly TabGroup[],
   groupId: string,
@@ -820,6 +912,19 @@ export function reorderPinnedTabGroupOrder(
   })
 }
 
+export function orderPinnedTabGroupsBySection(
+  groups: readonly TabGroup[],
+): TabGroup[] {
+  const pinnedGroups = groups.filter((group) => group.pinned)
+  const projectGroups = pinnedGroups.filter(isProjectFolderTabGroup)
+  const ordinaryGroups = pinnedGroups.filter((group) => !isProjectFolderTabGroup(group))
+  const orderedPinnedGroups = [...projectGroups, ...ordinaryGroups]
+  let pinnedIndex = 0
+  return groups.map((group) =>
+    group.pinned ? orderedPinnedGroups[pinnedIndex++] ?? group : group
+  )
+}
+
 export function orderTabIdsWithPinnedGroups(
   orderedTabIds: readonly number[],
   pinnedTabIds: readonly number[],
@@ -839,8 +944,8 @@ export function orderTabIdsWithPinnedGroups(
     push(tabId)
   }
 
-  for (const group of groups) {
-    if (!group.pinned) continue
+  const pinnedGroups = orderPinnedTabGroupsBySection(groups).filter((group) => group.pinned)
+  for (const group of pinnedGroups) {
     for (const tabId of group.tabIds) {
       push(tabId)
     }
@@ -1018,6 +1123,32 @@ export function preserveEmptyProjectFolderOrderAfterRemovingTabs(
   })
 }
 
+/**
+ * A tab close changes membership, not workspace group-record order. Native
+ * snapshots cannot encode the position of a group once its last member is
+ * gone, so a generic close fold must retain the surviving durable records in
+ * their pre-close order and only append genuinely new native groups.
+ */
+export function preserveTabGroupRecordOrder(
+  previousGroups: readonly TabGroup[],
+  nextGroups: readonly TabGroup[],
+): TabGroup[] {
+  const nextById = new Map(nextGroups.map((group) => [group.id, group]))
+  const seen = new Set<string>()
+  const ordered: TabGroup[] = []
+  for (const previous of previousGroups) {
+    const next = nextById.get(previous.id)
+    if (!next) continue
+    ordered.push(next)
+    seen.add(next.id)
+  }
+  for (const next of nextGroups) {
+    if (seen.has(next.id)) continue
+    ordered.push(next)
+  }
+  return ordered
+}
+
 export function pruneTabGroupsAfterRemovingTabs(
   groups: readonly TabGroup[],
   orderedTabIdsBeforeRemoval: readonly number[],
@@ -1025,10 +1156,23 @@ export function pruneTabGroupsAfterRemovingTabs(
 ): TabGroup[] {
   const removed = new Set(removedTabIds)
   const orderedTabIdsAfterRemoval = orderedTabIdsBeforeRemoval.filter((tabId) => !removed.has(tabId))
-  const pruned = pruneTabGroups(groups, orderedTabIdsAfterRemoval)
+  const live = new Set(orderedTabIdsAfterRemoval)
+  // A close is not a reorder operation. Preserve the existing group array
+  // exactly and only update membership for the tabs that disappeared. Using
+  // the general pruneTabGroups() sorter here allowed stale nativeOrderIndex
+  // values (or a newly empty project folder) to move unrelated groups during
+  // Cmd+W. Native reorder/group transactions remain the only paths that may
+  // change group order.
+  const pruned = groups
+    .map((group) => ({
+      ...group,
+      tabIds: group.tabIds.filter((tabId) => live.has(tabId)),
+    }))
+    .filter(keepTabGroupAfterFiltering)
+    .map(normalizeTabGroupAfterFiltering)
   return preserveEmptyProjectFolderOrderAfterRemovingTabs(
     groups,
-    pruned,
+    removeDuplicateEmptyProjectFolderTabGroups(pruned),
     orderedTabIdsBeforeRemoval,
     removedTabIds,
   )
@@ -1062,9 +1206,20 @@ export function mergeNativeAndProductTabGroups(
   orderedTabIds: readonly number[],
 ): TabGroup[] {
   const liveTabIds = new Set(orderedTabIds)
+  const preservedProductGroups = previousGroups.filter(shouldPreserveProductTabGroupForNativeMerge)
+  const nativeMatchByProductGroup = new Map<TabGroup, TabGroup>()
+  for (const productGroup of preservedProductGroups) {
+    const nativeGroup = nativeGroups.find((candidate) => (
+      matchingProductGroup(candidate, [productGroup]) !== undefined
+    ))
+    if (nativeGroup) nativeMatchByProductGroup.set(productGroup, nativeGroup)
+  }
   const productTabIds = new Set(
-    previousGroups
-      .filter(shouldPreserveProductTabGroupForNativeMerge)
+    preservedProductGroups
+      // A matched native group owns its membership. Product-only groups still
+      // reserve their tabs from unrelated native groups until they are
+      // materialized through an explicit native mutation.
+      .filter((group) => !nativeMatchByProductGroup.has(group))
       .flatMap((group) => group.tabIds)
       .filter((tabId) => liveTabIds.has(tabId)),
   )
@@ -1081,14 +1236,7 @@ export function mergeNativeAndProductTabGroups(
   const nativeGroupedTabIds = new Set(
     nativeWithoutProductTabs.flatMap((group) => group.tabIds),
   )
-  const nativeByIdentity = new Map<string, TabGroup>()
-  for (const group of nativeWithoutProductTabs) {
-    const identity = nativeBackedTabGroupIdentity(group)
-    if (identity) nativeByIdentity.set(identity, group)
-  }
-
-  const productGroups = previousGroups
-    .filter(shouldPreserveProductTabGroupForNativeMerge)
+  const productGroups = preservedProductGroups
     .map((group) => ({
       ...group,
       tabIds: group.tabIds.filter((tabId) =>
@@ -1096,20 +1244,39 @@ export function mergeNativeAndProductTabGroups(
     }))
     .filter(keepTabGroupAfterFiltering)
     .map(normalizeTabGroupAfterFiltering)
-    .map((group) => {
-      const identity = nativeBackedTabGroupIdentity(group)
-      const nativeGroup = identity ? nativeByIdentity.get(identity) : undefined
-      if (!nativeGroup) return group
+    .map((group, index) => {
+      const nativeGroup = nativeGroups.find((candidate) => (
+        matchingProductGroup(candidate, [group]) !== undefined
+      ))
+      if (!nativeGroup) {
+        if (isProjectFolderTabGroup(group) && isNativeBackedTabGroup(group)) {
+          const emptyGroupOrderIndex =
+            group.emptyGroupOrderIndex ?? group.nativeOrderIndex ?? index
+          return {
+            ...normalizeEmptyProjectFolderTabGroup(group),
+            emptyGroupOrderIndex,
+          }
+        }
+        return group
+      }
+      if (group.tabIds.length === 0 && !group.savedGroupId) {
+        return nativeGroup
+      }
 
       const tabIds = orderedTabIds.filter((tabId) =>
         group.tabIds.includes(tabId) || nativeGroup.tabIds.includes(tabId))
       const nextGroup = {
-        ...nativeGroup,
         ...group,
+        name: nativeGroup.name,
         tabIds,
-        nativeGroupId: group.nativeGroupId ?? nativeGroup.nativeGroupId,
-        nativeOrderIndex: group.nativeOrderIndex ?? nativeGroup.nativeOrderIndex,
+        collapsed: nativeGroup.collapsed,
+        color: nativeGroup.color,
+        nativeGroupId: nativeGroup.nativeGroupId,
+        nativeOrderIndex: nativeGroup.nativeOrderIndex,
       }
+      if (nextGroup.color === undefined) delete nextGroup.color
+      if (nextGroup.nativeGroupId === undefined) delete nextGroup.nativeGroupId
+      if (nextGroup.nativeOrderIndex === undefined) delete nextGroup.nativeOrderIndex
       if (tabIds.length > 0) {
         delete nextGroup.emptyGroupOrderIndex
       } else if (
@@ -1125,14 +1292,14 @@ export function mergeNativeAndProductTabGroups(
       .map(nativeBackedTabGroupIdentity)
       .filter((identity): identity is string => identity !== null),
   )
-
-  return pruneTabGroups([
+  const mergedGroups = [
     ...nativeWithoutProductTabs.filter((group) => (
       !isManagedProjectTabGroup(group) &&
       !productGroupIdentities.has(nativeBackedTabGroupIdentity(group) ?? '')
     )),
     ...productGroups,
-  ], orderedTabIds)
+  ]
+  return pruneTabGroups(mergedGroups, orderedTabIds)
 }
 
 export function reconcileProjectChatTabGroups(

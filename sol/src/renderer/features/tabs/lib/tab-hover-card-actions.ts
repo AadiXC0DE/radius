@@ -192,15 +192,24 @@ export async function listBookmarkFoldersForTab(
     ))
     const rootById = new Map(roots.map((node) => [node.id, node]))
     const folders: TabContextMenuBookmarkFolderOption[] = []
+    const appendDescendantFolders = (
+      node: HoverCardBookmarkNode,
+      path: string[],
+    ) => {
+      for (const child of node.children ?? []) {
+        if (child.url || child.id === ROOT_MOBILE_BOOKMARKS_ID) continue
+        const title = child.title?.trim() || 'Untitled Folder'
+        const nextPath = [...path, title]
+        folders.push({ id: child.id, name: nextPath.join(' / ') })
+        appendDescendantFolders(child, nextPath)
+      }
+    }
     for (const rootId of [ROOT_BOOKMARKS_BAR_ID, ROOT_OTHER_BOOKMARKS_ID]) {
       const root = rootById.get(rootId)
       if (!root) continue
       const rootName = rootId === ROOT_BOOKMARKS_BAR_ID ? 'Bookmarks Bar' : 'Other Bookmarks'
       folders.push({ id: root.id, name: rootName })
-      for (const node of root.children ?? []) {
-        if (node.url || node.id === ROOT_MOBILE_BOOKMARKS_ID) continue
-        folders.push({ id: node.id, name: node.title?.trim() || 'Untitled Folder' })
-      }
+      appendDescendantFolders(root, [rootName])
     }
     return folders.length > 0 ? folders : fallbackFolders
   } catch (error) {

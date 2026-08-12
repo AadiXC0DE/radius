@@ -60,7 +60,7 @@ test('split resize updates pane flex weights live without native commits in the 
   assert.doesNotMatch(css, /\.browser-split-resize-preview/)
   assert.match(
     contentviewRuntime,
-    /const focusedLeaf = getFocusedLeaf\(tabSlotsRef\.current\)[\s\S]*type: 'setSplitSizes',[\s\S]*anchor: focusedLeaf\?\.tabId/,
+    /const focusedLeaf = getFocusedLeaf\(tabSlotsRef\.current\)[\s\S]*workspaceModel\.setSplitSizes\(splitId, sizes, focusedLeaf\?\.tabId\)/,
     'resize transactions should anchor to the synchronous focused-cell state',
   )
   assert.doesNotMatch(

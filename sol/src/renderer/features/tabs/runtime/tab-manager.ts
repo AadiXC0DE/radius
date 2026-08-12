@@ -17,12 +17,6 @@ import {
   type BrowserShellPagePopupWindowFeatures,
 } from '../../../../shared/tabs/page-popup.ts'
 import {
-  deferredNewtabTargetMatchesUrl,
-  isDeferredNewtabPlaceholderUrl,
-  metadataWithoutDeferredNewtab,
-  readDeferredNewtabMetadata,
-} from '../../../../shared/tabs/deferred-newtab.ts'
-import {
   resolveSolWebUiBranding,
   type SolWebUiBrandingOptions,
 } from '../../../shared/browser-branding.ts'
@@ -88,6 +82,32 @@ export function shouldBypassBeforeUnloadForSolOwnedTabClose(wc: WebContentsHandl
   )
 }
 
+function metadataRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function demotedPersistentTabMetadata(metadata: unknown): Record<string, unknown> | null {
+  const root = metadataRecord(metadata)
+  const marker = metadataRecord(root?.electronPersistentTab)
+  const kind = marker?.kind
+  if (
+    typeof marker?.id !== 'string' ||
+    marker.id.length === 0 ||
+    (kind !== 'pinned' && kind !== 'project' && kind !== 'group')
+  ) {
+    return null
+  }
+  return {
+    ...root,
+    electronPersistentTab: {
+      ...marker,
+      kind: 'none',
+    },
+  }
+}
+
 export interface WebContentsObservedState extends ElectronWebContentsObservedState {
   readonly url?: string
   readonly title?: string
@@ -134,14 +154,6 @@ export interface TabManagerCreateActiveTabResult {
   readonly ids?: readonly number[]
   readonly index?: number
   readonly timing?: BrowserShellElectronWebContentsCreateActiveTabResult['timing']
-}
-
-export interface TabManagerCreateActiveTabsResult {
-  readonly tabs: readonly WebContentsHandle[]
-  readonly acceptedRevision: number
-  readonly acceptedLayoutRevision: number
-  readonly snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
-  readonly ids: readonly number[]
 }
 
 export interface TabManagerCloseActiveTabOptions
@@ -224,22 +236,14 @@ function getWebContentsNamespace(): ElectronWebContentsNamespace {
     typeof window.webContents.prewarmBlankTabs !== 'function' ||
     typeof window.webContents.getCurrentWindowSnapshot !== 'function' ||
     typeof window.webContents.getAll !== 'function' ||
-    typeof window.webContents.fromId !== 'function'
+    typeof window.webContents.fromId !== 'function' ||
+    typeof window.webContents.fromIds !== 'function'
   ) {
     throw new Error(
       '[tab-manager] required fork tab APIs are not available; Electron renderer init must run first.',
     )
   }
   return window.webContents
-}
-
-function isWebContentsNamespaceReady(): boolean {
-  try {
-    getWebContentsNamespace()
-    return true
-  } catch {
-    return false
-  }
 }
 
 function instrumentationNowMs(): number {
@@ -255,6 +259,15 @@ export interface TabManagerOptions {
   allowChromeSettings?: boolean
   allowChromeWebUI?: boolean
   onChange?: (tabs: readonly WebContentsHandle[]) => void
+  /**
+   * Fired with every accepted native transaction reply issued through this
+   * manager. The workspace model folds these commits: manager-internal
+   * transactions (reorder, move, block reorder, open, duplicate…) otherwise
+   * bypass the runtime's snapshot acceptance points entirely.
+   */
+  onNativeTransactionAccepted?: (
+    result: BrowserShellElectronWebContentsTabTransactionResult,
+  ) => void
   browserName?: string
   browserLogo?: string
 }
@@ -617,28 +630,6 @@ function observedStatesEqual(
   const keys = new Set([...Object.keys(leftState), ...Object.keys(rightState)])
   for (const key of keys) {
     const typedKey = key as keyof WebContentsObservedState
-    if (!valuesEqual(leftState[typedKey], rightState[typedKey])) return false
-  }
-  return true
-}
-
-const NATIVE_ACTIVATION_ECHO_FIELDS = new Set<keyof WebContentsObservedState>([
-  'highlighted',
-  'frozen',
-  'needsAttention',
-  'topEdgeColor',
-])
-
-function observedStatesEqualIgnoringNativeActivationEcho(
-  left: WebContentsObservedState | undefined,
-  right: WebContentsObservedState | undefined,
-): boolean {
-  const leftState = left ?? {}
-  const rightState = right ?? {}
-  const keys = new Set([...Object.keys(leftState), ...Object.keys(rightState)])
-  for (const key of keys) {
-    const typedKey = key as keyof WebContentsObservedState
-    if (NATIVE_ACTIVATION_ECHO_FIELDS.has(typedKey)) continue
     if (!valuesEqual(leftState[typedKey], rightState[typedKey])) return false
   }
   return true
@@ -1113,13 +1104,15 @@ export class TabManager {
   private tabRemovedListeners = new Set<TabListener>()
   private popupOpenHandler: PopupOpenHandler | null = null
   private onChangeOpt?: (tabs: readonly WebContentsHandle[]) => void
+  private onNativeTransactionAccepted?: (
+    result: BrowserShellElectronWebContentsTabTransactionResult,
+  ) => void
   private emitScheduled = false
-  private nativeActivationEchoUntilMs = 0
   private batchDepth = 0
   private batchNeedsEmit = false
   private compactNativeCloseTabIds = new Set<number>()
+  private pendingDestroyedSnapshotTimers = new Map<number, ReturnType<typeof setTimeout>>()
   private tabCommandQueue: Promise<void> = Promise.resolve()
-  private hasPrewarmedBlankTabs = false
   private snapshot: TabManagerSnapshot = {
     tabs: [],
     observedStates: new Map(),
@@ -1135,51 +1128,84 @@ export class TabManager {
     this.browserLogo = branding.browserLogo
     this.defaultUrl = resolveInternalPageAlias(options.defaultUrl ?? 'about:blank')
     this.onChangeOpt = options.onChange
-    this.prewarmBlankTabsIfReady()
+    this.onNativeTransactionAccepted = options.onNativeTransactionAccepted
   }
 
   setDefaultUrl(defaultUrl: string): void {
     this.defaultUrl = resolveInternalPageAlias(defaultUrl)
   }
 
-  private blankTabPrewarmOptions(): BrowserShellElectronWebContentsCreateTabOptions {
-    return {
-      partition: this.partition,
-      allowPopups: true,
-      allowChromeHistory: this.allowChromeHistory,
-      allowChromeSettings: this.allowChromeSettings,
-      allowChromeWebUI: this.allowChromeWebUI,
-      browserName: this.browserName,
-      browserLogo: this.browserLogo,
-      webPreferences: solContentWebPreferences(),
-      preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
-    }
-  }
-
-  private prewarmBlankTabs(): void {
-    getWebContentsNamespace().prewarmBlankTabs(this.blankTabPrewarmOptions())
-  }
-
-  private prewarmBlankTabsIfReady(): void {
-    if (this.hasPrewarmedBlankTabs) return
-    // blankTabPrewarmOptions reads window.browserShell; skip until both bridges exist so
-    // construction never throws, then retry once from the first namespace-touching operation.
-    if (!isWebContentsNamespaceReady() || !window.browserShell) return
-    this.hasPrewarmedBlankTabs = true
-    this.prewarmBlankTabs()
-  }
-
   private resolveLoadTarget(url: string): string {
     return resolveNewtabLoadTarget(url, this.defaultUrl)
+  }
+
+  private demotePersistentMetadataForClose(
+    handles: readonly WebContentsHandle[],
+  ): Map<WebContentsHandle, unknown> {
+    const originals = new Map<WebContentsHandle, unknown>()
+    let observedStateChanged = false
+    for (const handle of handles) {
+      const typed = handle as WebContentsHandle & {
+        readonly metadata?: unknown
+        setMetadata?: (metadata: unknown) => boolean
+      }
+      const observedMetadata = this.observedStates.get(handle)?.metadata
+      let currentMetadata = observedMetadata
+      if (currentMetadata === undefined) {
+        try {
+          currentMetadata = typed.metadata
+        } catch {
+          currentMetadata = undefined
+        }
+      }
+      const nextMetadata = demotedPersistentTabMetadata(currentMetadata)
+      if (!nextMetadata || typeof typed.setMetadata !== 'function') continue
+      try {
+        if (typed.setMetadata(nextMetadata) === false) continue
+      } catch {
+        continue
+      }
+      originals.set(handle, currentMetadata)
+      observedStateChanged = this.updateObservedStateInternal(handle, {
+        metadata: nextMetadata,
+      }) || observedStateChanged
+    }
+    if (observedStateChanged) this.emitSoon()
+    return originals
+  }
+
+  private restorePersistentMetadataAfterBlockedClose(
+    originals: ReadonlyMap<WebContentsHandle, unknown>,
+    closedTabIds: ReadonlySet<number> = new Set(),
+  ): void {
+    let observedStateChanged = false
+    for (const [handle, metadata] of originals) {
+      if (closedTabIds.has(handle.id) || handle.isDestroyed) continue
+      const typed = handle as WebContentsHandle & {
+        setMetadata?: (metadata: unknown) => boolean
+      }
+      if (typeof typed.setMetadata !== 'function') continue
+      try {
+        if (typed.setMetadata(metadata) === false) continue
+      } catch {
+        continue
+      }
+      observedStateChanged = this.updateObservedStateInternal(handle, {
+        metadata,
+      }) || observedStateChanged
+    }
+    if (observedStateChanged) this.emitSoon()
   }
 
   private applyNativeTabTransaction(
     transaction: BrowserShellElectronWebContentsTabTransaction,
   ): BrowserShellElectronWebContentsTabTransactionResult {
-    return getWebContentsNamespace().applyTabTransaction({
+    const result = getWebContentsNamespace().applyTabTransaction({
       source: 'sol',
       ...transaction,
     })
+    this.onNativeTransactionAccepted?.(result)
+    return result
   }
 
   private enqueueTabCommand<T>(
@@ -1207,11 +1233,11 @@ export class TabManager {
   }
 
   open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
-    this.prewarmBlankTabsIfReady()
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
-    // Immediate-load newtab creates are born at about:blank (prewarmed pool
-    // reuse) with the real destination in deferredLoadUrl — the surface
-    // instance must be stamped for that destination, not the placeholder.
+    // Deferred-load newtab creates may begin at about:blank with the real
+    // destination in deferredLoadUrl. The explicit singleton warm-surface
+    // keeper is the only routine prewarm source; cold creates still need the
+    // destination stamp rather than the placeholder URL.
     const surfaceInstanceUrl = options.deferredLoadUrl?.trim() || targetUrl
     const nativeMetadata = metadataWithSolCoreSurfaceInstance(
       options.metadata ?? options.initialObservedState?.metadata,
@@ -1266,7 +1292,7 @@ export class TabManager {
       initialObservedState,
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
-    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [handle])
+    this.foldNativeSnapshotOrder(result.snapshot.ids, [handle])
     return handle
   }
 
@@ -1398,13 +1424,18 @@ export class TabManager {
   splitWithNewTab(
     anchor: WebContentsHandle,
     url?: string,
-    options: { direction?: BrowserShellElectronWebContentsTabSplitDirection; active?: boolean } = {},
+    options: {
+      direction?: BrowserShellElectronWebContentsTabSplitDirection
+      active?: boolean
+      activeTab?: 'anchor' | 'created'
+    } = {},
   ): BrowserShellElectronWebContentsSplitTabWithNewTabResult {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
     const nativeMetadata = metadataWithSolCoreSurfaceInstance(undefined, targetUrl)
     const initialObservedState = nativeMetadata !== undefined
       ? { metadata: nativeMetadata } satisfies Partial<ElectronWebContentsObservedState>
       : undefined
+    const activeTab = options.activeTab ?? (options.active === false ? 'anchor' : 'created')
     const result = this.applyNativeTabTransaction({
       label: 'tab-manager.split-with-new-tab',
       operations: [
@@ -1422,7 +1453,7 @@ export class TabManager {
             browserLogo: this.browserLogo,
             webPreferences: solContentWebPreferences(),
             preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
-            active: options.active ?? true,
+            active: activeTab === 'created',
             placement: { after: anchor },
             initialObservedState,
             ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
@@ -1441,12 +1472,12 @@ export class TabManager {
       throw new Error('[tab-manager] native split transaction did not return a tab handle')
     }
     this.attach(tab, {
-      active: options.active ?? true,
+      active: activeTab === 'created',
       placement: { after: anchor },
       initialObservedState,
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
-    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [tab])
+    this.foldNativeSnapshotOrder(result.snapshot.ids, [tab])
     return {
       tab,
       layout: result.snapshot.layout,
@@ -1467,7 +1498,7 @@ export class TabManager {
         options,
       }],
     })
-    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [tab])
+    this.foldNativeSnapshotOrder(result.snapshot.ids, [tab])
     return {
       layout: result.snapshot.layout,
       snapshot: result.snapshot,
@@ -1502,7 +1533,7 @@ export class TabManager {
         ? (source as WebContentsHandle & { muted?: boolean }).muted
         : options.muted,
     })
-    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [handle])
+    this.foldNativeSnapshotOrder(result.snapshot.ids, [handle])
     return handle
   }
 
@@ -1544,29 +1575,11 @@ export class TabManager {
     options: Omit<TabAttachOptions, 'active'> &
       Pick<BrowserShellElectronWebContentsCreateActiveTabOptions, 'cause'> = {},
   ): Promise<TabManagerCreateActiveTabResult> {
-    this.prewarmBlankTabsIfReady()
     const traceId = operationIdFromCause(options.cause)
     return this.enqueueTabCommand(
       'createActiveTab',
       () => this.requestCreateActiveTabNow(url, options),
       {
-        tabCount: this.tabs.length,
-        ...(traceId ? { traceId } : {}),
-      },
-    )
-  }
-
-  async requestCreateActiveTabs(
-    urls: readonly string[],
-    options: Omit<TabAttachOptions, 'active' | 'placement'> &
-      Pick<BrowserShellElectronWebContentsCreateActiveTabOptions, 'cause'> = {},
-  ): Promise<TabManagerCreateActiveTabsResult> {
-    const traceId = operationIdFromCause(options.cause)
-    return this.enqueueTabCommand(
-      'createActiveTabs',
-      () => this.requestCreateActiveTabsNow(urls, options),
-      {
-        requestedCount: urls.length,
         tabCount: this.tabs.length,
         ...(traceId ? { traceId } : {}),
       },
@@ -1607,22 +1620,40 @@ export class TabManager {
 
     const waitForBeforeUnload =
       options.waitForBeforeUnload ?? !liveTabs.every(shouldBypassBeforeUnloadForSolOwnedTabClose)
-    const result = await getWebContentsNamespace().closeTabs(liveTabs, {
-      waitForBeforeUnload,
-      chromePhase: options.chromePhase,
-      snapshotMode: options.snapshotMode,
-      deferredSnapshotDelayMs: options.deferredSnapshotDelayMs,
-      nextActiveTab: options.nextActiveTab,
-      cause: options.cause ?? { source: 'sol', label: 'tab-manager.request-close-tabs' },
-    })
+    const originalPersistentMetadata = this.demotePersistentMetadataForClose(liveTabs)
+    let result: BrowserShellElectronWebContentsCloseTabsResult
+    try {
+      result = await getWebContentsNamespace().closeTabs(liveTabs, {
+        waitForBeforeUnload,
+        chromePhase: options.chromePhase,
+        snapshotMode: options.snapshotMode,
+        deferredSnapshotDelayMs: options.deferredSnapshotDelayMs,
+        nextActiveTab: options.nextActiveTab,
+        cause: options.cause ?? { source: 'sol', label: 'tab-manager.request-close-tabs' },
+      })
+    } catch (error) {
+      this.restorePersistentMetadataAfterBlockedClose(originalPersistentMetadata)
+      throw error
+    }
+    this.restorePersistentMetadataAfterBlockedClose(
+      originalPersistentMetadata,
+      new Set(result.closedTabIds),
+    )
+    if (
+      result.closedTabIds.length > 0 &&
+      !result.ids &&
+      !result.snapshot
+    ) {
+      throw new Error('[tab-manager] native close succeeded without authoritative tab order')
+    }
     for (const id of result.closedTabIds) {
       const handle = tabs.find((candidate) => candidate.id === id)
       if (handle) this.detach(handle)
     }
     if (result.ids && result.ids.length > 0) {
-      this.syncLocalOrderFromSnapshotIds(result.ids)
+      this.foldNativeSnapshotOrder(result.ids)
     } else if (result.snapshot) {
-      this.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
+      this.foldNativeSnapshotOrder(result.snapshot.ids)
     }
     return alreadyClosedIds.length === 0
       ? result
@@ -1682,6 +1713,9 @@ export class TabManager {
 
     const cause = options.cause ?? { source: 'sol', label: 'tab-manager.request-close-active-tab' }
     const fastCloseStartedAtMs = instrumentationNowMs()
+    const originalPersistentMetadata = this.demotePersistentMetadataForClose([
+      fallbackActiveWebContents,
+    ])
     this.compactNativeCloseTabIds.add(fallbackActiveWebContents.id)
     let closeResult: BrowserShellElectronWebContentsCloseTabsResult
     try {
@@ -1706,11 +1740,15 @@ export class TabManager {
         const activeTabId = Number.isInteger(nativeResult.activeTabId) && nativeResult.activeTabId > 0
           ? nativeResult.activeTabId
           : null
+        const locallyProjectedIds = orderedHandles
+          .map((handle) => handle.id)
+          .filter((id) => !closed || id !== fallbackActiveWebContents.id)
         closeResult = {
           acceptedRevision: Number(nativeResult.revision) || 0,
           acceptedLayoutRevision: Number(nativeResult.layoutRevision) || 0,
           snapshotDeferred: closed,
           activeTabId,
+          ...(closed ? { ids: locallyProjectedIds } : {}),
           closedTabIds: closed ? [fallbackActiveWebContents.id] : [],
           blockedTabIds: closed ? [] : [fallbackActiveWebContents.id],
           results: {
@@ -1739,8 +1777,14 @@ export class TabManager {
           cause,
         })
       }
+    } catch (error) {
+      this.restorePersistentMetadataAfterBlockedClose(originalPersistentMetadata)
+      throw error
     } finally {
       this.compactNativeCloseTabIds.delete(fallbackActiveWebContents.id)
+    }
+    if (closeResult.closedTabIds.length === 0) {
+      this.restorePersistentMetadataAfterBlockedClose(originalPersistentMetadata)
     }
     recordBenchmarkDuration('tabManager.closeActiveTab.nativeFastRequest', fastCloseStartedAtMs, {
       blockedTabIds: closeResult.blockedTabIds,
@@ -1756,6 +1800,13 @@ export class TabManager {
         : 'renderer-mojo-fallback',
       traceId: operationIdFromCause(cause),
     })
+    if (
+      closeResult.closedTabIds.length > 0 &&
+      !closeResult.ids &&
+      !closeResult.snapshot
+    ) {
+      throw new Error('[tab-manager] native active close succeeded without authoritative tab order')
+    }
     const localCommitStartedAtMs = instrumentationNowMs()
     let detachedCount = 0
     this.batch(() => {
@@ -1776,19 +1827,9 @@ export class TabManager {
       if (closeResult.closedTabIds.length > 0) {
         const syncStartedAtMs = instrumentationNowMs()
         if (closeResult.ids && closeResult.ids.length > 0) {
-          this.syncLocalOrderFromSnapshotIds(closeResult.ids)
+          this.foldNativeSnapshotOrder(closeResult.ids)
         } else if (closeResult.snapshot) {
-          this.syncLocalOrderFromSnapshotIds(closeResult.snapshot.ids)
-        }
-        const acknowledgedActiveHandle = typeof closeResult.activeTabId === 'number'
-          ? this.tabs.find((handle) => handle.id === closeResult.activeTabId) ?? null
-          : null
-        if (acknowledgedActiveHandle) {
-          // Seed the authoritative selection and suppress its imminent native
-          // observer echo. Without this fence, the successor's highlighted
-          // event publishes a manager snapshot and schedules a redundant
-          // full syncTabs render after the compact close delta.
-          this.foldNativeActivationAck(acknowledgedActiveHandle.id)
+          this.foldNativeSnapshotOrder(closeResult.snapshot.ids)
         }
         recordBenchmarkDuration('tabManager.closeActiveTab.localOrderSync', syncStartedAtMs, {
           idsCount: closeResult.ids?.length ?? closeResult.snapshot?.ids.length ?? null,
@@ -1844,9 +1885,10 @@ export class TabManager {
     const { cause, ...attachOptions } = options
     const traceId = operationIdFromCause(cause)
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
-    // Immediate-load newtab creates are born at about:blank (prewarmed pool
-    // reuse) with the real destination in deferredLoadUrl — the surface
-    // instance must be stamped for that destination, not the placeholder.
+    // Deferred-load newtab creates may begin at about:blank with the real
+    // destination in deferredLoadUrl. The explicit singleton warm-surface
+    // keeper is the only routine prewarm source; cold creates still need the
+    // destination stamp rather than the placeholder URL.
     const surfaceInstanceUrl = attachOptions.deferredLoadUrl?.trim() || targetUrl
     const nativeMetadata = metadataWithSolCoreSurfaceInstance(
       attachOptions.metadata ?? attachOptions.initialObservedState?.metadata,
@@ -1979,161 +2021,6 @@ export class TabManager {
     }
   }
 
-  private async requestCreateActiveTabsNow(
-    urls: readonly string[],
-    options: Omit<TabAttachOptions, 'active' | 'placement'> &
-      Pick<BrowserShellElectronWebContentsCreateActiveTabOptions, 'cause'> = {},
-  ): Promise<TabManagerCreateActiveTabsResult> {
-    const startedAtMs = instrumentationNowMs()
-    const { cause, ...attachOptions } = options
-    const traceId = operationIdFromCause(cause)
-    const normalizedUrls = urls.map((url) => this.resolveLoadTarget(url || this.defaultUrl))
-    const operations: BrowserShellElectronWebContentsTabTransactionOperation[] = []
-    const attachStates: Array<{
-      initialObservedState?: WebContentsObservedState
-      metadata?: unknown
-      targetUrl: string
-    }> = []
-
-    normalizedUrls.forEach((targetUrl, index) => {
-      const active = index === normalizedUrls.length - 1
-      const nativeMetadata = metadataWithSolCoreSurfaceInstance(
-        attachOptions.metadata ?? attachOptions.initialObservedState?.metadata,
-        targetUrl,
-      )
-      const initialObservedState = nativeMetadata === attachOptions.initialObservedState?.metadata
-        ? attachOptions.initialObservedState
-        : {
-            ...attachOptions.initialObservedState,
-            ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
-          }
-      const useFastInitialHydration =
-        attachOptions.group === undefined &&
-        attachOptions.pinned !== true
-      const activeInitialObservedState = useFastInitialHydration
-        ? {
-            ...initialObservedState,
-            url: initialObservedState?.url ?? targetUrl,
-            loading: initialObservedState?.loading ?? true,
-            highlighted: active,
-            pinned: false,
-            groupId: -1,
-            ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
-          }
-        : initialObservedState
-      const createOptions: BrowserShellElectronWebContentsCreateTabOptions = {
-        url: targetUrl,
-        partition: this.partition,
-        allowPopups: true,
-        allowChromeHistory: this.allowChromeHistory,
-        allowChromeSettings: this.allowChromeSettings,
-        allowChromeWebUI: this.allowChromeWebUI,
-        browserName: this.browserName,
-        browserLogo: this.browserLogo,
-        webPreferences: solContentWebPreferences(),
-        preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
-        active,
-        initialObservedState: activeInitialObservedState,
-        ...(useFastInitialHydration ? { initialHydration: 'identity' as const } : {}),
-        ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
-      }
-      if (attachOptions.opener !== undefined) createOptions.opener = attachOptions.opener
-      if (attachOptions.group !== undefined) createOptions.group = attachOptions.group
-      if (attachOptions.pinned !== undefined) createOptions.pinned = attachOptions.pinned
-      if (attachOptions.muted !== undefined) createOptions.muted = attachOptions.muted
-      if (attachOptions.deferredLoadUrl !== undefined) createOptions.deferredLoadUrl = attachOptions.deferredLoadUrl
-      if (attachOptions.deferredLoadDelayMs !== undefined) createOptions.deferredLoadDelayMs = attachOptions.deferredLoadDelayMs
-      if (attachOptions.deferredLoadOnlyIfHighlighted !== undefined) {
-        createOptions.deferredLoadOnlyIfHighlighted = attachOptions.deferredLoadOnlyIfHighlighted
-      }
-      operations.push({
-        type: 'createTab',
-        options: createOptions,
-        ref: `tab${index}`,
-      })
-      attachStates.push({
-        targetUrl,
-        initialObservedState: activeInitialObservedState,
-        ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
-      })
-    })
-
-    recordBenchmarkEvent('tabManager.createActiveTabs.nativeRequest.start', {
-      requestedCount: normalizedUrls.length,
-      tabCountBefore: this.tabs.length,
-      ...(traceId ? { traceId } : {}),
-    })
-    const previousActiveHandle = this.tabs.find((handle) => handle.highlighted === true) ?? null
-    const nativeStartedAtMs = instrumentationNowMs()
-    const result = this.applyNativeTabTransaction({
-      label: 'tab-manager.create-active-tabs',
-      cause: cause ?? { source: 'sol', label: 'tab-manager.request-create-active-tabs' },
-      operations,
-    })
-    const createdTabs = normalizedUrls
-      .map((_, index) => result.createdTabs[`tab${index}`])
-      .filter((handle): handle is WebContentsHandle => Boolean(handle))
-    recordBenchmarkDuration('tabManager.createActiveTabs.nativeRequest', nativeStartedAtMs, {
-      idsCount: result.snapshot.ids.length,
-      requestedCount: normalizedUrls.length,
-      tabCountAfterNative: result.snapshot.ids.length,
-      ...(traceId ? { traceId } : {}),
-    })
-    if (createdTabs.length !== normalizedUrls.length) {
-      throw new Error('[tab-manager] native batch create transaction did not return every tab handle')
-    }
-    const lastCreated = createdTabs[createdTabs.length - 1] ?? null
-    if (previousActiveHandle && lastCreated && previousActiveHandle.id !== lastCreated.id) {
-      const clearStartedAtMs = instrumentationNowMs()
-      const cleared = previousActiveHandle.setHighlighted(false)
-      if (cleared) {
-        this.updateObservedStateInternal(previousActiveHandle, { highlighted: false })
-      }
-      recordBenchmarkDuration('tabManager.createActiveTabs.clearPreviousActive', clearStartedAtMs, {
-        cleared,
-        previousTabId: previousActiveHandle.id,
-        tabId: lastCreated.id,
-        ...(traceId ? { traceId } : {}),
-      })
-    }
-
-    benchmarkTime('tabManager.createActiveTabs.attach', () => {
-      this.batch(() => {
-        createdTabs.forEach((tab, index) => {
-          const state = attachStates[index]
-          this.attach(tab, {
-            ...attachOptions,
-            active: index === createdTabs.length - 1,
-            initialObservedState: state?.initialObservedState,
-            ...(state?.metadata !== undefined ? { metadata: state.metadata } : {}),
-          })
-        })
-      })
-    }, {
-      requestedCount: normalizedUrls.length,
-      ...(traceId ? { traceId } : {}),
-    })
-    const syncStartedAtMs = instrumentationNowMs()
-    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, createdTabs)
-    recordBenchmarkDuration('tabManager.createActiveTabs.localOrderSync', syncStartedAtMs, {
-      idsCount: result.snapshot.ids.length,
-      requestedCount: normalizedUrls.length,
-      ...(traceId ? { traceId } : {}),
-    })
-    recordBenchmarkDuration('tabManager.createActiveTabs.dispatcherTotal', startedAtMs, {
-      requestedCount: normalizedUrls.length,
-      tabCountAfter: this.tabs.length,
-      ...(traceId ? { traceId } : {}),
-    })
-    return {
-      tabs: createdTabs,
-      acceptedRevision: result.acceptedRevision,
-      acceptedLayoutRevision: result.acceptedLayoutRevision,
-      snapshot: result.snapshot,
-      ids: result.snapshot.ids,
-    }
-  }
-
   removeWithoutDestroy(wc: WebContentsHandle): WebContentsHandle | null {
     if (!this.detach(wc)) return null
     return wc
@@ -2166,7 +2053,7 @@ export class TabManager {
       label: 'tab-manager.move',
       operations: [{ type: 'moveTabs', tabs: [wc], placement: target }],
     })
-    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [wc])
+    this.foldNativeSnapshotOrder(result.snapshot.ids, [wc])
   }
 
   reorder(orderedHandles: readonly WebContentsHandle[]): void {
@@ -2202,7 +2089,7 @@ export class TabManager {
         label: 'tab-manager.reorder',
         operations,
       })
-      this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, next)
+      this.foldNativeSnapshotOrder(result.snapshot.ids, next)
       return
     }
 
@@ -2218,23 +2105,19 @@ export class TabManager {
       label: 'tab-manager.reorder-block',
       operations: [{ type: 'moveTabs', tabs: move.handles, placement: targetIndex }],
     })
-    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, move.handles)
+    this.foldNativeSnapshotOrder(result.snapshot.ids, move.handles)
     return true
   }
 
-  /** Fold one complete authoritative native snapshot without retaining local-only entries. */
-  syncLocalOrderFromSnapshotIds(
+  /**
+   * Fold one complete authoritative native snapshot without retaining
+   * local-only entries. Handle adoption is deliberately outside this method:
+   * mutation replies may reorder known handles, but they may not perform a
+   * native reread to repair an incomplete local projection.
+   */
+  foldNativeSnapshotOrder(
     ids: readonly number[],
     knownHandles: readonly WebContentsHandle[] = [],
-    options: { resolveMissing?: boolean } = {},
-  ): boolean {
-    return this.syncLocalOrderFromNativeIds(ids, knownHandles, options)
-  }
-
-  private syncLocalOrderFromNativeIds(
-    ids: readonly number[],
-    knownHandles: readonly WebContentsHandle[] = [],
-    options: { resolveMissing?: boolean } = {},
   ): boolean {
     const duplicateIds = ids.filter((id, index) => ids.indexOf(id) !== index)
     if (duplicateIds.length > 0) {
@@ -2254,46 +2137,22 @@ export class TabManager {
     }
 
     const orderedHandles: WebContentsHandle[] = []
-    const adoptedHandles: WebContentsHandle[] = []
-    const unresolvedIds: number[] = []
-    const resolveMissing = options.resolveMissing !== false
     for (const id of ids) {
-      let handle = handleById.get(id)
-      if (!handle && resolveMissing) {
-        // The accepted snapshot is authoritative: an id Sol has not attached
-        // is a natively created tab (popup, extension, devtools) racing this
-        // transaction, not a contract violation. Adopt it like the event
-        // path does instead of failing the mutation.
-        const resolved = getWebContentsNamespace().fromId(id, { adopt: true })
-        if (resolved) {
-          handle = resolved
-          handleById.set(id, resolved)
-          adoptedHandles.push(resolved)
-        }
-      }
-      if (!handle) {
-        if (resolveMissing) unresolvedIds.push(id)
-      } else {
-        orderedHandles.push(handle)
-      }
-    }
-    if (unresolvedIds.length > 0) {
-      console.error(
-        '[tab-manager] rejected incomplete authoritative snapshot; keeping the prior projection unchanged',
-        { unresolvedIds },
-      )
-      return false
+      const handle = handleById.get(id)
+      if (handle) orderedHandles.push(handle)
     }
 
     this.batch(() => {
       const nativeIdSet = new Set(ids)
+      for (const [tabId, timer] of this.pendingDestroyedSnapshotTimers) {
+        if (nativeIdSet.has(tabId)) continue
+        clearTimeout(timer)
+        this.pendingDestroyedSnapshotTimers.delete(tabId)
+      }
       for (const handle of [...this.tabs]) {
         if (!nativeIdSet.has(handle.id)) {
           this.detach(handle)
         }
-      }
-      for (const handle of adoptedHandles) {
-        this.adopt(handle)
       }
       const next = [...orderedHandles]
       if (
@@ -2328,65 +2187,6 @@ export class TabManager {
     return this.observedStates.get(wc)
   }
 
-  /**
-   * Fold a main-process native close acknowledgement without publishing a
-   * manager-wide snapshot. The runtime applies the matching React delta once;
-   * the later complete native snapshot remains the convergence boundary.
-   */
-  projectCompactNativeCloseAck(
-    closedTabIds: readonly number[],
-    orderedTabIds: readonly number[],
-    activeTabId: number | null,
-  ): void {
-    const startedAtMs = instrumentationNowMs()
-    const closedIdSet = new Set(closedTabIds)
-    for (const handle of [...this.tabs]) {
-      if (closedIdSet.has(handle.id)) {
-        this.detach(handle, { notifySnapshot: false })
-      }
-    }
-
-    const handleById = new Map(this.tabs.map((handle) => [handle.id, handle]))
-    const orderedHandles = orderedTabIds
-      .map((id) => handleById.get(id))
-      .filter((handle): handle is WebContentsHandle => Boolean(handle))
-    const orderedIdSet = new Set(orderedTabIds)
-    const trailingHandles = this.tabs.filter((handle) => !orderedIdSet.has(handle.id))
-    this.tabs = [...orderedHandles, ...trailingHandles]
-    if (activeTabId !== null) this.foldNativeActivationAck(activeTabId)
-    this.snapshot = {
-      tabs: [...this.tabs],
-      observedStates: new Map(this.observedStates),
-    }
-    recordBenchmarkDuration('tabManager.projectCompactNativeCloseAck', startedAtMs, {
-      activeTabId,
-      closedTabIds,
-      orderedCount: orderedTabIds.length,
-      tabCount: this.tabs.length,
-    })
-  }
-
-  foldNativeActivationAck(activeTabId: number): void {
-    this.nativeActivationEchoUntilMs = instrumentationNowMs() + 250
-    let changed = false
-    for (const handle of this.tabs) {
-      changed = this.updateObservedStateInternal(handle, {
-        highlighted: handle.id === activeTabId,
-        ...(handle.id === activeTabId ? { needsAttention: false } : {}),
-      }) || changed
-    }
-    if (!changed) return
-
-    // The native acknowledgement is authoritative, and switchTab schedules
-    // the React render that consumes this snapshot. Publishing to external
-    // store listeners here would add a duplicate render before the observer
-    // stream confirms the same selection.
-    this.snapshot = {
-      tabs: [...this.tabs],
-      observedStates: new Map(this.observedStates),
-    }
-  }
-
   getSnapshot = (): TabManagerSnapshot => {
     return this.snapshot
   }
@@ -2398,15 +2198,9 @@ export class TabManager {
     }
   }
 
-  /**
-   * Fold browser-authoritative snapshot fields into the canonical manager
-   * state. Callers may suppress subscriber notification when the changed
-   * fields do not affect the rendered tab projection (for example Chromium
-   * lifecycle bookkeeping during an already-projected activation).
-   */
+  /** Fold browser-authoritative snapshot fields into the manager cache. */
   foldNativeSnapshotStates(
     states: readonly (WebContentsObservedState & { id: number })[],
-    options: { notify?: boolean } = {},
   ): boolean {
     const handlesById = new Map(this.tabs.map((handle) => [handle.id, handle]))
     let changed = false
@@ -2416,13 +2210,6 @@ export class TabManager {
       changed = this.updateObservedStateInternal(handle, state) || changed
     }
     if (!changed) return false
-    if (options.notify === false) {
-      this.snapshot = {
-        tabs: [...this.tabs],
-        observedStates: new Map(this.observedStates),
-      }
-      return true
-    }
     this.emit()
     return true
   }
@@ -2653,12 +2440,7 @@ export class TabManager {
         fullscreen,
         url: wc.url,
       })
-      void requestContentViewHtmlFullscreenSync({
-        webContentsId: wc.id,
-        fullscreen,
-        source: 'webcontents-event',
-        url: wc.url,
-      }).catch((error) => {
+      const reportFailure = (error: unknown) => {
         console.warn('[tab-manager] failed to sync contentview HTML fullscreen', error)
         permissionSiteTrace('sol.renderer.fullscreen', 'webcontents html fullscreen sync failed', {
           webContentsId: wc.id,
@@ -2666,13 +2448,83 @@ export class TabManager {
           url: wc.url,
           error: error instanceof Error ? error.message : String(error),
         })
-      })
+      }
+      try {
+        void requestContentViewHtmlFullscreenSync({
+          webContentsId: wc.id,
+          fullscreen,
+          source: 'webcontents-event',
+          url: wc.url,
+        }).catch(reportFailure)
+      } catch (error) {
+        reportFailure(error)
+      }
     }
     const onDestroyed = () => {
-      requestContentViewHtmlFullscreen(false)
-      this.detach(wc, {
-        notifySnapshot: !this.compactNativeCloseTabIds.has(wc.id),
+      recordBenchmarkEvent('closeActiveTab.webContentsDestroyed', {
+        compactClosePending: this.compactNativeCloseTabIds.has(wc.id),
+        managerTabIds: this.tabs.map((handle) => handle.id),
+        webContentsId: wc.id,
       })
+      const currentIndex = this.tabs.indexOf(wc)
+      const previousObservedState = this.observedStates.get(wc)
+      if (currentIndex >= 0) {
+        try {
+          const replacement = getWebContentsNamespace().fromIds([wc.id], {
+            adopt: true,
+            assumeInCurrentWindow: true,
+            hydrate: false,
+            rebindEventClient: true,
+            initialHydration: 'none',
+            ...(previousObservedState
+              ? { initialObservedStates: new Map([[wc.id, previousObservedState]]) }
+              : {}),
+          })[0] as WebContentsHandle | undefined
+          if (replacement && replacement !== wc && !replacement.isDestroyed) {
+            // Electron's renderer wrapper is non-owning. Its `destroyed`
+            // event can mean that only the wrapper was retired while the
+            // Chromium TabModel/WebContents remains live. Replace the handle
+            // atomically so React never observes a live native tab without a
+            // handle and therefore never unmounts its reusable contentview.
+            this.detach(wc, { notifySnapshot: false })
+            this.attach(replacement, {
+              index: currentIndex,
+              initialObservedState: previousObservedState,
+              seedFromNative: false,
+              notifySnapshot: false,
+            })
+            // The visible tab/contentview already points at this native id.
+            // Publishing wrapper identity alone would rerender the whole tab
+            // projection roughly 50 ms after every close. Keep the refreshed
+            // manager snapshot silent; the next meaningful observed-state or
+            // native projection change will publish it normally.
+            recordBenchmarkEvent('closeActiveTab.webContentsWrapperReplaced', {
+              tabCount: this.tabs.length,
+              webContentsId: wc.id,
+            })
+            return
+          }
+        } catch (error) {
+          console.warn('[tab-manager] failed to replace destroyed non-owning WebContents wrapper', error)
+        }
+      }
+      requestContentViewHtmlFullscreen(false)
+      const compactClosePending = this.compactNativeCloseTabIds.has(wc.id)
+      const detached = this.detach(wc, { notifySnapshot: false })
+      if (!detached || compactClosePending) return
+
+      // Main-process Cmd+W mutates Chromium before its compact committed
+      // event reaches the renderer. Publishing destruction immediately gives
+      // React one frame where the old active leaf has no handle, which
+      // unmounts the reusable contentview. Give the compact delta one task to
+      // cancel this fallback; truly uncoordinated destruction still emits.
+      const existingTimer = this.pendingDestroyedSnapshotTimers.get(wc.id)
+      if (existingTimer !== undefined) clearTimeout(existingTimer)
+      const timer = setTimeout(() => {
+        this.pendingDestroyedSnapshotTimers.delete(wc.id)
+        this.emit()
+      }, 32)
+      this.pendingDestroyedSnapshotTimers.set(wc.id, timer)
     }
     const onEnterHtmlFullScreen = () => {
       requestContentViewHtmlFullscreen(true)
@@ -2693,53 +2545,6 @@ export class TabManager {
       if (targetUrl === rawUrl) return
       typedEvent.preventDefault?.()
       wc.loadURL(targetUrl)
-    }
-    // Cmd+T tabs carry a native `sol.deferredNewtab` metadata stamp from
-    // create time so projections can render the newtab target while the tab
-    // is still at about:blank. The renderer clear in loadAddress only covers
-    // address-bar loads that go through the runtime hook; navigations
-    // committed by any other path (native omnibox openSelection, link
-    // clicks, SPA entry, restores) must drop the stamp AT THE SOURCE —
-    // native metadata via setMetadata — because current-window events echo
-    // the browser-side metadata back into handle state on every fold, which
-    // would resurrect a renderer-only clear and keep projecting "New Chat".
-    // Navigations to the stamped target itself (the native deferred load
-    // materializing the newtab) intentionally keep the stamp so the
-    // placeholder/materialize flow for genuinely-blank tabs is unchanged.
-    const clearDeferredNewtabOnNavigation = (event?: Event) => {
-      try {
-        const typed = wc as WebContentsHandle & {
-          readonly metadata?: unknown
-          setMetadata?: (metadata: unknown) => boolean
-        }
-        const observedMetadata = this.observedStates.get(wc)?.metadata
-        const currentMetadata = observedMetadata !== undefined ? observedMetadata : typed.metadata
-        const deferredNewtab = readDeferredNewtabMetadata(currentMetadata)
-        if (!deferredNewtab) return
-        const typedEvent = event as (Event & { url?: string; detail?: { url?: string } }) | undefined
-        const committedUrl = typedEvent?.url ?? typedEvent?.detail?.url ?? wc.url ?? ''
-        if (isDeferredNewtabPlaceholderUrl(committedUrl)) return
-        if (deferredNewtabTargetMatchesUrl(deferredNewtab, committedUrl)) return
-        if (typeof typed.setMetadata !== 'function') {
-          console.warn('[tab-manager] cannot clear stale deferred-newtab metadata: setMetadata unavailable')
-          return
-        }
-        const nextMetadata = metadataWithSolCoreSurfaceInstance(
-          metadataWithoutDeferredNewtab(currentMetadata),
-          resolveInternalPageAlias(committedUrl),
-        )
-        if (typed.setMetadata(nextMetadata) === false) return
-        recordBenchmarkEvent('deferredNewtab.clearedForNavigation', {
-          reason: event?.type ?? 'did-navigate',
-          tabId: wc.id,
-          targetUrl: committedUrl,
-        })
-        if (this.updateObservedStateInternal(wc, { metadata: nextMetadata })) {
-          this.emitSoon()
-        }
-      } catch (error) {
-        console.warn('[tab-manager] failed to clear stale deferred-newtab metadata', error)
-      }
     }
     const onNewWindow = (event: Event) => {
       const popupEvent = event as Event & {
@@ -2992,11 +2797,9 @@ export class TabManager {
     wc.addEventListener('page-favicon-updated', onFaviconUpdated)
     wc.addEventListener('will-navigate', onWillNavigate)
     wc.addEventListener('did-navigate', emit)
-    wc.addEventListener('did-navigate', clearDeferredNewtabOnNavigation)
     wc.addEventListener('did-navigate', refreshChromeWebStoreBranding)
     wc.addEventListener('did-navigate', refreshExtensionPageFavicon)
     wc.addEventListener('did-navigate-in-page', emit)
-    wc.addEventListener('did-navigate-in-page', clearDeferredNewtabOnNavigation)
     wc.addEventListener('did-navigate-in-page', refreshChromeWebStoreBranding)
     wc.addEventListener('did-fail-load', emit)
     wc.addEventListener('loading-state-changed', emit)
@@ -3015,11 +2818,9 @@ export class TabManager {
       () => wc.removeEventListener('page-favicon-updated', onFaviconUpdated),
       () => wc.removeEventListener('will-navigate', onWillNavigate),
       () => wc.removeEventListener('did-navigate', emit),
-      () => wc.removeEventListener('did-navigate', clearDeferredNewtabOnNavigation),
       () => wc.removeEventListener('did-navigate', refreshChromeWebStoreBranding),
       () => wc.removeEventListener('did-navigate', refreshExtensionPageFavicon),
       () => wc.removeEventListener('did-navigate-in-page', emit),
-      () => wc.removeEventListener('did-navigate-in-page', clearDeferredNewtabOnNavigation),
       () => wc.removeEventListener('did-navigate-in-page', refreshChromeWebStoreBranding),
       () => wc.removeEventListener('did-fail-load', emit),
       () => wc.removeEventListener('loading-state-changed', emit),
@@ -3040,22 +2841,7 @@ export class TabManager {
     const observeStateStartedAtMs = instrumentationNowMs()
     cleanups.push(
       wc.observeState((state) => {
-        const previous = this.observedStates.get(wc)
         if (!this.updateObservedStateInternal(wc, state)) return
-        const next = this.observedStates.get(wc)
-        if (
-          instrumentationNowMs() < this.nativeActivationEchoUntilMs &&
-          observedStatesEqualIgnoringNativeActivationEcho(previous, next)
-        ) {
-          this.snapshot = {
-            tabs: [...this.tabs],
-            observedStates: new Map(this.observedStates),
-          }
-          recordBenchmarkEvent('tabManager.activationEcho.silentlyFolded', {
-            webContentsId: wc.id,
-          })
-          return
-        }
         emit()
       }),
     )

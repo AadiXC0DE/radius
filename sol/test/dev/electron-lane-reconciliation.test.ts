@@ -140,11 +140,14 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
     assert.equal(unverified.lanes[0].freshness, 'unverified')
     assert.equal(unverified.lanes[0].buildReason, 'receipt-missing')
 
-    execFileSync(process.execPath, [controller, 'record-build', stable], {
+    execFileSync(process.execPath, [controller, 'record-build', current], {
       cwd: repoRoot,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+    const receipt = JSON.parse(readFileSync(join(out, 'build-receipt.json'), 'utf8'))
+    assert.equal(receipt.worktreeRoot, realpathSync(stable))
+    assert.equal(receipt.binary.path, realpathSync(binary))
     const ready = JSON.parse(execFileSync(process.execPath, [controller, 'status'], {
       cwd: repoRoot,
       encoding: 'utf8',
@@ -153,6 +156,31 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
     }))
     assert.equal(ready.lanes[0].status, 'Legacy · ready')
     assert.equal(ready.lanes[0].buildReason, 'receipt-matches')
+
+    receipt.worktreeRoot = realpathSync(feature)
+    writeFileSync(join(out, 'build-receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`)
+    const mismatched = JSON.parse(execFileSync(process.execPath, [controller, 'status'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }))
+    assert.equal(mismatched.lanes[0].status, 'Legacy · needs attention')
+    assert.equal(mismatched.lanes[0].buildReason, 'receipt-worktree-mismatch')
+    receipt.worktreeRoot = realpathSync(stable)
+
+    receipt.schemaVersion = 1
+    writeFileSync(join(out, 'build-receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`)
+    const oldSchema = JSON.parse(execFileSync(process.execPath, [controller, 'status'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }))
+    assert.equal(oldSchema.lanes[0].status, 'Legacy · needs attention')
+    assert.equal(oldSchema.lanes[0].buildReason, 'receipt-schema-mismatch')
+    receipt.schemaVersion = 2
+    writeFileSync(join(out, 'build-receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`)
 
     writeFileSync(join(stable, 'src', 'electron', 'README.md'), 'dirty source\n')
     const stale = JSON.parse(execFileSync(process.execPath, [controller, 'status'], {

@@ -8,11 +8,13 @@ import {
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
-import type {
-  ReorderTabGroupOptions,
-  TabGroup,
-  TabGroupMembershipTarget,
+import {
+  isProjectFolderTabGroup,
+  type ReorderTabGroupOptions,
+  type TabGroup,
+  type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
+import { workspaceModelParityMismatches } from '@renderer/features/tabs/workspace/workspace-model-parity'
 import type {
   SplitDirection,
   TabSlotNode,
@@ -116,7 +118,6 @@ import {
 import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import { normalizeTabTitleOverride } from '@renderer/features/tabs/lib/tab-title-override-metadata'
-import { shouldBypassTabsBarStateCoalescingForReorder } from '@renderer/features/tabs/lib/tabs-bar-state-coalescing'
 import {
   createProjectRecord,
   projectIdForRootPath,
@@ -422,11 +423,17 @@ function useBrowserShellBenchmarkBridge(
       sourceProjectPath?: string
     },
   ) => void,
+  detachProjectFromBrowserTabAndGroup: (browserTabId: number) => void,
+  addTabToGroupRightFromUi: (groupId: string) => Promise<number | null>,
 ): void {
   const runtimeRef = React.useRef(runtime)
   const attachProjectToBrowserTabAndGroupRef = React.useRef(attachProjectToBrowserTabAndGroup)
+  const detachProjectFromBrowserTabAndGroupRef = React.useRef(detachProjectFromBrowserTabAndGroup)
+  const addTabToGroupRightFromUiRef = React.useRef(addTabToGroupRightFromUi)
   runtimeRef.current = runtime
   attachProjectToBrowserTabAndGroupRef.current = attachProjectToBrowserTabAndGroup
+  detachProjectFromBrowserTabAndGroupRef.current = detachProjectFromBrowserTabAndGroup
+  addTabToGroupRightFromUiRef.current = addTabToGroupRightFromUi
 
   React.useEffect(() => {
     if (!window.browserShell.isTestBridgeEnabled) return undefined
@@ -499,12 +506,17 @@ function useBrowserShellBenchmarkBridge(
 
       openBlankTabs: async (count) => {
         const requestedCount = Math.max(0, Math.floor(Number(count) || 0))
-        if (requestedCount > 1) {
-          await runtimeRef.current.createBlankTabs(requestedCount)
-        } else {
-          for (let index = 0; index < requestedCount; index += 1) {
-            await runtimeRef.current.addTab()
-          }
+        const initialTabCount = benchmarkTabSnapshots(runtimeRef.current).length
+        await Promise.all(Array.from({ length: requestedCount }, () => (
+          window.browserShell.runBrowserShortcut('tabs.new', { source: 'keyboard' })
+        )))
+        const expectedTabCount = initialTabCount + requestedCount
+        const cardinalityDeadlineMs = window.performance.now() + 15_000
+        while (
+          benchmarkTabSnapshots(runtimeRef.current).length < expectedTabCount &&
+          window.performance.now() < cardinalityDeadlineMs
+        ) {
+          await benchmarkSleep(16)
         }
         return benchmarkTabSnapshots(runtimeRef.current)
       },
@@ -555,6 +567,98 @@ function useBrowserShellBenchmarkBridge(
         return benchmarkTabSnapshots(runtimeRef.current)
       },
 
+      tabGroups: () => runtimeRef.current.tabGroups.map((group) => ({
+        ...group,
+        tabIds: [...group.tabIds],
+      })),
+
+      workspaceModelParity: () => {
+        const runtime = runtimeRef.current
+        const snapshot = runtime.workspaceModel.getSnapshot()
+        const latest = runtime.workspaceModel.getLatest()
+        const renderedIds = runtime.browser.tabs.map((tab) => tab.tabId)
+        const mismatches = workspaceModelParityMismatches(snapshot, {
+          orderedTabIds: renderedIds,
+          activeTabId: runtime.activeTabId,
+          groups: runtime.tabGroups,
+          splits: runtime.splitLayout,
+        })
+        return {
+          mismatches,
+          workspaceRevision: snapshot.workspaceRevision,
+          pendingWorkspaceRevision: latest.workspaceRevision,
+          nativeRevision: snapshot.nativeRevision,
+          nativeLayoutRevision: snapshot.nativeLayoutRevision,
+          modelIds: [...snapshot.orderedTabIds],
+          modelDisplayIds: [...snapshot.displayTabIds],
+          renderedIds,
+          modelActive: snapshot.activeTabId,
+          renderedActive: runtime.activeTabId,
+          modelGroupCount: snapshot.groups.length,
+          renderedGroupCount: runtime.tabGroups.length,
+          modelGroups: snapshot.groups.map((group) => ({
+            id: group.id,
+            pinned: group.pinned === true,
+            tabIds: [...group.tabIds],
+          })),
+          pendingGroups: latest.groups.map((group) => ({
+            id: group.id,
+            pinned: group.pinned === true,
+            tabIds: [...group.tabIds],
+          })),
+          renderedGroups: runtime.tabGroups.map((group) => ({
+            id: group.id,
+            pinned: group.pinned === true,
+            tabIds: [...group.tabIds],
+          })),
+          modelSplitTabIds: snapshot.splits.slots.flatMap((slot) => flattenLeaves(slot.root).map((leaf) => leaf.tabId)),
+          pendingSplitTabIds: latest.splits.slots.flatMap((slot) => flattenLeaves(slot.root).map((leaf) => leaf.tabId)),
+          renderedSplitTabIds: runtime.splitLayout.slots.flatMap((slot) => flattenLeaves(slot.root).map((leaf) => leaf.tabId)),
+        }
+      },
+
+      createGroupWithTab: (tabId, options) => (
+        runtimeRef.current.createGroupWithTab(tabId, options)
+      ),
+
+      addTabToGroup: async (tabId, groupId, tabIndex) => {
+        const added = runtimeRef.current.addTabToGroup(tabId, groupId, tabIndex)
+        await benchmarkSleep(80)
+        return added
+      },
+
+      addTabToGroupRight: async (groupId) => {
+        const tabId = await runtimeRef.current.addTabToGroupRight(groupId)
+        await benchmarkSleep(80)
+        return tabId
+      },
+
+      addTabToGroupRightFromUi: async (groupId) => {
+        const tabId = await addTabToGroupRightFromUiRef.current(groupId)
+        await benchmarkSleep(80)
+        return tabId
+      },
+
+      moveTabToSidebarSlot: async (tabIds, targetOrderIndex, targetGroup) => {
+        const result = await runtimeRef.current.moveTabToSidebarSlot(
+          tabIds,
+          targetOrderIndex,
+          targetGroup,
+        )
+        await benchmarkSleep(80)
+        return result
+      },
+
+      ungroupTab: async (tabId) => {
+        runtimeRef.current.ungroupTab(tabId)
+        await benchmarkSleep(80)
+      },
+
+      reorderTabGroup: async (groupId, newIndex) => {
+        runtimeRef.current.reorderTabGroup(groupId, newIndex)
+        await benchmarkSleep(80)
+      },
+
       attachProjectToNewtab: async (request) => {
         await runtimeRef.current.switchTab(request.browserTabId)
         attachProjectToBrowserTabAndGroupRef.current(
@@ -571,6 +675,12 @@ function useBrowserShellBenchmarkBridge(
         return benchmarkTabSnapshots(runtimeRef.current)
       },
 
+      detachProjectFromNewtab: async (browserTabId) => {
+        detachProjectFromBrowserTabAndGroupRef.current(browserTabId)
+        await benchmarkSleep(40)
+        return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
       splitActiveWithTabs: async (tabIds) => {
         const anchorTabId = runtimeRef.current.activeTabId
         for (const tabId of tabIds) {
@@ -583,6 +693,27 @@ function useBrowserShellBenchmarkBridge(
             [
               ...(anchorTabId === null ? [] : [anchorTabId]),
               ...tabIds,
+            ],
+          ),
+          snapshot: benchmarkTabSnapshots(runtimeRef.current),
+        }
+      },
+
+      splitActiveWithNewTabs: async (count) => {
+        const anchorTabId = runtimeRef.current.activeTabId
+        const createdTabIds: number[] = []
+        const requestedCount = Math.max(0, Math.floor(Number(count) || 0))
+        for (let index = 0; index < requestedCount; index += 1) {
+          const tabId = await runtimeRef.current.splitTabWithNewTab('right')
+          if (tabId !== null) createdTabIds.push(tabId)
+          await benchmarkSleep(80)
+        }
+        return {
+          leaves: benchmarkActiveSplitLeaves(
+            runtimeRef.current,
+            [
+              ...(anchorTabId === null ? [] : [anchorTabId]),
+              ...createdTabIds,
             ],
           ),
           snapshot: benchmarkTabSnapshots(runtimeRef.current),
@@ -610,7 +741,6 @@ function useBrowserShellBenchmarkBridge(
         for (let index = 0; index < requestedCount; index += 1) {
           await runtimeRef.current.closeActiveTab()
         }
-        await runtimeRef.current.flushPendingCloseBursts('benchmark-close-active-tabs')
         return benchmarkTabSnapshots(runtimeRef.current)
       },
 
@@ -818,6 +948,7 @@ interface TabsContextProps {
   browser: BrowserState
   tabs: BrowserTab[]
   tabGroups: TabGroup[]
+  tabGroupSections: TabGroup[]
   projectsById: Record<string, ProjectRecord>
   editingTabGroupId: string | null
   tabSlots: TabSlotView[]
@@ -1023,6 +1154,7 @@ type TabsBarContextProps = Pick<
   TabsContextProps,
   | 'tabs'
   | 'tabGroups'
+  | 'tabGroupSections'
   | 'projectsById'
   | 'editingTabGroupId'
   | 'tabSlots'
@@ -1090,6 +1222,7 @@ type TabsBarContextStateProps = Pick<
   TabsBarContextProps,
   | 'tabs'
   | 'tabGroups'
+  | 'tabGroupSections'
   | 'projectsById'
   | 'editingTabGroupId'
   | 'tabSlots'
@@ -1248,55 +1381,6 @@ function useStableTabsBarTabs(tabs: BrowserTab[]): BrowserTab[] {
     stableTabsRef.current = tabs
   }
   return stableTabsRef.current
-}
-
-// One native create/close commonly emits a short tail of canonical lifecycle
-// snapshots. Debounce chrome long enough to fold that tail into one render.
-// The active frame remains on its immediate dedicated path.
-const TABS_BAR_NATIVE_MUTATION_COALESCE_MS = 64
-
-function useCoalescedContextValue<T>(
-  value: T,
-  delayMs: number,
-): T {
-  const latestValueRef = React.useRef(value)
-  latestValueRef.current = value
-  const [coalescedValue, setCoalescedValue] = React.useState(value)
-
-  React.useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      React.startTransition(() => {
-        setCoalescedValue(latestValueRef.current)
-      })
-    }, delayMs)
-    return () => window.clearTimeout(timeoutId)
-  }, [delayMs, value])
-
-  return coalescedValue
-}
-
-/**
- * Keep sidebar chrome behind a hard scheduling boundary from the active
- * content frame. React's useDeferredValue can be pulled into a flushSync on
- * the same root; this timer-backed transition cannot, so Cmd+T/Cmd+W may
- * synchronously bind the active contentview without also rendering 30-70
- * sidebar rows. Rapid native observer updates collapse to the latest atomic
- * tabs/order/selection snapshot.
- */
-function useCoalescedTabsBarState(
-  state: TabsBarContextStateProps,
-): TabsBarContextStateProps {
-  const coalescedState = useCoalescedContextValue(state, TABS_BAR_NATIVE_MUTATION_COALESCE_MS)
-  const publishReorderImmediately = shouldBypassTabsBarStateCoalescingForReorder(
-    coalescedState.tabs.map((tab) => tab.tabId),
-    state.tabs.map((tab) => tab.tabId),
-  )
-
-  // The delay protects Cmd+T/Cmd+W from rendering a large sidebar in the
-  // active-content frame. A drag reorder has unchanged membership and already
-  // owns compositor transforms, so delaying its keyed DOM order leaves those
-  // transforms without a matching commit and can expose a blank paint frame.
-  return publishReorderImmediately ? state : coalescedState
 }
 
 function createBrowserViewContext(
@@ -1494,6 +1578,7 @@ export function TabsContextProvider({
   }, [openOrFocusChatTab])
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
   const runtimeUpdateWebContentsObservedState = runtime.updateWebContentsObservedState
+  const runtimeIsTabClosing = runtime.isTabClosing
   const tabExtrasSyncSnapshotsRef = React.useRef(
     new Map<number, BrowserShellTabExtrasSyncSnapshot>(),
   )
@@ -1516,6 +1601,11 @@ export function TabsContextProvider({
       }
     }
     for (const tab of runtime.browser.tabs) {
+      // Electron clears the persistent marker as soon as a close is accepted
+      // so its profile service cannot recreate the parked recently-closed
+      // holder. Do not derive a fresh project/group marker from Sol extras
+      // while that close is pending.
+      if (runtimeIsTabClosing(tab.tabId)) continue
       liveTabIds.add(tab.tabId)
       const handle = runtimeGetWebContentsById(tab.tabId) as (WebContentsHandle & {
         readonly metadata?: unknown
@@ -1590,6 +1680,7 @@ export function TabsContextProvider({
     runtime.browser.tabs,
     runtime.tabGroups,
     runtimeGetWebContentsById,
+    runtimeIsTabClosing,
     runtimeUpdateWebContentsObservedState,
     tabExtrasById,
   ])
@@ -1634,7 +1725,14 @@ export function TabsContextProvider({
     placement?: WorktreeWorkspaceOpenOptions['projectGroupPlacement'],
   ): ProjectGroupPlacementResolution => {
     const groupIds = placement?.groupIds ?? []
-    if (groupIds.length === 0) return { pinned: true }
+    if (groupIds.length === 0) {
+      return {
+        pinned: true,
+        pinnedGroupIndex: runtime.tabGroups.filter((group) =>
+          group.pinned === true && group.kind === 'project-chat'
+        ).length,
+      }
+    }
 
     const groupIdSet = new Set(groupIds)
     const groupsById = new Map(runtime.tabGroups.map((group) => [group.id, group]))
@@ -1929,17 +2027,16 @@ export function TabsContextProvider({
   }, [createWorktreeFromProjectSource, projectsById])
 
   const detachProjectFromBrowserTabAndGroup = React.useCallback((browserTabId: number) => {
-    const projectPath = tabExtrasById[browserTabId]?.projectPath
-    const projectId = projectPath ? projectIdForRootPath(projectPath) : null
-    const projectGroup = projectId
-      ? runtime.tabGroups.find((group) =>
-          group.projectId === projectId &&
-          group.tabIds.includes(browserTabId)
-        )
-      : null
+    // Native/project group membership is already authoritative for this tab.
+    // Do not gate ungrouping on the renderer extras projection: that cache can
+    // lag the attachment store during rapid attach/add/remove sequences,
+    // leaving a detached chat inside the native project group.
+    const projectGroup = runtime.tabGroups.find((group) =>
+      isProjectFolderTabGroup(group) && group.tabIds.includes(browserTabId)
+    ) ?? null
     detachProjectFromBrowserTab(browserTabId)
     if (projectGroup) runtime.ungroupTab(browserTabId)
-  }, [detachProjectFromBrowserTab, runtime, tabExtrasById])
+  }, [detachProjectFromBrowserTab, runtime])
 
   const addTab = React.useCallback(async (url?: string) => {
     return runtime.addTab(url)
@@ -2012,6 +2109,7 @@ export function TabsContextProvider({
   useTabSwitcher({
     tabs: runtime.browser.tabs,
     tabGroups: runtime.tabGroups,
+    tabGroupSections: runtime.tabGroupSections,
     tabSlots: runtime.tabSlots,
     activeTabId,
     setActiveTab: runtime.switchTab,
@@ -2060,7 +2158,12 @@ export function TabsContextProvider({
   })
 
   useAgentTabsBridge(runtime)
-  useBrowserShellBenchmarkBridge(runtime, attachProjectToBrowserTabAndGroup)
+  useBrowserShellBenchmarkBridge(
+    runtime,
+    attachProjectToBrowserTabAndGroup,
+    detachProjectFromBrowserTabAndGroup,
+    addTabToGroupRight,
+  )
 
   // Browser-action shortcuts are dispatched from the main process via
   // `globalShortcut` (see `main/lib/browser-shortcuts.ts`) rather than a
@@ -2068,62 +2171,13 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   //
-  // Remember the last-active tab per slot so Cmd+Shift+[/] traversal can
-  // re-enter a split on the pane the user last focused instead of always the
-  // first leaf (mirrors the recency tracking in use-tab-switcher).
-  const lastActiveTabIdBySlotIdRef = React.useRef<Map<string, number>>(new Map())
-  React.useEffect(() => {
-    if (activeTabId === null) return
-    const activeSlot = runtime.tabSlots.find((slot) =>
-      slot.leaves.some((leaf) => leaf.tabId === activeTabId))
-    if (!activeSlot) return
-    const lastActiveBySlotId = lastActiveTabIdBySlotIdRef.current
-    lastActiveBySlotId.set(activeSlot.slotId, activeTabId)
-    const liveSlotIds = new Set(runtime.tabSlots.map((slot) => slot.slotId))
-    for (const slotId of Array.from(lastActiveBySlotId.keys())) {
-      if (!liveSlotIds.has(slotId)) lastActiveBySlotId.delete(slotId)
-    }
-  }, [activeTabId, runtime.tabSlots])
-
   const switchToAdjacentTab = React.useCallback((direction: -1 | 1) => {
-    const tabs = runtime.browser.tabs
-    // Resolve the active tab at invoke time from the runtime's committed ref
-    // rather than closure-captured render state: a held Cmd+Shift+[/] chord
-    // (or a shortcut burst) can deliver the next press before React re-renders,
-    // and the stale closure would re-target the same tab and no-op the switch.
-    const currentActiveTabId = runtime.getActiveTabId() ?? activeTabId
-    if (tabs.length < 2 || currentActiveTabId === null) return
-
-    // Traverse slots, not raw strip ids: a split occupies one traversal stop
-    // (matching the strip/sidebar, which render a split slot as one entry),
-    // so the cycle visits each split exactly once instead of visiting every
-    // split member at its raw native-strip position.
-    const liveTabIds = new Set(tabs.map((tab) => tab.tabId))
-    const slotEntries = runtime.tabSlots
-      .map((slot) => ({ slot, leaves: slot.leaves.filter((leaf) => liveTabIds.has(leaf.tabId)) }))
-      .filter((entry) => entry.leaves.length > 0)
-    const currentSlotIndex = slotEntries.findIndex((entry) =>
-      entry.leaves.some((leaf) => leaf.tabId === currentActiveTabId))
-    if (currentSlotIndex >= 0 && slotEntries.length > 1) {
-      const nextEntry =
-        slotEntries[(currentSlotIndex + direction + slotEntries.length) % slotEntries.length]
-      const lastActiveTabId = lastActiveTabIdBySlotIdRef.current.get(nextEntry.slot.slotId)
-      const targetLeaf =
-        nextEntry.leaves.find((leaf) => leaf.tabId === lastActiveTabId) ?? nextEntry.leaves[0]
-      if (!targetLeaf || targetLeaf.tabId === currentActiveTabId) return
-      void runtime.switchTab(targetLeaf.tabId, { focusedCellId: targetLeaf.id })
-      return
-    }
-
-    // Fallback (no slot state yet, e.g. before the first layout sync): walk
-    // the flat strip order.
-    const currentIndex = tabs.findIndex((tab) => tab.tabId === currentActiveTabId)
-    if (currentIndex < 0) return
-    const nextIndex = (currentIndex + direction + tabs.length) % tabs.length
-    const nextTabId = tabs[nextIndex]?.tabId
-    if (typeof nextTabId !== 'number' || nextTabId === currentActiveTabId) return
-    void runtime.switchTab(nextTabId)
-  }, [activeTabId, runtime])
+    // The fork owns slot traversal and per-slot focus memory. Its synchronous
+    // compact acknowledgement updates the committed active id before another
+    // held-key event can arrive, so rapid Cmd+Shift+[/] bursts never wait for
+    // React to render between steps.
+    runtime.switchToAdjacentTabSlot(direction)
+  }, [runtime])
 
   useBrowserShortcut('tabs.new', () => {
     const startedAtMs = window.performance.now()
@@ -2387,6 +2441,7 @@ export function TabsContextProvider({
     browser: runtime.browser,
     tabs: runtime.browser.tabs,
     tabGroups: runtime.tabGroups,
+    tabGroupSections: runtime.tabGroupSections,
     projectsById,
     editingTabGroupId: runtime.editingTabGroupId,
     tabSlots: runtime.tabSlots,
@@ -2572,6 +2627,7 @@ export function TabsContextProvider({
     runtime.subscribeContentViewChange,
     runtime.switchTab,
     runtime.tabGroups,
+    runtime.tabGroupSections,
     runtime.tabSlots,
     runtime.toggleDevTools,
     runtime.toggleTabGroupCollapsed,
@@ -2853,14 +2909,13 @@ export function TabsContextProvider({
     }
   }, [])
 
-  // The native tab strip and active content frame are the interaction-critical
-  // projection. Sidebar chrome is a derived presentation that can be rendered
-  // concurrently: keeping its related fields in one deferred snapshot avoids
-  // both blocking Cmd+T/Cmd+W on a 30-70 row tree and exposing a mixed
-  // tabs/order/selection state while React catches up.
+  // The workspace model publishes one coherent generation. Sidebar chrome
+  // consumes it directly; delaying structure or selection here would create a
+  // second presentation authority and can strand rows behind a quiet window.
   const tabsBarState = useMemo<TabsBarContextStateProps>(() => ({
     tabs: tabsBarTabs,
     tabGroups: runtime.tabGroups,
+    tabGroupSections: runtime.tabGroupSections,
     projectsById,
     editingTabGroupId: runtime.editingTabGroupId,
     tabSlots: stableTabSlots,
@@ -2876,16 +2931,16 @@ export function TabsContextProvider({
     projectsById,
     runtime.activeCellId,
     runtime.editingTabGroupId,
+    runtime.tabGroupSections,
     runtime.tabGroups,
     tabSwitcherHighlightedTabId,
     tabsBarTabs,
     stableTabSlots,
   ])
-  const deferredTabsBarState = useCoalescedTabsBarState(tabsBarState)
   const tabsBarContextValue = useMemo<TabsBarContextProps>(() => ({
-    ...deferredTabsBarState,
+    ...tabsBarState,
     ...tabsBarActions,
-  }), [deferredTabsBarState, tabsBarActions])
+  }), [tabsBarActions, tabsBarState])
 
   return (
     <TabsContext.Provider value={tabsContextValue}>

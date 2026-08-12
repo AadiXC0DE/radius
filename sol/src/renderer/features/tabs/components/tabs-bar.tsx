@@ -139,6 +139,7 @@ const handleTabsBarBenchmarkProfilerRender: ProfilerOnRenderCallback = (
   startTime,
   commitTime,
 ) => {
+  if (window.__browserShellBenchmarkProfilerEnabled !== true) return
   recordBenchmarkSample(`reactProfiler.${id}.${phase}`, actualDuration, {
     baseDuration,
     startTime,
@@ -153,7 +154,6 @@ function TabsBarBenchmarkProfiler({
   children: ReactNode
   id: string
 }) {
-  if (window.__browserShellBenchmarkProfilerEnabled !== true) return <>{children}</>
   return (
     <Profiler id={`TabsBar.${id}`} onRender={handleTabsBarBenchmarkProfilerRender}>
       {children}

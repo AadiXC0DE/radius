@@ -373,9 +373,61 @@ async function waitForChildExit(child, timeoutMs) {
   })
 }
 
+function descendantProcessGroupIds(rootPid) {
+  const ps = spawnSync('ps', ['-axo', 'pid=,ppid=,pgid='], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (ps.status !== 0) return []
+
+  const childrenByParent = new Map()
+  const processGroupByPid = new Map()
+  for (const line of ps.stdout.split(/\r?\n/)) {
+    const [pidText, parentPidText, processGroupText] = line.trim().split(/\s+/)
+    const pid = Number(pidText)
+    const parentPid = Number(parentPidText)
+    const processGroupId = Number(processGroupText)
+    if (!Number.isInteger(pid) || !Number.isInteger(parentPid) || !Number.isInteger(processGroupId)) continue
+    processGroupByPid.set(pid, processGroupId)
+    const children = childrenByParent.get(parentPid) ?? []
+    children.push(pid)
+    childrenByParent.set(parentPid, children)
+  }
+
+  const descendants = []
+  const pending = [...(childrenByParent.get(rootPid) ?? [])]
+  while (pending.length > 0) {
+    const pid = pending.pop()
+    descendants.push(pid)
+    pending.push(...(childrenByParent.get(pid) ?? []))
+  }
+  return [...new Set(
+    descendants
+      .map((pid) => processGroupByPid.get(pid))
+      .filter((processGroupId) => Number.isInteger(processGroupId) && processGroupId > 0),
+  )]
+}
+
+function signalProcessGroup(processGroupId, signal) {
+  try {
+    process.kill(-processGroupId, signal)
+  } catch {
+    // Already gone.
+  }
+}
+
 async function stopSol(app, options = {}) {
   if (!app?.child?.pid) return
   const signal = options.force === true ? 'SIGKILL' : 'SIGTERM'
+  // electron-vite can put Electron in a new process group beneath pnpm. Kill
+  // those descendant groups directly before pnpm exits and reparents them;
+  // otherwise they retain the captured stdout/stderr pipes and Node's test
+  // runner never finishes after every scenario has passed. Session durability
+  // is already verified on disk before shutdown, so hard-stopping descendant
+  // app groups is intentional in this isolated smoke harness.
+  for (const processGroupId of descendantProcessGroupIds(app.child.pid)) {
+    if (processGroupId !== app.child.pid) signalProcessGroup(processGroupId, 'SIGKILL')
+  }
   try {
     process.kill(-app.child.pid, signal)
   } catch {
@@ -385,17 +437,21 @@ async function stopSol(app, options = {}) {
       // Already gone.
     }
   }
-  if (await waitForChildExit(app.child, options.force === true ? 10_000 : 4_000)) return
-  try {
-    process.kill(-app.child.pid, 'SIGKILL')
-  } catch {
+  if (!(await waitForChildExit(app.child, options.force === true ? 10_000 : 4_000))) {
     try {
-      app.child.kill('SIGKILL')
+      process.kill(-app.child.pid, 'SIGKILL')
     } catch {
-      // Already gone.
+      try {
+        app.child.kill('SIGKILL')
+      } catch {
+        // Already gone.
+      }
     }
+    await waitForChildExit(app.child, 10_000)
   }
-  await waitForChildExit(app.child, 10_000)
+  app.child.stdout?.destroy()
+  app.child.stderr?.destroy()
+  app.child.unref()
 }
 
 async function waitForCurrentWindowBridge(hostClient) {
@@ -443,9 +499,63 @@ function snapshotSummaryScript() {
       metadata: snapshot.states.map((state) => state.metadata ?? null),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
+      groupShapes: snapshot.groups.map((group) => {
+        const groupId = Number(group.groupId ?? group.id)
+        return {
+          title: group.title ?? '',
+          color: group.color ?? '',
+          collapsed: group.collapsed === true,
+          kind: group.metadata?.sol?.group?.kind ?? null,
+          placement: group.metadata?.electronPersistentTabGroupPlacement ?? null,
+          pinned: group.metadata?.sol?.group?.pinned === true,
+          projectId: group.metadata?.sol?.group?.projectId ?? null,
+          memberIndexes: snapshot.states
+            .map((state, index) => state.groupId === groupId ? index : -1)
+            .filter((index) => index >= 0),
+        }
+      }),
       openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
       histories,
       activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
+      validation: snapshot.validation,
+    }
+  }})()`
+}
+
+function addTabToRestoredProjectGroupScript() {
+  return `(${async () => {
+    const bridge = window.__browserShellBenchmark
+    const ns = window.webContents
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    let projectGroup = null
+    for (let poll = 0; poll < 200; poll += 1) {
+      projectGroup = bridge.tabGroups().find((group) => (
+        group.kind === 'project-chat' && typeof group.nativeGroupId === 'number'
+      )) ?? null
+      if (projectGroup) break
+      await sleep(25)
+    }
+    if (!projectGroup) return { error: 'missing restored project group' }
+    const createdTabId = await bridge.addTabToGroupRight(projectGroup.id)
+    for (let poll = 0; poll < 200; poll += 1) {
+      const snapshot = ns.getCurrentWindowSnapshot()
+      const group = bridge.tabGroups().find((candidate) => candidate.id === projectGroup.id)
+      const state = snapshot.states.find((candidate) => candidate.id === createdTabId)
+      if (group?.tabIds.includes(createdTabId) && state?.groupId === group.nativeGroupId) break
+      await sleep(25)
+    }
+    const snapshot = ns.getCurrentWindowSnapshot()
+    const group = bridge.tabGroups().find((candidate) => candidate.id === projectGroup.id) ?? null
+    const nativeGroup = snapshot.groups.find((candidate) => (
+      Number(candidate.groupId ?? candidate.id) === group?.nativeGroupId
+    )) ?? null
+    return {
+      createdTabId,
+      group,
+      memberIds: snapshot.states
+        .filter((state) => state.groupId === group?.nativeGroupId)
+        .map((state) => state.id),
+      nativeGroup,
       validation: snapshot.validation,
     }
   }})()`
@@ -501,7 +611,31 @@ function seedSessionScript(scenario) {
         operations.push({
           type: 'groupTabs',
           tabs: ids.slice(groupStart, groupStart + options.groupCount),
-          options: { title: 'restore-probe-group', color: 'blue' },
+          options: {
+            title: options.projectGroup === true ? 'restore-project-group' : 'restore-probe-group',
+            color: 'blue',
+            ...(options.projectGroup === true
+              ? {
+                  groupPlacement: { index: options.pinCount },
+                  metadata: {
+                    electronPersistentTabGroupPlacement: {
+                      sectionRank: 0,
+                      sectionOrder: 0,
+                    },
+                    sol: {
+                      group: {
+                        id: 'project-chat:project:e2e-restore',
+                        name: 'restore-project-group',
+                        pinned: true,
+                        kind: 'project-chat',
+                        projectId: 'project:e2e-restore',
+                        createdAt: 1,
+                      },
+                    },
+                  },
+                }
+              : {}),
+          },
         })
       }
       if (options.activateMiddle) {
@@ -566,6 +700,21 @@ function seedSessionScript(scenario) {
       metadata: snapshot.states.map((state) => state.metadata ?? null),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
+      groupShapes: snapshot.groups.map((group) => {
+        const groupId = Number(group.groupId ?? group.id)
+        return {
+          title: group.title ?? '',
+          color: group.color ?? '',
+          collapsed: group.collapsed === true,
+          kind: group.metadata?.sol?.group?.kind ?? null,
+          placement: group.metadata?.electronPersistentTabGroupPlacement ?? null,
+          pinned: group.metadata?.sol?.group?.pinned === true,
+          projectId: group.metadata?.sol?.group?.projectId ?? null,
+          memberIndexes: snapshot.states
+            .map((state, index) => state.groupId === groupId ? index : -1)
+            .filter((index) => index >= 0),
+        }
+      }),
       openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
       histories,
       activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
@@ -840,6 +989,13 @@ async function runRestoreScenario(scenario) {
         seeded.groupedCount >= scenario.groupCount,
         `[${scenario.name}] seed run should group ${scenario.groupCount} tabs, got ${seeded.groupedCount}`,
       )
+      if (scenario.projectGroup === true) {
+        assert.deepEqual(
+          seeded.groupShapes[0]?.memberIndexes,
+          Array.from({ length: scenario.groupCount }, (_, index) => scenario.pinCount + index),
+          `[${scenario.name}] project groups must occupy the native Projects-first prefix: ${JSON.stringify(seeded)}`,
+        )
+      }
     }
     if (scenario.openerChain === true) {
       assert.ok(
@@ -874,6 +1030,7 @@ async function runRestoreScenario(scenario) {
     }
     const seededPinnedCount = seeded.pinnedCount
     const seededGroupedCount = seeded.groupedCount
+    const seededGroupShapes = seeded.groupShapes
     const seededOpenerCount = seeded.openerCount
     const seededHistoryDepth = Math.max(0, ...seeded.histories.map((history) => history.entries.length))
     await shutdown(scenario.crashAfterSeed === true)
@@ -917,6 +1074,19 @@ async function runRestoreScenario(scenario) {
         seededGroupedCount,
         context(`restored group membership must match seed (expected ${seededGroupedCount}, actual ${restored.groupedCount})`),
       )
+      if (scenario.groupCount > 0) {
+        assert.deepEqual(
+          restored.groupShapes,
+          seededGroupShapes,
+          context('restored group visuals, member order, and group-block position must match seed'),
+        )
+        for (const group of restored.groupShapes) {
+          const contiguous = group.memberIndexes.every((index, memberIndex) => (
+            memberIndex === 0 || index === group.memberIndexes[memberIndex - 1] + 1
+          ))
+          assert.equal(contiguous, true, context(`restored group members must stay contiguous: ${JSON.stringify(group)}`))
+        }
+      }
       assert.equal(
         restored.openerCount,
         seededOpenerCount,
@@ -964,6 +1134,27 @@ async function runRestoreScenario(scenario) {
         assert.equal(probe.fresh.hasStartScreen, true, context(`fresh chat tab should render the new-chat start screen: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasChatSurface, true, context(`fresh chat tab should render the chat surface: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasComposer, true, context(`fresh chat tab should render the composer: ${JSON.stringify(probe)}`))
+      }
+
+      if (scenario.mutateRestoredProjectGroup === true) {
+        const mutation = await hostClient.evaluate(addTabToRestoredProjectGroupScript(), {
+          awaitPromise: true,
+        })
+        assert.ok(mutation.createdTabId, context(`restored project group should create a new member: ${JSON.stringify(mutation)}`))
+        assert.ok(
+          mutation.group?.tabIds.includes(mutation.createdTabId),
+          context(`restored project model should adopt the new member: ${JSON.stringify(mutation)}`),
+        )
+        assert.ok(
+          mutation.memberIds.includes(mutation.createdTabId),
+          context(`restored native group should adopt the new member: ${JSON.stringify(mutation)}`),
+        )
+        assert.deepEqual(
+          mutation.nativeGroup?.metadata?.electronPersistentTabGroupPlacement,
+          { sectionRank: 0, sectionOrder: 0 },
+          context(`restored project group should retain its durable Projects-first placement: ${JSON.stringify(mutation)}`),
+        )
+        assert.equal(mutation.validation.valid, true, context(`restored project mutation must keep a valid native model: ${JSON.stringify(mutation)}`))
       }
 
       if (cycle < scenario.cycles) {
@@ -1078,6 +1269,17 @@ const SCENARIOS = [
     urls: ['about:blank?restore-probe-{index}'],
     pinCount: 0,
     groupCount: 3,
+    activateMiddle: false,
+    cycles: 1,
+  },
+  {
+    name: 'native-project-group-membership',
+    targetCount: TARGET_TAB_COUNT,
+    urls: ['about:blank?restore-project-probe-{index}'],
+    pinCount: 0,
+    groupCount: 3,
+    projectGroup: true,
+    mutateRestoredProjectGroup: true,
     activateMiddle: false,
     cycles: 1,
   },

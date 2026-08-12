@@ -1,8 +1,5 @@
-import { app, BrowserWindow, ipcMain, session, type Session } from 'electron'
-import { existsSync, readFileSync } from 'fs'
+import { BrowserWindow, ipcMain, session, type Session } from 'electron'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
-import { recentlyClosedTabsCandidatePaths } from '@main/features/tabs/tab-session-paths'
-import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import {
   RECENTLY_CLOSED_TABS_CLEAR_CHANNEL,
   RECENTLY_CLOSED_ENTRIES_REMOVE_CHANNEL,
@@ -39,7 +36,6 @@ type RegisterRecentlyClosedTabHandlersOptions = {
   shouldPersistProfile?: (profileId: string | null) => boolean
 }
 type BrowserProfileSession = Session & {
-  getBrowserProfile?: () => { storagePath?: string }
   getBrowserRecentlyClosedEntries?: (
     request?: BrowserShellRecentlyClosedTabsListRequest,
   ) => BrowserShellRecentlyClosedTabsSnapshot
@@ -74,24 +70,6 @@ function profileSessionFor(profileId: string | null): BrowserProfileSession | nu
   return profile ? session.fromPartition(profile.partition) as BrowserProfileSession : null
 }
 
-function profileStoragePathFor(profileId: string | null): string | null {
-  const registry = getProfileRegistry()
-  const resolvedProfileId =
-    profileId && profileId.trim() ? profileId : registry.getDefaultProfileId()
-  const profile = resolvedProfileId ? registry.getProfile(resolvedProfileId) : null
-  if (!profile) return null
-  if (profile.storagePath) return profile.storagePath
-  return profileSessionFor(profileId)?.getBrowserProfile?.().storagePath ?? null
-}
-
-function recentlyClosedPathsFor(profileId: string | null): string[] {
-  return recentlyClosedTabsCandidatePaths({
-    userDataPath: app.getPath('userData'),
-    profileId,
-    profileStoragePath: profileStoragePathFor(profileId),
-  })
-}
-
 function emptySnapshot(): BrowserShellRecentlyClosedTabsSnapshot {
   return {
     version: 1,
@@ -101,77 +79,47 @@ function emptySnapshot(): BrowserShellRecentlyClosedTabsSnapshot {
   }
 }
 
-function snapshotHasEntries(snapshot: BrowserShellRecentlyClosedTabsSnapshot): boolean {
-  return snapshot.tabs.length > 0 || snapshot.tabGroups.length > 0 || snapshot.windows.length > 0
-}
-
-function readSnapshotFromFiles(profileId: string | null): BrowserShellRecentlyClosedTabsSnapshot {
-  for (const filePath of recentlyClosedPathsFor(profileId)) {
-    if (!existsSync(filePath)) continue
-    try {
-      return normalizeBrowserShellRecentlyClosedTabsSnapshot(
-        JSON.parse(readFileSync(filePath, 'utf8')),
-        {
-          maxTabs: MAX_RECENTLY_CLOSED_TABS,
-          maxEntries: MAX_RECENTLY_CLOSED_TAB_GROUPS,
-          maxWindows: MAX_RECENTLY_CLOSED_WINDOWS,
-        },
-      ) ?? emptySnapshot()
-    } catch (error) {
-      console.warn('[browser-shell] failed to load recently closed tabs', error)
-      return emptySnapshot()
-    }
-  }
-  return emptySnapshot()
-}
-
 function readSnapshot(
   profileId: string | null,
   request: BrowserShellRecentlyClosedTabsListRequest = {},
 ): BrowserShellRecentlyClosedTabsSnapshot {
   const profileSession = profileSessionFor(profileId)
-  if (profileSession?.getBrowserRecentlyClosedEntries) {
-    try {
-      const sessionSnapshot = normalizeBrowserShellRecentlyClosedTabsSnapshot(
-        profileSession.getBrowserRecentlyClosedEntries(request),
-        request,
-      ) ?? emptySnapshot()
-      if (snapshotHasEntries(sessionSnapshot)) {
-        return sessionSnapshot
-      }
-      const fallbackSnapshot = readSnapshotFromFiles(profileId)
-      if (snapshotHasEntries(fallbackSnapshot) && profileSession.setBrowserRecentlyClosedEntries) {
-        profileSession.setBrowserRecentlyClosedEntries(fallbackSnapshot)
-      }
-      return fallbackSnapshot
-    } catch (error) {
-      console.warn('[browser-shell] failed to load recently closed tabs through session API', error)
-    }
+  if (!profileSession?.getBrowserRecentlyClosedEntries) {
+    console.error('[browser-shell] native recently closed read API is unavailable')
+    return emptySnapshot()
   }
-  return readSnapshotFromFiles(profileId)
+  try {
+    return normalizeBrowserShellRecentlyClosedTabsSnapshot(
+      profileSession.getBrowserRecentlyClosedEntries(request),
+      request,
+    ) ?? emptySnapshot()
+  } catch (error) {
+    console.warn('[browser-shell] failed to load recently closed tabs through session API', error)
+    return emptySnapshot()
+  }
 }
 
 function writeSnapshot(
   profileId: string | null,
   snapshot: BrowserShellRecentlyClosedTabsSnapshot,
-): BrowserShellRecentlyClosedTabsSnapshot {
+): BrowserShellRecentlyClosedTabsSnapshot | null {
   const normalized = normalizeBrowserShellRecentlyClosedTabsSnapshot(snapshot, {
     maxTabs: MAX_RECENTLY_CLOSED_TABS,
     maxEntries: MAX_RECENTLY_CLOSED_TAB_GROUPS,
     maxWindows: MAX_RECENTLY_CLOSED_WINDOWS,
   }) ?? emptySnapshot()
   const profileSession = profileSessionFor(profileId)
-  if (profileSession?.setBrowserRecentlyClosedEntries) {
-    try {
-      profileSession.setBrowserRecentlyClosedEntries(normalized)
-      return normalized
-    } catch (error) {
-      console.warn('[browser-shell] failed to save recently closed tabs through session API', error)
-    }
+  if (!profileSession?.setBrowserRecentlyClosedEntries) {
+    console.error('[browser-shell] native recently closed write API is unavailable')
+    return null
   }
-  const filePath = recentlyClosedPathsFor(profileId)[0]
-  writeJsonAtomic(filePath, normalized)
-  return normalized
+  try {
+    profileSession.setBrowserRecentlyClosedEntries(normalized)
+    return normalized
+  } catch (error) {
+    console.warn('[browser-shell] failed to save recently closed tabs through session API', error)
+    return null
+  }
 }
 
 function createRecentlyClosedTabId(closedAt: number): string {
@@ -208,7 +156,7 @@ export function recordRecentlyClosedTab(
       console.warn('[browser-shell] failed to record recently closed tab through session API', error)
     }
   }
-  writeSnapshot(profileId, {
+  const written = writeSnapshot(profileId, {
     version: 1,
     tabs: [
       entry,
@@ -217,7 +165,7 @@ export function recordRecentlyClosedTab(
     tabGroups: current.tabGroups,
     windows: current.windows,
   })
-  return entry
+  return written ? entry : null
 }
 
 export function recordRecentlyClosedTabGroup(
@@ -251,7 +199,7 @@ export function recordRecentlyClosedTabGroup(
       console.warn('[browser-shell] failed to record recently closed tab group through session API', error)
     }
   }
-  writeSnapshot(profileId, {
+  const written = writeSnapshot(profileId, {
     version: 1,
     tabs: current.tabs,
     tabGroups: [
@@ -260,7 +208,7 @@ export function recordRecentlyClosedTabGroup(
     ],
     windows: current.windows,
   })
-  return entry
+  return written ? entry : null
 }
 
 export function recordRecentlyClosedWindow(
@@ -285,7 +233,7 @@ export function recordRecentlyClosedWindow(
       console.warn('[browser-shell] failed to record recently closed window through session API', error)
     }
   }
-  writeSnapshot(profileId, {
+  const written = writeSnapshot(profileId, {
     version: 1,
     tabs: current.tabs,
     tabGroups: current.tabGroups,
@@ -294,7 +242,7 @@ export function recordRecentlyClosedWindow(
       ...current.windows.filter((candidate) => candidate.id !== entry.id),
     ],
   })
-  return entry
+  return written ? entry : null
 }
 
 export function listRecentlyClosedTabs(
@@ -369,7 +317,7 @@ export function removeRecentlyClosedEntry(
       console.warn('[browser-shell] failed to remove recently closed entry through session API', error)
     }
   }
-  return writeSnapshot(profileId, removeRecentlyClosedEntryFromSnapshot(current, entryId, type))
+  return writeSnapshot(profileId, removeRecentlyClosedEntryFromSnapshot(current, entryId, type)) ?? current
 }
 
 export function removeRecentlyClosedWindow(
@@ -394,7 +342,7 @@ export function clearRecentlyClosedTabs(profileId: string | null): BrowserShellR
       console.warn('[browser-shell] failed to clear recently closed tabs through session API', error)
     }
   }
-  return writeSnapshot(profileId, emptySnapshot())
+  return writeSnapshot(profileId, emptySnapshot()) ?? readSnapshot(profileId)
 }
 
 export function registerRecentlyClosedTabHandlers(

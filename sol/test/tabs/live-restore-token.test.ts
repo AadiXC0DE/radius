@@ -102,10 +102,11 @@ test('contentview runtime stashes restore-worthy tabs before native close', () =
   const lastTabEnd = runtime.indexOf('void recordRecentlyClosedTabRequest(recentlyClosedRequest)', lastTabStart)
   const lastTabClose = runtime.slice(lastTabStart, lastTabEnd)
   assert.ok(lastTabStart >= 0 && lastTabEnd > lastTabStart)
-  assert.ok(
-    lastTabClose.indexOf('stashRecentlyClosedTabForRestore(onlyTab, recentlyClosedRequest)') <
-      lastTabClose.indexOf('const closeResult = await requestNativeClose(onlyTab)'),
-  )
+  assert.match(lastTabClose, /workspaceModel\.closeActiveTab\(\{/)
+  assert.match(lastTabClose, /beforeClose: \(_closingTabId, context\) => \{/)
+  assert.match(lastTabClose, /context\.phase === 'beforeunload-retry'/)
+  assert.match(lastTabClose, /stashRecentlyClosedTabForRestore\(onlyTab, recentlyClosedRequest\)/)
+  assert.match(lastTabClose, /\{ restoreToken: recentlyClosedRequest\.restoreToken \}/)
 
   const tabStart = runtime.indexOf('const recentlyClosedRequest = isPrintPreviewUrl(wc.url)')
   const tabEnd = runtime.indexOf('void recordRecentlyClosedTabRequest(recentlyClosedRequest)', tabStart)
@@ -113,7 +114,7 @@ test('contentview runtime stashes restore-worthy tabs before native close', () =
   assert.ok(tabStart >= 0 && tabEnd > tabStart)
   assert.ok(
     tabClose.indexOf('stashRecentlyClosedTabForRestore(wc, recentlyClosedRequest)') <
-      tabClose.indexOf('const closeResult = await requestNativeClose(wc'),
+      tabClose.indexOf('const closeOutcome = await workspaceModel.closeTabs([tabId]'),
   )
 
   const groupStart = runtime.indexOf('const recentlyClosedGroupRequest')

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useMemo,
+  useRef,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
@@ -9,7 +10,7 @@ import {
 import type { TabsSidebarRowActions } from '@renderer/features/tabs/components/tabs-sidebar-row-types'
 import type { BrowserTabSelectionOptions } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
-import { useTabFinderTargetState } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
+import { useTabFinderTargetStateGetter } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
 import type { TabHoverCardPayload } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
@@ -47,6 +48,7 @@ type SidebarDragSessionRef = {
 }
 
 type UseSidebarRowActionsOptions = {
+  activeTabId: number | null
   addTab: () => void | Promise<unknown>
   addTabToRight: (tabId: number) => void | Promise<unknown>
   addTabToGroupRight: (groupId: string) => Promise<number | null>
@@ -100,6 +102,7 @@ type UseSidebarRowActionsOptions = {
 }
 
 export function useSidebarRowActions({
+  activeTabId,
   addTab,
   addTabToRight,
   addTabToGroup,
@@ -146,11 +149,17 @@ export function useSidebarRowActions({
   ungroupTab,
   ungroupTabGroup,
 }: UseSidebarRowActionsOptions) {
-  const finderTargetState = useTabFinderTargetState()
+  const getFinderTargetState = useTabFinderTargetStateGetter()
   const tabHoverCardActions = useTabHoverCardActions()
+  const activeTabIdRef = useRef(activeTabId)
+  activeTabIdRef.current = activeTabId
 
   const handleSelectTab = useCallback(
     (tabId: number, options?: BrowserTabSelectionOptions) => {
+      // Pointer-down already performs the authoritative native activation so
+      // drag can begin from the selected tab. The browser-generated click
+      // that follows must not replay the same activation transaction.
+      if (activeTabIdRef.current === tabId) return
       void setActiveTab(tabId, options)
     },
     [setActiveTab],
@@ -222,7 +231,7 @@ export function useSidebarRowActions({
           groups: tabGroups,
           bookmarkFolders,
           group,
-          finderTargetState,
+          finderTargetState: getFinderTargetState(),
           screenX: point.x,
           screenY: point.y,
         }),
@@ -378,7 +387,7 @@ export function useSidebarRowActions({
       deleteWorktreeFromProjectGroup,
       deleteTabGroup,
       duplicateTab,
-      finderTargetState,
+      getFinderTargetState,
       getWebContentsById,
       handleAddTabToGroupRight,
       reload,
@@ -415,7 +424,7 @@ export function useSidebarRowActions({
       const result = await window.browserShell.showTabContextMenu(
         buildGroupContextMenuShowRequest({
           group,
-          finderTargetState,
+          finderTargetState: getFinderTargetState(),
           screenX: point.x,
           screenY: point.y,
         }),
@@ -456,7 +465,7 @@ export function useSidebarRowActions({
       deleteTabGroup,
       createWorktreeFromProjectGroup,
       deleteWorktreeFromProjectGroup,
-      finderTargetState,
+      getFinderTargetState,
       handleAddTabToGroupRight,
       setEditingTabGroupId,
       setTabGroupPinned,

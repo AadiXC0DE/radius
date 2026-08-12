@@ -43,6 +43,8 @@ Thumbs.db
 .agents/*
 !.agents/skills/
 .agents/skills/*
+!.agents/skills/electron-worktree-development/
+!.agents/skills/electron-worktree-development/**
 !.agents/skills/sol-local-electron/
 !.agents/skills/sol-local-electron/**
 !.agents/skills/electron-fork-release/

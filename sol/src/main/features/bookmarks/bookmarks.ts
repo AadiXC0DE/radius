@@ -7,25 +7,35 @@
 // intent flows back as the IPC return value, which the renderer
 // translates into `cv.bookmarks.{update,move,create,remove}` calls.
 
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, nativeTheme } from 'electron'
 
 import {
+  BOOKMARKS_ADDRESS_DIALOG_SHOW_CHANNEL,
   BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
+  BOOKMARKS_FOLDER_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
+  BOOKMARKS_NEW_FOLDER_DIALOG_SHOW_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkAddressDialogShowRequest,
+  type BookmarkAddressDialogShowResponse,
   type BookmarkBarContextMenuShowRequest,
   type BookmarkBarContextMenuShowResponse,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
+  type BookmarkFolderMenuShowRequest,
+  type BookmarkFolderMenuShowResponse,
+  type BookmarkNewFolderDialogShowResponse,
   type BookmarkOverflowMenuShowRequest,
   type BookmarkOverflowMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
 } from '@shared/bookmarks/contracts'
+import { showBookmarkFolderMenu } from '@main/features/bookmarks/bookmark-folder-menu'
+import { getNativeWorktreeDeleteDialogBridge } from '@main/features/worktrees/native-worktree-delete-dialog-bridge'
 import {
   popupMenuPositionFromScreen,
   hideBookmarkOverflowMenu,
@@ -44,6 +54,71 @@ const DISMISSED_RESPONSE: BookmarkPopoverShowResponse = {
 
 export function registerBookmarkHandlers(): void {
   const bridge = getNativeBookmarkPopoverBridge()
+  const dialogBridge = getNativeWorktreeDeleteDialogBridge()
+
+  ipcMain.handle(
+    BOOKMARKS_ADDRESS_DIALOG_SHOW_CHANNEL,
+    async (
+      event,
+      request: BookmarkAddressDialogShowRequest,
+    ): Promise<BookmarkAddressDialogShowResponse> => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      const url = typeof request?.url === 'string' ? request.url.trim() : ''
+      if (!sourceWindow || sourceWindow.isDestroyed() || !url || !dialogBridge.isAvailable()) {
+        return { action: 'cancel' }
+      }
+
+      const result = await dialogBridge.showWorktreeCreateDialogWithShowFailure(
+        `bookmark-address-dialog:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+        sourceWindow.getNativeWindowHandle(),
+        {
+          title: 'Edit Bookmark Address',
+          detail: '',
+          defaultValue: url,
+          validationMessage: 'Bookmark address is required.',
+          placeholder: 'https://example.com',
+          primaryLabel: 'Okay',
+          primaryKind: 'primary',
+          cancelLabel: 'Cancel',
+          appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+          dialogStyle: 'bookmark-address',
+        },
+      )
+      if (result.decision !== 'accept') return { action: 'cancel' }
+      const nextUrl = result.value.trim()
+      return nextUrl ? { action: 'save', url: nextUrl } : { action: 'cancel' }
+    },
+  )
+
+  ipcMain.handle(
+    BOOKMARKS_NEW_FOLDER_DIALOG_SHOW_CHANNEL,
+    async (event): Promise<BookmarkNewFolderDialogShowResponse> => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed() || !dialogBridge.isAvailable()) {
+        return { action: 'cancel' }
+      }
+
+      const result = await dialogBridge.showWorktreeCreateDialogWithShowFailure(
+        `bookmark-new-folder-dialog:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+        sourceWindow.getNativeWindowHandle(),
+        {
+          title: 'New Folder',
+          detail: '',
+          defaultValue: '',
+          validationMessage: 'Folder title is required.',
+          placeholder: 'Enter a title...',
+          primaryLabel: 'Okay',
+          primaryKind: 'primary',
+          cancelLabel: 'Cancel',
+          appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+          dialogStyle: 'bookmark-address',
+        },
+      )
+      if (result.decision !== 'accept') return { action: 'cancel' }
+      const title = result.value.trim()
+      return title ? { action: 'create', title } : { action: 'cancel' }
+    },
+  )
 
   ipcMain.handle(
     BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
@@ -57,7 +132,24 @@ export function registerBookmarkHandlers(): void {
       }
 
       const position = popupMenuPositionFromScreen(sourceWindow, request?.screenX, request?.screenY)
-      return showBookmarkContextMenuAt(sourceWindow, position.x, position.y)
+      return showBookmarkContextMenuAt(
+        sourceWindow,
+        position.x,
+        position.y,
+        request?.kind === 'folder' ? 'folder' : 'bookmark',
+      )
+    },
+  )
+
+  ipcMain.handle(
+    BOOKMARKS_FOLDER_MENU_SHOW_CHANNEL,
+    async (
+      event,
+      request: BookmarkFolderMenuShowRequest,
+    ): Promise<BookmarkFolderMenuShowResponse> => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed()) return { action: null, id: null }
+      return showBookmarkFolderMenu(sourceWindow, request)
     },
   )
 
@@ -69,7 +161,7 @@ export function registerBookmarkHandlers(): void {
     ): Promise<BookmarkBarContextMenuShowResponse> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) {
-        return { visibility: null }
+        return { action: null, visibility: null }
       }
 
       const position = popupMenuPositionFromScreen(sourceWindow, request?.screenX, request?.screenY)

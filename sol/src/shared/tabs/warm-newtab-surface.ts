@@ -1,5 +1,5 @@
 /**
- * Warm newtab surface protocol — Cmd+T's primary path.
+ * Warm newtab surface protocol — opt-in Cmd+T experiment.
  *
  * The shell renderer keeps ONE hidden, detached, already-navigated chat
  * surface per window (the singleton "warm surface"). The main-process Cmd+T
@@ -43,11 +43,13 @@ export const WARM_NEWTAB_PAGE_ADOPT_ACK_CHANNEL = 'newtab:adopt-ack'
 export const WARM_NEWTAB_PAGE_ADOPT_COMMIT_CHANNEL = 'newtab:adopt-commit'
 
 /**
- * Set to '1' to disable the warm surface keeper and the main-process adopt
- * handoff entirely
- * (Cmd+T then always uses the immediate-load + boot-shell path).
+ * The warm surface is disabled by default. Set this to '1' to force-disable it
+ * even when the opt-in flag is present.
  */
 export const WARM_NEWTAB_SURFACE_DISABLE_ENV = 'SOL_DISABLE_WARM_NEWTAB_SURFACE'
+
+/** Set to '1' to opt into the experimental warm surface keeper. */
+export const WARM_NEWTAB_SURFACE_ENABLE_ENV = 'SOL_ENABLE_WARM_NEWTAB_SURFACE'
 
 /** Handshake budget: past this the shell falls back to the cold path. */
 export const WARM_NEWTAB_ADOPT_ACK_TIMEOUT_MS = 100
@@ -87,6 +89,7 @@ export function isWarmNewtabSurfaceDisabled(
   env?: Record<string, string | undefined>,
 ): boolean {
   const resolved = env ?? (typeof process !== 'undefined' ? process.env : undefined)
-  return resolved?.[WARM_NEWTAB_SURFACE_DISABLE_ENV] === '1'
+  if (resolved?.[WARM_NEWTAB_SURFACE_DISABLE_ENV] === '1') return true
+  return resolved?.[WARM_NEWTAB_SURFACE_ENABLE_ENV] !== '1'
 }
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'

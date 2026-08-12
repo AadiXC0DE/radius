@@ -192,7 +192,10 @@ function TabsSidebarGroupTabRowComponent({
             })
           }}
           onMouseLeave={() => actions.tabMouseLeave(groupTab.tabId)}
-          onClick={() => actions.selectTab(groupTab.tabId)}
+          onClick={(event) => {
+            if (event.currentTarget.dataset.active === 'true') return
+            actions.selectTab(groupTab.tabId)
+          }}
           onDoubleClick={(event) => {
             if (groupIsSplit) return
             event.preventDefault()

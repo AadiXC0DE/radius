@@ -93,7 +93,10 @@ function passingResults() {
         correctnessFailures: 0,
         exactCloseCardinality: true,
         exactRestoreCardinality: true,
-        restoredSameTabId: true,
+        restoredSameTabId: false,
+        restoredFreshTabId: true,
+        restoreTokenConsistency: true,
+        restoredIdentityMatchesPolicy: true,
         restoredUrlMatches: true,
         restoredTitleMatches: true,
         restoredActive: true,
@@ -122,6 +125,7 @@ test('tab-mutation runtime regression plan contains the complete real matrix and
     plan.filter((scenario) => scenario.kind !== 'matrix').map((scenario) => scenario.id),
     ['focus-warm', 'focus-cold', 'blocked-close', 'recently-closed-restore'],
   )
+  assert.ok(plan.find((scenario) => scenario.id === 'focus-warm')?.args.includes('--enable-warm-newtab'))
   assert.ok(plan.find((scenario) => scenario.id === 'focus-cold')?.args.includes('--disable-warm-newtab'))
   assert.equal(DEFAULT_RUN_COUNT, 5)
 })
@@ -191,6 +195,22 @@ test('five-run aggregation reports variance and outliers while gating the p95 ru
 
 test('tab-mutation runtime regression accepts a complete passing result', () => {
   assert.deepEqual(evaluateTabMutationRegression(passingResults()), [])
+})
+
+test('recently closed restore validates lifecycle identity policy instead of requiring a stale tab id', () => {
+  const results = passingResults()
+  const scenario = results.find((result) => result.id === 'recently-closed-restore')
+  assert.ok(scenario && 'restore' in scenario)
+  assert.equal(scenario.restore.restoredSameTabId, false)
+  assert.equal(scenario.restore.restoredFreshTabId, true)
+  assert.deepEqual(evaluateTabMutationRegression(results), [])
+
+  scenario.restore.restoreTokenConsistency = false
+  assert.ok(
+    evaluateTabMutationRegression(results).includes(
+      'recently-closed-restore did not restore the tab with the expected lifecycle identity',
+    ),
+  )
 })
 
 test('tab-mutation runtime regression fails every latency gate and missing samples', () => {

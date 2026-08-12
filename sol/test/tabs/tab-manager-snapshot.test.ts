@@ -72,6 +72,11 @@ class FakeWebContents extends EventTarget {
     this.url = url
   }
 
+  setMetadata(metadata: unknown): boolean {
+    this.metadata = metadata
+    return true
+  }
+
   reload(): void {}
 
   stop(): void {}
@@ -91,7 +96,21 @@ function installWebContentsCreate() {
   let layoutRevision = 0
   const created: FakeWebContents[] = []
   const moveTransactions: Array<{ placement: unknown; tabIds: number[] }> = []
+  const closeMetadataSnapshots: unknown[][] = []
+  let closeTabsResult: BrowserShellElectronWebContentsCloseTabsResult | null = null
   const previousWindow = (globalThis as { window?: unknown }).window
+  const previousDocument = (globalThis as { document?: unknown }).document
+
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      documentElement: {
+        clientWidth: 1280,
+        clientHeight: 800,
+        dataset: {},
+      },
+    },
+  })
 
   const snapshot = (): BrowserShellElectronWebContentsCurrentWindowSnapshot => ({
     revision,
@@ -200,6 +219,13 @@ function installWebContentsCreate() {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
+      screen: {
+        width: 1280,
+        height: 800,
+        availWidth: 1280,
+        availHeight: 800,
+      },
+      dispatchEvent: () => true,
       browserShell: {
         getContentViewKeybindingsPreloadPath: () => undefined,
       },
@@ -231,13 +257,18 @@ function installWebContentsCreate() {
           result.snapshot = snapshot()
           return result
         },
-        closeTabs: async () => ({
-          acceptedRevision: revision,
-          acceptedLayoutRevision: layoutRevision,
-          closedTabIds: [],
-          blockedTabIds: [],
-          results: {},
-        }),
+        closeTabs: async (tabs: readonly FakeWebContents[]) => {
+          closeMetadataSnapshots.push(tabs.map((tab) => tab.metadata))
+          return closeTabsResult ?? {
+            acceptedRevision: revision,
+            acceptedLayoutRevision: layoutRevision,
+            closedTabIds: [],
+            blockedTabIds: tabs.map((tab) => tab.id),
+            results: Object.fromEntries(
+              tabs.map((tab) => [tab.id, { closed: false, reason: 'blocked' }]),
+            ),
+          }
+        },
         createActiveTab: async (options?: BrowserShellElectronWebContentsCreateActiveTabOptions) => {
           const tab = createTab({ ...options, active: true })
           return {
@@ -250,6 +281,9 @@ function installWebContentsCreate() {
           }
         },
         fromId: (tabId: number) => created.find((tab) => tab.id === tabId) ?? null,
+        fromIds: (tabIds: readonly number[]) => tabIds
+          .map((tabId) => created.find((tab) => tab.id === tabId) ?? null)
+          .filter((tab): tab is FakeWebContents => tab !== null),
         getAll: () => [...created],
         getCurrentWindowSnapshot: snapshot,
         moveTabs: (tabs: readonly BrowserShellElectronWebContentsRef[], options: { placement: BrowserShellElectronWebContentsPlacement }) => {
@@ -263,7 +297,25 @@ function installWebContentsCreate() {
   return {
     created,
     createNativeTab: (url: string) => createTab({ url }),
+    replaceNativeWrapper: (tabId: number) => {
+      const index = created.findIndex((tab) => tab.id === tabId)
+      if (index < 0) return null
+      const previous = created[index]
+      const replacement = new FakeWebContents(tabId, previous.url, {
+        title: previous.title,
+        loading: previous.loading,
+        canGoBack: previous.canGoBack,
+        canGoForward: previous.canGoForward,
+        metadata: previous.metadata,
+      })
+      created[index] = replacement
+      return replacement
+    },
+    closeMetadataSnapshots,
     moveTransactions,
+    setCloseTabsResult: (result: BrowserShellElectronWebContentsCloseTabsResult | null) => {
+      closeTabsResult = result
+    },
     restoreWindow: () => {
       if (previousWindow === undefined) {
         delete (globalThis as { window?: unknown }).window
@@ -271,6 +323,14 @@ function installWebContentsCreate() {
         Object.defineProperty(globalThis, 'window', {
           configurable: true,
           value: previousWindow,
+        })
+      }
+      if (previousDocument === undefined) {
+        delete (globalThis as { document?: unknown }).document
+      } else {
+        Object.defineProperty(globalThis, 'document', {
+          configurable: true,
+          value: previousDocument,
         })
       }
     },
@@ -394,7 +454,7 @@ test('TabManager skips identical observed-state updates', () => {
   }
 })
 
-test('TabManager folds native activation acknowledgements without publishing an echo render', async () => {
+test('TabManager publishes canonical native activation observer updates without timer suppression', async () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
     const manager = new TabManager({ defaultUrl: 'sol://newtab' })
@@ -408,20 +468,13 @@ test('TabManager folds native activation acknowledgements without publishing an 
     const unsubscribe = manager.subscribe(() => {
       emitCount += 1
     })
-    const before = manager.getSnapshot()
-
-    manager.foldNativeActivationAck(second.id)
-
-    assert.notEqual(manager.getSnapshot(), before)
-    assert.equal(manager.observedState(first as unknown as WebContentsHandle)?.highlighted, false)
-    assert.equal(manager.observedState(second as unknown as WebContentsHandle)?.highlighted, true)
-    assert.equal(emitCount, 0)
-
     first.pushObservedState({ highlighted: false, topEdgeColor: null })
     second.pushObservedState({ highlighted: true, frozen: false, topEdgeColor: '#ffffff' })
     await waitForTabManagerSnapshotEmit()
     unsubscribe()
-    assert.equal(emitCount, 0)
+    assert.ok(emitCount > 0)
+    assert.equal(manager.observedState(first as unknown as WebContentsHandle)?.highlighted, false)
+    assert.equal(manager.observedState(second as unknown as WebContentsHandle)?.highlighted, true)
     assert.equal(manager.observedState(second as unknown as WebContentsHandle)?.frozen, false)
     assert.equal(
       manager.observedState(second as unknown as WebContentsHandle)?.topEdgeColor,
@@ -432,7 +485,7 @@ test('TabManager folds native activation acknowledgements without publishing an 
   }
 })
 
-test('TabManager can fold canonical lifecycle snapshots without notifying render subscribers', async () => {
+test('TabManager publishes canonical lifecycle snapshot folds', async () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
     const manager = new TabManager({ defaultUrl: 'sol://newtab' })
@@ -452,11 +505,11 @@ test('TabManager can fold canonical lifecycle snapshots without notifying render
         autoDiscardable: true,
         materialized: true,
       },
-    ], { notify: false })
+    ])
 
     unsubscribe()
     assert.equal(changed, true)
-    assert.equal(emitCount, 0)
+    assert.equal(emitCount, 1)
     assert.notEqual(manager.getSnapshot(), before)
     assert.equal(manager.observedState(tab)?.frozen, true)
     assert.equal(manager.observedState(tab)?.discarded, false)
@@ -728,7 +781,7 @@ test('TabManager batch coalesces bulk restore emissions', async () => {
       for (const handle of restoredHandles) {
         manager.adopt(handle)
       }
-      manager.syncLocalOrderFromSnapshotIds(
+      manager.foldNativeSnapshotOrder(
         restoredHandles.map((handle) => handle.id),
         restoredHandles,
       )
@@ -770,7 +823,7 @@ test('TabManager reorder applies a long single-tab drag as one native move', () 
   }
 })
 
-test('TabManager adopts natively created tabs referenced by an accepted snapshot', () => {
+test('TabManager leaves unknown mutation-snapshot tabs for the native event adoption path', () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
     const manager = new TabManager({ defaultUrl: 'sol://newtab' })
@@ -786,25 +839,35 @@ test('TabManager adopts natively created tabs referenced by an accepted snapshot
     // never attached it.
     const popup = createNativeTab('https://popup.example/')
 
-    manager.move(second, 0)
+    const namespace = (globalThis as unknown as {
+      window: { webContents: { fromId: (id: number, options?: unknown) => unknown } }
+    }).window.webContents
+    const originalFromId = namespace.fromId
+    let fromIdCalls = 0
+    namespace.fromId = (id: number, options?: unknown) => {
+      fromIdCalls += 1
+      return originalFromId(id, options)
+    }
+    try {
+      manager.move(second, 0)
+    } finally {
+      namespace.fromId = originalFromId
+    }
 
     const ids = manager.list().map((handle) => handle.id)
     assert.deepEqual(
       ids,
-      [second.id, first.id, popup.id],
-      'accepted snapshot order applies and the unknown native tab is adopted in place',
+      [second.id, first.id],
+      'accepted snapshot order applies only to handles already owned by the manager',
     )
-    assert.equal(
-      manager.getSnapshot().observedStates.get(popup as unknown as WebContentsHandle)?.url,
-      'https://popup.example/',
-      'adopted tab seeds observed state from native',
-    )
+    assert.equal(fromIdCalls, 0, 'mutation snapshot folding must not reread or adopt native handles')
+    assert.equal(manager.getSnapshot().observedStates.has(popup as unknown as WebContentsHandle), false)
   } finally {
     restoreWindow()
   }
 })
 
-test('TabManager keeps the prior projection when a snapshot id cannot be resolved', () => {
+test('TabManager folds known native order while unresolved ids remain sparse', () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
     const manager = new TabManager({ defaultUrl: 'sol://newtab' })
@@ -815,26 +878,13 @@ test('TabManager keeps the prior projection when a snapshot id cannot be resolve
       manager.adopt(second)
     })
     const popup = createNativeTab('https://popup.example/')
-    const ghost = createNativeTab('https://ghost.example/')
-
-    // Simulate the tab dying between the accepted snapshot and the sync:
-    // the id is in the snapshot but no handle resolves any more.
-    const namespace = (globalThis as unknown as {
-      window: { webContents: { fromId: (id: number, options?: unknown) => unknown } }
-    }).window.webContents
-    const originalFromId = namespace.fromId
-    namespace.fromId = (id: number, options?: unknown) =>
-      id === ghost.id ? null : originalFromId(id, options)
-    try {
-      manager.move(second, 0)
-    } finally {
-      namespace.fromId = originalFromId
-    }
+    createNativeTab('https://ghost.example/')
+    manager.move(second, 0)
 
     assert.deepEqual(
       manager.list().map((handle) => handle.id),
-      [first.id, second.id],
-      'an incomplete snapshot must not partially reorder or adopt tabs',
+      [second.id, first.id],
+      'known handles follow native order without manufacturing sparse handles',
     )
     assert.equal(
       manager.getSnapshot().observedStates.has(popup as unknown as WebContentsHandle),
@@ -857,11 +907,204 @@ test('TabManager replaces its projection with the exact accepted native order', 
       manager.adopt(retained)
     })
 
-    const applied = manager.syncLocalOrderFromSnapshotIds([retained.id], [retained])
+    const applied = manager.foldNativeSnapshotOrder([retained.id], [retained])
 
     assert.equal(applied, true)
     assert.deepEqual(manager.list().map((handle) => handle.id), [retained.id])
     assert.equal(manager.getSnapshot().observedStates.has(staleLocal), false)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager folds acknowledged close membership through normal survivor order', () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const first = createNativeTab('https://first.example/')
+    const second = createNativeTab('https://second.example/')
+    const third = createNativeTab('https://third.example/')
+    manager.batch(() => {
+      manager.adopt(first)
+      manager.adopt(second)
+      manager.adopt(third)
+    })
+
+    const applied = manager.foldNativeSnapshotOrder([first.id, third.id])
+
+    assert.equal(applied, true)
+    assert.deepEqual(manager.list().map((handle) => handle.id), [first.id, third.id])
+    assert.equal(manager.observedState(third)?.highlighted, undefined)
+    assert.equal(manager.observedState(first)?.highlighted, undefined)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager authoritative order cancels the destroyed-handle fallback render', async () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const first = createNativeTab('https://first.example/')
+    const second = createNativeTab('https://second.example/')
+    const third = createNativeTab('https://third.example/')
+    manager.batch(() => {
+      manager.adopt(first)
+      manager.adopt(second)
+      manager.adopt(third)
+    })
+    await waitForTabManagerSnapshotEmit()
+    let emissions = 0
+    manager.subscribe(() => {
+      emissions += 1
+    })
+
+    second.isDestroyed = true
+    second.dispatchEvent(new Event('destroyed'))
+    assert.deepEqual(manager.list().map((handle) => handle.id), [first.id, third.id])
+    assert.equal(emissions, 0)
+
+    assert.equal(manager.foldNativeSnapshotOrder([first.id, third.id]), true)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(emissions, 0)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager demotes persistent project metadata before an accepted close', async () => {
+  const {
+    closeMetadataSnapshots,
+    createNativeTab,
+    restoreWindow,
+    setCloseTabsResult,
+  } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const tab = createNativeTab('https://project.example/')
+    const persistentMetadata = {
+      electronPersistentTab: {
+        id: 'project-tab-1',
+        kind: 'project',
+      },
+      projectPath: '/tmp/project',
+    }
+    tab.setMetadata(persistentMetadata)
+    manager.adopt(tab)
+    setCloseTabsResult({
+      acceptedRevision: 1,
+      acceptedLayoutRevision: 1,
+      ids: [],
+      closedTabIds: [tab.id],
+      blockedTabIds: [],
+      results: {
+        [tab.id]: { closed: true },
+      },
+    })
+
+    await manager.requestCloseTabs([tab])
+
+    assert.equal(
+      (closeMetadataSnapshots[0]?.[0] as typeof persistentMetadata).electronPersistentTab.kind,
+      'none',
+    )
+    assert.equal(
+      (tab.metadata as typeof persistentMetadata).electronPersistentTab.kind,
+      'none',
+    )
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager restores persistent project metadata when close is blocked', async () => {
+  const { closeMetadataSnapshots, createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const tab = createNativeTab('https://project.example/')
+    const persistentMetadata = {
+      electronPersistentTab: {
+        id: 'project-tab-1',
+        kind: 'project',
+      },
+      projectPath: '/tmp/project',
+    }
+    tab.setMetadata(persistentMetadata)
+    manager.adopt(tab)
+
+    const result = await manager.requestCloseTabs([tab])
+
+    assert.deepEqual(result.blockedTabIds, [tab.id])
+    assert.equal(
+      (closeMetadataSnapshots[0]?.[0] as typeof persistentMetadata).electronPersistentTab.kind,
+      'none',
+    )
+    assert.deepEqual(tab.metadata, persistentMetadata)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager atomically replaces a destroyed non-owning wrapper for a live native tab', async () => {
+  const { createNativeTab, replaceNativeWrapper, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const first = createNativeTab('https://first.example/')
+    const second = createNativeTab('https://second.example/')
+    manager.batch(() => {
+      manager.adopt(first)
+      manager.adopt(second)
+    })
+    await waitForTabManagerSnapshotEmit()
+    let emissions = 0
+    manager.subscribe(() => {
+      emissions += 1
+    })
+
+    const replacement = replaceNativeWrapper(second.id)
+    assert.ok(replacement)
+    second.isDestroyed = true
+    second.dispatchEvent(new Event('destroyed'))
+
+    assert.equal(emissions, 0)
+    assert.deepEqual(manager.list().map((handle) => handle.id), [first.id, second.id])
+    assert.equal(manager.list()[1], replacement)
+    assert.equal(manager.observedState(replacement)?.url, 'https://second.example/')
+    replacement.pushObservedState({
+      id: replacement.id,
+      url: replacement.url,
+      title: 'Replacement title',
+      loading: false,
+    })
+    await waitForTabManagerSnapshotEmit()
+    assert.equal(emissions, 1)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager publishes an uncoordinated destroyed handle after the fallback window', async () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const first = createNativeTab('https://first.example/')
+    const second = createNativeTab('https://second.example/')
+    manager.batch(() => {
+      manager.adopt(first)
+      manager.adopt(second)
+    })
+    await waitForTabManagerSnapshotEmit()
+    let emissions = 0
+    manager.subscribe(() => {
+      emissions += 1
+    })
+
+    second.isDestroyed = true
+    second.dispatchEvent(new Event('destroyed'))
+    assert.equal(emissions, 0)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(emissions, 1)
+    assert.deepEqual(manager.list().map((handle) => handle.id), [first.id])
   } finally {
     restoreWindow()
   }

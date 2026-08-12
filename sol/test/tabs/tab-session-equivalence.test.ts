@@ -3,8 +3,6 @@ import test from 'node:test'
 
 import {
   compareTabSessionSnapshots,
-  resolveTabSessionReadMode,
-  selectTabSessionRead,
 } from '../../src/main/features/tabs/tab-session-equivalence.ts'
 import type { BrowserShellProfileTabSessionSnapshot } from '../../src/shared/tabs/tab-session.ts'
 
@@ -137,28 +135,4 @@ test('session equivalence rejects native snapshots that drop chat restore metada
   const comparison = compareTabSessionSnapshots(native, legacy)
   assert.equal(comparison.equivalent, false)
   assert.ok(comparison.divergences.some((entry) => entry.path.includes('metadata')))
-})
-
-test('bridge reads require equivalence and fall back to the legacy snapshot on divergence', () => {
-  const legacy = snapshot()
-  const native = snapshot({ lastActiveWindowId: null })
-  const selection = selectTabSessionRead({ mode: 'bridge', nativeSnapshot: native, legacySnapshot: legacy })
-  assert.equal(selection.source, 'legacy')
-  assert.equal(selection.fallback, true)
-  assert.equal(selection.trigger, 'snapshot-divergence')
-})
-
-test('shadow reads compare native state without giving it startup authority', () => {
-  const legacy = snapshot()
-  const native = snapshot()
-  const selection = selectTabSessionRead({ mode: 'shadow', nativeSnapshot: native, legacySnapshot: legacy })
-  assert.equal(selection.source, 'legacy')
-  assert.equal(selection.fallback, false)
-  assert.equal(selection.comparison?.equivalent, true)
-})
-
-test('read mode defaults to the Electron bridge and supports rollback', () => {
-  assert.equal(resolveTabSessionReadMode(undefined), 'bridge')
-  assert.equal(resolveTabSessionReadMode('legacy'), 'legacy')
-  assert.equal(resolveTabSessionReadMode('shadow'), 'shadow')
 })

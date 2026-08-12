@@ -10,6 +10,7 @@ const handleBrowserFrameProfilerRender: React.ProfilerOnRenderCallback = (
   startTime,
   commitTime,
 ) => {
+  if (window.__browserShellBenchmarkProfilerEnabled !== true) return
   recordBenchmarkSample(`reactProfiler.BrowserFrame.${id}.${phase}`, actualDuration, {
     baseDuration,
     startTime,
@@ -24,7 +25,6 @@ export function BrowserFrameBenchmarkProfiler({
   children: React.ReactNode
   id: string
 }) {
-  if (window.__browserShellBenchmarkProfilerEnabled !== true) return <>{children}</>
   return (
     <React.Profiler id={id} onRender={handleBrowserFrameProfilerRender}>
       {children}

@@ -177,7 +177,11 @@ test('tab context bookmark helpers list folders and move an existing bookmark', 
           {
             id: ROOT_BOOKMARKS_BAR_ID,
             title: 'Bookmarks bar',
-            children: [{ id: 'design', title: 'Design' }],
+            children: [{
+              id: 'design',
+              title: 'Design',
+              children: [{ id: 'research', title: 'Research' }],
+            }],
           },
           { id: '2', title: 'Other bookmarks' },
         ],
@@ -193,7 +197,8 @@ test('tab context bookmark helpers list folders and move an existing bookmark', 
 
   assert.deepEqual(await listBookmarkFoldersForTab(host), [
     { id: ROOT_BOOKMARKS_BAR_ID, name: 'Bookmarks Bar' },
-    { id: 'design', name: 'Design' },
+    { id: 'design', name: 'Bookmarks Bar / Design' },
+    { id: 'research', name: 'Bookmarks Bar / Design / Research' },
     { id: '2', name: 'Other Bookmarks' },
   ])
   await addBookmarkToFolder(host, {

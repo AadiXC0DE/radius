@@ -118,7 +118,13 @@ function TabsSidebarRowsComponent({
         if (item.kind === 'group-tab') {
           return (
             <TabsSidebarGroupTabRow
-              key={item.renderKey}
+              // Sidebar DOM identity follows the displayed tab, not the
+              // content slot. The runtime deliberately transfers a closed
+              // active singleton's slot/cell ids to its successor to keep the
+              // native content view mounted. Reusing that slot-derived React
+              // key here would also reuse imperative presentation state from
+              // the closed row (for example `hidden`) on the surviving tab.
+              key={item.motionKey}
               actions={actions}
               dragHandlers={dragHandlers}
               item={item}
@@ -129,7 +135,7 @@ function TabsSidebarRowsComponent({
         }
         return (
           <TabsSidebarUngroupedTabRow
-            key={item.renderKey}
+            key={item.motionKey}
             actions={actions}
             dragHandlers={dragHandlers}
             item={item}

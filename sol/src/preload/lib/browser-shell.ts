@@ -190,16 +190,24 @@ import {
   type TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import {
+  BOOKMARKS_ADDRESS_DIALOG_SHOW_CHANNEL,
   BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
+  BOOKMARKS_FOLDER_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
+  BOOKMARKS_NEW_FOLDER_DIALOG_SHOW_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkAddressDialogShowRequest,
+  type BookmarkAddressDialogShowResponse,
   type BookmarkBarContextMenuShowRequest,
   type BookmarkBarContextMenuShowResponse,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
+  type BookmarkFolderMenuShowRequest,
+  type BookmarkFolderMenuShowResponse,
+  type BookmarkNewFolderDialogShowResponse,
   type BookmarkOverflowMenuShowRequest,
   type BookmarkOverflowMenuShowResponse,
   type BookmarkPopoverHideRequest,
@@ -2231,11 +2239,28 @@ export const browserShell = {
       request,
     ) as Promise<BookmarkContextMenuShowResponse>
   },
+  showBookmarkAddressDialog: (request: BookmarkAddressDialogShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_ADDRESS_DIALOG_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkAddressDialogShowResponse>
+  },
+  showBookmarkNewFolderDialog: () => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_NEW_FOLDER_DIALOG_SHOW_CHANNEL,
+    ) as Promise<BookmarkNewFolderDialogShowResponse>
+  },
   showBookmarkBarContextMenu: (request: BookmarkBarContextMenuShowRequest) => {
     return ipcRenderer.invoke(
       BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
       request,
     ) as Promise<BookmarkBarContextMenuShowResponse>
+  },
+  showBookmarkFolderMenu: (request: BookmarkFolderMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_FOLDER_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkFolderMenuShowResponse>
   },
   showBookmarkOverflowMenu: (request: BookmarkOverflowMenuShowRequest) => {
     return ipcRenderer.invoke(

@@ -25,5 +25,4 @@ export interface NativeActiveTabCloseFastResult {
 export interface NativeActiveTabCloseCommittedPayload {
   request: NativeActiveTabCloseFastRequest
   result: NativeActiveTabCloseFastResult
-  orderedTabIds: number[]
 }

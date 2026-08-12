@@ -37,7 +37,7 @@ test('main-process Cmd+T creates tabs at the real newtab URL with no deferred ma
   const burstCreate = sliceBetween(
     source,
     'function createNativeBlankBrowserTabs(',
-    'function dispatchNewTabShortcutBurstFallback',
+    'function dispatchNewTabShortcutFallback',
   )
 
   // The deferral constant and the about:blank+stamp birth are deleted.
@@ -76,12 +76,7 @@ test('renderer active newtab creates load the target immediately with no stamp',
   const createActiveTab = sliceBetween(
     source,
     'const createActiveTab = React.useCallback',
-    'const createBlankTabs = React.useCallback',
-  )
-  const createBlankTabs = sliceBetween(
-    source,
-    'const createBlankTabs = React.useCallback',
-    'const createInactiveTabForSplit = React.useCallback',
+    'const createOrAdoptActiveTab = React.useCallback',
   )
 
   // Active creates match Cmd+T: the native tab is born at the real newtab URL.
@@ -104,11 +99,12 @@ test('renderer active newtab creates load the target immediately with no stamp',
   }
   assert.doesNotMatch(source, /DEFERRED_NEWTAB_MATERIALIZE_DELAY_MS/)
 
-  // Burst BACKGROUND tabs (createBlankTabs) retain the deferred-newtab stamp:
-  // they stay at about:blank until a switch materializes them.
-  assert.match(createBlankTabs, /metadataWithDeferredNewtab\(undefined, loadTarget/)
-  assert.match(createBlankTabs, /deferredLoadOnlyIfHighlighted: true/)
-  assert.match(createBlankTabs, /deferredLoadDelayMs: isFinalChunk \? 0 : ACTIVE_CREATE_SYNC_QUIET_MS/)
+  // Burst background tabs now use BrowserWindow.createBrowserTabs with
+  // lazyBrowserTabs; Sol no longer maintains a renderer about:blank path.
+  assert.doesNotMatch(source, /const createBlankTabs = React\.useCallback/)
+  assert.doesNotMatch(source, /metadataWithDeferredNewtab/)
+  assert.doesNotMatch(source, /DEFERRED_NEWTAB_PLACEHOLDER_URL/)
+  assert.doesNotMatch(source, /ACTIVE_CREATE_SYNC_QUIET_MS/)
 })
 
 test('tab-manager stamps the surface instance for the deferred-load destination', () => {

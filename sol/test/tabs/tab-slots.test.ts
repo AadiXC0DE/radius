@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   _resetSlotIdCounterForTests,
   cloneTabSlotsState,
+  closeTabsPreservingActiveSlotIdentity,
   detachTabsPreservingSplitSlots,
   expandTabIdsToContainingSplitSlots,
   flattenLeaves,
@@ -145,6 +146,61 @@ test('removing split leaves collapses single-child parents', () => {
   assert.equal(result.state.slots.length, 1)
   assert.equal(result.state.slots[0].root.kind, 'leaf')
   assert.deepEqual(visibleTabIds(result.state.slots[0].root), [1])
+})
+
+test('closing an active singleton transfers its mounted viewport identity to the successor', () => {
+  _resetSlotIdCounterForTests()
+
+  const initial = tabSlotsFromTabIds([1, 2, 3], 1)
+  const activeSlotId = initial.activeSlotId
+  const focusedCellId = initial.focusedCellId
+  const next = closeTabsPreservingActiveSlotIdentity(initial, [1], [2, 3], 2)
+
+  assert.equal(next.activeSlotId, activeSlotId)
+  assert.equal(next.focusedCellId, focusedCellId)
+  assert.deepEqual(next.slots.flatMap((slot) => visibleTabIds(slot.root)), [2, 3])
+  assert.equal(
+    next.slots.flatMap((slot) => flattenLeaves(slot.root)).find((leaf) => leaf.id === focusedCellId)?.tabId,
+    2,
+  )
+})
+
+test('closing an inactive singleton leaves the active viewport identity untouched', () => {
+  _resetSlotIdCounterForTests()
+
+  const initial = tabSlotsFromTabIds([1, 2, 3], 1)
+  const next = closeTabsPreservingActiveSlotIdentity(initial, [2], [1, 3], 1)
+
+  assert.equal(next.activeSlotId, initial.activeSlotId)
+  assert.equal(next.focusedCellId, initial.focusedCellId)
+  assert.deepEqual(next.slots.flatMap((slot) => visibleTabIds(slot.root)), [1, 3])
+})
+
+test('closing one active split leaf preserves the surviving split slot identity', () => {
+  _resetSlotIdCounterForTests()
+
+  let initial = tabSlotsFromTabIds([1, 2, 3], 1)
+  initial = splitFocusedCellWithTab(initial, 2, 'right')
+  const splitSlotId = initial.activeSlotId
+  const next = closeTabsPreservingActiveSlotIdentity(initial, [2], [1, 3], 1)
+
+  assert.equal(next.activeSlotId, splitSlotId)
+  assert.deepEqual(visibleTabIds(next.slots[0].root), [1])
+  assert.deepEqual(next.slots.flatMap((slot) => visibleTabIds(slot.root)), [1, 3])
+})
+
+test('activating a split successor keeps the split identity instead of transferring a singleton key', () => {
+  _resetSlotIdCounterForTests()
+
+  let initial = tabSlotsFromTabIds([1, 2, 3], 1)
+  initial = splitTabWithAnchorTab(initial, 2, 3, 'right')
+  const successorSlot = initial.slots.find((slot) => visibleTabIds(slot.root).includes(2))
+  assert.ok(successorSlot)
+  const successorTabOrder = visibleTabIds(successorSlot.root)
+  const next = closeTabsPreservingActiveSlotIdentity(initial, [1], [2, 3], 2)
+
+  assert.equal(next.activeSlotId, successorSlot.id)
+  assert.deepEqual(visibleTabIds(next.slots[0].root), successorTabOrder)
 })
 
 test('splitting a split leaf against a sibling can append it to the same split slot', () => {

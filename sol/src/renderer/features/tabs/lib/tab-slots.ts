@@ -150,6 +150,26 @@ export function visibleTabIds(node: TabSlotNode): number[] {
   return flattenLeaves(node).map((leaf) => leaf.tabId)
 }
 
+/** Preserve split-slot identity while projecting native strip order. */
+export function orderTabSlotsByTabIds(
+  state: TabSlotsState,
+  orderedTabIds: readonly number[],
+): TabSlotsState {
+  const orderRank = new Map(orderedTabIds.map((tabId, index) => [tabId, index]))
+  const rankedSlots = state.slots.map((slot, originalIndex) => {
+    const slotRank = Math.min(
+      ...visibleTabIds(slot.root).map((tabId) => orderRank.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+    )
+    return { slot, originalIndex, slotRank }
+  })
+  return {
+    ...state,
+    slots: rankedSlots
+      .sort((left, right) => left.slotRank - right.slotRank || left.originalIndex - right.originalIndex)
+      .map((entry) => entry.slot),
+  }
+}
+
 export function expandTabIdsToContainingSplitSlots(
   state: TabSlotsState,
   tabIds: readonly number[],
@@ -462,6 +482,61 @@ export function removeTabFromSlots(
     removedCellId: removedLeaf?.id ?? null,
     removedSlotId,
   }
+}
+
+/**
+ * Remove closed tabs while keeping the mounted active viewport identity for
+ * the common singleton-to-singleton successor handoff. The tab structure
+ * still follows the surviving native order; only renderer-owned slot/cell
+ * keys are transferred from the closed active singleton to its successor.
+ */
+export function closeTabsPreservingActiveSlotIdentity(
+  state: TabSlotsState,
+  closedTabIds: readonly number[],
+  orderedTabIds: readonly number[],
+  activeTabId: number | null,
+): TabSlotsState {
+  const closed = new Set(closedTabIds)
+  const previousActiveSlot = activeSlot(state)
+  const previousActiveLeaves = previousActiveSlot ? flattenLeaves(previousActiveSlot.root) : []
+  const previousFocusedLeaf = previousActiveSlot
+    ? findLeaf(previousActiveSlot.root, state.focusedCellId) ?? previousActiveLeaves[0] ?? null
+    : null
+
+  let next = state
+  for (const tabId of closed) {
+    next = removeTabFromSlots(next, tabId, { closeEmptyWindow: false }).state
+  }
+  next = tabSlotsFromTabIds(orderedTabIds, activeTabId, next)
+
+  const previousActiveSingletonClosed =
+    previousActiveSlot !== null &&
+    previousActiveLeaves.length === 1 &&
+    previousFocusedLeaf !== null &&
+    closed.has(previousFocusedLeaf.tabId)
+  if (!previousActiveSingletonClosed || activeTabId === null) return next
+
+  const successorSlot = findSlotContainingTab(next, activeTabId)
+  if (!successorSlot) return next
+  const successorLeaves = flattenLeaves(successorSlot.root)
+  if (successorLeaves.length !== 1) return next
+  const successorLeaf = successorLeaves[0]
+  const slots = next.slots.map((slot) => slot.id === successorSlot.id
+    ? {
+        ...slot,
+        id: previousActiveSlot.id,
+        root: {
+          ...successorLeaf,
+          id: previousFocusedLeaf.id,
+        },
+      }
+    : slot)
+  const projected = {
+    slots,
+    activeSlotId: previousActiveSlot.id,
+    focusedCellId: previousFocusedLeaf.id,
+  }
+  return tabSlotsStateEqual(state, projected) ? state : projected
 }
 
 export function detachTabsPreservingSplitSlots(

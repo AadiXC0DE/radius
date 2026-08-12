@@ -12,6 +12,9 @@ export const BOOKMARKS_SHOW_POPOVER_CHANNEL = 'browser-shell:bookmarks:show-popo
 export const BOOKMARKS_HIDE_POPOVER_CHANNEL = 'browser-shell:bookmarks:hide-popover'
 export const BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:context-menu:show'
 export const BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:bar-context-menu:show'
+export const BOOKMARKS_ADDRESS_DIALOG_SHOW_CHANNEL = 'browser-shell:bookmarks:address-dialog:show'
+export const BOOKMARKS_NEW_FOLDER_DIALOG_SHOW_CHANNEL = 'browser-shell:bookmarks:new-folder-dialog:show'
+export const BOOKMARKS_FOLDER_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:folder-menu:show'
 export const BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:overflow-menu:show'
 export const BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL = 'browser-shell:bookmarks:overflow-menu:hide'
 
@@ -75,11 +78,15 @@ export interface BookmarkPopoverHideRequest {
 export type BookmarkContextMenuAction =
   | 'rename'
   | 'edit-address'
+  | 'move-to-other-bookmarks'
+  | 'new-folder'
   | 'delete'
+  | 'manage-bookmarks'
 
 export interface BookmarkContextMenuShowRequest {
   screenX: number
   screenY: number
+  kind?: 'bookmark' | 'folder'
 }
 
 export interface BookmarkContextMenuShowResponse {
@@ -93,7 +100,38 @@ export interface BookmarkBarContextMenuShowRequest {
 }
 
 export interface BookmarkBarContextMenuShowResponse {
+  action: 'new-folder' | 'manage-bookmarks' | null
   visibility: BookmarkBarVisibilityPreference | null
+}
+
+export interface BookmarkAddressDialogShowRequest {
+  url: string
+}
+
+export type BookmarkAddressDialogShowResponse =
+  | { action: 'save'; url: string }
+  | { action: 'cancel' }
+
+export type BookmarkNewFolderDialogShowResponse =
+  | { action: 'create'; title: string }
+  | { action: 'cancel' }
+
+export type BookmarkFolderMenuItem = {
+  id: string
+  title: string
+  url?: string
+  faviconUrl?: string | null
+  children?: BookmarkFolderMenuItem[]
+}
+
+export interface BookmarkFolderMenuShowRequest {
+  anchorRect: { x: number; y: number; width: number; height: number }
+  items: BookmarkFolderMenuItem[]
+}
+
+export interface BookmarkFolderMenuShowResponse {
+  action: 'open' | 'manage-bookmarks' | null
+  id: string | null
 }
 
 export interface BookmarkOverflowMenuItem {

@@ -8,15 +8,20 @@ import {
   buildTabGroupsFromNativeSnapshots,
   createGroupWithTab,
   emptyProjectFolderOrderIndexForClosingLastTab,
+  isProjectFolderTabGroup,
   mergeNativeAndProductTabGroups,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
   nativeMetadataForGroup,
+  nativePersistentTabGroupPlacement,
+  nativePersistentTabGroupPlacementFromMetadata,
+  orderPinnedTabGroupsBySection,
   orderTabIdsForGroupMembershipInsertion,
   orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
   parseTabGroupsSnapshot,
   preserveEmptyProjectFolderOrderAfterRemovingTabs,
+  preserveTabGroupRecordOrder,
   projectNativeTabSessionSnapshot,
   pruneTabGroups,
   pruneTabGroupsAfterRemovingTabs,
@@ -635,6 +640,10 @@ test('native group metadata reflects group pin changes for native reconciliation
   }
 
   assert.deepEqual(nativeMetadataForGroup(setTabGroupPinned([group], 'native-7', true)[0]), {
+    electronPersistentTabGroupPlacement: {
+      sectionRank: 1,
+      sectionOrder: 0,
+    },
     sol: {
       group: {
         id: 'native-7',
@@ -704,6 +713,69 @@ test('pinned group order is normalized even when backing tab order is interleave
   )
 })
 
+test('project groups stay ahead of ordinary pinned groups in native order', () => {
+  const groups: TabGroup[] = [
+    { id: 'ordinary', name: 'Ordinary', tabIds: [4, 5], collapsed: false, createdAt: 1, pinned: true },
+    {
+      id: 'project',
+      name: 'Project',
+      tabIds: [7, 8],
+      collapsed: false,
+      createdAt: 2,
+      pinned: true,
+      kind: 'project-chat',
+      projectId: 'project-1',
+    },
+  ]
+
+  assert.deepEqual(
+    orderTabIdsWithPinnedGroups([1, 4, 5, 6, 7, 8, 9], [1], groups),
+    [1, 7, 8, 4, 5, 6, 9],
+  )
+  assert.deepEqual(
+    orderPinnedTabGroupsBySection(groups).map((group) => group.id),
+    ['project', 'ordinary'],
+  )
+  assert.deepEqual(nativePersistentTabGroupPlacement(groups[1], groups), {
+    sectionRank: 0,
+    sectionOrder: 0,
+  })
+  assert.deepEqual(nativePersistentTabGroupPlacement(groups[0], groups), {
+    sectionRank: 1,
+    sectionOrder: 0,
+  })
+  assert.deepEqual(
+    nativePersistentTabGroupPlacementFromMetadata(nativeMetadataForGroup(groups[1], groups)),
+    { sectionRank: 0, sectionOrder: 0 },
+  )
+})
+
+test('persistent group placement records stable order inside each sidebar section, including empty projects', () => {
+  const groups: TabGroup[] = [
+    { id: 'ordinary-a', name: 'Ordinary A', tabIds: [1], collapsed: false, createdAt: 1, pinned: true },
+    {
+      id: 'project-a', name: 'Project A', tabIds: [], collapsed: false, createdAt: 2,
+      pinned: true, kind: 'project-chat', projectId: 'project-a',
+    },
+    { id: 'ordinary-b', name: 'Ordinary B', tabIds: [3], collapsed: false, createdAt: 3, pinned: true },
+    {
+      id: 'project-b', name: 'Project B', tabIds: [4], collapsed: false, createdAt: 4,
+      pinned: true, kind: 'project-chat', projectId: 'project-b',
+    },
+  ]
+  const ordered = orderPinnedTabGroupsBySection(groups)
+
+  assert.deepEqual(ordered.map((group) => group.id), [
+    'project-a', 'project-b', 'ordinary-a', 'ordinary-b',
+  ])
+  assert.deepEqual(ordered.map((group) => nativePersistentTabGroupPlacement(group, ordered)), [
+    { sectionRank: 0, sectionOrder: 0 },
+    { sectionRank: 0, sectionOrder: 1 },
+    { sectionRank: 1, sectionOrder: 0 },
+    { sectionRank: 1, sectionOrder: 1 },
+  ])
+})
+
 test('native snapshot reconciliation keeps renderer-pinned group collapse state stable', () => {
   const groups: TabGroup[] = [
     {
@@ -743,6 +815,80 @@ test('native snapshot reconciliation keeps renderer-pinned group collapse state 
   assert.equal(next[0]?.collapsed, false)
   assert.equal(next[0]?.pinned, true)
   assert.deepEqual(next[0]?.tabIds, [2, 3])
+})
+
+test('restore projection materializes preserved-empty project groups as detached records', () => {
+  const next = buildTabGroupsFromNativeSnapshots(
+    [
+      { tabId: 7, groupId: 3 },
+    ],
+    [
+      {
+        id: 3,
+        groupId: 3,
+        index: 0,
+        title: 'Live Group',
+        collapsed: false,
+      },
+      {
+        id: 9,
+        groupId: 9,
+        index: 1,
+        title: 'Empty Project',
+        collapsed: false,
+        metadata: {
+          sol: {
+            group: {
+              id: 'project-chat:project%3A%2Ftmp%2Fempty',
+              name: 'Empty Project',
+              pinned: true,
+              kind: 'project-chat',
+              projectId: 'project:%2Ftmp%2Fempty',
+              emptyGroupOrderIndex: 1,
+              createdAt: 5,
+            },
+          },
+        },
+      },
+    ],
+    [],
+    { includePreservedEmptyProjectGroups: true },
+  )
+
+  assert.equal(next.length, 2)
+  const emptyProject = next.find((group) => group.projectId === 'project:%2Ftmp%2Fempty')
+  assert.ok(emptyProject, 'expected the preserved-empty project group to materialize')
+  assert.deepEqual(emptyProject.tabIds, [])
+  assert.equal(emptyProject.kind, 'project-chat')
+  assert.equal(emptyProject.pinned, true)
+  assert.equal(emptyProject.nativeGroupId, undefined, 'detached records must not keep a native group id')
+  assert.equal(emptyProject.nativeOrderIndex, undefined)
+  assert.equal(emptyProject.emptyGroupOrderIndex, 1)
+  assert.equal(emptyProject.id, 'project-chat:project%3A%2Ftmp%2Fempty')
+})
+
+test('restore projection does not materialize preserved-empty non-project sidecars', () => {
+  const next = buildTabGroupsFromNativeSnapshots(
+    [],
+    [
+      {
+        id: 9,
+        groupId: 9,
+        index: 0,
+        title: 'Plain Group',
+        collapsed: false,
+        metadata: {
+          sol: {
+            group: { id: 'group-x-1', name: 'Plain Group', kind: 'user', createdAt: 5 },
+          },
+        },
+      },
+    ],
+    [],
+    { includePreservedEmptyProjectGroups: true },
+  )
+
+  assert.deepEqual(next, [])
 })
 
 test('native snapshot reconciliation ignores a deleted project group sidecar', () => {
@@ -1013,6 +1159,135 @@ test('pruning preserves empty project folder groups without remounting the heade
       workspaceKind: 'project',
     },
   ])
+})
+
+test('close projection preserves group topology across every 12-tab close permutation', () => {
+  const orderedTabIds = Array.from({ length: 12 }, (_, index) => index + 1)
+  const groups: TabGroup[] = [
+    {
+      id: 'project-pinned',
+      nativeGroupId: 41,
+      nativeOrderIndex: 8,
+      name: 'Pinned project',
+      tabIds: [1, 2],
+      collapsed: true,
+      createdAt: 1,
+      kind: 'project-chat',
+      projectId: 'project:pinned',
+      pinned: true,
+    },
+    {
+      id: 'ordinary-a',
+      nativeGroupId: 42,
+      nativeOrderIndex: 0,
+      name: 'Ordinary A',
+      tabIds: [3, 4, 5],
+      collapsed: false,
+      createdAt: 2,
+    },
+    {
+      id: 'project-normal',
+      nativeGroupId: 43,
+      nativeOrderIndex: 1,
+      name: 'Normal project',
+      tabIds: [6, 7],
+      collapsed: false,
+      createdAt: 3,
+      kind: 'project-chat',
+      projectId: 'project:normal',
+    },
+    {
+      id: 'ordinary-single',
+      nativeGroupId: 44,
+      nativeOrderIndex: 2,
+      name: 'Ordinary single',
+      tabIds: [8],
+      collapsed: true,
+      createdAt: 4,
+    },
+    {
+      id: 'ordinary-c',
+      nativeGroupId: 45,
+      nativeOrderIndex: 3,
+      name: 'Ordinary C',
+      tabIds: [9, 10],
+      collapsed: false,
+      createdAt: 5,
+    },
+    {
+      id: 'project-empty',
+      name: 'Already empty project',
+      tabIds: [],
+      collapsed: true,
+      createdAt: 6,
+      kind: 'project-chat',
+      projectId: 'project:empty',
+      emptyGroupOrderIndex: 10,
+    },
+  ]
+  const originalById = new Map(groups.map((group) => [group.id, group]))
+  const slotSignature = (nextGroups: readonly TabGroup[], liveTabIds: readonly number[]) =>
+    buildSidebarTabGroupSlots(
+      liveTabIds.map((tabId) => ({ tabId })),
+      nextGroups,
+      (entry) => entry.tabId,
+    ).map((slot) => slot.kind === 'group-title-slot'
+      ? `group:${slot.group.id}`
+      : `tab:${slot.tabId}`)
+
+  let permutationCount = 0
+  for (let mask = 1; mask < 2 ** orderedTabIds.length; mask += 1) {
+    permutationCount += 1
+    const removedTabIds = orderedTabIds.filter((_, index) => (mask & (1 << index)) !== 0)
+    const removed = new Set(removedTabIds)
+    const liveTabIds = orderedTabIds.filter((tabId) => !removed.has(tabId))
+    const batch = pruneTabGroupsAfterRemovingTabs(groups, orderedTabIds, removedTabIds)
+
+    const expectedGroupIds = groups
+      .filter((group) => (
+        isProjectFolderTabGroup(group) || group.tabIds.some((tabId) => !removed.has(tabId))
+      ))
+      .map((group) => group.id)
+    assert.deepEqual(batch.map((group) => group.id), expectedGroupIds, `group order for mask ${mask}`)
+
+    for (const group of batch) {
+      const original = originalById.get(group.id)
+      assert.ok(original)
+      assert.deepEqual(
+        group.tabIds,
+        original.tabIds.filter((tabId) => !removed.has(tabId)),
+        `membership for ${group.id}, mask ${mask}`,
+      )
+      assert.equal(group.name, original.name)
+      assert.equal(group.collapsed, original.collapsed)
+      assert.equal(group.createdAt, original.createdAt)
+      assert.equal(group.kind, original.kind)
+      assert.equal(group.projectId, original.projectId)
+      assert.equal(group.pinned, original.pinned)
+      if (original.tabIds.every((tabId) => !removed.has(tabId))) {
+        assert.deepEqual(group, original, `unrelated group ${group.id} changed for mask ${mask}`)
+      }
+    }
+
+    let sequentialGroups = groups
+    let sequentialOrder = orderedTabIds
+    for (const tabId of [...removedTabIds].reverse()) {
+      sequentialGroups = pruneTabGroupsAfterRemovingTabs(sequentialGroups, sequentialOrder, [tabId])
+      sequentialOrder = sequentialOrder.filter((candidate) => candidate !== tabId)
+    }
+    assert.deepEqual(
+      sequentialGroups.map((group) => ({ id: group.id, tabIds: group.tabIds })),
+      batch.map((group) => ({ id: group.id, tabIds: group.tabIds })),
+      `sequential topology for mask ${mask}`,
+    )
+    assert.deepEqual(
+      slotSignature(sequentialGroups, liveTabIds),
+      slotSignature(batch, liveTabIds),
+      `sequential sidebar order for mask ${mask}`,
+    )
+  }
+
+  assert.equal(permutationCount, 4095)
 })
 
 test('pruning orders groups by their first live tab', () => {
@@ -1383,6 +1658,77 @@ test('native tab group merge interleaves project groups by live tab order', () =
   )
 })
 
+test('canonical close snapshots follow native group order without a local preservation heuristic', () => {
+  const project: TabGroup = {
+    id: 'project',
+    nativeGroupId: 30,
+    name: 'Project',
+    tabIds: [6, 7],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:close-order',
+  }
+  const emptyProject: TabGroup = {
+    id: 'empty-project',
+    name: 'Empty project',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 2,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:empty-close-order',
+  }
+  const ordinaryA: TabGroup = {
+    id: 'native-10',
+    nativeGroupId: 10,
+    name: 'Ordinary A',
+    tabIds: [2, 4],
+    collapsed: false,
+    createdAt: 3,
+  }
+  const ordinaryB: TabGroup = {
+    id: 'native-20',
+    nativeGroupId: 20,
+    name: 'Ordinary B',
+    tabIds: [5],
+    collapsed: false,
+    createdAt: 4,
+  }
+
+  const next = mergeNativeAndProductTabGroups(
+    [project, emptyProject, ordinaryA, ordinaryB],
+    [
+      { ...ordinaryA, nativeOrderIndex: 0 },
+      { ...project, nativeOrderIndex: 1 },
+    ],
+    [1, 2, 4, 6, 7, 8],
+  )
+
+  assert.deepEqual(next.map((group) => group.id), [ordinaryA.id, project.id, emptyProject.id])
+  assert.deepEqual(next.find((group) => group.id === ordinaryA.id)?.tabIds, [2, 4])
+  assert.deepEqual(next.find((group) => group.id === project.id)?.tabIds, [6, 7])
+})
+
+test('close folds preserve durable group-record order after native deletes an empty live group', () => {
+  const previous = [
+    { id: 'project', name: 'Project', tabIds: [7], collapsed: false, createdAt: 1, pinned: true, kind: 'project-chat', projectId: 'p' },
+    { id: 'empty-project', name: 'Empty', tabIds: [], collapsed: false, createdAt: 2, pinned: true, kind: 'project-chat', projectId: 'empty' },
+    { id: 'ordinary', name: 'Ordinary', tabIds: [3], collapsed: false, createdAt: 3 },
+  ] as TabGroup[]
+  const projected = [
+    { ...previous[2] },
+    { ...previous[0], tabIds: [], nativeGroupId: undefined },
+    { ...previous[1] },
+  ]
+
+  assert.deepEqual(
+    preserveTabGroupRecordOrder(previous, projected).map((group) => group.id),
+    ['project', 'empty-project', 'ordinary'],
+  )
+})
+
 test('native tab group merge does not duplicate native-backed pinned groups', () => {
   const pinnedGroup: TabGroup = {
     id: 'native-7',
@@ -1440,6 +1786,51 @@ test('native tab group merge preserves pinned project order when a sibling is em
   assert.deepEqual(merged.map((group) => group.id), ['native-1', 'native-2'])
   assert.deepEqual(merged[0].tabIds, [8])
   assert.deepEqual(merged[1].tabIds, [])
+})
+
+test('flattening one native group into another preserves an unrelated empty project group', () => {
+  const emptyProjectGroup: TabGroup = {
+    id: 'project-chat:project:empty',
+    name: 'Empty Project',
+    tabIds: [],
+    collapsed: true,
+    createdAt: 1,
+    pinned: false,
+    kind: 'project-chat',
+    managed: true,
+    projectId: 'project:empty',
+    workspaceKind: 'worktree',
+    emptyGroupOrderIndex: 0,
+  }
+  const formerSourceGroup: TabGroup = {
+    id: 'native-10',
+    nativeGroupId: 10,
+    name: 'Source',
+    tabIds: [2],
+    collapsed: false,
+    createdAt: 2,
+  }
+  const mergedTargetGroup: TabGroup = {
+    id: 'native-11',
+    nativeGroupId: 11,
+    name: 'Target',
+    tabIds: [1, 2],
+    collapsed: false,
+    createdAt: 3,
+  }
+
+  const merged = mergeNativeAndProductTabGroups(
+    [emptyProjectGroup, formerSourceGroup],
+    [mergedTargetGroup],
+    [1, 2],
+  )
+
+  assert.deepEqual(
+    new Set(merged.map((group) => group.id)),
+    new Set([emptyProjectGroup.id, mergedTargetGroup.id]),
+  )
+  assert.deepEqual(merged.find((group) => group.id === emptyProjectGroup.id)?.tabIds, [])
+  assert.equal(merged.some((group) => group.id === formerSourceGroup.id), false)
 })
 
 test('native tab group merge keeps previous empty pinned project order for tied native indexes', () => {
@@ -1509,6 +1900,82 @@ test('native tab group merge drops stale empty project folder duplicates', () =>
   assert.deepEqual(
     mergeNativeAndProductTabGroups([emptyProjectGroup], [liveNativeProjectGroup], [1, 2]),
     [liveNativeProjectGroup],
+  )
+})
+
+test('native tab group merge dematerializes a project group whose live Chromium group was deleted', () => {
+  const staleProjectGroup: TabGroup = {
+    id: 'project-chat:project:stale',
+    savedGroupId: 'saved-project-stale',
+    nativeGroupId: 7,
+    nativeOrderIndex: 2,
+    name: 'Stale Project',
+    tabIds: [2, 3],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:stale',
+  }
+
+  assert.deepEqual(
+    mergeNativeAndProductTabGroups([staleProjectGroup], [], [1, 2, 3, 4]),
+    [{
+      id: staleProjectGroup.id,
+      savedGroupId: staleProjectGroup.savedGroupId,
+      name: staleProjectGroup.name,
+      tabIds: [],
+      collapsed: false,
+      createdAt: staleProjectGroup.createdAt,
+      pinned: true,
+      kind: 'project-chat',
+      projectId: staleProjectGroup.projectId,
+      emptyGroupOrderIndex: 2,
+    }],
+  )
+})
+
+test('native tab group merge adopts a replacement project group id and native order', () => {
+  const staleProjectGroup: TabGroup = {
+    id: 'project-chat:project:replacement',
+    savedGroupId: 'saved-project-replacement',
+    nativeGroupId: 7,
+    nativeOrderIndex: 4,
+    name: 'Stale Project Name',
+    tabIds: [2],
+    collapsed: true,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:replacement',
+  }
+  const replacementNativeGroup: TabGroup = {
+    id: 'native-12',
+    savedGroupId: staleProjectGroup.savedGroupId,
+    nativeGroupId: 12,
+    nativeOrderIndex: 1,
+    name: 'Native Project Name',
+    tabIds: [3, 2],
+    collapsed: false,
+    createdAt: 2,
+    kind: 'project-chat',
+    projectId: staleProjectGroup.projectId,
+  }
+
+  assert.deepEqual(
+    mergeNativeAndProductTabGroups(
+      [staleProjectGroup],
+      [replacementNativeGroup],
+      [1, 3, 2, 4],
+    ),
+    [{
+      ...staleProjectGroup,
+      name: replacementNativeGroup.name,
+      tabIds: [3, 2],
+      collapsed: false,
+      nativeGroupId: 12,
+      nativeOrderIndex: 1,
+    }],
   )
 })
 
@@ -3344,6 +3811,10 @@ test('snapshot restore preserves pinned groups', () => {
   )
 
   assert.deepEqual(snapshot.groups[0].metadata, {
+    electronPersistentTabGroupPlacement: {
+      sectionRank: 1,
+      sectionOrder: 0,
+    },
     sol: {
       group: {
         id: 'group',
@@ -3394,6 +3865,10 @@ test('snapshot restore preserves managed worktree group metadata', () => {
     { ...groups[0], tabIds: [101] },
   ])
   assert.deepEqual(parsed.groups[0]?.metadata, {
+    electronPersistentTabGroupPlacement: {
+      sectionRank: 0,
+      sectionOrder: 0,
+    },
     sol: {
       group: {
         id: 'project-chat:project:%2Ftmp%2Fworktree',

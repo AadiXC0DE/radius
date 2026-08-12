@@ -1,7 +1,20 @@
 import * as React from 'react'
-import { ChevronsRight, Globe2 } from 'lucide-react'
-import type { BookmarkContextMenuAction, BookmarkOverflowMenuItem } from '@shared/bookmarks/contracts'
+import { ChevronDown, ChevronsRight, Folder, Globe2 } from 'lucide-react'
+import type {
+  BookmarkContextMenuAction,
+  BookmarkFolderMenuItem,
+  BookmarkOverflowMenuItem,
+} from '@shared/bookmarks/contracts'
 import type { BookmarkBarVisibilityPreference } from '@shared/settings/contracts'
+import type {
+  BookmarkBarBookmark,
+  BookmarkBarFolder,
+  BookmarkBarItem,
+} from '@renderer/features/bookmarks/lib/bookmark-tree'
+import {
+  ROOT_BOOKMARKS_BAR_ID,
+  ROOT_OTHER_BOOKMARKS_ID,
+} from '@renderer/features/bookmarks/lib/bookmark-tree'
 import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
@@ -9,13 +22,7 @@ import {
   type FaviconWebContentsSource,
 } from '@renderer/shared/lib/favicon-cache'
 
-export interface BookmarkBarItem {
-  id: string
-  title: string
-  url: string
-  faviconUrl?: string
-  folderTitle?: string
-}
+export type { BookmarkBarItem } from '@renderer/features/bookmarks/lib/bookmark-tree'
 
 interface BookmarksBarProps {
   items: readonly BookmarkBarItem[]
@@ -36,12 +43,18 @@ type BookmarkNode = {
 }
 
 type BookmarksNamespaceLike = {
+  create: (details: { parentId?: string; title: string; url?: string }) => Promise<BookmarkNode>
   update: (id: string, changes: { title?: string; url?: string }) => Promise<BookmarkNode>
+  move: (
+    id: string,
+    destinationOrParentId: { parentId: string; index?: number } | string,
+    index?: number,
+  ) => Promise<BookmarkNode>
   remove: (id: string) => Promise<void>
 }
 
 type BookmarkEditState = {
-  bookmark: BookmarkBarItem
+  item: BookmarkBarItem
   value: string
 }
 
@@ -52,6 +65,8 @@ function getBookmarksNamespace(host: unknown): BookmarksNamespaceLike | null {
   const namespace = bookmarks as Partial<BookmarksNamespaceLike>
   if (
     typeof namespace.update !== 'function' ||
+    typeof namespace.create !== 'function' ||
+    typeof namespace.move !== 'function' ||
     typeof namespace.remove !== 'function'
   ) {
     return null
@@ -59,16 +74,30 @@ function getBookmarksNamespace(host: unknown): BookmarksNamespaceLike | null {
   return namespace as BookmarksNamespaceLike
 }
 
-function bookmarkTitle(bookmark: BookmarkBarItem): string {
+function moveBookmark(
+  namespace: BookmarksNamespaceLike,
+  id: string,
+  parentId: string,
+): Promise<BookmarkNode> {
+  if (namespace.move.length >= 3) return namespace.move(id, parentId)
+  return namespace.move(id, { parentId })
+}
+
+function bookmarkTitle(bookmark: BookmarkBarBookmark): string {
   return bookmark.title.trim() || bookmark.url
 }
 
-function bookmarkTooltip(bookmark: BookmarkBarItem): string {
-  const folderTitle = bookmark.folderTitle?.trim()
-  return folderTitle ? `${folderTitle} - ${bookmark.url}` : bookmark.url
+function itemTitle(item: BookmarkBarItem): string {
+  return item.type === 'bookmark'
+    ? bookmarkTitle(item)
+    : item.title.trim() || 'Untitled folder'
 }
 
-function readBookmarkFaviconSrc(bookmark: BookmarkBarItem): string | undefined {
+function itemTooltip(item: BookmarkBarItem): string {
+  return item.type === 'bookmark' ? item.url : itemTitle(item)
+}
+
+function readBookmarkFaviconSrc(bookmark: BookmarkBarBookmark): string | undefined {
   return (
     getRenderableFaviconSrc(bookmark.faviconUrl) ??
     getRenderableFaviconSrc(bookmark.url)
@@ -83,7 +112,7 @@ function canUseNativeOverflowMenu(): boolean {
   )
 }
 
-function buildOverflowMenuItems(items: readonly BookmarkBarItem[]): BookmarkOverflowMenuItem[] {
+function buildOverflowMenuItems(items: readonly BookmarkBarBookmark[]): BookmarkOverflowMenuItem[] {
   return items.map((bookmark) => {
     return {
       id: bookmark.id,
@@ -94,8 +123,51 @@ function buildOverflowMenuItems(items: readonly BookmarkBarItem[]): BookmarkOver
   })
 }
 
+async function buildFolderMenuItems(
+  items: readonly BookmarkBarItem[],
+  faviconSource: FaviconWebContentsSource | null | undefined,
+): Promise<BookmarkFolderMenuItem[]> {
+  return Promise.all(items.map(async (item): Promise<BookmarkFolderMenuItem> => {
+    if (item.type === 'folder') {
+      return {
+        id: item.id,
+        title: itemTitle(item),
+        children: await buildFolderMenuItems(item.children, faviconSource),
+      }
+    }
+
+    const faviconUrl =
+      await ensureSavedPageFaviconDataUri(
+        item.url,
+        faviconSource,
+        16,
+        [item.faviconUrl],
+      ) ??
+      await ensureFaviconDataUri(item.faviconUrl) ??
+      readBookmarkFaviconSrc(item) ??
+      null
+    return {
+      id: item.id,
+      title: bookmarkTitle(item),
+      url: item.url,
+      faviconUrl,
+    }
+  }))
+}
+
+function findBookmark(items: readonly BookmarkBarItem[], id: string): BookmarkBarBookmark | null {
+  for (const item of items) {
+    if (item.type === 'bookmark' && item.id === id) return item
+    if (item.type === 'folder') {
+      const match = findBookmark(item.children, id)
+      if (match) return match
+    }
+  }
+  return null
+}
+
 function useBookmarkFaviconSrc(
-  bookmark: BookmarkBarItem,
+  bookmark: BookmarkBarBookmark,
   faviconSource: FaviconWebContentsSource | null | undefined,
 ): {
   faviconSrc: string | undefined
@@ -171,7 +243,7 @@ function BookmarkIcon({
   bookmark,
   faviconSource,
 }: {
-  bookmark: BookmarkBarItem
+  bookmark: BookmarkBarBookmark
   faviconSource?: FaviconWebContentsSource | null
 }) {
   const { faviconSrc, handleFaviconError } = useBookmarkFaviconSrc(bookmark, faviconSource)
@@ -199,8 +271,9 @@ function BookmarkIcon({
 }
 
 function BookmarkButton({
-  bookmark,
+  item,
   onOpenUrl,
+  onOpenFolder,
   onShowContextMenu,
   editing,
   editValue,
@@ -210,9 +283,10 @@ function BookmarkButton({
   measureRef,
   faviconSource,
 }: {
-  bookmark: BookmarkBarItem
+  item: BookmarkBarItem
   onOpenUrl: (url: string) => void
-  onShowContextMenu?: (event: React.MouseEvent<HTMLElement>, bookmark: BookmarkBarItem) => void
+  onOpenFolder?: (folder: BookmarkBarFolder, element: HTMLElement) => void
+  onShowContextMenu?: (event: React.MouseEvent<HTMLElement>, item: BookmarkBarItem) => void
   editing?: boolean
   editValue?: string
   onEditValueChange?: (value: string) => void
@@ -221,7 +295,7 @@ function BookmarkButton({
   measureRef?: (element: HTMLElement | null) => void
   faviconSource?: FaviconWebContentsSource | null
 }) {
-  const title = bookmarkTitle(bookmark)
+  const title = itemTitle(item)
   const inputRef = React.useRef<HTMLInputElement | null>(null)
 
   React.useEffect(() => {
@@ -236,10 +310,14 @@ function BookmarkButton({
       <div
         ref={measureRef}
         className="browser-bookmarks-bar__item browser-bookmarks-bar__item--editing"
-        title={bookmarkTooltip(bookmark)}
-        onContextMenu={(event) => onShowContextMenu?.(event, bookmark)}
+        title={itemTooltip(item)}
+        onContextMenu={(event) => onShowContextMenu?.(event, item)}
       >
-        <BookmarkIcon bookmark={bookmark} faviconSource={faviconSource} />
+        {item.type === 'bookmark' ? (
+          <BookmarkIcon bookmark={item} faviconSource={faviconSource} />
+        ) : (
+          <Folder className="browser-bookmarks-bar__icon" aria-hidden="true" />
+        )}
         <input
           ref={inputRef}
           className="browser-bookmarks-bar__rename-input"
@@ -270,14 +348,28 @@ function BookmarkButton({
       ref={measureRef}
       type="button"
       className="browser-bookmarks-bar__item"
-      title={bookmarkTooltip(bookmark)}
-      onClick={() => onOpenUrl(bookmark.url)}
-      onContextMenu={(event) => onShowContextMenu?.(event, bookmark)}
+      title={itemTooltip(item)}
+      aria-haspopup={item.type === 'folder' ? 'menu' : undefined}
+      onClick={(event) => {
+        if (item.type === 'bookmark') {
+          onOpenUrl(item.url)
+        } else {
+          onOpenFolder?.(item, event.currentTarget)
+        }
+      }}
+      onContextMenu={(event) => onShowContextMenu?.(event, item)}
     >
-      <BookmarkIcon bookmark={bookmark} faviconSource={faviconSource} />
+      {item.type === 'bookmark' ? (
+        <BookmarkIcon bookmark={item} faviconSource={faviconSource} />
+      ) : (
+        <Folder className="browser-bookmarks-bar__icon" aria-hidden="true" />
+      )}
       <span className="browser-bookmarks-bar__label">
         {title}
       </span>
+      {item.type === 'folder' ? (
+        <ChevronDown className="browser-bookmarks-bar__folder-chevron" aria-hidden="true" />
+      ) : null}
     </button>
   )
 }
@@ -291,9 +383,9 @@ function OverflowRenameItem({
   onCancel,
   faviconSource,
 }: {
-  bookmark: BookmarkBarItem
+  bookmark: BookmarkBarBookmark
   value: string
-  onShowContextMenu: (event: React.MouseEvent<HTMLElement>, bookmark: BookmarkBarItem) => void
+  onShowContextMenu: (event: React.MouseEvent<HTMLElement>, bookmark: BookmarkBarBookmark) => void
   onValueChange: (value: string) => void
   onCommit: () => void
   onCancel: () => void
@@ -311,7 +403,7 @@ function OverflowRenameItem({
     <div
       className="browser-bookmarks-bar__overflow-item browser-bookmarks-bar__overflow-item--editing"
       role="none"
-      title={bookmarkTooltip(bookmark)}
+      title={itemTooltip(bookmark)}
       onContextMenu={(event) => onShowContextMenu(event, bookmark)}
     >
       <BookmarkIcon bookmark={bookmark} faviconSource={faviconSource} />
@@ -395,12 +487,14 @@ export default function BookmarksBar({
   const nativeOverflowRequestRef = React.useRef(0)
   const [overflowOpen, setOverflowOpen] = React.useState(false)
   const [renaming, setRenaming] = React.useState<BookmarkEditState | null>(null)
-  const [addressDialog, setAddressDialog] = React.useState<BookmarkEditState | null>(null)
   const visibleItems = items.slice(0, visibleCount)
   const overflowItems = items.slice(visibleCount)
   const effectiveOverflowOpen = overflowOpen && overflowItems.length > 0
-  const nativeOverflowMenu = canUseNativeOverflowMenu()
-  const inlineOverflowOpen = effectiveOverflowOpen && !nativeOverflowMenu
+  const overflowContainsFolders = overflowItems.some((item) => item.type === 'folder')
+  const treeOverflowMenu = overflowContainsFolders &&
+    typeof window.browserShell?.showBookmarkFolderMenu === 'function'
+  const nativeOverflowMenu = !treeOverflowMenu && canUseNativeOverflowMenu()
+  const inlineOverflowOpen = effectiveOverflowOpen && !nativeOverflowMenu && !treeOverflowMenu
   const bookmarksNamespace = getBookmarksNamespace(host)
 
   React.useEffect(() => {
@@ -454,55 +548,69 @@ export default function BookmarksBar({
     if (!edit) return
     setRenaming(null)
     const title = edit.value.trim()
-    if (!title || title === bookmarkTitle(edit.bookmark)) return
-    void bookmarksNamespace?.update(edit.bookmark.id, { title }).catch((error) => {
+    if (!title || title === itemTitle(edit.item)) return
+    void bookmarksNamespace?.update(edit.item.id, { title }).catch((error) => {
       console.error('[browser-shell] cv.bookmarks.update title failed', error)
     })
   }, [bookmarksNamespace, renaming])
 
-  const handleAddressValueChange = React.useCallback((value: string) => {
-    setAddressDialog((current) => current ? { ...current, value } : current)
-  }, [])
-
-  const handleCancelAddressDialog = React.useCallback(() => {
-    setAddressDialog(null)
-  }, [])
-
-  const handleCommitAddressDialog = React.useCallback(() => {
-    const edit = addressDialog
-    if (!edit) return
-    const url = edit.value.trim()
-    if (!url) return
-    setAddressDialog(null)
-    if (url === edit.bookmark.url) return
-    void bookmarksNamespace?.update(edit.bookmark.id, { url }).catch((error) => {
-      console.error('[browser-shell] cv.bookmarks.update url failed', error)
-    })
-  }, [addressDialog, bookmarksNamespace])
-
   const applyContextMenuAction = React.useCallback((
     action: BookmarkContextMenuAction | null,
-    bookmark: BookmarkBarItem,
+    item: BookmarkBarItem,
   ) => {
-    if (!action) return
+    if (!action || !bookmarksNamespace) return
     if (action === 'rename') {
-      setAddressDialog(null)
-      setRenaming({ bookmark, value: bookmarkTitle(bookmark) })
+      setRenaming({ item, value: itemTitle(item) })
       return
     }
     if (action === 'edit-address') {
+      if (item.type !== 'bookmark') return
       setRenaming(null)
-      setAddressDialog({ bookmark, value: bookmark.url })
+      void window.browserShell.showBookmarkAddressDialog({ url: item.url })
+        .then((result) => {
+          if (result.action !== 'save') return
+          const url = result.url.trim()
+          if (!url || url === item.url) return
+          return bookmarksNamespace?.update(item.id, { url })
+        })
+        .catch((error) => {
+          console.error('[browser-shell] bookmark address dialog failed', error)
+        })
       return
     }
-    void bookmarksNamespace?.remove(bookmark.id).catch((error) => {
+    if (action === 'move-to-other-bookmarks') {
+      void moveBookmark(bookmarksNamespace, item.id, ROOT_OTHER_BOOKMARKS_ID).catch((error) => {
+        console.error('[browser-shell] cv.bookmarks.move to Other Bookmarks failed', error)
+      })
+      return
+    }
+    if (action === 'new-folder') {
+      void window.browserShell.showBookmarkNewFolderDialog()
+        .then(async (result) => {
+          if (result.action !== 'create') return
+          const folder = await bookmarksNamespace.create({
+            parentId: ROOT_BOOKMARKS_BAR_ID,
+            title: result.title,
+          })
+          await moveBookmark(bookmarksNamespace, item.id, folder.id)
+        })
+        .catch((error) => {
+          console.error('[browser-shell] create bookmark folder failed', error)
+        })
+      return
+    }
+    if (action === 'manage-bookmarks') {
+      onOpenUrl('chrome://bookmarks')
+      return
+    }
+    void bookmarksNamespace.remove(item.id).catch((error) => {
       console.error('[browser-shell] cv.bookmarks.remove failed', error)
     })
-  }, [bookmarksNamespace])
+  }, [bookmarksNamespace, onOpenUrl])
 
   const handleShowContextMenu = React.useCallback(async (
     event: React.MouseEvent<HTMLElement>,
-    bookmark: BookmarkBarItem,
+    item: BookmarkBarItem,
   ) => {
     event.preventDefault()
     event.stopPropagation()
@@ -511,12 +619,42 @@ export default function BookmarksBar({
       const result = await window.browserShell.showBookmarkContextMenu({
         screenX: event.screenX,
         screenY: event.screenY,
+        kind: item.type,
       })
-      applyContextMenuAction(result.action, bookmark)
+      applyContextMenuAction(result.action, item)
     } catch (error) {
       console.error('[browser-shell] bookmark context menu failed', error)
     }
   }, [applyContextMenuAction, bookmarksNamespace])
+
+  const handleOpenFolder = React.useCallback(async (
+    folder: BookmarkBarFolder,
+    element: HTMLElement,
+  ) => {
+    const rect = element.getBoundingClientRect()
+    try {
+      const menuItems = await buildFolderMenuItems(folder.children, faviconSource)
+      const result = await window.browserShell.showBookmarkFolderMenu({
+        anchorRect: {
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+        },
+        items: menuItems,
+      })
+      if (result.action === 'manage-bookmarks') {
+        onOpenUrl('chrome://bookmarks')
+        return
+      }
+      const id = result.id?.trim()
+      if (!id) return
+      const bookmark = findBookmark(folder.children, id)
+      if (bookmark) onOpenUrl(bookmark.url)
+    } catch (error) {
+      console.error('[browser-shell] bookmark folder menu failed', error)
+    }
+  }, [faviconSource, onOpenUrl])
 
   const handleShowBarContextMenu = React.useCallback(async (event: React.MouseEvent<HTMLElement>) => {
     event.preventDefault()
@@ -527,6 +665,20 @@ export default function BookmarksBar({
         screenY: event.screenY,
         visibility,
       })
+      if (result.action === 'new-folder') {
+        const folderResult = await window.browserShell.showBookmarkNewFolderDialog()
+        if (folderResult.action === 'create') {
+          await bookmarksNamespace?.create({
+            parentId: ROOT_BOOKMARKS_BAR_ID,
+            title: folderResult.title,
+          })
+        }
+        return
+      }
+      if (result.action === 'manage-bookmarks') {
+        onOpenUrl('chrome://bookmarks')
+        return
+      }
       if (!result.visibility || result.visibility === visibility) return
       await window.browserShell.updateSettingsPreferences({
         bookmarkBarVisibility: result.visibility,
@@ -534,11 +686,11 @@ export default function BookmarksBar({
     } catch (error) {
       console.error('[browser-shell] bookmark bar context menu failed', error)
     }
-  }, [visibility])
+  }, [bookmarksNamespace, onOpenUrl, visibility])
 
   const handleToggleOverflowMenu = React.useCallback(() => {
     if (overflowItems.length === 0) return
-    if (!nativeOverflowMenu) {
+    if (!nativeOverflowMenu && !treeOverflowMenu) {
       setOverflowOpen((open) => !open)
       return
     }
@@ -546,9 +698,11 @@ export default function BookmarksBar({
     if (effectiveOverflowOpen) {
       nativeOverflowRequestRef.current += 1
       setOverflowOpen(false)
-      void window.browserShell.hideBookmarkOverflowMenu().catch((error) => {
-        console.error('[browser-shell] bookmark overflow menu hide failed', error)
-      })
+      if (nativeOverflowMenu) {
+        void window.browserShell.hideBookmarkOverflowMenu().catch((error) => {
+          console.error('[browser-shell] bookmark overflow menu hide failed', error)
+        })
+      }
       return
     }
 
@@ -557,8 +711,41 @@ export default function BookmarksBar({
     const requestId = nativeOverflowRequestRef.current + 1
     nativeOverflowRequestRef.current = requestId
     const rect = button.getBoundingClientRect()
-    const resolvedItems = buildOverflowMenuItems(overflowItems)
     setOverflowOpen(true)
+
+    if (treeOverflowMenu) {
+      void buildFolderMenuItems(overflowItems, faviconSource).then((menuItems) => (
+        window.browserShell.showBookmarkFolderMenu({
+          anchorRect: {
+            x: rect.left,
+            y: rect.top,
+            width: rect.width,
+            height: rect.height,
+          },
+          items: menuItems,
+        })
+      )).then((result) => {
+        if (nativeOverflowRequestRef.current !== requestId) return
+        setOverflowOpen(false)
+        if (result.action === 'manage-bookmarks') {
+          onOpenUrl('chrome://bookmarks')
+          return
+        }
+        const id = result.id?.trim()
+        if (!id) return
+        const bookmark = findBookmark(overflowItems, id)
+        if (bookmark) onOpenUrl(bookmark.url)
+      }).catch((error) => {
+        if (nativeOverflowRequestRef.current === requestId) setOverflowOpen(false)
+        console.error('[browser-shell] bookmark folder overflow menu failed', error)
+      })
+      return
+    }
+
+    const overflowBookmarks = overflowItems.filter(
+      (item): item is BookmarkBarBookmark => item.type === 'bookmark',
+    )
+    const resolvedItems = buildOverflowMenuItems(overflowBookmarks)
 
     void window.browserShell
       .showBookmarkOverflowMenu({
@@ -576,7 +763,7 @@ export default function BookmarksBar({
         const id = result.id?.trim()
         const action = result.action
         if (!id || !action) return
-        const bookmark = overflowItems.find((candidate) => candidate.id === id)
+        const bookmark = overflowBookmarks.find((candidate) => candidate.id === id)
         if (!bookmark) return
         if (action === 'open') {
           onOpenUrl(bookmark.url)
@@ -593,9 +780,11 @@ export default function BookmarksBar({
   }, [
     applyContextMenuAction,
     effectiveOverflowOpen,
+    faviconSource,
     nativeOverflowMenu,
     onOpenUrl,
     overflowItems,
+    treeOverflowMenu,
   ])
 
   return (
@@ -608,14 +797,15 @@ export default function BookmarksBar({
         className="browser-bookmarks-bar__track"
       >
         <div ref={containerRef} className="browser-bookmarks-bar__items">
-          {visibleItems.map((bookmark) => (
+          {visibleItems.map((item) => (
             <BookmarkButton
-              key={bookmark.id}
-              bookmark={bookmark}
+              key={item.id}
+              item={item}
               onOpenUrl={onOpenUrl}
+              onOpenFolder={handleOpenFolder}
               onShowContextMenu={handleShowContextMenu}
-              editing={renaming?.bookmark.id === bookmark.id}
-              editValue={renaming?.bookmark.id === bookmark.id ? renaming.value : undefined}
+              editing={renaming?.item.id === item.id}
+              editValue={renaming?.item.id === item.id ? renaming.value : undefined}
               onEditValueChange={handleRenameValueChange}
               onCommitEdit={handleCommitRename}
               onCancelEdit={handleCancelRename}
@@ -641,11 +831,11 @@ export default function BookmarksBar({
                   className="browser-bookmarks-bar__overflow-menu"
                   role="menu"
                 >
-                  {overflowItems.map((bookmark) => (
-                    renaming?.bookmark.id === bookmark.id ? (
+                  {overflowItems.map((item) => (
+                    item.type === 'bookmark' && renaming?.item.id === item.id ? (
                       <OverflowRenameItem
-                        key={bookmark.id}
-                        bookmark={bookmark}
+                        key={item.id}
+                        bookmark={item}
                         value={renaming.value}
                         onShowContextMenu={handleShowContextMenu}
                         onValueChange={handleRenameValueChange}
@@ -655,17 +845,29 @@ export default function BookmarksBar({
                       />
                     ) : (
                       <button
-                        key={bookmark.id}
+                        key={item.id}
                         type="button"
                         className="browser-bookmarks-bar__overflow-item"
                         role="menuitem"
-                        title={bookmarkTooltip(bookmark)}
-                        onClick={() => handleOpenOverflowBookmark(bookmark.url)}
-                        onContextMenu={(event) => handleShowContextMenu(event, bookmark)}
+                        title={itemTooltip(item)}
+                        aria-haspopup={item.type === 'folder' ? 'menu' : undefined}
+                        onClick={(event) => {
+                          if (item.type === 'bookmark') {
+                            handleOpenOverflowBookmark(item.url)
+                          } else {
+                            setOverflowOpen(false)
+                            handleOpenFolder(item, event.currentTarget)
+                          }
+                        }}
+                        onContextMenu={(event) => handleShowContextMenu(event, item)}
                       >
-                        <BookmarkIcon bookmark={bookmark} faviconSource={faviconSource} />
+                        {item.type === 'bookmark' ? (
+                          <BookmarkIcon bookmark={item} faviconSource={faviconSource} />
+                        ) : (
+                          <Folder className="browser-bookmarks-bar__icon" aria-hidden="true" />
+                        )}
                         <span className="browser-bookmarks-bar__overflow-label">
-                          {bookmarkTitle(bookmark)}
+                          {itemTitle(item)}
                         </span>
                       </button>
                     )
@@ -677,10 +879,10 @@ export default function BookmarksBar({
         </div>
       </div>
       <div className="browser-bookmarks-bar__measure" aria-hidden="true">
-        {items.map((bookmark, index) => (
+        {items.map((item, index) => (
           <BookmarkButton
-            key={bookmark.id}
-            bookmark={bookmark}
+            key={item.id}
+            item={item}
             onOpenUrl={onOpenUrl}
             measureRef={(element) => {
               measureRefs.current[index] = element
@@ -689,100 +891,6 @@ export default function BookmarksBar({
           />
         ))}
       </div>
-      {addressDialog ? (
-        <BookmarkAddressDialog
-          bookmark={addressDialog.bookmark}
-          value={addressDialog.value}
-          faviconSource={faviconSource}
-          onValueChange={handleAddressValueChange}
-          onCancel={handleCancelAddressDialog}
-          onSubmit={handleCommitAddressDialog}
-        />
-      ) : null}
     </div>
-  )
-}
-
-function BookmarkAddressDialog({
-  bookmark,
-  value,
-  faviconSource,
-  onValueChange,
-  onCancel,
-  onSubmit,
-}: {
-  bookmark: BookmarkBarItem
-  value: string
-  faviconSource?: FaviconWebContentsSource | null
-  onValueChange: (value: string) => void
-  onCancel: () => void
-  onSubmit: () => void
-}) {
-  const dialogRef = React.useRef<HTMLDialogElement | null>(null)
-  const inputRef = React.useRef<HTMLInputElement | null>(null)
-  const canSubmit = value.trim().length > 0
-
-  React.useEffect(() => {
-    const dialog = dialogRef.current
-    if (!dialog) return
-    if (!dialog.open) dialog.showModal()
-    const input = inputRef.current
-    input?.focus()
-    input?.select()
-    return () => {
-      if (dialog.open) dialog.close()
-    }
-  }, [])
-
-  return (
-    <dialog
-      ref={dialogRef}
-      className="browser-bookmark-address-modal"
-      aria-labelledby="browser-bookmark-address-modal-title"
-      onCancel={(event) => {
-        event.preventDefault()
-        onCancel()
-      }}
-    >
-      <div className="browser-bookmark-address-modal-icon" aria-hidden="true">
-        <BookmarkIcon bookmark={bookmark} faviconSource={faviconSource} />
-      </div>
-      <h2 id="browser-bookmark-address-modal-title">Edit Bookmark Address</h2>
-      <input
-        ref={inputRef}
-        className="browser-bookmark-address-modal-input"
-        aria-label="Bookmark address"
-        value={value}
-        onChange={(event) => onValueChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && canSubmit) {
-            event.preventDefault()
-            onSubmit()
-          }
-        }}
-        spellCheck={false}
-      />
-      <div className="browser-bookmark-address-modal-actions">
-        <button
-          type="button"
-          className="browser-bookmark-address-modal-secondary"
-          onClick={onCancel}
-        >
-          <span>Cancel</span>
-          <kbd>Esc</kbd>
-        </button>
-        <button
-          type="button"
-          className="browser-bookmark-address-modal-primary"
-          disabled={!canSubmit}
-          onClick={onSubmit}
-        >
-          <span>Okay</span>
-          <span className="browser-bookmark-address-modal-return-glyph" aria-hidden="true">
-            ⏎
-          </span>
-        </button>
-      </div>
-    </dialog>
   )
 }

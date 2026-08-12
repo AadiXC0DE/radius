@@ -955,8 +955,7 @@ const BROWSER_SHELL_APP_NAME = 'Sol'
 app.setName(BROWSER_SHELL_APP_NAME)
 
 const DEFAULT_CHAT_CHROME_TITLE = 'New Chat'
-const NEW_TAB_SHORTCUT_LEADING_CREATE_DELAY_MS = 4
-const NEW_TAB_SHORTCUT_REPEAT_COALESCE_MS = 24
+const NEW_TAB_SHORTCUT_REFILL_SETTLE_MS = 24
 
 // Mirrors SOL_CONTENT_WEB_PREFERENCES in the renderer tab-manager and the
 // restored-session webPreferences in browser-window-options.ts.
@@ -1078,13 +1077,14 @@ function closeNativeActiveTabFastForSender(
       layoutRevision: 0,
     }
   }
-  return closeFast.call(window, request.tabId, {
+  const result = closeFast.call(window, request.tabId, {
     ...(typeof request.activateTabId === 'number'
       ? { activateTabId: request.activateTabId }
       : {}),
     causeJson: request.causeJson,
     ...(request.restoreToken ? { restoreToken: request.restoreToken } : {}),
   })
+  return result
 }
 
 function nativeTabsForCloseShortcut(
@@ -1248,13 +1248,9 @@ function closeNativeActiveTabForShortcut(window: BrowserWindow): boolean {
     })
   }
 
-  const orderedTabIds = nativeTabsForCloseShortcut(nativeWindow)
-    .map((tab) => nativeTabHandleId(tab))
-    .filter((id): id is number => Number.isInteger(id) && id > 0)
   const payload: NativeActiveTabCloseCommittedPayload = {
     request,
     result,
-    orderedTabIds,
   }
   if (!window.webContents.isDestroyed()) {
     window.webContents.send(NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT, payload)
@@ -1284,11 +1280,9 @@ const pendingNewTabShortcutBurstCleanupWindowIds = new Set<number>()
 const pendingNewTabShortcutBurstsByWindowId = new Map<
   number,
   {
-    count: number
-    leadingTimer: NodeJS.Timeout | null
-    repeatTimer: NodeJS.Timeout
-    repeatElapsed: boolean
-    warmRefillHoldId: string | null
+    leadingCommitted: boolean
+    settleTimer: NodeJS.Timeout
+    warmRefillHoldId: string
   }
 >()
 
@@ -1531,12 +1525,11 @@ function focusedBrowserShellWindowForShortcut(options: { targetWindow?: BrowserW
   return findHostBrowserShellWindow()
 }
 
-// --- Warm newtab surface handoff (Cmd+T primary path) -----------------------
-// The shell renderer keeps ONE hidden, already-navigated + painted chat
-// surface per window (warm-newtab-surface keeper) and reports its readiness
-// here. The first press of a Cmd+T burst is handed to the renderer, which
-// adopts the warm surface (real editor, no boot shell); every failure mode
-// falls back to the unchanged native immediate-load create.
+// --- Warm newtab surface handoff (opt-in experiment) -------------------------
+// Production Cmd+T relies on Chromium's normal WebContents/new-tab path. When
+// explicitly enabled for comparison, the shell keeps ONE hidden, detached
+// chat surface per window and promotes it on the first press of a Cmd+T burst.
+// Every failure mode falls back to the unchanged native immediate-load create.
 // Protocol: @shared/tabs/warm-newtab-surface.
 
 type WarmNewtabRendererState = {
@@ -1684,10 +1677,10 @@ function createNativeBlankBrowserTabs(
     cause?: BrowserWindowNativeTabOperationCause
     index?: number
   } = {},
-): boolean {
-  if (window.isDestroyed()) return false
+): number[] {
+  if (window.isDestroyed()) return []
   const profile = resolveBrowserShellProfileForWindow(window)
-  if (!profile) return false
+  if (!profile) return []
 
   const normalizedCount = Math.max(1, Math.floor(count))
   const nativeWindow = window as BrowserWindowWithNativeTabs
@@ -1733,54 +1726,12 @@ function createNativeBlankBrowserTabs(
   const createdTabIds = Array.isArray(created)
     ? created.filter((id): id is number => Number.isInteger(id) && id > 0)
     : []
-  if (createdTabIds.length === 0) return false
-  return true
-}
-
-function currentNativeBrowserTab(window: BrowserWindow): { id: number; index: number } | null {
-  const nativeWindow = window as BrowserWindowWithNativeTabs
-  const tabs = nativeWindow.getBrowserTabs?.() ?? []
-  const active = tabs.find((tab) => tab.active === true)
-  if (!active || !Number.isInteger(active.id) || !Number.isInteger(active.index)) return null
-  return { id: Number(active.id), index: Number(active.index) }
-}
-
-/**
- * Keep one presentation edge per shortcut burst. The leading press creates or
- * adopts the active tab; all coalesced repeats then enter one optimized native
- * batch, producing one compact ACK and one canonical snapshot.
- */
-function createNativeBlankBrowserTabsForBurst(
-  window: BrowserWindow,
-  count: number,
-  options: { activeTabAlreadyCreated: boolean },
-): void {
-  const requestedCount = Math.max(0, Math.floor(count))
-  if (requestedCount <= 0 || window.isDestroyed()) return
-  const cause = newTabShortcutCause('main.shortcut.tabs.new-burst', requestedCount)
-  const leadingActiveTab = options.activeTabAlreadyCreated
-    ? currentNativeBrowserTab(window)
-    : null
-  try {
-    if (!createNativeBlankBrowserTabs(window, requestedCount, {
-      active: !options.activeTabAlreadyCreated,
-      cause,
-      ...(leadingActiveTab ? { index: leadingActiveTab.index } : {}),
-    })) {
-      throw new Error('Native new-tab batch returned no tabs.')
-    }
-  } catch (error) {
-    dispatchNewTabShortcutBurstFallback(window, requestedCount, error)
-  }
+  return createdTabIds
 }
 
 let nativeNewTabShortcutFallbackLogged = false
 
-// The burst timers run inside bare setTimeout callbacks, so a throw (e.g. the
-// fork API is missing under version skew) would surface as an
-// uncaughtException on every Cmd+T. Fall back to the renderer tabs.new
-// handler instead and log once.
-function dispatchNewTabShortcutBurstFallback(
+function dispatchNewTabShortcutFallback(
   window: BrowserWindow,
   count: number,
   error: unknown,
@@ -1788,7 +1739,7 @@ function dispatchNewTabShortcutBurstFallback(
   if (!nativeNewTabShortcutFallbackLogged) {
     nativeNewTabShortcutFallbackLogged = true
     console.warn(
-      '[browser-shell:tabs] native new-tab burst failed; dispatching tabs.new to the renderer:',
+      '[browser-shell:tabs] native new-tab shortcut failed; dispatching tabs.new to the renderer:',
       error,
     )
   }
@@ -1800,91 +1751,75 @@ function dispatchNewTabShortcutBurstFallback(
   }
 }
 
-function flushPendingNewTabShortcutBurst(windowId: number): void {
+function settlePendingNewTabShortcutBurst(windowId: number): void {
   const pending = pendingNewTabShortcutBurstsByWindowId.get(windowId)
   if (!pending) return
-  pending.repeatElapsed = true
   pendingNewTabShortcutBurstsByWindowId.delete(windowId)
-  const warmRefillHoldId = pending.warmRefillHoldId
-  let count = Math.max(0, pending.count)
-  let activeTabAlreadyCreated = true
-  if (pending.leadingTimer) {
-    clearTimeout(pending.leadingTimer)
-    pending.leadingTimer = null
-    count += 1
-    activeTabAlreadyCreated = false
-  }
   const window = BrowserWindow.fromId(windowId)
   if (!window || window.isDestroyed()) return
-
-  const releaseWarmRefill = (): void => {
-    if (!warmRefillHoldId || window.isDestroyed()) return
-    window.webContents.send(
-      WARM_NEWTAB_BURST_SETTLED_CHANNEL,
-      { requestId: warmRefillHoldId } satisfies WarmNewtabBurstSettledPayload,
-    )
-  }
-
-  if (count > 0) {
-    try {
-      createNativeBlankBrowserTabsForBurst(window, count, {
-        activeTabAlreadyCreated,
-      })
-    } finally {
-      releaseWarmRefill()
-    }
-  } else {
-    releaseWarmRefill()
-  }
+  window.webContents.send(
+    WARM_NEWTAB_BURST_SETTLED_CHANNEL,
+    { requestId: pending.warmRefillHoldId } satisfies WarmNewtabBurstSettledPayload,
+  )
 }
 
 function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
-  const existing = pendingNewTabShortcutBurstsByWindowId.get(window.id)
-  if (existing) {
-    existing.count += 1
-    return
+  let pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
+  if (pending) {
+    clearTimeout(pending.settleTimer)
+    pending.settleTimer = setTimeout(
+      () => settlePendingNewTabShortcutBurst(window.id),
+      NEW_TAB_SHORTCUT_REFILL_SETTLE_MS,
+    )
+  } else {
+    newTabShortcutBurstSequence += 1
+    const warmRefillHoldId =
+      `warm-newtab-burst:${window.id}:${newTabShortcutBurstSequence}:${Date.now()}`
+    pending = {
+      leadingCommitted: false,
+      settleTimer: setTimeout(
+        () => settlePendingNewTabShortcutBurst(window.id),
+        NEW_TAB_SHORTCUT_REFILL_SETTLE_MS,
+      ),
+      warmRefillHoldId,
+    }
+    pendingNewTabShortcutBurstsByWindowId.set(window.id, pending)
+    window.webContents.send(
+      WARM_NEWTAB_BURST_STARTED_CHANNEL,
+      { requestId: warmRefillHoldId } satisfies WarmNewtabBurstStartedPayload,
+    )
   }
 
-  newTabShortcutBurstSequence += 1
-  const warmRefillHoldId =
-    `warm-newtab-burst:${window.id}:${newTabShortcutBurstSequence}:${Date.now()}`
-
-  const leadingTimer = setTimeout(() => {
-    const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
-    if (!pending) return
-    pending.leadingTimer = null
-    // PRIMARY path: main atomically promotes the exact prepared detached
-    // surface. There is no renderer ownership timeout or second creator.
-    if (tryPromoteWarmNewtabSurfaceForShortcut(window)) return
+  // Every keypress is a user-visible native mutation. The leading press is
+  // active immediately. Repeats publish lazy background tab identities now.
+  // This keeps sidebar cardinality immediate without repeatedly loading and
+  // focusing intermediate tabs that exist for less than a frame.
+  const isLeadingPress = !pending.leadingCommitted
+  if (isLeadingPress && tryPromoteWarmNewtabSurfaceForShortcut(window)) {
+    pending.leadingCommitted = true
+  } else {
     try {
-      createNativeBlankBrowserTabs(window, 1)
+      const createdTabIds = createNativeBlankBrowserTabs(window, 1, {
+        active: isLeadingPress,
+        cause: newTabShortcutCause('main.shortcut.tabs.new'),
+      })
+      if (createdTabIds.length === 0) {
+        throw new Error('Native new-tab create returned no tab.')
+      }
+      if (isLeadingPress) {
+        pending.leadingCommitted = true
+      }
     } catch (error) {
-      dispatchNewTabShortcutBurstFallback(window, 1, error)
+      if (isLeadingPress) pending.leadingCommitted = true
+      dispatchNewTabShortcutFallback(window, 1, error)
     }
-  }, NEW_TAB_SHORTCUT_LEADING_CREATE_DELAY_MS)
-  const repeatTimer = setTimeout(
-    () => flushPendingNewTabShortcutBurst(window.id),
-    NEW_TAB_SHORTCUT_REPEAT_COALESCE_MS,
-  )
-  pendingNewTabShortcutBurstsByWindowId.set(window.id, {
-    count: 0,
-    leadingTimer,
-    repeatTimer,
-    repeatElapsed: false,
-    warmRefillHoldId,
-  })
-  window.webContents.send(
-    WARM_NEWTAB_BURST_STARTED_CHANNEL,
-    { requestId: warmRefillHoldId } satisfies WarmNewtabBurstStartedPayload,
-  )
+  }
+
   if (!pendingNewTabShortcutBurstCleanupWindowIds.has(window.id)) {
     pendingNewTabShortcutBurstCleanupWindowIds.add(window.id)
     window.once('closed', () => {
-      const pending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
-      if (pending) {
-        if (pending.leadingTimer) clearTimeout(pending.leadingTimer)
-        clearTimeout(pending.repeatTimer)
-      }
+      const closingPending = pendingNewTabShortcutBurstsByWindowId.get(window.id)
+      if (closingPending) clearTimeout(closingPending.settleTimer)
       pendingNewTabShortcutBurstsByWindowId.delete(window.id)
       pendingNewTabShortcutBurstCleanupWindowIds.delete(window.id)
     })
