@@ -1,13 +1,29 @@
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { Check, FolderPlus, FolderX, Search } from 'lucide-react'
+import {
+  Archive,
+  Check,
+  ChevronRight,
+  FolderPlus,
+  FolderX,
+  History,
+  RotateCcw,
+  Search,
+  Trash2,
+} from 'lucide-react'
 
-import type { NewtabRecentProject } from '@shared/internal-pages/newtab-commands'
+import type {
+  NewtabArchivedProject,
+  NewtabRecentProject,
+} from '@shared/internal-pages/newtab-commands'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   filterRecentProjects,
   nextHighlightedIndex,
+  projectDetailCardPosition,
+  type DropdownPosition,
 } from './project-dropdown.helpers'
+import { ProjectDetailCard } from './project-detail-card'
 import { logNewtabSplitDebug } from '../debug-log'
 import { useDropdownLifecycle } from './use-dropdown-lifecycle'
 
@@ -15,10 +31,14 @@ interface ProjectDropdownProps {
   isOpen: boolean
   triggerRef: React.RefObject<HTMLButtonElement | null>
   recentProjects: ReadonlyArray<NewtabRecentProject>
+  archivedProjects: ReadonlyArray<NewtabArchivedProject>
   attachedProjectPath: string | null
   attachedProjectLabel: string | null
   menuId?: string
   portalOwnerId?: string
+  onRequestArchiveRecentProject: (project: NewtabRecentProject) => void
+  onRestoreArchivedProject: (project: NewtabArchivedProject) => void
+  onRequestDeleteArchivedProject: (project: NewtabArchivedProject) => void
   onSelectRecentProject: (project: NewtabRecentProject) => void
   onPickProject: () => void
   onClearAttachedProject: () => void
@@ -36,6 +56,15 @@ type FooterAction = {
 const DROPDOWN_WIDTH = 280
 const DROPDOWN_VERTICAL_GAP = 1
 const VIEWPORT_PADDING = 8
+const DETAIL_CARD_WIDTH = 248
+const DETAIL_CARD_HEIGHT = 76
+const DETAIL_CARD_GAP = 4
+
+type DetailCardState = {
+  project: NewtabRecentProject
+  position: ReturnType<typeof projectDetailCardPosition>
+  dropdownPosition: DropdownPosition
+}
 
 function summarizeElement(node: EventTarget | Element | null | undefined) {
   if (!(node instanceof Element)) return null
@@ -89,15 +118,21 @@ export function ProjectDropdown({
   isOpen,
   triggerRef,
   recentProjects,
+  archivedProjects,
   attachedProjectPath,
   attachedProjectLabel,
   menuId,
   portalOwnerId,
+  onRequestArchiveRecentProject,
+  onRestoreArchivedProject,
+  onRequestDeleteArchivedProject,
   onSelectRecentProject,
   onPickProject,
   onClearAttachedProject,
   onDismiss,
 }: ProjectDropdownProps) {
+  const [archivedExpanded, setArchivedExpanded] = React.useState(false)
+  const [detailCard, setDetailCard] = React.useState<DetailCardState | null>(null)
   const inputRef = React.useRef<HTMLInputElement | null>(null)
   const dropdownRef = React.useRef<HTMLDivElement | null>(null)
   const {
@@ -129,6 +164,42 @@ export function ProjectDropdown({
     () => filterRecentProjects(recentProjects, query),
     [recentProjects, query],
   )
+  const filteredArchivedProjects = React.useMemo(
+    () => filterRecentProjects(archivedProjects, query) as NewtabArchivedProject[],
+    [archivedProjects, query],
+  )
+  const showArchivedProjects = archivedExpanded || query.trim().length > 0
+  const detailCardId = `${menuId || 'newtab-project'}-detail-card`
+
+  const showProjectDetailCard = React.useCallback((
+    project: NewtabRecentProject,
+    row: HTMLElement,
+  ) => {
+    if (project.kind !== 'worktree' || !position || typeof window === 'undefined') return
+    const rowRect = row.getBoundingClientRect()
+    setDetailCard({
+      project,
+      dropdownPosition: position,
+      position: projectDetailCardPosition({
+        rowTop: rowRect.top,
+        dropdownLeft: position.left,
+        dropdownWidth: DROPDOWN_WIDTH,
+        cardWidth: DETAIL_CARD_WIDTH,
+        cardHeight: DETAIL_CARD_HEIGHT,
+        gap: DETAIL_CARD_GAP,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        viewportPadding: VIEWPORT_PADDING,
+      }),
+    })
+  }, [position])
+
+  const hideProjectDetailCard = React.useCallback((projectPath?: string) => {
+    setDetailCard((current) =>
+      !projectPath || current?.project.path === projectPath ? null : current,
+    )
+  }, [])
+  const visibleDetailCard = detailCard?.dropdownPosition === position ? detailCard : null
 
   React.useEffect(() => {
     logProjectDropdown(isOpen ? 'open' : 'closed', {
@@ -227,21 +298,22 @@ export function ProjectDropdown({
   if (!isOpen || !position || typeof document === 'undefined') return null
 
   return createPortal(
-    <div
-      ref={dropdownRef}
-      className="newtab-project-dropdown"
-      role="menu"
-      data-newtab-menu={menuId}
-      data-newtab-menu-owner={portalOwnerId}
-      style={{
-        position: 'fixed',
-        top: position.top,
-        left: position.left,
-        width: DROPDOWN_WIDTH,
-        maxHeight: Math.max(72, window.innerHeight - position.top - VIEWPORT_PADDING),
-        overflowY: 'auto',
-      }}
-    >
+    <>
+      <div
+        ref={dropdownRef}
+        className="newtab-project-dropdown"
+        role="menu"
+        data-newtab-menu={menuId}
+        data-newtab-menu-owner={portalOwnerId}
+        style={{
+          position: 'fixed',
+          top: position.top,
+          left: position.left,
+          width: DROPDOWN_WIDTH,
+          maxHeight: Math.max(72, window.innerHeight - position.top - VIEWPORT_PADDING),
+          overflowY: 'auto',
+        }}
+      >
       <div className="newtab-project-dropdown-search">
         <Search size={14} strokeWidth={1.8} aria-hidden="true" />
         <input
@@ -250,14 +322,22 @@ export function ProjectDropdown({
           value={query}
           onChange={handleQueryChange}
           onKeyDown={handleKeyDown}
+          aria-label="Search projects"
           placeholder="Search projects"
           spellCheck={false}
           autoComplete="off"
         />
       </div>
 
-      <div className="newtab-project-dropdown-list" onMouseLeave={() => setHighlightedIndex(-1)}>
-        {filteredProjects.length === 0 ? (
+      <div
+        className="newtab-project-dropdown-list"
+        onMouseLeave={() => {
+          setHighlightedIndex(-1)
+          hideProjectDetailCard()
+        }}
+        onScroll={() => hideProjectDetailCard()}
+      >
+        {filteredProjects.length === 0 && !(query.trim() && filteredArchivedProjects.length > 0) ? (
           <div className="newtab-project-dropdown-empty">
             {recentProjects.length === 0 ? 'No recent projects' : 'No matching projects'}
           </div>
@@ -265,49 +345,158 @@ export function ProjectDropdown({
           filteredProjects.map((project, index) => {
             const isSelected = project.path === attachedProjectPath
             const isHighlighted = index === highlightedIndex
+            const canArchive = project.kind === 'worktree'
             return (
-              <button
+              <div
                 key={project.path}
-                type="button"
-                role="menuitem"
-                title={project.path}
-                className={`newtab-project-dropdown-item${isHighlighted ? ' is-highlighted' : ''}`}
-                onClick={() => onSelectRecentProject(project)}
-                onPointerMove={(event) => logPointerEvent('project-row-pointermove', event, {
-                  index,
-                  projectPath: project.path,
-                  isHighlighted,
-                  highlightedIndex,
-                })}
-                onMouseEnter={(event) => {
-                  logPointerEvent('project-row-mouseenter', event, {
-                    index,
-                    projectPath: project.path,
-                    wasHighlighted: isHighlighted,
-                    highlightedIndex,
-                  })
-                  setHighlightedIndex(index)
+                role="none"
+                className="newtab-project-dropdown-row"
+                onMouseEnter={(event) => showProjectDetailCard(project, event.currentTarget)}
+                onMouseLeave={() => hideProjectDetailCard(project.path)}
+                onFocus={(event) => showProjectDetailCard(project, event.currentTarget)}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    hideProjectDetailCard(project.path)
+                  }
                 }}
               >
-                <WorkspaceIcon
-                  fallback="folder-closed"
-                  size={14}
-                  strokeWidth={1.8}
-                  workspace={project}
-                />
-                <span className="newtab-project-dropdown-item-name">{project.name}</span>
-                {isSelected ? (
-                  <Check
+                <button
+                  type="button"
+                  role="menuitem"
+                  title={canArchive ? undefined : project.path}
+                  aria-describedby={visibleDetailCard?.project.path === project.path ? detailCardId : undefined}
+                  className={`newtab-project-dropdown-item${canArchive ? ' has-end-action' : ''}${isHighlighted ? ' is-highlighted' : ''}`}
+                  onClick={() => onSelectRecentProject(project)}
+                  onPointerMove={(event) => logPointerEvent('project-row-pointermove', event, {
+                    index,
+                    projectPath: project.path,
+                    isHighlighted,
+                    highlightedIndex,
+                  })}
+                  onMouseEnter={(event) => {
+                    logPointerEvent('project-row-mouseenter', event, {
+                      index,
+                      projectPath: project.path,
+                      wasHighlighted: isHighlighted,
+                      highlightedIndex,
+                    })
+                    setHighlightedIndex(index)
+                  }}
+                >
+                  <WorkspaceIcon
+                    fallback="folder-closed"
                     size={14}
-                    strokeWidth={2}
-                    aria-hidden="true"
-                    className="newtab-project-dropdown-item-check"
+                    strokeWidth={1.8}
+                    workspace={project}
                   />
+                  <span className="newtab-project-dropdown-item-name">{project.name}</span>
+                  {isSelected ? (
+                    <Check
+                      size={14}
+                      strokeWidth={2}
+                      aria-hidden="true"
+                      className="newtab-project-dropdown-item-check"
+                    />
+                  ) : null}
+                </button>
+                {canArchive ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="newtab-project-dropdown-archive"
+                    aria-label={`Archive ${project.name}`}
+                    title={`Archive ${project.name}`}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onRequestArchiveRecentProject(project)
+                    }}
+                    onMouseEnter={() => setHighlightedIndex(index)}
+                  >
+                    <Archive size={14} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
                 ) : null}
-              </button>
+              </div>
             )
           })
         )}
+
+        {archivedProjects.length > 0 ? (
+          <div className="newtab-project-dropdown-archived">
+            <button
+              type="button"
+              className="newtab-project-dropdown-archived-toggle"
+              aria-expanded={showArchivedProjects}
+              onClick={() => setArchivedExpanded((expanded) => !expanded)}
+            >
+              <ChevronRight
+                size={13}
+                strokeWidth={1.8}
+                aria-hidden="true"
+                className={showArchivedProjects ? 'is-expanded' : undefined}
+              />
+              <History size={13} strokeWidth={1.8} aria-hidden="true" />
+              <span>Archived</span>
+              <span className="newtab-project-dropdown-archived-count">
+                {archivedProjects.length}
+              </span>
+            </button>
+
+            {showArchivedProjects ? (
+              <div className="newtab-project-dropdown-archived-list">
+                {filteredArchivedProjects.length === 0 ? (
+                  <div className="newtab-project-dropdown-archived-empty">
+                    No matching archived worktrees
+                  </div>
+                ) : filteredArchivedProjects.map((project) => (
+                  <div
+                    key={project.path}
+                    role="none"
+                    className="newtab-project-dropdown-archived-row"
+                    onMouseEnter={(event) => showProjectDetailCard(project, event.currentTarget)}
+                    onMouseLeave={() => hideProjectDetailCard(project.path)}
+                    onFocus={(event) => showProjectDetailCard(project, event.currentTarget)}
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        hideProjectDetailCard(project.path)
+                      }
+                    }}
+                  >
+                    <WorkspaceIcon
+                      fallback="folder-closed"
+                      size={14}
+                      strokeWidth={1.8}
+                      workspace={project}
+                    />
+                    <span className="newtab-project-dropdown-item-name">{project.name}</span>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="newtab-project-dropdown-archived-action"
+                      aria-label={`Restore ${project.name}`}
+                      aria-describedby={visibleDetailCard?.project.path === project.path ? detailCardId : undefined}
+                      title={`Restore ${project.name}`}
+                      onClick={() => onRestoreArchivedProject(project)}
+                    >
+                      <RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="newtab-project-dropdown-archived-action is-delete"
+                      aria-label={`Permanently delete ${project.name}`}
+                      aria-describedby={visibleDetailCard?.project.path === project.path ? detailCardId : undefined}
+                      title={`Permanently delete ${project.name}`}
+                      onClick={() => onRequestDeleteArchivedProject(project)}
+                    >
+                      <Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="newtab-project-dropdown-divider" aria-hidden="true" />
@@ -348,7 +537,15 @@ export function ProjectDropdown({
           )
         })}
       </div>
-    </div>,
+      </div>
+      {visibleDetailCard ? (
+        <ProjectDetailCard
+          id={detailCardId}
+          project={visibleDetailCard.project}
+          position={visibleDetailCard.position}
+        />
+      ) : null}
+    </>,
     document.body,
   )
 }

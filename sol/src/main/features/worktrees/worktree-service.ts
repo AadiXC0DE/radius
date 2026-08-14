@@ -31,6 +31,7 @@ import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
 
 const GIT_TIMEOUT_MS = 60_000
 const WORKTREES_METADATA_FILE = 'worktrees.json'
+const WORKTREE_ARCHIVE_VERSION = 1
 const WORKTREE_KEEP_COUNT = 10
 const NEWBORN_PROTECTION_MS = 10 * 60 * 1000
 
@@ -65,6 +66,27 @@ export type StartedWorktreeDeletion = {
   response: BrowserShellDeleteWorktreeResponse
   completion?: Promise<BrowserShellDeleteWorktreeResponse>
 }
+
+type SessionWorktreeArchiveSnapshot = {
+  version: typeof WORKTREE_ARCHIVE_VERSION
+  workspace: BrowserShellWorkspaceRecord
+  baseCommit: string
+  stagedDiff: string | null
+  workingDiff: string | null
+  untrackedDiff: string | null
+}
+
+export type ArchiveSolWorktreeForHistoryResult =
+  | {
+      success: true
+      workspace: BrowserShellWorkspaceRecord
+      snapshotId?: string
+      worktreeRemoved: boolean
+    }
+  | {
+      success: false
+      error: string
+    }
 
 class WorktreeGitError extends Error {
   readonly stdout: string
@@ -156,6 +178,21 @@ function metadataPath(): string {
 
 function metadataBackupPath(): string {
   return `${metadataPath()}.bak`
+}
+
+function worktreeArchivesRoot(): string {
+  return ensureSolBrowserDir(path.join(worktreesRoot(), 'archives'))
+}
+
+function worktreeArchivePath(snapshotId: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(snapshotId)) {
+    throw new Error('Invalid worktree archive snapshot id.')
+  }
+  return path.join(worktreeArchivesRoot(), `${snapshotId}.json`)
+}
+
+function worktreeArchiveRef(snapshotId: string): string {
+  return `refs/sol/archives/${snapshotId}`
 }
 
 function isDirectory(candidate: string): boolean {
@@ -363,6 +400,11 @@ async function readCurrentBranch(gitRoot: string): Promise<string | null> {
   }
 }
 
+async function readHeadCommit(gitRoot: string): Promise<string> {
+  const { stdout } = await git(gitRoot, ['rev-parse', 'HEAD'])
+  return stdout.trim()
+}
+
 async function hasCommitRef(gitRoot: string, startingRef: string): Promise<boolean> {
   const { stdout } = await git(
     gitRoot,
@@ -431,6 +473,36 @@ async function readSourceDiff(
 async function applySourceDiff(worktreePath: string, diff: string | null): Promise<void> {
   if (!diff) return
   await git(worktreePath, ['apply', '--binary', '--whitespace=nowarn'], { input: diff })
+}
+
+async function readWorktreeArchiveState(worktreePath: string): Promise<Pick<
+  SessionWorktreeArchiveSnapshot,
+  'stagedDiff' | 'workingDiff' | 'untrackedDiff'
+>> {
+  const [staged, working, untrackedDiff] = await Promise.all([
+    git(worktreePath, ['diff', '--binary', '--cached', '--']),
+    git(worktreePath, ['diff', '--binary', '--']),
+    readUntrackedDiff(worktreePath),
+  ])
+  return {
+    stagedDiff: staged.stdout.trim().length > 0 ? staged.stdout : null,
+    workingDiff: working.stdout.trim().length > 0 ? working.stdout : null,
+    untrackedDiff,
+  }
+}
+
+async function applyWorktreeArchiveState(
+  worktreePath: string,
+  snapshot: Pick<SessionWorktreeArchiveSnapshot, 'stagedDiff' | 'workingDiff' | 'untrackedDiff'>,
+): Promise<void> {
+  if (snapshot.stagedDiff) {
+    await git(worktreePath, ['apply', '--binary', '--index', '--whitespace=nowarn'], {
+      input: snapshot.stagedDiff,
+    })
+  }
+  await applySourceDiff(worktreePath, [snapshot.workingDiff, snapshot.untrackedDiff]
+    .filter(Boolean)
+    .join('\n') || null)
 }
 
 function allocateWorktreePath(gitRoot: string): string {
@@ -602,6 +674,39 @@ export function listSolWorktrees(): BrowserShellListWorktreesResponse {
     success: true,
     worktrees: readWorktreesMetadata(),
   }
+}
+
+export function updateSolWorktreeBranch(options: {
+  rootPath: string
+  branch: string | null
+}): BrowserShellWorkspaceRecord | null {
+  const rootPath = normalizeOptionalPath(options.rootPath)
+  if (!rootPath) return null
+
+  const records = readWorktreesMetadata()
+  const index = records.findIndex((record) =>
+    path.resolve(record.rootPath) === rootPath ||
+    (record.worktree?.path && path.resolve(record.worktree.path) === rootPath)
+  )
+  const current = records[index]
+  if (!current?.worktree) return null
+
+  const branch = options.branch?.trim() || null
+  if (current.worktree.branch === branch) return current
+
+  const updated: BrowserShellWorkspaceRecord = {
+    ...current,
+    updatedAt: Date.now(),
+    worktree: {
+      ...current.worktree,
+      branch,
+    },
+  }
+  writeWorktreesMetadata(records.map((record, recordIndex) =>
+    recordIndex === index ? updated : record,
+  ))
+  notifyWorktreeMetadataChanged()
+  return updated
 }
 
 export function touchSolWorktreeWorkspace(options: {
@@ -857,6 +962,170 @@ export async function deleteSolWorktree(
   const deletion = startDeletingSolWorktree(request)
   if (!deletion.response.success) return deletion.response
   return deletion.completion ?? deletion.response
+}
+
+export async function recoverSolWorktreeAfterFailedDeletion(
+  request: BrowserShellDeleteWorktreeRequest,
+): Promise<boolean> {
+  const record = findWorktreeRecord(request)
+  if (!record?.worktree || !isSolManagedWorktreeRecord(record)) return false
+  if (record.worktree.status === 'ready') return true
+  if (!await isUsableGitWorktree(record.worktree.path)) return false
+
+  const branch = await readCurrentBranch(record.worktree.path)
+  const recovered = withWorktreeStatus(record, 'ready', null)
+  upsertWorktreeRecord({
+    ...recovered,
+    worktree: recovered.worktree
+      ? { ...recovered.worktree, branch }
+      : undefined,
+  })
+  notifyWorktreeMetadataChanged()
+  return true
+}
+
+export async function archiveSolWorktreeForHistory(
+  request: BrowserShellDeleteWorktreeRequest,
+  options: { removeWorktree?: boolean } = {},
+): Promise<ArchiveSolWorktreeForHistoryResult> {
+  const record = findWorktreeRecord(request)
+  if (!record?.worktree || !isSolManagedWorktreeRecord(record)) {
+    return { success: false, error: 'Worktree was not found.' }
+  }
+
+  if (record.worktree.origin !== 'session') {
+    return { success: true, workspace: record, worktreeRemoved: false }
+  }
+
+  if (record.worktree.status !== 'ready') {
+    return { success: false, error: 'Worktree is not ready to archive.' }
+  }
+
+  const snapshotId = randomUUID()
+  let archiveRefCreated = false
+  try {
+    const [baseCommit, archiveState] = await Promise.all([
+      readHeadCommit(record.worktree.path),
+      readWorktreeArchiveState(record.worktree.path),
+    ])
+    const snapshot: SessionWorktreeArchiveSnapshot = {
+      version: WORKTREE_ARCHIVE_VERSION,
+      workspace: record,
+      baseCommit,
+      ...archiveState,
+    }
+    await git(record.worktree.gitRoot, [
+      'update-ref',
+      worktreeArchiveRef(snapshotId),
+      baseCommit,
+    ])
+    archiveRefCreated = true
+    atomicWriteFile(worktreeArchivePath(snapshotId), `${JSON.stringify(snapshot)}\n`)
+
+    if (options.removeWorktree === false) {
+      return {
+        success: true,
+        workspace: record,
+        snapshotId,
+        worktreeRemoved: false,
+      }
+    }
+
+    const deletion = await deleteSolWorktree(request)
+    if (!deletion.success) {
+      rmSync(worktreeArchivePath(snapshotId), { force: true })
+      await git(record.worktree.gitRoot, [
+        'update-ref',
+        '-d',
+        worktreeArchiveRef(snapshotId),
+      ]).catch(() => {})
+      return { success: false, error: deletion.error }
+    }
+    return {
+      success: true,
+      workspace: record,
+      snapshotId,
+      worktreeRemoved: true,
+    }
+  } catch (error) {
+    rmSync(worktreeArchivePath(snapshotId), { force: true })
+    if (archiveRefCreated) {
+      await git(record.worktree.gitRoot, [
+        'update-ref',
+        '-d',
+        worktreeArchiveRef(snapshotId),
+      ]).catch(() => {})
+    }
+    return { success: false, error: getErrorMessage(error) }
+  }
+}
+
+function readSessionWorktreeArchive(snapshotId: string): SessionWorktreeArchiveSnapshot | null {
+  try {
+    const parsed = JSON.parse(readFileSync(worktreeArchivePath(snapshotId), 'utf8')) as unknown
+    if (!parsed || typeof parsed !== 'object') return null
+    const snapshot = parsed as SessionWorktreeArchiveSnapshot
+    if (
+      snapshot.version !== WORKTREE_ARCHIVE_VERSION ||
+      !snapshot.workspace?.worktree ||
+      typeof snapshot.baseCommit !== 'string' ||
+      (snapshot.stagedDiff !== null && typeof snapshot.stagedDiff !== 'string') ||
+      (snapshot.workingDiff !== null && typeof snapshot.workingDiff !== 'string') ||
+      (snapshot.untrackedDiff !== null && typeof snapshot.untrackedDiff !== 'string')
+    ) {
+      return null
+    }
+    return snapshot
+  } catch {
+    return null
+  }
+}
+
+export async function restoreSolWorktreeFromHistory(
+  snapshotId: string,
+  options: { consumeSnapshot?: boolean } = {},
+): Promise<BrowserShellCreateWorktreeResponse> {
+  const snapshot = readSessionWorktreeArchive(snapshotId)
+  if (!snapshot?.workspace.worktree) {
+    return { success: false, error: 'Archived worktree snapshot was not found.', errorType: 'invalid-source' }
+  }
+
+  const sourceProjectPath = snapshot.workspace.sourceProjectPath ?? snapshot.workspace.worktree.gitRoot
+  const response = await createSolWorktree({
+    sourceProjectPath,
+    label: snapshot.workspace.label,
+    startingRef: snapshot.baseCommit,
+    startingState: 'head',
+    origin: 'session',
+    ownerId: snapshot.workspace.worktree.ownerId,
+  })
+  if (!response.success) return response
+
+  try {
+    await applyWorktreeArchiveState(
+      response.workspace.worktree?.path ?? response.workspace.rootPath,
+      snapshot,
+    )
+    if (options.consumeSnapshot !== false) {
+      await deleteSolWorktreeHistorySnapshot(snapshotId)
+    }
+    return response
+  } catch (error) {
+    await deleteSolWorktree({ workspaceId: response.workspace.id })
+    return { success: false, error: getErrorMessage(error), errorType: 'git-command-failed' }
+  }
+}
+
+export async function deleteSolWorktreeHistorySnapshot(snapshotId: string): Promise<void> {
+  const snapshot = readSessionWorktreeArchive(snapshotId)
+  if (snapshot?.workspace.worktree?.gitRoot) {
+    await git(snapshot.workspace.worktree.gitRoot, [
+      'update-ref',
+      '-d',
+      worktreeArchiveRef(snapshotId),
+    ]).catch(() => {})
+  }
+  rmSync(worktreeArchivePath(snapshotId), { force: true })
 }
 
 export async function cleanupSolWorktrees(options: CleanupOptions = {}): Promise<CleanupResult> {

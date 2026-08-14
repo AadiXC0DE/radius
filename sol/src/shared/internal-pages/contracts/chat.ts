@@ -27,6 +27,8 @@ import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  type NewtabArchivedProject,
+  type NewtabRecentProject,
   type NewtabStartChatPayload,
 } from '../newtab-commands'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
@@ -40,14 +42,8 @@ export const NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH = '__attached__'
 
 export interface NewtabGlobalSnapshot {
   skills: BrowserShellSkillConfig[]
-  recentProjects: Array<{
-    path: string
-    name: string
-    lastOpened: number
-    kind?: BrowserShellWorkspaceKind
-    workspaceId?: string
-    sourceProjectPath?: string
-  }>
+  recentProjects: NewtabRecentProject[]
+  archivedProjects: NewtabArchivedProject[]
   /**
    * Host-resolved seed for new-chat runtime selections: the user's last-used
    * provider/model when still valid, otherwise the enabled catalog default.
@@ -324,6 +320,9 @@ export const CHAT_PAGE = defineInternalPage({
     'chat:terminal-focus-changed': channel<{ focused: boolean }>(),
     'chat:attach-project': channel<{ requestId: string }>(),
     'chat:remove-project': channel<Record<string, never>>(),
+    'chat:archive-recent-project': channel<{ path: string }>(),
+    'chat:restore-archived-project': channel<{ path: string }>(),
+    'chat:delete-archived-project': channel<{ path: string }>(),
     'chat:select-recent-project': channel<{
       path: string
       label: string
@@ -344,6 +343,9 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:attach-files': channel<Record<string, never>>(),
     'newtab:attach-project': channel<{ requestId: string }>(),
     'newtab:remove-project': channel<Record<string, never>>(),
+    'newtab:archive-recent-project': channel<{ path: string }>(),
+    'newtab:restore-archived-project': channel<{ path: string }>(),
+    'newtab:delete-archived-project': channel<{ path: string }>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
     'newtab:set-default-browser': channel<{ requestId: string }>(),
     'chat:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),

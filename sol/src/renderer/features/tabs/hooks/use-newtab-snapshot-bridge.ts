@@ -33,7 +33,10 @@ import type {
 } from '@shared/internal-pages/contracts/chat'
 import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
-import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
+import {
+  archivedProjectsStore,
+  recentProjectsStore,
+} from '@renderer/features/tabs/state/recent-projects-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-agent-auth-statuses'
@@ -149,6 +152,11 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
     recentProjectsStore.getSnapshot,
     recentProjectsStore.getSnapshot,
   )
+  const archivedProjects = React.useSyncExternalStore(
+    archivedProjectsStore.subscribe,
+    archivedProjectsStore.getSnapshot,
+    archivedProjectsStore.getSnapshot,
+  )
   const settingsPreferences = useSettingsPreferencesSnapshot()
   const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
 
@@ -161,8 +169,21 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             name: entry.name,
             lastOpened: entry.lastOpened,
             ...(entry.kind ? { kind: entry.kind } : {}),
+            ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
+            ...(entry.worktreeOrigin ? { worktreeOrigin: entry.worktreeOrigin } : {}),
+          })),
+          archivedProjects: archivedProjects.map((entry) => ({
+            path: entry.path,
+            name: entry.name,
+            lastOpened: entry.lastOpened,
+            archivedAt: entry.archivedAt,
+            ...(entry.kind ? { kind: entry.kind } : {}),
+            ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
+            ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
+            ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
+            ...(entry.worktreeOrigin ? { worktreeOrigin: entry.worktreeOrigin } : {}),
           })),
           // Resolved here (not on the page) so every internal page seeds from
           // the same declared defaults (~/.sol/settings.toml via the settings
@@ -182,6 +203,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
     [
       active,
       agentAuthStatuses,
+      archivedProjects,
       recentProjects,
       settingsPreferences.agentHarnessRuntimeCatalogs,
       settingsPreferences.agentHarnessModelCatalogs,

@@ -43,6 +43,10 @@ import {
 import { setTerminalTabDisplayState } from '@renderer/features/terminal/terminal-tab-display-store'
 import { pruneProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import {
+  archivedProjectsStore,
+  recentProjectsStore,
+} from '@renderer/features/tabs/state/recent-projects-store'
+import {
   postAuthCompletedToNewtabPage,
   type NewtabHostWebContents,
 } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
@@ -4344,7 +4348,21 @@ export function useContentViewRuntime(options: {
     if (!webContentsReady) return
     if (window.browserShell.hasPendingTabTearOut()) return
     if (tearOutSourceClosePendingRef.current) return
-    if (manager.size() > 0) return
+    if (manager.size() > 0) {
+      // A native create can populate TabManager before this startup effect
+      // gets its first ready commit. If that create's snapshot/layout event
+      // also arrived before the subscriptions below were installed, the
+      // sidebar has a tab but the workspace still has no active slot. Fold a
+      // fresh authoritative snapshot here so the ContentView can mount.
+      if (workspaceModel.getLatest().splits.slots.length > 0) return
+      const managedHandles = manager.list()
+      const nativeWindowSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(
+        managedHandles[0],
+      )
+      didAttemptRestoreRef.current = true
+      foldCommittedNativeSnapshotRef.current(nativeWindowSnapshot)
+      return
+    }
     const initialSnapshot = consumeInitialTabSessionSnapshot()
     const rawExplicitSnapshot = initialSnapshot ?? parsePersistedSnapshotValue(restoreSnapshot)
     const explicitSnapshot = rawExplicitSnapshot
@@ -4514,6 +4532,11 @@ export function useContentViewRuntime(options: {
     }
     didAttemptRestoreRef.current = true
     const wc = manager.open(initialLoadUrl)
+    // TabManager.open commits the native create before the current-window
+    // snapshot subscriptions are mounted. Do not rely on that one-time event
+    // to project the first tab into the workspace split layout.
+    const nativeWindowSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(wc)
+    foldCommittedNativeSnapshotRef.current(nativeWindowSnapshot)
     stageActiveTabCursor(wc.id)
     refreshTabPresentation({}, wc.id)
     return undefined
@@ -4692,6 +4715,15 @@ export function useContentViewRuntime(options: {
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
         onRemoveProject: dispatchNewtabRemoveProject,
+        onArchiveRecentProject: ({ path }) => {
+          recentProjectsStore.remove(path)
+        },
+        onRestoreArchivedProject: ({ path }) => {
+          archivedProjectsStore.restore(path)
+        },
+        onDeleteArchivedProject: ({ path }) => {
+          archivedProjectsStore.deleteArchived(path)
+        },
         onSelectRecentProject: dispatchNewtabSelectRecentProject,
         onDefaultBrowserStatusRequest: getCachedDefaultBrowserStatus,
         onSetDefaultBrowser: setDefaultBrowserAndRefreshStatus,

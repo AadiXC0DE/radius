@@ -130,6 +130,29 @@ export class BrowserShellTerminalService {
     }
   }
 
+  async stopProject(projectPath: string): Promise<number> {
+    const normalizedProjectPath = resolveTerminalCwd(projectPath)
+    const matchingSessions = Array.from(this.sessionsById.values()).filter(
+      (session) => session.getSnapshot().projectPath === normalizedProjectPath,
+    )
+    for (const session of matchingSessions) session.stop()
+    const deadline = Date.now() + 1_500
+    while (
+      Date.now() < deadline &&
+      matchingSessions.some((session) => {
+        const state = session.getSnapshot().state
+        return state === 'starting' || state === 'running' || state === 'stopping'
+      })
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    for (const session of matchingSessions) {
+      const state = session.getSnapshot().state
+      if (state === 'starting' || state === 'running' || state === 'stopping') session.stop()
+    }
+    return matchingSessions.length
+  }
+
   private requireSession(terminalId: string): BrowserShellTerminalSession {
     const session = this.sessionsById.get(terminalId)
     if (!session) throw new Error(`Unknown terminal: ${terminalId}`)

@@ -1,15 +1,27 @@
 /**
- * UI cache for the most recently attached agent workspaces, used to populate
- * the newtab project dropdown. Main process owns the durable state in
- * `~/.sol/state/recent-workspaces.json`; localStorage is read only as
+ * UI cache for active and archived agent workspaces. Main owns the durable
+ * state in `~/.sol/state/recent-workspaces.json`; localStorage is read only as
  * a one-time migration source for older builds.
  */
 
 import { createExternalStore } from '@renderer/shared/state/create-external-store'
-import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
-import type { BrowserShellRecentWorkspaceRecord } from '@shared/workspaces/recent-workspaces'
+import type {
+  BrowserShellWorktreeOrigin,
+  BrowserShellWorkspaceKind,
+} from '@shared/worktrees/contracts'
+import type {
+  BrowserShellArchivedWorkspaceRecord,
+  BrowserShellRecentWorkspaceRecord,
+  BrowserShellRecentWorkspacesResponse,
+} from '@shared/workspaces/recent-workspaces'
 
 export type RecentProject = BrowserShellRecentWorkspaceRecord
+export type ArchivedProject = BrowserShellArchivedWorkspaceRecord
+
+type ProjectsSnapshot = {
+  recentProjects: readonly RecentProject[]
+  archivedProjects: readonly ArchivedProject[]
+}
 
 const LEGACY_STORAGE_KEY = 'browser-shell.recent-projects.v1'
 const MAX_RECENT_PROJECTS = 8
@@ -37,11 +49,30 @@ function normalizeRecentProjects(entries: readonly RecentProject[]): readonly Re
       name: entry.name,
       lastOpened: entry.lastOpened,
       ...((entry.kind === 'worktree' || entry.kind === 'project') ? { kind: entry.kind } : {}),
+      ...(entry.branch === null
+        ? { branch: null }
+        : typeof entry.branch === 'string' && entry.branch.trim()
+          ? { branch: entry.branch.trim() }
+          : {}),
       ...(typeof entry.workspaceId === 'string' ? { workspaceId: entry.workspaceId } : {}),
       ...(typeof entry.sourceProjectPath === 'string' ? { sourceProjectPath: entry.sourceProjectPath } : {}),
+      ...((entry.worktreeOrigin === 'user' || entry.worktreeOrigin === 'session')
+        ? { worktreeOrigin: entry.worktreeOrigin }
+        : {}),
     }))
     .sort((a, b) => b.lastOpened - a.lastOpened)
     .slice(0, MAX_RECENT_PROJECTS)
+}
+
+function normalizeArchivedProjects(entries: readonly ArchivedProject[]): readonly ArchivedProject[] {
+  return entries
+    .filter((entry): entry is ArchivedProject =>
+      !!entry && typeof entry.archivedAt === 'number')
+    .flatMap((entry) => {
+      const recent = normalizeRecentProjects([entry])[0]
+      return recent ? [{ ...recent, archivedAt: entry.archivedAt }] : []
+    })
+    .sort((a, b) => b.archivedAt - a.archivedAt)
 }
 
 function readLegacyPersisted(): readonly RecentProject[] {
@@ -71,8 +102,20 @@ function deriveNameFromPath(path: string): string {
   return normalized.split(/[\\/]/).pop() || path
 }
 
-function applyDurableSnapshot(entries: readonly RecentProject[]): void {
-  base.setState(normalizeRecentProjects(entries))
+function applyDurableSnapshot(response: BrowserShellRecentWorkspacesResponse): void {
+  base.setState({
+    recentProjects: normalizeRecentProjects(response.recentWorkspaces),
+    archivedProjects: normalizeArchivedProjects(response.archivedWorkspaces),
+  })
+}
+
+function reconcileDurableSnapshot(): void {
+  if (!canUseRecentWorkspacesApi()) return
+  void window.browserShell.recentWorkspaces.list().then((response) => {
+    if (response.success) applyDurableSnapshot(response)
+  }).catch(() => {
+    // Keep the optimistic snapshot until IPC is available again.
+  })
 }
 
 async function migrateLegacyProjects(
@@ -93,8 +136,10 @@ async function migrateLegacyProjects(
       name: entry.name,
       lastOpened: entry.lastOpened,
       ...(entry.kind ? { kind: entry.kind } : {}),
+      ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
       ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
       ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
+      ...(entry.worktreeOrigin ? { worktreeOrigin: entry.worktreeOrigin } : {}),
     })
   }
   clearLegacyPersisted()
@@ -104,9 +149,7 @@ function activateDurableRecentProjects(): () => void {
   if (!canUseRecentWorkspacesApi()) return () => {}
   let cancelled = false
   const unsubscribe = window.browserShell.recentWorkspaces.onChanged((response) => {
-    if (!cancelled && response.success) {
-      applyDurableSnapshot(response.recentWorkspaces)
-    }
+    if (!cancelled && response.success) applyDurableSnapshot(response)
   })
 
   void (async () => {
@@ -114,16 +157,13 @@ function activateDurableRecentProjects(): () => void {
     const response = await window.browserShell.recentWorkspaces.list()
     if (cancelled || !response.success) return
     hasHydratedDurableState = true
-    const currentProjects = normalizeRecentProjects(response.recentWorkspaces)
-    applyDurableSnapshot(currentProjects)
-    await migrateLegacyProjects(legacyProjects, currentProjects)
+    applyDurableSnapshot(response)
+    await migrateLegacyProjects(legacyProjects, response.recentWorkspaces)
     if (cancelled) return
     const migrated = await window.browserShell.recentWorkspaces.list()
-    if (!cancelled && migrated.success) {
-      applyDurableSnapshot(migrated.recentWorkspaces)
-    }
+    if (!cancelled && migrated.success) applyDurableSnapshot(migrated)
   })().catch(() => {
-    // The renderer keeps the best-known in-memory snapshot if IPC is unavailable.
+    // Keep the best-known in-memory snapshot if IPC is unavailable.
   })
 
   return () => {
@@ -132,39 +172,56 @@ function activateDurableRecentProjects(): () => void {
   }
 }
 
-const base = createExternalStore<readonly RecentProject[]>({
-  initial: readLegacyPersisted,
+const base = createExternalStore<ProjectsSnapshot>({
+  initial: () => ({
+    recentProjects: readLegacyPersisted(),
+    archivedProjects: [],
+  }),
   onActivate: activateDurableRecentProjects,
 })
 
+function getRecentProjects(): readonly RecentProject[] {
+  return base.getSnapshot().recentProjects
+}
+
+function getArchivedProjects(): readonly ArchivedProject[] {
+  return base.getSnapshot().archivedProjects
+}
+
 export const recentProjectsStore = {
-  getSnapshot: base.getSnapshot,
+  getSnapshot: getRecentProjects,
   subscribe: base.subscribe,
 
-  /** Push a project to the head of the list, deduplicating by path. */
   recordProjectOpen(
     path: string,
     name: string,
     options: {
       kind?: BrowserShellWorkspaceKind
+      branch?: string | null
       workspaceId?: string
       sourceProjectPath?: string
+      worktreeOrigin?: BrowserShellWorktreeOrigin
     } = {},
   ): readonly RecentProject[] {
-    if (!path) return base.getSnapshot()
+    if (!path) return getRecentProjects()
     const trimmedName = name.trim() || deriveNameFromPath(path)
     const lastOpened = Date.now()
-    base.setState((prev) => {
+    base.setState((previous) => {
+      const previousProject = previous.recentProjects.find((entry) => entry.path === path)
       const next: RecentProject = {
         path,
         name: trimmedName,
         lastOpened,
-        ...(options.kind ? { kind: options.kind } : {}),
-        ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
-        ...(options.sourceProjectPath ? { sourceProjectPath: options.sourceProjectPath } : {}),
+        ...(previousProject?.branch !== undefined ? { branch: previousProject.branch } : {}),
+        ...options,
       }
-      const filtered = prev.filter((entry) => entry.path !== path)
-      return [next, ...filtered].slice(0, MAX_RECENT_PROJECTS)
+      return {
+        recentProjects: [
+          next,
+          ...previous.recentProjects.filter((entry) => entry.path !== path),
+        ].slice(0, MAX_RECENT_PROJECTS),
+        archivedProjects: previous.archivedProjects.filter((entry) => entry.path !== path),
+      }
     })
     if (canUseRecentWorkspacesApi()) {
       void window.browserShell.recentWorkspaces.record({
@@ -173,37 +230,90 @@ export const recentProjectsStore = {
         lastOpened,
         ...options,
       }).then((response) => {
-        if (response.success) applyDurableSnapshot(response.recentWorkspaces)
-      }).catch(() => {
-        // Optimistic in-memory update is enough until the next successful hydrate.
-      })
+        if (response.success) applyDurableSnapshot(response)
+      }).catch(reconcileDurableSnapshot)
     }
-    return base.getSnapshot()
+    return getRecentProjects()
   },
 
   remove(path: string): readonly RecentProject[] {
-    base.setState((prev) => {
-      const next = prev.filter((entry) => entry.path !== path)
-      return next.length === prev.length ? prev : next
+    base.setState((previous) => {
+      const project = previous.recentProjects.find((entry) => entry.path === path)
+      if (!project) return previous
+      return {
+        recentProjects: previous.recentProjects.filter((entry) => entry.path !== path),
+        archivedProjects: [
+          { ...project, archivedAt: Date.now() },
+          ...previous.archivedProjects.filter((entry) => entry.path !== path),
+        ],
+      }
     })
     if (canUseRecentWorkspacesApi()) {
       void window.browserShell.recentWorkspaces.remove({ path }).then((response) => {
-        if (response.success) applyDurableSnapshot(response.recentWorkspaces)
-      }).catch(() => {
-        // Optimistic in-memory update is enough until the next successful hydrate.
-      })
+        if (response.success) applyDurableSnapshot(response)
+      }).catch(reconcileDurableSnapshot)
     }
-    return base.getSnapshot()
+    return getRecentProjects()
+  },
+
+  forget(path: string): readonly RecentProject[] {
+    base.setState((previous) => ({
+      recentProjects: previous.recentProjects.filter((entry) => entry.path !== path),
+      archivedProjects: previous.archivedProjects.filter((entry) => entry.path !== path),
+    }))
+    if (canUseRecentWorkspacesApi()) {
+      void window.browserShell.recentWorkspaces.forget({ path }).then((response) => {
+        if (response.success) applyDurableSnapshot(response)
+      }).catch(reconcileDurableSnapshot)
+    }
+    return getRecentProjects()
   },
 
   clear(): void {
-    base.setState((prev) => (prev.length === 0 ? prev : []))
+    base.setState((previous) => ({ ...previous, recentProjects: [] }))
     if (canUseRecentWorkspacesApi()) {
       void window.browserShell.recentWorkspaces.clear().then((response) => {
-        if (response.success) applyDurableSnapshot(response.recentWorkspaces)
-      }).catch(() => {
-        // Optimistic in-memory update is enough until the next successful hydrate.
-      })
+        if (response.success) applyDurableSnapshot(response)
+      }).catch(reconcileDurableSnapshot)
     }
+  },
+}
+
+export const archivedProjectsStore = {
+  getSnapshot: getArchivedProjects,
+  subscribe: base.subscribe,
+
+  restore(path: string): readonly ArchivedProject[] {
+    base.setState((previous) => {
+      const project = previous.archivedProjects.find((entry) => entry.path === path)
+      if (!project) return previous
+      const { archivedAt: _archivedAt, ...recent } = project
+      return {
+        recentProjects: [
+          { ...recent, lastOpened: Date.now() },
+          ...previous.recentProjects.filter((entry) => entry.path !== path),
+        ].slice(0, MAX_RECENT_PROJECTS),
+        archivedProjects: previous.archivedProjects.filter((entry) => entry.path !== path),
+      }
+    })
+    if (canUseRecentWorkspacesApi()) {
+      void window.browserShell.recentWorkspaces.restore({ path }).then((response) => {
+        if (response.success) applyDurableSnapshot(response)
+      }).catch(reconcileDurableSnapshot)
+    }
+    return getArchivedProjects()
+  },
+
+  deleteArchived(path: string): readonly ArchivedProject[] {
+    base.setState((previous) => ({
+      ...previous,
+      archivedProjects: previous.archivedProjects.filter((entry) => entry.path !== path),
+    }))
+    if (canUseRecentWorkspacesApi()) {
+      void window.browserShell.recentWorkspaces.deleteArchived({ path }).then((response) => {
+        if (response.success) applyDurableSnapshot(response)
+      }).catch(reconcileDurableSnapshot)
+    }
+    return getArchivedProjects()
   },
 }

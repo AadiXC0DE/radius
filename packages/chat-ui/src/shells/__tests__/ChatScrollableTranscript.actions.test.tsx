@@ -1972,7 +1972,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(summary?.querySelector('[aria-label="0"]')).toBeNull()
   })
 
-  it('keeps Codex file changes in the edit event instead of adding a separate summary card', async () => {
+  it('renders the review summary for Codex file changes', async () => {
     await act(async () => {
       root.render(
         <ChatScrollableTranscript
@@ -1990,7 +1990,11 @@ describe('ChatScrollableTranscript assistant actions', () => {
       )
     })
 
-    expect(container.querySelector('[data-streaming-style-part="files-changed-summary"]')).toBeNull()
+    const summary = container.querySelector<HTMLElement>('[data-streaming-style-part="files-changed-summary"]')
+    expect(summary).not.toBeNull()
+    expect(summary?.textContent).toContain('Edited 1 file')
+    expect(summary?.querySelector('[aria-label="8"]')).not.toBeNull()
+    expect(summary?.querySelector('[aria-label="3"]')).not.toBeNull()
   })
 
   it('does not report a file change when a write tool fails', async () => {

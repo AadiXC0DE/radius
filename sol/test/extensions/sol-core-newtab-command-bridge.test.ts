@@ -18,6 +18,7 @@ function createFakeCommandHost(options: {
   const terminalCommandRunningEvents: unknown[] = []
   const terminalFocusEvents: unknown[] = []
   const defaultBrowserSetRequests: unknown[] = []
+  const archivedProjectActions: unknown[] = []
   const activeWebContents = options.activeWebContents ?? {
     id: 42,
     url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html',
@@ -61,6 +62,15 @@ function createFakeCommandHost(options: {
     onAttachFiles: () => {},
     onAttachProject: () => {},
     onRemoveProject: () => {},
+    onArchiveRecentProject: (request) => {
+      archivedProjectActions.push({ action: 'archive', ...request })
+    },
+    onRestoreArchivedProject: (request) => {
+      archivedProjectActions.push({ action: 'restore', ...request })
+    },
+    onDeleteArchivedProject: (request) => {
+      archivedProjectActions.push({ action: 'delete', ...request })
+    },
     onSelectRecentProject: () => {},
     onDefaultBrowserStatusRequest: () => ({ isDefault: false, canPrompt: true }),
     onSetDefaultBrowser: () => {
@@ -79,6 +89,7 @@ function createFakeCommandHost(options: {
     terminalCommandRunningEvents,
     terminalFocusEvents,
     defaultBrowserSetRequests,
+    archivedProjectActions,
     dispatchRaw(payload: unknown) {
       for (const listener of listeners.get('ipc-message') ?? []) {
         listener({
@@ -89,6 +100,27 @@ function createFakeCommandHost(options: {
     },
   }
 }
+
+test('newtab archived worktree actions route through the Sol Core bridge', () => {
+  const { handlers, archivedProjectActions } = createFakeCommandHost()
+  for (const channel of [
+    'newtab:archive-recent-project',
+    'newtab:restore-archived-project',
+    'newtab:delete-archived-project',
+  ]) {
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel,
+      args: { path: '/tmp/worktree' },
+    }]), true)
+  }
+
+  assert.deepEqual(archivedProjectActions, [
+    { action: 'archive', browserTabId: 42, path: '/tmp/worktree' },
+    { action: 'restore', browserTabId: 42, path: '/tmp/worktree' },
+    { action: 'delete', browserTabId: 42, path: '/tmp/worktree' },
+  ])
+})
 
 test('newtab default-browser command dedupes bridge replays', () => {
   const { handlers, defaultBrowserSetRequests } = createFakeCommandHost()

@@ -512,12 +512,18 @@ import {
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
   RECENT_WORKSPACES_CLEAR_CHANNEL,
+  RECENT_WORKSPACES_DELETE_ARCHIVED_CHANNEL,
+  RECENT_WORKSPACES_FORGET_CHANNEL,
   RECENT_WORKSPACES_LIST_CHANNEL,
   RECENT_WORKSPACES_RECORD_CHANNEL,
   RECENT_WORKSPACES_REMOVE_CHANNEL,
+  RECENT_WORKSPACES_RESTORE_CHANNEL,
+  type BrowserShellDeleteArchivedWorkspaceRequest,
+  type BrowserShellForgetRecentWorkspaceRequest,
   type BrowserShellRecentWorkspacesResponse,
   type BrowserShellRecordRecentWorkspaceRequest,
   type BrowserShellRemoveRecentWorkspaceRequest,
+  type BrowserShellRestoreArchivedWorkspaceRequest,
 } from '@shared/workspaces/recent-workspaces'
 import {
   TERMINAL_EVENT_SUBSCRIBE_CHANNEL,
@@ -2905,6 +2911,24 @@ export const browserShell = {
     remove: (request: BrowserShellRemoveRecentWorkspaceRequest) => {
       return ipcRenderer.invoke(
         RECENT_WORKSPACES_REMOVE_CHANNEL,
+        request,
+      ) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    restore: (request: BrowserShellRestoreArchivedWorkspaceRequest) => {
+      return ipcRenderer.invoke(
+        RECENT_WORKSPACES_RESTORE_CHANNEL,
+        request,
+      ) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    deleteArchived: (request: BrowserShellDeleteArchivedWorkspaceRequest) => {
+      return ipcRenderer.invoke(
+        RECENT_WORKSPACES_DELETE_ARCHIVED_CHANNEL,
+        request,
+      ) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    forget: (request: BrowserShellForgetRecentWorkspaceRequest) => {
+      return ipcRenderer.invoke(
+        RECENT_WORKSPACES_FORGET_CHANNEL,
         request,
       ) as Promise<BrowserShellRecentWorkspacesResponse>
     },

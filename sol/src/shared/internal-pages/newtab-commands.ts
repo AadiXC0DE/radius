@@ -6,7 +6,10 @@ import type {
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.ts'
 import { parseSolCoreSurfaceUrl } from '../sol-core-surfaces'
-import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
+import type {
+  BrowserShellWorktreeOrigin,
+  BrowserShellWorkspaceKind,
+} from '../worktrees/contracts'
 
 export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
 export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
@@ -44,8 +47,14 @@ export type NewtabRecentProject = {
   name: string
   lastOpened: number
   kind?: BrowserShellWorkspaceKind
+  branch?: string | null
   workspaceId?: string
   sourceProjectPath?: string
+  worktreeOrigin?: BrowserShellWorktreeOrigin
+}
+
+export type NewtabArchivedProject = NewtabRecentProject & {
+  archivedAt: number
 }
 
 /**
@@ -90,6 +99,18 @@ type NewtabStartChatPost = (
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
 type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: { requestId: string }) => void
 type NewtabRemoveProjectPost = (channel: 'newtab:remove-project', payload: Record<string, never>) => void
+type NewtabArchiveRecentProjectPost = (
+  channel: 'newtab:archive-recent-project',
+  payload: { path: string },
+) => void
+type NewtabRestoreArchivedProjectPost = (
+  channel: 'newtab:restore-archived-project',
+  payload: { path: string },
+) => void
+type NewtabDeleteArchivedProjectPost = (
+  channel: 'newtab:delete-archived-project',
+  payload: { path: string },
+) => void
 type NewtabDefaultBrowserStatusPost = (
   channel: 'newtab:default-browser-status-request',
   payload: Record<string, never>
@@ -452,6 +473,27 @@ export function sendNewtabAttachProject(post: NewtabAttachProjectPost): void {
 export function sendNewtabRemoveProject(post: NewtabRemoveProjectPost): void {
   post('newtab:remove-project', {})
   emitNewtabHashSignal(NEWTAB_REMOVE_PROJECT_HASH_PREFIX)
+}
+
+export function sendNewtabArchiveRecentProject(
+  post: NewtabArchiveRecentProjectPost,
+  path: string,
+): void {
+  post('newtab:archive-recent-project', { path })
+}
+
+export function sendNewtabRestoreArchivedProject(
+  post: NewtabRestoreArchivedProjectPost,
+  path: string,
+): void {
+  post('newtab:restore-archived-project', { path })
+}
+
+export function sendNewtabDeleteArchivedProject(
+  post: NewtabDeleteArchivedProjectPost,
+  path: string,
+): void {
+  post('newtab:delete-archived-project', { path })
 }
 
 export function sendNewtabSelectRecentProject(

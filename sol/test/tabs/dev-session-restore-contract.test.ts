@@ -120,6 +120,17 @@ test('renderer startup adopts constructor-precreated native tabs or fails the in
   )
   assert.match(startupRestore, /workspace\.restore\.empty-product-groups/)
   assert.match(startupRestore, /const wc = manager\.open\(initialLoadUrl\)/)
+  assert.match(
+    runtimeSource,
+    /if \(manager\.size\(\) > 0\) \{[\s\S]*workspaceModel\.getLatest\(\)\.splits\.slots\.length > 0[\s\S]*foldCommittedNativeSnapshotRef\.current\(nativeWindowSnapshot\)/,
+    'startup must recover when native tabs exist before the workspace has an active split',
+  )
+  assert.match(
+    startupRestore,
+    /const wc = manager\.open\(initialLoadUrl\)[\s\S]*getCurrentWindowSnapshot\(wc\)[\s\S]*foldCommittedNativeSnapshotRef\.current\(nativeWindowSnapshot\)/,
+    'fresh first-tab creation must fold its committed native layout without waiting for a later event',
+  )
+  assert.doesNotMatch(startupRestore, /if \(manager\.size\(\) > 0\) return/)
 
   assert.doesNotMatch(startupRestore, /RESTORE_BOOTSTRAP_FALLBACK_MS/)
   assert.doesNotMatch(startupRestore, /loadPersistedTabGroupsSnapshot/)

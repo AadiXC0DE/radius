@@ -41,12 +41,16 @@ import {
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
+  sendNewtabArchiveRecentProject,
+  sendNewtabDeleteArchivedProject,
   sendNewtabDefaultBrowserStatusRequest,
   sendNewtabOpenUrlInSplit,
   sendNewtabRemoveProject,
+  sendNewtabRestoreArchivedProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
+  type NewtabArchivedProject,
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
 import Tooltip from '@renderer/components/native-tooltip'
@@ -65,6 +69,10 @@ import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@rendere
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
+import {
+  ArchiveWorktreeConfirmationModal,
+  DeleteArchivedWorktreeConfirmationModal,
+} from './components/archive-worktree-confirmation-modal'
 import { ProjectDropdown } from './components/project-dropdown'
 import { ProjectGitBranchMenuPortal } from './components/project-git-branch-menu-portal'
 import { SolLogoMark } from './components/SolLogoMark'
@@ -340,6 +348,7 @@ export default function NewTab() {
   snapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
   const projectAttachment = tab.projectAttachment
   const recentProjects = global.recentProjects
+  const archivedProjects = global.archivedProjects
   const defaultRuntimeSelection = global.defaultRuntimeSelection
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
@@ -360,6 +369,10 @@ export default function NewTab() {
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(NEWTAB_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('visible')
+  const [worktreePendingArchive, setWorktreePendingArchive] =
+    React.useState<NewtabRecentProject | null>(null)
+  const [worktreePendingDelete, setWorktreePendingDelete] =
+    React.useState<NewtabArchivedProject | null>(null)
   const [fallbackTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   // Memoize the provider's model lists so they keep stable identities across
@@ -709,6 +722,41 @@ export default function NewTab() {
     },
     [closeMenu, post, setProjectAttachment],
   )
+
+  const handleRequestArchiveRecentProject = React.useCallback(
+    (project: NewtabRecentProject) => {
+      closeMenu()
+      setWorktreePendingArchive(project)
+    },
+    [closeMenu],
+  )
+
+  const handleConfirmArchiveRecentProject = React.useCallback(() => {
+    if (!worktreePendingArchive) return
+    sendNewtabArchiveRecentProject(post, worktreePendingArchive.path)
+    setWorktreePendingArchive(null)
+  }, [post, worktreePendingArchive])
+
+  const handleRestoreArchivedProject = React.useCallback(
+    (project: NewtabArchivedProject) => {
+      sendNewtabRestoreArchivedProject(post, project.path)
+    },
+    [post],
+  )
+
+  const handleRequestDeleteArchivedProject = React.useCallback(
+    (project: NewtabArchivedProject) => {
+      closeMenu()
+      setWorktreePendingDelete(project)
+    },
+    [closeMenu],
+  )
+
+  const handleConfirmDeleteArchivedProject = React.useCallback(() => {
+    if (!worktreePendingDelete) return
+    sendNewtabDeleteArchivedProject(post, worktreePendingDelete.path)
+    setWorktreePendingDelete(null)
+  }, [post, worktreePendingDelete])
 
   const handleFileAttachClick = React.useCallback(() => {
     sendNewtabAttachFiles(post)
@@ -1116,10 +1164,14 @@ export default function NewTab() {
                   isOpen={activeMenu === 'project'}
                   triggerRef={projectTriggerRef}
                   recentProjects={recentProjects}
+                  archivedProjects={archivedProjects}
                   attachedProjectPath={projectAttachment.projectPath}
                   attachedProjectLabel={projectAttachment.projectLabel}
                   menuId="project"
                   portalOwnerId={portalOwnerId}
+                  onRequestArchiveRecentProject={handleRequestArchiveRecentProject}
+                  onRestoreArchivedProject={handleRestoreArchivedProject}
+                  onRequestDeleteArchivedProject={handleRequestDeleteArchivedProject}
                   onSelectRecentProject={handleSelectRecentProject}
                   onPickProject={handleAttachProject}
                   onClearAttachedProject={handleRemoveProject}
@@ -1206,6 +1258,22 @@ export default function NewTab() {
             commitError={commitError}
             onClose={closeBlockedCheckout}
             onCommit={commitAndSwitchBranch}
+          />
+        ) : null}
+
+        {worktreePendingArchive ? (
+          <ArchiveWorktreeConfirmationModal
+            worktreeName={worktreePendingArchive.name}
+            onCancel={() => setWorktreePendingArchive(null)}
+            onConfirm={handleConfirmArchiveRecentProject}
+          />
+        ) : null}
+
+        {worktreePendingDelete ? (
+          <DeleteArchivedWorktreeConfirmationModal
+            worktreeName={worktreePendingDelete.name}
+            onCancel={() => setWorktreePendingDelete(null)}
+            onConfirm={handleConfirmDeleteArchivedProject}
           />
         ) : null}
       </div>

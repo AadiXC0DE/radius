@@ -15,11 +15,13 @@ import test from 'node:test'
 
 import {
   _clearNewbornWorktreeProtectionsForTests,
+  archiveSolWorktreeForHistory,
   cleanupSolWorktrees,
   createSolWorktree,
   deleteSolWorktree,
   listSolWorktrees,
   renameSolWorktree,
+  restoreSolWorktreeFromHistory,
   startDeletingSolWorktree,
 } from '../../src/main/features/worktrees/worktree-service.ts'
 
@@ -389,6 +391,68 @@ test('delete removes a Sol-managed Git worktree and its metadata', async () => {
       assert.equal(deleteResponse.success, true)
       assert.equal(existsSync(worktreePath), false)
       assert.equal(listSolWorktrees().worktrees.length, 0)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('session archive snapshots dirty state, removes the worktree, and restores it', async () => {
+  await withSolHome('archive-session', async (solHome) => {
+    const repoPath = createRepo('archive-session')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      writeRepoFile(repoPath, 'staged.txt', 'base staged\n')
+      commitAll(repoPath, 'initial commit')
+
+      const created = await createSolWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Session History',
+        origin: 'session',
+      })
+      assert.equal(created.success, true)
+      if (!created.success) return
+      const originalPath = created.workspace.rootPath
+      writeRepoFile(originalPath, 'tracked.txt', 'dirty tracked\n')
+      writeRepoFile(originalPath, 'staged.txt', 'staged change\n')
+      git(originalPath, ['add', 'staged.txt'])
+      writeRepoFile(originalPath, 'untracked.txt', 'dirty untracked\n')
+
+      const archived = await archiveSolWorktreeForHistory({
+        workspaceId: created.workspace.id,
+      })
+      assert.equal(archived.success, true)
+      if (!archived.success) return
+      assert.equal(archived.worktreeRemoved, true)
+      const snapshotId = archived.snapshotId
+      assert.ok(snapshotId)
+      assert.equal(existsSync(originalPath), false)
+      assert.equal(listSolWorktrees().worktrees.length, 0)
+      assert.equal(
+        git(repoPath, ['rev-parse', `refs/sol/archives/${snapshotId}`]).trim().length,
+        40,
+      )
+      assert.equal(
+        existsSync(path.join(solHome, 'worktrees', 'archives', `${snapshotId}.json`)),
+        true,
+      )
+
+      const restored = await restoreSolWorktreeFromHistory(snapshotId)
+      assert.equal(restored.success, true)
+      if (!restored.success) return
+      assert.equal(restored.workspace.worktree?.origin, 'session')
+      assert.equal(readFileSync(path.join(restored.workspace.rootPath, 'tracked.txt'), 'utf8'), 'dirty tracked\n')
+      assert.equal(readFileSync(path.join(restored.workspace.rootPath, 'staged.txt'), 'utf8'), 'staged change\n')
+      assert.equal(readFileSync(path.join(restored.workspace.rootPath, 'untracked.txt'), 'utf8'), 'dirty untracked\n')
+      const restoredStatus = git(restored.workspace.rootPath, ['status', '--porcelain=v1'])
+      assert.match(restoredStatus, /^ M tracked\.txt$/m)
+      assert.match(restoredStatus, /^M  staged\.txt$/m)
+      assert.match(restoredStatus, /^\?\? untracked\.txt$/m)
+      assert.throws(() => git(repoPath, ['show-ref', '--verify', `refs/sol/archives/${snapshotId}`]))
+      assert.equal(
+        existsSync(path.join(solHome, 'worktrees', 'archives', `${snapshotId}.json`)),
+        false,
+      )
     } finally {
       rmSync(repoPath, { recursive: true, force: true })
     }

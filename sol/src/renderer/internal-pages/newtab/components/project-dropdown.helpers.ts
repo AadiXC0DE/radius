@@ -5,6 +5,43 @@ export type DropdownPosition = {
   top: number
 }
 
+export type ProjectDetailCardPosition = {
+  left: number
+  top: number
+  side: 'left' | 'right'
+}
+
+export function projectBranchLabel(project: NewtabRecentProject): string {
+  if (project.branch === null) return 'Detached HEAD'
+  return project.branch || 'Branch unavailable'
+}
+
+export function projectDetailCardPosition(options: {
+  rowTop: number
+  dropdownLeft: number
+  dropdownWidth: number
+  cardWidth: number
+  cardHeight: number
+  gap: number
+  viewportWidth: number
+  viewportHeight: number
+  viewportPadding: number
+}): ProjectDetailCardPosition {
+  const preferredRight = options.dropdownLeft + options.dropdownWidth + options.gap
+  const fitsRight = preferredRight + options.cardWidth <= options.viewportWidth - options.viewportPadding
+  const side = fitsRight ? 'right' : 'left'
+  const left = side === 'right'
+    ? preferredRight
+    : Math.max(options.viewportPadding, options.dropdownLeft - options.cardWidth - options.gap)
+  const preferredTop = options.rowTop - 8
+  const maxTop = options.viewportHeight - options.cardHeight - options.viewportPadding
+  return {
+    left,
+    top: Math.max(options.viewportPadding, Math.min(preferredTop, maxTop)),
+    side,
+  }
+}
+
 export function filterRecentProjects(
   projects: ReadonlyArray<NewtabRecentProject>,
   rawQuery: string,

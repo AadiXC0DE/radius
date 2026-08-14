@@ -1974,7 +1974,7 @@ export function TabsContextProvider({
     // The folder is gone — close the projected group (and its tabs) and drop
     // the workspace from the recent list so it can't be reopened.
     runtime.deleteTabGroup(groupId)
-    recentProjectsStore.remove(rootPath)
+    recentProjectsStore.forget(rootPath)
   }, [runtime])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {

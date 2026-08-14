@@ -1919,11 +1919,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     (entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem),
   )
   const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items])
-  const hasCodexFileChange = React.useMemo(
-    () => collectFileChangeTools(item.entry.items).some((tool) => tool.toolName?.toLowerCase() === 'codexapplypatch'),
-    [item.entry.items],
-  )
-  const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0 && !hasCodexFileChange
+  const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0
 
   React.useEffect(() => {
     if (!isLastAgentRun && fileChanges.length === 0) return

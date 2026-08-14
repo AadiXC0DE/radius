@@ -346,9 +346,12 @@ import type {
   BrowserShellRenameWorktreeResponse,
 } from '@shared/worktrees/contracts'
 import type {
+  BrowserShellDeleteArchivedWorkspaceRequest,
+  BrowserShellForgetRecentWorkspaceRequest,
   BrowserShellRecentWorkspacesResponse,
   BrowserShellRecordRecentWorkspaceRequest,
   BrowserShellRemoveRecentWorkspaceRequest,
+  BrowserShellRestoreArchivedWorkspaceRequest,
 } from '@shared/workspaces/recent-workspaces'
 import type {
   PwaConfirmInstallRequest,
@@ -2456,6 +2459,9 @@ declare global {
         list: () => Promise<BrowserShellRecentWorkspacesResponse>
         record: (request: BrowserShellRecordRecentWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
         remove: (request: BrowserShellRemoveRecentWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
+        restore: (request: BrowserShellRestoreArchivedWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
+        deleteArchived: (request: BrowserShellDeleteArchivedWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
+        forget: (request: BrowserShellForgetRecentWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
         clear: () => Promise<BrowserShellRecentWorkspacesResponse>
         onChanged: (callback: (payload: BrowserShellRecentWorkspacesResponse) => void) => () => void
       }

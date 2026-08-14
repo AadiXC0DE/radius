@@ -10,6 +10,18 @@ type ChatSurfaceTerminalFocusPost = (
 ) => void
 type ChatSurfaceAttachProjectPost = (channel: 'chat:attach-project', payload: { requestId: string }) => void
 type ChatSurfaceRemoveProjectPost = (channel: 'chat:remove-project', payload: Record<string, never>) => void
+type ChatSurfaceArchiveRecentProjectPost = (
+  channel: 'chat:archive-recent-project',
+  payload: { path: string },
+) => void
+type ChatSurfaceRestoreArchivedProjectPost = (
+  channel: 'chat:restore-archived-project',
+  payload: { path: string },
+) => void
+type ChatSurfaceDeleteArchivedProjectPost = (
+  channel: 'chat:delete-archived-project',
+  payload: { path: string },
+) => void
 type ChatSurfaceSelectRecentProjectPost = (
   channel: 'chat:select-recent-project',
   payload: {
@@ -65,6 +77,27 @@ export function sendChatSurfaceAttachProject(post: ChatSurfaceAttachProjectPost)
 
 export function sendChatSurfaceRemoveProject(post: ChatSurfaceRemoveProjectPost): void {
   post('chat:remove-project', {})
+}
+
+export function sendChatSurfaceArchiveRecentProject(
+  post: ChatSurfaceArchiveRecentProjectPost,
+  path: string,
+): void {
+  post('chat:archive-recent-project', { path })
+}
+
+export function sendChatSurfaceRestoreArchivedProject(
+  post: ChatSurfaceRestoreArchivedProjectPost,
+  path: string,
+): void {
+  post('chat:restore-archived-project', { path })
+}
+
+export function sendChatSurfaceDeleteArchivedProject(
+  post: ChatSurfaceDeleteArchivedProjectPost,
+  path: string,
+): void {
+  post('chat:delete-archived-project', { path })
 }
 
 export function sendChatSurfaceSelectRecentProject(

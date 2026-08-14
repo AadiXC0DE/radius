@@ -1141,6 +1141,43 @@ test('codex app-server notifications normalize directly to canonical Sol events'
   assert.equal((webPayload?.tool as { protocol?: string } | undefined)?.protocol, 'web')
 })
 
+test('codex turn diffs create a synthetic file tool when dynamic tools made the edits', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-turn-diff')
+  const diff = [
+    'diff --git a/src/app.ts b/src/app.ts',
+    '--- a/src/app.ts',
+    '+++ b/src/app.ts',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+    'diff --git a/src/new.ts b/src/new.ts',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/src/new.ts',
+    '@@ -0,0 +1,2 @@',
+    '+one',
+    '+two',
+  ].join('\n')
+
+  const events = normalizer.normalize({
+    method: 'turn/diff/updated',
+    params: { threadId: 'thread-1', turnId: 'turn-1', diff },
+  })
+
+  assert.deepEqual(events.map((event) => event.kind), [
+    'file.patch.updated',
+    'file.patch.updated',
+  ])
+  assert.deepEqual(events.map((event) => ({
+    toolId: event.payload.toolId,
+    snapshotScope: event.payload.snapshotScope,
+    path: (event.payload.file as { path?: string } | undefined)?.path,
+  })), [
+    { toolId: 'codex-turn-diff-turn-1', snapshotScope: 'turn', path: 'src/app.ts' },
+    { toolId: 'codex-turn-diff-turn-1', snapshotScope: 'turn', path: 'src/new.ts' },
+  ])
+})
+
 test('codex final plan item carries an after-turn review proposal', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-plan', 'request-plan')
   const [event] = normalizer.normalize({

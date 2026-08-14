@@ -87,6 +87,9 @@ interface NewtabCommandCallbacks {
   onAttachFiles: (request: { browserTabId: number }) => void
   onAttachProject: (request: { browserTabId: number }) => void
   onRemoveProject: (request: { browserTabId: number }) => void
+  onArchiveRecentProject: (request: { browserTabId: number; path: string }) => void
+  onRestoreArchivedProject: (request: { browserTabId: number; path: string }) => void
+  onDeleteArchivedProject: (request: { browserTabId: number; path: string }) => void
   onSelectRecentProject: (request: {
     browserTabId: number
     path: string
@@ -278,6 +281,9 @@ const PAGE_MESSAGE_CHANNELS = [
   'chat:terminal-focus-changed',
   'chat:attach-project',
   'chat:remove-project',
+  'chat:archive-recent-project',
+  'chat:restore-archived-project',
+  'chat:delete-archived-project',
   'chat:select-recent-project',
   'newtab:open-url',
   'newtab:open-url-in-tab',
@@ -290,6 +296,9 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:attach-files',
   'newtab:attach-project',
   'newtab:remove-project',
+  'newtab:archive-recent-project',
+  'newtab:restore-archived-project',
+  'newtab:delete-archived-project',
   'newtab:select-recent-project',
   'newtab:default-browser-status-request',
   'newtab:set-default-browser',
@@ -318,6 +327,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onAttachFiles,
     onAttachProject,
     onRemoveProject,
+    onArchiveRecentProject,
+    onRestoreArchivedProject,
+    onDeleteArchivedProject,
     onSelectRecentProject,
     onDefaultBrowserStatusRequest,
     onSetDefaultBrowser,
@@ -472,6 +484,35 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   const handleRemoveProject = dedupedTabIdHandler('newtab:remove-project', onRemoveProject)
   const handleChatRemoveProject = dedupedTabIdHandler('chat:remove-project', onRemoveProject)
 
+  const handleArchiveRecentProject = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const path = String(payload?.path || '').trim()
+    if (!path) return
+    const eventPayload = { path }
+    const duplicate = shouldSkipDuplicateMessage('newtab:archive-recent-project', eventPayload)
+    if (duplicate) return
+    onArchiveRecentProject({ browserTabId: activeWebContents.id, path })
+  }
+
+  const pathActionHandler = (
+    channel: PageMessageChannel,
+    action: (request: { browserTabId: number; path: string }) => void,
+  ) => (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const path = String(payload?.path || '').trim()
+    if (!path || shouldSkipDuplicateMessage(channel, { path })) return
+    action({ browserTabId: activeWebContents.id, path })
+  }
+
+  const handleRestoreArchivedProject = pathActionHandler(
+    'newtab:restore-archived-project',
+    onRestoreArchivedProject,
+  )
+  const handleDeleteArchivedProject = pathActionHandler(
+    'newtab:delete-archived-project',
+    onDeleteArchivedProject,
+  )
+
   const handleSelectRecentProject = (rawPayload: unknown) => {
     const payload = toPageMessagePayload(rawPayload)
     const path = String(payload?.path || '').trim()
@@ -619,6 +660,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'chat:terminal-focus-changed': handleTerminalFocusChanged,
     'chat:attach-project': handleChatAttachProject,
     'chat:remove-project': handleChatRemoveProject,
+    'chat:archive-recent-project': handleArchiveRecentProject,
+    'chat:restore-archived-project': handleRestoreArchivedProject,
+    'chat:delete-archived-project': handleDeleteArchivedProject,
     'chat:select-recent-project': handleSelectRecentProject,
     'newtab:open-url': handleOpenUrl,
     'newtab:open-url-in-tab': handleOpenUrlInTab,
@@ -631,6 +675,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:attach-files': handleAttachFiles,
     'newtab:attach-project': handleAttachProject,
     'newtab:remove-project': handleRemoveProject,
+    'newtab:archive-recent-project': handleArchiveRecentProject,
+    'newtab:restore-archived-project': handleRestoreArchivedProject,
+    'newtab:delete-archived-project': handleDeleteArchivedProject,
     'newtab:select-recent-project': handleSelectRecentProject,
     'newtab:default-browser-status-request': handleDefaultBrowserStatusRequest,
     'newtab:set-default-browser': handleSetDefaultBrowser,

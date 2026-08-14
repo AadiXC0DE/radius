@@ -1,6 +1,7 @@
 import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
 
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import { updateSolWorktreeBranch } from '@main/features/worktrees/worktree-service'
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
@@ -71,6 +72,16 @@ let changeBroadcasterRegistered = false
 const HEIGHT_TRACE_FILE = '/tmp/sol-project-git-height-trace.jsonl'
 const DIFF_RESTORE_DEBUG_ENABLED = !app.isPackaged
 
+function syncWorktreeBranch(response: ProjectGitStatusResponse): ProjectGitStatusResponse {
+  if (response.success) {
+    updateSolWorktreeBranch({
+      rootPath: response.projectPath,
+      branch: response.currentBranch,
+    })
+  }
+  return response
+}
+
 function logDiffRestoreDebug(event: string, details: Record<string, unknown> = {}): void {
   if (!DIFF_RESTORE_DEBUG_ENABLED) return
   console.info('[project-git:diff-restore-main]', event, details)
@@ -89,8 +100,8 @@ export function registerProjectGitHandlers(): void {
 
   ipcMain.handle(
     PROJECT_GIT_STATUS_CHANNEL,
-    (_event, request: ProjectGitStatusRequest): Promise<ProjectGitStatusResponse> =>
-      getProjectGitStatus(request?.projectPath ?? ''),
+    async (_event, request: ProjectGitStatusRequest): Promise<ProjectGitStatusResponse> =>
+      syncWorktreeBranch(await getProjectGitStatus(request?.projectPath ?? '')),
   )
   ipcMain.handle(
     PROJECT_GIT_BRANCH_DIFF_CHANNEL,
@@ -203,26 +214,31 @@ export function registerProjectGitHandlers(): void {
   )
   ipcMain.handle(
     PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
-    (_event, request: ProjectGitCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
-      checkoutProjectBranch(request?.projectPath ?? '', request?.branchName ?? '', {
-        stashUncommitted: request?.stashUncommitted === true,
-      }),
+    async (_event, request: ProjectGitCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
+      syncWorktreeBranch(await checkoutProjectBranch(
+        request?.projectPath ?? '',
+        request?.branchName ?? '',
+        { stashUncommitted: request?.stashUncommitted === true },
+      )),
   )
   ipcMain.handle(
     PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
-    (_event, request: ProjectGitCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
-      createAndCheckoutProjectBranch(request?.projectPath ?? '', request?.branchName ?? ''),
+    async (_event, request: ProjectGitCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
+      syncWorktreeBranch(await createAndCheckoutProjectBranch(
+        request?.projectPath ?? '',
+        request?.branchName ?? '',
+      )),
   )
   ipcMain.handle(
     PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
-    (_event, request: ProjectGitCommitAndCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
-      commitAndCheckoutProjectBranch(
+    async (_event, request: ProjectGitCommitAndCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
+      syncWorktreeBranch(await commitAndCheckoutProjectBranch(
         request?.projectPath ?? '',
         request?.branchName ?? '',
         request?.message ?? '',
         request?.paths ?? [],
         { includeUnstaged: request?.includeUnstaged !== false },
-      ),
+      )),
   )
 }
 

@@ -789,8 +789,11 @@ export class CodexCanonicalEventNormalizer {
     if (method === 'turn/diff/updated') {
       const diff = stringField(params.diff)
       const turnId = stringField(params.turnId) || this.runId
-      const toolId = this.activeFileToolIdByTurnId.get(turnId)
-      if (!toolId) return []
+      // Dynamic/custom tools can mutate the workspace without producing a
+      // native fileChange item. Give those turn-level diffs a stable synthetic
+      // edit tool so the completed transcript can still render review actions.
+      const toolId = this.activeFileToolIdByTurnId.get(turnId) ?? `codex-turn-diff-${turnId}`
+      this.activeFileToolIdByTurnId.set(turnId, toolId)
       return this.filePatchEvents(
         toolId,
         splitTurnDiff(diff).map(normalizeFileChangeForDisplay),

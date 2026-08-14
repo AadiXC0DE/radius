@@ -36,12 +36,16 @@ import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
   sendNewtabSetDefaultBrowser,
+  type NewtabArchivedProject,
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
 import {
   sendChatSurfaceAttachProject,
+  sendChatSurfaceArchiveRecentProject,
+  sendChatSurfaceDeleteArchivedProject,
   sendChatSurfaceOpenUrlInSplit,
   sendChatSurfaceRemoveProject,
+  sendChatSurfaceRestoreArchivedProject,
   sendChatSurfaceSelectRecentProject,
   sendChatSurfaceTerminalFocusChanged,
 } from '@shared/internal-pages/chat-surface-commands'
@@ -183,6 +187,10 @@ import {
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { ProjectDropdown } from '../newtab/components/project-dropdown'
+import {
+  ArchiveWorktreeConfirmationModal,
+  DeleteArchivedWorktreeConfirmationModal,
+} from '../newtab/components/archive-worktree-confirmation-modal'
 import { ProjectGitBranchMenuPortal } from '../newtab/components/project-git-branch-menu-portal'
 import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
 import { SolLogoMark } from '../shared/SolLogoMark'
@@ -746,6 +754,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('unknown')
+  const [worktreePendingArchive, setWorktreePendingArchive] =
+    React.useState<NewtabRecentProject | null>(null)
+  const [worktreePendingDelete, setWorktreePendingDelete] =
+    React.useState<NewtabArchivedProject | null>(null)
   const [isStartTransitioning, setIsStartTransitioning] = React.useState(false)
   const [isStartSubmitPending, setIsStartSubmitPending] = React.useState(false)
   const [hostVisibilityState, setHostVisibilityState] =
@@ -1289,6 +1301,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const surfaceGit = snapshot?.surface?.git
   const recentProjects = newtabGlobalSnapshot.recentProjects
+  const archivedProjects = newtabGlobalSnapshot.archivedProjects
   const hasAttachedProject = hasProjectAttachment(projectAttachment)
   const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
     ? null
@@ -1816,6 +1829,41 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     [closeMenu, post, setProjectAttachment],
   )
+
+  const handleRequestArchiveRecentProject = React.useCallback(
+    (project: NewtabRecentProject) => {
+      closeMenu()
+      setWorktreePendingArchive(project)
+    },
+    [closeMenu],
+  )
+
+  const handleConfirmArchiveRecentProject = React.useCallback(() => {
+    if (!worktreePendingArchive) return
+    sendChatSurfaceArchiveRecentProject(post, worktreePendingArchive.path)
+    setWorktreePendingArchive(null)
+  }, [post, worktreePendingArchive])
+
+  const handleRestoreArchivedProject = React.useCallback(
+    (project: NewtabArchivedProject) => {
+      sendChatSurfaceRestoreArchivedProject(post, project.path)
+    },
+    [post],
+  )
+
+  const handleRequestDeleteArchivedProject = React.useCallback(
+    (project: NewtabArchivedProject) => {
+      closeMenu()
+      setWorktreePendingDelete(project)
+    },
+    [closeMenu],
+  )
+
+  const handleConfirmDeleteArchivedProject = React.useCallback(() => {
+    if (!worktreePendingDelete) return
+    sendChatSurfaceDeleteArchivedProject(post, worktreePendingDelete.path)
+    setWorktreePendingDelete(null)
+  }, [post, worktreePendingDelete])
 
   const toggleBranchMenu = React.useCallback(() => {
     refreshBranches()
@@ -3330,10 +3378,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             isOpen={activeMenu === 'project'}
             triggerRef={projectTriggerRef}
             recentProjects={recentProjects}
+            archivedProjects={archivedProjects}
             attachedProjectPath={composerProjectPath}
             attachedProjectLabel={composerProjectLabel}
             menuId="project"
             portalOwnerId={portalOwnerId}
+            onRequestArchiveRecentProject={handleRequestArchiveRecentProject}
+            onRestoreArchivedProject={handleRestoreArchivedProject}
+            onRequestDeleteArchivedProject={handleRequestDeleteArchivedProject}
             onSelectRecentProject={handleSelectRecentProject}
             onPickProject={handleAttachProject}
             onClearAttachedProject={handleRemoveProject}
@@ -3419,6 +3471,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           commitError={commitError}
           onClose={closeBlockedCheckout}
           onCommit={commitAndSwitchBranch}
+        />
+      ) : null}
+
+      {worktreePendingArchive ? (
+        <ArchiveWorktreeConfirmationModal
+          worktreeName={worktreePendingArchive.name}
+          onCancel={() => setWorktreePendingArchive(null)}
+          onConfirm={handleConfirmArchiveRecentProject}
+        />
+      ) : null}
+
+      {worktreePendingDelete ? (
+        <DeleteArchivedWorktreeConfirmationModal
+          worktreeName={worktreePendingDelete.name}
+          onCancel={() => setWorktreePendingDelete(null)}
+          onConfirm={handleConfirmDeleteArchivedProject}
         />
       ) : null}
     </>

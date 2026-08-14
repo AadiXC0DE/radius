@@ -6,6 +6,8 @@ import {
   filterRecentProjects,
   isProjectDropdownInternalTarget,
   nextHighlightedIndex,
+  projectBranchLabel,
+  projectDetailCardPosition,
 } from '../../src/renderer/internal-pages/newtab/components/project-dropdown.helpers.ts'
 
 const SAMPLE_PROJECTS = [
@@ -13,6 +15,54 @@ const SAMPLE_PROJECTS = [
   { path: '/Users/me/Code/sandbox', name: 'sandbox', lastOpened: 2 },
   { path: '/tmp/Other', name: 'Other', lastOpened: 3 },
 ]
+
+test('projectBranchLabel returns the current branch', () => {
+  assert.equal(projectBranchLabel({
+    path: '/Users/me/.sol/worktrees/feature',
+    name: 'feature',
+    lastOpened: 1,
+    kind: 'worktree',
+    branch: 'codex/archive-hover',
+  }), 'codex/archive-hover')
+})
+
+test('projectBranchLabel describes detached worktrees', () => {
+  assert.equal(projectBranchLabel({
+    path: '/Users/me/.sol/worktrees/detached',
+    name: 'detached',
+    lastOpened: 1,
+    kind: 'worktree',
+    branch: null,
+  }), 'Detached HEAD')
+})
+
+test('project detail card prefers the right side of the dropdown', () => {
+  assert.deepEqual(projectDetailCardPosition({
+    rowTop: 200,
+    dropdownLeft: 32,
+    dropdownWidth: 280,
+    cardWidth: 248,
+    cardHeight: 132,
+    gap: 8,
+    viewportWidth: 700,
+    viewportHeight: 600,
+    viewportPadding: 8,
+  }), { left: 320, top: 192, side: 'right' })
+})
+
+test('project detail card falls back to the left near the viewport edge', () => {
+  assert.deepEqual(projectDetailCardPosition({
+    rowTop: 580,
+    dropdownLeft: 400,
+    dropdownWidth: 280,
+    cardWidth: 248,
+    cardHeight: 132,
+    gap: 8,
+    viewportWidth: 700,
+    viewportHeight: 600,
+    viewportPadding: 8,
+  }), { left: 144, top: 460, side: 'left' })
+})
 
 test('filterRecentProjects returns a fresh copy when query is empty', () => {
   const result = filterRecentProjects(SAMPLE_PROJECTS, '')

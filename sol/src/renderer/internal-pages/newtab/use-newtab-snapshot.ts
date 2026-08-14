@@ -75,6 +75,7 @@ export type ProjectAttachmentSource = {
 const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
   skills: [],
   recentProjects: [],
+  archivedProjects: [],
   defaultRuntimeSelection: resolveInitialRuntimeSelection(null, { agentExecutionMode: 'project' }),
   piRuntimeModelOverrides: {},
   agentHarnessRuntimeCatalogs: {},
