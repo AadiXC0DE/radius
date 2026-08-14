@@ -11,9 +11,11 @@ import {
   describeAttachmentKind,
   isImageAttachmentKind,
   isSupportedBrowserShellAttachment,
+  isVideoAttachmentKind,
 } from '@shared/chat/attachment-kinds'
 
 import { randomId } from '../../../shared/lib/random-id.ts'
+import { createVideoThumbnailDataUrl } from './browser-shell-video-thumbnail'
 
 const DB_NAME = 'browser-shell-chat-images'
 const DB_VERSION = 1
@@ -67,6 +69,7 @@ export type BrowserShellImageAttachment = {
   id: string
   file?: File
   previewUrl?: string
+  mediaUrl?: string
   displayTitle?: string
   metadata: BrowserShellImageAttachmentMetadata
   status: 'pending' | 'ready' | 'error'
@@ -136,6 +139,20 @@ function createAttachmentId(): string {
   return randomId('att')
 }
 
+function absolutePathForFile(file: File): string | undefined {
+  const getPathForFile = typeof window === 'undefined'
+    ? undefined
+    : window.browserShell?.getPathForFile
+  if (typeof getPathForFile !== 'function') return undefined
+
+  try {
+    const absolutePath = getPathForFile(file).trim()
+    return absolutePath || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function isSupportedImageFile(file: File): boolean {
   if (file.type && IMAGE_MIME_PATTERN.test(file.type)) {
     return true
@@ -180,10 +197,12 @@ export function createImageAttachmentMetadata(
     originalName: file.name,
     mimeType: file.type,
   })
+  const absolutePath = absolutePathForFile(file)
   return {
     id: createAttachmentId(),
     attachmentKind,
     source,
+    ...(absolutePath ? { absolutePath } : {}),
     originalName: file.name || 'image',
     mimeType: file.type || 'application/octet-stream',
     size: file.size,
@@ -221,9 +240,11 @@ function attachmentHistoryNow(): number {
 }
 
 function snapshotAttachmentForHistory(attachment: BrowserShellImageAttachment): BrowserShellImageAttachment {
-  const { previewUrl: _previewUrl, metadata, ...rest } = attachment
+  const { previewUrl: _previewUrl, mediaUrl, metadata, ...rest } = attachment
+  const reusableMediaUrl = mediaUrl && !mediaUrl.startsWith('blob:') ? mediaUrl : undefined
   return {
     ...rest,
+    ...(reusableMediaUrl ? { mediaUrl: reusableMediaUrl } : {}),
     metadata: { ...metadata },
   }
 }
@@ -234,12 +255,19 @@ function reviveAttachmentFromHistory(snapshot: BrowserShellImageAttachment): Bro
     snapshot.metadata.mimeType,
   )
     ? URL.createObjectURL(snapshot.file)
-    : undefined
+    : snapshot.metadata.thumbnailDataUrl
+  const mediaUrl = snapshot.file && isVideoAttachmentKind(
+    snapshot.metadata.attachmentKind,
+    snapshot.metadata.mimeType,
+  )
+    ? URL.createObjectURL(snapshot.file)
+    : snapshot.mediaUrl
 
   return {
     ...snapshot,
     metadata: { ...snapshot.metadata },
     ...(previewUrl ? { previewUrl } : {}),
+    ...(mediaUrl ? { mediaUrl } : {}),
     status: snapshot.file ? 'pending' : snapshot.status,
   }
 }
@@ -248,7 +276,8 @@ function cleanupAttachmentResources(
   attachment: BrowserShellImageAttachment,
   options: { deleteStored?: boolean } = {},
 ): void {
-  if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+  if (attachment.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(attachment.previewUrl)
+  if (attachment.mediaUrl?.startsWith('blob:')) URL.revokeObjectURL(attachment.mediaUrl)
   if (options.deleteStored === true) {
     void deleteStoredImageAttachment(attachment.id)
   }
@@ -470,6 +499,12 @@ export async function materializeImageAttachmentsForSend(
   const attachments = await Promise.all(
     imageAttachments.map(async (attachment) => {
       if (!attachment.file) return attachment.metadata
+      if (
+        attachment.metadata.absolutePath
+        && !isImageAttachmentKind(attachment.metadata.attachmentKind, attachment.metadata.mimeType)
+      ) {
+        return attachment.metadata
+      }
       const dataUrl = await blobToDataUrl(attachment.file, attachment.metadata.mimeType)
         .catch((error) => {
           debugImageAttachments('failed to materialize attachment for send', {
@@ -502,6 +537,21 @@ export async function materializeReadyImageAttachments(
   readyAttachments: BrowserShellImageAttachment[],
 ): Promise<ChatAttachment[]> {
   return materializeImageAttachmentsForSend(readyAttachments)
+}
+
+async function resolveVideoMediaUrl(
+  metadata: BrowserShellImageAttachmentMetadata,
+  file?: File,
+): Promise<string | undefined> {
+  if (!isVideoAttachmentKind(metadata.attachmentKind, metadata.mimeType)) return undefined
+  if (file) return URL.createObjectURL(file)
+
+  const path = metadata.materializedPath ?? metadata.absolutePath
+  if (!path || typeof window === 'undefined' || typeof window.browserShell?.readTextFile !== 'function') {
+    return undefined
+  }
+  const response = await window.browserShell.readTextFile({ path }).catch(() => null)
+  return response?.success && response.previewKind === 'video' ? response.previewUrl : undefined
 }
 
 async function restoreImageAttachment(
@@ -541,7 +591,8 @@ async function restoreImageAttachment(
     : undefined
   const previewUrl = file && isImageAttachmentKind(metadata.attachmentKind, metadata.mimeType)
     ? URL.createObjectURL(file)
-    : undefined
+    : metadata.thumbnailDataUrl
+  const mediaUrl = await resolveVideoMediaUrl(metadata, file)
   const displayTitle = blob && metadata.source === 'paste' && metadata.attachmentKind === 'text'
     ? createPastedTextAttachmentTitle(await blob.slice(0, 2048).text())
     : undefined
@@ -550,6 +601,7 @@ async function restoreImageAttachment(
     id,
     ...(file ? { file } : {}),
     ...(previewUrl ? { previewUrl } : {}),
+    ...(mediaUrl ? { mediaUrl } : {}),
     ...(displayTitle ? { displayTitle } : {}),
     metadata,
     status: 'ready',
@@ -576,7 +628,7 @@ export function useBrowserShellImageAttachments() {
   React.useEffect(() => {
     return () => {
       latestAttachmentsRef.current.forEach((attachment) => {
-        if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+        cleanupAttachmentResources(attachment)
       })
     }
   }, [])
@@ -604,6 +656,20 @@ export function useBrowserShellImageAttachments() {
 
   const persistAttachmentFile = React.useCallback((attachment: BrowserShellImageAttachment) => {
     if (!attachment.file) return
+    if (
+      attachment.metadata.absolutePath
+      && !isImageAttachmentKind(attachment.metadata.attachmentKind, attachment.metadata.mimeType)
+    ) {
+      // Native files remain available at their original path. Avoid copying
+      // potentially large recordings and documents into the renderer's
+      // IndexedDB preview cache just to mark the composer item ready.
+      setAttachments((current) =>
+        current.map((item) =>
+          item.id === attachment.id ? { ...item, status: 'ready' } : item,
+        ),
+      )
+      return
+    }
     storeImageAttachment(attachment.file, attachment.metadata)
       .then(() => {
         debugImageAttachments('stored attachment', {
@@ -640,6 +706,27 @@ export function useBrowserShellImageAttachments() {
       })
   }, [])
 
+  const generateVideoThumbnail = React.useCallback((attachment: BrowserShellImageAttachment) => {
+    if (
+      !attachment.file
+      || !isVideoAttachmentKind(attachment.metadata.attachmentKind, attachment.metadata.mimeType)
+    ) {
+      return
+    }
+    void createVideoThumbnailDataUrl(attachment.file).then((thumbnailDataUrl) => {
+      if (!thumbnailDataUrl) return
+      setAttachments((current) => current.map((item) => (
+        item.id === attachment.id
+          ? {
+              ...item,
+              previewUrl: thumbnailDataUrl,
+              metadata: { ...item.metadata, thumbnailDataUrl },
+            }
+          : item
+      )))
+    })
+  }, [])
+
   const removeHistoryItems = React.useCallback((items: AttachmentHistoryItem[]) => {
     const ids = new Set(items.map((item) => item.attachment.id))
     latestAttachmentsRef.current
@@ -669,7 +756,8 @@ export function useBrowserShellImageAttachments() {
       return next
     })
     revivedItems.forEach((item) => persistAttachmentFile(item.attachment))
-  }, [persistAttachmentFile])
+    revivedItems.forEach((item) => generateVideoThumbnail(item.attachment))
+  }, [generateVideoThumbnail, persistAttachmentFile])
 
   const undoAttachmentChange = React.useCallback((): boolean => {
     const entry = undoStackRef.current.pop()
@@ -726,11 +814,15 @@ export function useBrowserShellImageAttachments() {
       const previewUrl = isImageAttachmentKind(metadata.attachmentKind, metadata.mimeType)
         ? URL.createObjectURL(file)
         : undefined
+      const mediaUrl = isVideoAttachmentKind(metadata.attachmentKind, metadata.mimeType)
+        ? URL.createObjectURL(file)
+        : undefined
       const displayTitle = getDisplayTitle?.(file)
       return {
         id: metadata.id,
         file,
         ...(previewUrl ? { previewUrl } : {}),
+        ...(mediaUrl ? { mediaUrl } : {}),
         ...(displayTitle ? { displayTitle } : {}),
         metadata,
         status: 'pending' as const,
@@ -747,7 +839,8 @@ export function useBrowserShellImageAttachments() {
     setAttachments((current) => [...current, ...nextAttachments])
 
     nextAttachments.forEach(persistAttachmentFile)
-  }, [persistAttachmentFile, recordAttachmentHistory])
+    nextAttachments.forEach(generateVideoThumbnail)
+  }, [generateVideoThumbnail, persistAttachmentFile, recordAttachmentHistory])
 
   const addPastedText = React.useCallback((text: string): boolean => {
     if (!shouldAttachPastedTextAsFile(text)) return false
@@ -818,7 +911,7 @@ export function useBrowserShellImageAttachments() {
       const uniqueAttachments: BrowserShellImageAttachment[] = []
       for (const attachment of restoredAttachments) {
         if (existingIds.has(attachment.id)) {
-          if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+          cleanupAttachmentResources(attachment)
           continue
         }
         uniqueAttachments.push(attachment)
@@ -934,12 +1027,21 @@ export function useBrowserShellImageAttachments() {
           attachment.metadata.attachmentKind,
           attachment.metadata.mimeType,
         )
+        const isVideo = isVideoAttachmentKind(
+          attachment.metadata.attachmentKind,
+          attachment.metadata.mimeType,
+        )
         const isPastedText = attachment.metadata.source === 'paste'
           && attachment.metadata.attachmentKind === 'text'
         return {
           id: attachment.id,
-          kind: isImage ? 'image' as const : 'file' as const,
+          kind: isImage
+            ? 'image' as const
+            : isVideo && attachment.previewUrl
+              ? 'video' as const
+              : 'file' as const,
           previewUrl: attachment.previewUrl,
+          mediaUrl: attachment.mediaUrl,
           alt: attachment.metadata.originalName,
           title: attachment.displayTitle ?? attachment.metadata.originalName,
           subtitle: isPastedText ? 'Pasted text' : describeAttachmentKind(attachment.metadata.attachmentKind),

@@ -162,6 +162,7 @@ export function isChatAttachmentPayload(item: unknown): item is ChatAttachment {
     && (candidate.mimeType === undefined || typeof candidate.mimeType === 'string')
     && (candidate.size === undefined || typeof candidate.size === 'number')
     && (candidate.createdAt === undefined || typeof candidate.createdAt === 'number')
+    && (candidate.thumbnailDataUrl === undefined || typeof candidate.thumbnailDataUrl === 'string')
     && (candidate.dataUrl === undefined || typeof candidate.dataUrl === 'string')
   )
 }

@@ -1,16 +1,19 @@
 'use client';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, Video, X } from 'lucide-react';
 import { ImagePreviewModal } from './ImagePreviewModal';
-export function ImagePreviewCard({ src, alt = 'Image attachment preview', onRemove, warningText, }) {
+export function ImagePreviewCard({ src, alt = 'Image attachment preview', mediaKind = 'image', mediaSrc, onRemove, warningText, }) {
     const [isModalOpen, setIsModalOpen] = React.useState(false);
     const [showTooltip, setShowTooltip] = React.useState(false);
     const [tooltipPos, setTooltipPos] = React.useState(null);
     const imageRef = React.useRef(null);
     const hoverTimeoutRef = React.useRef(null);
     const displayTitle = alt && alt !== 'Image attachment preview' ? alt : 'Screenshot';
-    const displaySubtitle = warningText ? 'Image attachment unavailable for current model' : 'Image attachment';
+    const isVideo = mediaKind === 'video';
+    const displaySubtitle = warningText
+        ? `${isVideo ? 'Video' : 'Image'} attachment unavailable for current model`
+        : `${isVideo ? 'Video' : 'Image'} attachment`;
     const handleMouseEnter = () => {
         if (!warningText)
             return;
@@ -47,6 +50,11 @@ export function ImagePreviewCard({ src, alt = 'Image attachment preview', onRemo
       <div className="group/reference relative flex max-w-[220px] shrink-0 items-center gap-3 rounded-2xl bg-neutral-100 px-3 py-2 text-left shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:bg-neutral-800 dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]">
         <button type="button" ref={imageRef} className="relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center overflow-visible rounded-xl bg-white shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:bg-neutral-900" onClick={() => setIsModalOpen(true)} onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave} aria-label={`Preview ${displayTitle}`}>
           <img src={src} alt={alt} className="h-full w-full rounded-xl object-cover" draggable={false}/>
+          {isVideo && !warningText ? (<span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/15" aria-hidden="true">
+              <span className="flex size-5 items-center justify-center rounded-full bg-black/65 text-white shadow-sm ring-1 ring-white/25">
+                <Video className="size-3" strokeWidth={2.2}/>
+              </span>
+            </span>) : null}
           {warningText ? (<div className="absolute inset-0 flex items-center justify-center rounded-xl bg-neutral-600/70">
               <AlertTriangle className="h-4 w-4 text-white"/>
             </div>) : null}
@@ -75,6 +83,6 @@ export function ImagePreviewCard({ src, alt = 'Image attachment preview', onRemo
           </button>) : null}
       </div>
 
-      <ImagePreviewModal open={isModalOpen} src={src} alt={alt} onClose={() => setIsModalOpen(false)}/>
+      <ImagePreviewModal open={isModalOpen} src={src} alt={alt} mediaKind={mediaKind} mediaSrc={mediaSrc} onClose={() => setIsModalOpen(false)}/>
     </>);
 }

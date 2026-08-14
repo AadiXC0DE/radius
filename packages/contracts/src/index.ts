@@ -42,6 +42,7 @@ export type {
 
 export type ChatAttachmentKind =
   | 'image'
+  | 'video'
   | 'pdf'
   | 'text'
   | 'code'
@@ -75,6 +76,8 @@ export interface ChatAttachment {
   size?: number
   createdAt?: number
   extraction?: ChatAttachmentExtraction
+  /** Small persisted still used to preview video attachments in chat surfaces. */
+  thumbnailDataUrl?: string
   /** Transient browser-shell payload used only for the current outbound request. */
   dataUrl?: string
 }

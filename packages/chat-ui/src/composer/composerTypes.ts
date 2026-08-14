@@ -86,9 +86,10 @@ export type ChatInputContextUsageFeature = {
 
 export type ChatInputAttachmentItem = {
   id: string
-  kind?: 'image' | 'file' | 'page' | 'quote'
+  kind?: 'image' | 'video' | 'file' | 'page' | 'quote'
   countsForSubmit?: boolean
   previewUrl?: string
+  mediaUrl?: string
   alt?: string
   warningText?: string
   title?: string

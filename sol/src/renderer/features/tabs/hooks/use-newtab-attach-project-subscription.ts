@@ -71,9 +71,15 @@ export function useNewtabAttachProjectSubscription(
           : []
         const webContents = resolveWebContents(browserTabId)
         if (webContents) {
+          // `attachments` contains every supported picked file (including
+          // images); the legacy image-only field is only a compatibility
+          // fallback for older main-process responses.
+          const attachments = result.success
+            ? result.attachments ?? result.imageAttachments ?? []
+            : []
           await applyFileAttachmentToNewtabPage(webContents, {
             fileNames,
-            imageAttachments: result.success ? result.imageAttachments ?? [] : [],
+            imageAttachments: attachments,
           })
         }
       })

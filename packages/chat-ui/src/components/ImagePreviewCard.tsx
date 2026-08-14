@@ -2,13 +2,15 @@
 
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, X } from 'lucide-react'
+import { AlertTriangle, Video, X } from 'lucide-react'
 
 import { ImagePreviewModal } from './ImagePreviewModal'
 
 type ImagePreviewCardProps = {
   src: string
   alt?: string
+  mediaKind?: 'image' | 'video'
+  mediaSrc?: string
   onRemove?: () => void
   warningText?: string
 }
@@ -16,6 +18,8 @@ type ImagePreviewCardProps = {
 export function ImagePreviewCard({
   src,
   alt = 'Image attachment preview',
+  mediaKind = 'image',
+  mediaSrc,
   onRemove,
   warningText,
 }: ImagePreviewCardProps) {
@@ -25,7 +29,10 @@ export function ImagePreviewCard({
   const imageRef = React.useRef<HTMLButtonElement>(null)
   const hoverTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const displayTitle = alt && alt !== 'Image attachment preview' ? alt : 'Screenshot'
-  const displaySubtitle = warningText ? 'Image attachment unavailable for current model' : 'Image attachment'
+  const isVideo = mediaKind === 'video'
+  const displaySubtitle = warningText
+    ? `${isVideo ? 'Video' : 'Image'} attachment unavailable for current model`
+    : `${isVideo ? 'Video' : 'Image'} attachment`
 
   const handleMouseEnter = () => {
     if (!warningText) return
@@ -78,6 +85,13 @@ export function ImagePreviewCard({
           aria-label={`Preview ${displayTitle}`}
         >
           <img src={src} alt={alt} className="h-full w-full rounded-xl object-cover" draggable={false} />
+          {isVideo && !warningText ? (
+            <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/15" aria-hidden="true">
+              <span className="flex size-5 items-center justify-center rounded-full bg-black/65 text-white shadow-sm ring-1 ring-white/25">
+                <Video className="size-3" strokeWidth={2.2} />
+              </span>
+            </span>
+          ) : null}
           {warningText ? (
             <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-neutral-600/70">
               <AlertTriangle className="h-4 w-4 text-white" />
@@ -128,6 +142,8 @@ export function ImagePreviewCard({
         open={isModalOpen}
         src={src}
         alt={alt}
+        mediaKind={mediaKind}
+        mediaSrc={mediaSrc}
         onClose={() => setIsModalOpen(false)}
       />
     </>

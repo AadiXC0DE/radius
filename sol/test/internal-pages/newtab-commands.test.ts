@@ -53,6 +53,10 @@ const newtabStartChatSubscriptionPath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-newtab-start-chat-subscription.ts',
 )
+const newtabAttachFilesSubscriptionPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/hooks/use-newtab-attach-project-subscription.ts',
+)
 const chatTabRoutingPath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-chat-tab-routing.ts',
@@ -380,7 +384,7 @@ test('newtab start-chat can carry selected skill mention contexts', () => {
   ])
 })
 
-test('newtab start-chat carries image attachments through the typed bridge only', () => {
+test('newtab start-chat carries path-backed recordings through the typed bridge only', () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
@@ -403,12 +407,13 @@ test('newtab start-chat carries image attachments through the typed bridge only'
       undefined,
       undefined,
       [{
-        id: 'picked-image-1',
-        originalName: 'screenshot.png',
-        mimeType: 'image/png',
-        size: 12,
+        id: 'picked-file-1',
+        attachmentKind: 'video',
+        absolutePath: '/tmp/recording.mov',
+        originalName: 'recording.mov',
+        mimeType: 'video/quicktime',
+        size: 120_000_000,
         createdAt: 123,
-        dataUrl: 'data:image/png;base64,abc',
       }],
     )
   } finally {
@@ -421,24 +426,26 @@ test('newtab start-chat carries image attachments through the typed bridge only'
       payload: {
         prompt: 'inspect this',
         imageAttachments: [{
-          id: 'picked-image-1',
-          originalName: 'screenshot.png',
-          mimeType: 'image/png',
-          size: 12,
+          id: 'picked-file-1',
+          attachmentKind: 'video',
+          absolutePath: '/tmp/recording.mov',
+          originalName: 'recording.mov',
+          mimeType: 'video/quicktime',
+          size: 120_000_000,
           createdAt: 123,
-          dataUrl: 'data:image/png;base64,abc',
         }],
       },
     },
   ])
   assert.match(hash, /^start-chat-\d+\?prompt=inspect\+this$/)
-  assert.doesNotMatch(hash, /data:image/, 'hash fallback must not carry large image payloads')
+  assert.doesNotMatch(hash, /recording/, 'hash fallback must not carry native attachment payloads')
 })
 
-test('newtab image attachments flow from picker and drop into the seeded chat send', async () => {
+test('newtab file attachments flow from picker and drop into the seeded chat send', async () => {
   const newtabPageSource = await readFile(newtabPagePath, 'utf8')
   const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
   const subscriptionSource = await readFile(newtabStartChatSubscriptionPath, 'utf8')
+  const attachFilesSubscriptionSource = await readFile(newtabAttachFilesSubscriptionPath, 'utf8')
   const routingSource = await readFile(chatTabRoutingPath, 'utf8')
   const chatHostSource = await readFile(chatHostPath, 'utf8')
   const pendingSeedDispatchSource = await readFile(pendingSeedDispatchPath, 'utf8')
@@ -454,12 +461,22 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
   assert.match(
     newtabPageSource,
     /createAttachedFilesFromImageAttachments/,
-    'file-picker responses should restore image cards with payloads on internal newtab',
+    'file-picker responses should restore attachment cards with payloads on internal newtab',
   )
   assert.match(
     newtabPageSource,
-    /readFileAsDataUrl/,
-    'dropped images on internal newtab should become outbound data URLs',
+    /createImageAttachmentMetadata\(file, 'drop'\)/,
+    'dropped files should preserve their native path and classified attachment kind',
+  )
+  assert.match(
+    newtabPageSource,
+    /Array\.from\(fileList\)\.filter\(isSupportedAttachmentFile\)/,
+    'newtab drops should accept every supported attachment type, including recordings',
+  )
+  assert.match(
+    attachFilesSubscriptionSource,
+    /result\.attachments \?\? result\.imageAttachments \?\? \[\]/,
+    'the native picker should prefer the generic attachment collection over the legacy image-only field',
   )
   assert.match(
     newtabPageSource,
@@ -792,7 +809,7 @@ test('internal-page commands subscribe per tab and split from the emitting tab',
   )
   assert.match(
     runtimeSource,
-    /const requestedAnchorTabId[\s\S]*const anchorTabId = requestedAnchorTabId[\s\S]*const anchor = anchorTabId === null[\s\S]*manager\.splitWithNewTab\(anchor, splitUrl, \{ active: true, direction \}\)/,
+    /const requestedAnchorTabId[\s\S]*const anchorTabId = requestedAnchorTabId[\s\S]*const anchor = anchorTabId === null[\s\S]*workspaceModel\.splitWithNewTab\(anchor\.id, splitUrl, \{[\s\S]*direction,[\s\S]*activeTab: 'created'/,
     'splitTabWithUrl should pass the requested anchor into the native split creation path',
   )
 })

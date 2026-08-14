@@ -25,6 +25,13 @@ const CHAT_IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
 }
 
 const CHAT_FILE_MIME_BY_EXTENSION: Record<string, string> = {
+  '.m4v': 'video/x-m4v',
+  '.mkv': 'video/x-matroska',
+  '.mov': 'video/quicktime',
+  '.mp4': 'video/mp4',
+  '.mpeg': 'video/mpeg',
+  '.mpg': 'video/mpeg',
+  '.webm': 'video/webm',
   '.pdf': 'application/pdf',
   '.txt': 'text/plain',
   '.md': 'text/markdown',
@@ -51,10 +58,27 @@ const MAX_READ_IMAGE_BYTES = 50 * 1024 * 1024
 // (Claude recommends ≤1568px), so nothing the model can use is lost at 2048.
 const MAX_IMAGE_EDGE_PX = 2048
 const DOWNSCALE_JPEG_QUALITY = 82
+const VIDEO_THUMBNAIL_SIZE_PX = 320
+const VIDEO_THUMBNAIL_JPEG_QUALITY = 78
 
 interface PreparedImageData {
   mimeType: string
   bytes: Buffer
+}
+
+async function createVideoThumbnailDataUrl(filePath: string): Promise<string | undefined> {
+  try {
+    const thumbnail = await nativeImage.createThumbnailFromPath(filePath, {
+      width: VIDEO_THUMBNAIL_SIZE_PX,
+      height: VIDEO_THUMBNAIL_SIZE_PX,
+    })
+    if (thumbnail.isEmpty()) return undefined
+    const bytes = thumbnail.toJPEG(VIDEO_THUMBNAIL_JPEG_QUALITY)
+    return bytes.length > 0 ? `data:image/jpeg;base64,${bytes.toString('base64')}` : undefined
+  } catch (error) {
+    console.warn('[browser-shell] failed to create video attachment thumbnail', filePath, error)
+    return undefined
+  }
 }
 
 /**
@@ -111,6 +135,9 @@ export async function createChatFileAttachmentFromPath(filePath: string): Promis
 
   try {
     const fileStats = await stat(filePath)
+    const thumbnailDataUrl = attachmentKind === 'video'
+      ? await createVideoThumbnailDataUrl(filePath)
+      : undefined
     return {
       id: `picked-file-${randomUUID()}`,
       attachmentKind,
@@ -120,6 +147,7 @@ export async function createChatFileAttachmentFromPath(filePath: string): Promis
       mimeType,
       size: fileStats.size,
       createdAt: Math.round(fileStats.mtimeMs),
+      ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
     }
   } catch (error) {
     console.warn('[browser-shell] failed to prepare picked file attachment', filePath, error)

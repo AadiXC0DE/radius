@@ -5,6 +5,7 @@ export const BROWSER_SHELL_READ_TEXT_FILE_CHANNEL = 'browser-shell:files:read-te
 export const BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL = 'browser-shell:files:list-workspace-files'
 export const BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES = 1024 * 1024
 export const BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES = 64 * 1024 * 1024
+export const BROWSER_SHELL_VIDEO_PREVIEW_MAX_BYTES = 8 * 1024 * 1024 * 1024
 export const BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES = 10_000
 
 export type BrowserShellFilePreviewMediaKind = 'image' | 'pdf' | 'video'
@@ -26,8 +27,11 @@ const BROWSER_SHELL_FILE_PREVIEW_MEDIA_BY_EXTENSION: Readonly<Record<string, Bro
   '.svg': { kind: 'image', mimeType: 'image/svg+xml' },
   '.webp': { kind: 'image', mimeType: 'image/webp' },
   '.m4v': { kind: 'video', mimeType: 'video/mp4' },
+  '.mkv': { kind: 'video', mimeType: 'video/x-matroska' },
   '.mov': { kind: 'video', mimeType: 'video/quicktime' },
   '.mp4': { kind: 'video', mimeType: 'video/mp4' },
+  '.mpeg': { kind: 'video', mimeType: 'video/mpeg' },
+  '.mpg': { kind: 'video', mimeType: 'video/mpeg' },
   '.ogv': { kind: 'video', mimeType: 'video/ogg' },
   '.webm': { kind: 'video', mimeType: 'video/webm' },
 }

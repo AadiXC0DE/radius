@@ -28,6 +28,11 @@ import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/i
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import {
+  createImageAttachmentMetadata,
+  isSupportedAttachmentFile,
+} from '@renderer/features/chat/input/browser-shell-image-attachments'
+import { createVideoThumbnailDataUrl } from '@renderer/features/chat/input/browser-shell-video-thumbnail'
+import {
   createSkillSlashCommandSuggestion,
   isBrowserShellSkillSuggestionSendBlocked,
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
@@ -132,6 +137,8 @@ type NewtabAttachedFile = {
   name: string
   previewUrl?: string
   previewObjectUrl?: boolean
+  mediaUrl?: string
+  mediaObjectUrl?: boolean
   imageAttachment?: ChatAttachment
 }
 
@@ -176,10 +183,6 @@ function getProjectLabel(projectPath: string): string {
   return normalized.split(/[\\/]/).pop() || projectPath
 }
 
-function isImageAttachmentFile(file: File): boolean {
-  return file.type.startsWith('image/') || /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(file.name)
-}
-
 function createAttachedFilesFromNames(fileNames: string[]): NewtabAttachedFile[] {
   return fileNames
     .filter((fileName) => fileName.length > 0)
@@ -204,33 +207,47 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
-async function createDroppedImageAttachment(file: File): Promise<ChatAttachment | null> {
+async function createDroppedAttachment(file: File): Promise<ChatAttachment | null> {
   try {
+    const metadata = createImageAttachmentMetadata(file, 'drop')
+    if (metadata.attachmentKind === 'video') {
+      const thumbnailDataUrl = await createVideoThumbnailDataUrl(file)
+      return {
+        ...metadata,
+        ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
+      }
+    }
+    if (metadata.absolutePath && metadata.attachmentKind !== 'image') {
+      return metadata
+    }
     return {
-      id: createAttachedFileId(),
-      originalName: file.name || 'image',
-      mimeType: file.type || 'application/octet-stream',
-      size: file.size,
-      createdAt: file.lastModified || Date.now(),
+      ...metadata,
       dataUrl: await readFileAsDataUrl(file),
     }
   } catch (error) {
-    console.warn('[newtab] failed to read dropped image attachment', file.name, error)
+    console.warn('[newtab] failed to prepare dropped attachment', file.name, error)
     return null
   }
 }
 
 async function createAttachedFilesFromDrop(fileList: FileList): Promise<NewtabAttachedFile[]> {
-  const imageFiles = Array.from(fileList).filter(isImageAttachmentFile)
+  const supportedFiles = Array.from(fileList).filter(isSupportedAttachmentFile)
   const attachments = await Promise.all(
-    imageFiles.map(async (file) => {
-      const imageAttachment = await createDroppedImageAttachment(file)
+    supportedFiles.map(async (file) => {
+      const imageAttachment = await createDroppedAttachment(file)
       if (!imageAttachment) return null
+      const isImage = imageAttachment.attachmentKind === 'image'
+      const isVideo = imageAttachment.attachmentKind === 'video'
+      const thumbnailDataUrl = imageAttachment.thumbnailDataUrl
+      const mediaUrl = isVideo ? URL.createObjectURL(file) : undefined
       return {
         id: imageAttachment.id ?? createAttachedFileId(),
         name: file.name,
-        previewUrl: URL.createObjectURL(file),
-        previewObjectUrl: true,
+        ...(isImage ? {
+          previewUrl: URL.createObjectURL(file),
+          previewObjectUrl: true,
+        } : thumbnailDataUrl ? { previewUrl: thumbnailDataUrl } : {}),
+        ...(mediaUrl ? { mediaUrl, mediaObjectUrl: true } : {}),
         imageAttachment,
       }
     }),
@@ -238,21 +255,31 @@ async function createAttachedFilesFromDrop(fileList: FileList): Promise<NewtabAt
   return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
 }
 
-function createAttachedFilesFromImageAttachments(
+async function createAttachedFilesFromImageAttachments(
   imageAttachments: ChatAttachment[],
   fileNames: string[],
-): NewtabAttachedFile[] {
+): Promise<NewtabAttachedFile[]> {
   const imageNameCounts = new Map<string, number>()
-  const imageCards = imageAttachments.map((attachment) => {
+  const imageCards = await Promise.all(imageAttachments.map(async (attachment) => {
     const name = attachment.originalName || attachment.absolutePath?.split(/[\\/]/).pop() || 'image'
     imageNameCounts.set(name, (imageNameCounts.get(name) ?? 0) + 1)
+    const videoPath = attachment.attachmentKind === 'video'
+      ? attachment.materializedPath ?? attachment.absolutePath
+      : undefined
+    const videoResponse = videoPath
+      ? await window.browserShell.readTextFile({ path: videoPath }).catch(() => null)
+      : null
+    const mediaUrl = videoResponse?.success && videoResponse.previewKind === 'video'
+      ? videoResponse.previewUrl
+      : undefined
     return {
       id: attachment.id ?? createAttachedFileId(),
       name,
-      previewUrl: attachment.dataUrl,
+      previewUrl: attachment.dataUrl ?? attachment.thumbnailDataUrl,
+      ...(mediaUrl ? { mediaUrl } : {}),
       imageAttachment: attachment,
     }
-  })
+  }))
 
   const remainingFileNames = fileNames.filter((fileName) => {
     const count = imageNameCounts.get(fileName) ?? 0
@@ -266,6 +293,9 @@ function createAttachedFilesFromImageAttachments(
 function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
   if (attachment.previewObjectUrl && attachment.previewUrl) {
     URL.revokeObjectURL(attachment.previewUrl)
+  }
+  if (attachment.mediaObjectUrl && attachment.mediaUrl) {
+    URL.revokeObjectURL(attachment.mediaUrl)
   }
 }
 
@@ -311,7 +341,8 @@ export default function NewTab() {
       terminalDockRef.current?.interruptActiveTerminalCommand()
     },
     'file-attachment:updated': ({ fileNames, imageAttachments }) => {
-      replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
+      void createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames)
+        .then(replaceAttachedFiles)
     },
     'project-branches:updated': (payload) => {
       handleProjectBranchesUpdated(payload)
@@ -1002,6 +1033,8 @@ export default function NewTab() {
                         key={attachment.id}
                         src={attachment.previewUrl}
                         alt={attachment.name}
+                        mediaKind={attachment.imageAttachment?.attachmentKind === 'video' ? 'video' : 'image'}
+                        mediaSrc={attachment.mediaUrl}
                         onRemove={() => removeAttachedFile(attachment.id)}
                       />
                     ) : (

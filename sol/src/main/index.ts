@@ -181,11 +181,16 @@ async function readBrowserShellTextFile(
 
   const previewMedia = getBrowserShellFilePreviewMedia(filePath)
   if (previewMedia) {
-    if (stats.size > BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES) {
+    const previewMaxBytes = previewMedia.kind === 'video'
+      ? BROWSER_SHELL_VIDEO_PREVIEW_MAX_BYTES
+      : BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES
+    if (stats.size > previewMaxBytes) {
       return {
         success: false,
         path: filePath,
-        error: 'File is too large to preview (64 MB maximum).',
+        error: previewMedia.kind === 'video'
+          ? 'Video is too large to preview (8 GB maximum).'
+          : 'File is too large to preview (64 MB maximum).',
         binary: true,
       }
     }
@@ -197,7 +202,7 @@ async function readBrowserShellTextFile(
       previewUrl: createBrowserShellFilePreviewUrl({
         filePath,
         mimeType: previewMedia.mimeType,
-        maxBytes: BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES,
+        maxBytes: previewMaxBytes,
       }),
       mimeType: previewMedia.mimeType,
       sizeBytes: stats.size,
@@ -762,6 +767,7 @@ import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
+  BROWSER_SHELL_VIDEO_PREVIEW_MAX_BYTES,
   getBrowserShellFilePreviewMedia,
   type BrowserShellListWorkspaceFilesRequest,
   type BrowserShellListWorkspaceFilesResponse,

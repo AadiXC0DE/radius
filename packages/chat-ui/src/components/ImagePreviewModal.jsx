@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Download, X } from 'lucide-react';
-export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }) {
+export function ImagePreviewModal({ open, src, alt = 'Image preview', mediaKind = 'image', mediaSrc, onClose, }) {
     const overlayRoot = React.useMemo(() => {
         if (typeof window === 'undefined')
             return null;
@@ -10,6 +10,8 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
     }, []);
     const [isClosing, setIsClosing] = React.useState(false);
     const closeTimeoutRef = React.useRef(null);
+    const isVideo = mediaKind === 'video';
+    const downloadableSrc = isVideo ? mediaSrc ?? src : src;
     React.useEffect(() => {
         return () => {
             if (closeTimeoutRef.current !== null) {
@@ -60,8 +62,17 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
     }, [clearDocumentSelection]);
     const handleDownload = async (event) => {
         event.stopPropagation();
+        if (isVideo) {
+            const link = document.createElement('a');
+            link.href = downloadableSrc;
+            link.download = alt || 'video';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            return;
+        }
         try {
-            const response = await fetch(src);
+            const response = await fetch(downloadableSrc);
             const blob = await response.blob();
             const url = window.URL.createObjectURL(blob);
             const link = document.createElement('a');
@@ -75,8 +86,8 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
         }
         catch {
             const link = document.createElement('a');
-            link.href = src;
-            link.download = alt || 'image';
+            link.href = downloadableSrc;
+            link.download = alt || (isVideo ? 'video' : 'image');
             link.target = '_blank';
             document.body.appendChild(link);
             link.click();
@@ -95,7 +106,7 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
 
       <div className={`group relative z-10 flex max-h-[90vh] max-w-[90vw] flex-col items-center justify-center transition-transform duration-200 ${isClosing ? 'scale-95' : 'scale-100'}`}>
         <div className="absolute right-3 top-3 flex items-center gap-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-          <button onClick={handleDownload} className="rounded-md bg-black/50 p-1.5 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/70 focus:outline-none focus:ring-2 focus:ring-white/20" aria-label="Download image" title="Download">
+          <button onClick={handleDownload} className="rounded-md bg-black/50 p-1.5 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/70 focus:outline-none focus:ring-2 focus:ring-white/20" aria-label={`Download ${isVideo ? 'video' : 'image'}`} title="Download">
             <Download className="h-5 w-5"/>
           </button>
           <button onClick={handleClose} className="rounded-md bg-black/50 p-1.5 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/70 focus:outline-none focus:ring-2 focus:ring-white/20" aria-label="Close preview" title="Close">
@@ -103,7 +114,7 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
           </button>
         </div>
 
-        <img src={src} alt={alt} className="max-h-[85vh] max-w-[85vw] select-none rounded-lg object-contain shadow-2xl" draggable={false} onMouseDown={handleImageMouseDown} onContextMenu={handleImageContextMenu} onClick={(event) => event.stopPropagation()}/>
+        {isVideo && mediaSrc ? (<video src={mediaSrc} poster={src} aria-label={alt} className="max-h-[85vh] max-w-[85vw] rounded-lg bg-black object-contain shadow-2xl" controls playsInline preload="metadata" onClick={(event) => event.stopPropagation()}/>) : (<img src={src} alt={alt} className="max-h-[85vh] max-w-[85vw] select-none rounded-lg object-contain shadow-2xl" draggable={false} onMouseDown={handleImageMouseDown} onContextMenu={handleImageContextMenu} onClick={(event) => event.stopPropagation()}/>)}
       </div>
     </div>, overlayRoot);
 }

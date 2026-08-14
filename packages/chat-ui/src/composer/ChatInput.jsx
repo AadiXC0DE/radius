@@ -751,7 +751,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                         : undefined;
                     return (<FileAttachmentCard key={attachmentItem.id} title={attachmentItem.title ?? attachmentItem.alt ?? 'File'} subtitle={attachmentItem.subtitle} actionLabel={attachmentItem.actionLabel} onAction={actionHandler} icon={attachmentItem.icon} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
                 }
-                return (<ImagePreviewCard key={attachmentItem.id} src={attachmentItem.previewUrl ?? ''} alt={attachmentItem.alt} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
+                return (<ImagePreviewCard key={attachmentItem.id} src={attachmentItem.previewUrl ?? ''} alt={attachmentItem.alt} mediaKind={attachmentItem.kind === 'video' ? 'video' : 'image'} mediaSrc={attachmentItem.mediaUrl} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
             })}
               </div>) : null}
 

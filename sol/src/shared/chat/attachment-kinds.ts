@@ -2,6 +2,7 @@ import type { ChatAttachmentKind } from '@inspector/contracts'
 
 const EXTENSION_KIND_ENTRIES: ReadonlyArray<[RegExp, ChatAttachmentKind]> = [
   [/\.(apng|avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i, 'image'],
+  [/\.(m4v|mkv|mov|mp4|mpeg|mpg|webm)$/i, 'video'],
   [/\.pdf$/i, 'pdf'],
   [/\.(txt|md|markdown|rtf)$/i, 'text'],
   [/\.(js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|swift|c|cc|cpp|cxx|h|hpp|hh|cs|php|rb|sql|html|css|scss|sass|less|json|ya?ml|toml|xml|ini|env|sh|bash|zsh|fish|ps1|bat|dockerfile|gitignore|gitattributes)$/i, 'code'],
@@ -21,6 +22,13 @@ export const ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES = [
   'image/png',
   'image/svg+xml',
   'image/webp',
+  'video/*',
+  'video/mp4',
+  'video/mpeg',
+  'video/quicktime',
+  'video/webm',
+  'video/x-m4v',
+  'video/x-matroska',
   'application/pdf',
   'text/plain',
   'text/markdown',
@@ -47,6 +55,13 @@ export const ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES = [
   '.png',
   '.svg',
   '.webp',
+  '.m4v',
+  '.mkv',
+  '.mov',
+  '.mp4',
+  '.mpeg',
+  '.mpg',
+  '.webm',
   '.pdf',
   '.txt',
   '.md',
@@ -128,6 +143,7 @@ export function classifyChatAttachmentKind(input: {
 
   const mimeType = (input.mimeType ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
   if (mimeType.startsWith('image/')) return 'image'
+  if (mimeType.startsWith('video/')) return 'video'
   if (mimeType === 'application/pdf') return 'pdf'
   if (mimeType.startsWith('text/')) {
     if (mimeType === 'text/csv' || mimeType === 'text/tab-separated-values') return 'data'
@@ -180,10 +196,16 @@ export function isImageAttachmentKind(kind?: ChatAttachmentKind | null, mimeType
   return kind === 'image' || mimeType?.startsWith('image/') === true
 }
 
+export function isVideoAttachmentKind(kind?: ChatAttachmentKind | null, mimeType?: string | null): boolean {
+  return kind === 'video' || mimeType?.startsWith('video/') === true
+}
+
 export function describeAttachmentKind(kind: ChatAttachmentKind | undefined): string {
   switch (kind) {
     case 'image':
       return 'Image attachment'
+    case 'video':
+      return 'Video attachment'
     case 'pdf':
       return 'PDF attachment'
     case 'text':

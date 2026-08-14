@@ -1306,6 +1306,8 @@ export function ChatInput({
                       key={attachmentItem.id}
                       src={attachmentItem.previewUrl ?? ''}
                       alt={attachmentItem.alt}
+                      mediaKind={attachmentItem.kind === 'video' ? 'video' : 'image'}
+                      mediaSrc={attachmentItem.mediaUrl}
                       warningText={attachmentItem.warningText}
                       onRemove={removeHandler}
                     />

@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
+  ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
   buildChatInputAttachmentFeature,
+  createImageAttachmentMetadata,
   createPastedTextAttachmentFile,
   createPastedTextAttachmentTitle,
   getSupportedImageFilesFromDataTransfer,
@@ -18,6 +20,7 @@ import {
   stripTransientAttachmentData,
   useBrowserShellImageAttachments,
 } from '../../src/renderer/features/chat/input/browser-shell-image-attachments.ts'
+import { createVideoThumbnailDataUrl } from '../../src/renderer/features/chat/input/browser-shell-video-thumbnail.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
 
@@ -91,6 +94,46 @@ test('browser-shell attachment helper rejects archives until archive extraction 
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)
 })
 
+test('browser-shell attachment helper accepts common screen recording formats', () => {
+  assert.match(ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES, /video\/\*/)
+  assert.match(ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES, /\.mov/)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'recording.mov', { type: 'video/quicktime' })), true)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'recording.mp4', { type: 'video/mp4' })), true)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'recording.webm', { type: '' })), true)
+})
+
+test('browser-shell attachment metadata preserves the native recording path', () => {
+  const hadWindow = 'window' in globalThis
+  const originalWindow = globalThis.window
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      browserShell: {
+        getPathForFile: () => '/tmp/recording.mov',
+      },
+    } as Window,
+  })
+
+  try {
+    const metadata = createImageAttachmentMetadata(
+      new File(['x'], 'recording.mov', { type: 'video/quicktime' }),
+      'file-picker',
+    )
+    assert.equal(metadata.attachmentKind, 'video')
+    assert.equal(metadata.absolutePath, '/tmp/recording.mov')
+  } finally {
+    if (hadWindow) {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow })
+    } else {
+      delete (globalThis as { window?: Window }).window
+    }
+  }
+})
+
+test('video thumbnail helper safely no-ops outside a browser document', async () => {
+  assert.equal(await createVideoThumbnailDataUrl(new Blob(['video'])), null)
+})
+
 test('browser-shell long pasted text helper only attaches large text payloads', () => {
   assert.equal(shouldAttachPastedTextAsFile('short pasted note'), false)
   assert.equal(shouldAttachPastedTextAsFile(`${'x'.repeat(1999)}`), false)
@@ -157,6 +200,63 @@ test('browser-shell image attachment materialization reads pending files directl
   assert.equal(attachments.length, 1)
   assert.equal(attachments[0].originalName, 'photo.png')
   assert.match(attachments[0].dataUrl ?? '', /^data:image\/png;base64,/)
+})
+
+test('browser-shell recording materialization keeps native files path-backed', async () => {
+  const file = new File(['video bytes must not be copied into IPC'], 'recording.mov', {
+    type: 'video/quicktime',
+  })
+  const attachments = await materializeImageAttachmentsForSend([
+    {
+      id: 'video-1',
+      file,
+      metadata: {
+        id: 'video-1',
+        attachmentKind: 'video',
+        source: 'file-picker',
+        absolutePath: '/tmp/recording.mov',
+        originalName: 'recording.mov',
+        mimeType: 'video/quicktime',
+        size: file.size,
+        createdAt: 1,
+      },
+      status: 'pending',
+    },
+  ])
+
+  assert.deepEqual(attachments, [{
+    id: 'video-1',
+    attachmentKind: 'video',
+    source: 'file-picker',
+    absolutePath: '/tmp/recording.mov',
+    originalName: 'recording.mov',
+    mimeType: 'video/quicktime',
+    size: file.size,
+    createdAt: 1,
+  }])
+})
+
+test('video attachments render their thumbnail with a camera overlay and open a player', async () => {
+  const [attachmentSource, previewCardSource, previewModalSource, chatInputSource, newtabSource, mainAttachmentSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/input/browser-shell-image-attachments.ts'), 'utf8'),
+    readFile(join(repoRoot, 'packages/chat-ui/src/components/ImagePreviewCard.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'packages/chat-ui/src/components/ImagePreviewModal.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'packages/chat-ui/src/composer/ChatInput.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/newtab/NewTab.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/main/lib/chat/image-attachments.ts'), 'utf8'),
+  ])
+
+  assert.match(attachmentSource, /createVideoThumbnailDataUrl\(attachment\.file\)/)
+  assert.match(attachmentSource, /kind: isImage[\s\S]*\? 'video' as const/)
+  assert.match(attachmentSource, /mediaUrl: attachment\.mediaUrl/)
+  assert.match(previewCardSource, /mediaKind\?: 'image' \| 'video'/)
+  assert.match(previewCardSource, /<Video[\s\S]*strokeWidth=\{2\.2\}/)
+  assert.match(previewCardSource, /mediaSrc=\{mediaSrc\}/)
+  assert.match(previewModalSource, /<video[\s\S]*src=\{mediaSrc\}[\s\S]*controls/)
+  assert.match(chatInputSource, /mediaKind=\{attachmentItem\.kind === 'video' \? 'video' : 'image'\}/)
+  assert.match(chatInputSource, /mediaSrc=\{attachmentItem\.mediaUrl\}/)
+  assert.match(newtabSource, /attachment\.dataUrl \?\? attachment\.thumbnailDataUrl/)
+  assert.match(mainAttachmentSource, /nativeImage\.createThumbnailFromPath/)
 })
 
 test('browser-shell image attachment feature forwards drag state to shared composer', () => {
@@ -327,7 +427,10 @@ test('seeded image attachments are persisted before sent-message metadata is str
   ])
 
   assert.match(attachmentSource, /export async function persistImageAttachmentDataUrls/)
-  assert.match(internalChatSource, /await persistImageAttachmentDataUrls\(options\.imageAttachments \?\? \[\]\)/)
+  assert.match(
+    internalChatSource,
+    /await persistImageAttachmentDataUrls\(\s*options\.attachments \?\? options\.imageAttachments \?\? \[\],?\s*\)/,
+  )
   assert.match(internalChatSource, /useBrowserShellMessageAttachmentPreviews\(confirmedMessages\)/)
   assert.match(internalChatSource, /messageAttachmentPreviewUrls\.has\(attachment\.id\)/)
   assert.match(sendHookSource, /await persistImageAttachmentDataUrls/)
