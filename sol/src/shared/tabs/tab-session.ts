@@ -108,7 +108,7 @@ export type BrowserShellPersistedTabLayoutState = {
 }
 
 export type BrowserShellTabSessionSnapshot = {
-  version: 2
+  version: 3
   tabs: BrowserShellPersistedTabEntry[]
   groups: BrowserShellPersistedTabGroup[]
   activeTabId: string | null
@@ -122,7 +122,7 @@ export type BrowserShellProfileWindowSession = Omit<BrowserShellTabSessionSnapsh
 }
 
 export type BrowserShellProfileTabSessionSnapshot = {
-  version: 2
+  version: 3
   windows: BrowserShellProfileWindowSession[]
   lastActiveWindowId: string | null
 }
@@ -448,7 +448,7 @@ export function normalizeBrowserShellTabSessionSnapshot(
 ): BrowserShellTabSessionSnapshot | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (record['version'] !== 2) return null
+  if (record['version'] !== 3) return null
   const maxTabs = limits.maxTabs ?? DEFAULT_MAX_TABS
   const maxGroups = limits.maxGroups ?? DEFAULT_MAX_GROUPS
   const maxNavigationEntries = limits.maxNavigationEntries ?? DEFAULT_MAX_NAVIGATION_ENTRIES
@@ -472,7 +472,7 @@ export function normalizeBrowserShellTabSessionSnapshot(
   const layout = normalizeLayoutState(record['layout'], tabs.map((tab) => tab.id))
   const window = normalizeWindowState(record['window'])
   return {
-    version: 2,
+    version: 3,
     tabs,
     groups,
     activeTabId,
@@ -538,7 +538,7 @@ function normalizeProfileWindowSession(
   const id = stringValue(record['id'])
   if (!id) return null
   const snapshot = normalizeBrowserShellTabSessionSnapshot({
-    version: 2,
+    version: 3,
     tabs: record['tabs'],
     groups: record['groups'],
     activeTabId: record['activeTabId'],
@@ -563,7 +563,7 @@ export function normalizeBrowserShellProfileTabSessionSnapshot(
 ): BrowserShellProfileTabSessionSnapshot | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (record['version'] !== 2 || !Array.isArray(record['windows'])) return null
+  if (record['version'] !== 3 || !Array.isArray(record['windows'])) return null
   const maxWindows = limits.maxWindows ?? DEFAULT_MAX_WINDOWS
   const seenWindowIds = new Set<string>()
   const windows = record['windows']
@@ -581,7 +581,7 @@ export function normalizeBrowserShellProfileTabSessionSnapshot(
       ? requestedLastActiveWindowId
       : windows[0].id
   return {
-    version: 2,
+    version: 3,
     windows,
     lastActiveWindowId,
   }
@@ -601,7 +601,7 @@ export function tabSessionSnapshotForProfileWindow(
     null
   if (!selected) return null
   return {
-    version: 2,
+    version: 3,
     tabs: selected.tabs,
     groups: selected.groups,
     activeTabId: selected.activeTabId,
@@ -657,7 +657,7 @@ export function upsertProfileWindowSession(
       ? previousLastActiveWindowId
       : windowId
   return {
-    version: 2,
+    version: 3,
     windows,
     lastActiveWindowId,
   }

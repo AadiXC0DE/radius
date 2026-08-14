@@ -148,7 +148,7 @@ export function importedTabsSnapshotToTabSessionSnapshot(
   if (!activeTabId) return null
 
   return normalizeBrowserShellTabSessionSnapshot({
-    version: 2,
+    version: 3,
     tabs,
     groups,
     activeTabId,

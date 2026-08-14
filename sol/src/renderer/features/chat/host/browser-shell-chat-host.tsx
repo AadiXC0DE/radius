@@ -381,6 +381,14 @@ export type ChatHostStateSnapshot = BrowserShellChatHostState & {
   activeChatContext: BrowserShellChatContext | null
 }
 
+export type ChatHostChromeStateSnapshot = Pick<
+  BrowserShellChatHostState,
+  | 'activeConversationIdByBrowserTabId'
+  | 'conversationsByScopeId'
+  | 'conversationHistoryByScopeId'
+  | 'projectsById'
+>
+
 export interface ChatHostPanelStateSnapshot {
   activeBrowserTabId: number | null
   activeBrowserViewId: string | null
@@ -541,6 +549,7 @@ declare global {
 
 const ChatHostContext = React.createContext<BrowserShellChatHostContextValue | null>(null)
 const ChatHostStateContext = React.createContext<ChatHostStateSnapshot | null>(null)
+const ChatHostChromeStateContext = React.createContext<ChatHostChromeStateSnapshot | null>(null)
 const ChatHostPanelStateContext = React.createContext<ChatHostPanelStateSnapshot | null>(null)
 const ChatHostActionsContext = React.createContext<ChatHostActions | null>(null)
 
@@ -2446,6 +2455,20 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       tabExtrasSnapshot,
     ],
   )
+  const chromeStateSnapshot = React.useMemo<ChatHostChromeStateSnapshot>(
+    () => ({
+      activeConversationIdByBrowserTabId: state.activeConversationIdByBrowserTabId,
+      conversationsByScopeId: state.conversationsByScopeId,
+      conversationHistoryByScopeId: state.conversationHistoryByScopeId,
+      projectsById: state.projectsById,
+    }),
+    [
+      state.activeConversationIdByBrowserTabId,
+      state.conversationHistoryByScopeId,
+      state.conversationsByScopeId,
+      state.projectsById,
+    ],
+  )
   const panelStateSnapshot = React.useMemo<ChatHostPanelStateSnapshot>(
     () => ({
       activeBrowserTabId: state.activeBrowserTabId,
@@ -2610,9 +2633,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   return (
     <ChatHostActionsContext.Provider value={actions}>
       <ChatHostPanelStateContext.Provider value={panelStateSnapshot}>
-        <ChatHostStateContext.Provider value={stateSnapshot}>
-          <ChatHostContext.Provider value={value}>{children}</ChatHostContext.Provider>
-        </ChatHostStateContext.Provider>
+        <ChatHostChromeStateContext.Provider value={chromeStateSnapshot}>
+          <ChatHostStateContext.Provider value={stateSnapshot}>
+            <ChatHostContext.Provider value={value}>{children}</ChatHostContext.Provider>
+          </ChatHostStateContext.Provider>
+        </ChatHostChromeStateContext.Provider>
       </ChatHostPanelStateContext.Provider>
     </ChatHostActionsContext.Provider>
   )
@@ -2635,6 +2660,14 @@ export function useChatHostState(): ChatHostStateSnapshot {
   const context = React.useContext(ChatHostStateContext)
   if (!context) {
     throw new Error('useChatHostState must be used within BrowserShellChatHostProvider')
+  }
+  return context
+}
+
+export function useChatHostChromeState(): ChatHostChromeStateSnapshot {
+  const context = React.useContext(ChatHostChromeStateContext)
+  if (!context) {
+    throw new Error('useChatHostChromeState must be used within BrowserShellChatHostProvider')
   }
   return context
 }

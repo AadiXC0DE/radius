@@ -8,7 +8,7 @@ import type { BrowserShellProfileTabSessionSnapshot } from '../../src/shared/tab
 
 function snapshot(overrides: Partial<BrowserShellProfileTabSessionSnapshot> = {}): BrowserShellProfileTabSessionSnapshot {
   return {
-    version: 2,
+    version: 3,
     windows: [
       {
         id: 'window-1',

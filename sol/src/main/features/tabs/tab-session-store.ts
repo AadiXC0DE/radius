@@ -314,7 +314,7 @@ export function removeTabSessionWindow(
       ? profileSnapshot.lastActiveWindowId
       : [...remainingWindows].sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? null
   writeProfileSnapshot(profileId, {
-    version: 2,
+    version: 3,
     windows: remainingWindows,
     lastActiveWindowId,
   })

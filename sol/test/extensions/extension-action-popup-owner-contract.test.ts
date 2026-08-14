@@ -74,18 +74,22 @@ test('extension command shortcuts stay routed while an owned popup has focus', (
 
 test('malformed extension accelerators cannot escape the registration guard', () => {
   const shortcutsSource = source('src/main/lib/browser-shortcuts.ts')
+  assert.match(
+    shortcutsSource,
+    /function safeIsRegistered\(accelerator: string\): boolean \{\s*try \{\s*return globalShortcut\.isRegistered\(accelerator\)[\s\S]*?\} catch \(error\) \{[\s\S]*?return false\s*\}/,
+  )
   const extensionLoop = shortcutsSource.slice(
     shortcutsSource.indexOf('for (const shortcut of extensionCommandShortcutProvider.list())'),
     shortcutsSource.indexOf('\n  }\n}', shortcutsSource.indexOf('for (const shortcut of extensionCommandShortcutProvider.list())')),
   )
 
+  const lookupIndex = extensionLoop.indexOf('safeIsRegistered(shortcut.accelerator)')
   const tryIndex = extensionLoop.indexOf('try {')
-  const lookupIndex = extensionLoop.indexOf('globalShortcut.isRegistered(shortcut.accelerator)')
   const registerIndex = extensionLoop.indexOf('globalShortcut.register(shortcut.accelerator')
   const catchIndex = extensionLoop.indexOf('} catch (error) {')
 
-  assert.ok(tryIndex >= 0, 'extension accelerator handling should be guarded')
-  assert.ok(lookupIndex > tryIndex, 'accelerator parsing during isRegistered must be guarded')
-  assert.ok(registerIndex > lookupIndex, 'registration should follow the guarded availability check')
-  assert.ok(catchIndex > registerIndex, 'one catch should contain both native accelerator calls')
+  assert.ok(lookupIndex >= 0, 'extension accelerator availability should use the guarded lookup')
+  assert.ok(tryIndex > lookupIndex, 'registration should follow the guarded availability check')
+  assert.ok(registerIndex > tryIndex, 'native registration should remain inside its own guard')
+  assert.ok(catchIndex > registerIndex, 'native registration should have its own catch')
 })

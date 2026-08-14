@@ -861,6 +861,11 @@ declare global {
     addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => Promise<boolean>
     addTabToGroupRight: (groupId: string) => Promise<number | null>
     addTabToGroupRightFromUi: (groupId: string) => Promise<number | null>
+    seedChatConversation: (request: {
+      browserTabId: number
+      conversationId: string
+      label?: string
+    }) => boolean
     moveTabToSidebarSlot: (
       tabIds: readonly number[],
       targetOrderIndex: number,
@@ -1082,7 +1087,7 @@ declare global {
      * this renderer; calling this converts a dead per-tab event stream into a
      * live one. Idempotent; returns whether the pipe is live.
      */
-    ensureEventClientBinding?(): boolean
+    ensureEventClientBinding(): boolean
     /** True when this renderer holds the live per-tab event pipe. */
     hasLiveEventClientBinding?(): boolean
     observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
@@ -2262,7 +2267,7 @@ declare global {
       showOmnibarOverlay: (
         request: OmnibarOverlayShowRequest,
       ) => Promise<OmnibarOverlayShowResponse>
-      isOmnibarOverlayAvailable: () => Promise<boolean>
+      isOmnibarOverlayAvailable: () => boolean | Promise<boolean>
       updateOmnibarOverlay: (request: OmnibarOverlayUpdateRequest) => Promise<boolean>
       hideOmnibarOverlay: (request: OmnibarOverlayHideRequest) => Promise<boolean>
       onOmnibarOverlayInput: (

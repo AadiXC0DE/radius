@@ -338,7 +338,7 @@ function seedImportedTabSessionForProfile(
   if (!tabSession) return
   try {
     writeTabSessionProfileSnapshot(profileId, {
-      version: 2,
+      version: 3,
       windows: [{
         id: IMPORTED_STARTUP_WINDOW_ID,
         updatedAt: Date.now(),

@@ -5,12 +5,17 @@ import test from 'node:test'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
+const electronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT
 
 function readRepoFile(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
 function readWorkspaceFile(path: string): string {
+  const electronWorkspacePrefix = 'electron-dev/src/'
+  if (electronSourceRoot && path.startsWith(electronWorkspacePrefix)) {
+    return readFileSync(resolve(electronSourceRoot, path.slice(electronWorkspacePrefix.length)), 'utf8')
+  }
   return readFileSync(resolve(workspaceRoot, path), 'utf8')
 }
 
@@ -173,13 +178,13 @@ test('sol switchTab self-heals the per-tab event pipe and materializes stale tar
   )
   assert.match(beforeNoopActive, /materializeTab\(tabId\)/)
 
-  // The helper tolerates older forks and teardown races.
+  // The fork API is mandatory; only teardown races are tolerated.
   const helper = sliceBetween(
     source,
     'function ensureTabEventClientBinding(',
     'function getCurrentWindowWebContentsHandles(',
   )
-  assert.match(helper, /typeof handle\.ensureEventClientBinding !== 'function'\) return/)
+  assert.doesNotMatch(helper, /typeof handle\.ensureEventClientBinding/)
   assert.match(helper, /handle\.ensureEventClientBinding\(\)/)
 })
 
@@ -199,11 +204,11 @@ test('sol omnibox session start re-arms the suggest event pipe', () => {
     "recordBenchmarkEvent('addressBar.nativeOmniboxSession.start.queued'",
     'const session = await startSession({',
   )
-  assert.match(beforeStart, /webContents\?\.ensureEventClientBinding\?\.\(\)/)
+  assert.match(beforeStart, /webContents\?\.ensureEventClientBinding\(\)/)
 })
 
 test('sol handle type declares the rebind API', () => {
   const source = readRepoFile('src/renderer/global.d.ts')
-  assert.match(source, /ensureEventClientBinding\?\(\): boolean/)
+  assert.match(source, /ensureEventClientBinding\(\): boolean/)
   assert.match(source, /hasLiveEventClientBinding\?\(\): boolean/)
 })

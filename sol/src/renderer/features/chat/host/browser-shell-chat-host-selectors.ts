@@ -11,8 +11,13 @@ import type {
 } from '../context/chat-conversations-state'
 import type { BrowserShellChatHostState, BrowserShellHostBrowserTab } from './browser-shell-chat-host'
 
+type ConversationLookupState = Pick<
+  BrowserShellChatHostState,
+  'conversationsByScopeId' | 'conversationHistoryByScopeId'
+>
+
 export function findConversationById(
-  state: BrowserShellChatHostState,
+  state: ConversationLookupState,
   conversationId: string | null | undefined,
   preferredScopeId?: string,
 ): { scopeId: string; conversation: BrowserShellChatConversation } | null {
@@ -33,7 +38,7 @@ export function findConversationById(
 }
 
 export function conversationHasMessageActivity(
-  state: BrowserShellChatHostState,
+  state: ConversationLookupState,
   conversationId: string | null | undefined,
   preferredScopeId?: string,
 ): boolean {

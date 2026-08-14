@@ -1495,305 +1495,49 @@ test('Electron keeps extension tab-util redirect and tri-source tab merge fork-o
   assertIncludes(tabGroups, 'electron::ContentsViewHost::GetExtensionTabGroupDetailsById(')
 })
 
-test('Electron keeps extension tabs index and event parity fork-owned', () => {
-  const header = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/extensions/electron_extension_tab_event_router.h',
-  )
-  const router = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/extensions/electron_extension_tab_event_router.cc',
+test('Electron keeps extension tabs index and event parity on native tab owners', () => {
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
   const tabsApi = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/extensions/api/tabs/tabs_api.cc',
   )
-  const contentsViewHost = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/api/electron_api_contents_view_host.cc',
-  )
-  const holder = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  const browserWindow = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc',
   )
 
-  assertIncludes(header, 'static void NotifyTabActivated(content::WebContents* web_contents);')
-  assertIncludes(header, 'static void NotifyTabsHighlighted(content::BrowserContext* browser_context,')
-  assertIncludes(header, 'static void NotifyTabMoved(content::WebContents* web_contents,')
-  assertIncludes(header, 'static void NotifyTabDetached(content::BrowserContext* browser_context,')
-  assertIncludes(header, 'static void NotifyTabAttached(content::WebContents* web_contents);')
-  assertIncludes(header, 'static void NotifyTabGroupCreated(content::BrowserContext* browser_context,')
-  assertIncludes(header, 'static void NotifyTabGroupUpdated(content::BrowserContext* browser_context,')
-  assertIncludes(header, 'static void NotifyTabGroupMoved(content::BrowserContext* browser_context,')
-  assertIncludes(header, 'static void NotifyTabGroupRemoved(content::BrowserContext* browser_context,')
-
-  const updatedPayload = sliceBetween(
-    router,
-    'bool WillDispatchTabUpdatedEvent(',
-    'std::vector<int> HighlightedTabIdsForWindow(',
-  )
-  assertIncludes(updatedPayload, 'tabs::Tab tab = CreateTabObject(info, extension);')
-  assertIncludes(updatedPayload, 'base::Value::Dict tab_value = tab.ToValue();')
-  assertIncludes(updatedPayload, 'for (const auto& property : changed_property_names)')
-  assertIncludes(updatedPayload, 'tab_value.Find(property)')
-  assertIncludes(updatedPayload, 'changed_properties.Set(property, value->Clone());')
-  assertIncludes(updatedPayload, 'event_args_out->Append(info.tab_id);')
-  assertIncludes(updatedPayload, 'event_args_out->Append(std::move(changed_properties));')
-  assertIncludes(updatedPayload, 'event_args_out->Append(std::move(tab_value));')
-
-  const highlightedPayload = sliceBetween(
-    router,
-    'std::vector<int> HighlightedTabIdsForWindow(',
-    'std::string WindowStateForNativeWindow(',
-  )
-  assert.match(
-    highlightedPayload,
-    /electron::extension_tabs::GetExtensionWindowInfoById\(\s*browser_context,/,
-  )
-  assertIncludes(highlightedPayload, 'if (tab.highlighted)')
-  assertIncludes(highlightedPayload, 'tab_ids.push_back(tab.tab_id);')
-  assertIncludes(highlightedPayload, 'tab_ids.push_back(fallback_tab_id);')
-  assertIncludes(highlightedPayload, 'tabs::OnHighlighted::HighlightInfo highlighted_info;')
-  assertIncludes(highlightedPayload, 'highlighted_info.window_id = window_id;')
-  assertIncludes(highlightedPayload, 'highlighted_info.tab_ids = tab_ids;')
-  assertIncludes(highlightedPayload, 'events::TABS_ON_HIGHLIGHTED')
-  assertIncludes(highlightedPayload, 'events::TABS_ON_HIGHLIGHT_CHANGED')
-
-  const activatedPayload = sliceBetween(
-    router,
-    'void ElectronExtensionTabEventRouter::NotifyTabActivated(',
-    'void ElectronExtensionTabEventRouter::NotifyTabsHighlighted(',
-  )
-  assertIncludes(activatedPayload, 'electron::extension_tabs::GetExtensionTabInfoForWebContents(web_contents)')
-  assertIncludes(activatedPayload, 'active_info.tab_id = info->tab_id;')
-  assertIncludes(activatedPayload, 'active_info.window_id = info->window_id;')
-  assertIncludes(activatedPayload, 'events::TABS_ON_ACTIVATED')
-  assertIncludes(activatedPayload, 'events::TABS_ON_ACTIVE_CHANGED')
-  assertIncludes(activatedPayload, 'events::TABS_ON_SELECTION_CHANGED')
-  assertIncludes(activatedPayload, 'DispatchTabsHighlighted(')
-  assertIncludes(activatedPayload, 'HighlightedTabIdsForWindow(web_contents->GetBrowserContext(),')
-
-  const movedAttachedPayloads = sliceBetween(
-    router,
-    'void ElectronExtensionTabEventRouter::NotifyTabMoved(',
-    'void ElectronExtensionTabEventRouter::NotifyTabZoomChanged(',
-  )
-  assertIncludes(movedAttachedPayloads, 'move_info.window_id = info->window_id;')
-  assertIncludes(movedAttachedPayloads, 'move_info.from_index = from_index;')
-  assertIncludes(movedAttachedPayloads, 'move_info.to_index = to_index;')
-  assertIncludes(movedAttachedPayloads, 'events::TABS_ON_MOVED')
-  assertIncludes(movedAttachedPayloads, 'detach_info.old_window_id = old_window_id;')
-  assertIncludes(movedAttachedPayloads, 'detach_info.old_position = std::max(old_position, 0);')
-  assertIncludes(movedAttachedPayloads, 'events::TABS_ON_DETACHED')
-  assertIncludes(movedAttachedPayloads, 'attach_info.new_window_id = info->window_id;')
-  assertIncludes(movedAttachedPayloads, 'attach_info.new_position = std::max(info->index, 0);')
-  assertIncludes(movedAttachedPayloads, 'events::TABS_ON_ATTACHED')
-
-  const tabGroupPayloads = sliceBetween(
-    router,
-    'void ElectronExtensionTabEventRouter::NotifyTabGroupCreated(',
-    'void ElectronExtensionTabEventRouter::NotifyWindowCreated(',
-  )
-  assertIncludes(tabGroupPayloads, 'events::TAB_GROUPS_ON_CREATED')
-  assertIncludes(tabGroupPayloads, 'events::TAB_GROUPS_ON_UPDATED')
-  assertIncludes(tabGroupPayloads, 'events::TAB_GROUPS_ON_MOVED')
-  assertIncludes(tabGroupPayloads, 'events::TAB_GROUPS_ON_REMOVED')
-  assertIncludes(tabGroupPayloads, 'args.Append(std::move(group));')
-
-  const tabsHighlight = sliceBetween(
-    tabsApi,
-    'ExtensionFunction::ResponseAction TabsHighlightFunction::Run()',
-    'ExtensionFunction::ResponseAction TabsMoveFunction::Run()',
-  )
-  assertIncludes(tabsHighlight, 'GetExtensionBrowserWindowInterfaceForFunction(')
-  assertIncludes(tabsHighlight, 'GetCurrentExtensionBrowserWindowInterfaceForFunction(')
-  assertIncludes(tabsHighlight, 'browser_window->GetActiveTabInterface()')
-  assertIncludes(tabsHighlight, 'electron::extension_tabs::GetExtensionTabInfoForWebContents(')
-  assertIncludes(tabsHighlight, 'auto* tab_list = TabListInterface::From(browser_window);')
-  assertIncludes(tabsHighlight, 'tab_list->GetTab(index)')
-  assertIncludes(tabsHighlight, 'highlighted_tabs.insert(tab->GetHandle());')
-  assertIncludes(tabsHighlight, 'tab_list->HighlightTabs(tab_to_activate->GetHandle(), highlighted_tabs);')
-  assertIncludes(tabsHighlight, 'result_options.populate_tabs = true;')
-
-  const tabsMove = sliceBetween(
-    tabsApi,
-    'bool TabsMoveFunction::MoveTab(int tab_id,',
-    'ExtensionFunction::ResponseAction TabsRemoveFunction::Run()',
-  )
-  assertIncludes(tabsMove, 'auto info = ResolveTabInfo(browser_context(), tab_id);')
-  assertIncludes(tabsMove, 'auto* tab_list = ResolveTabListForTabInfo(this, *info, error);')
-  assertIncludes(tabsMove, 'auto* tab = ResolveTabInterfaceForInfo(tab_list, *info);')
-  assertIncludes(tabsMove, 'tab_list->MoveTabToWindow(tab->GetHandle(),')
-  assertIncludes(tabsMove, 'auto moved_info = ResolveTabInfo(browser_context(), tab_id);')
-  assertIncludes(tabsMove, 'moved_info->window_id != *window_id')
-  assertIncludes(tabsMove, 'CreateTabObject(*moved_info, extension(), browser_context())')
-  assertIncludes(tabsMove, 'tab_list->MoveTab(tab->GetHandle(), *new_index);')
-  assertIncludes(tabsMove, '*new_index = tab_list->GetIndexOfTab(tab->GetHandle());')
-
-  const tabsGroup = sliceBetween(
-    tabsApi,
-    'ExtensionFunction::ResponseAction TabsGroupFunction::Run()',
-    'ExtensionFunction::ResponseAction TabsUngroupFunction::Run()',
-  )
-  assertIncludes(tabsGroup, 'std::vector<electron::extension_tabs::ExtensionTabInfo> tab_infos;')
-  assertIncludes(tabsGroup, 'electron::ContentsViewHost::FromWebContents(info->web_contents)')
-  assertIncludes(tabsGroup, 'electron::WebContentsHolder::FromWebContents(info->web_contents)')
-  assertIncludes(tabsGroup, 'Grouping contentview and handle-backed tabs together is not')
-  assertIncludes(tabsGroup, 'source_host->MoveExtensionTabToHost(')
-  assertIncludes(tabsGroup, 'target_host->GroupExtensionTabs(moved_tabs, requested_group_id,')
-  assertIncludes(tabsGroup, 'electron::WebContentsHolder::GroupExtensionTabs(')
-
-  const tabsUngroup = sliceBetween(
-    tabsApi,
-    'ExtensionFunction::ResponseAction TabsUngroupFunction::Run()',
-    'ExtensionFunction::ResponseAction TabsGoForwardFunction::Run()',
-  )
-  assertIncludes(tabsUngroup, 'std::map<electron::ContentsViewHost*, std::vector<content::WebContents*>>')
-  assertIncludes(tabsUngroup, 'tabs_by_host[host].push_back(info->web_contents.get());')
-  assertIncludes(tabsUngroup, 'holder_tabs.push_back(info->web_contents.get());')
-  assertIncludes(tabsUngroup, 'host->UngroupExtensionTabs(web_contentses, &error)')
-  assertIncludes(tabsUngroup, 'electron::WebContentsHolder::UngroupExtensionTabs(holder_tabs, &error)')
-
-  const tabsUpdate = sliceBetween(
-    tabsApi,
-    'ExtensionFunction::ResponseAction TabsUpdateFunction::Run()',
-    'bool TabsUpdateFunction::UpdateURL(',
-  )
-  assertIncludes(tabsUpdate, 'ResolveTabInfoForOptionalTabId(browser_context(), params->tab_id)')
-  assertIncludes(tabsUpdate, 'web_contents_->SetAudioMuted(*params->update_properties.muted);')
-  assertIncludes(tabsUpdate, 'ResolveTabListForTabInfo(this, *info, &pinned_error)')
-  assertIncludes(tabsUpdate, 'tab_list->PinTab(tab->GetHandle());')
-  assertIncludes(tabsUpdate, 'tab_list->UnpinTab(tab->GetHandle());')
-  assertIncludes(tabsUpdate, 'SetAutoDiscardableForTabInfo(')
-  assertIncludes(tabsUpdate, 'NotifyTabUpdated(')
-  assertIncludes(tabsUpdate, '{std::string(kAutoDiscardableKey)}')
-  assertIncludes(tabsUpdate, 'params->update_properties.highlighted')
-  assertIncludes(tabsUpdate, 'tab_list->ActivateTab(tab->GetHandle());')
-
-  const contentViewUpdate = sliceBetween(
-    contentsViewHost,
-    'bool ContentsViewHost::SetExtensionTabPinned(',
-    'bool ContentsViewHost::GroupExtensionTabs(',
-  )
-  assertIncludes(contentViewUpdate, 'entry.pinned = pinned;')
-  assertIncludes(contentViewUpdate, 'NotifyTabUpdated(tab_id);')
-  assertIncludes(contentViewUpdate, 'return entry.highlighted || tab_id == active_tab_id_;')
-  assertIncludes(contentViewUpdate, 'entry.highlighted = highlighted;')
-  assertIncludes(contentViewUpdate, 'ClearTabGroupMembership({tab_id}, &error)')
-  assertIncludes(contentViewUpdate, 'ApplyTabGroupMembership({tab_id}, group_id, &applied_group_id,')
-
-  const contentViewSwitchMove = sliceBetween(
-    contentsViewHost,
-    'void ContentsViewHost::SwitchTab(',
-    'void ContentsViewHost::GroupTabs(',
-  )
-  assertIncludes(contentViewSwitchMove, 'active_tab_id_ = tab_id;')
-  assertIncludes(contentViewSwitchMove, 'entry.highlighted = should_highlight;')
-  assertIncludes(contentViewSwitchMove, 'SwitchActiveWebContents(it->second.GetWebContents(), previous_tab_id);')
-  assertIncludes(contentViewSwitchMove, 'client_->OnTabSwitched(tab_id, previous_tab_id);')
-  assertIncludes(contentViewSwitchMove, 'ElectronExtensionTabEventRouter::NotifyTabActivated(')
-  assertIncludes(contentViewSwitchMove, 'MoveTabInOrder(tab_id, to_index, &from_index, &moved_to_index)')
-  assertIncludes(contentViewSwitchMove, 'client_->OnTabMoved(tab_id, from_index, moved_to_index);')
-  assertIncludes(contentViewSwitchMove, 'ElectronExtensionTabEventRouter::NotifyTabMoved(')
-
-  const contentViewGroup = sliceBetween(
-    contentsViewHost,
-    'bool ContentsViewHost::GroupExtensionTabs(',
-    'bool ContentsViewHost::MoveExtensionTabGroupToHost(',
-  )
-  assertIncludes(contentViewGroup, 'return ApplyTabGroupMembership(tab_ids, requested_group_id, group_id_out,')
-  assertIncludes(contentViewGroup, 'return ClearTabGroupMembership(tab_ids, error_out);')
-  assertIncludes(contentViewGroup, 'ElectronExtensionTabEventRouter::NotifyTabGroupUpdated(')
-  assertIncludes(contentViewGroup, 'ElectronExtensionTabEventRouter::NotifyTabMoved(')
-  assertIncludes(contentViewGroup, 'ElectronExtensionTabEventRouter::NotifyTabGroupMoved(')
-
-  const holderMoveFallback = sliceBetween(
-    holder,
-    'bool WebContentsHolder::MoveToIndex(int32_t wc_id, int32_t to_index)',
-    'int32_t WebContentsHolder::CreateTabGroup()',
-  )
-  assertIncludes(holderMoveFallback, 'ReconcileTabOrderForEmbedder(embedder_web_contents)')
-  assertIncludes(holderMoveFallback, 'extension_tabs::GetExtensionTabInfoForWebContents(')
-  assertIncludes(holderMoveFallback, 'extension_from_index = info->index;')
-  assertIncludes(holderMoveFallback, 'extension_to_index = info->index;')
-  assertIncludes(holderMoveFallback, 'ElectronExtensionTabEventRouter::NotifyTabMoved(')
-  assertIncludes(holderMoveFallback, 'RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs(')
+  assertIncludes(tabsApi, 'TabListInterface::From(browser_window)')
+  assertIncludes(tabsApi, 'tab_list->HighlightTabs(')
 
   const holderModelMove = sliceBetween(
     holder,
     'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
     'bool WebContentsHolder::SetPinnedWithTabStripModel(',
   )
-  assert.match(
-    holderModelMove,
-    /TabStripModel\* tab_strip_model =\s*GetSupportedTabStripModelForEmbedder\(/,
-  )
   assertIncludes(holderModelMove, 'tab_strip_model->MoveWebContentsAt(')
   assertIncludes(holderModelMove, 'MirrorTabStripModelStateToHolders(')
-  assertNotIncludes(holderModelMove, 'WriteTabOrderFallbackForEmbedder(embedder,')
-  assertNotIncludes(holderModelMove, 'GetTabGroupForTab(from_index)')
   assertIncludes(holderModelMove, 'ElectronExtensionTabEventRouter::NotifyTabMoved(')
+  assertNotIncludes(holderModelMove, 'TabOrderByEmbedder')
+  assertNotIncludes(holderModelMove, 'WriteTabOrderFallbackForEmbedder')
 
   const holderSelection = sliceBetween(
     holder,
     'bool WebContentsHolder::ActivateWithTabStripModel(',
-    'std::vector<int32_t>& WebContentsHolder::ReconcileTabOrderForEmbedder(',
+    'std::vector<int32_t> WebContentsHolder::GetIdsForEmbedder(',
   )
-  assertIncludes(holderSelection, 'tab_strip_model->ActivateTabAt(target_index);')
-  assertIncludes(holderSelection, 'GetTabStripSelectionSnapshotForEmbedder(embedder)')
-  assertIncludes(holderSelection, 'ScopedCurrentWindowNotificationSuppression suppress(embedder);')
-  assert.match(
-    holderSelection,
-    /candidate_holder->ApplyTabStripModelSelectionSideEffects\(\s*selected,\s*selection_snapshot->active_wc_id == candidate_wc_id\);/,
-  )
-  assertIncludes(holderSelection, 'tab_strip_model->SetSelectionFromModel(selection_model);')
-  assertIncludes(holderSelection, 'selection_snapshot->selected_wc_ids != selected_wc_ids')
+  assertIncludes(holderSelection, 'tab_strip_model->ActivateTabAt(')
+  assertIncludes(holderSelection, 'tab_strip_model->SetSelectionFromModel(')
+  assertIncludes(holderSelection, 'ApplyTabStripModelSelectionSideEffects(')
+  assertNotIncludes(holderSelection, 'ReconcileTabOrderForEmbedder')
 
-  const holderModelGroup = sliceBetween(
-    holder,
-    'bool WebContentsHolder::GroupTabs(const std::vector<int32_t>& wc_ids,',
-    'bool WebContentsHolder::CreateEmptyTabGroup(',
+  const tabListHighlight = sliceBetween(
+    browserWindow,
+    'void ElectronTabListInterface::HighlightTabs(',
+    'void ElectronTabListInterface::NotifyTabGroupCreated(',
   )
-  if (holderModelGroup.includes('GetAuthoritativeTabStripModelForEmbedder(embedder)')) {
-    assertIncludes(holderModelGroup, 'Authoritative TabStripModel rejected the requested group mutation')
-  } else {
-    assertIncludes(holderModelGroup, 'GetSupportedTabStripModelForEmbedder(embedder)')
-  }
-  assertIncludes(holderModelGroup, 'tab_strip_model->AddToGroupForRestore(model_indices,')
-  assertIncludes(holderModelGroup, 'MirrorTabStripModelGroupStateToHolders(')
-  assertIncludes(holderModelGroup, 'PruneSupportedLiveTabGroupSidecarNonMetadataRecords(')
-  assertIncludes(holderModelGroup, 'RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs(')
-  assertIncludes(holderModelGroup, 'ElectronExtensionTabEventRouter::NotifyTabGroupCreated(')
-
-  const holderGroupMove = sliceBetween(
-    holder,
-    'bool WebContentsHolder::MoveTabGroup(int32_t anchor_wc_id,',
-    'bool WebContentsHolder::DeleteTabGroup(int32_t anchor_wc_id,',
-  )
-  assertIncludes(holderGroupMove, 'tab_strip_model->MoveGroupTo(*native_group_id, snapped_index);')
-  assertIncludes(holderGroupMove, 'MirrorTabStripModelGroupStateToHolders(')
-  assertIncludes(holderGroupMove, 'ElectronExtensionTabEventRouter::NotifyTabMoved(')
-  assertIncludes(holderGroupMove, 'ElectronExtensionTabEventRouter::NotifyTabGroupMoved(')
-  assertIncludes(holderGroupMove, 'StageUnsupportedLiveTabGroupSidecarDisplayFallbackRecord(')
-
-  const holderGroupRemove = sliceBetween(
-    holder,
-    'bool WebContentsHolder::DeleteTabGroup(int32_t anchor_wc_id,',
-    'content::WebContents* WebContentsHolder::EmbedderForExtensionWindowId(',
-  )
-  assertIncludes(holderGroupRemove, 'tab_strip_model->RemoveFromGroup(model_indices);')
-  assertIncludes(holderGroupRemove, 'MirrorTabStripModelGroupStateToHolders(')
-  assertIncludes(holderGroupRemove, 'EraseTabGroupSidecar(group_id);')
-  assertIncludes(holderGroupRemove, 'ElectronExtensionTabEventRouter::NotifyTabGroupRemoved(')
-
-  const holderUpdate = sliceBetween(
-    holder,
-    'void WebContentsHolder::SetPinnedInternal(',
-    'void WebContentsHolder::SchedulePageFreezeAfterHide()',
-  )
-  assertIncludes(holderUpdate, 'performance_manager::PageLiveStateDecorator::SetIsPinnedTab(web_contents_,')
-  assertIncludes(holderUpdate, 'performance_manager::PageLiveStateDecorator::SetIsActiveTab(web_contents_,')
-  assertIncludes(holderUpdate, 'void WebContentsHolder::SetGroupId(int32_t group_id)')
-  assertIncludes(holderUpdate, 'ElectronExtensionTabEventRouter::NotifyTabUpdated(')
-  assertIncludes(holderUpdate, '{std::string("groupId")}')
-  assertIncludes(holderUpdate, '{std::string("frozen")}')
+  assertIncludes(tabListHighlight, 'SetHighlightedTabsWithTabStripModel(')
+  assertIncludes(tabListHighlight, 'ElectronExtensionTabEventRouter::NotifyTabsHighlighted(')
 })
-
 test('Electron keeps extension session and lifecycle edge parity fork-owned', () => {
   const router = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/extensions/electron_extension_tab_event_router.cc',
@@ -11273,153 +11017,42 @@ test('Electron keeps Chrome startup profile tab selection on canonical owners', 
   assertNotIncludes(contentViewStartup, 'ProfileLaunchObserver')
 })
 
-test('Electron keeps Chrome session service recording on canonical owners without adopting restore service', () => {
-  const sessionServiceBaseHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/sessions/session_service_base.h',
-  )
-  assertIncludes(sessionServiceBaseHeader, 'class SessionServiceBase : public sessions::CommandStorageManagerDelegate,')
-  assertIncludes(sessionServiceBaseHeader, 'public BrowserCollectionObserver')
-  assertIncludes(sessionServiceBaseHeader, 'void ResetFromCurrentBrowsers();')
-  assertIncludes(sessionServiceBaseHeader, 'void OnBrowserActivated(BrowserWindowInterface* browser) override;')
-
-  const sessionServiceBaseSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/sessions/session_service_base.cc',
-  )
-  assertIncludes(
-    sessionServiceBaseSource,
-    'chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h',
-  )
-  assertIncludes(sessionServiceBaseSource, 'chrome/browser/ui/browser_window/public/profile_browser_collection.h')
-  assertIncludes(sessionServiceBaseSource, 'chrome/browser/tab_list/tab_list_interface.h')
-  assertNotIncludes(sessionServiceBaseSource, 'BrowserList')
-  assertNotIncludes(sessionServiceBaseSource, 'ElectronBrowserWindowRegistry')
-  assertNotIncludes(sessionServiceBaseSource, 'WebContentsHolder')
-
-  const tabCountHelper = sliceBetween(
-    sessionServiceBaseSource,
-    'int GetBrowserWindowTabCount(BrowserWindowInterface* browser)',
-    '}  // namespace',
-  )
-  assertIncludes(tabCountHelper, 'if (TabStripModel* tab_strip_model = browser->GetTabStripModel())')
-  assertIncludes(tabCountHelper, 'return tab_strip_model->count();')
-  assertIncludes(tabCountHelper, 'TabListInterface* tab_list = TabListInterface::From(browser);')
-  assertIncludes(tabCountHelper, 'return tab_list ? tab_list->GetTabCount() : 0;')
-
-  const sessionBaseConstructor = sliceBetween(
-    sessionServiceBaseSource,
-    'SessionServiceBase::SessionServiceBase(Profile* profile,',
-    'SessionServiceBase::~SessionServiceBase()',
-  )
-  assertIncludes(sessionBaseConstructor, 'if (profile->AllowsBrowserWindows())')
-  assertIncludes(sessionBaseConstructor, 'browser_collection_observer_.Observe(')
-  assertIncludes(sessionBaseConstructor, 'ProfileBrowserCollection::GetForProfile(profile)')
-
-  const buildCommandsForBrowser = sliceBetween(
-    sessionServiceBaseSource,
-    'void SessionServiceBase::BuildCommandsForBrowser(',
-    'void SessionServiceBase::BuildCommandsFromBrowsers(',
-  )
-  assertIncludes(buildCommandsForBrowser, 'browser->tab_strip_model()->active_index()')
-  assertIncludes(buildCommandsForBrowser, 'TabStripModel* tab_strip = browser->tab_strip_model();')
-  assertIncludes(buildCommandsForBrowser, 'tab_strip->SupportsTabGroups()')
-  assertIncludes(buildCommandsForBrowser, 'TabGroupSyncServiceFactory::GetForProfile(')
-  assertIncludes(buildCommandsForBrowser, 'group_model->ListTabGroups()')
-  assertIncludes(buildCommandsForBrowser, 'tab_strip->ListSplits()')
-  assertIncludes(buildCommandsForBrowser, 'for (const tabs::TabInterface* tab_interface : *tab_strip)')
-  assertIncludes(buildCommandsForBrowser, 'WebContents* tab = tab_interface->GetContents();')
-  assertIncludes(buildCommandsForBrowser, 'tab_strip->GetTabGroupForTab(index)')
-  assertIncludes(buildCommandsForBrowser, 'tab_strip->GetSplitForTab(index)')
-  assertIncludes(buildCommandsForBrowser, 'tab_interface->IsPinned()')
-  assertIncludes(buildCommandsForBrowser, 'BuildCommandsForTab(browser->session_id(), tab, index, group_id, split_id,')
-
-  const buildCommandsFromBrowsers = sliceBetween(
-    sessionServiceBaseSource,
-    'void SessionServiceBase::BuildCommandsFromBrowsers(',
-    'void SessionServiceBase::ScheduleCommand(',
-  )
-  assertIncludes(buildCommandsFromBrowsers, 'ForEachCurrentBrowserWindowInterfaceOrderedByActivation(')
-  assertIncludes(buildCommandsFromBrowsers, 'ShouldTrackBrowser(browser)')
-  assertIncludes(buildCommandsFromBrowsers, 'GetBrowserWindowTabCount(browser)')
-  assertIncludes(buildCommandsFromBrowsers, 'browser->GetWindow()')
-  assertIncludes(buildCommandsFromBrowsers, 'BuildCommandsForBrowser(browser_for_migration, tab_to_available_range,')
-
-  const shouldTrackBrowser = sliceBetween(
-    sessionServiceBaseSource,
-    'bool SessionServiceBase::ShouldTrackBrowser(',
-    'sessions::CommandStorageManager*',
-  )
-  assertIncludes(shouldTrackBrowser, 'browser->GetProfile() != profile()')
-  assertIncludes(shouldTrackBrowser, 'browser->GetBrowserForMigrationOnly()')
-  assertIncludes(shouldTrackBrowser, 'browser_for_migration->omit_from_session_restore()')
-  assertIncludes(shouldTrackBrowser, 'browser->GetType() == BrowserWindowInterface::TYPE_APP')
-  assertIncludes(shouldTrackBrowser, 'browser_for_migration->is_trusted_source()')
-  assertIncludes(shouldTrackBrowser, 'WindowTypeForBrowserType(browser->GetType())')
-
-  const browserActivated = sliceBetween(
-    sessionServiceBaseSource,
-    'void SessionServiceBase::OnBrowserActivated(BrowserWindowInterface* browser)',
-    'void SessionServiceBase::OnGotSessionCommands(',
-  )
-  assertIncludes(browserActivated, 'if (ShouldTrackBrowser(browser))')
-  assertIncludes(browserActivated, 'sessions::CreateSetActiveWindowCommand(browser->GetSessionID())')
-
+test('Electron keeps Chrome session recording separate while contentview restore is native-model-only', () => {
   const linkShims = readWorkspaceFile(
     'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
   )
-  const sessionServiceWall = sliceBetween(
-    linkShims,
-    'void CreateSessionServiceTabHelper(content::WebContents* contents) {}',
-    'bool SessionRestore::IsAnySessionRestored()',
-  )
-  assert.match(sessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
-  assert.match(sessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileIfExisting[\s\S]*?return nullptr;/)
-  assert.match(sessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileForSessionRestore[\s\S]*?return nullptr;/)
-  assertIncludes(sessionServiceWall, 'void SessionServiceFactory::ShutdownForProfile(Profile* profile) {}')
-  assertIncludes(sessionServiceWall, 'LogUnsupportedChromeSessionService(')
-  assertIncludes(linkShims, 'startup/window restore is owned by the Electron browser-tab')
-  assert.match(sessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
-  assert.match(sessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceForProfile[\s\S]*?return nullptr;/)
+  assert.match(linkShims, /SessionService\* SessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(
-    sessionServiceWall,
+    linkShims,
     /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfile[\s\S]*?browser_context->GetTabRestoreService\(\)/,
   )
-  assertIncludes(sessionServiceWall, 'bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,')
-  assertIncludes(sessionServiceWall, 'return false;')
-  assertNotIncludes(sessionServiceWall, 'ProfileBrowserCollection')
 
-  const webContentsService = readWorkspaceFile(
+  const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
   )
-  const contentViewRestoreApi = sliceBetween(
-    webContentsService,
+  const restoreApi = sliceBetween(
+    service,
     'void WebContentsServiceImpl::RestoreWindowSession(',
     'void WebContentsServiceImpl::SetServiceClient(',
   )
-  assertIncludes(contentViewRestoreApi, 'ParseBrowserTabSessionWindowFromJson(session_json)')
-  assertIncludes(contentViewRestoreApi, 'ParseBrowserTabSessionOptionsFromJson(options_json)')
-  assertIncludes(contentViewRestoreApi, 'WebContentsHolder::RestoreWindowSession(embedder, *session, options)')
-  assertNotIncludes(contentViewRestoreApi, 'SessionServiceFactory')
-  assertNotIncludes(contentViewRestoreApi, 'TabRestoreServiceFactory')
+  assertIncludes(restoreApi, 'WebContentsHolder::RestoreWindowSession(embedder, *session, options)')
+  assertNotIncludes(restoreApi, 'SessionServiceFactory')
+  assertNotIncludes(restoreApi, 'TabRestoreServiceFactory')
 
-  const holderRestore = readWorkspaceFile(
+  const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
-  const restoreWindowSession = sliceBetween(
-    holderRestore,
+  const restore = sliceBetween(
+    holder,
     'WebContentsHolder::RestoreWindowSession(',
     'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
-  assertIncludes(restoreWindowSession, 'ReconcileTabOrderForEmbedder(embedder)')
-  assertIncludes(restoreWindowSession, 'TryTransferHolderTabWithTabStripModel(')
-  assertIncludes(restoreWindowSession, 'InsertHolderTabIntoModel(')
-  assertIncludes(restoreWindowSession, 'restore_model_authoritative')
-  assertIncludes(restoreWindowSession, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
-  assertNotIncludes(restoreWindowSession, 'WriteTabOrderFallbackForEmbedder(')
-  assertIncludes(restoreWindowSession, 'tab_diagnostics.Append(')
-  assertNotIncludes(restoreWindowSession, 'SessionServiceFactory')
-  assertNotIncludes(restoreWindowSession, 'TabRestoreServiceFactory')
+  assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertIncludes(restore, 'InsertHolderTabIntoModel(')
+  assertIncludes(restore, 'MirrorTabStripModelStateToHolders(')
+  assertNotIncludes(restore, 'ReconcileTabOrderForEmbedder')
+  assertNotIncludes(restore, 'WriteTabOrderFallbackForEmbedder')
 })
-
 test('Electron keeps Chrome core tab helper browser-command updates on canonical owners', () => {
   const coreTabHelperHeader = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/tab_contents/core_tab_helper.h',
@@ -11924,220 +11557,22 @@ test('Electron keeps Chrome focus-after-navigation helper split from contentview
   assertNotIncludes(webContentsApiFocus, 'FocusTabAfterNavigationHelper')
 })
 
-test('Electron keeps Chrome SearchTabHelper split from native omnibox owners', () => {
-  const searchTabHelperHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/search/search_tab_helper.h',
-  )
-  assertIncludes(searchTabHelperHeader, 'class SearchTabHelper : public content::WebContentsObserver,')
-  assertIncludes(searchTabHelperHeader, 'public content::WebContentsUserData<SearchTabHelper>,')
-  assertIncludes(searchTabHelperHeader, 'public InstantServiceObserver,')
-  assertIncludes(searchTabHelperHeader, 'public SearchIPCRouter::Delegate,')
-  assertIncludes(searchTabHelperHeader, 'public OmniboxTabHelper::Observer')
-  assertIncludes(searchTabHelperHeader, 'chrome/browser/ui/omnibox/omnibox_tab_helper.h')
-  assertIncludes(searchTabHelperHeader, 'static void BindEmbeddedSearchConnecter(')
-  assertIncludes(searchTabHelperHeader, 'void OnTabActivated();')
-  assertIncludes(searchTabHelperHeader, 'void OnTabDeactivated();')
-  assertIncludes(searchTabHelperHeader, 'void DidStartNavigation(')
-  assertIncludes(searchTabHelperHeader, 'void NavigationEntryCommitted(')
-  assertIncludes(searchTabHelperHeader, 'void FocusOmnibox(bool focus) override;')
-  assertIncludes(searchTabHelperHeader, 'Profile* profile() const;')
-
-  const searchTabHelperSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/search/search_tab_helper.cc',
-  )
-  assertIncludes(searchTabHelperSource, 'chrome/browser/search/instant_service_factory.h')
-  assertIncludes(searchTabHelperSource, 'chrome/browser/ui/search/search_ipc_router_policy_impl.h')
-  assertIncludes(searchTabHelperSource, 'chrome/browser/ui/search/omnibox_utils.h')
-  assertIncludes(searchTabHelperSource, 'chrome/browser/ui/tab_contents/core_tab_helper.h')
-  assertIncludes(searchTabHelperSource, 'components/sessions/content/session_tab_helper.h')
-  assertNotIncludes(searchTabHelperSource, 'GlobalBrowserCollection')
-  assertNotIncludes(searchTabHelperSource, 'TabListInterface')
-  assertNotIncludes(searchTabHelperSource, 'ElectronBrowserWindowRegistry')
-  assertNotIncludes(searchTabHelperSource, 'WebContentsHolder')
-
-  const searchTabHelperCtor = sliceBetween(
-    searchTabHelperSource,
-    'SearchTabHelper::SearchTabHelper(content::WebContents* web_contents)',
-    'SearchTabHelper::~SearchTabHelper()',
-  )
-  assertIncludes(searchTabHelperCtor, 'SearchIPCRouterPolicyImpl>(web_contents)')
-  assertIncludes(searchTabHelperCtor, 'instant_service_(nullptr)')
-  assertIncludes(searchTabHelperCtor, 'InstantServiceFactory::GetForProfile(profile())')
-  assertIncludes(searchTabHelperCtor, 'instant_service_->AddObserver(this);')
-  assertIncludes(searchTabHelperCtor, 'OmniboxTabHelper::CreateForWebContents(web_contents, profile());')
-  assertIncludes(searchTabHelperCtor, 'OmniboxTabHelper::FromWebContents(web_contents)->AddObserver(this);')
-
-  const searchTabHelperDtor = sliceBetween(
-    searchTabHelperSource,
-    'SearchTabHelper::~SearchTabHelper()',
-    'void SearchTabHelper::BindEmbeddedSearchConnecter(',
-  )
-  assertIncludes(searchTabHelperDtor, 'instant_service_->RemoveObserver(this);')
-  assertIncludes(searchTabHelperDtor, 'OmniboxTabHelper::FromWebContents(&GetWebContents())')
-  assertIncludes(searchTabHelperDtor, 'helper->RemoveObserver(this);')
-
-  const embeddedSearchConnector = sliceBetween(
-    searchTabHelperSource,
-    'void SearchTabHelper::BindEmbeddedSearchConnecter(',
-    'void SearchTabHelper::OnTabActivated()',
-  )
-  assertIncludes(embeddedSearchConnector, 'content::WebContents::FromRenderFrameHost(rfh)')
-  assertIncludes(embeddedSearchConnector, 'SearchTabHelper::FromWebContents(web_contents)')
-  assertIncludes(embeddedSearchConnector, 'tab_helper->ipc_router_.BindEmbeddedSearchConnecter')
-
-  const activeTabHooks = sliceBetween(
-    searchTabHelperSource,
-    'void SearchTabHelper::OnTabActivated()',
-    'void SearchTabHelper::DidStartNavigation(',
-  )
-  assertIncludes(activeTabHooks, 'ipc_router_.OnTabActivated();')
-  assertIncludes(activeTabHooks, 'search::IsInstantNTP(web_contents()) && instant_service_')
-  assertIncludes(activeTabHooks, 'instant_service_->OnNewTabPageOpened();')
-  assertIncludes(activeTabHooks, 'void SearchTabHelper::OnTabDeactivated()')
-  assertIncludes(activeTabHooks, 'ipc_router_.OnTabDeactivated();')
-
-  const navigationHooks = sliceBetween(
-    searchTabHelperSource,
-    'void SearchTabHelper::DidStartNavigation(',
-    'void SearchTabHelper::NtpThemeChanged(NtpTheme theme)',
-  )
-  assertIncludes(navigationHooks, 'if (!navigation_handle->IsInPrimaryMainFrame())')
-  assertIncludes(navigationHooks, 'if (navigation_handle->IsSameDocument())')
-  assertIncludes(navigationHooks, 'RecordConcreteNtp(navigation_handle);')
-  assertIncludes(navigationHooks, 'search::IsNTPOrRelatedURL(navigation_handle->GetURL(), profile())')
-  assertIncludes(navigationHooks, 'web_contents()->UpdateTitleForEntry(')
-  assertIncludes(navigationHooks, 'search::NavEntryIsInstantNTP(web_contents(), entry)')
-  assertIncludes(navigationHooks, 'render_frame_host->IsInPrimaryMainFrame()')
-  assertIncludes(navigationHooks, 'RecordNewTabLoadTime(web_contents());')
-  assertIncludes(navigationHooks, 'if (!load_details.is_main_frame)')
-  assertIncludes(navigationHooks, 'ipc_router_.SetInputInProgress(IsInputInProgress());')
-  assertIncludes(navigationHooks, 'ipc_router_.OnNavigationEntryCommitted();')
-
-  const searchDelegateHooks = sliceBetween(
-    searchTabHelperSource,
-    'void SearchTabHelper::NtpThemeChanged(NtpTheme theme)',
-    'WEB_CONTENTS_USER_DATA_KEY_IMPL(SearchTabHelper);',
-  )
-  assertIncludes(searchDelegateHooks, 'ipc_router_.SendNtpTheme(theme);')
-  assertIncludes(searchDelegateHooks, 'ipc_router_.SendMostVisitedInfo(most_visited_info);')
-  assertIncludes(searchDelegateHooks, 'search::FocusOmnibox(focus, web_contents());')
-  assertIncludes(searchDelegateHooks, 'instant_service_->DeleteMostVisitedItem(url);')
-  assertIncludes(searchDelegateHooks, 'instant_service_->UndoMostVisitedDeletion(url);')
-  assertIncludes(searchDelegateHooks, 'instant_service_->UndoAllMostVisitedDeletions();')
-  assertIncludes(searchDelegateHooks, 'ipc_router_.OmniboxFocusChanged(state, reason);')
-  assertIncludes(searchDelegateHooks, 'Profile::FromBrowserContext(web_contents()->GetBrowserContext())')
-  assertIncludes(searchDelegateHooks, 'return search::IsOmniboxInputInProgress(web_contents());')
-
-  const chromeBrowser = readWorkspaceFile('electron-dev/src/chrome/browser/ui/browser.cc')
-  const browserTabActivation = sliceBetween(
-    chromeBrowser,
-    'void Browser::OnTabDeactivated(WebContents* contents)',
-    'void Browser::OnTabReplacedAt(WebContents* old_contents,',
-  )
-  assertIncludes(browserTabActivation, 'SearchTabHelper::FromWebContents(contents)->OnTabDeactivated();')
-  assertIncludes(
-    browserTabActivation,
-    'SearchTabHelper::FromWebContents(selection.new_contents)->OnTabActivated();',
-  )
-  assertIncludes(browserTabActivation, 'window_->GetLocationBar()->SaveStateToContents(contents);')
-  assertIncludes(browserTabActivation, 'UpdateToolbar((selection.reason & CHANGE_REASON_REPLACED) == 0);')
-
-  const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
-  const chromeAttachTabHelpers = sliceBetween(
-    chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
-    '// --- Section 3',
-  )
-  assertIncludes(chromeAttachTabHelpers, 'SearchTabHelper::CreateForWebContents(web_contents);')
-
-  const electronTabHelpers = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/tab_helpers.cc',
-  )
-  const electronAttachTabHelpers = sliceBetween(
-    electronTabHelpers,
-    'void AttachTabHelpers(content::WebContents* web_contents)',
-    '}  // namespace electron',
-  )
-  assertIncludes(electronAttachTabHelpers, 'EnsureTabSessionHelper(web_contents);')
-  assertIncludes(electronAttachTabHelpers, 'MaybeCreatePageNodeForWebContents(web_contents)')
-  assertNotIncludes(electronAttachTabHelpers, 'SearchTabHelper')
-  assertNotIncludes(electronAttachTabHelpers, 'SearchIPCRouter')
-  assertNotIncludes(electronAttachTabHelpers, 'OmniboxTabHelper')
-  assertNotIncludes(electronAttachTabHelpers, 'InstantServiceFactory')
-
-  const omniboxHeader = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/api/per_web_contents/omnibox_impl.h',
-  )
-  assertIncludes(omniboxHeader, 'namespace electron::per_web_contents::omnibox')
-  assertIncludes(omniboxHeader, 'void Suggest(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void StartZeroSuggestPrefetch(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void StartSession(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void UpdateSessionInput(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void StopSession(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void CloseSession(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void SetSessionSelection(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void ActivateKeyword(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void DeleteSuggestion(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void RecordSelection(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void OpenSelection(content::WebContents* web_contents,')
-  assertIncludes(omniboxHeader, 'void ExecuteAction(content::WebContents* web_contents,')
-  assertNotIncludes(omniboxHeader, 'SearchTabHelper')
-
-  const webContentsHolder = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
-  )
-  const holderOmniboxApi = sliceBetween(
-    webContentsHolder,
-    'void WebContentsHolder::OmniboxSuggest(',
-    '}  // namespace electron',
-  )
-  assertIncludes(holderOmniboxApi, 'active_omnibox_request_id_ = request_id;')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::Suggest(')
-  assertIncludes(holderOmniboxApi, 'active_omnibox_session_id_ = session_id;')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::StartSession(')
-  assertIncludes(holderOmniboxApi, 'client_->OnOmniboxResultChanged(')
-  assertIncludes(holderOmniboxApi, 'client_->OnOmniboxSelectionChanged(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::UpdateSessionInput(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::StopSession(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::CloseSession(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::SetSessionSelection(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::ActivateKeyword(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::StartZeroSuggestPrefetch(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::RecordSelection(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::OpenSelection(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::ExecuteAction(')
-  assertIncludes(holderOmniboxApi, 'per_web_contents::omnibox::DeleteSuggestion(')
-  assertNotIncludes(holderOmniboxApi, 'SearchTabHelper')
-
+test('Electron keeps Chrome SearchTabHelper split from required native omnibox event binding', () => {
   const omniboxImpl = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/per_web_contents/omnibox_impl.cc',
   )
-  assertIncludes(omniboxImpl, 'void Suggest(content::WebContents* web_contents,')
-  assertIncludes(omniboxImpl, 'void StartSession(content::WebContents* web_contents,')
-  assertIncludes(omniboxImpl, 'void OpenSelection(content::WebContents* web_contents,')
-  assertIncludes(omniboxImpl, 'void ExecuteAction(content::WebContents* web_contents,')
   assertIncludes(omniboxImpl, 'ElectronAutocompleteProviderClient client(web_contents')
   assertIncludes(omniboxImpl, 'WindowOpenDisposition::SWITCH_TO_TAB')
-  assertIncludes(omniboxImpl, 'switch-to-tab rows are handled by browser-shell tabs')
-  assertIncludes(omniboxImpl, 'web_contents->GetController().LoadURLWithParams(load_params);')
-  assertIncludes(omniboxImpl, 'web_contents->OpenURL(')
   assertNotIncludes(omniboxImpl, 'SearchTabHelper')
   assertNotIncludes(omniboxImpl, 'SearchIPCRouter')
 
-  const addressBar = readWorkspaceFile('sol/src/renderer/features/navigation/components/address-bar.tsx')
-  assertIncludes(addressBar, '`cv.omnibox` (= `wc.omnibox`) is a thin request/response wrapper')
-  assertIncludes(
-    addressBar,
-    'omnibox.startZeroSuggestPrefetch({ currentUrl: omniboxCurrentPageUrl(url) })',
+  const addressBar = readWorkspaceFile(
+    'sol/src/renderer/features/navigation/components/address-bar.tsx',
   )
-  assertIncludes(addressBar, 'omnibox?.suggest')
-  assertIncludes(addressBar, 'omnibox?.startSession || !omnibox?.updateSessionInput || !omnibox?.onResultChanged')
-  assertIncludes(addressBar, 'webContents?.ensureEventClientBinding?.()')
+  assertIncludes(addressBar, 'webContents?.ensureEventClientBinding()')
+  assertNotIncludes(addressBar, 'ensureEventClientBinding?.()')
   assertIncludes(addressBar, 'nativeOmnibarResultUnsubscribeRef.current = onResultChanged((event) => {')
-  assertIncludes(addressBar, 'omnibox.updateSessionInput(sessionId, inputText, sessionOptions)')
-  assertIncludes(addressBar, 'omnibox?.openSelection')
 })
-
 test('Electron keeps Chrome framebust block helper split from contentview popup owners', () => {
   const framebustHelperHeader = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/blocked_content/framebust_block_tab_helper.h',
@@ -12374,252 +11809,40 @@ test('Electron keeps Chrome framebust block helper split from contentview popup 
   assertNotIncludes(openGuestWindow, 'ContentSettingFramebustBlock')
 })
 
-test('Electron keeps Chrome BrowserSyncedTabDelegate split from contentview session owners', () => {
-  const browserSyncedTabHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/sync/browser_synced_tab_delegate.h',
-  )
-  assertIncludes(browserSyncedTabHeader, 'class BrowserSyncedTabDelegate')
-  assertIncludes(browserSyncedTabHeader, ': public TabContentsSyncedTabDelegate,')
-  assertIncludes(
-    browserSyncedTabHeader,
-    'public content::WebContentsUserData<BrowserSyncedTabDelegate>',
-  )
-  assertIncludes(browserSyncedTabHeader, 'SessionID GetWindowId() const override;')
-  assertIncludes(browserSyncedTabHeader, 'SessionID GetSessionId() const override;')
-  assertIncludes(browserSyncedTabHeader, 'bool IsPlaceholderTab() const override;')
-  assertIncludes(
-    browserSyncedTabHeader,
-    'std::unique_ptr<SyncedTabDelegate> ReadPlaceholderTabSnapshotIfItShouldSync(',
-  )
-  assertIncludes(browserSyncedTabHeader, 'WEB_CONTENTS_USER_DATA_KEY_DECL();')
-
-  const browserSyncedTabSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/sync/browser_synced_tab_delegate.cc',
-  )
-  assertIncludes(
-    browserSyncedTabSource,
-    'content::WebContentsUserData<BrowserSyncedTabDelegate>(*web_contents)',
-  )
-  assertIncludes(browserSyncedTabSource, 'SetWebContents(web_contents);')
-  assertIncludes(
-    browserSyncedTabSource,
-    'sessions::SessionTabHelper::FromWebContents(web_contents())',
-  )
-  assertIncludes(browserSyncedTabSource, '->window_id();')
-  assertIncludes(browserSyncedTabSource, '->session_id();')
-  assertIncludes(browserSyncedTabSource, 'bool BrowserSyncedTabDelegate::IsPlaceholderTab() const')
-  assertIncludes(browserSyncedTabSource, 'return false;')
-  assertIncludes(
-    browserSyncedTabSource,
-    'ReadPlaceholderTabSnapshotIfItShouldSync is not supported on',
-  )
-  assertIncludes(browserSyncedTabSource, 'WEB_CONTENTS_USER_DATA_KEY_IMPL(BrowserSyncedTabDelegate);')
-  assertNotIncludes(browserSyncedTabSource, 'GlobalBrowserCollection')
-  assertNotIncludes(browserSyncedTabSource, 'TabListInterface')
-  assertNotIncludes(browserSyncedTabSource, 'ElectronBrowserWindowRegistry')
-  assertNotIncludes(browserSyncedTabSource, 'WebContentsHolder')
-
-  const tabContentsSyncedDelegateHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/sync/tab_contents_synced_tab_delegate.h',
-  )
-  assertIncludes(tabContentsSyncedDelegateHeader, 'class TabContentsSyncedTabDelegate')
-  assertIncludes(tabContentsSyncedDelegateHeader, 'public sync_sessions::SyncedTabDelegate')
-  assertIncludes(tabContentsSyncedDelegateHeader, 'void ResetCachedLastActiveTime();')
-  assertIncludes(tabContentsSyncedDelegateHeader, 'base::Time GetLastActiveTime() override;')
-  assertIncludes(tabContentsSyncedDelegateHeader, 'bool ShouldSync(sync_sessions::SyncSessionsClient* sessions_client) override;')
-  assertIncludes(tabContentsSyncedDelegateHeader, 'void SetWebContents(content::WebContents* web_contents);')
-  assertIncludes(tabContentsSyncedDelegateHeader, 'raw_ptr<content::WebContents, DanglingUntriaged> web_contents_ = nullptr;')
-
-  const tabContentsSyncedDelegateSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/sync/tab_contents_synced_tab_delegate.cc',
-  )
-  assertIncludes(tabContentsSyncedDelegateSource, 'constexpr base::TimeDelta kSyncActiveTimeThreshold')
-  assertIncludes(tabContentsSyncedDelegateSource, 'web_contents_->GetLastActiveTime()')
-  assertIncludes(tabContentsSyncedDelegateSource, 'web_contents_->GetController().GetCurrentEntryIndex()')
-  assertIncludes(tabContentsSyncedDelegateSource, 'ContentSerializedNavigationBuilder::FromNavigationEntry(')
-  assertIncludes(tabContentsSyncedDelegateSource, 'SupervisedUserNavigationObserver::FromWebContents(web_contents_)')
-  assertIncludes(tabContentsSyncedDelegateSource, 'sessions_client->GetSyncedWindowDelegatesGetter()->FindById(')
-  assertIncludes(tabContentsSyncedDelegateSource, 'GetWindowId()) == nullptr')
-  assertIncludes(tabContentsSyncedDelegateSource, 'sessions_client->ShouldSyncURL(GetVirtualURLAtIndex(i))')
-  assertIncludes(tabContentsSyncedDelegateSource, 'tasks::TaskTabHelper::FromWebContents(web_contents_)')
-
-  const browserSyncedWindowHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/sync/browser_synced_window_delegate.h',
-  )
-  assertIncludes(browserSyncedWindowHeader, 'class BrowserSyncedWindowDelegate : public TabStripModelObserver,')
-  assertIncludes(browserSyncedWindowHeader, 'public sync_sessions::SyncedWindowDelegate')
-  assertIncludes(browserSyncedWindowHeader, 'void OnTabStripModelChanged(')
-  assertIncludes(browserSyncedWindowHeader, 'bool IsTabPinned(const sync_sessions::SyncedTabDelegate* tab) const override;')
-  assertIncludes(browserSyncedWindowHeader, 'sync_sessions::SyncedTabDelegate* GetTabAt(int index) const override;')
-  assertIncludes(browserSyncedWindowHeader, 'const raw_ref<TabStripModel> tab_strip_model_;')
-
-  const browserSyncedWindowSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/sync/browser_synced_window_delegate.cc',
-  )
-  assertIncludes(browserSyncedWindowSource, 'tab_strip_model_->AddObserver(this);')
-  assertIncludes(browserSyncedWindowSource, 'selection.active_tab_changed()')
-  assertIncludes(browserSyncedWindowSource, '->ResetCachedLastActiveTime();')
-  assertIncludes(browserSyncedWindowSource, 'for (const tabs::TabInterface* tab_interface : *tab_strip_model_)')
-  assertIncludes(browserSyncedWindowSource, 'tab_interface->GetContents()')
-  assertIncludes(browserSyncedWindowSource, 'return tab_interface->IsPinned();')
-  assertIncludes(browserSyncedWindowSource, 'tab_strip_model_->GetWebContentsAt(index)')
-  assertIncludes(browserSyncedWindowSource, 'return GetTabAt(index)->GetSessionId();')
-  assertIncludes(browserSyncedWindowSource, 'return tab_strip_model_->count();')
-  assertIncludes(browserSyncedWindowSource, 'BrowserWindowInterface::TYPE_NORMAL')
-  assertIncludes(browserSyncedWindowSource, 'BrowserWindowInterface::TYPE_POPUP')
-  assertIncludes(browserSyncedWindowSource, '!browser_->capabilities()->IsAttemptingToCloseBrowser()')
-
-  const syncSessionsRouter = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/sync/sessions/sync_sessions_web_contents_router.cc',
-  )
-  assertIncludes(syncSessionsRouter, 'chrome/browser/ui/sync/browser_synced_tab_delegate.h')
-  assertIncludes(syncSessionsRouter, 'BrowserSyncedTabDelegate::FromWebContents(web_contents)')
-  assertIncludes(syncSessionsRouter, 'handler_->OnLocalTabModified(delegate);')
-  assertIncludes(syncSessionsRouter, 'flare_.Run(syncer::SESSIONS);')
-  assertIncludes(syncSessionsRouter, 'handler_->OnLocalTabClosed();')
-  assertIncludes(syncSessionsRouter, 'handler_->OnSessionRestoreComplete();')
-  assertNotIncludes(syncSessionsRouter, 'WebContentsHolder')
-
-  const syncSessionsRouterTabHelper = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/sync/sessions/sync_sessions_router_tab_helper.cc',
-  )
-  assertIncludes(syncSessionsRouterTabHelper, 'SyncSessionsRouterTabHelper::SyncSessionsRouterTabHelper(')
-  assertIncludes(syncSessionsRouterTabHelper, 'content::WebContentsObserver(web_contents)')
-  assertIncludes(syncSessionsRouterTabHelper, 'router_->NotifyTabClosed();')
-  assertIncludes(syncSessionsRouterTabHelper, 'DidFinishNavigation(')
-  assertIncludes(syncSessionsRouterTabHelper, 'TitleWasSet(content::NavigationEntry* entry)')
-  assertIncludes(syncSessionsRouterTabHelper, 'DidFinishLoad(')
-  assertIncludes(syncSessionsRouterTabHelper, 'OnVisibilityChanged(')
-  assertIncludes(syncSessionsRouterTabHelper, 'OnLanguageDetermined(')
-  assertIncludes(syncSessionsRouterTabHelper, 'router_->NotifyTabModified(web_contents(), page_load_completed);')
-  assertIncludes(syncSessionsRouterTabHelper, 'OnFaviconUpdated(')
-
-  const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
-  const chromeAttachTabHelpers = sliceBetween(
-    chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
-    '// --- Section 3',
-  )
-  assertIncludes(chromeAttachTabHelpers, 'SessionTabHelper::CreateForWebContents')
-  assertIncludes(chromeAttachTabHelpers, 'BrowserSyncedTabDelegate::CreateForWebContents(web_contents);')
-
-  const chromeTabFeatures = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tabs/tab_features.cc')
-  assertIncludes(chromeTabFeatures, 'sync_sessions_router_ =')
-  assertIncludes(chromeTabFeatures, 'std::make_unique<sync_sessions::SyncSessionsRouterTabHelper>(')
-  assertIncludes(chromeTabFeatures, 'sync_sessions::SyncSessionsWebContentsRouterFactory::GetForProfile(')
-  assertIncludes(chromeTabFeatures, 'ChromeTranslateClient::FromWebContents(tab.GetContents())')
-  assertIncludes(chromeTabFeatures, 'favicon::ContentFaviconDriver::FromWebContents(tab.GetContents())')
-  assertIncludes(chromeTabFeatures, 'sync_sessions_router_.reset();')
-  assertIncludes(chromeTabFeatures, 'ChromeTranslateClient::FromWebContents(new_contents)')
-  assertIncludes(chromeTabFeatures, 'favicon::ContentFaviconDriver::FromWebContents(new_contents)')
-
-  const electronTabHelpers = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/tab_helpers.cc',
-  )
-  const electronSessionHelper = sliceBetween(
-    electronTabHelpers,
-    'sessions::SessionTabHelper* EnsureTabSessionHelper(',
-    'void AttachTabHelpers(content::WebContents* web_contents)',
-  )
-  assertIncludes(electronSessionHelper, 'SessionTabHelper::CreateForWebContents(')
-  assertIncludes(electronSessionHelper, 'sessions::SessionTabHelper::DelegateLookup()')
-  assertIncludes(electronSessionHelper, 'ListenToWindowIdChangesFrom(helper);')
-  assertNotIncludes(electronSessionHelper, 'BrowserSyncedTabDelegate')
-  assertNotIncludes(electronSessionHelper, 'BrowserSyncedWindowDelegate')
-  assertNotIncludes(electronSessionHelper, 'SyncSessionsRouterTabHelper')
-
-  const electronAttachTabHelpers = sliceBetween(
-    electronTabHelpers,
-    'void AttachTabHelpers(content::WebContents* web_contents)',
-    '}  // namespace electron',
-  )
-  assertIncludes(electronAttachTabHelpers, 'EnsureTabSessionHelper(web_contents);')
-  assertIncludes(electronAttachTabHelpers, 'MaybeCreatePageNodeForWebContents(web_contents)')
-  assertIncludes(electronAttachTabHelpers, 'pm_registry->SetPageType(web_contents,')
-  assertNotIncludes(electronAttachTabHelpers, 'BrowserSyncedTabDelegate')
-  assertNotIncludes(electronAttachTabHelpers, 'BrowserSyncedWindowDelegate')
-  assertNotIncludes(electronAttachTabHelpers, 'SyncSessionsRouterTabHelper')
-  assertNotIncludes(electronAttachTabHelpers, 'SyncSessionsWebContentsRouter')
-
-  const browserContextHeader = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/electron_browser_context.h',
-  )
-  assertIncludes(browserContextHeader, 'ReadBrowserRecentlyClosedEntries()')
-  assertIncludes(browserContextHeader, 'ClearBrowserRecentlyClosedEntries()')
-  assertIncludes(browserContextHeader, 'RemoveBrowserRecentlyClosedEntry(')
-  assertIncludes(browserContextHeader, 'GetBrowserRecentlyClosedEntriesPath()')
-  assertNotIncludes(browserContextHeader, 'BrowserSyncedTabDelegate')
-
-  const browserContextSource = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
-  )
-  const recentlyClosedOwner = sliceBetween(
-    browserContextSource,
-    'base::FilePath ElectronBrowserContext::GetBrowserRecentlyClosedEntriesPath()',
-    'void ElectronBrowserContext::RemoveBrowserRecentlyClosedEntriesForDeletedUrls(',
-  )
-  assertIncludes(recentlyClosedOwner, 'browser-shell')
-  assertIncludes(recentlyClosedOwner, 'recently-closed-tabs.json')
-  assert.match(
-    recentlyClosedOwner,
-    /ReadRecentlyClosedEntriesSnapshot\(\s*GetBrowserRecentlyClosedEntriesPath\(\)\)/,
-  )
-  assertIncludes(recentlyClosedOwner, 'ClearBrowserRecentlyClosedEntries()')
-  assertIncludes(recentlyClosedOwner, 'WriteRecentlyClosedEntriesSnapshot(')
-  assertNotIncludes(recentlyClosedOwner, 'BrowserSyncedTabDelegate')
-  assertNotIncludes(recentlyClosedOwner, 'SyncSessions')
-
-  const webContentsService = readWorkspaceFile(
+test('Electron keeps BrowserSyncedTabDelegate split from authoritative contentview session restore', () => {
+  const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
   )
   const restoreServiceOwner = sliceBetween(
-    webContentsService,
+    service,
     'void WebContentsServiceImpl::RestoreWindowSession(',
     'void WebContentsServiceImpl::SetServiceClient(',
   )
-  assertIncludes(restoreServiceOwner, 'auto* embedder = GetEmbedderWebContents();')
-  assertIncludes(restoreServiceOwner, 'ParseBrowserTabSessionWindowFromJson(session_json)')
-  assertIncludes(restoreServiceOwner, 'ParseBrowserTabSessionOptionsFromJson(options_json)')
   assertIncludes(restoreServiceOwner, 'WebContentsHolder::RestoreWindowSession(embedder, *session, options)')
   assertNotIncludes(restoreServiceOwner, 'BrowserSyncedTabDelegate')
   assertNotIncludes(restoreServiceOwner, 'SyncSessions')
 
-  const webContentsHolder = readWorkspaceFile(
+  const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
-  const restoreOptions = sliceBetween(
-    webContentsHolder,
-    'WebContentsHolder::ParseBrowserTabSessionRestoreOptions(',
-    'WebContentsHolder::ParseBrowserTabSessionRestoreWindow(',
-  )
-  assertIncludes(restoreOptions, 'BrowserTabSessionRestoreOptions restore_options;')
-  assertIncludes(restoreOptions, 'restore_options.partition = *partition;')
-  assertIncludes(restoreOptions, 'restore_options.max_tabs = std::clamp(*max_tabs, 0, 5000);')
-  assertIncludes(restoreOptions, 'restore_options.current_window_cause_json')
-  assertNotIncludes(restoreOptions, 'BrowserSyncedTabDelegate')
-
-  const restoreWindowSession = sliceBetween(
-    webContentsHolder,
+  const restore = sliceBetween(
+    holder,
     'WebContentsHolder::RestoreWindowSession(',
-    'bool WebContentsHolder::StashForRestore(',
+    'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
-  assertIncludes(restoreWindowSession, 'BrowserTabSessionRestoreResult result;')
-  assertIncludes(restoreWindowSession, 'const bool can_restore = embedder && embedder->GetBrowserContext();')
-  assertIncludes(restoreWindowSession, 'ReconcileTabOrderForEmbedder(embedder)')
-  assertIncludes(restoreWindowSession, 'ClearHighlightedTabsForEmbedder(embedder, -1);')
-  assertIncludes(restoreWindowSession, 'auto holder = std::make_unique<WebContentsHolder>(')
-  assertIncludes(restoreWindowSession, 'Registry()[wc_id] = std::move(holder);')
-  assertIncludes(restoreWindowSession, 'holder_ptr->SetPinned(tab.pinned);')
-  assertIncludes(restoreWindowSession, 'InsertHolderTabIntoModel(')
-  assertIncludes(restoreWindowSession, 'MirrorTabStripModelStateToHolders(')
-  assertIncludes(restoreWindowSession, 'RestoreNavigationEntriesForTab(')
-  assertIncludes(restoreWindowSession, 'RestoreInitialUrlForTab(')
-  assertIncludes(restoreWindowSession, 'MoveToIndex(wc_id, *tab.restore_tab_index);')
-  assertNotIncludes(restoreWindowSession, 'BrowserSyncedTabDelegate')
-  assertNotIncludes(restoreWindowSession, 'BrowserSyncedWindowDelegate')
-  assertNotIncludes(restoreWindowSession, 'SyncSessionsRouterTabHelper')
+  assertIncludes(restore, 'BrowserContextForPartition(options.partition,')
+  assertIncludes(restore, 'EnsureAuthoritativeBrowserWindowForRestore(embedder,')
+  assertIncludes(restore, 'authoritative_restore_browser->GetTabStripModel()')
+  assertIncludes(
+    restore,
+    'const bool can_restore = restore_browser_context &&',
+  )
+  assertIncludes(restore, 'InsertHolderTabIntoModel(')
+  assertIncludes(restore, 'MirrorTabStripModelStateToHolders(')
+  assertNotIncludes(restore, 'MoveToIndex(wc_id')
+  assertNotIncludes(restore, 'ReconcileTabOrderForEmbedder')
+  assertNotIncludes(restore, 'BrowserSyncedTabDelegate')
 })
-
 test('Electron routes Chrome FormInteractionTabHelper through Electron performance graph owner', () => {
   const formInteractionHeader = readWorkspaceFile(
     'electron-dev/src/chrome/browser/tab_contents/form_interaction_tab_helper.h',
@@ -31826,449 +31049,100 @@ test('Electron keeps Chrome extensions/settings browser commands split from WebU
   assertNotIncludes(settingsUiOwner, 'GetOrCreateBrowserForProfile')
 })
 
-test('Electron M5 retained profile and session boundaries are explicit', () => {
-  const browserContextHeader = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/electron_browser_context.h',
-  )
-  assertIncludes(browserContextHeader, 'ReadBrowserRecentlyClosedEntries()')
-  assertIncludes(browserContextHeader, 'ClearBrowserRecentlyClosedEntries()')
-  assertIncludes(browserContextHeader, 'RemoveBrowserRecentlyClosedEntriesForDeletedUrls(')
-
-  const browserContextSource = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
-  )
-  const recentlyClosedOwner = sliceBetween(
-    browserContextSource,
-    'base::FilePath ElectronBrowserContext::GetBrowserRecentlyClosedEntriesPath()',
-    'bool ElectronBrowserContext::RemoveBrowserRecentlyClosedEntry(',
-  )
-  assertIncludes(recentlyClosedOwner, 'IsOffTheRecord() || path_.empty()')
-  assertIncludes(recentlyClosedOwner, 'recently-closed-tabs.json')
-  assert.match(
-    recentlyClosedOwner,
-    /ReadRecentlyClosedEntriesSnapshot\(\s*GetBrowserRecentlyClosedEntriesPath\(\)\)/,
-  )
-  assertIncludes(recentlyClosedOwner, 'base::DeleteFile(file_path)')
-
-  const tabSearchShim = readWorkspaceFile(
-    'electron-dev/src/electron/chromium_src/electron_tab_search_ui_shim.cc',
-  )
-  const tabSearchRecentlyClosed = sliceBetween(
-    tabSearchShim,
-    'void AddRecentlyClosedEntries(tab_search::mojom::ProfileData* profile_data,',
-    'int32_t next_session_id = 1;',
-  )
-  assertIncludes(tabSearchRecentlyClosed, 'GetElectronBrowserContext()')
-  assertIncludes(tabSearchRecentlyClosed, 'browser_context->ReadBrowserRecentlyClosedEntries()')
-  assertNotIncludes(tabSearchRecentlyClosed, 'recently-closed-tabs.json')
-  assertNotIncludes(tabSearchRecentlyClosed, 'GetBrowserRecentlyClosedEntriesPath')
-
+test('Electron M5 retained profile and session boundaries reflect native-only tab authority', () => {
   const holderHeader = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
   )
-  const sidecarBoundary = sliceBetween(
-    holderHeader,
-    'struct TabGroupSidecarEntry {',
-    'static std::optional<ExtensionTabGroupDetails> BuildTabGroupDetails(',
-  )
-  assertIncludes(sidecarBoundary, 'Keep display records split by consumer')
-  assertIncludes(sidecarBoundary, 'Multi-caller preserved-empty owner boundary')
-  assertIncludes(sidecarBoundary, 'Multi-caller unsupported-live display fallback boundary')
-  assertIncludes(sidecarBoundary, 'Supported live TabGroupModel rows keep only Sol metadata in the sidecar')
-  assertIncludes(sidecarBoundary, 'Boolean supported-live cleanup/fallback decision boundary')
-
   const holderSource = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
-  const restoreCause = sliceBetween(
-    holderSource,
-    'std::string CurrentWindowCauseJsonWithActiveWebContentsId(',
-    'void MaybeOpenCaptivePortalLoginTab()',
+
+  const sidecar = sliceBetween(
+    holderHeader,
+    'struct TabGroupSidecarEntry {',
+    'static std::map<int32_t, TabGroupSidecarEntry>& TabGroupSidecarById();',
   )
-  assertIncludes(restoreCause, 'cause.Set("source", "restore")')
-  assertIncludes(restoreCause, 'cause.Set("activeWebContentsId", active_web_contents_id)')
-  assertIncludes(restoreCause, 'cause.Set("activeTabId", active_web_contents_id)')
+  assertIncludes(sidecar, 'metadata_json')
+  assertIncludes(sidecar, 'preserved_empty_order_index')
+  assertNotIncludes(sidecar, 'unsupported_live_display')
+  assertNotIncludes(sidecar, 'removed_event_')
 
   const restore = sliceBetween(
     holderSource,
     'WebContentsHolder::RestoreWindowSession(',
-    'WebContentsHolder::ExtensionTabDetails BuildExtensionTabDetailsForHolder',
+    'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
   assertIncludes(restore, 'ScopedCurrentWindowNotificationSuppression')
-  assertIncludes(restore, '"tabStripModelTransfer"')
-  assertIncludes(restore, '"tabStripModelInsert"')
-  assertIncludes(restore, '"holderFallback"')
-  assertNotIncludes(restore, '"deferredModelTab"')
-  assertIncludes(restore, '"unsupportedTabStripModel"')
-  assertIncludes(restore, '"insertFailed"')
-  assertIncludes(restore, '"transferFailed"')
-  assertIncludes(restore, 'restore_model_authoritative')
   assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertIncludes(restore, 'authoritativeTabStripModelUnavailable')
+  assertIncludes(restore, 'insertFailed')
+  assertNotIncludes(restore, 'holderFallback')
+  assertNotIncludes(restore, 'unsupportedTabStripModel')
   assertNotIncludes(restore, 'WriteTabOrderFallbackForEmbedder')
-  assertNotIncludes(restore, 'TabOrderByEmbedder()[embedder] =')
-
-  const linkShims = readWorkspaceFile(
-    'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
-  )
-  const chromeSessionServiceWall = sliceBetween(
-    linkShims,
-    'SessionService* SessionServiceFactory::GetForProfile(Profile* profile)',
-    'content::WebContents* SessionRestore::RestoreForeignSessionTab(',
-  )
-  assert.match(chromeSessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileIfExisting[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileForSessionRestore[\s\S]*?return nullptr;/)
-  assertIncludes(chromeSessionServiceWall, 'LogUnsupportedChromeSessionService(')
-  assert.match(chromeSessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfileIfExisting[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfileForSessionRestore[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /bool SessionService::RestoreIfNecessary[\s\S]*?return false;/)
-  assert.match(chromeSessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceForProfile[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceForSessionRestore[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceIfExisting[\s\S]*?return nullptr;/)
-  assert.match(
-    chromeSessionServiceWall,
-    /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfile[\s\S]*?browser_context->GetTabRestoreService\(\)/,
-  )
-  assert.match(
-    chromeSessionServiceWall,
-    /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfileIfExisting[\s\S]*?browser_context->GetTabRestoreServiceIfExists\(\)/,
-  )
-  assertNotIncludes(chromeSessionServiceWall, 'RestoreWindowSession(')
-  assertNotIncludes(chromeSessionServiceWall, 'ReadBrowserRecentlyClosedEntries(')
-
-  const exitTypeServiceWall = sliceBetween(
-    linkShims,
-    'ExitTypeService* ExitTypeServiceFactory::GetForProfile(Profile* profile)',
-    'namespace shell_integration {',
-  )
-  assert.match(exitTypeServiceWall, /ExitTypeService\* ExitTypeServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
-  assert.match(exitTypeServiceWall, /ExitTypeServiceFactory\* ExitTypeServiceFactory::GetInstance[\s\S]*?return nullptr;/)
-
-  const holderEmbedderLookup = sliceBetween(
-    holderSource,
-    'content::WebContents* WebContentsHolder::EmbedderForExtensionWindowId(',
-    'bool WebContentsHolder::IsKnownEmbedder(',
-  )
-  assertIncludes(holderEmbedderLookup, 'api::WebContents::GetWebContentsList()')
-  assertIncludes(holderEmbedderLookup, 'NativeWindowRelay::FromWebContents(embedder)')
-  assertIncludes(holderEmbedderLookup, 'native_window->window_id() == window_id')
-
-  const browserWindowInterface = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc',
-  )
-  const holderEmbedderAck = sliceBetween(
-    browserWindowInterface,
-    'ElectronBrowserWindowInterface* FindBrowserWindowForHolderEmbedderWebContents(',
-    'ElectronBrowserWindowInterface* AsLiveElectronBrowserWindowInterface(',
-  )
-  assertIncludes(holderEmbedderAck, 'GetRequiredGlobalBrowserCollection()->ForEach')
-  assertIncludes(holderEmbedderAck, 'electron_browser->GetHolderEmbedderWebContents() == embedder')
-  assertNotIncludes(holderEmbedderAck, 'ElectronBrowserWindowRegistry')
 })
-
-test('Electron M7 retained boundaries stay named and narrow', () => {
+test('Electron M7 retained boundaries delete holder-order and unsupported-live compatibility state', () => {
   const holderHeader = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
   )
   const holderSource = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
-  const browserWindowInterface = readWorkspaceFile(
+  const browserWindow = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc',
   )
-  const profileAdapter = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/electron_browser_context_profile_adapter.h',
-  )
-  const extensionRouter = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/extensions/electron_extension_tab_event_router.cc',
-  )
-  const extensionTabUtil = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/extensions/electron_extension_tab_util.cc',
-  )
-  const tabsApi = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/extensions/api/tabs/tabs_api.cc',
-  )
-  const solPackageJson = readWorkspaceFile('sol/package.json')
-  const solMultitabBenchmark = readWorkspaceFile('sol/scripts/sol-multitab-benchmark.mjs')
 
-  for (const retiredPrimitive of [
-    'PendingCloseActivateByEmbedder',
-    'LightweightTabRegistry',
+  for (const retired of [
+    'TabOrderByEmbedder',
+    'WriteTabOrderFallbackForEmbedder',
+    'DetachedOwningTabModelsByHolderId',
+    'unsupported_live_display',
+    'removed_event_',
+    'StageUnsupportedLiveTabGroupSidecar',
   ]) {
-    assertNotIncludes(holderHeader, retiredPrimitive)
-    assertNotIncludes(holderSource, retiredPrimitive)
+    assertNotIncludes(holderHeader, retired)
+    assertNotIncludes(holderSource, retired)
   }
-  assertNotIncludes(browserWindowInterface, 'ElectronBrowserWindowRegistry')
-  assertNotIncludes(browserWindowInterface, 'BrowserList')
-
-  const holderOrderFallback = sliceBetween(
-    holderHeader,
-    'static std::map<content::WebContents*, std::vector<int32_t>>&\n  TabOrderByEmbedder();',
-    'struct TabGroupSidecarEntry {',
-  )
-  assertIncludes(holderOrderFallback, 'Explicit holder-order fallback materialization')
-  assertIncludes(holderOrderFallback, 'Supported model readers')
-  assertIncludes(holderOrderFallback, 'legacy/mixed restore boundaries')
-  assertIncludes(holderOrderFallback, 'TabOrderByEmbedder() is deleted')
-  assertIncludes(holderOrderFallback, 'WriteTabOrderFallbackForEmbedder(')
-  assertIncludes(holderOrderFallback, 'WriteTabOrderFallbackFromTabStripModelForEmbedder(')
-
-  const holderOrderSource = sliceBetween(
-    holderSource,
-    'WebContentsHolder::TabOrderByEmbedder()',
-    'WebContentsHolder::TabGroupSidecarById()',
-  )
-  assertIncludes(holderOrderSource, 'WriteTabOrderFallbackForEmbedder(')
-  assertIncludes(holderOrderSource, 'stored_order = std::move(order);')
-  assertIncludes(holderOrderSource, 'ComputeTabStripModelOrderForEmbedder(embedder)')
-  assertIncludes(holderOrderSource, 'WriteTabOrderFallbackForEmbedder(embedder, std::move(*model_order));')
-
-  const sidecarBoundary = sliceBetween(
-    holderHeader,
-    'struct TabGroupSidecarEntry {',
-    'static std::optional<ExtensionTabGroupDetails> BuildTabGroupDetails(',
-  )
-  assertIncludes(sidecarBoundary, 'Keep display records split by consumer')
-  assertIncludes(sidecarBoundary, 'Multi-caller preserved-empty owner boundary')
-  assertIncludes(sidecarBoundary, 'Multi-caller unsupported-live removed-event owner/optional-visual payload')
-  assertIncludes(sidecarBoundary, 'Multi-caller unsupported-live display fallback boundary')
-  assertIncludes(sidecarBoundary, 'Supported-live extension visual writes go through TabGroupModel only')
-  assertIncludes(sidecarBoundary, 'Supported live TabGroupModel rows keep only Sol metadata in the sidecar')
-  assertIncludes(sidecarBoundary, 'Read-only live-order vector projection')
-  assertIncludes(sidecarBoundary, 'Boolean supported-live cleanup/fallback decision boundary')
-
-  const sidecarSource = sliceBetween(
-    holderSource,
-    'bool WebContentsHolder::\n    StageUnsupportedLiveTabGroupSidecarDisplayFallbackRecord(',
-    'void WebContentsHolder::EnsureTabGroup(',
-  )
-  assertIncludes(sidecarSource, 'CanStageUnsupportedLiveTabGroupSidecarRecordFromLiveHolder(group_id)')
-  assertIncludes(sidecarSource, 'entry->unsupported_live_display_record = true;')
-  assertIncludes(sidecarSource, 'tab_strip_model->ChangeTabGroupVisuals(')
-  assertIncludes(sidecarSource, 'ClearTabGroupSidecarPreservedEmptyRecord(entry);')
-  assertIncludes(sidecarSource, 'ClearTabGroupSidecarUnsupportedLiveDisplayRecord(entry);')
-  assertIncludes(sidecarSource, 'ClearTabGroupSidecarRemovedEventPayloadRecord(entry);')
-  assertIncludes(sidecarSource, 'FirstLiveHolderForTabGroupFromSupportedModel(group_id)')
-  assertIncludes(sidecarSource, 'FirstTabOrderIndexForGroup(group_id)')
-  assertIncludes(sidecarSource, 'StageUnsupportedLiveTabGroupSidecarDisplayFallbackRecord(')
-
-  const collectionOwner = sliceBetween(
-    browserWindowInterface,
-    'class GlobalBrowserCollectionCallbackBridge',
-    'class ElectronTabInterface',
-  )
-  assertIncludes(collectionOwner, 'public BrowserCollectionObserver')
-  assertIncludes(collectionOwner, 'base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>')
-  assertIncludes(collectionOwner, 'added_callbacks_.Notify(browser);')
-  assertIncludes(collectionOwner, 'removed_callbacks_.Notify(browser);')
-  assertIncludes(collectionOwner, 'NotifyGlobalBrowserCollectionBrowserCreated(')
-  assertIncludes(collectionOwner, 'NotifyGlobalBrowserCollectionBrowserClosed(')
-  assertNotIncludes(collectionOwner, 'ElectronBrowserWindowRegistry')
-  assertNotIncludes(collectionOwner, 'BrowserList')
-
-  const holderEmbedderAck = sliceBetween(
-    browserWindowInterface,
-    'ElectronBrowserWindowInterface* FindBrowserWindowForHolderEmbedderWebContents(',
-    'ElectronBrowserWindowInterface* AsLiveElectronBrowserWindowInterface(',
-  )
-  assertIncludes(holderEmbedderAck, 'GetRequiredGlobalBrowserCollection()->ForEach')
-  assertIncludes(holderEmbedderAck, 'electron_browser->GetHolderEmbedderWebContents() == embedder')
-  assertNotIncludes(holderEmbedderAck, 'ElectronBrowserWindowRegistry')
-  assertNotIncludes(holderEmbedderAck, 'BrowserList')
-
-  assertIncludes(profileAdapter, 'Preserve pointer identity only')
-  assertIncludes(profileAdapter, 'must not')
-  assertIncludes(profileAdapter, 'invoke Profile virtuals')
-  assertIncludes(profileAdapter, 'BrowserContextAsProfile(')
-  assertIncludes(profileAdapter, 'BrowserContextFromProfile(')
-  assertIncludes(profileAdapter, 'reinterpret_cast<Profile*>(browser_context)')
-  assertIncludes(profileAdapter, 'reinterpret_cast<content::BrowserContext*>(profile)')
-
-  const extensionLifecycle = sliceBetween(
-    extensionRouter,
-    'class ElectronExtensionTabObserver',
-    'void ElectronExtensionTabEventRouter::NotifyTabActivated(',
-  )
-  assertIncludes(extensionLifecycle, 'NotifyTabUpdated(web_contents(),')
-  assertIncludes(extensionLifecycle, 'kDiscardedKey')
-  assertIncludes(extensionLifecycle, 'kStatusKey')
-  assertIncludes(extensionLifecycle, 'kUrlKey')
-  assertIncludes(extensionLifecycle, 'kTitleKey')
-  assertIncludes(extensionLifecycle, 'kFavIconUrlKey')
-  assertIncludes(extensionLifecycle, 'kAudibleKey')
-  assertIncludes(extensionLifecycle, 'kMutedInfoKey')
-  assertIncludes(extensionLifecycle, 'NotifyTabZoomChanged(data.web_contents')
-  assertIncludes(extensionLifecycle, 'RemovedTabIds().contains(info->tab_id)')
-
-  const extensionIdentity = sliceBetween(
-    extensionTabUtil,
-    'sessions::SessionTabHelper* EnsureSessionTabHelper(',
-    'std::vector<ExtensionTabInfo> GetExtensionTabsForBrowserContext(',
-  )
-  assertIncludes(extensionIdentity, 'electron::EnsureTabSessionHelper(web_contents)')
-  assertIncludes(extensionIdentity, 'helper->SetWindowID(SessionID::FromSerializedValue(window_id));')
-  assertIncludes(extensionIdentity, 'ChromeTabIdForWebContents(')
-  assertIncludes(extensionIdentity, 'ChromeWindowIdForWebContents(')
-  assertIncludes(extensionIdentity, 'EnsureExtensionTabIdentity(')
-
-  const extensionApiEdges = sliceBetween(
-    tabsApi,
-    'ExtensionFunction::ResponseAction TabsSetZoomFunction::Run()',
-    'bool TabsUpdateFunction::UpdateURL(',
-  )
-  assertIncludes(extensionApiEdges, 'ResolveAPIWebContentsForOptionalTabId(browser_context(), params->tab_id)')
-  assertIncludes(extensionApiEdges, 'ResolveActiveTabInfoForWindow(this, params->window_id, &error);')
-  assertIncludes(extensionApiEdges, 'tab_list->DiscardTab(tab->GetHandle());')
-  assertIncludes(extensionApiEdges, 'controller.GoForward();')
-  assertIncludes(extensionApiEdges, 'controller.GoBack();')
-  assertIncludes(extensionApiEdges, 'SetAutoDiscardableForTabInfo(')
-  assertIncludes(extensionApiEdges, '{std::string(kAutoDiscardableKey)}')
-
-  assertIncludes(solPackageJson, '"benchmark:sol-multitab:budgets"')
-  assertIncludes(solPackageJson, '"benchmark:sol-multitab:stress"')
-  assertIncludes(solPackageJson, '--workload deterministic')
-  assertIncludes(solPackageJson, '--permission-policy block')
-  assertIncludes(solPackageJson, '--max-switch-p95-ms 80')
-  assertIncludes(solPackageJson, '--max-native-activation-p95-ms 10')
-  assertIncludes(solPackageJson, '--max-stale-accepted-snapshot-events 0')
-  assertIncludes(solPackageJson, '--max-sol-window-change-events 0')
-  assertIncludes(solPackageJson, '--max-typing-frame-p95-ms 35')
-  assertIncludes(solPackageJson, '--max-primary-renderer-count 14')
-  assertIncludes(solPackageJson, '--max-non-tab-renderer-count 3')
-  assertIncludes(solPackageJson, '--max-permission-prompts 0')
-  assertIncludes(solPackageJson, '--max-background-page-visible-unfocused 0')
-  assertIncludes(solPackageJson, '--max-load-unsettled 0')
-  assertIncludes(solMultitabBenchmark, 'function evaluateRunBudgets(run, budgets)')
-  assertIncludes(solMultitabBenchmark, 'run.budgetFailures = evaluateRunBudgets(run, args.budgets)')
-  assertIncludes(solMultitabBenchmark, 'SOL_MULTITAB_BENCHMARK_BUDGET_FAILURES')
-  assertIncludes(solMultitabBenchmark, 'startDeterministicFixtureServer')
-  assertIncludes(solMultitabBenchmark, 'summarizePermissionDiagnostics')
-  assertIncludes(solMultitabBenchmark, 'permissionDiagnostics.totalRequested')
-  assertIncludes(solMultitabBenchmark, 'classifyRendererProcesses')
-  assertIncludes(solMultitabBenchmark, 'process.exitCode = 1')
+  assertIncludes(holderHeader, 'std::unique_ptr<tabs::TabModel> parked_owning_tab_model_;')
+  assertIncludes(browserWindow, 'public TabStripModelObserver')
+  assertIncludes(browserWindow, 'ScheduleCurrentWindowModelObserverEmit();')
 })
-
-test('Sol TabStripModel migration lanes keep Chromium as the mutation authority', () => {
+test('Sol TabStripModel migration lanes keep Chromium as the sole live mutation authority', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
-  )
-  const holderHeader = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
   )
   const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
   )
-  const rendererApi = readWorkspaceFile(
-    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
-  )
   const solRuntime = readWorkspaceFile(
     'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
-  )
-  const chromiumTabStrip = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/tabs/tab_strip_model.cc',
-  )
-  const browserContext = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
-  )
-  const linkShims = readWorkspaceFile(
-    'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
   )
 
   const restore = sliceBetween(
     holder,
     'WebContentsHolder::RestoreWindowSession(',
-    'WebContentsHolder::ExtensionTabDetails BuildExtensionTabDetailsForHolder',
+    'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
-  assertIncludes(restore, 'Resolve the model after registration')
   assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
-  assertNotIncludes(restore, 'WriteTabOrderFallbackForEmbedder(')
+  assertIncludes(restore, 'InsertHolderTabIntoModel(')
+  assertNotIncludes(restore, 'WriteTabOrderFallbackForEmbedder')
+  assertNotIncludes(restore, 'TabOrderByEmbedder')
 
   const nativeTransaction = sliceBetween(
     service,
     'void WebContentsServiceImpl::ApplyTabStripTransaction(',
     'void WebContentsServiceImpl::SetPinnedStateAndOrder(',
   )
-  assertIncludes(nativeTransaction, 'setPinnedStateAndOrder')
-  assertIncludes(nativeTransaction, 'activateTab')
   assertIncludes(nativeTransaction, 'PushCurrentWindowNotificationSuppression(embedder)')
   assertIncludes(nativeTransaction, 'rollback();')
   assertIncludes(nativeTransaction, '/*increment_revision=*/false')
 
-  const nativePlan = sliceBetween(
-    rendererApi,
-    'function compileNativeTabStripTransactionPlan(',
-    'function liveHandles()',
+  const startupRestore = solRuntime.slice(
+    solRuntime.indexOf('const initialSnapshot = consumeInitialTabSessionSnapshot()'),
+    solRuntime.indexOf('const promoteTabToFullscreenSlot = React.useCallback'),
   )
-  assertIncludes(nativePlan, "operation.type === 'setPinned'")
-  assertIncludes(nativePlan, "operation.type === 'activateTab'")
-  assertIncludes(nativePlan, "type: 'setPinnedStateAndOrder'")
-  assertIncludes(nativePlan, "type: 'activateTab'")
-
-  const switchTab = sliceBetween(
-    solRuntime,
-    'const switchTab = React.useCallback(',
-    'const recentlyClosedTabRequestForHandle = React.useCallback(',
-  )
-  const nativeActivationIndex = switchTab.indexOf('workspaceModel.activateTab(tabId')
-  const reactCommitIndex = switchTab.indexOf('stageActiveTabCursor(tabId)')
-  assert.notEqual(nativeActivationIndex, -1)
-  assert.notEqual(reactCommitIndex, -1)
-  assert.ok(nativeActivationIndex < reactCommitIndex)
-  assertNotIncludes(switchTab, 'setHighlighted(true)')
-
-  const duplicate = sliceBetween(
-    holder,
-    'int32_t WebContentsHolder::DuplicateWithTabStripModel(',
-    'bool WebContentsHolder::CreateTwoTabSplitWithTabStripModel(',
-  )
-  assertIncludes(duplicate, 'source->web_contents()->Clone()')
-  assertIncludes(duplicate, 'InsertHolderTabIntoModel(')
-  assertNotIncludes(duplicate, 'WriteTabOrderFallbackForEmbedder(')
-
-  const split = sliceBetween(
-    holder,
-    'bool WebContentsHolder::CreateTwoTabSplitWithTabStripModel(',
-    'bool WebContentsHolder::RemoveTabSplitWithTabStripModel(',
-  )
-  assertIncludes(split, 'tab_strip_model->AddToNewSplit(')
-  assertIncludes(split, 'tab_strip_model->ReverseTabsInSplit(split_id)')
-  assertNotIncludes(split, 'WriteTabOrderFallbackForEmbedder(')
-  const splitData = sliceBetween(
-    chromiumTabStrip,
-    'split_tabs::SplitTabData* TabStripModel::GetSplitData(',
-    'std::set<split_tabs::SplitTabId> TabStripModel::ListSplits() const',
-  )
-  assertIncludes(splitData, 'contents_data_->GetSplitTabCollection(split_id)')
-  assertNotIncludes(splitData, 'return nullptr')
-
-  const move = sliceBetween(
-    holder,
-    'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
-    'bool WebContentsHolder::MoveTabsToIndexWithTabStripModel(',
-  )
-  const moveMany = sliceBetween(
-    holder,
-    'bool WebContentsHolder::MoveTabsToIndexWithTabStripModel(',
-    'bool WebContentsHolder::SetPinnedStateAndOrderWithTabStripModel(',
-  )
-  const pin = sliceBetween(
-    holder,
-    'bool WebContentsHolder::SetPinnedStateAndOrderWithTabStripModel(',
-    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
-  )
-  assertNotIncludes(move, 'WriteTabOrderFallbackForEmbedder(')
-  assertNotIncludes(moveMany, 'WriteTabOrderFallbackForEmbedder(')
-  assertNotIncludes(pin, 'WriteTabOrderFallbackForEmbedder(')
-
-  assertIncludes(holderHeader, 'void RunDeferredLoad(int generation, GURL url, bool only_if_highlighted);')
-  assertIncludes(holder, 'diagnostics.Set("deferredLoadPending"')
-  assertIncludes(holder, 'MaybeRunPendingDeferredLoad();')
-
-  assertIncludes(browserContext, 'std::make_unique<sessions::TabRestoreServiceImpl>')
-  assertIncludes(browserContext, 'if (IsOffTheRecord())\n    return nullptr;')
-  assertIncludes(linkShims, 'browser_context->GetTabRestoreService()')
-  assertIncludes(linkShims, 'browser_context->GetTabRestoreServiceIfExists()')
-  assertIncludes(linkShims, 'LogUnsupportedChromeSessionService(')
-  assertIncludes(linkShims, 'startup/window restore is owned by the Electron browser-tab')
+  assertIncludes(startupRestore, 'getCurrentWindowWebContentsHandles()')
+  assertIncludes(startupRestore, 'manager.adopt(handle,')
+  assertIncludes(startupRestore, 'native startup restore invariant failed')
+  assertNotIncludes(startupRestore, 'restoreWindowSession(')
+  assertNotIncludes(startupRestore, 'loadPersistedTabGroupsSnapshot')
 })

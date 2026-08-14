@@ -2269,7 +2269,7 @@ function AddressBar({
     // open, converting the single-shot failure mode into a self-recovery.
     // No-op when the pipe is already live or on older forks.
     try {
-      webContents?.ensureEventClientBinding?.()
+      webContents?.ensureEventClientBinding()
     } catch {
       // Fork binding mid-teardown; suggestions fall back to one-shot suggest.
     }
@@ -2771,9 +2771,13 @@ function AddressBar({
     }
     if (typeof window.browserShell?.isOmnibarOverlayAvailable === 'function') {
       const availabilityStartedAtMs = window.performance.now()
-      const available = await window.browserShell.isOmnibarOverlayAvailable()
+      const availability = window.browserShell.isOmnibarOverlayAvailable()
+      const available = typeof availability === 'boolean'
+        ? availability
+        : await availability
       recordBenchmarkDuration('addressBar.nativeOmnibar.availability', availabilityStartedAtMs, {
         available,
+        synchronous: typeof availability === 'boolean',
       })
       if (!available) return false
     }

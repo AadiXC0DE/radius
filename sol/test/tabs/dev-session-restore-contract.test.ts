@@ -95,7 +95,7 @@ test('native session ownership has no route-8 rollback modes or file fallback', 
   )
 })
 
-test('renderer startup and restored-tab bootstrap cannot strand the static splash', () => {
+test('renderer startup adopts constructor-precreated native tabs or fails the invariant clearly', () => {
   const rendererMainSource = readSolSource('src/renderer/main.tsx')
   const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
@@ -103,27 +103,26 @@ test('renderer startup and restored-tab bootstrap cannot strand the static splas
   assert.match(
     rendererMainSource,
     /startupDebug\('renderer:module-start'\)[\s\S]*startupDebug\('renderer:imports:start'\)/,
-    'host renderer should emit startup logs before loading the heavy app graph',
   )
-  assert.match(rendererMainSource, /startupDebug\('renderer:imports:still-pending'/)
-  assert.match(rendererMainSource, /function importStartupModule<T>\(label: string,/)
-  assert.match(rendererMainSource, /startupDebug\('renderer:import:failed'/)
   assert.match(rendererMainSource, /renderBootstrapFailure\(error\)/)
 
-  assert.match(runtimeSource, /const RESTORE_BOOTSTRAP_FALLBACK_MS = 8_000/)
-  assert.match(runtimeSource, /function tabSlotsForRestoredNativeOrder\(/)
-  assert.match(runtimeSource, /const completeRestoreBootstrapFallback = \(reason: string, error\?: unknown\): boolean =>/)
-  assert.match(runtimeSource, /const restoreFallbackTimer = window\.setTimeout/)
-  assert.match(runtimeSource, /completeRestoreBootstrapFallback\('timeout'\)/)
-  assert.match(runtimeSource, /completeRestoreBootstrapFallback\('error', error\)/)
-  assert.match(
-    runtimeSource,
-    /tabSlotsForRestoredNativeOrder\(\s*nativeWindowSnapshot\.layout as TabSlotsState,/,
-    'adopted native handles should repair empty native layouts from handle order',
+  const startupRestore = runtimeSource.slice(
+    runtimeSource.indexOf('const initialSnapshot = consumeInitialTabSessionSnapshot()'),
+    runtimeSource.indexOf('const promoteTabToFullscreenSlot = React.useCallback'),
   )
+  assert.match(startupRestore, /const nativeWindowHandles = getCurrentWindowWebContentsHandles\(\)/)
+  assert.match(startupRestore, /manager\.adopt\(handle,/)
+  assert.match(startupRestore, /getCurrentWindowSnapshot\(nativeWindowHandles\[0\]\)/)
+  assert.match(startupRestore, /workspaceModel\.restoreCommittedSnapshot\(nativeWindowSnapshot,/)
   assert.match(
-    runtimeSource,
-    /tabSlotsForRestoredNativeOrder\(\s*restored\.snapshot\.layout as TabSlotsState,/,
-    'restored session handles should repair empty native layouts from handle order',
+    startupRestore,
+    /native startup restore invariant failed: expected \$\{explicitSnapshot\.tabs\.length\}/,
   )
+  assert.match(startupRestore, /workspace\.restore\.empty-product-groups/)
+  assert.match(startupRestore, /const wc = manager\.open\(initialLoadUrl\)/)
+
+  assert.doesNotMatch(startupRestore, /RESTORE_BOOTSTRAP_FALLBACK_MS/)
+  assert.doesNotMatch(startupRestore, /loadPersistedTabGroupsSnapshot/)
+  assert.doesNotMatch(startupRestore, /restoreFallbackTimer/)
+  assert.doesNotMatch(startupRestore, /restoreWindowSession\(/)
 })

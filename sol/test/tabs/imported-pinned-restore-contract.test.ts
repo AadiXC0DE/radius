@@ -46,7 +46,7 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
   const restoredSnapshot = importedTabsSnapshotToTabSessionSnapshot(importedSnapshot)
 
   assert.deepEqual(restoredSnapshot, {
-    version: 2,
+    version: 3,
     tabs: [
       {
         id: 'imported-tab-0',
@@ -124,7 +124,7 @@ test('all browser providers with pending tab snapshots convert through the same 
       activeTabIndex: 0,
     })
 
-    assert.equal(restoredSnapshot?.version, 2)
+    assert.equal(restoredSnapshot?.version, 3)
     assert.equal(restoredSnapshot?.tabs.length, 1)
     assert.equal(restoredSnapshot?.tabs[0]?.url, `https://${sourceBrowser}.example.com/restore`)
     assert.equal(restoredSnapshot?.tabs[0]?.pinned === true, sourceBrowser === 'arc' || sourceBrowser === 'dia')
@@ -139,10 +139,13 @@ test('imported pinned tab snapshots are consumed through native restore snapshot
   )
 
   assert.match(source, /readNativeBoolean\(allowNativeRead, \(\) => typed\.pinned, fallbackPinned\)/)
-  assert.match(source, /pinnedTabIdSetRef\.current\.has\(wc\.id\) \|\| typed\.pinned === true/)
+  assert.match(source, /isLatestWorkspaceTabPinned\(wc\.id\) \|\| typed\.pinned === true/)
+  assert.match(source, /function pinnedTabIdsFromWorkspaceSnapshot/)
+  assert.match(source, /workspaceSnapshotHasPinnedTab\(workspaceModel\.getLatest\(\), tabId\)/)
   assert.match(source, /function pinnedTabIdsFromNativeSnapshot/)
   assert.match(source, /pinnedTabIdsFromNativeSnapshot\(nativeWindowSnapshot\)/)
-  assert.match(source, /pinnedTabIdsFromNativeSnapshot\(restored\.snapshot\)/)
+  assert.doesNotMatch(source, /pinnedTabIdSetRef/)
+  assert.doesNotMatch(source, /setPinnedTabIds/)
   assert.doesNotMatch(source, /syncRestoredPinnedStateToHandles/)
 })
 

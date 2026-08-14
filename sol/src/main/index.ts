@@ -3913,7 +3913,7 @@ async function restoreProfileBrowserWindows(
     })
     createAndRegisterManagedWindow({
       browserTabSessionWindow: {
-        version: 2,
+        version: 3,
         tabs: restoredWindow.tabs,
         groups: restoredWindow.groups,
         activeTabId: restoredWindow.activeTabId,
@@ -4078,7 +4078,7 @@ function restoreRecentlyClosedWindowEntry(
   entry: BrowserShellRecentlyClosedWindowEntry,
 ): { windowId: number } | null {
   const snapshot = tabSessionSnapshotForProfileWindow({
-    version: 2,
+    version: 3,
     windows: [entry.window],
     lastActiveWindowId: entry.window.id,
   }, entry.window.id)

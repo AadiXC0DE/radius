@@ -90,6 +90,9 @@ test('TabManager queues active closes and uses subscribed native-highlighted han
   assert.match(source, /export function shouldBypassBeforeUnloadForSolOwnedTabClose/)
   assert.match(source, /url\.startsWith\('sol:\/\/'\)/)
   assert.match(requestCloseTabs, /options\.waitForBeforeUnload \?\? !liveTabs\.every\(shouldBypassBeforeUnloadForSolOwnedTabClose\)/)
+  assert.match(requestCloseTabs, /waitForBeforeUnload \? undefined : 'fast-if-no-beforeunload'/)
+  assert.match(requestCloseTabs, /const closedTabIds = new Set\(nativeResult\.closedTabIds\)/)
+  assert.match(requestCloseTabs, /ids: this\.tabs[\s\S]*\.filter\(\(tabId\) => !closedTabIds\.has\(tabId\)\)/)
   assert.match(requestNow, /this\.tabs\.filter\(\(handle\) => !handle\.isDestroyed\)/)
   assert.match(requestNow, /const requestedActiveTabId = typeof options\.activeTabId === 'number' \? options\.activeTabId : null/)
   assert.match(requestNow, /orderedHandles\.find\(\(handle\) => handle\.id === requestedActiveTabId\)/)
@@ -129,6 +132,11 @@ test('runtime close-active sends the native command before folding acknowledged 
     'const adoptNativeCloseSnapshot = React.useCallback',
     'const closeTab = React.useCallback',
   )
+  const adoptMainNativeCloseCommit = sliceBetween(
+    source,
+    'const adoptMainNativeCloseCommit = React.useCallback',
+    'React.useEffect(() => {\n    const subscribe = window.browserShell.onNativeActiveTabCloseCommitted',
+  )
   const workspaceClose = sliceBetween(
     workspaceModelSource,
     'async closeActiveTab(options:',
@@ -147,6 +155,8 @@ test('runtime close-active sends the native command before folding acknowledged 
   assert.match(adoptNativeCloseSnapshot, /nativeSnapshotKnownRef\.current = true/)
   assert.match(adoptNativeCloseSnapshot, /nativeSnapshotIdsRef\.current = \[\.\.\.authoritativeIds\]/)
   assert.match(adoptNativeCloseSnapshot, /rejected native close acknowledgement without authoritative order/)
+  assert.match(adoptMainNativeCloseCommit, /workspaceModel\.getLatest\(\)\.orderedTabIds/)
+  assert.doesNotMatch(adoptMainNativeCloseCommit, /manager\.list\(\)/)
 })
 
 test('Cmd+W prepares recently-closed metadata from cached history before native close', () => {

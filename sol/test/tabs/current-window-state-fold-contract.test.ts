@@ -462,6 +462,15 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
   assertNotIncludes(rendererActivation, 'emitCurrentWindowStateSnapshot(')
   assertNotIncludes(rendererActivation, 'createCurrentWindowSnapshot(')
 
+  const rendererMaterialize = sliceBetween(
+    renderer,
+    '  materializeTab(tab: WebContentsRef): WebContentsMaterializeTabResult {',
+    '  onCurrentWindowSnapshotChanged(',
+  )
+  assertIncludes(rendererMaterialize, 'createCurrentWindowReplySnapshot(')
+  assertIncludes(rendererMaterialize, 'updateTabStripStoreFromSnapshot(snapshot)')
+  assertNotIncludes(rendererMaterialize, 'emitCurrentWindowStateSnapshot(')
+
   const switchTab = sliceBetween(
     solRuntime,
     'const switchTab = React.useCallback(',
@@ -537,7 +546,9 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
     'return getWebContentsNamespace().onCurrentWindowLayoutChanged',
   )
   assertIncludes(snapshotObserver, 'const lastFoldedRevision = foldedNativeSnapshotRevisionRef.current')
-  assertIncludes(snapshotObserver, 'snapshot.revision <= lastFoldedRevision')
+  assertIncludes(snapshotObserver, 'const workspaceNativeRevision = workspaceModel.getLatest().nativeRevision')
+  assertIncludes(snapshotObserver, 'snapshot.revision <= Math.max(')
+  assertIncludes(snapshotObserver, 'workspaceNativeRevision,')
   assertIncludes(snapshotObserver, "recordBenchmarkEvent('nativeWindowSnapshot.alreadyFoldedSkipped'")
   assertNotIncludes(snapshotObserver, 'acceptedIdsEcho')
   assertNotIncludes(snapshotObserver, 'solAuthoredConfirmation')
@@ -619,7 +630,6 @@ test('central current-window emitter preserves Sol payload shape and cancels obs
     emitter,
     [
       'CollectCurrentWindowWebContentsPayload(',
-      '/*increment_revision=*/true',
       'CurrentWindowLayoutReadMode::kConsumeChangedEdge',
       'OnCurrentWindowWebContentsChanged(',
       'payload.wc_ids',
@@ -629,6 +639,10 @@ test('central current-window emitter preserves Sol payload shape and cancels obs
       'payload.active_wc_id',
     ],
     'current-window main event payload',
+  )
+  assertIncludes(
+    emitter,
+    'embedder, cause_json, fallback_source, increment_revision,',
   )
   assertOrder(
     emitter,
@@ -778,7 +792,7 @@ test('successful fast-close calls publish one authoritative event while blocked 
     'void WebContentsServiceImpl::CloseFastIfNoBeforeUnload(',
   )
   assertIncludes(singleClose, 'if (closed)')
-  assertIncludes(singleClose, 'ScheduleCompactMutationCanonicalSnapshot(embedder, cause_json)')
+  assertNotIncludes(singleClose, 'PublishCompactCurrentWindowMutation(')
   assertIncludes(singleClose, 'result.closed = closed;')
 
   const singleCloseReply = sliceBetween(
@@ -787,6 +801,11 @@ test('successful fast-close calls publish one authoritative event while blocked 
     'void WebContentsServiceImpl::CloseTabsFastIfNoBeforeUnload(',
   )
   assertIncludes(singleCloseReply, 'CommitFastCurrentWindowTabClose(')
+  assertOrder(
+    singleCloseReply,
+    ['std::move(callback).Run(', 'PublishCompactCurrentWindowMutation(embedder, cause_json);'],
+    'single close reply before structural publication',
+  )
   assertNotIncludes(singleCloseReply, 'EmitCurrentWindowWebContentsChanged(')
 
   const multiClose = sliceBetween(
@@ -795,7 +814,11 @@ test('successful fast-close calls publish one authoritative event while blocked 
     'void WebContentsServiceImpl::AdoptIntoCurrentWindow(',
   )
   assertIncludes(multiClose, 'if (!closed_wc_ids.empty())')
-  assertIncludes(multiClose, 'ScheduleCompactMutationCanonicalSnapshot(embedder, cause_json)')
+  assertOrder(
+    multiClose,
+    ['std::move(callback).Run(', 'PublishCompactCurrentWindowMutation(embedder, cause_json);'],
+    'multi-close reply before structural publication',
+  )
   assertNotIncludes(multiClose, 'EmitCurrentWindowWebContentsChanged(')
 
   const contract = sliceBetween(
@@ -902,15 +925,12 @@ test('successful fast-close calls publish one authoritative event while blocked 
   assertNotIncludes(rendererCloseActiveTab, 'emitCurrentWindowStateSnapshot(nativeResult, anchor, cause);')
 })
 
-test('promote replies are payload-only when native model observers cover insertion', () => {
+test('promote replies separate observer-covered and suppressed native insertion', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
   const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
-  )
-  const renderer = readWorkspaceFile(
-    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
   )
 
   const singleHolderPromote = sliceBetween(
@@ -918,43 +938,44 @@ test('promote replies are payload-only when native model observers cover inserti
     'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
     'bool WebContentsHolder::PromoteDetachedManyIntoEmbedder(',
   )
-  assertIncludes(singleHolderPromote, 'if (observer_covered_out)\n    *observer_covered_out = false;')
-  const singleHolderModelPromote = sliceBetween(
-    singleHolderPromote,
-    'if (TryTransferHolderTabWithTabStripModel(',
-    'if (model_transfer.attempted) {',
-  )
   assertOrder(
-    singleHolderModelPromote,
+    singleHolderPromote,
     [
-      'if (observer_covered_out)',
+      'if (suppress_current_window_notifications)',
+      'current_window_notification_suppression.emplace(target_embedder);',
+      'TryTransferHolderTabWithTabStripModel(',
       '*observer_covered_out = !suppress_current_window_notifications;',
       'return true;',
     ],
-    'single model-backed promote observer coverage flag',
+    'single native promotion observer coverage',
   )
+  assertNotIncludes(singleHolderPromote, 'TabOrderByEmbedder')
+  assertNotIncludes(singleHolderPromote, 'NotifyCurrentWindowWebContentsChanged(')
 
   const multiHolderPromote = sliceBetween(
     holder,
     'bool WebContentsHolder::PromoteDetachedManyIntoEmbedder(',
     'bool WebContentsHolder::MoveToIndex(int32_t wc_id, int32_t to_index)',
   )
-  assertIncludes(multiHolderPromote, 'if (observer_covered_out)\n    *observer_covered_out = false;')
-  const multiHolderModelPromote = sliceBetween(
+  const multiHolderNativeCommit = sliceBetween(
     multiHolderPromote,
-    'if (holders_have_supported_model_state) {',
-    'auto& target_order = TabOrderByEmbedder()[target_embedder];',
+    'auto target_model_order =',
+    '\n}',
   )
   assertOrder(
-    multiHolderModelPromote,
+    multiHolderNativeCommit,
     [
-      'if (!TryTransferHolderTabWithTabStripModel(',
-      'if (observer_covered_out)',
+      'ComputeTabStripModelOrderForEmbedder(target_embedder);',
+      'if (!GetSupportedTabStripModelForEmbedder(target_embedder) ||',
+      'TryTransferHolderTabWithTabStripModel(',
       '*observer_covered_out = true;',
       'return true;',
     ],
-    'batch model-backed promote observer coverage flag',
+    'batch native promotion observer coverage',
   )
+  assertNotIncludes(multiHolderPromote, 'should_fallback')
+  assertNotIncludes(multiHolderPromote, 'TabOrderByEmbedder')
+  assertNotIncludes(multiHolderPromote, 'SetEmbedderWebContents(target_embedder)')
 
   const singlePromoteCommit = sliceBetween(
     service,
@@ -964,29 +985,12 @@ test('promote replies are payload-only when native model observers cover inserti
   assertOrder(
     singlePromoteCommit,
     [
-      'bool observer_covered = false;',
-      '&observer_covered,',
       '/*suppress_current_window_notifications=*/true',
       'if (!observer_covered) {',
       'NotifyCurrentWindowTabMutationAck(',
       'NotifyCurrentWindowWebContentsChanged(',
     ],
-    'shared single promote commit emits a compact create acknowledgement before deferred canonical publication',
-  )
-
-  const singleServicePromote = sliceBetween(
-    service,
-    'void WebContentsServiceImpl::PromoteToCurrentWindow(',
-    'void WebContentsServiceImpl::PromoteManyToCurrentWindow(',
-  )
-  assertOrder(
-    singleServicePromote,
-    [
-      'CommitPromoteDetachedCurrentWindowTab(',
-      'wc_ids = WebContentsHolder::GetIdsForEmbedder(embedder);',
-      'layout_json = WebContentsHolder::PeekTabLayoutJsonForEmbedder(',
-    ],
-    'renderer single promote delegates to the shared atomic commit before returning payload state',
+    'suppressed single promotion owns compact ACK and canonical commit',
   )
 
   const multiServicePromote = sliceBetween(
@@ -1004,23 +1008,10 @@ test('promote replies are payload-only when native model observers cover inserti
       '} else {',
       'CollectCurrentWindowWebContentsPayload(',
       '/*increment_revision=*/false',
-      'CurrentWindowLayoutReadMode::kPeekOnly',
-      'AssignCurrentWindowWebContentsPayloadOutputs(',
     ],
-    'batch promote fallback emit and observer-covered reply-only payload',
+    'batch promotion emits only when insertion was not observer-covered',
   )
-
-  const createActiveTab = sliceBetween(
-    renderer,
-    'async createActiveTab(',
-    'adoptTabsIntoCurrentWindow(',
-  )
-  assertIncludes(createActiveTab, '? readCurrentWindowStateIds(promoted.state)')
-  assertIncludes(createActiveTab, '? createCurrentWindowReplySnapshot(promoted.state, tab, cause)')
-  assertNotIncludes(createActiveTab, 'dispatchCurrentWindowStateIds(promoted.state, cause)')
-  assertNotIncludes(createActiveTab, 'emitCurrentWindowStateSnapshot(promoted.state, tab, cause)')
 })
-
 test('observer-covered renderer transactions skip explicit current-window commits', () => {
   const renderer = readWorkspaceFile(
     'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
@@ -1653,17 +1644,15 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
     [
       'result = applyNativeTabTransactionAndSync({',
       'if (pinned) {',
-      'const committedPinnedTabIds = pinnedTabIdsFromNativeSnapshot(result.snapshot)',
-      'pinnedTabIdSetRef.current = new Set(committedPinnedTabIds)',
       'refreshTabPresentation({}, undefined, { nativeSnapshot: result.snapshot })',
     ],
-    'runtime setTabPinned renders committed native snapshot order',
+    'runtime setTabPinned folds and renders the committed native snapshot',
   )
-  assertNotIncludes(
-    runtimeSetPinned,
-    'setPinnedTabIds(requestedPinnedTabIds)',
-    'runtime setTabPinned must not render the requested order before native accepts it',
-  )
+  assertIncludes(runtimeSetPinned, 'const currentPinnedTabIds = latestPinnedTabIdSet()')
+  assertNotIncludes(runtimeSetPinned, 'pinnedTabIdSetRef')
+  assertNotIncludes(runtimeSetPinned, 'setPinnedTabIds')
+  assertNotIncludes(contentviewRuntime, 'pinnedTabIdSetRef')
+  assertNotIncludes(contentviewRuntime, 'setPinnedTabIds')
 
   // Stage-B write-through: the drag commit's native phase lives in the
   // workspace model.
@@ -1822,8 +1811,10 @@ test('renderer tab transactions have no sequential JavaScript mutation fallback'
   assertIncludes(compiler, "type: 'moveSplitTab'")
   assertIncludes(compiler, "type: 'unsplitTab'")
   assertIncludes(compiler, "if (operation.type === 'promoteDetachedTab')")
-  assertIncludes(applyTransaction, 'const preparedCreateSplit = prepareDetachedCreateSplitTransaction(operations);')
-  assertIncludes(applyTransaction, 'const nativePlan = compileNativeTabStripTransactionPlan(executableOperations);')
+  assertIncludes(applyTransaction, 'const preparedCreateBurst = prepareDetachedCreateBurstTransaction(operations);')
+  assertIncludes(applyTransaction, 'prepareDetachedCreateSplitTransaction(operations)')
+  assertIncludes(applyTransaction, 'destroyPreparedTabTransactionCreates(preparedCreateBurst, preparedCreateSplit);')
+  assertIncludes(applyTransaction, 'nativePlan = compileNativeTabStripTransactionPlan(executableOperations);')
   assertIncludes(
     applyTransaction,
     'Tab transaction is not representable as one native semantic command; no JavaScript mutation fallback is allowed',
@@ -1852,292 +1843,64 @@ test('renderer tab transactions have no sequential JavaScript mutation fallback'
   )
 })
 
-test('model-first current-window mutations narrow observer-covered manual notifications', () => {
+test('model-first mutations rely on native observers and have no structural fallback', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
   const browserWindow = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc',
   )
-  const browserWindowApi = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
-  )
-  const webContentsService = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
-  )
-  const extensionTabsApi = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/extensions/api/tabs/tabs_api.cc',
-  )
-  const rendererWebContents = readWorkspaceFile(
-    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
-  )
 
-  const moveTab = sliceBetween(
-    holder,
-    'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
-    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
-  )
-  assertOrder(
-    moveTab,
+  for (const [label, startMarker, endMarker] of [
     [
-      'tab_strip_model->MoveWebContentsAt(',
-      'MirrorTabStripModelStateToHolders(',
+      'move',
+      'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
+      'bool WebContentsHolder::SetPinnedWithTabStripModel(',
     ],
-    'model-first tab move',
-  )
-  assertNotIncludes(moveTab, 'WriteTabOrderFallbackForEmbedder(embedder,')
-  assertNotIncludes(
-    moveTab,
-    'GetTabGroupForTab(from_index)',
-    'model-first tab move should let Chrome TabStripModel own grouped tab moves',
-  )
-  assertNotIncludes(
-    moveTab,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab move should rely on TabStripModelObserver',
-  )
-
-  const pinTab = sliceBetween(
-    holder,
-    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
-    'bool WebContentsHolder::ActivateWithTabStripModel(',
-  )
-  assertOrder(
-    pinTab,
     [
-      'tab_strip_model->SetTabPinned(from_index, pinned);',
-      'MirrorTabStripModelStateToHolders(',
+      'pin',
+      'bool WebContentsHolder::SetPinnedWithTabStripModel(',
+      'bool WebContentsHolder::ActivateWithTabStripModel(',
     ],
-    'model-first tab pin',
-  )
-  assertNotIncludes(pinTab, 'WriteTabOrderFallbackForEmbedder(embedder,')
-  assertNotIncludes(
-    pinTab,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab pin should rely on TabStripModelObserver',
-  )
-
-  const serviceMove = sliceBetween(
-    webContentsService,
-    'void WebContentsServiceImpl::MoveToIndex(',
-    'void WebContentsServiceImpl::SetPinned(',
-  )
-  assertIncludes(serviceMove, 'WebContentsHolder::MoveToIndexWithTabStripModel(wc_id, to_index)')
-  assert.equal(
-    countMatches(serviceMove, /NotifyCurrentWindowWebContentsChanged\(GetEmbedderWebContents\(\)\)/g),
-    2,
-    'renderer move entry points publish one authoritative snapshot and cancel their queued observer echo',
-  )
-  assertNotIncludes(
-    serviceMove,
-    'WebContentsHolder::MoveToIndex(wc_id, to_index)',
-    'renderer moveToIndex must fail instead of falling back to holder order',
-  )
-
-  const servicePin = sliceBetween(
-    webContentsService,
-    'void WebContentsServiceImpl::SetPinned(',
-    'void WebContentsServiceImpl::SetHighlighted(',
-  )
-  assertIncludes(servicePin, 'WebContentsHolder::SetPinnedWithTabStripModel(wc_id, pinned)')
-  assertNotIncludes(
-    servicePin,
-    'holder->SetPinned(pinned)',
-    'renderer setPinned must fail instead of falling back to holder pin state',
-  )
-
-  const browserWindowMoveTab = sliceBetween(
-    browserWindowApi,
-    'v8::Local<v8::Value> BrowserWindow::MoveBrowserTab(',
-    'v8::Local<v8::Value> BrowserWindow::SetBrowserTabPinned(',
-  )
-  assertIncludes(browserWindowMoveTab, 'WebContentsHolder::MoveToIndexWithTabStripModel(*holder_id, to_index)')
-  assertIncludes(browserWindowMoveTab, 'return v8::Null(isolate);')
-  assertNotIncludes(
-    browserWindowMoveTab,
-    'WebContentsHolder::MoveToIndex(*holder_id, to_index)',
-    'BrowserWindow tab moves must fail instead of falling back to holder order',
-  )
-
-  const browserWindowPinTab = sliceBetween(
-    browserWindowApi,
-    'v8::Local<v8::Value> BrowserWindow::SetBrowserTabPinned(',
-    'v8::Local<v8::Value> BrowserWindow::SetBrowserTabHighlighted(',
-  )
-  assertIncludes(browserWindowPinTab, 'WebContentsHolder::SetPinnedWithTabStripModel(*holder_id, pinned)')
-  assertIncludes(browserWindowPinTab, 'return v8::Null(isolate);')
-  assertNotIncludes(
-    browserWindowPinTab,
-    'holder->SetPinned(pinned)',
-    'BrowserWindow tab pinning must fail instead of falling back to holder pin state',
-  )
-
-  const browserInterfaceMoveTab = sliceBetween(
-    browserWindow,
-    'void ElectronBrowserWindowInterface::MoveTab(',
-    'void ElectronBrowserWindowInterface::CloseTab(',
-  )
-  assertIncludes(browserInterfaceMoveTab, 'WebContentsHolder::MoveToIndexWithTabStripModel(holder->wc_id(), index)')
-  assertNotIncludes(
-    browserInterfaceMoveTab,
-    'WebContentsHolder::MoveToIndex(holder->wc_id(), index)',
-    'BrowserWindowInterface tab moves must fail instead of falling back to holder order',
-  )
-
-  const activateTab = sliceBetween(
-    holder,
-    'bool WebContentsHolder::ActivateWithTabStripModel(',
-    'bool WebContentsHolder::SetSelectionWithTabStripModel(',
-  )
-  assertOrder(
-    activateTab,
     [
-      'tab_strip_model->ActivateTabAt(target_index);',
-      'GetTabStripSelectionSnapshotForEmbedder(embedder)',
-      'const bool selected =',
-      'ApplyTabStripModelSelectionSideEffects(',
-      'selected, selection_snapshot->active_wc_id == candidate_wc_id',
+      'activation',
+      'bool WebContentsHolder::ActivateWithTabStripModel(',
+      'bool WebContentsHolder::SetSelectionWithTabStripModel(',
     ],
-    'model-first tab activation',
-  )
-  assertNotIncludes(
-    activateTab,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab activation should rely on TabStripModelObserver',
-  )
-  assertNotIncludes(
-    activateTab,
-    'model_selection_changed',
-    'model-first tab activation should not keep stale-holder notification bookkeeping',
-  )
-  assertNotIncludes(
-    activateTab,
-    'mirrored_holder_state_changed',
-    'model-first tab activation should not notify for holder-only selection side effects',
-  )
-
-  const selectTabs = sliceBetween(
-    holder,
-    'bool WebContentsHolder::SetSelectionWithTabStripModel(',
-    'std::vector<int32_t>& WebContentsHolder::ReconcileTabOrderForEmbedder(',
-  )
-  assertOrder(
-    selectTabs,
     [
-      'tab_strip_model->SetSelectionFromModel(selection_model);',
-      'GetTabStripSelectionSnapshotForEmbedder(embedder)',
-      'const bool selected =',
-      'ApplyTabStripModelSelectionSideEffects(',
-      'selected, selection_snapshot->active_wc_id == candidate_wc_id',
+      'selection',
+      'bool WebContentsHolder::SetSelectionWithTabStripModel(',
+      'std::vector<int32_t> WebContentsHolder::GetIdsForEmbedder(',
     ],
-    'model-first tab selection',
-  )
-  assertNotIncludes(
-    selectTabs,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab selection should rely on TabStripModelObserver',
-  )
-  assertNotIncludes(
-    selectTabs,
-    'model_selection_changed',
-    'model-first tab selection should not keep stale-holder notification bookkeeping',
-  )
-  assertNotIncludes(
-    selectTabs,
-    'mirrored_holder_state_changed',
-    'model-first tab selection should not notify for holder-only selection side effects',
-  )
-
-  const browserTabStateChanged = sliceBetween(
-    rendererWebContents,
-    "case 'browser-tab-state-changed':",
-    "case 'devtools-opened':",
-  )
-  assert.match(
-    browserTabStateChanged,
-    /if \(typeof event\.needsAttention === 'boolean' && event\.needsAttention !== this\._state\.needsAttention\) \{[\s\S]*this\._state\.needsAttention = event\.needsAttention;[\s\S]*stateChanged = true;/,
-  )
-
-  const tabsHighlight = sliceBetween(
-    extensionTabsApi,
-    'ExtensionFunction::ResponseAction TabsHighlightFunction::Run()',
-    'ExtensionFunction::ResponseAction TabsUpdateFunction::Run()',
-  )
-  assertOrder(
-    tabsHighlight,
-    [
-      'TabListInterface::From(browser_window)',
-      'std::set<::tabs::TabHandle> highlighted_tabs;',
-      'highlighted_tabs.insert(tab->GetHandle());',
-      'tab_list->HighlightTabs(tab_to_activate->GetHandle(), highlighted_tabs);',
-    ],
-    'extension tabs.highlight multi-selection entry',
-  )
-
-  const tabListHighlight = sliceBetween(
-    browserWindow,
-    'void ElectronTabListInterface::HighlightTabs(',
-    'void ElectronTabListInterface::NotifyTabGroupCreated(',
-  )
-  assertOrder(
-    tabListHighlight,
-    [
-      'if (!SetHighlightedTabsWithTabStripModel(tab_to_activate, tabs))',
-      'SetHighlightedTabsWithFallback(tab_to_activate, tabs);',
-      'NotifyTabsHighlighted();',
-      'std::set<int32_t> selected_wc_ids;',
-      'selected_wc_ids.insert(holder->wc_id());',
-      'return WebContentsHolder::SetSelectionWithTabStripModel(',
-    ],
-    'extension tabs.highlight model-first selection path',
-  )
-  assertOrder(
-    tabListHighlight,
-    [
-      'if (tab_info && tab->IsSelected())',
-      'highlighted_tab_ids.push_back(tab_info->tab_id);',
-      'ElectronExtensionTabEventRouter::NotifyTabsHighlighted(',
-    ],
-    'extension tabs.highlight event reads canonical selected state',
-  )
+  ] as const) {
+    const mutation = sliceBetween(holder, startMarker, endMarker)
+    assertNotIncludes(
+      mutation,
+      'NotifyCurrentWindowWebContentsChanged(',
+      label + ' relies on TabStripModelObserver publication',
+    )
+    assertNotIncludes(mutation, 'TabOrderByEmbedder')
+    assertNotIncludes(mutation, 'WriteTabOrderFallbackForEmbedder')
+  }
 
   const closeTab = sliceBetween(
     holder,
     'void WebContentsHolder::DestroyImpl(',
     'void WebContentsHolder::FinishDeferredGuestTeardown(',
   )
-  const modelCloseTab = sliceBetween(
-    closeTab,
-    'if (old_embedder) {',
-    'for (auto& [candidate_id, candidate] : Registry())',
-  )
   assertOrder(
-    modelCloseTab,
+    closeTab,
     [
       'FindTabStripModelsContainingWebContents(holder->web_contents());',
-      'CHECK_LE(tab_strip_models.size(), 1u);',
+      'CHECK_EQ(tab_strip_models.size(), 1u)',
       'tab_strip_model->DetachTabAtForInsertion(model_index);',
-      'DetachedOwningTabModelsByHolderId()[wc_id] =',
-      'detached_from_tab_strip_model = true;',
-      'ReconcileLiveHolderTabsIntoModelForDestruction(',
+      'holder->ParkOwningTabModel(std::move(detached_tab_model));',
       'MirrorTabStripModelStateToHolders(',
     ],
-    'model-first tab close',
+    'close detaches and parks the sole owning TabModel',
   )
-  assertNotIncludes(
-    modelCloseTab,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(old_embedder);',
-    'model-first tab close should rely on TabStripModelObserver',
-  )
-  assertOrder(
-    closeTab,
-    [
-      'if (was_highlighted && !detached_from_tab_strip_model) {',
-      'if (notify_current_window && !detached_from_tab_strip_model)',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(old_embedder);',
-    ],
-    'holder fallback tab close still emits manually',
-  )
+  assertNotIncludes(closeTab, 'DetachedOwningTabModelsByHolderId')
+  assertNotIncludes(closeTab, 'ReconcileLiveHolderTabsIntoModelForDestruction')
 
   const stashClose = sliceBetween(
     holder,
@@ -2147,448 +1910,184 @@ test('model-first current-window mutations narrow observer-covered manual notifi
   assertOrder(
     stashClose,
     [
-      'auto detached_tab_model =',
-      'MirrorTabStripModelStateToHolders(',
-      'detached_from_tab_strip_model = true;',
+      'GetSupportedTabStripModelForEmbedder(old_embedder)',
+      'Refusing live-restore stash without an authoritative',
+      'tab_strip_model->DetachTabAtForInsertion(model_index);',
+      'ParkOwningTabModel(std::move(detached_tab_model));',
+      'CHECK(MirrorTabStripModelStateToHolders(',
     ],
-    'model-first live-restore close stash',
+    'live restore stash requires and parks the native owner',
   )
-  assertOrder(
-    stashClose,
-    [
-      'if (was_highlighted && !detached_from_tab_strip_model) {',
-      'if (notify_current_window && !detached_from_tab_strip_model)',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(old_embedder);',
-    ],
-    'holder fallback live-restore close stash still emits manually',
-  )
+  assertNotIncludes(stashClose, 'RefreshUnsupportedLiveTabGroupSidecar')
+  assertNotIncludes(stashClose, 'NotifyCurrentWindowWebContentsChanged(')
 
-  const adoptIntoEmbedder = sliceBetween(
+  const adopt = sliceBetween(
     holder,
     'bool WebContentsHolder::AdoptIntoEmbedder(',
     'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
   )
-  const modelAdoptIntoEmbedder = sliceBetween(
-    adoptIntoEmbedder,
-    'if (TryTransferHolderTabWithTabStripModel(',
-    'if (model_transfer.attempted)',
-  )
-  assertOrder(
-    modelAdoptIntoEmbedder,
-    [
-      'TryTransferHolderTabWithTabStripModel(',
-      'PruneEmptyTabGroups();',
-      'holder->PushBrowserTabState();',
-      'return true;',
-    ],
-    'model-first tab adoption/transfer',
-  )
-  // The model transfer can run under a notification-suppression scope where
-  // the observer's debounced emission is dropped rather than deferred, so the
-  // transfer branch owns its notification (runtime-proven 2026-08-11: adopt
-  // of a detached tab mutated the strip with zero events). The service-layer
-  // AdoptIntoCurrentWindow wrapper no longer re-notifies.
-  assertOrder(
-    modelAdoptIntoEmbedder,
-    [
-      'holder->PushBrowserTabState();',
-      'NotifyCurrentWindowWebContentsChanged(\n          target_embedder);',
-      'NotifyCurrentWindowWebContentsChanged(\n            model_transfer.source_embedder);',
-      'return true;',
-    ],
-    'model-first tab adoption/transfer owns its current-window notification',
-  )
-  const holderAdoptIntoEmbedder = sliceBetween(
-    adoptIntoEmbedder,
-    'if (old_embedder && (!already_owned_by_embedder || to_index >= 0)) {',
-    'return true;',
-  )
-  assertOrder(
-    holderAdoptIntoEmbedder,
-    [
-      'holder->SetEmbedderWebContents(target_embedder);',
-      'holder->PushBrowserTabState();',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(',
-      'if (changed_window)',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(old_embedder);',
-    ],
-    'holder fallback tab adoption/transfer still emits manually',
-  )
+  assertIncludes(adopt, 'TryTransferHolderTabWithTabStripModel(')
+  assertIncludes(adopt, 'Authoritative TabStripModel is required for adoption')
+  assertNotIncludes(adopt, 'SetEmbedderWebContents(target_embedder)')
+  assertNotIncludes(adopt, 'NotifyCurrentWindowWebContentsChanged(')
 
-  const groupTabs = sliceBetween(
+  const group = sliceBetween(
     holder,
     'bool WebContentsHolder::GroupTabs(',
     'bool WebContentsHolder::CreateEmptyTabGroup(',
   )
-  const nativeGroupTabs = sliceBetween(
-    groupTabs,
-    'tab_strip_model->AddToGroupForRestore(model_indices,',
-    'for (auto* holder : holders) {\n    if (holder->pinned())',
-  )
-  assertOrder(
-    nativeGroupTabs,
-    [
-      'MirrorTabStripModelGroupStateToHolders(',
-      'return true;',
-    ],
-    'model-first tab grouping',
-  )
-  assertNotIncludes(
-    nativeGroupTabs,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab grouping should rely on TabStripModelObserver',
-  )
-  const holderGroupTabs = sliceBetween(
-    groupTabs,
-    'for (auto* holder : holders) {\n    if (holder->pinned())',
-    'return changed || HasTabGroup(group_id);',
-  )
-  assertIncludes(
-    holderGroupTabs,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'holder fallback grouping still emits manually',
-  )
+  assertIncludes(group, 'tab_strip_model->AddToGroupForRestore(')
+  assertIncludes(group, 'MirrorTabStripModelGroupStateToHolders(')
+  assertNotIncludes(group, 'NotifyCurrentWindowWebContentsChanged(')
 
-  const ungroupTabs = sliceBetween(
+  const ungroup = sliceBetween(
     holder,
     'bool WebContentsHolder::UngroupTabs(',
     'std::vector<WebContentsHolder::ExtensionTabGroupDetails>',
   )
-  const nativeUngroupTabs = sliceBetween(
-    ungroupTabs,
-    'if (can_ungroup_with_model) {',
-    'for (int32_t group_id : affected_group_ids) {\n    // Holder fallback',
-  )
-  assertOrder(
-    nativeUngroupTabs,
-    [
-      'plan.tab_strip_model->RemoveFromGroup(plan.indices);',
-      'MirrorTabStripModelGroupStateToHolders(',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-      'return true;',
-    ],
-    'model-first tab ungrouping',
-  )
-  assertIncludes(
-    nativeUngroupTabs,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab ungrouping emits explicitly because RemoveFromGroup does not publish through the adapter observer',
-  )
-  const holderUngroupTabs = sliceBetween(
-    ungroupTabs,
-    'for (int32_t group_id : affected_group_ids) {\n    // Holder fallback',
-    'return true;',
-  )
-  assertIncludes(
-    holderUngroupTabs,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'holder fallback ungrouping still emits manually',
-  )
+  assertIncludes(ungroup, 'plan.tab_strip_model->RemoveFromGroup(plan.indices);')
+  assertIncludes(ungroup, 'MirrorTabStripModelGroupStateToHolders(')
+  assertNotIncludes(ungroup, 'NotifyCurrentWindowWebContentsChanged(')
 
   const moveGroup = sliceBetween(
     holder,
     'bool WebContentsHolder::MoveTabGroup(',
     'bool WebContentsHolder::DeleteTabGroup(',
   )
-  const nativeMoveGroup = sliceBetween(
+  const liveMove = sliceBetween(
     moveGroup,
     'if (auto native_group_id = TabStripGroupIdFromNativeGroupId(group_id))',
-    'std::vector<int32_t> remaining;',
+    'if (error_out)',
   )
-  assertOrder(
-    nativeMoveGroup,
-    [
-      // A destination inside another group's block cannot be expressed in
-      // the collection tree and CHECK-crashes MoveGroupTo. The holder
-      // validates in the skip-moving coordinate space MoveGroupToImpl
-      // actually resolves against, snapping to the enclosing block's start.
-      'std::vector<int> remaining_model_indices;',
-      '--snapped_index;',
-      'tab_strip_model->MoveGroupTo(*native_group_id, snapped_index);',
-      'MirrorTabStripModelGroupStateToHolders(',
-      'return true;',
-    ],
-    'model-first tab group move',
-  )
-  assertIncludes(
-    nativeMoveGroup,
-    'WebContentsServiceImpl::ScheduleCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab group move ensures one deferred canonical publication',
-  )
-  assertNotIncludes(
-    nativeMoveGroup,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab group move should not serialize synchronously',
-  )
-  const holderMoveGroup = sliceBetween(
-    moveGroup,
-    'std::vector<int32_t> remaining;',
-    'return true;',
-  )
-  assertIncludes(
-    holderMoveGroup,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'holder fallback group move still emits manually',
-  )
+  assertIncludes(liveMove, 'tab_strip_model->MoveGroupTo(')
+  assertIncludes(liveMove, 'MirrorTabStripModelGroupStateToHolders(')
+  assertNotIncludes(liveMove, 'NotifyCurrentWindowWebContentsChanged(')
+  assertNotIncludes(liveMove, 'ScheduleCurrentWindowWebContentsChanged(')
 
   const deleteGroup = sliceBetween(
     holder,
     'bool WebContentsHolder::DeleteTabGroup(',
     'content::WebContents* WebContentsHolder::EmbedderForExtensionWindowId(',
   )
-  const nativeDeleteGroup = sliceBetween(
+  const liveDelete = sliceBetween(
     deleteGroup,
-    'if (group_wc_ids_by_embedder.size() == 1) {',
-    'if (embedders.empty())',
+    'if (!group_holders.empty()) {',
+    'ElectronPersistentTabService::NotifyPreservedEmptyTabGroupDeleted(',
   )
-  assertOrder(
-    nativeDeleteGroup,
-    [
-      'tab_strip_model->RemoveFromGroup(model_indices);',
-      'MirrorTabStripModelGroupStateToHolders(',
-      'EraseTabGroupSidecar(group_id);',
-      'return true;',
-    ],
-    'model-first tab group delete',
-  )
-  assertIncludes(
-    nativeDeleteGroup,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab group delete emits explicitly because RemoveFromGroup does not publish through the adapter observer',
-  )
-  const holderDeleteGroup = sliceBetween(
-    deleteGroup,
-    'if (embedders.empty())',
-    'return true;',
-  )
-  assertIncludes(
-    holderDeleteGroup,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'holder fallback group delete still emits manually',
-  )
+  assertIncludes(liveDelete, 'tab_strip_model->RemoveFromGroup(model_indices);')
+  assertIncludes(liveDelete, 'MirrorTabStripModelGroupStateToHolders(')
+  assertNotIncludes(liveDelete, 'holder->SetGroupId(-1)')
+  assertNotIncludes(liveDelete, 'NotifyCurrentWindowWebContentsChanged(')
 
-  const moveGroupToEmbedder = sliceBetween(
+  const crossWindowGroup = sliceBetween(
     holder,
     'bool WebContentsHolder::MoveTabGroupToEmbedder(',
     'bool WebContentsHolder::GroupExtensionTabs(',
   )
-  const nativeMoveGroupToEmbedder = sliceBetween(
-    moveGroupToEmbedder,
-    'if (source_embedders.size() == 1 && source_embedder &&',
-    'for (auto* old_embedder : source_embedders) {',
-  )
-  assertOrder(
-    nativeMoveGroupToEmbedder,
-    [
-      'source_model->DetachTabAtForInsertion(*index_it);',
-      'std::vector<int32_t> source_order;',
-      '&affected_group_ids, &source_order',
-      'if (source_order.empty())',
-    ],
-    'model-first cross-window tab group source detach',
-  )
-  assertOrder(
-    nativeMoveGroupToEmbedder,
-    [
-      'InsertHolderTabIntoModel(',
-      'target_model->AddToGroupForRestore(target_group_indices,',
-      'std::vector<int32_t> target_order;',
-      '&affected_group_ids, &target_order',
-      'return true;',
-    ],
-    'model-first cross-window tab group target insert',
-  )
-  assertNotIncludes(
-    nativeMoveGroupToEmbedder,
-    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(',
-    'model-first cross-window tab group transfer should rely on TabStripModelObserver',
-  )
-  const holderMoveGroupToEmbedder = sliceBetween(
-    moveGroupToEmbedder,
-    'auto& target_order = TabOrderByEmbedder()[target_embedder];',
-    'return true;',
-  )
-  assertOrder(
-    holderMoveGroupToEmbedder,
-    [
-      'holder->SetEmbedderWebContents(target_embedder);',
-      'holder->PushBrowserTabState();',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(\n      target_embedder);',
-      'for (auto* source_embedder_to_notify : source_embedders) {',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(\n          source_embedder_to_notify);',
-    ],
-    'holder fallback cross-window tab group transfer still emits manually',
-  )
+  assertIncludes(crossWindowGroup, 'Tab group move requires authoritative TabStripModels')
+  assertIncludes(crossWindowGroup, 'source_model->DetachTabAtForInsertion(')
+  assertIncludes(crossWindowGroup, 'target_model->AddToGroupForRestore(')
+  assertNotIncludes(crossWindowGroup, 'SetEmbedderWebContents(target_embedder)')
+  assertNotIncludes(crossWindowGroup, 'NotifyCurrentWindowWebContentsChanged(')
 
   const updateGroup = sliceBetween(
     holder,
     'bool WebContentsHolder::UpdateTabGroup(',
-    'bool WebContentsHolder::MoveTabGroup(',
+    'bool WebContentsHolder::UpdatePreservedEmptyTabGroup(',
   )
-  assertOrder(
+  assertIncludes(updateGroup, 'Live tab group has no authoritative TabStripModel')
+  assertIncludes(
     updateGroup,
-    [
-      'const bool requested_supported_model_visuals',
-      'const bool requested_sol_metadata = metadata_json.has_value();',
-      'has_supported_model_host && requested_supported_model_visuals',
-      'ApplySupportedLiveTabGroupVisualsFromExtensionDetails(',
-      'if (has_supported_model_host) {',
-      'ClearTabGroupSidecarNonMetadataRecordsForSupportedLiveModel(',
-    ],
-    'model-first tab group visual update',
-  )
-  assertOrder(
-    updateGroup,
-    [
-      'const bool should_notify_current_window_manually',
-      '!has_supported_model_host || wrote_supported_model_visuals ||',
-      'requested_sol_metadata;',
-      'if (should_notify_current_window_manually) {',
-      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    ],
-    'tab group update manual notification covers native visual writes and fallback ownership',
+    'const bool should_notify_current_window_manually =\n      !live_tab_strip_model || requested_sol_metadata;',
   )
 
-  const pinFromTabInterface = sliceBetween(
+  const observer = sliceBetween(
     browserWindow,
-    'void ElectronTabInterface::SetPinned(bool pinned)',
-    'void ElectronTabInterface::SetHighlighted(bool highlighted)',
+    'void ElectronBrowserWindowInterface::ScheduleCurrentWindowModelObserverEmit()',
+    'void ElectronBrowserWindowInterface::OnTabStripModelDestroyed(',
   )
-  assertOrder(
-    pinFromTabInterface,
-    [
-      'WebContentsHolder::SetPinnedWithTabStripModel(holder->wc_id(),',
-      'effective_pinned = holder->pinned();',
-      'pinned_state_changed_callbacks_.Notify(this, pinned_);',
-      'browser_window_->SyncShadowTabStripModel();',
-    ],
-    'model-backed tab pin bridge',
+  assertIncludes(observer, 'OnTabStripModelChanged(')
+  assertIncludes(observer, 'OnTabPinnedStateChanged(')
+  assertIncludes(observer, 'TabGroupedStateChanged(')
+  assertIncludes(observer, 'OnTabGroupChanged(')
+  assert.equal(
+    countMatches(observer, /ScheduleCurrentWindowModelObserverEmit\(\);/g),
+    4,
+    'all native structural observer paths schedule canonical publication',
   )
-  assertNotIncludes(
-    pinFromTabInterface,
-    'holder->SetPinned(pinned)',
-    'holder-backed tab pin bridge must fail instead of falling back to holder pin state',
-  )
-
-  const nativePinnedObserver = sliceBetween(
-    browserWindow,
-    'void ElectronBrowserWindowInterface::OnTabPinnedStateChanged(',
-    'void ElectronBrowserWindowInterface::TabGroupedStateChanged(',
-  )
-  assertIncludes(nativePinnedObserver, 'ScheduleCurrentWindowModelObserverEmit();')
 })
-
-test('remaining manual current-window notifications stay scoped to explicit non-observer responsibilities', () => {
+test('manual current-window publication is limited to suppressed commits and non-native state', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
   const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
   )
-  const browserWindow = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc',
-  )
 
   const holderManualNotify = /WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged/g
   assert.equal(
     countMatches(holder, holderManualNotify),
-    23,
-    'remaining holder-level manual current-window notifications need an explicit taxonomy update',
+    11,
+    'holder manual publication taxonomy changed',
   )
 
   for (const [label, startMarker, endMarker, expectedCount] of [
     [
-      'holder create suppressed-batch fallback',
-      'int32_t WebContentsHolder::Create(',
-      'void WebContentsHolder::NotifyMediaCaptureStateChanged(',
-      1,
-    ],
-    [
-      'window session restore coalesced replay',
+      'suppressed window-session restore commit',
       'WebContentsHolder::RestoreWindowSession(',
       'WebContentsHolder* WebContentsHolder::FromId(',
       2,
     ],
     [
-      'holder fallback close',
+      'legacy non-model destruction',
       'void WebContentsHolder::DestroyImpl(',
       'void WebContentsHolder::FinishDeferredGuestTeardown(',
       1,
     ],
     [
-      'holder adoption: model transfer (target + cross-window source) and legacy fallback (target + old window)',
-      'bool WebContentsHolder::AdoptIntoEmbedder(',
-      'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
-      4,
-    ],
-    [
-      'holder fallback move',
-      'bool WebContentsHolder::MoveToIndex(int32_t wc_id, int32_t to_index)',
-      'int32_t WebContentsHolder::CreateTabGroup()',
-      1,
-    ],
-    [
-      'holder fallback grouping',
-      'bool WebContentsHolder::GroupTabs(',
+      'durable empty project creation',
       'bool WebContentsHolder::CreateEmptyTabGroup(',
+      'bool WebContentsHolder::UngroupTabs(',
       1,
     ],
     [
-      'native and holder fallback ungrouping',
-      'bool WebContentsHolder::UngroupTabs(',
-      'std::vector<WebContentsHolder::ExtensionTabGroupDetails>',
-      2,
+      'live metadata or empty-group update',
+      'bool WebContentsHolder::UpdateTabGroup(',
+      'bool WebContentsHolder::UpdatePreservedEmptyTabGroup(',
+      1,
     ],
     [
-      'Sol metadata and unsupported-live group visual updates',
-      'bool WebContentsHolder::UpdateTabGroup(',
+      'preserved empty update',
+      'bool WebContentsHolder::UpdatePreservedEmptyTabGroup(',
+      'bool WebContentsHolder::DeletePreservedEmptyTabGroupProjection(',
+      1,
+    ],
+    [
+      'preserved empty deletion',
+      'bool WebContentsHolder::DeletePreservedEmptyTabGroupProjection(',
       'bool WebContentsHolder::MoveTabGroup(',
       1,
     ],
     [
-      'preserved-empty and holder fallback group move',
+      'preserved empty move',
       'bool WebContentsHolder::MoveTabGroup(',
       'bool WebContentsHolder::DeleteTabGroup(',
-      2,
+      1,
     ],
     [
-      'native and holder fallback group delete',
+      'preserved empty delete through public group API',
       'bool WebContentsHolder::DeleteTabGroup(',
       'content::WebContents* WebContentsHolder::EmbedderForExtensionWindowId(',
-      2,
+      1,
     ],
     [
-      'holder fallback cross-window group transfer',
-      'bool WebContentsHolder::MoveTabGroupToEmbedder(',
-      'bool WebContentsHolder::GroupExtensionTabs(',
-      2,
-    ],
-    [
-      'surface-hosted tab-order fallback',
+      'surface presentation state',
       'bool WebContentsHolder::SetSurfaceHosted(',
       'void WebContentsHolder::DestroyAll()',
       1,
     ],
     [
-      'live-restore close fallback',
-      'bool WebContentsHolder::StashForLiveRestoreClose(',
-      'void WebContentsHolder::ResolveCloseRequest(',
-      1,
-    ],
-    [
-      'per-tab browser-state bridge',
-      'void WebContentsHolder::PushBrowserTabState()',
-      'void WebContentsHolder::ConfigureWebModalDialogManager()',
-      0,
-    ],
-    [
-      'print preview tab creation',
-      'bool WebContentsHolder::OpenPrintPreview(',
-      'void WebContentsHolder::PrintOpenPreview(',
-      1,
-    ],
-    [
-      'web popup tab creation',
+      'suppressed popup insertion commit',
       'content::WebContents* WebContentsHolder::AddNewContents(',
       'void WebContentsHolder::InitiatePreview(',
       1,
@@ -2598,6 +2097,45 @@ test('remaining manual current-window notifications stay scoped to explicit non-
       countMatches(sliceBetween(holder, startMarker, endMarker), holderManualNotify),
       expectedCount,
       label,
+    )
+  }
+
+  for (const [label, startMarker, endMarker] of [
+    [
+      'ordinary create',
+      'int32_t WebContentsHolder::Create(',
+      'void WebContentsHolder::NotifyMediaCaptureStateChanged(',
+    ],
+    [
+      'native adoption',
+      'bool WebContentsHolder::AdoptIntoEmbedder(',
+      'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
+    ],
+    [
+      'native ungroup',
+      'bool WebContentsHolder::UngroupTabs(',
+      'std::vector<WebContentsHolder::ExtensionTabGroupDetails>',
+    ],
+    [
+      'native cross-window group move',
+      'bool WebContentsHolder::MoveTabGroupToEmbedder(',
+      'bool WebContentsHolder::GroupExtensionTabs(',
+    ],
+    [
+      'native live-restore close',
+      'bool WebContentsHolder::StashForLiveRestoreClose(',
+      'void WebContentsHolder::ResolveCloseRequest(',
+    ],
+    [
+      'native print-preview insertion',
+      'bool WebContentsHolder::OpenPrintPreview(',
+      'void WebContentsHolder::PrintOpenPreview(',
+    ],
+  ] as const) {
+    assert.equal(
+      countMatches(sliceBetween(holder, startMarker, endMarker), holderManualNotify),
+      0,
+      label + ' is observer-covered',
     )
   }
 
@@ -2613,44 +2151,9 @@ test('remaining manual current-window notifications stay scoped to explicit non-
       'if (should_notify_current_window && embedder_web_contents) {',
       'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(',
     ],
-    'service CreateMany manual notification coalescing',
+    'suppressed CreateMany publishes one aggregate commit',
   )
-
-  for (const [label, startMarker, endMarker, expectedCount] of [
-    [
-      'service promote single compact acknowledgement',
-      'void WebContentsServiceImpl::PromoteToCurrentWindow(',
-      'void WebContentsServiceImpl::PromoteManyToCurrentWindow(',
-      0,
-    ],
-    [
-      'service promote many fallback reply',
-      'void WebContentsServiceImpl::PromoteManyToCurrentWindow(',
-      'void WebContentsServiceImpl::MoveToIndex(',
-      1,
-    ],
-    [
-      'service explicit current-window commit',
-      'void WebContentsServiceImpl::CommitCurrentWindowOperation(',
-      'void WebContentsServiceImpl::MaterializeTab(',
-      1,
-    ],
-  ] as const) {
-    assert.equal(
-      countMatches(sliceBetween(service, startMarker, endMarker), /EmitCurrentWindowWebContentsChanged\(/g),
-      expectedCount,
-      label,
-    )
-  }
-
-  const observerFlush = sliceBetween(
-    browserWindow,
-    'void ElectronBrowserWindowInterface::FlushCurrentWindowModelObserverEmit(',
-    'void ElectronBrowserWindowInterface::OnTabStripModelChanged(',
-  )
-  assert.equal(countMatches(observerFlush, holderManualNotify), 1, 'single observer current-window flush')
 })
-
 test('pinned tab commits fail closed instead of applying local fallback state', () => {
   const runtime = readWorkspaceFile(
     'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',

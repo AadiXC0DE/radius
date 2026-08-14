@@ -14,7 +14,6 @@ import {
   type BrowserCellContextValue,
   type BrowserCellPermissions,
 } from '@renderer/features/shell/contexts/browser-cell-context'
-import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { useBrowserCellActions } from '@renderer/features/shell/hooks/use-browser-cell-actions'
 import { BrowserCellTopBar } from '@renderer/features/shell/components/browser-cell-top-bar'
 import { BrowserCellContent } from '@renderer/features/shell/components/browser-cell-content'
@@ -24,6 +23,7 @@ import {
   ProjectGitDiffDockLayout,
   ProjectGitDiffDockProvider,
 } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
+import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 
 interface BrowserSplitCellProps {
   leaf: TabSlotLeaf
@@ -174,9 +174,12 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     tabs,
     toggleChatPanel,
   } = frame
-  const { tabExtrasById } = useChatConversations()
   const tab = tabs.find((candidate) => candidate.tabId === leaf.tabId) ?? null
-  const tabExtras = tabExtrasById[leaf.tabId]
+  const tabExtras = React.useSyncExternalStore(
+    browserShellTabExtrasStore.subscribe,
+    () => browserShellTabExtrasStore.getExtras(leaf.tabId),
+    () => browserShellTabExtrasStore.getExtras(leaf.tabId),
+  )
   // Bind the contentview immediately, including for newtab tabs: tabs are at
   // their real URL from birth (or load it in the same native task chain), and
   // webPreferences.backgroundColor pre-paints the pane background, so there is

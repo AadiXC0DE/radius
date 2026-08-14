@@ -1623,14 +1623,31 @@ export class TabManager {
     const originalPersistentMetadata = this.demotePersistentMetadataForClose(liveTabs)
     let result: BrowserShellElectronWebContentsCloseTabsResult
     try {
-      result = await getWebContentsNamespace().closeTabs(liveTabs, {
+      const nativeResult = await getWebContentsNamespace().closeTabs(liveTabs, {
         waitForBeforeUnload,
-        chromePhase: options.chromePhase,
+        chromePhase: options.chromePhase ?? (
+          waitForBeforeUnload ? undefined : 'fast-if-no-beforeunload'
+        ),
         snapshotMode: options.snapshotMode,
         deferredSnapshotDelayMs: options.deferredSnapshotDelayMs,
         nextActiveTab: options.nextActiveTab,
         cause: options.cause ?? { source: 'sol', label: 'tab-manager.request-close-tabs' },
       })
+      if (
+        nativeResult.closedTabIds.length > 0 &&
+        !nativeResult.ids &&
+        !nativeResult.snapshot
+      ) {
+        const closedTabIds = new Set(nativeResult.closedTabIds)
+        result = {
+          ...nativeResult,
+          ids: this.tabs
+            .map((handle) => handle.id)
+            .filter((tabId) => !closedTabIds.has(tabId)),
+        }
+      } else {
+        result = nativeResult
+      }
     } catch (error) {
       this.restorePersistentMetadataAfterBlockedClose(originalPersistentMetadata)
       throw error

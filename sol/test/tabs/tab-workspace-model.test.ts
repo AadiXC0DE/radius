@@ -145,6 +145,51 @@ test('workspace folds auto-publish once per operation microtask', async () => {
   assert.deepEqual(revisions, [2], 'the native and workspace folds publish as one generation')
 })
 
+test('manual native publication accepts every revision but holds React subscribers until flush', async () => {
+  const model = new TabWorkspaceModel()
+  const revisions: number[] = []
+  model.subscribe((snapshot) => revisions.push(snapshot.workspaceRevision))
+
+  model.foldNativeCommit(
+    { revision: 1, layoutRevision: 1, ids: [1], activeTabId: 1 },
+    {},
+    { publication: 'manual' },
+  )
+  model.foldNativeCommit(
+    { revision: 2, layoutRevision: 2, ids: [1, 2], activeTabId: 1 },
+    {},
+    { publication: 'manual' },
+  )
+
+  assert.equal(model.getLatest().nativeRevision, 2, 'command truth advances immediately')
+  assert.equal(model.isCoherentPublishDeferred(), true)
+  await Promise.resolve()
+  assert.equal(model.getSnapshot(), EMPTY_WORKSPACE_SNAPSHOT)
+  assert.deepEqual(revisions, [], 'microtasks cannot leak an intermediate burst generation')
+
+  model.publishCoherent()
+  assert.equal(model.isCoherentPublishDeferred(), false)
+  assert.equal(model.getSnapshot().nativeRevision, 2)
+  assert.deepEqual(revisions, [2], 'one visual publication contains the newest accepted revision')
+})
+
+test('manual publication fences an already scheduled microtask until the visual owner flushes', async () => {
+  const model = new TabWorkspaceModel()
+  model.foldWorkspaceChange({ groups: [] })
+  model.foldNativeCommit(
+    { revision: 1, layoutRevision: 1, ids: [1], activeTabId: 1 },
+    {},
+    { publication: 'manual' },
+  )
+
+  await Promise.resolve()
+  assert.equal(model.getSnapshot(), EMPTY_WORKSPACE_SNAPSHOT)
+  assert.equal(model.getLatest().workspaceRevision, 2)
+
+  model.publishCoherent()
+  assert.equal(model.getSnapshot().workspaceRevision, 2)
+})
+
 test('display projection applies pinned band, Projects-first groups, then strip order', () => {
   const model = new TabWorkspaceModel()
   model.foldNativeCommit(
@@ -373,7 +418,6 @@ test('setGroupPinned issues one canonical metadata+placement transaction and re-
       operation.type === 'moveTabGroup' && operation.groupId === 9 && operation.index === 0),
     'pinned group moves to its section-policy placement',
   )
-  assert.deepEqual(committed.pinnedGroupTabIds, [2])
   assert.equal(model.getLatest().groups, committed.groups)
   assert.equal(committed.groups.find((entry) => entry.id === 'group-a')?.pinned, true)
 })
@@ -515,6 +559,7 @@ test('ungroupTab keeps an emptied project folder detached at its slot', () => {
   assert.ok(project, 'project folder record survives emptying')
   assert.deepEqual(project.tabIds, [])
   assert.equal(project.nativeGroupId, undefined, 'detached record drops its native binding')
+  assert.equal(project.emptyGroupOrderIndex, 0, 'detached pinned project retains its strip slot')
 })
 
 test('ungroupTab aborts without local membership drift when native rejects', () => {

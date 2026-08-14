@@ -30,16 +30,32 @@ function passingCommand(nativeAckP95Ms: number, frameP95Ms: number) {
     correctnessFailures: 0,
     nativeSolTopologyMatch: true,
     compactAckCount: DEFAULT_COMMAND_COUNT,
-    observerEventCount: 1,
+    nativeMutationBatches: DEFAULT_COMMAND_COUNT,
+    observerEventCount: DEFAULT_COMMAND_COUNT,
+    observerEvents: DEFAULT_COMMAND_COUNT,
     snapshotEventCount: 1,
+    staleAcceptedEchoes: 0,
     synchronousPayloadViolationCount: 0,
+    synchronousFullSnapshotPayloads: 0,
   }
 }
 
 function passingResults() {
-  const matrix = DEFAULT_TAB_COUNTS.map((tabCount) => ({
+  const freshMatrix = DEFAULT_TAB_COUNTS.map((tabCount) => ({
     id: `mutation-${tabCount}`,
     kind: 'matrix',
+    profile: 'fresh',
+    tabCount,
+    failures: [],
+    rawBudgetFailures: [],
+    newTab: passingCommand(tabCount === 70 ? 4 : 3, tabCount === 70 ? 16 : 12),
+    close: passingCommand(tabCount === 70 ? 3 : 2, tabCount === 70 ? 15 : 11),
+  }))
+  const restoredMatrix = DEFAULT_TAB_COUNTS.map((tabCount) => ({
+    id: `session-restored-${tabCount}`,
+    kind: 'matrix',
+    profile: 'restored',
+    restoredTabCount: tabCount,
     tabCount,
     failures: [],
     rawBudgetFailures: [],
@@ -47,7 +63,8 @@ function passingResults() {
     close: passingCommand(tabCount === 70 ? 3 : 2, tabCount === 70 ? 15 : 11),
   }))
   return [
-    ...matrix,
+    ...freshMatrix,
+    ...restoredMatrix,
     {
       id: 'focus-warm',
       kind: 'focus',
@@ -108,7 +125,19 @@ function passingResults() {
 test('tab-mutation runtime regression plan contains the complete real matrix and probes', () => {
   const plan = buildTabMutationScenarioPlan()
   const matrix = plan.filter((scenario) => scenario.kind === 'matrix')
-  assert.deepEqual(matrix.map((scenario) => scenario.tabCount), [1, 30, 40, 70])
+  assert.deepEqual(
+    matrix.map((scenario) => [scenario.profile, scenario.tabCount]),
+    [
+      ['fresh', 1],
+      ['fresh', 30],
+      ['fresh', 40],
+      ['fresh', 70],
+      ['restored', 1],
+      ['restored', 30],
+      ['restored', 40],
+      ['restored', 70],
+    ],
+  )
   for (const scenario of matrix) {
     assert.equal(scenario.commandCount, 20)
     assert.deepEqual(
@@ -155,12 +184,26 @@ test('tab-mutation runtime regression covers packaged secondary and private prof
 
 test('tab-mutation runtime regression covers app-startup restored sessions', () => {
   const plan = buildTabMutationScenarioPlan({
-    tabCounts: [30],
+    tabCounts: [1, 30],
     restoredOnly: true,
   })
 
-  assert.deepEqual(plan.map((scenario) => scenario.id), ['session-restored-30'])
-  assert.ok(plan[0]?.args.includes('--restored-tab-count'))
+  assert.deepEqual(plan.map((scenario) => scenario.id), [
+    'session-restored-1',
+    'session-restored-30',
+  ])
+  assert.ok(plan.every((scenario) => scenario.args.includes('--restored-tab-count')))
+
+  const benchmark = readFileSync(
+    resolve(import.meta.dirname, '../../scripts/sol-multitab-benchmark.mjs'),
+    'utf8',
+  )
+  assert.match(benchmark, /join\(userDataDir, 'Partitions', partitionName\)/)
+  assert.match(
+    benchmark,
+    /join\(sessionStoragePath, 'BrowserTabSession\.json'\)[\s\S]*?version: 3/,
+    'restored performance fixtures must seed the native persistent Session store',
+  )
 })
 
 test('probe-only evaluation does not require the tab-count matrix', () => {
@@ -244,7 +287,7 @@ test('tab-mutation runtime regression enforces exact cardinality and 1-to-70 sca
 
   const failures = evaluateTabMutationRegression(results)
   assert.ok(failures.some((failure) => failure.includes('mutation-70.newTab.appliedCount 19 != 20')))
-  assert.ok(failures.some((failure) => failure.includes('close.nativeAckP95Ms 70-tab 9 exceeds 1-tab scaling limit 7.70')))
+  assert.ok(failures.some((failure) => failure.includes('fresh.close.nativeAckP95Ms 70-tab 9 exceeds 1-tab scaling limit 7.70')))
 })
 
 test('package scripts expose the real tab-mutation E2E regression lane', () => {

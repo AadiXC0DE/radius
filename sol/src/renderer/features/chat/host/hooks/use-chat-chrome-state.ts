@@ -6,8 +6,9 @@ import {
   type ChatAddressBarDisplayMetadata,
 } from '@renderer/features/tabs/lib/chat-tab-display-title'
 
-import { useChatHostState } from '../browser-shell-chat-host'
+import { useChatHostChromeState } from '../browser-shell-chat-host'
 import { conversationHasMessageActivity } from '../browser-shell-chat-host-selectors'
+import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 
 export type ChatChromeState = {
   addressBarDisplay: ChatAddressBarDisplayMetadata | null
@@ -21,14 +22,28 @@ export function useChatChromeState({
   browserTabId?: number | null
   cellUrl: string
 }): ChatChromeState {
-  const chatHostState = useChatHostState()
+  const chatHostState = useChatHostChromeState()
   const {
     activeConversationIdByBrowserTabId,
     conversationsByScopeId,
     conversationHistoryByScopeId,
     projectsById,
-    tabExtrasById,
   } = chatHostState
+  const tabExtras = React.useSyncExternalStore(
+    browserShellTabExtrasStore.subscribe,
+    () => browserTabId === null || browserTabId === undefined
+      ? undefined
+      : browserShellTabExtrasStore.getExtras(browserTabId),
+    () => browserTabId === null || browserTabId === undefined
+      ? undefined
+      : browserShellTabExtrasStore.getExtras(browserTabId),
+  )
+  const tabExtrasById = React.useMemo(
+    () => browserTabId === null || browserTabId === undefined || !tabExtras
+      ? {}
+      : { [browserTabId]: tabExtras },
+    [browserTabId, tabExtras],
+  )
 
   const addressBarDisplay = React.useMemo(
     () =>

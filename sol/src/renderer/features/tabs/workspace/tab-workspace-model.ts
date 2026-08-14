@@ -54,12 +54,14 @@ import {
 // dropped by revision, never patched.
 //
 // Two-phase publication: folds synchronously update the PENDING snapshot, then
-// one microtask-coalesced `publishCoherent()` promotes the complete operation
-// to the PUBLISHED snapshot that React renders. Operation-specific folds can
-// therefore join the generic transaction fold in the same turn without
-// exposing an intermediate generation. The runtime layout effect may eagerly
-// flush that same pending snapshot before paint. React consumes the published
-// snapshot directly; imperative refs are command cursors, not containers.
+// `publishCoherent()` promotes the complete operation to the PUBLISHED snapshot
+// that React renders. Normal operations schedule one microtask-coalesced
+// publish. Compact native bursts may explicitly defer that promotion until the
+// next display frame so every native revision is accepted immediately without
+// forcing React to render intermediate states that cannot be displayed. The
+// runtime layout effect may eagerly flush a non-deferred pending snapshot
+// before paint. React consumes the published snapshot directly; imperative
+// refs are command cursors, not containers.
 
 export type WorkspaceNativeCommit = {
   revision: number
@@ -75,6 +77,10 @@ export type WorkspaceNativeCommit = {
 export type WorkspaceContainers = {
   groups?: readonly TabGroup[]
   splits?: TabSlotsState
+}
+
+export type WorkspaceFoldOptions = {
+  publication?: 'microtask' | 'manual'
 }
 
 export type WorkspaceSnapshot = {
@@ -619,6 +625,7 @@ export class TabWorkspaceModel {
   private readonly listeners = new Set<WorkspaceModelListener>()
   private native: WorkspaceNativeCapabilities | null = null
   private coherentPublishScheduled = false
+  private coherentPublishDeferred = false
   private untouchedAutoReplacementTabId: number | null = null
 
   bindNativeCapabilities(capabilities: WorkspaceNativeCapabilities): void {
@@ -1313,14 +1320,14 @@ export class TabWorkspaceModel {
    * refresh, the target's unpin metadata when unpinning, and the
    * section-policy block move; the committed snapshot re-projects the
    * groups. Returns null when the native transaction is rejected (the
-   * command aborts with no workspace change, matching the legacy path). The
-   * per-tab pinned-state policy (a pinned group's members lose individual
-   * pins) stays with the caller — that is tab state, not group state.
+   * command aborts with no workspace change. Chromium's grouped-tab
+   * invariant remains authoritative for member pin state, so callers do not
+   * receive or maintain a second pinned-member projection.
    */
   setGroupPinned(
     groupId: string,
     pinned: boolean,
-  ): { groups: readonly TabGroup[]; pinnedGroupTabIds: readonly number[] | null } | null {
+  ): { groups: readonly TabGroup[] } | null {
     const groups = this.pending.groups
     const target = groups.find((candidate) => candidate.id === groupId) ?? null
     if (!target) return null
@@ -1370,10 +1377,7 @@ export class TabWorkspaceModel {
       { groups: nextGroups },
       { source: 'sol', label: 'workspace.set-group-pinned' },
     )
-    return {
-      groups: nextGroups,
-      pinnedGroupTabIds: pinned ? target.tabIds : null,
-    }
+    return { groups: nextGroups }
   }
 
   /**
@@ -2209,6 +2213,9 @@ export class TabWorkspaceModel {
   /** Latest folded truth, including staged folds not yet published. */
   getLatest = (): WorkspaceSnapshot => this.pending
 
+  /** True while a compact mutation burst owns the next visual publication. */
+  isCoherentPublishDeferred = (): boolean => this.coherentPublishDeferred
+
   subscribe = (listener: WorkspaceModelListener): (() => void) => {
     this.listeners.add(listener)
     return () => {
@@ -2222,7 +2229,11 @@ export class TabWorkspaceModel {
    * operation at the next microtask publication (or an eager before-paint
    * flush). Returns false when the commit is dropped as stale.
    */
-  foldNativeCommit(commit: WorkspaceNativeCommit, containers: WorkspaceContainers = {}): boolean {
+  foldNativeCommit(
+    commit: WorkspaceNativeCommit,
+    containers: WorkspaceContainers = {},
+    options: WorkspaceFoldOptions = {},
+  ): boolean {
     const previous = this.pending
     if (commit.revision < previous.nativeRevision) return false
     if (
@@ -2250,7 +2261,11 @@ export class TabWorkspaceModel {
     }
     next.displayTabIds = composeDisplayTabIds(next)
     this.pending = next
-    this.scheduleCoherentPublish()
+    if (options.publication === 'manual') {
+      this.coherentPublishDeferred = true
+    } else {
+      this.scheduleCoherentPublish()
+    }
     return true
   }
 
@@ -2281,6 +2296,7 @@ export class TabWorkspaceModel {
    * before paint.
    */
   publishCoherent(containers: WorkspaceContainers = {}): void {
+    this.coherentPublishDeferred = false
     const changedContainers: WorkspaceContainers = {}
     if (containers.groups !== undefined && containers.groups !== this.pending.groups) {
       changedContainers.groups = containers.groups
@@ -2303,6 +2319,7 @@ export class TabWorkspaceModel {
     this.coherentPublishScheduled = true
     queueMicrotask(() => {
       this.coherentPublishScheduled = false
+      if (this.coherentPublishDeferred) return
       this.publishCoherent()
     })
   }

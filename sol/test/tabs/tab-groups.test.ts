@@ -209,7 +209,7 @@ test('project group native metadata links the saved GUID without preserving a fa
 
 test('native session normalization recovers saved group identity from group metadata', () => {
   const snapshot = normalizeBrowserShellTabSessionSnapshot({
-    version: 2,
+    version: 3,
     tabs: [{ id: 'tab-1', url: 'https://example.test' }],
     groups: [{
       id: 'native-52',
@@ -235,7 +235,7 @@ test('native session normalization recovers saved group identity from group meta
 
 test('native session restore preserves durable empty project records explicitly', () => {
   const snapshot = normalizeBrowserShellTabSessionSnapshot({
-    version: 2,
+    version: 3,
     tabs: [{ id: 'tab-1', url: 'https://example.test' }],
     groups: [{
       id: 'project-chat:project:durable',
@@ -1727,6 +1727,48 @@ test('close folds preserve durable group-record order after native deletes an em
     preserveTabGroupRecordOrder(previous, projected).map((group) => group.id),
     ['project', 'empty-project', 'ordinary'],
   )
+})
+
+test('native reconciliation keeps an empty project at its durable strip position', () => {
+  const project: TabGroup = {
+    id: 'project',
+    name: 'Project',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:live',
+    emptyGroupOrderIndex: 0,
+  }
+  const emptyProject: TabGroup = {
+    id: 'empty-project',
+    name: 'Empty project',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 2,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:empty',
+    emptyGroupOrderIndex: 2,
+  }
+  const ordinary: TabGroup = {
+    id: 'native-10',
+    nativeGroupId: 10,
+    nativeOrderIndex: 2,
+    name: 'Ordinary',
+    tabIds: [2],
+    collapsed: false,
+    createdAt: 3,
+  }
+
+  const merged = mergeNativeAndProductTabGroups(
+    [project, emptyProject, ordinary],
+    [ordinary],
+    [8, 1, 2],
+  )
+
+  assert.deepEqual(merged.map((group) => group.id), [project.id, emptyProject.id, ordinary.id])
 })
 
 test('native tab group merge does not duplicate native-backed pinned groups', () => {
@@ -3343,7 +3385,7 @@ test('snapshot restore keeps empty project folders', () => {
 
 test('snapshot restore accepts empty project folders without tabs', () => {
   const rawSnapshot = {
-    version: 2,
+    version: 3,
     tabs: [],
     groups: [
       {
@@ -3444,7 +3486,7 @@ test('snapshot restore accepts empty project folders without tabs', () => {
 
 test('snapshot restore drops stale empty project folder duplicates', () => {
   const parsed = parseTabGroupsSnapshot(JSON.stringify({
-    version: 2,
+    version: 3,
     tabs: [
       { id: 'tab-0', url: 'sol://chat/?id=chat%3Aone', groupId: 'native-12' },
     ],
@@ -3626,7 +3668,7 @@ test('snapshot serialization persists split layout by tab ids', () => {
 
 test('snapshot normalization prunes invalid split layout leaves', () => {
   const parsed = parseTabGroupsSnapshot(JSON.stringify({
-    version: 2,
+    version: 3,
     tabs: [
       { id: 'tab-0', url: 'https://a.test' },
       { id: 'tab-1', url: 'https://b.test' },

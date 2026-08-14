@@ -134,7 +134,6 @@ import {
   resolveEmptyProjectFolderGroupGlobalInsertionIndex,
   restoreTabGroupsFromSnapshot,
   serializeTabGroupsSnapshot,
-  TAB_GROUPS_STORAGE_KEY,
   tabMetadataWithChatRestore,
   type PersistedTabChatRestoreMetadata,
   type PersistedTabEntry,
@@ -241,10 +240,11 @@ const TAB_PREVIEW_WARM_BETWEEN_TABS_MS = 80
 const TAB_PREVIEW_WARM_MAX_TABS = 16
 const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
 const NATIVE_RENDERED_STATE_COALESCE_MS = 24
+const COMPACT_NATIVE_MUTATION_PROJECTION_QUIET_MS = 4
+const COMPACT_NATIVE_MUTATION_PROJECTION_MAX_WAIT_MS = 32
 const TAB_SESSION_SAVE_DEBOUNCE_MS = 350
 const IMPORTED_TABS_RESTORE_PROBE_MS = 10000
 const IMPORTED_TABS_RESTORE_LOG_PREFIX = '[browser-shell:imported-tabs]'
-const RESTORE_BOOTSTRAP_FALLBACK_MS = 8_000
 const DEFAULT_BROWSER_STATUS_CACHE_MS = 30_000
 const DEFAULT_BROWSER_STATUS_PENDING: DefaultBrowserStatus = {
   isDefault: false,
@@ -434,12 +434,6 @@ function summarizeRuntimeTabGroups(groups: readonly TabGroup[], limit = 8) {
   }))
 }
 
-function hasRestorablePersistedSnapshot(
-  snapshot: PersistedTabGroupsSnapshot | null | undefined,
-): snapshot is PersistedTabGroupsSnapshot {
-  return Boolean(snapshot && (snapshot.tabs.length > 0 || snapshot.groups.length > 0))
-}
-
 function getNativeTabGroups(anchor?: WebContentsHandle | null) {
   if (typeof window === 'undefined' || !window.webContents) {
     return []
@@ -504,13 +498,12 @@ function webContentsRefIdForDebug(
  * renderer, leaving that tab's title/url events and omnibox
  * suggestions dead. `ensureEventClientBinding` is the fork's
  * adopt-after-create rebind; it is idempotent and hydrates the handle from
- * authoritative native state on rebind. Safe no-op on older forks.
+ * authoritative native state on rebind. This is a required fork contract.
  */
 function ensureTabEventClientBinding(
   handle: WebContentsHandle | null | undefined,
 ): void {
   if (!handle || handle.isDestroyed) return
-  if (typeof handle.ensureEventClientBinding !== 'function') return
   try {
     handle.ensureEventClientBinding()
   } catch {
@@ -821,6 +814,18 @@ function pinnedTabIdsFromNativeSnapshot(
   return snapshot.states
     .filter((state) => state.pinned === true)
     .map((state) => state.id)
+}
+
+function pinnedTabIdsFromWorkspaceSnapshot(snapshot: WorkspaceSnapshot): number[] {
+  return snapshot.orderedTabIds.filter((tabId) => {
+    const state = snapshot.statesById.get(tabId) as { pinned?: boolean } | undefined
+    return state?.pinned === true
+  })
+}
+
+function workspaceSnapshotHasPinnedTab(snapshot: WorkspaceSnapshot, tabId: number): boolean {
+  const state = snapshot.statesById.get(tabId) as { pinned?: boolean } | undefined
+  return state?.pinned === true
 }
 
 function activeTabIdFromNativeSnapshot(
@@ -1894,11 +1899,6 @@ function isNewtabCommandBridgeWaitTimeout(error: unknown): boolean {
   return error instanceof Error && /internal-page message bridge wait timed out/.test(error.message)
 }
 
-type LoadedPersistedSnapshot = {
-  snapshot: PersistedTabGroupsSnapshot | null
-  consumedExplicitRestoreSnapshot: boolean
-}
-
 function parsePersistedSnapshotValue(value: unknown): PersistedTabGroupsSnapshot | null {
   if (!value) return null
   try {
@@ -2000,78 +2000,23 @@ function resolvePersistedSnapshotLoadUrls(
   return changed ? { ...snapshot, tabs } : snapshot
 }
 
-function writeLocalTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): void {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(TAB_GROUPS_STORAGE_KEY, JSON.stringify(snapshot))
-  } catch (error) {
-    console.warn('[browser-shell] failed to persist tab groups', error)
-  }
-}
-
 function consumeInitialTabSessionSnapshot(): PersistedTabGroupsSnapshot | null {
   if (typeof window === 'undefined') return null
   if (typeof window.browserShell?.consumeInitialTabSession !== 'function') return null
   return parsePersistedSnapshotValue(window.browserShell.consumeInitialTabSession())
 }
 
-async function loadPersistedTabGroupsSnapshot(
-  explicitRestoreSnapshot: PersistedTabGroupsSnapshot | null,
-): Promise<LoadedPersistedSnapshot> {
-  if (typeof window === 'undefined') {
-    return { snapshot: null, consumedExplicitRestoreSnapshot: false }
-  }
-
-  const initialSnapshot = consumeInitialTabSessionSnapshot()
-  if (hasRestorablePersistedSnapshot(initialSnapshot)) {
-    return { snapshot: initialSnapshot, consumedExplicitRestoreSnapshot: false }
-  }
-
-  const explicitSnapshot = parsePersistedSnapshotValue(explicitRestoreSnapshot)
-  if (hasRestorablePersistedSnapshot(explicitSnapshot)) {
-    return { snapshot: explicitSnapshot, consumedExplicitRestoreSnapshot: true }
-  }
-
-  if (typeof window.browserShell?.loadTabSession === 'function') {
-    try {
-      const snapshot = parsePersistedSnapshotValue(await window.browserShell.loadTabSession())
-      if (hasRestorablePersistedSnapshot(snapshot)) {
-        return { snapshot, consumedExplicitRestoreSnapshot: false }
-      }
-    } catch (error) {
-      console.warn('[browser-shell] failed to load tab session snapshot', error)
-    }
-  }
-
-  let rawSnapshot: string | null = null
-  try {
-    rawSnapshot = window.localStorage.getItem(TAB_GROUPS_STORAGE_KEY)
-  } catch {
-    rawSnapshot = null
-  }
-  const snapshot = parseTabGroupsSnapshot(rawSnapshot)
-  if (hasRestorablePersistedSnapshot(snapshot) && typeof window.browserShell?.saveTabSession === 'function') {
-    void savePersistedTabGroupsSnapshot(snapshot).catch((error) => {
-      console.warn('[browser-shell] failed to migrate tab session snapshot', error)
-    })
-  }
-  return { snapshot, consumedExplicitRestoreSnapshot: false }
-}
-
 async function savePersistedTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): Promise<boolean> {
   if (typeof window === 'undefined') return false
-  if (typeof window.browserShell?.saveTabSession === 'function') {
-    try {
-      const ok = await window.browserShell.saveTabSession(snapshot)
-      return ok
-    } catch (error) {
-      console.warn('[browser-shell] failed to persist tab session snapshot', error)
-      writeLocalTabGroupsSnapshot(snapshot)
-      return false
-    }
+  if (typeof window.browserShell?.saveTabSession !== 'function') {
+    throw new Error('[browser-shell] required native tab session persistence API is unavailable')
   }
-  writeLocalTabGroupsSnapshot(snapshot)
-  return true
+  try {
+    return await window.browserShell.saveTabSession(snapshot)
+  } catch (error) {
+    console.warn('[browser-shell] failed to persist native tab session snapshot', error)
+    return false
+  }
 }
 
 function navigationHistorySnapshotForWebContents(
@@ -2467,6 +2412,42 @@ function siteDetailsSettingsUrlFor(currentUrl: string | undefined): string {
   }
 }
 
+function useManagedWebContentsEvent(
+  manager: TabManager,
+  eventName: string,
+  listener: (webContents: WebContentsHandle, event: Event) => void,
+) {
+  const listenerRef = React.useRef(listener)
+  listenerRef.current = listener
+
+  React.useEffect(() => {
+    const handlers = new Map<WebContentsHandle, EventListener>()
+
+    const subscribe = (webContents: WebContentsHandle) => {
+      if (handlers.has(webContents)) return
+      const handler: EventListener = (event) => listenerRef.current(webContents, event)
+      handlers.set(webContents, handler)
+      webContents.addEventListener(eventName, handler)
+    }
+    const unsubscribe = (webContents: WebContentsHandle) => {
+      const handler = handlers.get(webContents)
+      if (!handler) return
+      handlers.delete(webContents)
+      webContents.removeEventListener(eventName, handler)
+    }
+
+    for (const webContents of manager.list()) subscribe(webContents)
+    const offTabAdded = manager.onTabAdded(subscribe)
+    const offTabRemoved = manager.onTabRemoved(unsubscribe)
+
+    return () => {
+      offTabAdded()
+      offTabRemoved()
+      for (const webContents of [...handlers.keys()]) unsubscribe(webContents)
+    }
+  }, [eventName, manager])
+}
+
 export function useContentViewRuntime(options: {
   initialUrl: string
   partition?: string
@@ -2555,9 +2536,7 @@ export function useContentViewRuntime(options: {
   const openUrlInTabRef = React.useRef<((url: string) => Promise<number | null>) | null>(null)
   const didAttemptRestoreRef = React.useRef(false)
   const didNormalizeRestoredSplitBlockOrderRef = React.useRef(false)
-  const restoreInFlightRef = React.useRef(false)
   const hostedPrintPreviewIdsRef = React.useRef<Set<number>>(new Set())
-  const [managerVersion] = React.useState(0)
   const workspaceModelRef = React.useRef<TabWorkspaceModel | null>(null)
   workspaceModelRef.current ??= new TabWorkspaceModel()
   const workspaceModel = workspaceModelRef.current
@@ -2623,13 +2602,39 @@ export function useContentViewRuntime(options: {
     }
   }, [workspaceModel])
   const savedProjectGroupSyncSignaturesRef = React.useRef<Map<string, string>>(new Map())
-  const [pinnedTabIds, setPinnedTabIds] = React.useState<number[]>([])
-  const pinnedTabIdSetRef = React.useRef<ReadonlySet<number>>(new Set())
+  const pinnedTabIds = React.useMemo(
+    () => pinnedTabIdsFromWorkspaceSnapshot(workspaceSnapshot),
+    [workspaceSnapshot],
+  )
+  const pinnedTabIdSet = React.useMemo<ReadonlySet<number>>(
+    () => new Set(pinnedTabIds),
+    [pinnedTabIds],
+  )
+  const latestPinnedTabIds = React.useCallback(
+    () => pinnedTabIdsFromWorkspaceSnapshot(workspaceModel.getLatest()),
+    [workspaceModel],
+  )
+  const latestPinnedTabIdSet = React.useCallback(
+    () => new Set(latestPinnedTabIds()) as ReadonlySet<number>,
+    [latestPinnedTabIds],
+  )
+  const isLatestWorkspaceTabPinned = React.useCallback(
+    (tabId: number) => workspaceSnapshotHasPinnedTab(workspaceModel.getLatest(), tabId),
+    [workspaceModel],
+  )
   const [editingTabGroupId, setEditingTabGroupId] = React.useState<string | null>(null)
   const [webContentsReady, setWebContentsReady] = React.useState(hasWebContentsNamespace)
   const [browser, setBrowser] = React.useState<BrowserState>(() => createInitialBrowserState(initialUrl))
   const browserDebugRef = React.useRef<BrowserState>(browser)
-  browserDebugRef.current = browser
+  const compactNativeMutationProjectionFrameRef = React.useRef<number | null>(null)
+  const compactNativeMutationProjectionPendingRef = React.useRef(false)
+  const compactNativeMutationProjectionLastAckAtRef = React.useRef(0)
+  // A compact background burst may have accepted native/model truth that is
+  // intentionally waiting for the next display frame. Do not let an unrelated
+  // render replace that newer command cursor with the last painted state.
+  if (!compactNativeMutationProjectionPendingRef.current) {
+    browserDebugRef.current = browser
+  }
   const tabDisplayMetadataRef = React.useRef<Record<number, BrowserTabDisplayMetadata>>({})
   const [tabDisplayMetadataVersion, setTabDisplayMetadataVersion] = React.useState(0)
   const previousManagerSnapshotRef = React.useRef<TabManagerSnapshot | null>(null)
@@ -2687,11 +2692,75 @@ export function useContentViewRuntime(options: {
     [],
   )
   nativeTransactionWorkspaceFold = foldAcceptedNativeTransactionIntoWorkspace
+  const flushCompactNativeMutationProjection = React.useCallback((reason: string) => {
+    if (compactNativeMutationProjectionFrameRef.current !== null) {
+      window.cancelAnimationFrame(compactNativeMutationProjectionFrameRef.current)
+      compactNativeMutationProjectionFrameRef.current = null
+    }
+    const hadPendingProjection = compactNativeMutationProjectionPendingRef.current
+    compactNativeMutationProjectionPendingRef.current = false
+    if (!hadPendingProjection && !workspaceModel.isCoherentPublishDeferred()) return
+    const projectedBrowserState = browserDebugRef.current
+    const startedAtMs = window.performance.now()
+    unstable_batchedUpdates(() => {
+      workspaceModel.publishCoherent()
+      setBrowser(projectedBrowserState)
+    })
+    recordBenchmarkDuration('nativeTabMutationAck.create.visualProjectionPublished', startedAtMs, {
+      reason,
+      tabCount: projectedBrowserState.tabs.length,
+    })
+  }, [workspaceModel])
+  const scheduleCompactNativeMutationProjection = React.useCallback(() => {
+    compactNativeMutationProjectionPendingRef.current = true
+    compactNativeMutationProjectionLastAckAtRef.current = window.performance.now()
+    if (compactNativeMutationProjectionFrameRef.current !== null) return
+    const scheduledAtMs = window.performance.now()
+    const publishOnFrame = () => {
+      compactNativeMutationProjectionFrameRef.current = null
+      const now = window.performance.now()
+      const quietForMs = now - compactNativeMutationProjectionLastAckAtRef.current
+      const waitingForMs = now - scheduledAtMs
+      // A background ACK arriving immediately before vsync is evidence that a
+      // shortcut burst is still draining. Publishing that partial cardinality
+      // and then publishing again on the following 120 Hz frame creates two
+      // root commits without making the active tab feel more immediate. The
+      // active-created projection has already painted synchronously; give the
+      // background tail one frame of quiet so it converges in one paint.
+      if (
+        quietForMs < COMPACT_NATIVE_MUTATION_PROJECTION_QUIET_MS &&
+        waitingForMs < COMPACT_NATIVE_MUTATION_PROJECTION_MAX_WAIT_MS
+      ) {
+        recordBenchmarkDuration(
+          'nativeTabMutationAck.create.visualProjectionFrameDeferredForBurst',
+          now,
+          { quietForMs, waitingForMs, tabCount: browserDebugRef.current.tabs.length },
+        )
+        compactNativeMutationProjectionFrameRef.current = window.requestAnimationFrame(publishOnFrame)
+        return
+      }
+      recordBenchmarkDuration('nativeTabMutationAck.create.visualProjectionFrameDelay', scheduledAtMs, {
+        tabCount: browserDebugRef.current.tabs.length,
+      })
+      flushCompactNativeMutationProjection('animation-frame')
+    }
+    compactNativeMutationProjectionFrameRef.current = window.requestAnimationFrame(publishOnFrame)
+  }, [flushCompactNativeMutationProjection])
+  React.useEffect(() => () => {
+    if (compactNativeMutationProjectionFrameRef.current !== null) {
+      window.cancelAnimationFrame(compactNativeMutationProjectionFrameRef.current)
+      compactNativeMutationProjectionFrameRef.current = null
+    }
+    compactNativeMutationProjectionPendingRef.current = false
+    compactNativeMutationProjectionLastAckAtRef.current = 0
+  }, [])
   // No secondary React containers write back into the model. The model
   // schedules one microtask-coalesced publication for its own folds;
   // this layout effect is only an eager before-paint flush and parity probe.
   React.useLayoutEffect(() => {
-    workspaceModel.publishCoherent()
+    if (!workspaceModel.isCoherentPublishDeferred()) {
+      workspaceModel.publishCoherent()
+    }
     if (isWorkspaceModelParityEnabled()) {
       const snapshot = workspaceModel.getSnapshot()
       const renderedIds = browser.tabs.map((tab) => tab.tabId)
@@ -3172,28 +3241,31 @@ export function useContentViewRuntime(options: {
         },
       )
 
-      setBrowser((prev) => {
-        return benchmarkTime(
-          'refreshTabPresentation.setBrowser.reducer',
-          () => {
-            const activeTab = orderedTabs.find((tab) => tab.active) ?? null
-            const next = {
-              ...prev,
-              ready: orderedTabs.length > 0,
-              loading: Boolean(activeTab ? (overrides.loading ?? activeTab.loading) : false),
-              loadProgress: activeTab?.loadProgress ?? 1,
-              canGoBack: Boolean(activeTab ? (overrides.canGoBack ?? activeTab.canGoBack) : false),
-              canGoForward: Boolean(activeTab ? (overrides.canGoForward ?? activeTab.canGoForward) : false),
-              devToolsOpened: Boolean(activeTab?.devToolsOpened),
-              tabs: orderedTabs,
-              currentUrl: activeTab?.url || prev.currentUrl,
-              title: activeTab?.title || prev.title,
-            }
-            return browserStatesEqual(prev, next) ? prev : next
-          },
-          { activeTabId: currentActiveId, tabCount: orderedTabs.length },
-        )
-      })
+      const previousBrowserState = browserDebugRef.current
+      const projectedBrowserState = benchmarkTime(
+        'refreshTabPresentation.setBrowser.reducer',
+        () => {
+          const activeTab = orderedTabs.find((tab) => tab.active) ?? null
+          const next = {
+            ...previousBrowserState,
+            ready: orderedTabs.length > 0,
+            loading: Boolean(activeTab ? (overrides.loading ?? activeTab.loading) : false),
+            loadProgress: activeTab?.loadProgress ?? 1,
+            canGoBack: Boolean(activeTab ? (overrides.canGoBack ?? activeTab.canGoBack) : false),
+            canGoForward: Boolean(activeTab ? (overrides.canGoForward ?? activeTab.canGoForward) : false),
+            devToolsOpened: Boolean(activeTab?.devToolsOpened),
+            tabs: orderedTabs,
+            currentUrl: activeTab?.url || previousBrowserState.currentUrl,
+            title: activeTab?.title || previousBrowserState.title,
+          }
+          return browserStatesEqual(previousBrowserState, next) ? previousBrowserState : next
+        },
+        { activeTabId: currentActiveId, tabCount: orderedTabs.length },
+      )
+      if (projectedBrowserState !== previousBrowserState) {
+        browserDebugRef.current = projectedBrowserState
+        setBrowser(projectedBrowserState)
+      }
 
       benchmarkTime(
         'refreshTabPresentation.pruneCaches',
@@ -3499,6 +3571,8 @@ export function useContentViewRuntime(options: {
       cause: ack.cause,
     }, {
       splits: nextLayout,
+    }, {
+      publication: 'manual',
     })
     tabSlotsRef.current = nextLayout
     activeTabIdRef.current = activeTabId
@@ -3509,14 +3583,15 @@ export function useContentViewRuntime(options: {
     recordBenchmarkDuration('nativeTabMutationAck.create.activeRegistry', activeRegistryStartedAtMs, {
       activeCellId: nextLayout.focusedCellId,
     })
-    const commitCreatedTabs = () => {
+    const stageCreatedTabsProjection = () => {
       stageActiveTabCursor(activeTabId)
       foldWorkspaceSplits(nextLayout)
-      setBrowser((prev) => browserStateWithProjectedTabs(
-        prev,
-        projectCreatedTabs(prev.tabs, createdTabs, activeTabId),
+      const projectedBrowserState = browserStateWithProjectedTabs(
+        browserDebugRef.current,
+        projectCreatedTabs(browserDebugRef.current.tabs, createdTabs, activeTabId),
         activeTabId,
-      ))
+      )
+      browserDebugRef.current = projectedBrowserState
     }
     const activeCreated = activeTabId !== null && newTabIds.includes(activeTabId)
     const projectionOwnedByWarmAdopt =
@@ -3530,6 +3605,7 @@ export function useContentViewRuntime(options: {
       // adoptWarmNewtabSurfaceNow already owns the visible-tab transition.
       // Replaying it from the associated ack would either duplicate the work
       // or pull that pending transition into this Mojo delivery task.
+      flushCompactNativeMutationProjection('warm-owned')
       commitMode = 'warm-owned'
     } else if (activeCreated) {
       // Native selection/presentation is already committed. Pulling the
@@ -3538,7 +3614,8 @@ export function useContentViewRuntime(options: {
       // Enqueue the accepted projection once and let React commit it after the
       // ACK unwinds.
       const enqueueStartedAtMs = window.performance.now()
-      commitCreatedTabs()
+      stageCreatedTabsProjection()
+      flushCompactNativeMutationProjection('active-created')
       recordBenchmarkDuration('nativeTabMutationAck.create.activeCommitEnqueued', enqueueStartedAtMs, {
         createdCount: createdTabs.length,
       })
@@ -3547,10 +3624,14 @@ export function useContentViewRuntime(options: {
       // An accepted native mutation is user-blocking state, even when every
       // created tab is backgrounded. A timer + transition lets unrelated
       // renderer work starve strip cardinality for hundreds of milliseconds.
-      // Enqueue the single delta publication now; React still batches it and
-      // the virtualized sidebar bounds the following commit.
+      // Accept every delta immediately in the native/model command cursors,
+      // but publish only the newest projection on the next display frame.
+      // Rendering more than one intermediate background cardinality per frame
+      // cannot make the UI more immediate; it only creates repeated root and
+      // passive-effect commits inside the same user-visible frame.
       const enqueueStartedAtMs = window.performance.now()
-      commitCreatedTabs()
+      stageCreatedTabsProjection()
+      scheduleCompactNativeMutationProjection()
       recordBenchmarkDuration('nativeTabMutationAck.create.commitEnqueued', enqueueStartedAtMs, {
         createdCount: createdTabs.length,
       })
@@ -3574,7 +3655,7 @@ export function useContentViewRuntime(options: {
       tabCountBefore: acceptedBeforeIds.length,
     })
     return true
-  }, [enabled, webContentsReady, manager, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, workspaceModel, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, scheduleBlankTabAddressBarFocus])
+  }, [enabled, webContentsReady, manager, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, workspaceModel, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, scheduleBlankTabAddressBarFocus, flushCompactNativeMutationProjection, scheduleCompactNativeMutationProjection])
 
   React.useEffect(() => {
     return getWebContentsNamespace().onCurrentWindowTabMutationAck((ack) => {
@@ -4254,28 +4335,24 @@ export function useContentViewRuntime(options: {
       stageActiveTabCursor(null)
       foldWorkspaceSplits(EMPTY_TAB_SLOTS)
       foldWorkspaceGroups([])
-      pinnedTabIdSetRef.current = new Set()
-      setPinnedTabIds([])
       setEditingTabGroupId(null)
       tearOutSourceClosePendingRef.current = false
       workspaceModel.clearAutoLastTabReplacement()
       didAttemptRestoreRef.current = false
-      restoreInFlightRef.current = false
       return
     }
     if (!webContentsReady) return
     if (window.browserShell.hasPendingTabTearOut()) return
     if (tearOutSourceClosePendingRef.current) return
-    if (restoreInFlightRef.current) return
     if (manager.size() > 0) return
+    const initialSnapshot = consumeInitialTabSessionSnapshot()
+    const rawExplicitSnapshot = initialSnapshot ?? parsePersistedSnapshotValue(restoreSnapshot)
+    const explicitSnapshot = rawExplicitSnapshot
+      ? resolvePersistedSnapshotLoadUrls(rawExplicitSnapshot, newtabPresentationSeed)
+      : null
     const nativeWindowHandles = getCurrentWindowWebContentsHandles()
     if (nativeWindowHandles && nativeWindowHandles.length > 0) {
       didAttemptRestoreRef.current = true
-      const initialSnapshot = consumeInitialTabSessionSnapshot()
-      const rawExplicitSnapshot = initialSnapshot ?? parsePersistedSnapshotValue(restoreSnapshot)
-      const explicitSnapshot = rawExplicitSnapshot
-        ? resolvePersistedSnapshotLoadUrls(rawExplicitSnapshot, newtabPresentationSeed)
-        : null
       const explicitActiveIndex = explicitSnapshot?.tabs.findIndex((tab) => tab.id === explicitSnapshot.activeTabId) ?? 0
       const normalizedExplicitActiveIndex = explicitActiveIndex >= 0 ? explicitActiveIndex : 0
       logSidebarDragDebug('restore:adopt-native-handles:start', {
@@ -4362,8 +4439,6 @@ export function useContentViewRuntime(options: {
       tabSlotsRef.current = restoredLayout
       foldWorkspaceSplits(restoredLayout)
       const restoredPinnedTabIds = pinnedTabIdsFromNativeSnapshot(nativeWindowSnapshot)
-      pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
-      setPinnedTabIds(restoredPinnedTabIds)
       const nativeGroupsForAdoptedHandles = nativeWindowSnapshot.groups
       let restoredGroups: TabGroup[]
       if (nativeGroupsForAdoptedHandles.length > 0) {
@@ -4420,305 +4495,24 @@ export function useContentViewRuntime(options: {
       }
       return
     }
-    if (!offTheRecord && !didAttemptRestoreRef.current) {
+    if (!offTheRecord && explicitSnapshot?.tabs.length) {
       didAttemptRestoreRef.current = true
-      restoreInFlightRef.current = true
-      let cancelled = false
-
-      const completeRestoreBootstrapFallback = (reason: string, error?: unknown): boolean => {
-        if (cancelled || manager.size() > 0) return false
-
-        const nativeHandles = getCurrentWindowWebContentsHandles()
-        if (nativeHandles && nativeHandles.length > 0) {
-          manager.batch(() => {
-            for (const handle of nativeHandles) {
-              manager.adopt(handle, { seedFromNative: true })
-            }
-            manager.foldNativeSnapshotOrder(
-              nativeHandles.map((handle) => handle.id),
-              nativeHandles,
-            )
-          })
-          const restoredIds = nativeHandles.map((handle) => handle.id)
-          const nativeSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(nativeHandles[0])
-          const restoredActiveId = activeTabIdFromNativeSnapshot(
-            nativeSnapshot,
-            nativeHandles.find((handle) => (handle as BrowserWebContentsHandle).highlighted)?.id ??
-              restoredIds[0] ??
-              null,
-          )
-          const restoredLayout = tabSlotsForRestoredNativeOrder(
-            nativeSnapshot.layout as TabSlotsState,
-            restoredIds,
-            restoredActiveId,
-            tabSlotsRef.current,
-          )
-          acceptedNativeTabRevisionRef.current = Math.max(
-            acceptedNativeTabRevisionRef.current,
-            nativeSnapshot.revision,
-          )
-          acceptedNativeLayoutRevisionRef.current = Math.max(
-            acceptedNativeLayoutRevisionRef.current,
-            nativeSnapshot.layoutRevision,
-          )
-          const restoredPinnedTabIds = pinnedTabIdsFromNativeSnapshot(nativeSnapshot)
-          pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
-          setPinnedTabIds(restoredPinnedTabIds)
-          activeTabIdRef.current = restoredActiveId
-          stageActiveTabCursor(restoredActiveId)
-          tabSlotsRef.current = restoredLayout
-          foldWorkspaceSplits(restoredLayout)
-          const nativeSnapshots = nativeSnapshot.states.map((state) => ({
-            tabId: state.id,
-            groupId: typeof state.groupId === 'number' ? state.groupId : -1,
-          }))
-          const nativeNext = nativeSnapshot.groups.length > 0
-            ? buildTabGroupsFromNativeSnapshots(
-                nativeSnapshots,
-                nativeSnapshot.groups,
-                tabGroupsRef.current,
-                { includePreservedEmptyProjectGroups: true },
-              )
-            : pruneTabGroups(tabGroupsRef.current, restoredIds)
-          const restoredGroups = mergeNativeAndProductTabGroups(
-            tabGroupsRef.current,
-            nativeNext,
-            restoredIds,
-          )
-          tabGroupsRef.current = restoredGroups
-          foldWorkspaceGroups((current) => areTabGroupsEqual(current, restoredGroups) ? current : restoredGroups)
-          workspaceModel.restoreCommittedSnapshot(nativeSnapshot, {
-            activeTabId: restoredActiveId,
-            groups: restoredGroups,
-            splits: restoredLayout,
-            cause: { source: 'native', label: 'workspace.restore.bootstrap-fallback' },
-          })
-          refreshTabPresentation({}, restoredActiveId)
-          logSidebarDragDebug('restore:bootstrap-fallback:adopt-native-handles', {
-            reason,
-            error: error instanceof Error ? error.message : error ? String(error) : null,
-            restoredActiveId,
-            restoredIds: summarizeRuntimeTabIds(restoredIds),
-            restoredPinnedTabIds: summarizeRuntimeTabIds(restoredPinnedTabIds),
-          })
-          return true
-        }
-
-        const wc = manager.open(initialLoadUrl)
-        const nextLayout = tabSlotsFromTabIds([wc.id], wc.id, tabSlotsRef.current)
-        activeTabIdRef.current = wc.id
-        stageActiveTabCursor(wc.id)
-        tabSlotsRef.current = nextLayout
-        foldWorkspaceSplits(nextLayout)
-        refreshTabPresentation({}, wc.id)
-        logSidebarDragDebug('restore:bootstrap-fallback:open-initial-tab', {
-          reason,
-          error: error instanceof Error ? error.message : error ? String(error) : null,
-          tabId: wc.id,
-        })
-        return true
-      }
-
-      const restoreFallbackTimer = window.setTimeout(() => {
-        if (!restoreInFlightRef.current) return
-        if (completeRestoreBootstrapFallback('timeout')) {
-          restoreInFlightRef.current = false
-        }
-      }, RESTORE_BOOTSTRAP_FALLBACK_MS)
-
-      void loadPersistedTabGroupsSnapshot(restoreSnapshot).then((result) => {
-        if (cancelled) return
-        window.clearTimeout(restoreFallbackTimer)
-        restoreInFlightRef.current = false
-        if (manager.size() > 0) return
-        const snapshot = result.snapshot
-        if (!snapshot?.tabs.length) {
-          let restoredGroups = snapshot
-            ? restoreTabGroupsFromSnapshot(snapshot, [])
-            : []
-          if (snapshot?.groups.length) {
-            try {
-              const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot, newtabPresentationSeed), {
-                partition: manager.partition,
-                allowPopups: true,
-                allowChromeHistory,
-                allowChromeSettings,
-                allowChromeWebUI,
-                browserName: manager.browserName,
-                browserLogo: manager.browserLogo,
-                webPreferences: solContentWebPreferences(),
-                preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
-              })
-              if (restored.errors.length > 0) {
-                console.warn('[browser-shell] native empty-group session restore completed with warnings', restored.errors)
-              }
-              if (restored.groups.length > 0) {
-                restoredGroups = restoredNativeTabGroupsFromSession(restored.handles, restored.groups)
-                logSidebarDragDebug('restore:native-empty-session-groups', {
-                  nativeGroupCount: restored.groups.length,
-                  restoredGroups: summarizeRuntimeTabGroups(restoredGroups),
-                })
-              }
-            } catch (error) {
-              console.warn('[browser-shell] failed to restore native empty-group session snapshot', error)
-            }
-          }
-          if (restoredGroups.length > 0) {
-            const nextGroups = pruneTabGroups(
-              [...tabGroupsRef.current, ...restoredGroups],
-              [],
-            )
-            tabGroupsRef.current = nextGroups
-            foldWorkspaceGroups((current) => areTabGroupsEqual(current, nextGroups) ? current : nextGroups)
-            workspaceModel.foldWorkspaceChange(
-              { groups: nextGroups },
-              { source: 'native', label: 'workspace.restore.empty-groups' },
-            )
-          }
-          const wc = manager.open(initialLoadUrl)
-          activeTabIdRef.current = wc.id
-          stageActiveTabCursor(wc.id)
-          refreshTabPresentation({}, wc.id)
-          return
-        }
-        const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot, newtabPresentationSeed), {
-          partition: manager.partition,
-          allowPopups: true,
-          allowChromeHistory,
-          allowChromeSettings,
-          allowChromeWebUI,
-          browserName: manager.browserName,
-          browserLogo: manager.browserLogo,
-          webPreferences: solContentWebPreferences(),
-          preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
-          maxTabs: snapshot.tabs.length,
-        })
-        if (restored.handles.length === 0) {
-          throw new Error('[browser-shell] native window session restore returned no handles')
-        }
-        manager.batch(() => {
-          for (const [index, handle] of restored.handles.entries()) {
-            const tab = snapshot.tabs[index]
-            manager.adopt(handle, {
-              initialObservedState: tab
-                ? restoredObservedStateForTab(
-                    tab,
-                    handle.id,
-                    index === restored.activeIndex,
-                    nativeGroupIdForHandle(handle),
-                  )
-                : undefined,
-              seedFromNative: false,
-            })
-          }
-          manager.foldNativeSnapshotOrder(restored.snapshot.ids, restored.handles)
-        })
-        normalizeRestoredSplitBlockOrder(
-          manager,
-          restored.snapshot.layout,
-          didNormalizeRestoredSplitBlockOrderRef,
-        )
-        warmRestoredTabFavicons(snapshot.tabs, restored.handles)
-        if (restored.errors.length > 0) {
-          console.warn('[browser-shell] native window session restore completed with warnings', restored.errors)
-        }
-        const restoredIds = restored.handles.map((handle) => handle.id)
-        const restoredChatEntries = restoredIds.map((tabId, index): RestoredTabSnapshotEntry => {
-          const chat = chatRestoreMetadataFromNativeMetadata(snapshot.tabs[index]?.metadata)
-          return chat ? { tabId, chat } : { tabId }
-        })
-        onRestoredTabSnapshotEntries?.(restoredChatEntries)
-        const restoredActiveId =
-          restored.active?.id ??
-          restoredIds[restored.activeIndex] ??
-          runtimeTabIdForPersistedActiveTab(snapshot, restoredIds) ??
-          restoredIds[0] ??
-          null
-        startImportedTabsRestoreProbe(
-          snapshot,
-          restored.handles,
-          restoredActiveId,
-          result.consumedExplicitRestoreSnapshot ? 'explicit-restore-window-session' : 'persisted-restore-window-session',
-          (handle) => manager.observedState(handle),
-        )
-        if (restoredActiveId !== null) {
-          activeTabIdRef.current = restoredActiveId
-          stageActiveTabCursor(restoredActiveId)
-        }
-        acceptedNativeTabRevisionRef.current = Math.max(
-          acceptedNativeTabRevisionRef.current,
-          restored.snapshot.revision,
-        )
-        acceptedNativeLayoutRevisionRef.current = Math.max(
-          acceptedNativeLayoutRevisionRef.current,
-          restored.snapshot.layoutRevision,
-        )
-        const restoredPinnedTabIds = pinnedTabIdsFromNativeSnapshot(restored.snapshot)
-        pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
-        setPinnedTabIds(restoredPinnedTabIds)
-        const restoredGroupsFromNative = restoredNativeTabGroupsFromSession(
-          restored.snapshot.handles,
-          restored.snapshot.groups,
-        )
-        let restoredGroups: TabGroup[]
-        if (restored.snapshot.groups.length > 0) {
-          logSidebarDragDebug('restore:native-session-groups', {
-            nativeGroupCount: restored.snapshot.groups.length,
-            restoredGroups: summarizeRuntimeTabGroups(restoredGroupsFromNative),
-            restoredIds: summarizeRuntimeTabIds(restoredIds),
-          })
-          restoredGroups = restoredGroupsFromNative
-        } else {
-          restoredGroups = restoreTabGroupsFromSnapshot(snapshot, restoredIds).map((group) => {
-            const nativeGroupId =
-              restored.groupIdMap[group.id] ??
-              (typeof group.nativeGroupId === 'number'
-                ? restored.groupIdMap[String(group.nativeGroupId)] ?? group.nativeGroupId
-                : null)
-            return typeof nativeGroupId === 'number' && nativeGroupId > 0
-              ? {
-                  ...group,
-                  id: tabGroupIdFromNativeId(nativeGroupId),
-                  nativeGroupId,
-                }
-              : group
-          })
-        }
-        const restoredLayout = tabSlotsForRestoredNativeOrder(
-          restored.snapshot.layout as TabSlotsState,
-          restoredIds,
-          restoredActiveId,
-          tabSlotsRef.current,
-        )
-        tabSlotsRef.current = restoredLayout
-        foldWorkspaceSplits(restoredLayout)
-        tabGroupsRef.current = restoredGroups
-        foldWorkspaceGroups((current) => areTabGroupsEqual(current, restoredGroups) ? current : restoredGroups)
-        workspaceModel.restoreCommittedSnapshot(restored.snapshot, {
-          activeTabId: restoredActiveId,
-          groups: restoredGroups,
-          splits: restoredLayout,
-          cause: { source: 'native', label: 'workspace.restore.window-session' },
-        })
-        if (result.consumedExplicitRestoreSnapshot) {
-          onRestoreSnapshotConsumed?.()
-        }
-        refreshTabPresentation({}, restoredActiveId)
-      }).catch((error) => {
-        window.clearTimeout(restoreFallbackTimer)
-        restoreInFlightRef.current = false
-        if (!cancelled) {
-          console.error('[browser-shell] failed to restore tab session snapshot', error)
-          completeRestoreBootstrapFallback('error', error)
-        }
-      })
-
-      return () => {
-        cancelled = true
-        window.clearTimeout(restoreFallbackTimer)
-        restoreInFlightRef.current = false
-      }
+      throw new Error(
+        `[browser-shell] native startup restore invariant failed: expected ${explicitSnapshot.tabs.length} ` +
+        'constructor-precreated tabs but the authoritative native model is empty',
+      )
     }
+    if (!offTheRecord && explicitSnapshot?.groups.length) {
+      const restoredGroups = restoreTabGroupsFromSnapshot(explicitSnapshot, [])
+      tabGroupsRef.current = restoredGroups
+      foldWorkspaceGroups((current) => areTabGroupsEqual(current, restoredGroups) ? current : restoredGroups)
+      workspaceModel.foldWorkspaceChange(
+        { groups: restoredGroups },
+        { source: 'native', label: 'workspace.restore.empty-product-groups' },
+      )
+      onRestoreSnapshotConsumed?.()
+    }
+    didAttemptRestoreRef.current = true
     const wc = manager.open(initialLoadUrl)
     stageActiveTabCursor(wc.id)
     refreshTabPresentation({}, wc.id)
@@ -5223,9 +5017,6 @@ export function useContentViewRuntime(options: {
         snapshot,
         getFocusedLeaf(tabSlotsRef.current)?.tabId ?? null,
       ) ?? snapshot.ids[0] ?? null
-      const nextPinnedTabIds = pinnedTabIdsFromNativeSnapshot(snapshot)
-      pinnedTabIdSetRef.current = new Set(nextPinnedTabIds)
-      setPinnedTabIds(nextPinnedTabIds)
       activeTabIdRef.current = nextActiveTabId
       stageActiveTabCursor(nextActiveTabId)
       acceptedNativeTabRevisionRef.current = Math.max(
@@ -5976,15 +5767,19 @@ export function useContentViewRuntime(options: {
         .map((state) => state.id)
       return orderedNumberListsEqual(
         snapshotPinnedTabIds,
-        Array.from(pinnedTabIdSetRef.current),
+        pinnedTabIdsFromWorkspaceSnapshot(workspaceModel.getLatest()),
       )
     }
     const reconcile = (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => {
       const acceptedTabRevision = acceptedNativeTabRevisionRef.current
       const acceptedLayoutRevision = acceptedNativeLayoutRevisionRef.current
       const lastFoldedRevision = foldedNativeSnapshotRevisionRef.current
+      const workspaceNativeRevision = workspaceModel.getLatest().nativeRevision
       const staleFoldedSnapshot =
-        hasFoldedNativeSnapshotRef.current && snapshot.revision <= lastFoldedRevision
+        snapshot.revision <= Math.max(
+          hasFoldedNativeSnapshotRef.current ? lastFoldedRevision : 0,
+          workspaceNativeRevision,
+        )
       const supersededPendingSnapshot =
         pendingSnapshot !== null && snapshot.revision <= pendingSnapshot.revision
       const acceptedMembership = nativeSnapshotIdsRef.current
@@ -6049,6 +5844,7 @@ export function useContentViewRuntime(options: {
           causeLabel: snapshot.cause?.label ?? null,
           causeSource: snapshot.cause?.source ?? null,
           lastFoldedRevision,
+          workspaceNativeRevision,
           idsCount: snapshot.ids.length,
           layoutRevision: snapshot.layoutRevision,
           pendingRevision: pendingSnapshot?.revision ?? null,
@@ -6155,7 +5951,7 @@ export function useContentViewRuntime(options: {
         .map((state) => state.id)
       const pinnedProjectionMatches = orderedNumberListsEqual(
         snapshotPinnedTabIds,
-        Array.from(pinnedTabIdSetRef.current),
+        pinnedTabIdsFromWorkspaceSnapshot(workspaceModel.getLatest()),
       )
       const activeContentViewCellMatches =
         activeContentViewRegistry.getActiveCellId() === projectedLayout.focusedCellId
@@ -6331,6 +6127,7 @@ export function useContentViewRuntime(options: {
     reconcileNativeWindowHandles,
     scheduleDeferredTabPresentationRefresh,
     webContentsReady,
+    workspaceModel,
   ])
 
   React.useEffect(() => {
@@ -6479,7 +6276,7 @@ export function useContentViewRuntime(options: {
 
   React.useEffect(() => {
     scheduleTabSessionSnapshotSave()
-  }, [agentTabOwnershipVersion, pinnedTabIds, scheduleTabSessionSnapshotSave])
+  }, [agentTabOwnershipVersion, scheduleTabSessionSnapshotSave, workspaceSnapshot.workspaceRevision])
 
   React.useEffect(() => {
     if (offTheRecord || typeof window === 'undefined') return
@@ -6909,7 +6706,7 @@ export function useContentViewRuntime(options: {
       handle,
       handle.id,
       manager.observedState(handle),
-      pinnedTabIdSetRef.current.has(handle.id),
+      isLatestWorkspaceTabPinned(handle.id),
       tabDisplayMetadataRef.current[handle.id],
       { allowNativeFallback: false },
     )
@@ -6938,7 +6735,7 @@ export function useContentViewRuntime(options: {
       activeTabIdAfter: activeTabIdRef.current,
       tabId: handle.id,
     })
-  }, [clearAutoLastTabReplacement, workspaceModel, activeContentViewRegistry, manager, stageActiveTabCursor, foldWorkspaceSplits, scheduleBlankTabAddressBarFocus, foldWorkspaceGroups])
+  }, [clearAutoLastTabReplacement, workspaceModel, activeContentViewRegistry, manager, isLatestWorkspaceTabPinned, stageActiveTabCursor, foldWorkspaceSplits, scheduleBlankTabAddressBarFocus, foldWorkspaceGroups])
 
   const createTab = React.useCallback(
     async (
@@ -7148,7 +6945,7 @@ export function useContentViewRuntime(options: {
         wc,
         wc.id,
         manager.observedState(wc) ?? snapshotStatesById.get(wc.id),
-        pinnedTabIdSetRef.current.has(wc.id),
+        isLatestWorkspaceTabPinned(wc.id),
         tabDisplayMetadataRef.current[wc.id],
         { allowNativeFallback: false },
       )
@@ -7262,7 +7059,7 @@ export function useContentViewRuntime(options: {
       })
       return wc.id
     },
-    [webContentsReady, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, manager, workspaceModel, logTabSelectionDebug, activeContentViewRegistry, scheduleDeferredTabPresentationRefresh, stageActiveTabCursor, foldWorkspaceSplits, foldWorkspaceGroups, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
+    [webContentsReady, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, manager, workspaceModel, logTabSelectionDebug, activeContentViewRegistry, isLatestWorkspaceTabPinned, scheduleDeferredTabPresentationRefresh, stageActiveTabCursor, foldWorkspaceSplits, foldWorkspaceGroups, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
   )
 
   const createOrAdoptActiveTab = React.useCallback(
@@ -7534,7 +7331,7 @@ export function useContentViewRuntime(options: {
         targetHandle,
         tabId,
         manager.observedState(targetHandle),
-        pinnedTabIdSetRef.current.has(tabId),
+        isLatestWorkspaceTabPinned(tabId),
         tabDisplayMetadataRef.current[tabId],
         // Project with the last-known cached history instead of two sync
         // GetNavigationHistory mojo reads; the zero-delay refresh scheduled
@@ -7578,7 +7375,7 @@ export function useContentViewRuntime(options: {
         tabCount: handles.length,
       })
     },
-    [manager, logTabSelectionDebug, workspaceModel, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, reconcileNativeWindowHandles, activeContentViewRegistry, foldWorkspaceSplits, stageActiveTabCursor],
+    [manager, logTabSelectionDebug, workspaceModel, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, reconcileNativeWindowHandles, activeContentViewRegistry, foldWorkspaceSplits, stageActiveTabCursor],
   )
 
   const switchToAdjacentTabSlot = React.useCallback((direction: -1 | 1) => {
@@ -7640,7 +7437,7 @@ export function useContentViewRuntime(options: {
       targetHandle,
       tabId,
       manager.observedState(targetHandle),
-      pinnedTabIdSetRef.current.has(tabId),
+      isLatestWorkspaceTabPinned(tabId),
       tabDisplayMetadataRef.current[tabId],
       { suppliedNavigationHistory: { snapshot: lastKnownNavigationHistoryByTabIdRef.current.get(tabId) } },
     )
@@ -7669,7 +7466,7 @@ export function useContentViewRuntime(options: {
       tabId,
       tabCount: manager.list().length,
     })
-  }, [workspaceModel, manager, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits])
+  }, [workspaceModel, manager, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits])
 
   const recentlyClosedTabRequestForHandle = React.useCallback(
     (wc: WebContentsHandle, tabIndex: number): BrowserShellRecentlyClosedTabRecordRequest => {
@@ -7716,7 +7513,7 @@ export function useContentViewRuntime(options: {
         tabIndex,
         ...(restoreToken ? { restoreToken } : {}),
         active: activeTabId === wc.id,
-        pinned: pinnedTabIdSetRef.current.has(wc.id) || typed.pinned === true,
+        pinned: isLatestWorkspaceTabPinned(wc.id) || typed.pinned === true,
         muted: typed.muted === true || observed?.muted === true,
         frozen: typed.frozen === true || observed?.frozen === true,
         discarded: typed.discarded === true || observed?.discarded === true,
@@ -7737,7 +7534,7 @@ export function useContentViewRuntime(options: {
       })
       return request
     },
-    [activeTabId, manager, tabGroups],
+    [activeTabId, manager, tabGroups, isLatestWorkspaceTabPinned],
   )
 
   const stashRecentlyClosedTabForRestore = React.useCallback(
@@ -7866,9 +7663,6 @@ export function useContentViewRuntime(options: {
         acceptedNativeLayoutRevisionRef.current,
         restored.snapshot.layoutRevision,
       )
-      const restoredPinnedTabIds = pinnedTabIdsFromNativeSnapshot(restored.snapshot)
-      pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
-      setPinnedTabIds([...pinnedTabIdSetRef.current])
       const restoredGroups = restoreTabGroupsFromSnapshot(snapshot, restoredIds)
       const restoredGroupsFromNative = restoredNativeTabGroupsFromSession(
         restored.snapshot.handles,
@@ -8004,30 +7798,18 @@ export function useContentViewRuntime(options: {
     })
   }, [restoreRecentlyClosedEntry])
 
-  React.useEffect(() => {
-    const cleanups: Array<() => void> = []
-    for (const wc of manager.list()) {
-      const handlePictureInPictureButton = (event: Event) => {
-        const eventWithDetails = event as Event & {
-          role?: unknown
-          pipType?: unknown
-          detail?: { role?: unknown; type?: unknown }
-        }
-        const role = eventWithDetails.detail?.role ?? eventWithDetails.role
-        const pipType = eventWithDetails.detail?.type ?? eventWithDetails.pipType
-        if (pipType !== 'document' && pipType !== 'video') return
-        if (role !== 'back-to-tab') return
-        void switchTab(wc.id)
-      }
-      wc.addEventListener('picture-in-picture-button-click', handlePictureInPictureButton)
-      cleanups.push(() => {
-        wc.removeEventListener('picture-in-picture-button-click', handlePictureInPictureButton)
-      })
+  useManagedWebContentsEvent(manager, 'picture-in-picture-button-click', (wc, event) => {
+    const eventWithDetails = event as Event & {
+      role?: unknown
+      pipType?: unknown
+      detail?: { role?: unknown; type?: unknown }
     }
-    return () => {
-      for (const cleanup of cleanups) cleanup()
-    }
-  }, [manager, managerVersion, switchTab])
+    const role = eventWithDetails.detail?.role ?? eventWithDetails.role
+    const pipType = eventWithDetails.detail?.type ?? eventWithDetails.pipType
+    if (pipType !== 'document' && pipType !== 'video') return
+    if (role !== 'back-to-tab') return
+    void switchTab(wc.id)
+  })
 
   const adoptNativeCloseSnapshot = React.useCallback(
     (
@@ -8086,17 +7868,6 @@ export function useContentViewRuntime(options: {
         ? requestedActiveTabId
         : localSurvivorIds[0] ?? null
       const activeProjectionChanged = activeTabIdRef.current !== nextActiveTabId
-      const nextPinnedTabIds = snapshot
-        ? pinnedTabIdsFromNativeSnapshot(snapshot)
-        : [...pinnedTabIdSetRef.current].filter((tabId) => !closedTabIdSet.has(tabId))
-      const pinnedProjectionChanged = !orderedNumberListsEqual(
-        nextPinnedTabIds,
-        Array.from(pinnedTabIdSetRef.current),
-      )
-      if (pinnedProjectionChanged) {
-        pinnedTabIdSetRef.current = new Set(nextPinnedTabIds)
-        setPinnedTabIds(nextPinnedTabIds)
-      }
       activeTabIdRef.current = nextActiveTabId
       acceptedNativeTabRevisionRef.current = Math.max(
         acceptedNativeTabRevisionRef.current,
@@ -8187,8 +7958,11 @@ export function useContentViewRuntime(options: {
       },
     )
 
-    const orderedTabIds = manager.list()
-      .map((handle) => handle.id)
+    // The manager is deliberately sparse: background successors may not have
+    // a materialized renderer handle yet. Validate and project the compact
+    // main-process ACK against the workspace model's complete native
+    // membership instead of dropping it until the later canonical snapshot.
+    const orderedTabIds = workspaceModel.getLatest().orderedTabIds
       .filter((id) => id !== tabId)
     if (activeTabId !== null && !orderedTabIds.includes(activeTabId)) {
       return
@@ -8751,21 +8525,9 @@ export function useContentViewRuntime(options: {
     [adoptNativeCloseSnapshot, foldWorkspaceGroups, manager, presentAcceptedClose, recentlyClosedTabRequestForHandle, recordRecentlyClosedTabRequest, stashRecentlyClosedTabForRestore, workspaceModel],
   )
 
-  React.useEffect(() => {
-    const cleanups: Array<() => void> = []
-    for (const wc of managerSnapshot.tabs) {
-      const handleCloseRequested = () => {
-        void closeTab(wc.id)
-      }
-      wc.addEventListener('close', handleCloseRequested)
-      cleanups.push(() => {
-        wc.removeEventListener('close', handleCloseRequested)
-      })
-    }
-    return () => {
-      for (const cleanup of cleanups) cleanup()
-    }
-  }, [closeTab, manager, managerSnapshot.tabs])
+  useManagedWebContentsEvent(manager, 'close', (wc) => {
+    void closeTab(wc.id)
+  })
 
   const clearEditingTabGroupIfEmpty = React.useCallback(() => {
     const liveTabIds = new Set(manager.list().map((wc) => wc.id))
@@ -9214,7 +8976,7 @@ export function useContentViewRuntime(options: {
         targetHandle,
         targetTabId,
         manager.observedState(targetHandle),
-        pinnedTabIdSetRef.current.has(targetTabId),
+        isLatestWorkspaceTabPinned(targetTabId),
         tabDisplayMetadataRef.current[targetTabId],
       )
       const projectedBrowserState = browserStateWithProjectedActiveTab(
@@ -9242,7 +9004,7 @@ export function useContentViewRuntime(options: {
         tabId: targetTabId,
       })
     },
-    [manager, activeContentViewRegistry, workspaceModel, foldWorkspaceSplits, stageActiveTabCursor],
+    [manager, activeContentViewRegistry, workspaceModel, isLatestWorkspaceTabPinned, foldWorkspaceSplits, stageActiveTabCursor],
   )
 
   const closeSplitCell = React.useCallback(
@@ -9611,7 +9373,7 @@ export function useContentViewRuntime(options: {
             [],
             currentTabGroups,
             groupId,
-            Array.from(pinnedTabIdSetRef.current),
+            latestPinnedTabIds(),
           )
           return insertionIndex === null ? undefined : { index: insertionIndex }
         })()
@@ -9664,7 +9426,7 @@ export function useContentViewRuntime(options: {
     foldWorkspaceSplits(nextLayout)
     refreshTabPresentation({}, tabId)
     return tabId
-  }, [manager, createActiveTab, addTabToGroup, stageActiveTabCursor, foldWorkspaceSplits, refreshTabPresentation])
+  }, [manager, createActiveTab, addTabToGroup, latestPinnedTabIds, stageActiveTabCursor, foldWorkspaceSplits, refreshTabPresentation])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     const result = await createOrAdoptActiveTab(rawValue, { source: 'runtime.add-tab' })
@@ -9813,17 +9575,8 @@ export function useContentViewRuntime(options: {
     if (!committed) return
     tabGroupsRef.current = committed.groups as TabGroup[]
     foldWorkspaceGroups(committed.groups as TabGroup[])
-    if (!committed.pinnedGroupTabIds) return
-
-    const groupTabIds = new Set(committed.pinnedGroupTabIds)
-    const nextPinnedTabIds = manager.list()
-      .map((handle) => handle.id)
-      .filter((tabId) => pinnedTabIdSetRef.current.has(tabId) && !groupTabIds.has(tabId))
-    if (nextPinnedTabIds.length === pinnedTabIdSetRef.current.size) return
-    pinnedTabIdSetRef.current = new Set(nextPinnedTabIds)
-    setPinnedTabIds(nextPinnedTabIds)
     refreshTabPresentation()
-  }, [foldWorkspaceGroups, manager, refreshTabPresentation])
+  }, [foldWorkspaceGroups, refreshTabPresentation])
 
   // Stage-B write-through (spec §10): the workspace model owns the ungroup;
   // the command cursor adopts the returned reference and keeps only the
@@ -9884,7 +9637,7 @@ export function useContentViewRuntime(options: {
       const wc = handles.find((candidate) => candidate.id === tabId)
       if (!wc) return
 
-      const currentPinnedTabIds = pinnedTabIdSetRef.current
+      const currentPinnedTabIds = latestPinnedTabIdSet()
       const isPinned = currentPinnedTabIds.has(tabId)
       const shouldReorderPinned =
         isPinned &&
@@ -10015,17 +9768,13 @@ export function useContentViewRuntime(options: {
         foldWorkspaceGroups((prev) => ungroupTabModel(prev, tabId))
       }
       manager.updateObservedState(wc, { pinned })
-      const committedPinnedTabIds = pinnedTabIdsFromNativeSnapshot(result.snapshot)
-      pinnedTabIdSetRef.current = new Set(committedPinnedTabIds)
-      setPinnedTabIds(committedPinnedTabIds)
-
       const nextHandleOrder = manager.list().map((handle) => handle.id)
       foldWorkspaceSplits((prev) => {
         return orderTabSlotsByTabIds(prev, nextHandleOrder)
       })
       refreshTabPresentation({}, undefined, { nativeSnapshot: result.snapshot })
     },
-    [manager, tabGroups, foldWorkspaceSplits, refreshTabPresentation, applyNativeTabTransactionAndSync, foldWorkspaceGroups],
+    [manager, tabGroups, latestPinnedTabIdSet, foldWorkspaceSplits, refreshTabPresentation, applyNativeTabTransactionAndSync, foldWorkspaceGroups],
   )
 
   const setTabMuted = React.useCallback((tabId: number, muted: boolean) => {
@@ -10069,18 +9818,6 @@ export function useContentViewRuntime(options: {
       ))
     }
     const observed = manager.observedState(source)
-    if ((source as BrowserWebContentsHandle).pinned === true || observed?.pinned === true) {
-      const currentPinnedTabIds = [...pinnedTabIdSetRef.current]
-      const sourcePinnedIndex = currentPinnedTabIds.indexOf(tabId)
-      const nextPinnedTabIds = [...currentPinnedTabIds]
-      nextPinnedTabIds.splice(
-        sourcePinnedIndex >= 0 ? sourcePinnedIndex + 1 : nextPinnedTabIds.length,
-        0,
-        duplicatedTabId,
-      )
-      pinnedTabIdSetRef.current = new Set(nextPinnedTabIds)
-      setPinnedTabIds(nextPinnedTabIds)
-    }
     if ((source as BrowserWebContentsHandle).muted === true || observed?.muted === true) {
       manager.updateObservedState(duplicated, { muted: true })
     }
@@ -10405,7 +10142,6 @@ export function useContentViewRuntime(options: {
       const originalHandles = manager.list()
       const originalHandleIds = originalHandles.map((handle) => handle.id)
       const originalActiveTabId = activeTabId
-      const originalPinnedTabIds = pinnedTabIds
       const originalTabGroups = tabGroups
       const originalTabSlots = tabSlots
       const nextActiveTabId = activeTabId !== null && blockTabIdSet.has(activeTabId)
@@ -10445,11 +10181,6 @@ export function useContentViewRuntime(options: {
       }
       foldWorkspaceSplits(nextSlots)
       foldWorkspaceGroups((prev) => pruneTabGroups(prev, remainingTabIds))
-      setPinnedTabIds((prev) => {
-        const next = prev.filter((pinnedTabId) => !blockTabIdSet.has(pinnedTabId))
-        pinnedTabIdSetRef.current = new Set(next)
-        return next
-      })
       stageActiveTabCursor(nextActiveTabId)
       refreshTabPresentation({}, nextActiveTabId)
 
@@ -10470,8 +10201,6 @@ export function useContentViewRuntime(options: {
           manager.adopt(entry.handle)
           manager.move(entry.handle, entry.index)
         }
-        pinnedTabIdSetRef.current = new Set(originalPinnedTabIds)
-        setPinnedTabIds(originalPinnedTabIds)
         foldWorkspaceGroups(originalTabGroups)
         foldWorkspaceSplits(originalTabSlots)
         stageActiveTabCursor(originalActiveTabId)
@@ -10479,7 +10208,7 @@ export function useContentViewRuntime(options: {
         throw error
       }
     },
-    [manager, tabSlots, activeTabId, pinnedTabIds, tabGroups, scheduleTearOutInFlightClear, foldWorkspaceSplits, foldWorkspaceGroups, stageActiveTabCursor, refreshTabPresentation, buildTearOutTabSnapshot],
+    [manager, tabSlots, activeTabId, tabGroups, scheduleTearOutInFlightClear, foldWorkspaceSplits, foldWorkspaceGroups, stageActiveTabCursor, refreshTabPresentation, buildTearOutTabSnapshot],
   )
 
   const beginTabGroupTearOutPreview = React.useCallback(
@@ -10842,7 +10571,7 @@ export function useContentViewRuntime(options: {
       activeWebContents,
       renderedActiveTabId,
       manager.observedState(activeWebContents),
-      pinnedTabIdSetRef.current.has(renderedActiveTabId),
+      pinnedTabIdSet.has(renderedActiveTabId),
       tabDisplayMetadataRef.current[renderedActiveTabId],
       { allowNativeFallback: false },
     )

@@ -5,12 +5,17 @@ import test from 'node:test'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
+const electronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT
 
 function readRepoFile(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
 function readWorkspaceFile(path: string): string {
+  const electronWorkspacePrefix = 'electron-dev/src/'
+  if (electronSourceRoot && path.startsWith(electronWorkspacePrefix)) {
+    return readFileSync(resolve(electronSourceRoot, path.slice(electronWorkspacePrefix.length)), 'utf8')
+  }
   return readFileSync(resolve(workspaceRoot, path), 'utf8')
 }
 
@@ -121,7 +126,7 @@ test('post-split group membership is folded from the committed native snapshot',
   assert.doesNotMatch(runtime, /runtime\.add-split-pair-to-existing-group/)
 })
 
-test('session restore normalizes legacy non-contiguous splits once per window', () => {
+test('explicit runtime restore normalizes legacy non-contiguous splits once per window', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
   const normalize = sliceBetween(
@@ -137,7 +142,8 @@ test('session restore normalizes legacy non-contiguous splits once per window', 
   // The flatten is the slot-major layout order applied through the manager.
   assert.match(normalize, /manager\.reorder\(orderedHandles\)/)
 
-  // Both restoreWindowSession adoption paths run the normalization.
+  // Startup is constructor/native-owned; only explicit runtime restore needs
+  // the compatibility normalization.
   const calls = source.match(/normalizeRestoredSplitBlockOrder\(\n\s+manager,/g) ?? []
-  assert.equal(calls.length, 2, 'both restore paths must normalize the restored order')
+  assert.equal(calls.length, 1, 'only explicit runtime restore normalizes legacy order')
 })

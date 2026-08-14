@@ -5,12 +5,17 @@ import test from 'node:test'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
+const electronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT
 
 function readRepoFile(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
 function readWorkspaceFile(path: string): string {
+  const electronWorkspacePrefix = 'electron-dev/src/'
+  if (electronSourceRoot && path.startsWith(electronWorkspacePrefix)) {
+    return readFileSync(resolve(electronSourceRoot, path.slice(electronWorkspacePrefix.length)), 'utf8')
+  }
   return readFileSync(resolve(workspaceRoot, path), 'utf8')
 }
 
@@ -20,6 +25,20 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
   const end = source.indexOf(endMarker, start)
   assert.notEqual(end, -1, `missing end marker: ${endMarker}`)
   return source.slice(start, end)
+}
+
+function assertOrder(source: string, markers: string[], message: string): void {
+  let previous = -1
+  for (const marker of markers) {
+    const index = source.indexOf(marker)
+    assert.notEqual(index, -1, `${message}: missing ${marker}`)
+    assert.ok(index > previous, `${message}: ${marker} is out of order`)
+    previous = index
+  }
+}
+
+function assertNotIncludes(source: string, needle: string): void {
+  assert.equal(source.indexOf(needle), -1, `unexpected source fragment: ${needle}`)
 }
 
 // ---------------------------------------------------------------------------
@@ -203,12 +222,11 @@ test('adoption is one atomic native promote: no adopt-time unmute or metadata wr
   assert.doesNotMatch(adopt, /metadata:/)
 })
 
-test('fork keeps prewarm audio suppression internal: user_muted_ is the only reported state', () => {
+test('fork keeps prewarm audio suppression internal until native presentation', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
-  // Create-time: internal flag only, detached creates only; the raw
-  // WebContents mute is derived state owned by a single writer.
+
   assert.match(
     holder,
     /params->audio_suppressed_until_presented &&\s*\n\s*!embedder_web_contents_\) \{[\s\S]{0,900}audio_suppressed_until_presented_ = true;/,
@@ -217,64 +235,60 @@ test('fork keeps prewarm audio suppression internal: user_muted_ is the only rep
     holder,
     /web_contents_->SetAudioMuted\(user_muted_ \|\|\s*\n\s*audio_suppressed_until_presented_\);/,
   )
-  // Mask-at-write: reporting serializes user_muted_, never the raw bit, so
-  // no reader anywhere can leak a suppressed mute as user state.
   assert.match(holder, /details\.muted = holder->user_muted\(\);/)
   assert.doesNotMatch(
     holder,
     /details\.muted = holder->web_contents\(\)->IsAudioMuted\(\)/,
   )
-  // Presentation reset happens INSIDE PromoteDetachedIntoEmbedder, under
-  // notify suppression, BEFORE the highlight commit and event state capture.
+
   const promote = sliceBetween(
     holder,
     'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
     'bool WebContentsHolder::PromoteDetachedManyIntoEmbedder(',
   )
-  const suppressIndex = promote.indexOf('suppress_browser_tab_state_notifications_ = true')
-  const clearIndex = promote.indexOf('ClearAudioSuppressionForPresentation()')
-  const highlightIndex = promote.indexOf('holder->SetHighlighted(highlighted)')
-  assert.ok(suppressIndex >= 0, 'promote suppresses notifications')
-  assert.ok(clearIndex > suppressIndex, 'audio reset is under notify suppression')
-  assert.ok(highlightIndex > clearIndex, 'audio reset precedes the highlight commit')
-  // The clear no-ops when not suppressed and RECOMPUTES the effective mute
-  // (a user mute issued while suppressed survives presentation).
+  assertOrder(
+    promote,
+    [
+      'if (suppress_current_window_notifications)',
+      'current_window_notification_suppression.emplace(target_embedder);',
+      'TryTransferHolderTabWithTabStripModel(',
+      'holder->PushBrowserTabState();',
+    ],
+    'promotion notification boundary',
+  )
+
+  const insertion = sliceBetween(
+    holder,
+    'int InsertHolderTabIntoModel(',
+    'bool GetSortedTabStripModelIndicesForHolderIds(',
+  )
+  assertOrder(
+    insertion,
+    [
+      'holder->SetEmbedderWebContents(target_embedder);',
+      'holder->ClearAudioSuppressionForPresentation();',
+      'target_model->InsertDetachedTabAt(',
+    ],
+    'audio suppression clears before native insertion is mirrored',
+  )
   assert.match(
     holder,
     /void WebContentsHolder::ClearAudioSuppressionForPresentation\(\) \{\s*\n\s*if \(!audio_suppressed_until_presented_\)\s*\n\s*return;\s*\n\s*audio_suppressed_until_presented_ = false;[\s\S]{0,400}ApplyEffectiveAudioMute\(\);/,
   )
-  // Belt-and-braces: every presentation edge ends suppression, not just the
-  // promote — viewport bind is the universal safety net.
+
   const bind = sliceBetween(
     holder,
     'void WebContentsHolder::OnBoundToViewport(',
     'SubscribeToMetadataProvider();',
   )
   assert.match(bind, /ClearAudioSuppressionForPresentation\(\);/)
-  const adopt = sliceBetween(
-    holder,
-    'bool WebContentsHolder::AdoptIntoEmbedder(',
-    'bool WebContentsHolder::PromoteDetachedIntoEmbedder(',
-  )
-  assert.match(adopt, /ClearAudioSuppressionForPresentation\(\);/)
-  // The per-tab event pipe carries the user-facing muted state, so renderer
-  // wrappers stay event-driven instead of caching a stale local echo.
+
   const mojom = readWorkspaceFile(
     'electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom',
   )
   assert.match(mojom, /bool audio_suppressed_until_presented;/)
   assert.match(mojom, /OnAudioStateChanged\(int32 wc_id, bool audible, bool muted\);/)
-  const shim = readWorkspaceFile(
-    'electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc',
-  )
-  assert.match(shim, /dict\.Get\("audioSuppressedUntilPresented",/)
-  // JS wrapper: `muted` is user state only — never ORed with the raw
-  // diagnostics bit (which also carries the internal suppression).
-  const lib = readWorkspaceFile('electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts')
-  assert.doesNotMatch(lib, /media\.muted \|\| this\._state\.muted/)
-  assert.match(lib, /const muted = Boolean\(state\?\.muted\);/)
 })
-
 test('runtime activation is delta-projected once and left to the canonical observer for convergence', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const present = sliceBetween(

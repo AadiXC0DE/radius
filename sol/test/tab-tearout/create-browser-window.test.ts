@@ -43,7 +43,7 @@ test('buildWindowOptions still defaults to visible windows', () => {
 
 test('buildWindowOptions resolves Sol Core aliases before native session restore', () => {
   const snapshot: BrowserShellTabSessionSnapshot = {
-    version: 2,
+    version: 3,
     tabs: [
       {
         id: 'tab:chat-one',
@@ -111,7 +111,7 @@ test('buildWindowOptions resolves Sol Core aliases before native session restore
 
 test('buildWindowOptions separates host shell partition from browser content partition', () => {
   const snapshot: BrowserShellTabSessionSnapshot = {
-    version: 2,
+    version: 3,
     tabs: [{ id: 'tab:one', url: 'https://example.com' }],
     groups: [],
     activeTabId: 'tab:one',

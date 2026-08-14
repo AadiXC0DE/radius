@@ -17,7 +17,7 @@ const runtimeSourcePath = resolve(
 
 test('tab session normalization preserves opaque live restore tokens', () => {
   const snapshot = normalizeBrowserShellTabSessionSnapshot({
-    version: 2,
+    version: 3,
     tabs: [
       {
         id: 'tab-a',

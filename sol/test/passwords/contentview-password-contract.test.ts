@@ -31,7 +31,7 @@ test('tab runtime keeps webContents tabs in the managed profile partition', () =
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
 
   assert.match(tabsContextSource, /partition: currentProfile\?\.partition/)
-  assert.match(runtimeSource, /new TabManager\(\{ defaultUrl: initialLoadUrl, \.\.\.managerConfig \}\)/)
+  assert.match(runtimeSource, /new TabManager\(\{\s*defaultUrl: initialLoadUrl,\s*\.\.\.managerConfig,/)
   assert.match(managerSource, /partition: this\.partition/)
 })
 
@@ -52,11 +52,13 @@ test('browser frame enables chrome password manager settings pages for contentvi
 test('tab runtime creates real native contentview tabs and activates them through the host', () => {
   const source = readBrowserShellSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+  const workspaceModelSource = readBrowserShellSource('src/renderer/features/tabs/workspace/tab-workspace-model.ts')
 
-  assert.match(source, /const wc = manager\.open\(\s*(?:target|loadTarget)(?:,\s*\{)?/)
-  assert.match(managerSource, /getWebContentsNamespace\(\)\.applyTabTransaction\(/)
-  assert.match(managerSource, /operations: \[\{ type: 'createTab', options: createOptions, ref: 'tab' \}\]/)
-  assert.match(source, /syncTabs\(\)/)
+  assert.match(source, /workspaceModel\.createActiveTab\(nativeLoadTarget,/)
+  assert.match(workspaceModelSource, /const nativeResult = await createActiveTab\(url,/)
+  assert.match(managerSource, /getWebContentsNamespace\(\)\.createActiveTab\(createOptions\)/)
+  assert.match(source, /const wc = manager\.list\(\)\.find\(\(handle\) => handle\.id === createOutcome\.tabId\)/)
+  assert.doesNotMatch(source, /syncTabs\(\)/)
 })
 
 test('browser-shell routes password save prompts through the native Sol overlay', () => {

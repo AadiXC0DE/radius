@@ -878,7 +878,7 @@ export function setTabGroupPinned(
     if (group.id !== groupId) return group
     if (pinned) {
       const pinnedGroup = { ...group, pinned: true }
-      delete pinnedGroup.emptyGroupOrderIndex
+      if (pinnedGroup.tabIds.length > 0) delete pinnedGroup.emptyGroupOrderIndex
       return pinnedGroup
     }
     const unpinnedGroup = { ...group }
@@ -1047,6 +1047,12 @@ export function pruneTabGroups(
         ...entry.group.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
       )
     }
+    if (
+      typeof entry.group.emptyGroupOrderIndex === 'number' &&
+      Number.isFinite(entry.group.emptyGroupOrderIndex)
+    ) {
+      return entry.group.emptyGroupOrderIndex
+    }
     const previousLiveGroup = retainedGroups
       .slice(0, entry.originalIndex)
       .reverse()
@@ -1074,7 +1080,31 @@ export function pruneTabGroups(
       }
       const leftIndex = sortIndexFor(left)
       const rightIndex = sortIndexFor(right)
-      return leftIndex - rightIndex || left.originalIndex - right.originalIndex
+      const indexDelta = leftIndex - rightIndex
+      if (indexDelta !== 0) return indexDelta
+
+      // An empty project frame anchored at index N occupies the boundary
+      // immediately before the tab/group that starts at N. Generic native
+      // reconciliation builds live groups before product-only empty records,
+      // so using merge order as the tie-breaker moved the empty frame below
+      // that tab after unrelated activation/close events.
+      const leftIsEmptyBoundary = left.group.tabIds.length === 0 &&
+        typeof left.group.emptyGroupOrderIndex === 'number' &&
+        Number.isFinite(left.group.emptyGroupOrderIndex)
+      const rightIsEmptyBoundary = right.group.tabIds.length === 0 &&
+        typeof right.group.emptyGroupOrderIndex === 'number' &&
+        Number.isFinite(right.group.emptyGroupOrderIndex)
+      if (leftIsEmptyBoundary !== rightIsEmptyBoundary) {
+        const emptyEntry = leftIsEmptyBoundary ? left : right
+        const liveEntry = leftIsEmptyBoundary ? right : left
+        if (
+          isProjectFolderTabGroup(emptyEntry.group) &&
+          !isProjectFolderTabGroup(liveEntry.group)
+        ) {
+          return leftIsEmptyBoundary ? -1 : 1
+        }
+      }
+      return left.originalIndex - right.originalIndex
     })
     .map((entry) => entry.group)
   return removeDuplicateEmptyProjectFolderTabGroups(nextGroups)
@@ -1092,7 +1122,6 @@ export function preserveEmptyProjectFolderOrderAfterRemovingTabs(
 
   return nextGroups.map((group) => {
     if (
-      group.pinned ||
       group.tabIds.length > 0 ||
       !isProjectFolderTabGroup(group)
     ) {
@@ -2271,7 +2300,7 @@ export function serializeTabGroupsSnapshot(
     activePersistedTabId,
   )
   return {
-    version: 2,
+    version: 3,
     tabs: persistedTabs.map((tab, index) => {
       const rawGroupId = tab.pinned ? null : groupIdForTab(groupsForSnapshot, tab.tabId)
       const groupId = rawGroupId && agentGroupIds.has(rawGroupId) ? null : rawGroupId

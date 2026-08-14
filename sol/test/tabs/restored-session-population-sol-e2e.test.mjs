@@ -227,7 +227,7 @@ async function seedLegacyTabSession(userDataDir, targetCount) {
     ...(index === 0 ? { pinned: true } : {}),
   }))
   await writeFile(filePath, `${JSON.stringify({
-    version: 2,
+    version: 3,
     windows: [{
       id: 'legacy-window-1',
       updatedAt: Date.now(),
@@ -669,24 +669,33 @@ function seedSessionScript(scenario) {
     }
     if (options.chatConversation) {
       const conversation = options.chatConversation
-      window.localStorage.setItem('browser-shell.chat.host.v2', JSON.stringify({
-        projectsById: {},
-        conversationsByScopeId: {
-          'e2e:restored-chat': [{
-            id: conversation.id,
-            label: conversation.label,
-            labelSource: 'user',
-            createdAt: conversation.createdAt,
-            lastUsedAt: conversation.createdAt,
-          }],
-        },
-        conversationHistoryByScopeId: {},
-        activeConversationIdByBrowserTabId: {},
-        tabExtrasById: {},
-        runtimeByConversationId: {},
-        dismissedCurrentTabByConversationId: {},
-        displayedCurrentTabByConversationId: {},
-      }))
+      const conversationState = snapshot.states.find((state) => (
+        decodeURIComponent(String(state.url ?? '')).includes(conversation.id)
+      ))
+      if (!conversationState) {
+        throw new Error(`No seeded tab carries conversation ${conversation.id}`)
+      }
+      const seeded = window.__browserShellBenchmark?.seedChatConversation({
+        browserTabId: conversationState.id,
+        conversationId: conversation.id,
+        label: conversation.label,
+      })
+      if (!seeded) {
+        throw new Error('Chat host test bridge could not seed the restored conversation')
+      }
+      let persisted = false
+      for (let poll = 0; poll < 100; poll += 1) {
+        const raw = window.localStorage.getItem('browser-shell.chat.host.v2')
+        const parsed = raw ? JSON.parse(raw) : null
+        persisted = Boolean(parsed && Object.values(parsed.conversationsByScopeId ?? {})
+          .flat()
+          .some((candidate) => candidate?.id === conversation.id))
+        if (persisted) break
+        await sleep(25)
+      }
+      if (!persisted) {
+        throw new Error('Chat host did not durably persist the restored conversation fixture')
+      }
     }
     const histories = snapshot.handles.map((handle) => ({
       id: handle.id,
@@ -932,10 +941,14 @@ async function runRestoreScenario(scenario) {
 
   let app = null
   let hostClient = null
+  // The host renderer owns durable chat state in localStorage. Keep its
+  // origin stable across the seed and restore launches; rotating the Vite
+  // port creates a different origin and silently discards the very state the
+  // scenario is meant to verify.
+  const vitePort = 52800 + Math.floor(Math.random() * 1200)
 
   const launchAndConnect = async () => {
     const cdpPort = 24800 + Math.floor(Math.random() * 1200)
-    const vitePort = 52800 + Math.floor(Math.random() * 1200)
     app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
     hostClient = await connectToHostWindow(cdpPort, vitePort)
   }

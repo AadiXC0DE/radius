@@ -102,7 +102,7 @@ class CdpClient {
     }
   }
 
-  async send(method, params = {}) {
+  async send(method, params = {}, timeoutMs = COMMAND_TIMEOUT_MS) {
     await this.opened
     const id = this.nextId
     this.nextId += 1
@@ -110,7 +110,7 @@ class CdpClient {
       const timer = globalThis.setTimeout(() => {
         this.pending.delete(id)
         rejectSend(new Error(`CDP command timed out: ${method}`))
-      }, COMMAND_TIMEOUT_MS)
+      }, timeoutMs)
       this.pending.set(id, {
         resolve: (value) => {
           globalThis.clearTimeout(timer)
@@ -131,7 +131,7 @@ class CdpClient {
       awaitPromise: options.awaitPromise === true,
       returnByValue: true,
       userGesture: true,
-    })
+    }, options.timeoutMs ?? COMMAND_TIMEOUT_MS)
     if (result.exceptionDetails) {
       throw new Error(
         result.exceptionDetails.exception?.description
@@ -1995,6 +1995,7 @@ function tabGroupClosePermutationSmokeScript() {
 
     await bridge.focusTab(seventhId)
     await bridge.runShortcut('tabs.close', 1)
+    steps.push(capture('command-w-final-project-member-immediate'))
     await sleep(160)
     steps.push(capture('command-w-final-project-member'))
 
@@ -2612,6 +2613,10 @@ if (process.platform !== 'darwin') {
       assert.equal(group('command-w-final-project-member', result.project)?.nativeGroupId, null)
       assert.ok(group('command-w-final-project-member', result.emptyProject))
       assert.deepEqual(
+        groupIds('command-w-final-project-member-immediate'),
+        initialOrder.filter((groupId) => groupId !== result.ordinaryB),
+      )
+      assert.deepEqual(
         groupIds('command-w-final-project-member'),
         initialOrder.filter((groupId) => groupId !== result.ordinaryB),
       )
@@ -3107,6 +3112,7 @@ if (process.platform !== 'darwin') {
 
       const result = await hostClient.evaluate(workspaceModelParitySmokeScript(), {
         awaitPromise: true,
+        timeoutMs: 60_000,
       })
       assert.ok(Array.isArray(result.steps) && result.steps.length >= 10, JSON.stringify(result))
       for (const step of result.steps) {

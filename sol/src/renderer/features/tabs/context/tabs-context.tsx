@@ -425,21 +425,30 @@ function useBrowserShellBenchmarkBridge(
   ) => void,
   detachProjectFromBrowserTabAndGroup: (browserTabId: number) => void,
   addTabToGroupRightFromUi: (groupId: string) => Promise<number | null>,
+  seedChatConversation: (request: {
+    browserTabId: number
+    conversationId: string
+    label?: string
+  }) => boolean,
 ): void {
   const runtimeRef = React.useRef(runtime)
   const attachProjectToBrowserTabAndGroupRef = React.useRef(attachProjectToBrowserTabAndGroup)
   const detachProjectFromBrowserTabAndGroupRef = React.useRef(detachProjectFromBrowserTabAndGroup)
   const addTabToGroupRightFromUiRef = React.useRef(addTabToGroupRightFromUi)
+  const seedChatConversationRef = React.useRef(seedChatConversation)
   runtimeRef.current = runtime
   attachProjectToBrowserTabAndGroupRef.current = attachProjectToBrowserTabAndGroup
   detachProjectFromBrowserTabAndGroupRef.current = detachProjectFromBrowserTabAndGroup
   addTabToGroupRightFromUiRef.current = addTabToGroupRightFromUi
+  seedChatConversationRef.current = seedChatConversation
 
   React.useEffect(() => {
     if (!window.browserShell.isTestBridgeEnabled) return undefined
 
     const bridge: BrowserShellBenchmarkBridge = {
       snapshot: () => benchmarkTabSnapshots(runtimeRef.current),
+
+      seedChatConversation: (request) => seedChatConversationRef.current(request),
 
       openTabSet: async (request) => {
         const runtime = runtimeRef.current
@@ -1273,7 +1282,6 @@ type TabsFrameContextProps = Pick<
   | 'tabs'
   | 'activeTabId'
   | 'activeCellId'
-  | 'activeBrowserViewContext'
   | 'tabSlots'
 > & Pick<
   TabsFrameActionContextProps,
@@ -1297,6 +1305,7 @@ type TabsFrameContextProps = Pick<
 
 const TabsFrameActionContext = createContext<TabsFrameActionContextProps | undefined>(undefined)
 const TabsFrameContext = createContext<TabsFrameContextProps | undefined>(undefined)
+const ActiveBrowserViewContext = createContext<BrowserShellBrowserViewContext | null | undefined>(undefined)
 
 function tabSlotNodesHaveSameTabsBarStructure(
   left: TabSlotNode,
@@ -1457,6 +1466,7 @@ export function TabsContextProvider({
     activeConversation,
     attachProjectToBrowserTab,
     conversationFaviconStatusById,
+    createConversationWithId,
     detachProjectFromBrowserTab,
     findConversationForTab,
     getSelectedConversationForTab,
@@ -1471,6 +1481,19 @@ export function TabsContextProvider({
     if (!currentProfile?.id) return
     void consumePendingImportedTabs(currentProfile.id)
   }, [currentProfile?.id])
+  const seedChatConversation = React.useCallback((request: {
+    browserTabId: number
+    conversationId: string
+    label?: string
+  }) => {
+    createConversationWithId({
+      browserTabId: request.browserTabId,
+      conversationId: request.conversationId,
+      label: request.label,
+      profileId: currentProfile?.id,
+    })
+    return true
+  }, [createConversationWithId, currentProfile?.id])
   const {
     getTabChatRestoreMetadata,
     handleRestoredTabSnapshotEntries,
@@ -1610,6 +1633,7 @@ export function TabsContextProvider({
       const handle = runtimeGetWebContentsById(tab.tabId) as (WebContentsHandle & {
         readonly metadata?: unknown
         setMetadata?: (metadata: unknown) => boolean
+        setMetadataAsync?: (metadata: unknown) => Promise<boolean>
       }) | null
       if (!handle || handle.isDestroyed || typeof handle.setMetadata !== 'function') continue
 
@@ -1638,35 +1662,37 @@ export function TabsContextProvider({
         tab.pinned,
         persistentGroupIdByTabId.get(tab.tabId),
       )
-      let metadataWasSet = false
       if (JSON.stringify(nextMetadata) !== JSON.stringify(currentMetadata ?? {})) {
-        try {
-          metadataWasSet = handle.setMetadata(nextMetadata) !== false
-        } catch (error) {
-          console.warn('[browser-shell] failed to synchronize persistent tab metadata', error)
-        }
+        const metadataCommit = typeof handle.setMetadataAsync === 'function'
+          ? handle.setMetadataAsync(nextMetadata)
+          : Promise.resolve(handle.setMetadata(nextMetadata) !== false)
+        void metadataCommit
+          .then((metadataWasSet) => {
+            if (!metadataWasSet) return
+            const existingTimer = tabMetadataResyncTimersRef.current.get(tab.tabId)
+            if (existingTimer !== undefined) window.clearTimeout(existingTimer)
+            const timerId = window.setTimeout(() => {
+              tabMetadataResyncTimersRef.current.delete(tab.tabId)
+              const liveHandle = runtimeGetWebContentsById(tab.tabId) as (WebContentsHandle & {
+                readonly metadata?: unknown
+              }) | null
+              if (!liveHandle || liveHandle.isDestroyed) return
+              try {
+                if (liveHandle.metadata !== undefined) {
+                  runtimeUpdateWebContentsObservedState(tab.tabId, { metadata: liveHandle.metadata })
+                }
+              } catch {
+                // The tab may have closed between the lookup and the native read.
+              }
+            }, 50)
+            tabMetadataResyncTimersRef.current.set(tab.tabId, timerId)
+          })
+          .catch((error: unknown) => {
+            console.warn('[browser-shell] failed to synchronize persistent tab metadata', error)
+          })
       }
       if (JSON.stringify(nextMetadata) !== JSON.stringify(tab.metadata ?? {})) {
         runtimeUpdateWebContentsObservedState(tab.tabId, { metadata: nextMetadata })
-      }
-      if (metadataWasSet) {
-        const existingTimer = tabMetadataResyncTimersRef.current.get(tab.tabId)
-        if (existingTimer !== undefined) window.clearTimeout(existingTimer)
-        const timerId = window.setTimeout(() => {
-          tabMetadataResyncTimersRef.current.delete(tab.tabId)
-          const liveHandle = runtimeGetWebContentsById(tab.tabId) as (WebContentsHandle & {
-            readonly metadata?: unknown
-          }) | null
-          if (!liveHandle || liveHandle.isDestroyed) return
-          try {
-            if (liveHandle.metadata !== undefined) {
-              runtimeUpdateWebContentsObservedState(tab.tabId, { metadata: liveHandle.metadata })
-            }
-          } catch {
-            // The tab may have closed between the lookup and the native read.
-          }
-        }, 50)
-        tabMetadataResyncTimersRef.current.set(tab.tabId, timerId)
       }
     }
     for (const tabId of tabExtrasSyncSnapshotsRef.current.keys()) {
@@ -2163,6 +2189,7 @@ export function TabsContextProvider({
     attachProjectToBrowserTabAndGroup,
     detachProjectFromBrowserTabAndGroup,
     addTabToGroupRight,
+    seedChatConversation,
   )
 
   // Browser-action shortcuts are dispatched from the main process via
@@ -2759,7 +2786,6 @@ export function TabsContextProvider({
     tabs: tabsFrameTabs,
     activeTabId,
     activeCellId: runtime.activeCellId,
-    activeBrowserViewContext,
     tabSlots: tabsFrameTabSlots,
     getWebContentsById: tabsFrameActions.getWebContentsById,
     getContentViewElement: tabsFrameActions.getContentViewElement,
@@ -2778,7 +2804,6 @@ export function TabsContextProvider({
     openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
     openChatSplit: tabsFrameActions.openChatSplit,
   }), [
-    activeBrowserViewContext,
     activeTabId,
     runtime.activeCellId,
     tabsFrameBrowser,
@@ -2945,12 +2970,14 @@ export function TabsContextProvider({
   return (
     <TabsContext.Provider value={tabsContextValue}>
       <TabsFrameActionContext.Provider value={tabsFrameActions}>
-        <TabsFrameContext.Provider value={tabsFrameContextValue}>
-          <TabsBarContext.Provider value={tabsBarContextValue}>
-            {children}
-            {worktreeDialogs}
-          </TabsBarContext.Provider>
-        </TabsFrameContext.Provider>
+        <ActiveBrowserViewContext.Provider value={activeBrowserViewContext}>
+          <TabsFrameContext.Provider value={tabsFrameContextValue}>
+            <TabsBarContext.Provider value={tabsBarContextValue}>
+              {children}
+              {worktreeDialogs}
+            </TabsBarContext.Provider>
+          </TabsFrameContext.Provider>
+        </ActiveBrowserViewContext.Provider>
       </TabsFrameActionContext.Provider>
     </TabsContext.Provider>
   )
@@ -2977,5 +3004,13 @@ export function useTabsFrame() {
 export function useTabsFrameActions() {
   const ctx = useContext(TabsFrameActionContext)
   if (!ctx) throw new Error('useTabsFrameActions must be used within TabsContextProvider')
+  return ctx
+}
+
+export function useActiveBrowserViewContext() {
+  const ctx = useContext(ActiveBrowserViewContext)
+  if (ctx === undefined) {
+    throw new Error('useActiveBrowserViewContext must be used within TabsContextProvider')
+  }
   return ctx
 }
