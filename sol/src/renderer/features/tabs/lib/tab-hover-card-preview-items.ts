@@ -1,4 +1,7 @@
-import { parseProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
+import {
+  parseProjectGitDiffPageUrl,
+  parseProjectSettingsPageUrl,
+} from '@shared/internal-pages/urls'
 import type { ProjectGitDiffTurnFileMessage } from '@shared/internal-pages/contracts/diffs'
 import type { TabHoverCardPreviewItem } from '@shared/tab-hover-card/contracts'
 import { isChatPageUrl } from '@shared/chat/chat-url'
@@ -8,6 +11,7 @@ import {
   type BrowserTabChromeTitleLike,
 } from './browser-tab-title'
 import type { BrowserTabFaviconStatus } from './browser-tab-display-metadata'
+import { PROJECT_SETTINGS_TAB_TITLE } from './project-settings-tab-display-metadata'
 
 type TabHoverCardPreviewTab = BrowserTabChromeTitleLike & {
   diffStats?: {
@@ -72,6 +76,24 @@ function buildChatPreviewItem(tab: TabHoverCardPreviewTab | null | undefined): T
   }
 }
 
+function buildProjectSettingsPreviewItem(
+  tab: TabHoverCardPreviewTab | null | undefined,
+): TabHoverCardPreviewItem | null {
+  const page = parseProjectSettingsPageUrl(tab?.url)
+  if (!page) return null
+
+  const projectName = tab?.hoverPreviewText?.trim() ||
+    page.projectLabel ||
+    page.projectPath.split(/[\\/]/).filter(Boolean).pop() ||
+    page.projectPath
+
+  return {
+    title: PROJECT_SETTINGS_TAB_TITLE,
+    url: tab?.url || '',
+    host: projectName,
+  }
+}
+
 function buildDefaultPreviewItem(tab: TabHoverCardPreviewTab | null | undefined): TabHoverCardPreviewItem {
   const displayHost = getTabHoverCardDisplayHost(tab)
   return {
@@ -94,6 +116,8 @@ export function buildTabHoverCardPreviewItems(
   const items = tabs.flatMap((tab): TabHoverCardPreviewItem[] => {
     const diffItem = buildProjectGitDiffPreviewItem(tab)
     if (diffItem) return [diffItem]
+    const projectSettingsItem = buildProjectSettingsPreviewItem(tab)
+    if (projectSettingsItem) return [projectSettingsItem]
     const chatItem = buildChatPreviewItem(tab)
     if (chatItem) return [chatItem]
     return includeDefaultRows ? [buildDefaultPreviewItem(tab)] : []

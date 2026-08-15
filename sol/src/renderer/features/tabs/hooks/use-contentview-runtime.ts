@@ -9433,7 +9433,10 @@ export function useContentViewRuntime(options: {
     return true
   }, [foldWorkspaceGroups, foldWorkspaceSplits, refreshTabPresentation])
 
-  const addTabToGroupRight = React.useCallback(async (groupId: string): Promise<number | null> => {
+  const addTabToGroupRight = React.useCallback(async (
+    groupId: string,
+    rawValue?: string,
+  ): Promise<number | null> => {
     const currentTabGroups = tabGroupsRef.current
     const group = currentTabGroups.find((candidate) => candidate.id === groupId)
     if (!group) return null
@@ -9489,7 +9492,7 @@ export function useContentViewRuntime(options: {
       placement: summarizeTabPlacementForGroupDebug(placement),
     })
 
-    const tabId = await createActiveTab(undefined, { placement })
+    const tabId = await createActiveTab(rawValue, { placement })
     if (tabId === null) {
       logSidebarDragDebug('runtime:add-tab-to-group-right:create-null', {
         groupId,

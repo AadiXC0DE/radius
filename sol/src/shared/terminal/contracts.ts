@@ -4,6 +4,7 @@ export const TERMINAL_STOP_CHANNEL = 'browser-shell:terminal:stop'
 export const TERMINAL_STOP_SESSION_CHANNEL = 'browser-shell:terminal:stop-session'
 export const TERMINAL_RESIZE_CHANNEL = 'browser-shell:terminal:resize'
 export const TERMINAL_LIST_CHANNEL = 'browser-shell:terminal:list'
+export const TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL = 'browser-shell:terminal:run-project-script'
 export const TERMINAL_EVENT_SUBSCRIBE_CHANNEL = 'browser-shell:terminal:event-subscribe'
 export const TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL = 'browser-shell:terminal:event-unsubscribe'
 
@@ -52,6 +53,16 @@ export interface BrowserShellTerminalSnapshot {
   error?: string
   cols: number
   rows: number
+  projectScript?: {
+    commandId: string
+    completedAt?: number
+    exitCode?: number | null
+    kind: 'setup' | 'run'
+    label: string
+    scriptId?: string
+    startedAt: number
+    status: 'running' | 'succeeded' | 'failed' | 'interrupted'
+  }
 }
 
 export interface BrowserShellTerminalStartRequest {
@@ -105,6 +116,12 @@ export interface BrowserShellTerminalListRequest {
   terminalInstanceId?: string
 }
 
+export interface BrowserShellTerminalRunProjectScriptRequest {
+  kind: 'setup' | 'run'
+  scriptId?: string
+  terminalId: string
+}
+
 export type BrowserShellTerminalActionResponse =
   | { success: true; snapshot?: BrowserShellTerminalSnapshot }
   | { success: false; error: string }
@@ -116,6 +133,9 @@ export interface BrowserShellTerminalApi {
   stop: (request: BrowserShellTerminalStopRequest) => Promise<BrowserShellTerminalActionResponse>
   stopSession: (request: BrowserShellTerminalStopSessionRequest) => Promise<BrowserShellTerminalActionResponse>
   list: (request?: BrowserShellTerminalListRequest) => Promise<BrowserShellTerminalSnapshot[]>
+  runProjectScript: (
+    request: BrowserShellTerminalRunProjectScriptRequest,
+  ) => Promise<BrowserShellTerminalActionResponse>
   onData: (
     terminalId: string,
     callback: (payload: BrowserShellTerminalDataEvent) => void,

@@ -15,6 +15,7 @@ import {
   deriveTerminalTabDisplayMetadataForTab,
 } from '@renderer/features/tabs/lib/terminal-tab-display-title'
 import { useTerminalTabDisplaySnapshot } from '@renderer/features/terminal/terminal-tab-display-store'
+import { deriveProjectSettingsTabDisplayMetadata } from '@renderer/features/tabs/lib/project-settings-tab-display-metadata'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import { useAppearance } from '@renderer/shared/hooks/use-appearance'
@@ -59,6 +60,9 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
         deriveTerminalTabDisplayMetadataForTab(tab, {
           faviconTheme: effectiveTheme,
           terminalDisplay,
+        }) ??
+        deriveProjectSettingsTabDisplayMetadata(tab.url, {
+          faviconTheme: effectiveTheme,
         }) ??
         // A chat tab can still carry live terminal display state when its
         // terminal dock is fullscreen and covering the page.

@@ -70,6 +70,15 @@
       "placements": ["tab", "dock"],
       "restore": "restorable",
       "requiredPermissions": ["sol.files", "sol.workspace"]
+    },
+    {
+      "name": "project-settings",
+      "sourcePage": "project-settings",
+      "path": "pages/project-settings/index.html",
+      "title": "Project Settings",
+      "placements": ["tab"],
+      "restore": "restorable",
+      "requiredPermissions": ["sol.workspace"]
     }
   ]
 }

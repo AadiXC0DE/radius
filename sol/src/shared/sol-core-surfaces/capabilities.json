@@ -211,8 +211,17 @@
         "projectGit.createAndCheckoutBranch",
         "projectGit.commitAndCheckoutBranch"
       ],
+      "projectGitStatus": [
+        "projectGit.status"
+      ],
       "projectGitTelemetry": [
         "projectGit.reportHeightTrace"
+      ],
+      "projectSettings": [
+        "projectSettings.get",
+        "projectSettings.updateLocal",
+        "projectSettings.resetLocal",
+        "projectSettings.openFile"
       ],
       "debugLog": [
         "debugLog.record"
@@ -221,6 +230,7 @@
         "terminal.start",
         "terminal.write",
         "terminal.resize",
+        "terminal.runProjectScript",
         "terminal.stop",
         "terminal.stopSession",
         "terminal.list"
@@ -272,6 +282,9 @@
       ],
       "projectGit": [
         "projectGit.onChanged"
+      ],
+      "projectSettings": [
+        "projectSettings.onChanged"
       ],
       "terminal": [
         "terminal.onData",
@@ -361,6 +374,7 @@
         "agent",
         "chat",
         "terminal",
+        "projectSettings",
         "skills"
       ],
       "subscriptionGroups": [
@@ -374,6 +388,7 @@
         "agent",
         "chat",
         "terminal",
+        "projectSettings",
         "skills"
       ]
     },
@@ -395,14 +410,16 @@
         "tabsRead",
         "windowsMutate",
         "windowsRead",
-        "terminal"
+        "terminal",
+        "projectSettings"
       ],
       "subscriptionGroups": [
         "runtime",
         "permissions",
         "tabs",
         "windows",
-        "terminal"
+        "terminal",
+        "projectSettings"
       ]
     },
     "diffs": {
@@ -466,6 +483,29 @@
         "permissions",
         "tabs",
         "windows"
+      ]
+    },
+    "project-settings": {
+      "pageChannelGroups": [
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "projectGitStatus",
+        "projectSettings",
+        "settings"
+      ],
+      "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "projectSettings",
+        "settings"
       ]
     }
   }

@@ -86,6 +86,7 @@ function TerminalPage() {
     getTerminalContainerRef,
     interruptTerminalInstance,
     pasteIntoTerminalInstance,
+    runProjectScriptInTerminal,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
@@ -216,6 +217,11 @@ function TerminalPage() {
         onMinimizeTerminal={() => {}}
         onNewTerminal={handleNewTerminal}
         onOpenTerminalInSplit={() => {}}
+        onRunProjectScript={(request) => {
+          void runProjectScriptInTerminal(request, activeInstanceId).catch((error: unknown) => {
+            console.warn('[terminal] failed to run project script:', error)
+          })
+        }}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}
@@ -229,6 +235,7 @@ function TerminalPage() {
         tabOrderKey={tabOrderKey}
         tabs={tabs}
         title={title}
+        projectPath={payload.projectPath}
       />
       <TerminalViewport
         activeInstanceId={activeInstanceId}

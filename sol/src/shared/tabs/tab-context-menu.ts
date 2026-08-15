@@ -50,6 +50,7 @@ export type TabContextMenuAction =
   | 'delete-group'
   | 'create-worktree'
   | 'delete-worktree'
+  | 'open-project-settings'
   | 'toggle-section-collapsed'
   | 'close-project-section'
 

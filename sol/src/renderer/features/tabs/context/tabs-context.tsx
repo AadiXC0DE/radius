@@ -1050,7 +1050,7 @@ interface TabsContextProps {
     tabIndex?: number,
     options?: { pinned?: boolean },
   ) => void
-  addTabToGroupRight: (groupId: string) => Promise<number | null>
+  addTabToGroupRight: (groupId: string, url?: string) => Promise<number | null>
   attachProjectToBrowserTabAndGroup: (
     browserTabId: number,
     projectPath: string,
@@ -2072,7 +2072,12 @@ export function TabsContextProvider({
     return runtime.addTabToRight(tabId)
   }, [runtime])
 
-  const addTabToGroupRight = React.useCallback(async (groupId: string) => {
+  const addTabToGroupRight = React.useCallback(async (groupId: string, url?: string) => {
+    if (url) {
+      const tabId = await runtime.addTabToGroupRight(groupId, url)
+      if (tabId !== null) removeBrowserTab(tabId)
+      return tabId
+    }
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
     if (group?.projectId) {
       const project = projectsById[group.projectId]
@@ -2082,7 +2087,7 @@ export function TabsContextProvider({
     }
     const tabId = await runtime.addTabToGroupRight(groupId)
     return tabId
-  }, [openWorkspaceTab, projectsById, runtime])
+  }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
   const addTabInActiveGroup = React.useCallback(async () => {
     if (activeTabGroup) {

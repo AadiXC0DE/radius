@@ -6,6 +6,7 @@ import test from 'node:test'
 import {
   TerminalCommandOscTracker,
   TerminalCwdOscTracker,
+  TerminalProjectScriptOscTracker,
   TerminalTitleOscTracker,
 } from '../../src/main/lib/terminal/terminal-cwd-integration.ts'
 
@@ -210,7 +211,7 @@ test('terminal session tracks shell cwd from OSC 7 state reports', async () => {
   )
   assert.match(
     source,
-    /removeSetupOutput\(dataWithoutCommandOsc\)/,
+    /removeSetupOutput\(dataWithoutProjectScriptOsc\)/,
     'startup integration output should be filtered before replay and broadcast',
   )
 })
@@ -257,7 +258,7 @@ test('terminal session tracks the foreground command name and OSC title', async 
 
   assert.match(
     source,
-    /titleOscTracker\.consume\(dataWithoutCommandOsc[\s\S]*updateTitle\(title\)/,
+    /titleOscTracker\.consume\(dataWithoutProjectScriptOsc[\s\S]*updateTitle\(title\)/,
     'terminal session should track OSC 0/2 titles from PTY data',
   )
   assert.match(
@@ -297,4 +298,20 @@ test('terminal toggle shortcut is registered', async () => {
 
   assert.match(source, /'terminal\.toggle'/)
   assert.match(source, /accelerator: 'Control\+`'/)
+})
+
+test('project script completion markers are stripped and survive split chunks', () => {
+  const completions: Array<[string, number]> = []
+  const tracker = new TerminalProjectScriptOscTracker()
+  assert.equal(
+    tracker.consume('setup output\n\x1b]777;sol-project-script:run-123:', (id, code) => {
+      completions.push([id, code])
+    }),
+    'setup output\n',
+  )
+  assert.equal(
+    tracker.consume('17\x07prompt', (id, code) => completions.push([id, code])),
+    'prompt',
+  )
+  assert.deepEqual(completions, [['run-123', 17]])
 })

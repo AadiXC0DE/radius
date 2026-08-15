@@ -4,7 +4,37 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { openProjectGitFileWithDependencies } from '../../src/main/lib/project-git/open-project-git-file.ts'
+import {
+  listAvailableProjectGitOpenFileAppsWithDependencies,
+  openProjectGitFileWithDependencies,
+} from '../../src/main/lib/project-git/open-project-git-file.ts'
+
+test('listAvailableProjectGitOpenFileAppsWithDependencies only returns installed macOS apps', () => {
+  const calls: string[][] = []
+  const available = listAvailableProjectGitOpenFileAppsWithDependencies({
+    platform: 'darwin',
+    execFileSync: (_command, args) => {
+      calls.push(args)
+      if (args[1] !== 'Cursor' && args[1] !== 'Finder') throw new Error('Application not found')
+      return Buffer.from('')
+    },
+  })
+
+  assert.deepEqual(available, ['cursor', 'finder', 'system'])
+  assert.deepEqual(calls[0], ['-Ra', 'Cursor'])
+  assert.deepEqual(calls.at(-1), ['-Ra', 'Finder'])
+})
+
+test('listAvailableProjectGitOpenFileAppsWithDependencies only exposes the system opener off macOS', () => {
+  const available = listAvailableProjectGitOpenFileAppsWithDependencies({
+    platform: 'linux',
+    execFileSync: () => {
+      throw new Error('application discovery should not run')
+    },
+  })
+
+  assert.deepEqual(available, ['system'])
+})
 
 test('openProjectGitFileWithDependencies opens the project root and file with the configured macOS editor app', async () => {
   const project = createOpenFileProject()

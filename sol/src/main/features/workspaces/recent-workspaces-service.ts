@@ -216,6 +216,7 @@ function toRecentWorkspaceRecord(workspace: BrowserShellWorkspaceRecord): Browse
       ? { branch: workspace.worktree.branch?.trim() || null }
       : {}),
     ...(workspace.sourceProjectPath ? { sourceProjectPath: workspace.sourceProjectPath } : {}),
+    ...(workspace.worktree?.setup ? { setupStatus: workspace.worktree.setup.status } : {}),
     ...(workspace.worktree?.origin ? { worktreeOrigin: workspace.worktree.origin } : {}),
   }
 }

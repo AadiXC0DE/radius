@@ -33,6 +33,7 @@ const workspaceMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('workspa
 const fsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('fs'))
 const agentMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('agent'))
 const projectGitMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('projectGit'))
+const projectSettingsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('projectSettings'))
 const debugLogMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('debugLog'))
 const terminalMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('terminal'))
 const skillsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('skills'))
@@ -47,6 +48,7 @@ const commandsSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPath
 const workspaceSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('workspace'))
 const agentSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('agent'))
 const projectGitSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('projectGit'))
+const projectSettingsSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('projectSettings'))
 const terminalSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('terminal'))
 const settingsSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('settings'))
 const skillsSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('skills'))
@@ -773,6 +775,12 @@ export async function invokeSolCoreBrowserShellPath(
     if (typeof handler !== 'function') throw new Error(`projectGit method unavailable: ${method}`)
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
   }
+  if (projectSettingsMethodPaths.has(path)) {
+    const method = path.slice('projectSettings.'.length) as keyof typeof browserShell.projectSettings
+    const handler = browserShell.projectSettings[method]
+    if (typeof handler !== 'function') throw new Error(`projectSettings method unavailable: ${method}`)
+    return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
+  }
   if (terminalMethodPaths.has(path)) {
     const method = path.slice('terminal.'.length) as keyof typeof browserShell.terminal
     const handler = browserShell.terminal[method]
@@ -883,6 +891,9 @@ export function subscribeSolCoreBrowserShellPath(
   }
   if (projectGitSubscriptionPaths.has(path)) {
     return window.browserShell.projectGit.onChanged((payload) => emit(payload))
+  }
+  if (projectSettingsSubscriptionPaths.has(path)) {
+    return window.browserShell.projectSettings.onChanged((payload) => emit(payload))
   }
   if (terminalSubscriptionPaths.has(path)) {
     const terminalId = toStringValue(args[0])

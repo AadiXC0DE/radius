@@ -38,6 +38,7 @@ export type StartHostedPiTurnOptions = {
   chatId: string
   conversationId: string
   cwd: string
+  environment?: Record<string, string>
   runId: string
   modelId: string
   selectedModel: ParsedPiRuntimeModel

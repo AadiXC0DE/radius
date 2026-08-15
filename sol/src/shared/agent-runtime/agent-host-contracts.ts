@@ -73,6 +73,7 @@ export type SolAgentHostClientMessage =
       chatId: string
       conversationId: string
       cwd: string
+      environment?: SolAgentHostEnv
       runId: string
       modelId: string
       selectedModel: ParsedPiRuntimeModel

@@ -74,6 +74,7 @@ interface RunOptions {
   requestId: string
   chatId: string
   cwd: string
+  environment?: Record<string, string>
   request: BrowserShellChatStartRequest
   runId?: string
   sink: PiChatSink
@@ -282,6 +283,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       chatId,
       conversationId: request.conversationId,
       cwd,
+      environment: opts.environment,
       runId,
       modelId,
       selectedModel,

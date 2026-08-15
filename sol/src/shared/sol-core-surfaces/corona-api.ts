@@ -388,11 +388,27 @@ export const CORONA_DOMAIN_REGISTRY = {
       onChanged: 'projectGit.onChanged',
     },
   },
+  projectSettings: {
+    state: {
+      getSnapshot: 'projectSettings.get',
+      subscribe: 'projectSettings.onChanged',
+    },
+    actions: {
+      get: 'projectSettings.get',
+      updateLocal: 'projectSettings.updateLocal',
+      resetLocal: 'projectSettings.resetLocal',
+      openFile: 'projectSettings.openFile',
+    },
+    subscriptions: {
+      onChanged: 'projectSettings.onChanged',
+    },
+  },
   terminal: {
     actions: {
       start: 'terminal.start',
       write: 'terminal.write',
       resize: 'terminal.resize',
+      runProjectScript: 'terminal.runProjectScript',
       stop: 'terminal.stop',
       stopSession: 'terminal.stopSession',
       list: 'terminal.list',

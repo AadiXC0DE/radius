@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 const MAX_CWD_OSC_BUFFER_CHARS = 4_096
 const MAX_COMMAND_OSC_BUFFER_CHARS = 512
 const MAX_TITLE_OSC_BUFFER_CHARS = 1_024
+const MAX_PROJECT_SCRIPT_OSC_BUFFER_CHARS = 1_024
 const CWD_INTEGRATION_READY_PRINTF = "printf '\\033]777;sol-cwd-ready\\007'"
 const OSC_ESCAPE = '\\x1b'
 const OSC_BEL = '\\x07'
@@ -16,6 +17,11 @@ const COMMAND_OSC_PATTERN = new RegExp(
 )
 const TITLE_OSC_PATTERN = new RegExp(
   `${OSC_ESCAPE}\\][02];([^${OSC_BEL}${OSC_ESCAPE}]*)${OSC_TERMINATOR_PATTERN.source}`,
+  'g',
+)
+const PROJECT_SCRIPT_OSC_PREFIX = '\x1b]777;sol-project-script:'
+const PROJECT_SCRIPT_OSC_PATTERN = new RegExp(
+  `${OSC_ESCAPE}\\]777;sol-project-script:([a-zA-Z0-9-]+):(-?\\d+)${OSC_TERMINATOR_PATTERN.source}`,
   'g',
 )
 
@@ -157,6 +163,36 @@ export class TerminalTitleOscTracker {
     } else {
       this.buffer = ''
     }
+  }
+}
+
+export class TerminalProjectScriptOscTracker {
+  private buffer = ''
+
+  consume(data: string, onComplete: (commandId: string, exitCode: number) => void): string {
+    const input = `${this.buffer}${data}`
+    this.buffer = ''
+    PROJECT_SCRIPT_OSC_PATTERN.lastIndex = 0
+
+    let visibleData = ''
+    let lastMatchEnd = 0
+    let match: RegExpExecArray | null
+    while ((match = PROJECT_SCRIPT_OSC_PATTERN.exec(input))) {
+      visibleData += input.slice(lastMatchEnd, match.index)
+      lastMatchEnd = PROJECT_SCRIPT_OSC_PATTERN.lastIndex
+      onComplete(match[1], Number.parseInt(match[2], 10))
+    }
+    visibleData += input.slice(lastMatchEnd)
+
+    const partialStart = visibleData.lastIndexOf(PROJECT_SCRIPT_OSC_PREFIX)
+    if (partialStart >= 0 && !OSC_TERMINATOR_PATTERN.test(visibleData.slice(partialStart))) {
+      this.buffer = visibleData.slice(
+        partialStart,
+        partialStart + MAX_PROJECT_SCRIPT_OSC_BUFFER_CHARS,
+      )
+      visibleData = visibleData.slice(0, partialStart)
+    }
+    return visibleData
   }
 }
 

@@ -31,7 +31,6 @@ import {
   deleteSolWorktree,
   listSolWorktrees,
   renameSolWorktree,
-  startDeletingSolWorktree,
 } from './worktree-service'
 
 export function registerWorktreeHandlers(): void {
@@ -104,26 +103,11 @@ export function registerWorktreeHandlers(): void {
         return { success: false, error: 'Delete cancelled.', errorType: 'cancelled' }
       }
 
-      const deletion = startDeletingSolWorktree(request)
-      if (!deletion.response.success) {
-        await showNativeWorktreeDeleteError(parent, deletion.response)
+      const response = await deleteSolWorktree(request)
+      if (!response.success) {
+        await showNativeWorktreeDeleteError(parent, response)
       }
-      if (deletion.response.success && deletion.completion) {
-        void deletion.completion.then(async (response) => {
-          if (!response.success) {
-            const liveParent = parent && !parent.isDestroyed() ? parent : undefined
-            await showNativeWorktreeDeleteError(liveParent, response)
-          }
-        }).catch(async (error: unknown) => {
-          const liveParent = parent && !parent.isDestroyed() ? parent : undefined
-          await showNativeWorktreeDeleteError(liveParent, {
-            success: false,
-            error: error instanceof Error ? error.message : String(error),
-            errorType: 'git-command-failed',
-          })
-        })
-      }
-      return deletion.response
+      return response
     },
   )
 }

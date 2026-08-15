@@ -241,6 +241,81 @@ test('default creation uses HEAD and does not copy dirty source state', async ()
   })
 })
 
+test('project settings select ignored files, base ref, and setup lifecycle state', async () => {
+  await withSolHome('project-settings', async () => {
+    const repoPath = createRepo('project-settings')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      writeRepoFile(repoPath, '.gitignore', '.env.local\n.sol/settings.local.toml\n')
+      writeRepoFile(repoPath, '.sol/settings.toml', [
+        'version = 1',
+        '',
+        '[files]',
+        'include = [".env.local"]',
+        '',
+        '[git]',
+        'base_ref = "HEAD"',
+        'remote = "origin"',
+        'push_auto_setup_remote = true',
+        '',
+        '[scripts]',
+        'setup = "pnpm install"',
+        '',
+      ].join('\n'))
+      commitAll(repoPath, 'initial commit')
+      writeRepoFile(repoPath, '.env.local', 'TOKEN=local-only\n')
+      writeRepoFile(repoPath, '.sol/settings.local.toml', 'version = 1\n')
+
+      const response = await createSolWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Configured Worktree',
+      })
+      assert.equal(response.success, true)
+      if (!response.success) return
+
+      assert.equal(response.workspace.worktree?.startingRef, 'HEAD')
+      assert.equal(response.workspace.worktree?.setup?.status, 'pending')
+      assert.equal(
+        readFileSync(path.join(response.workspace.rootPath, '.env.local'), 'utf8'),
+        'TOKEN=local-only\n',
+      )
+      assert.equal(existsSync(path.join(response.workspace.rootPath, '.sol/settings.local.toml')), false)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('a failing archive script blocks worktree deletion', async () => {
+  await withSolHome('archive-script', async () => {
+    const repoPath = createRepo('archive-script')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      writeRepoFile(repoPath, '.sol/settings.toml', [
+        'version = 1',
+        '[scripts]',
+        'archive = "printf attempted > archive-attempted; exit 23"',
+        '',
+      ].join('\n'))
+      commitAll(repoPath, 'initial commit')
+      const created = await createSolWorktree({ sourceProjectPath: repoPath, label: 'Archive Failure' })
+      assert.equal(created.success, true)
+      if (!created.success) return
+
+      const deleted = await deleteSolWorktree({ workspaceId: created.workspace.id })
+      assert.equal(deleted.success, false)
+      assert.equal(existsSync(created.workspace.rootPath), true)
+      assert.equal(existsSync(path.join(created.workspace.rootPath, 'archive-attempted')), true)
+      assert.equal(
+        listSolWorktrees().worktrees.find((record) => record.id === created.workspace.id)?.worktree?.status,
+        'failed',
+      )
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
 test('lowercase head starting refs are normalized to HEAD', async () => {
   await withSolHome('lower-head', async () => {
     const repoPath = createRepo('lower-head')

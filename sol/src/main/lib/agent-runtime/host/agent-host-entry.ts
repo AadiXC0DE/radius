@@ -194,6 +194,13 @@ function getSkillPathsKey(pi: SolAgentHostPiConfig): string {
   return (pi.skillPaths ?? []).join('\0')
 }
 
+function getEnvironmentKey(environment?: Record<string, string | undefined>): string {
+  const serialized = JSON.stringify(
+    Object.entries(environment ?? {}).sort(([left], [right]) => left.localeCompare(right)),
+  )
+  return createHash('sha256').update(serialized).digest('hex')
+}
+
 type PiSessionMode = 'persistent' | 'ephemeral'
 
 // Written once per agent-host lifetime; every Pi child --requires it so a
@@ -779,6 +786,7 @@ async function createPiSession(
   skillPathsKey: string,
   pi: SolAgentHostPiConfig,
   sessionMode: PiSessionMode,
+  environment?: Record<string, string | undefined>,
 ): Promise<PiSession> {
   const sessionDir = sessionDirFor(pi.sessionsRoot, key)
   await mkdir(sessionDir, { recursive: true })
@@ -788,6 +796,7 @@ async function createPiSession(
     cwd,
     env: {
       ...pi.env,
+      ...environment,
       INSPECTOR_PI_RUNTIME_OPTIONS_FILE: runtimeOptionsPath,
     },
     stdio: 'pipe',
@@ -816,9 +825,10 @@ async function getOrCreatePiSession(
   chatId: string,
   pi: SolAgentHostPiConfig,
   sessionMode: PiSessionMode = 'persistent',
+  environment?: Record<string, string | undefined>,
 ): Promise<PiSession> {
   const key = getSessionKey(cwd, chatId)
-  const skillPathsKey = getSkillPathsKey(pi)
+  const skillPathsKey = `${getSkillPathsKey(pi)}\0${getEnvironmentKey(environment)}`
   // Serialize creation per key: concurrent callers (turn, prewarm, title) used to
   // each spawn a child, leaking processes and splitting one chat across multiple
   // session files.
@@ -833,7 +843,7 @@ async function getOrCreatePiSession(
       if (existing.skillPathsKey === skillPathsKey) return existing
       resetPiSession(existing)
     }
-    const creation = createPiSession(cwd, key, skillPathsKey, pi, sessionMode)
+    const creation = createPiSession(cwd, key, skillPathsKey, pi, sessionMode, environment)
     piSessionCreations.set(key, creation)
     try {
       return await creation
@@ -926,7 +936,13 @@ async function startPiTurn(
   let run: PiRun | undefined
 
   try {
-    session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
+    session = await getOrCreatePiSession(
+      message.cwd,
+      message.chatId,
+      message.pi,
+      'persistent',
+      message.environment,
+    )
     let activeSession = session
     if (
       activeSession.currentRun &&
@@ -944,7 +960,13 @@ async function startPiTurn(
         activeRuns.delete(activeSession.currentRun.requestId)
         resetPiSession(activeSession)
       }
-      session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
+      session = await getOrCreatePiSession(
+        message.cwd,
+        message.chatId,
+        message.pi,
+        'persistent',
+        message.environment,
+      )
       activeSession = session
     }
 

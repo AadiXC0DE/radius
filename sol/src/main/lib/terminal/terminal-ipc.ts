@@ -7,6 +7,7 @@ import {
   TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
+  TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
   TERMINAL_STOP_SESSION_CHANNEL,
@@ -15,6 +16,7 @@ import {
   type BrowserShellTerminalActionResponse,
   type BrowserShellTerminalListRequest,
   type BrowserShellTerminalResizeRequest,
+  type BrowserShellTerminalRunProjectScriptRequest,
   type BrowserShellTerminalSnapshot,
   type BrowserShellTerminalStartRequest,
   type BrowserShellTerminalStartResponse,
@@ -70,6 +72,11 @@ export function registerTerminalHandlers(): void {
     TERMINAL_RESIZE_CHANNEL,
     (_event, request: BrowserShellTerminalResizeRequest): BrowserShellTerminalActionResponse =>
       browserShellTerminalService.resize(request),
+  )
+  ipcMain.handle(
+    TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,
+    (_event, request: BrowserShellTerminalRunProjectScriptRequest): BrowserShellTerminalActionResponse =>
+      browserShellTerminalService.runProjectScript(request),
   )
   ipcMain.handle(
     TERMINAL_STOP_CHANNEL,

@@ -6,6 +6,7 @@ import {
 } from '../../src/shared/chat/chat-url.ts'
 import {
   buildSolCoreProjectGitDiffPageUrl,
+  buildSolCoreProjectSettingsPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
 import {
   buildTabHoverCardPreviewItems,
@@ -178,6 +179,22 @@ test('buildTabHoverCardPreviewItems omits ordinary single tabs', () => {
     buildTabHoverCardPreviewItems([{ title: 'Example', url: 'https://example.com/' }]),
     undefined,
   )
+})
+
+test('buildTabHoverCardPreviewItems describes project settings with the project name', () => {
+  const url = buildSolCoreProjectSettingsPageUrl({
+    projectPath: '/Users/alice/work/inspector-monorepo',
+    projectLabel: 'inspector-monorepo',
+  })
+
+  assert.deepEqual(buildTabHoverCardPreviewItems([{
+    title: 'Project Settings',
+    url,
+  }]), [{
+    title: 'Project Settings',
+    url,
+    host: 'inspector-monorepo',
+  }])
 })
 
 test('buildChatHoverPreviewText prefers live tool calls while streaming', () => {

@@ -10,6 +10,7 @@ import type {
   TerminalTab,
   TerminalTabDragVisual,
 } from './terminal-types'
+import type { ProjectSettingsState } from '@shared/project-settings/contracts'
 
 interface TerminalTabsHeaderProps {
   activeInstanceId: string
@@ -21,6 +22,7 @@ interface TerminalTabsHeaderProps {
   onMinimizeTerminal: () => void
   onNewTerminal: () => void
   onOpenTerminalInSplit: (instanceId: string) => void
+  onRunProjectScript?: (request: { kind: 'setup' | 'run'; scriptId?: string }) => void
   onSelectTerminal: (instanceId: string) => void
   onTabPointerCancel: () => void
   onTabPointerDown: (tab: TerminalTab, event: React.PointerEvent<HTMLDivElement>) => void
@@ -34,6 +36,7 @@ interface TerminalTabsHeaderProps {
   tabOrderKey: string
   tabs: readonly TerminalTab[]
   title: string
+  projectPath?: string | null
 }
 
 export function TerminalTabsHeader({
@@ -46,6 +49,7 @@ export function TerminalTabsHeader({
   onMinimizeTerminal,
   onNewTerminal,
   onOpenTerminalInSplit,
+  onRunProjectScript,
   onSelectTerminal,
   onTabPointerCancel,
   onTabPointerDown,
@@ -59,8 +63,34 @@ export function TerminalTabsHeader({
   tabOrderKey,
   tabs,
   title,
+  projectPath,
 }: TerminalTabsHeaderProps) {
   const showActions = showFullscreenButton || showSplitButton || showMinimizeButton
+  const [projectScripts, setProjectScripts] = React.useState<ProjectSettingsState['scripts'] | null>(null)
+
+  React.useEffect(() => {
+    const normalizedProjectPath = projectPath?.trim()
+    if (!normalizedProjectPath || !onRunProjectScript) {
+      setProjectScripts(null)
+      return undefined
+    }
+    let disposed = false
+    const load = () => {
+      void window.browserShell.projectSettings.get({ projectPath: normalizedProjectPath }).then((response) => {
+        if (!disposed && response.success) setProjectScripts(response.snapshot.effective.scripts)
+      })
+    }
+    load()
+    const unsubscribe = window.browserShell.projectSettings.onChanged(() => load())
+    return () => {
+      disposed = true
+      unsubscribe()
+    }
+  }, [onRunProjectScript, projectPath])
+
+  const hasProjectScripts = Boolean(
+    projectScripts?.setup.trim() || projectScripts?.runScripts.length,
+  )
 
   return (
     <header className="flex h-10 shrink-0 items-center gap-1.5 bg-white px-1.5 dark:bg-neutral-950">
@@ -96,6 +126,24 @@ export function TerminalTabsHeader({
           <Plus className="size-4" />
         </button>
       </Tooltip>
+      {hasProjectScripts ? (
+        <select
+          aria-label="Run project script"
+          className="h-7 max-w-32 shrink-0 rounded-md border border-neutral-200 bg-white px-2 text-xs text-neutral-600 outline-none hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-900"
+          value=""
+          onChange={(event) => {
+            const value = event.currentTarget.value
+            if (value === 'setup') onRunProjectScript?.({ kind: 'setup' })
+            else if (value.startsWith('run:')) onRunProjectScript?.({ kind: 'run', scriptId: value.slice(4) })
+          }}
+        >
+          <option value="" disabled>Run…</option>
+          {projectScripts?.setup.trim() ? <option value="setup">Setup</option> : null}
+          {projectScripts?.runScripts.map((script) => (
+            <option key={script.id} value={`run:${script.id}`}>{script.name}</option>
+          ))}
+        </select>
+      ) : null}
       {showActions ? (
         <div className="ml-auto flex items-center gap-1">
           {showFullscreenButton ? (

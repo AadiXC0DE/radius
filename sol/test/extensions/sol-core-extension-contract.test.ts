@@ -45,10 +45,12 @@ import {
   buildProjectGitDiffPageUrl,
   buildSolCoreFileViewerPageUrl,
   buildSolCoreProjectGitDiffPageUrl,
+  buildSolCoreProjectSettingsPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
   parseFileViewerPageUrl,
   parseLocalFileReferenceUrl,
   parseProjectGitDiffPageUrl,
+  parseProjectSettingsPageUrl,
   parseTerminalPopoutPageUrl,
 } from '../../src/shared/internal-pages/urls'
 import { buildSolCoreChatPageUrl, parseChatPageUrl } from '../../src/shared/chat/chat-url'
@@ -222,10 +224,13 @@ test('Sol core extension manifest declares stable identity and surface metadata'
   assert.equal(SOL_CORE_EXTENSION_NAME, 'Sol Core')
   assert.equal(SOL_CORE_EXTENSION_KIND, 'first-party-sol-core')
   assert.match(SOL_CORE_EXTENSION_PUBLIC_KEY, /^MIIBIjANBgkqh/)
-  assert.deepEqual(Object.keys(SOL_CORE_SURFACE_PATHS).sort(), ['chat', 'diffs', 'files', 'newtab', 'terminal'])
+  assert.deepEqual(
+    Object.keys(SOL_CORE_SURFACE_PATHS).sort(),
+    ['chat', 'diffs', 'files', 'newtab', 'project-settings', 'terminal'],
+  )
   assert.deepEqual(
     SOL_CORE_SURFACES.map((surface) => surface.sourcePage),
-    ['chat', 'newtab', 'terminal', 'diffs', 'files'],
+    ['chat', 'newtab', 'terminal', 'diffs', 'files', 'project-settings'],
   )
   assert.equal(manifest.schemaVersion, 1)
   assert.deepEqual(manifest.permissions, ['sol.chat', 'sol.terminal', 'sol.diffs', 'sol.files', 'sol.workspace'])
@@ -234,11 +239,13 @@ test('Sol core extension manifest declares stable identity and surface metadata'
   assert.deepEqual(manifest.surfaces.terminal.requiredPermissions, ['sol.terminal', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.diffs.requiredPermissions, ['sol.diffs', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.files.requiredPermissions, ['sol.files', 'sol.workspace'])
+  assert.deepEqual(manifest.surfaces['project-settings'].requiredPermissions, ['sol.workspace'])
   assert.equal(manifest.surfaces.chat.path, 'pages/chat/index.html')
   assert.equal(manifest.surfaces.newtab.path, 'pages/newtab/index.html')
   assert.equal(manifest.surfaces.terminal.path, 'pages/terminal/index.html')
   assert.equal(manifest.surfaces.diffs.path, 'pages/diffs/index.html')
   assert.equal(manifest.surfaces.files.path, 'pages/files/index.html')
+  assert.equal(manifest.surfaces['project-settings'].path, 'pages/project-settings/index.html')
 
   assert.match(buildScriptSource, /src',\s*'shared',\s*'sol-core-surfaces',\s*'surfaces\.json'/)
   assert.match(buildScriptSource, /SOL_CORE_EXTENSION_NAME = solCoreSurfacesConfig\.extension\.name/)
@@ -403,6 +410,7 @@ test('Sol core surface registry includes first-party tab surfaces', () => {
   assert.equal(isSolCoreSurfaceName('terminal'), true)
   assert.equal(isSolCoreSurfaceName('diffs'), true)
   assert.equal(isSolCoreSurfaceName('files'), true)
+  assert.equal(isSolCoreSurfaceName('project-settings'), true)
   assert.equal(isSolCoreSurfaceName('downloads'), false)
   assert.equal(
     buildSolCoreExtensionSurfaceUrl('diffs', {
@@ -420,7 +428,7 @@ test('Sol core surface registry includes first-party tab surfaces', () => {
   assert.equal(buildSolCoreSurfaceUrl('downloads'), null)
 })
 
-test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () => {
+test('Sol core surface URLs round-trip chat, terminal, diffs, and project settings payloads', () => {
   const chatUrl = buildSolCoreChatPageUrl('chat:abc')
   assert.equal(
     chatUrl,
@@ -497,6 +505,18 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
       column: null,
     },
   )
+
+  const projectSettingsUrl = buildSolCoreProjectSettingsPageUrl({
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    section: 'scripts',
+  })
+  assert.deepEqual(parseProjectSettingsPageUrl(projectSettingsUrl), {
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    section: 'scripts',
+  })
+  assert.equal(parseSolCoreExtensionSurfaceUrl(projectSettingsUrl)?.surfaceName, 'project-settings')
 })
 
 test('project git diff URLs can carry fallback last-turn files', () => {
@@ -656,6 +676,14 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('files', 'credentials.getSuggestions', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('files', 'tabs.onChanged', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('files', 'projectGit.onChanged', 'subscription'), false)
+
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('project-settings', 'runtime.getContext', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('project-settings', 'capabilities.require', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('project-settings', 'permissions.query', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('project-settings', 'tabs.list', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('project-settings', 'projectGit.status', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('project-settings', 'settings.getPreferences', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('project-settings', 'settings.onPreferencesUpdated', 'subscription'), true)
 
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'downloads.list', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'downloads.onUpdated', 'subscription'), false)

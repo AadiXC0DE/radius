@@ -745,6 +745,21 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       client.subscribe('projectGit.onChanged', [], callback),
   }
 
+  const projectSettingsState = createSnapshotState(
+    () => Promise.resolve({}),
+    (callback: (snapshot: unknown) => void) => client.subscribe('projectSettings.onChanged', [], callback),
+  )
+
+  const projectSettings = {
+    ...projectSettingsState,
+    get: (request: unknown) => requestOne(client, 'projectSettings.get', request),
+    updateLocal: (request: unknown) => requestOne(client, 'projectSettings.updateLocal', request),
+    resetLocal: (request: unknown) => requestOne(client, 'projectSettings.resetLocal', request),
+    openFile: (request: unknown) => requestOne(client, 'projectSettings.openFile', request),
+    onChanged: (callback: (payload: unknown) => void) =>
+      client.subscribe('projectSettings.onChanged', [], callback),
+  }
+
   const terminalState = createSnapshotState(
     () => requestOne(client, 'terminal.list'),
     () => () => {},
@@ -755,6 +770,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     start: (request: unknown) => requestOne(client, 'terminal.start', request),
     write: (request: unknown) => requestOne(client, 'terminal.write', request),
     resize: (request: unknown) => requestOne(client, 'terminal.resize', request),
+    runProjectScript: (request: unknown) => requestOne(client, 'terminal.runProjectScript', request),
     stop: (request: unknown) => requestOne(client, 'terminal.stop', request),
     stopSession: (request: unknown) => requestOne(client, 'terminal.stopSession', request),
     list: (request?: unknown) => requestOne(client, 'terminal.list', request),
@@ -889,6 +905,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     fs,
     agent,
     projectGit,
+    projectSettings,
     diffs: projectGit,
     terminal,
     settings: settingsApi,
@@ -925,6 +942,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     listWorkspaceFiles: existingBrowserShell.listWorkspaceFiles ?? ((request: unknown) => requestOne(client, 'fs.list', request)),
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? projectGit,
+    projectSettings: existingBrowserShell.projectSettings ?? projectSettings,
     // Prefer the direct contentview preload terminal bridge when it exists.
     // Main fans terminal events out to contentview WebContents, so direct
     // listeners survive host-renderer subscription churn in fullscreen tabs.

@@ -3,9 +3,10 @@ import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import process from 'node:process'
 
-import type {
-  ProjectGitOpenFileExternalApp,
-  ProjectGitOpenFileResponse,
+import {
+  PROJECT_GIT_OPEN_FILE_APP_OPTIONS,
+  type ProjectGitOpenFileExternalApp,
+  type ProjectGitOpenFileResponse,
 } from '@shared/project-git/contracts'
 
 const EXTERNAL_APP_CONFIG: Record<ProjectGitOpenFileExternalApp, { label: string, macAppName: string }> = {
@@ -62,6 +63,36 @@ export interface OpenProjectGitFileOptions {
   platform?: NodeJS.Platform
   execFileSync?: (file: string, args: string[], options: { stdio: 'ignore' }) => unknown
   openPath: (targetPath: string) => Promise<string>
+}
+
+export interface ListAvailableProjectGitOpenFileAppsOptions {
+  platform?: NodeJS.Platform
+  execFileSync?: (file: string, args: string[], options: { stdio: 'ignore' }) => unknown
+}
+
+let cachedAvailableApps: ProjectGitOpenFileExternalApp[] | undefined
+
+export function listAvailableProjectGitOpenFileAppsWithDependencies(
+  options: ListAvailableProjectGitOpenFileAppsOptions = {},
+): ProjectGitOpenFileExternalApp[] {
+  const platform = options.platform ?? process.platform
+  if (platform !== 'darwin') return ['system']
+
+  const resolveApplication = options.execFileSync ?? execFileSync
+  return PROJECT_GIT_OPEN_FILE_APP_OPTIONS.flatMap(({ id }) => {
+    if (id === 'system') return [id]
+    try {
+      resolveApplication('open', ['-Ra', EXTERNAL_APP_CONFIG[id].macAppName], { stdio: 'ignore' })
+      return [id]
+    } catch {
+      return []
+    }
+  })
+}
+
+export function listAvailableProjectGitOpenFileApps(): ProjectGitOpenFileExternalApp[] {
+  cachedAvailableApps ??= listAvailableProjectGitOpenFileAppsWithDependencies()
+  return [...cachedAvailableApps]
 }
 
 function isDirectory(path: string): boolean {

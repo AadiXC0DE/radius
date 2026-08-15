@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   buildSolCoreFileViewerPageUrl,
   buildSolCoreProjectGitDiffPageUrl,
+  buildSolCoreProjectSettingsPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
   CHROME_DOWNLOADS_URL,
   DOWNLOADS_URL,
@@ -107,6 +108,10 @@ test('Sol Core surface aliases execute as WebUI resource pages and display as so
     filePath: '/repo/app/page.jsx',
     line: 7,
   })
+  const projectSettingsUrl = buildSolCoreProjectSettingsPageUrl({
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+  })
 
   assert.equal(resolveInternalPageAlias('sol://chat/?id=chat%3Aabc'), chatUrl)
   assert.equal(resolveInternalPageAlias('browser-shell://chat/?id=chat%3Aabc'), chatUrl)
@@ -129,7 +134,6 @@ test('Sol Core surface aliases execute as WebUI resource pages and display as so
     toUserFacingInternalPageUrl(diffsUrl),
     'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch&baseBranch=release%2Fnext',
   )
-
   assert.equal(
     resolveInternalPageAlias('sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7'),
     filesUrl,
@@ -141,6 +145,14 @@ test('Sol Core surface aliases execute as WebUI resource pages and display as so
   assert.equal(
     toUserFacingInternalPageUrl(filesUrl),
     'sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7',
+  )
+  assert.equal(
+    resolveInternalPageAlias('sol://project-settings/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
+    projectSettingsUrl,
+  )
+  assert.equal(
+    toUserFacingInternalPageUrl(projectSettingsUrl),
+    'sol://project-settings/?projectPath=%2Frepo%2Fapp&projectLabel=App',
   )
 })
 

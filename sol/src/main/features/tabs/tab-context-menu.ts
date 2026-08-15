@@ -115,6 +115,10 @@ export function registerTabContextMenuHandlers(): void {
             click: () => resolveAction('create-worktree'),
           })
           items.push({
+            label: 'Settings',
+            click: () => resolveAction('open-project-settings'),
+          })
+          items.push({
             label: request.sectionCollapsed ? 'Expand Section' : 'Collapse Section',
             click: () => resolveAction('toggle-section-collapsed'),
           })

@@ -640,6 +640,8 @@ import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
 import { setWorktreeMetadataChangeListener } from '@main/features/worktrees/worktree-service'
+import { registerProjectSettingsHandlers } from '@main/features/project-settings/project-settings-ipc'
+import { shutdownProjectSettingsWatchers } from '@main/features/project-settings/project-settings-service'
 import { registerRecentWorkspaceHandlers } from '@main/features/workspaces/recent-workspaces-ipc'
 import { broadcastRecentWorkspacesChanged } from '@main/features/workspaces/recent-workspaces-service'
 import {
@@ -5007,6 +5009,7 @@ app.whenReady().then(async () => {
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()
+  registerProjectSettingsHandlers()
   registerWorktreeHandlers()
   registerRecentWorkspaceHandlers()
   // Re-broadcast recent workspaces whenever a worktree is marked deleting,
@@ -5566,6 +5569,7 @@ async function runAppQuitCleanup(): Promise<void> {
 app.on('before-quit', (event) => {
   appQuitRequested = true
   browserShellTerminalService.stopAll()
+  shutdownProjectSettingsWatchers()
 
   if (appQuitCleanupCompleted) return
   event.preventDefault()

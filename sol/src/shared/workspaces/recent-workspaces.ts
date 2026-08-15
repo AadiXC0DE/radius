@@ -1,5 +1,6 @@
 import type {
   BrowserShellWorktreeOrigin,
+  BrowserShellWorktreeSetupStatus,
   BrowserShellWorkspaceKind,
 } from '@shared/worktrees/contracts'
 
@@ -20,6 +21,7 @@ export interface BrowserShellRecentWorkspaceRecord {
   branch?: string | null
   workspaceId?: string
   sourceProjectPath?: string
+  setupStatus?: BrowserShellWorktreeSetupStatus
   worktreeOrigin?: BrowserShellWorktreeOrigin
 }
 

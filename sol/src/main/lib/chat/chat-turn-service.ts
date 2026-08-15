@@ -1,5 +1,6 @@
 import { app, BrowserWindow, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 
 import {
   agentEventToCanonicalSolEvents,
@@ -53,6 +54,11 @@ import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/claude-code/claude
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
+import {
+  getProjectSettingsEnvironment,
+  getProjectSettingsSnapshot,
+} from '@main/features/project-settings/project-settings-service'
+import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   createBrowserHarnessControlLease,
@@ -1264,6 +1270,7 @@ export class ChatTurnService {
       requestId: request.requestId,
       chatId: request.sessionId,
       cwd,
+      environment: this.projectExecutionEnvironment(cwd),
       request,
       runId: active.runId,
       sink: {
@@ -1333,6 +1340,7 @@ export class ChatTurnService {
       requestId: request.requestId,
       chatId: request.sessionId,
       cwd,
+      environment: this.projectExecutionEnvironment(cwd),
       request,
       runId: active.runId,
       sink: this.buildRuntimeExtensionSink(active, extension.id),
@@ -1346,6 +1354,18 @@ export class ChatTurnService {
       extensionId: extension.id,
       stillActive: this.activeByTurnId.has(active.turnId),
     })
+  }
+
+  private projectExecutionEnvironment(cwd: string): Record<string, string> {
+    const sourceProjectPath = resolveSourceProjectPathForWorkspace(cwd)
+    const settings = getProjectSettingsSnapshot(sourceProjectPath).effective
+    return {
+      ...getProjectSettingsEnvironment(sourceProjectPath),
+      SOL_DEFAULT_BRANCH: settings.git.baseRef,
+      SOL_PROJECT_ROOT: sourceProjectPath,
+      SOL_WORKSPACE_NAME: path.basename(cwd),
+      SOL_WORKSPACE_PATH: cwd,
+    }
   }
 
   private findActiveTurnForRequest(

@@ -43,6 +43,7 @@ export interface ProjectTerminalDockHandle {
   focusTerminal: () => void
   interruptActiveTerminalCommand: () => void
   newTerminal: () => void
+  runProjectScript: (request: { kind: 'setup' | 'run'; scriptId?: string }) => Promise<void>
 }
 
 export interface ProjectTerminalSplitOptions {
@@ -148,6 +149,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     getTerminalContainerRef,
     interruptTerminalInstance,
     pasteIntoTerminalInstance,
+    runProjectScriptInTerminal,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
@@ -220,12 +222,30 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     })
   }, [activeInstanceId, focusTerminalInstance])
 
+  const handleRunProjectScript = React.useCallback(async (request: {
+    kind: 'setup' | 'run'
+    scriptId?: string
+  }) => {
+    try {
+      await runProjectScriptInTerminal(request, activeInstanceId)
+    } catch (error) {
+      console.warn('[terminal] failed to run project script:', error)
+    }
+  }, [activeInstanceId, runProjectScriptInTerminal])
+
   React.useImperativeHandle(ref, () => ({
     closeActiveTerminalTab,
     focusTerminal: handleFocusTerminal,
     interruptActiveTerminalCommand,
     newTerminal: handleNewTerminal,
-  }), [closeActiveTerminalTab, handleFocusTerminal, handleNewTerminal, interruptActiveTerminalCommand])
+    runProjectScript: handleRunProjectScript,
+  }), [
+    closeActiveTerminalTab,
+    handleFocusTerminal,
+    handleNewTerminal,
+    handleRunProjectScript,
+    interruptActiveTerminalCommand,
+  ])
 
   // The dock owns the tab's title/favicon only while it covers the page;
   // as a bottom dock the chat content stays the tab's identity.
@@ -388,6 +408,9 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         onMinimizeTerminal={onClose}
         onNewTerminal={handleNewTerminal}
         onOpenTerminalInSplit={handleOpenTerminalInSplit}
+        onRunProjectScript={(request) => {
+          void handleRunProjectScript(request)
+        }}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}
@@ -399,6 +422,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         tabOrderKey={tabOrderKey}
         tabs={tabs}
         title={title}
+        projectPath={projectPath}
       />
       <TerminalViewport
         activeInstanceId={activeInstanceId}

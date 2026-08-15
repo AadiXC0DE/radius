@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -28,8 +29,13 @@ import {
 } from '@shared/worktrees/contracts'
 import { ensureSolBrowserDir, solBrowserHome } from '@main/lib/persistence/sol-browser-state'
 import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
+import {
+  getProjectSettingsEnvironment,
+  getProjectSettingsSnapshot,
+} from '@main/features/project-settings/project-settings-service'
 
 const GIT_TIMEOUT_MS = 60_000
+const LIFECYCLE_SCRIPT_TIMEOUT_MS = 10 * 60_000
 const WORKTREES_METADATA_FILE = 'worktrees.json'
 const WORKTREE_ARCHIVE_VERSION = 1
 const WORKTREE_KEEP_COUNT = 10
@@ -414,6 +420,97 @@ async function hasCommitRef(gitRoot: string, startingRef: string): Promise<boole
   return stdout.trim().length > 0
 }
 
+async function resolveConfiguredStartingRef(
+  gitRoot: string,
+  configuredBaseRef: string,
+  configuredRemote: string,
+): Promise<string> {
+  const explicit = configuredBaseRef.trim()
+  if (explicit) return explicit
+  const remote = configuredRemote.trim() || 'origin'
+  try {
+    const { stdout } = await git(gitRoot, [
+      'symbolic-ref',
+      '--quiet',
+      '--short',
+      `refs/remotes/${remote}/HEAD`,
+    ])
+    if (stdout.trim()) return stdout.trim()
+  } catch {
+    // Fall through to common remote branch names and finally HEAD.
+  }
+  for (const candidate of [`${remote}/main`, `${remote}/master`]) {
+    if (await hasCommitRef(gitRoot, candidate)) return candidate
+  }
+  return 'HEAD'
+}
+
+async function configureProjectGitBehavior(
+  gitRoot: string,
+  remote: string,
+  pushAutoSetupRemote: boolean,
+): Promise<void> {
+  const remoteName = remote.trim() || 'origin'
+  try {
+    await git(gitRoot, ['remote', 'get-url', remoteName])
+  } catch {
+    // Local-only repositories commonly have no remote yet. Keep worktree
+    // creation available; the configured remote takes effect once it exists.
+    return
+  }
+  await git(gitRoot, ['config', 'remote.pushDefault', remoteName])
+  await git(gitRoot, ['config', 'push.autoSetupRemote', pushAutoSetupRemote ? 'true' : 'false'])
+}
+
+async function listIgnoredFilesToCopy(
+  sourceProjectPath: string,
+  patterns: readonly string[],
+): Promise<string[]> {
+  if (patterns.length === 0) return []
+  const normalizedPatterns: string[] = []
+  for (const pattern of patterns) {
+    const normalized = pattern.trim()
+    if (normalized && normalized !== PROJECT_SETTINGS_DIRECTORY) normalizedPatterns.push(normalized)
+  }
+  if (normalizedPatterns.length === 0) return []
+  const { stdout } = await git(sourceProjectPath, [
+    'ls-files',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '-z',
+    '--',
+    ...normalizedPatterns,
+  ])
+  return Array.from(new Set(stdout.split('\0').filter(Boolean)))
+}
+
+const PROJECT_SETTINGS_DIRECTORY = '.sol'
+const LOCAL_PROJECT_SETTINGS_RELATIVE_PATH = '.sol/settings.local.toml'
+
+async function copyConfiguredIgnoredFiles(
+  sourceProjectPath: string,
+  workspaceRootPath: string,
+  patterns: readonly string[],
+): Promise<void> {
+  const relativePaths = await listIgnoredFilesToCopy(sourceProjectPath, patterns)
+  for (const relativePath of relativePaths) {
+    if (relativePath === LOCAL_PROJECT_SETTINGS_RELATIVE_PATH) continue
+    const source = path.resolve(sourceProjectPath, relativePath)
+    const destination = path.resolve(workspaceRootPath, relativePath)
+    if (!isPathInside(sourceProjectPath, source) || !isPathInside(workspaceRootPath, destination)) continue
+    let metadata
+    try {
+      metadata = lstatSync(source)
+    } catch {
+      continue
+    }
+    if (!metadata.isFile() || metadata.isSymbolicLink()) continue
+    mkdirSync(path.dirname(destination), { recursive: true })
+    copyFileSync(source, destination)
+  }
+}
+
 async function readTrackedDiff(gitRoot: string): Promise<string | null> {
   const gitDir = await resolveGitDir(gitRoot)
   const tempDir = mkdtempSync(path.join(tmpdir(), 'sol-worktree-index-'))
@@ -546,6 +643,8 @@ function createWorkspaceRecord({
   startingRef,
   startingState,
   status,
+  settingsRevision,
+  setupConfigured,
   worktreePath,
 }: {
   branch?: string | null
@@ -558,6 +657,8 @@ function createWorkspaceRecord({
   startingRef: string
   startingState: BrowserShellWorktreeStartingState
   status: BrowserShellWorktreeStatus
+  settingsRevision: string
+  setupConfigured: boolean
   worktreePath: string
 }): BrowserShellWorkspaceRecord {
   const now = Date.now()
@@ -583,6 +684,37 @@ function createWorkspaceRecord({
       origin,
       ownerId: ownerId ?? undefined,
       status,
+      setup: {
+        status: setupConfigured ? 'pending' : 'not-configured',
+        settingsRevision,
+      },
+    },
+  }
+}
+
+function withWorktreeSetupStatus(
+  workspace: BrowserShellWorkspaceRecord,
+  status: NonNullable<NonNullable<BrowserShellWorkspaceRecord['worktree']>['setup']>['status'],
+  options: { error?: string | null; exitCode?: number | null } = {},
+): BrowserShellWorkspaceRecord {
+  if (!workspace.worktree) return workspace
+  const now = Date.now()
+  const current = workspace.worktree.setup
+  return {
+    ...workspace,
+    updatedAt: now,
+    worktree: {
+      ...workspace.worktree,
+      setup: {
+        ...current,
+        status,
+        startedAt: status === 'running' ? now : current?.startedAt,
+        completedAt: status === 'succeeded' || status === 'failed' || status === 'interrupted'
+          ? now
+          : null,
+        exitCode: options.exitCode ?? null,
+        error: options.error ?? null,
+      },
     },
   }
 }
@@ -669,6 +801,51 @@ async function removeWorktreeFromGit(record: BrowserShellWorkspaceRecord): Promi
   }
 }
 
+function lifecycleEnvironment(record: BrowserShellWorkspaceRecord): NodeJS.ProcessEnv {
+  const sourceProjectPath = record.sourceProjectPath ?? record.rootPath
+  const settings = getProjectSettingsSnapshot(sourceProjectPath).effective
+  return {
+    ...process.env,
+    ...getProjectSettingsEnvironment(sourceProjectPath),
+    SOL_DEFAULT_BRANCH: settings.git.baseRef,
+    SOL_PROJECT_ROOT: sourceProjectPath,
+    SOL_WORKSPACE_NAME: record.label,
+    SOL_WORKSPACE_PATH: record.rootPath,
+  }
+}
+
+function runLifecycleScript(
+  command: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : '/bin/zsh',
+      process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-lc', command],
+      {
+        cwd,
+        encoding: 'utf8',
+        env,
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: LIFECYCLE_SCRIPT_TIMEOUT_MS,
+      },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve()
+          return
+        }
+        reject(new WorktreeGitError(error.message, stdout, stderr, getExecFileExitCode(error)))
+      },
+    )
+  })
+}
+
+function branchMatchesBaseRef(branch: string, baseRef: string): boolean {
+  const normalizedBase = baseRef.replace(/^refs\/heads\//, '').split('/').at(-1) ?? ''
+  return Boolean(normalizedBase) && branch === normalizedBase
+}
+
 export function listSolWorktrees(): BrowserShellListWorktreesResponse {
   return {
     success: true,
@@ -738,6 +915,39 @@ export function touchSolWorktreeWorkspace(options: {
   return touched
 }
 
+export function resolveSourceProjectPathForWorkspace(projectPath: string): string {
+  const resolvedProjectPath = normalizeOptionalPath(projectPath)
+  if (!resolvedProjectPath) return projectPath
+  const record = readWorktreesMetadata().find((candidate) =>
+    path.resolve(candidate.rootPath) === resolvedProjectPath ||
+    (candidate.worktree && path.resolve(candidate.worktree.path) === resolvedProjectPath),
+  )
+  const sourceProjectPath = record?.sourceProjectPath
+  return sourceProjectPath && isDirectory(sourceProjectPath)
+    ? realPathForExistingDirectory(sourceProjectPath)
+    : resolvedProjectPath
+}
+
+export function updateSolWorktreeSetupStatus(options: {
+  error?: string | null
+  exitCode?: number | null
+  projectPath: string
+  status: NonNullable<NonNullable<BrowserShellWorkspaceRecord['worktree']>['setup']>['status']
+}): BrowserShellWorkspaceRecord | null {
+  const resolvedProjectPath = normalizeOptionalPath(options.projectPath)
+  if (!resolvedProjectPath) return null
+  const records = readWorktreesMetadata()
+  const index = records.findIndex((record) =>
+    path.resolve(record.rootPath) === resolvedProjectPath ||
+    (record.worktree && path.resolve(record.worktree.path) === resolvedProjectPath),
+  )
+  if (index < 0) return null
+  const updated = withWorktreeSetupStatus(records[index], options.status, options)
+  writeWorktreesMetadata(records.map((record, candidateIndex) => candidateIndex === index ? updated : record))
+  notifyWorktreeMetadataChanged()
+  return updated
+}
+
 export async function createSolWorktree(
   request: BrowserShellCreateWorktreeRequest,
 ): Promise<BrowserShellCreateWorktreeResponse> {
@@ -768,6 +978,9 @@ export async function createSolWorktree(
     return { success: false, error: 'Source project folder was not found.', errorType: 'invalid-source' }
   }
 
+  const settingsSnapshot = getProjectSettingsSnapshot(sourceProjectRealPath)
+  const projectSettings = settingsSnapshot.effective
+
   let worktreePath = ''
   try {
     worktreePath = allocateWorktreePath(gitRoot)
@@ -775,7 +988,13 @@ export async function createSolWorktree(
     return { success: false, error: getErrorMessage(error), errorType: 'path-conflict' }
   }
 
-  const startingRef = normalizeStartingRef(request.startingRef)
+  const startingRef = request.startingRef?.trim()
+    ? normalizeStartingRef(request.startingRef)
+    : await resolveConfiguredStartingRef(
+        gitRoot,
+        projectSettings.git.baseRef,
+        projectSettings.git.remote,
+      )
   const startingState: BrowserShellWorktreeStartingState =
     request.startingState === 'working-tree' ? 'working-tree' : 'head'
   // Default to user-saved: an unspecified origin must never expose the worktree
@@ -788,6 +1007,19 @@ export async function createSolWorktree(
         ? 'Source project has no HEAD commit yet. Make an initial commit before creating a worktree.'
         : `Starting ref "${startingRef}" was not found.`,
       errorType: 'invalid-starting-ref',
+    }
+  }
+  try {
+    await configureProjectGitBehavior(
+      gitRoot,
+      projectSettings.git.remote,
+      projectSettings.git.pushAutoSetupRemote,
+    )
+  } catch (error) {
+    return {
+      success: false,
+      error: getErrorMessage(error),
+      errorType: 'git-command-failed',
     }
   }
   // Allocate the on-disk parent only after the ref is validated, so a failed
@@ -803,6 +1035,8 @@ export async function createSolWorktree(
     startingRef,
     startingState,
     status: 'creating',
+    settingsRevision: settingsSnapshot.revision,
+    setupConfigured: Boolean(projectSettings.scripts.setup.trim()),
     worktreePath,
   })
   upsertWorktreeRecord(workspace)
@@ -814,6 +1048,11 @@ export async function createSolWorktree(
     await applySourceDiff(worktreePath, sourceDiff)
     const branch = await readCurrentBranch(worktreePath)
     mkdirSync(workspace.rootPath, { recursive: true })
+    await copyConfiguredIgnoredFiles(
+      sourceProjectRealPath,
+      workspace.rootPath,
+      projectSettings.filesToCopy,
+    )
 
     const readyWorkspace: BrowserShellWorkspaceRecord = {
       ...withWorktreeStatus(workspace, 'ready', null),
@@ -924,7 +1163,30 @@ async function finishSolWorktreeDeletion(
   record: BrowserShellWorkspaceRecord,
 ): Promise<BrowserShellDeleteWorktreeResponse> {
   try {
+    const sourceProjectPath = record.sourceProjectPath ?? record.rootPath
+    const settings = getProjectSettingsSnapshot(sourceProjectPath).effective
+    const archiveCommand = settings.scripts.archive.trim()
+    if (archiveCommand && isDirectory(record.rootPath)) {
+      await runLifecycleScript(archiveCommand, record.rootPath, lifecycleEnvironment(record))
+    }
+    const branch = record.worktree?.path && isDirectory(record.worktree.path)
+      ? await readCurrentBranch(record.worktree.path)
+      : record.worktree?.branch ?? null
     await removeWorktreeFromGit(record)
+    if (
+      settings.git.deleteBranchOnArchive &&
+      branch &&
+      !branchMatchesBaseRef(branch, settings.git.baseRef)
+    ) {
+      const gitRoot = record.worktree?.gitRoot
+      if (gitRoot && isDirectory(gitRoot)) {
+        try {
+          await git(gitRoot, ['branch', '-D', branch])
+        } catch (error) {
+          console.warn(`[worktrees] Failed to delete archived branch "${branch}":`, getErrorMessage(error))
+        }
+      }
+    }
     removeWorktreeRecord(record.id)
     if (record.worktree?.path) {
       forgetNewbornWorktree(record.worktree.path)

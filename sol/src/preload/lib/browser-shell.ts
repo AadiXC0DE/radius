@@ -501,6 +501,21 @@ import {
   type ProjectGitWatchChangesResponse,
 } from '@shared/project-git/contracts'
 import {
+  PROJECT_SETTINGS_CHANGED_EVENT,
+  PROJECT_SETTINGS_GET_CHANNEL,
+  PROJECT_SETTINGS_OPEN_FILE_CHANNEL,
+  PROJECT_SETTINGS_RESET_LOCAL_CHANNEL,
+  PROJECT_SETTINGS_UPDATE_LOCAL_CHANNEL,
+  type BrowserShellProjectSettingsApi,
+  type BrowserShellProjectSettingsChangedEvent,
+  type BrowserShellProjectSettingsGetRequest,
+  type BrowserShellProjectSettingsOpenFileRequest,
+  type BrowserShellProjectSettingsOpenFileResponse,
+  type BrowserShellProjectSettingsResetLocalRequest,
+  type BrowserShellProjectSettingsResponse,
+  type BrowserShellProjectSettingsUpdateLocalRequest,
+} from '@shared/project-settings/contracts'
+import {
   WORKTREE_CREATE_CHANNEL,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
@@ -540,6 +555,7 @@ import {
   TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
+  TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
   TERMINAL_STOP_SESSION_CHANNEL,
@@ -551,6 +567,7 @@ import {
   type BrowserShellTerminalDataEvent,
   type BrowserShellTerminalListRequest,
   type BrowserShellTerminalResizeRequest,
+  type BrowserShellTerminalRunProjectScriptRequest,
   type BrowserShellTerminalSnapshot,
   type BrowserShellTerminalStartRequest,
   type BrowserShellTerminalStartResponse,
@@ -2903,6 +2920,39 @@ export const browserShell = {
       ) as Promise<ProjectGitStatusResponse>
     },
   },
+  projectSettings: {
+    get: (request: BrowserShellProjectSettingsGetRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_SETTINGS_GET_CHANNEL,
+        request,
+      ) as Promise<BrowserShellProjectSettingsResponse>
+    },
+    updateLocal: (request: BrowserShellProjectSettingsUpdateLocalRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_SETTINGS_UPDATE_LOCAL_CHANNEL,
+        request,
+      ) as Promise<BrowserShellProjectSettingsResponse>
+    },
+    resetLocal: (request: BrowserShellProjectSettingsResetLocalRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_SETTINGS_RESET_LOCAL_CHANNEL,
+        request,
+      ) as Promise<BrowserShellProjectSettingsResponse>
+    },
+    openFile: (request: BrowserShellProjectSettingsOpenFileRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_SETTINGS_OPEN_FILE_CHANNEL,
+        request,
+      ) as Promise<BrowserShellProjectSettingsOpenFileResponse>
+    },
+    onChanged: (callback: (event: BrowserShellProjectSettingsChangedEvent) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellProjectSettingsChangedEvent) => {
+        callback(payload)
+      }
+      ipcRenderer.on(PROJECT_SETTINGS_CHANGED_EVENT, handler)
+      return () => ipcRenderer.removeListener(PROJECT_SETTINGS_CHANGED_EVENT, handler)
+    },
+  } satisfies BrowserShellProjectSettingsApi,
   worktrees: {
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
@@ -2985,6 +3035,12 @@ export const browserShell = {
     },
     resize: (request: BrowserShellTerminalResizeRequest) => {
       return ipcRenderer.invoke(TERMINAL_RESIZE_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
+    },
+    runProjectScript: (request: BrowserShellTerminalRunProjectScriptRequest) => {
+      return ipcRenderer.invoke(
+        TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,
+        request,
+      ) as Promise<BrowserShellTerminalActionResponse>
     },
     stop: (request: BrowserShellTerminalStopRequest) => {
       return ipcRenderer.invoke(TERMINAL_STOP_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>

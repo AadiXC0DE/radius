@@ -1,10 +1,12 @@
 import { BrowserWindow, webContents, type WebContents } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { spawn as spawnPty, type IDisposable, type IPty } from 'node-pty'
 
 import type {
   BrowserShellTerminalResizeRequest,
+  BrowserShellTerminalRunProjectScriptRequest,
   BrowserShellTerminalSnapshot,
   BrowserShellTerminalStartRequest,
   BrowserShellTerminalState,
@@ -15,9 +17,16 @@ import {
   terminalStateChannel,
 } from '@shared/terminal/contracts'
 import {
+  getProjectSettingsEnvironment,
+  getProjectSettingsSnapshot,
+} from '@main/features/project-settings/project-settings-service'
+import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
+import { updateSolWorktreeSetupStatus } from '@main/features/worktrees/worktree-service'
+import {
   createCwdIntegrationCommand,
   TerminalCommandOscTracker,
   TerminalCwdOscTracker,
+  TerminalProjectScriptOscTracker,
   TerminalStartupIntegrationOutputFilter,
   TerminalTitleOscTracker,
 } from './terminal-cwd-integration.ts'
@@ -109,6 +118,7 @@ export class BrowserShellTerminalSession {
   private readonly commandOscTracker = new TerminalCommandOscTracker()
   private readonly cwdOscTracker = new TerminalCwdOscTracker()
   private readonly titleOscTracker = new TerminalTitleOscTracker()
+  private readonly projectScriptOscTracker = new TerminalProjectScriptOscTracker()
   private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
   private replayData = ''
   private snapshot: BrowserShellTerminalSnapshot
@@ -140,6 +150,8 @@ export class BrowserShellTerminalSession {
   start(): BrowserShellTerminalSnapshot {
     if (this.pty) return this.getSnapshot()
     const shell = resolveShell()
+    const sourceProjectPath = resolveSourceProjectPathForWorkspace(this.snapshot.projectPath)
+    const projectSettings = getProjectSettingsSnapshot(sourceProjectPath).effective
     const pty = spawnPty(shell.command, shell.args, {
       name: 'xterm-256color',
       cols: this.snapshot.cols,
@@ -147,10 +159,15 @@ export class BrowserShellTerminalSession {
       cwd: this.snapshot.cwd,
       env: {
         ...process.env,
+        ...getProjectSettingsEnvironment(sourceProjectPath),
         ...this.environment,
         COLORTERM: process.env.COLORTERM || 'truecolor',
         FORCE_COLOR: process.env.FORCE_COLOR || '1',
         PWD: this.snapshot.cwd,
+        SOL_DEFAULT_BRANCH: projectSettings.git.baseRef,
+        SOL_PROJECT_ROOT: sourceProjectPath,
+        SOL_WORKSPACE_NAME: this.snapshot.projectPath.split('/').filter(Boolean).at(-1) ?? 'Project',
+        SOL_WORKSPACE_PATH: this.snapshot.projectPath,
         TERM: 'xterm-256color',
       },
     })
@@ -170,6 +187,9 @@ export class BrowserShellTerminalSession {
       pty.write(`${this.initialCommand}\r`)
     }
     this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
+      if (this.snapshot.projectScript?.status === 'running') {
+        this.completeProjectScript(this.snapshot.projectScript.commandId, null, 'interrupted')
+      }
       this.snapshot.exitCode = exitCode
       this.snapshot.signal = signal ?? null
       this.snapshot.exitedAt = Date.now()
@@ -190,6 +210,43 @@ export class BrowserShellTerminalSession {
     }
     if (!request.data) return this.getSnapshot()
     this.pty.write(request.data)
+    return this.getSnapshot()
+  }
+
+  runProjectScript(
+    request: BrowserShellTerminalRunProjectScriptRequest,
+    script: { command: string; label: string },
+  ): BrowserShellTerminalSnapshot {
+    if (!this.pty || this.snapshot.state !== 'running') {
+      throw new Error('Terminal is not running.')
+    }
+    if (this.snapshot.projectScript?.status === 'running') {
+      throw new Error(`${this.snapshot.projectScript.label} is already running.`)
+    }
+    const commandId = randomUUID()
+    this.snapshot.projectScript = {
+      commandId,
+      kind: request.kind,
+      label: script.label,
+      ...(request.scriptId ? { scriptId: request.scriptId } : {}),
+      startedAt: Date.now(),
+      status: 'running',
+    }
+    this.snapshot.updatedAt = Date.now()
+    if (request.kind === 'setup') {
+      updateSolWorktreeSetupStatus({ projectPath: this.snapshot.projectPath, status: 'running' })
+    }
+    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    const command = [
+      `printf '\\n\\033[1;36mSol · ${script.label.replace(/'/g, "'\\''")}\\033[0m\\n'`,
+      `(`,
+      script.command,
+      `)`,
+      '__sol_project_script_status=$?',
+      `printf '\\033]777;sol-project-script:${commandId}:%s\\007' "$__sol_project_script_status"`,
+      'unset __sol_project_script_status',
+    ].join('\n')
+    this.pty.write(`${command}\r`)
     return this.getSnapshot()
   }
 
@@ -265,9 +322,13 @@ export class BrowserShellTerminalSession {
     const dataWithoutCommandOsc = this.commandOscTracker.consume(data, (running, commandName) => {
       this.setCommandRunning(running, commandName)
     })
-    this.cwdOscTracker.consume(dataWithoutCommandOsc, (cwd) => this.updateCwd(cwd))
-    this.titleOscTracker.consume(dataWithoutCommandOsc, (title) => this.updateTitle(title))
-    const visibleData = this.startupIntegrationFilter.removeSetupOutput(dataWithoutCommandOsc)
+    const dataWithoutProjectScriptOsc = this.projectScriptOscTracker.consume(
+      dataWithoutCommandOsc,
+      (commandId, exitCode) => this.completeProjectScript(commandId, exitCode),
+    )
+    this.cwdOscTracker.consume(dataWithoutProjectScriptOsc, (cwd) => this.updateCwd(cwd))
+    this.titleOscTracker.consume(dataWithoutProjectScriptOsc, (title) => this.updateTitle(title))
+    const visibleData = this.startupIntegrationFilter.removeSetupOutput(dataWithoutProjectScriptOsc)
     if (!visibleData) return
 
     this.appendReplayData(visibleData)
@@ -276,6 +337,32 @@ export class BrowserShellTerminalSession {
       terminalId: this.snapshot.id,
       data: visibleData,
     })
+  }
+
+  private completeProjectScript(
+    commandId: string,
+    exitCode: number | null,
+    forcedStatus?: 'interrupted',
+  ): void {
+    const current = this.snapshot.projectScript
+    if (!current || current.commandId !== commandId || current.status !== 'running') return
+    const status = forcedStatus ?? (exitCode === 0 ? 'succeeded' : 'failed')
+    this.snapshot.projectScript = {
+      ...current,
+      completedAt: Date.now(),
+      exitCode,
+      status,
+    }
+    this.snapshot.updatedAt = Date.now()
+    if (current.kind === 'setup') {
+      updateSolWorktreeSetupStatus({
+        error: status === 'failed' ? `${current.label} exited with code ${String(exitCode)}.` : null,
+        exitCode,
+        projectPath: this.snapshot.projectPath,
+        status,
+      })
+    }
+    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private appendReplayData(data: string): void {

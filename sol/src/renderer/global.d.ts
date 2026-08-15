@@ -329,6 +329,7 @@ import type {
   ProjectGitWatchChangesRequest,
   ProjectGitWatchChangesResponse,
 } from '@shared/project-git/contracts'
+import type { BrowserShellProjectSettingsApi } from '@shared/project-settings/contracts'
 import type {
   BrowserShellTerminalApi,
 } from '@shared/terminal/contracts'
@@ -2463,6 +2464,7 @@ declare global {
         createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
         commitAndCheckoutBranch: (request: ProjectGitCommitAndCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
       }
+      projectSettings: BrowserShellProjectSettingsApi
       worktrees: {
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
         createWithDialog: (

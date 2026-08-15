@@ -18,6 +18,12 @@ const faviconContracts = [
     assetPath: 'assets/favicon.png',
     description: 'the diffs favicon asset',
   },
+  {
+    page: 'project-settings',
+    declaration: /<link rel="icon" type="image\/svg\+xml" href="\.\/assets\/favicon\.svg" \/>/,
+    assetPath: 'assets/favicon.svg',
+    description: 'the Lucide Settings favicon asset',
+  },
 ] as const
 
 for (const { page, declaration, assetPath, description } of faviconContracts) {

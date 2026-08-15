@@ -9,6 +9,14 @@ export type BrowserShellWorkspaceKind = 'project' | 'worktree'
 
 export type BrowserShellWorktreeStatus = 'ready' | 'creating' | 'failed' | 'deleting'
 
+export type BrowserShellWorktreeSetupStatus =
+  | 'not-configured'
+  | 'pending'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'interrupted'
+
 export type BrowserShellWorktreeStartingState = 'head' | 'working-tree'
 
 export type BrowserShellCreateWorktreeErrorType =
@@ -60,6 +68,14 @@ export interface BrowserShellWorkspaceRecord {
     status: BrowserShellWorktreeStatus
     errorMessage?: string | null
     lastErrorAt?: number | null
+    setup?: {
+      status: BrowserShellWorktreeSetupStatus
+      settingsRevision?: string
+      startedAt?: number | null
+      completedAt?: number | null
+      exitCode?: number | null
+      error?: string | null
+    }
   }
 }
 

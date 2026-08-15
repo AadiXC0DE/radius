@@ -184,7 +184,7 @@ export async function promptNativeWorktreeCreate(
 ): Promise<string | null> {
   return showWorktreeNativeInputDialog(parent, {
     title: 'Create worktree and save as a project',
-    detail: 'Create a new git worktree from HEAD, add it as a project, and keep it until you remove it',
+    detail: 'Create a new git worktree from the project\'s configured base, add it as a project, and keep it until you remove it',
     defaultValue: normalizeDialogLabel(request.defaultLabel),
     validationMessage: 'Worktree name is required.',
     primaryLabel: 'Create',

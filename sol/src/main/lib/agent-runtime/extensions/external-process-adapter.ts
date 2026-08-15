@@ -93,6 +93,7 @@ export function createExternalProcessRuntimeExtension(
           requestId: input.requestId,
           chatId: input.chatId,
           cwd: input.cwd,
+          secrets: input.environment ? { env: input.environment } : undefined,
           request: input.request,
           runId: input.runId,
           browserHarnessControlLease: input.browserHarnessControlLease,

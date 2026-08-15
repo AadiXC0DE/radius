@@ -7,7 +7,10 @@ import type {
   BrowserShellTerminalStopSessionRequest,
   BrowserShellTerminalWriteRequest,
   BrowserShellTerminalResizeRequest,
+  BrowserShellTerminalRunProjectScriptRequest,
 } from '@shared/terminal/contracts'
+import { getProjectSettingsSnapshot } from '@main/features/project-settings/project-settings-service'
+import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
 import {
   buildTerminalSessionKey,
   resolveTerminalCwd,
@@ -69,6 +72,37 @@ export class BrowserShellTerminalService {
     try {
       const session = this.requireSession(request.terminalId)
       return { success: true, snapshot: session.resize(request) }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  runProjectScript(request: BrowserShellTerminalRunProjectScriptRequest): BrowserShellTerminalActionResponse {
+    try {
+      const session = this.requireSession(request.terminalId)
+      const snapshot = session.getSnapshot()
+      const sourceProjectPath = resolveSourceProjectPathForWorkspace(snapshot.projectPath)
+      const scripts = getProjectSettingsSnapshot(sourceProjectPath).effective.scripts
+      if (request.kind === 'setup') {
+        const command = scripts.setup.trim()
+        if (!command) throw new Error('This project does not configure a setup script.')
+        return {
+          success: true,
+          snapshot: session.runProjectScript(request, { command, label: 'Setup' }),
+        }
+      }
+      const configured = scripts.runScripts.find((script) => script.id === request.scriptId)
+      if (!configured) throw new Error('The requested project run script was not found.')
+      return {
+        success: true,
+        snapshot: session.runProjectScript(request, {
+          command: configured.command,
+          label: configured.name,
+        }),
+      }
     } catch (error) {
       return {
         success: false,

@@ -94,6 +94,13 @@ import {
   type SidebarSectionId,
 } from '@renderer/features/tabs/lib/sidebar-sections'
 import {
+  normalizeProjectRootPath,
+} from '@renderer/features/chat/lib/chat-project-domain'
+import {
+  buildSolCoreProjectSettingsPageUrl,
+  parseProjectSettingsPageUrl,
+} from '@shared/internal-pages/urls'
+import {
   applySidebarPinnedRuntimeTransformCommandFrame,
   buildSidebarPinnedRuntimeTransformCommand,
   clearSidebarPinnedRuntimeTransformCommandFrame,
@@ -1154,7 +1161,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     })
     footerMeasuredMotionResumeFramesRef.current = [firstFrame]
   }, [clearFooterMeasuredMotionResume, setFooterMeasuredMotionSuppressed])
-  const addTabToGroupRightForSidebar = useCallback(async (groupId: string) => {
+  const addTabToGroupRightForSidebar = useCallback(async (groupId: string, url?: string) => {
     const group = sidebarTabGroups.find((candidate) => candidate.id === groupId)
     const shouldSuppressFooterMotion =
       group?.tabIds.length === 0 &&
@@ -1164,7 +1171,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       setFooterMeasuredMotionSuppressed(true)
     }
     try {
-      return await addTabToGroupRight(groupId)
+      return await addTabToGroupRight(groupId, url)
     } finally {
       if (shouldSuppressFooterMotion) {
         scheduleFooterMeasuredMotionResume()
@@ -1345,6 +1352,40 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       await Promise.all(section.tabIds.map((tabId) => Promise.resolve(removeTab(tabId))))
     })()
   }, [deleteTabGroup, removeTab])
+  const openProjectSettings = useCallback((section: SidebarGroupSectionModel) => {
+    void (async () => {
+      const normalizedRootPath = normalizeProjectRootPath(section.rootPath)
+      const existingTab = tabs.find((tab) => {
+        const payload = parseProjectSettingsPageUrl(tab.url)
+        return payload && normalizeProjectRootPath(payload.projectPath) === normalizedRootPath
+      })
+      if (section.collapsed) toggleSidebarSectionCollapsed(section.id)
+      if (existingTab) {
+        await setActiveTab(existingTab.tabId)
+        return
+      }
+
+      const rootProjectGroupId = section.groupIds.find((groupId) => {
+        const group = sidebarTabGroups.find((candidate) => candidate.id === groupId)
+        const project = group?.projectId ? projectsById[group.projectId] : null
+        return project?.kind !== 'worktree' &&
+          normalizeProjectRootPath(project?.rootPath ?? '') === normalizedRootPath
+      })
+      const targetGroupId = rootProjectGroupId ?? section.groupIds[0]
+      if (!targetGroupId) return
+      await addTabToGroupRightForSidebar(targetGroupId, buildSolCoreProjectSettingsPageUrl({
+        projectPath: section.rootPath,
+        projectLabel: section.title,
+      }))
+    })()
+  }, [
+    addTabToGroupRightForSidebar,
+    projectsById,
+    setActiveTab,
+    sidebarTabGroups,
+    tabs,
+    toggleSidebarSectionCollapsed,
+  ])
   const showProjectSectionMenu = useCallback(async (
     event: ReactMouseEvent<HTMLElement>,
     section: SidebarGroupSectionModel,
@@ -1363,6 +1404,8 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     })
     if (result.action === 'create-worktree') {
       createWorktreeFromProjectSection(section)
+    } else if (result.action === 'open-project-settings') {
+      openProjectSettings(section)
     } else if (result.action === 'toggle-section-collapsed') {
       toggleSidebarSectionCollapsed(section.id)
     } else if (result.action === 'close-project-section') {
@@ -1371,6 +1414,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   }, [
     closeProjectSection,
     createWorktreeFromProjectSection,
+    openProjectSettings,
     toggleSidebarSectionCollapsed,
   ])
   const normalSidebarTabGroupsForSections = useMemo(

@@ -2,10 +2,12 @@ import {
   SOL_CORE_EXTENSION_ID,
   buildSolCoreSurfaceUrl,
   buildSolCoreExtensionSurfaceUrl,
-  metadataWithSolCoreSurfaceInstance,
   parseSolCoreExtensionSurfaceUrl,
   parseSolCoreSurfaceUrl,
 } from '../sol-core-surfaces'
+import {
+  metadataWithSolCoreSurfaceInstance,
+} from '../sol-core-surfaces/surface-metadata'
 import type { ProjectGitDiffMode } from '../project-git/contracts'
 import type { ProjectGitDiffTurnFileMessage } from './contracts/diffs'
 
@@ -20,6 +22,7 @@ export const LEGACY_NEWTAB_URL = 'sol://newtab/'
 export const TERMINAL_URL = 'sol://terminal/'
 export const DIFFS_URL = 'sol://diffs/'
 export const FILES_URL = 'sol://files/'
+export const PROJECT_SETTINGS_URL = 'sol://project-settings/'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
@@ -33,8 +36,23 @@ const SOL_CORE_ALIAS_HOSTS = new Set([
   'diffs',
   'files',
   'newtab',
+  'project-settings',
   'terminal',
 ])
+
+export const PROJECT_SETTINGS_SECTION_IDS = [
+  'environment',
+  'git',
+  'scripts',
+] as const
+
+export type ProjectSettingsSectionId = (typeof PROJECT_SETTINGS_SECTION_IDS)[number]
+
+export interface ProjectSettingsPageUrlPayload {
+  projectPath: string
+  projectLabel?: string | null
+  section?: ProjectSettingsSectionId | null
+}
 
 export interface TerminalPopoutPageUrlPayload {
   scopeId: string
@@ -421,6 +439,31 @@ export function buildSolCoreFileViewerPageUrl(payload: FileViewerPageUrlPayload)
   return buildSolCoreExtensionSurfaceUrl('files', { query }) ?? buildFileViewerPageUrl(payload)
 }
 
+function normalizeProjectSettingsSection(value: unknown): ProjectSettingsSectionId | null {
+  return typeof value === 'string' && PROJECT_SETTINGS_SECTION_IDS.includes(value as ProjectSettingsSectionId)
+    ? value as ProjectSettingsSectionId
+    : null
+}
+
+export function buildProjectSettingsPageUrl(payload: ProjectSettingsPageUrlPayload): string {
+  const url = new URL(PROJECT_SETTINGS_URL)
+  url.searchParams.set('projectPath', payload.projectPath)
+  const projectLabel = payload.projectLabel?.trim()
+  if (projectLabel) url.searchParams.set('projectLabel', projectLabel)
+  const section = normalizeProjectSettingsSection(payload.section)
+  if (section && section !== 'environment') url.searchParams.set('section', section)
+  return url.toString()
+}
+
+export function buildSolCoreProjectSettingsPageUrl(payload: ProjectSettingsPageUrlPayload): string {
+  const query: Record<string, string | null> = {
+    projectPath: payload.projectPath,
+    projectLabel: payload.projectLabel?.trim() || null,
+    section: normalizeProjectSettingsSection(payload.section),
+  }
+  return buildSolCoreExtensionSurfaceUrl('project-settings', { query }) ?? buildProjectSettingsPageUrl(payload)
+}
+
 export function metadataWithSolCoreSurfaceInstanceForInternalPageUrl(
   metadata: unknown,
   rawUrl: string | undefined | null,
@@ -543,6 +586,31 @@ export function parseFileViewerPageUrl(
   }
 }
 
+export function parseProjectSettingsPageUrl(
+  rawUrl: string | undefined | null,
+): ProjectSettingsPageUrlPayload | null {
+  if (!rawUrl) return null
+  try {
+    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const url = solCoreSurface?.surfaceName === 'project-settings'
+      ? solCoreSurface.url
+      : new URL(rawUrl)
+    if (solCoreSurface?.surfaceName !== 'project-settings') {
+      if (!isSolInternalPageProtocol(url) || url.hostname !== 'project-settings') return null
+      if (!isRootPath(url)) return null
+    }
+    const projectPath = url.searchParams.get('projectPath')?.trim()
+    if (!projectPath) return null
+    return {
+      projectPath,
+      projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
+      section: normalizeProjectSettingsSection(url.searchParams.get('section')),
+    }
+  } catch {
+    return null
+  }
+}
+
 function urlSuffix(url: URL): string {
   return `${url.pathname}${url.search}${url.hash}`
 }
@@ -561,6 +629,7 @@ function solAliasUrlForSolCoreSurface(surfaceName: string, url: URL): string | n
   if (surfaceName === 'terminal') return `${TERMINAL_URL}${url.search}${url.hash}`
   if (surfaceName === 'diffs') return `${DIFFS_URL}${url.search}${url.hash}`
   if (surfaceName === 'files') return `${FILES_URL}${url.search}${url.hash}`
+  if (surfaceName === 'project-settings') return `${PROJECT_SETTINGS_URL}${url.search}${url.hash}`
   return null
 }
 
@@ -592,6 +661,12 @@ function buildSolCoreSurfaceUrlForSolAlias(url: URL): string | null {
   }
   if (url.hostname === 'files') {
     return buildSolCoreExtensionSurfaceUrl('files', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'project-settings') {
+    return buildSolCoreExtensionSurfaceUrl('project-settings', {
       query: url.searchParams,
       hash: url.hash,
     })

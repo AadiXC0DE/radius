@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type {
+  BrowserShellTerminalRunProjectScriptRequest,
   BrowserShellTerminalSnapshot,
   BrowserShellTerminalStartRequest,
 } from '@shared/terminal/contracts'
@@ -164,6 +165,32 @@ export function useTerminalXtermViews({
       if (!response.success) view.terminal.writeln(`\r\n${response.error}`)
     })
   }, [attachedViewFor, focusTerminalInstance])
+
+  const runProjectScriptInTerminal = React.useCallback(async (
+    request: Omit<BrowserShellTerminalRunProjectScriptRequest, 'terminalId'>,
+    instanceId = activeInstanceIdRef.current,
+  ): Promise<void> => {
+    startTerminalRef.current(instanceId)
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const view = attachedViewFor(instanceId)
+      const terminalId = view?.snapshot?.id
+      if (terminalId && view.snapshot?.state === 'running') {
+        const response = await window.browserShell.terminal.runProjectScript({
+          ...request,
+          terminalId,
+        })
+        if (!response.success) {
+          view.terminal.writeln(`\r\n${response.error}`)
+          throw new Error(response.error)
+        }
+        if (response.snapshot) applyRetainedViewSnapshot(view, response.snapshot)
+        view.terminal.focus()
+        return
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 100))
+    }
+    throw new Error('Terminal did not become ready in time to run the project script.')
+  }, [attachedViewFor])
 
   const resizePtyToFit = React.useCallback((instanceId = activeInstanceIdRef.current): TerminalSize => {
     const view = attachedViewFor(instanceId)
@@ -414,6 +441,7 @@ export function useTerminalXtermViews({
     focusTerminalInstance,
     interruptTerminalInstance,
     pasteIntoTerminalInstance,
+    runProjectScriptInTerminal,
     stopTerminalInstance,
   }
 }

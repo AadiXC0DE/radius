@@ -62,6 +62,7 @@ export interface RuntimeAgentTurnStartInput {
   requestId: string
   chatId: string
   cwd: string
+  environment?: Record<string, string>
   request: BrowserShellChatStartRequest
   runId?: string
   sink: RuntimeAgentTurnSink

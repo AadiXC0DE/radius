@@ -17,6 +17,8 @@ import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/componen
 import { PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import type { BrowserShellRecentWorkspacesResponse } from '@shared/workspaces/recent-workspaces'
+
 import {
   CHAT_PAGE,
   NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
@@ -157,6 +159,10 @@ type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type NewtabSnapshotHandlers = {
   applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
   applyTabSnapshot: (snapshot: NewtabTabSnapshot | null | undefined) => void
+}
+
+type NewtabCoronaWindow = Window & {
+  chrome?: { corona?: { workspace?: { listRecent: () => Promise<BrowserShellRecentWorkspacesResponse> } } }
 }
 
 function readNewtabModelCatalog(
@@ -599,10 +605,55 @@ export default function NewTab() {
   const terminalProjectPath = projectAttachment.projectPath ?? null
   const terminalProjectLabel = projectAttachment.projectLabel
     ?? (projectAttachment.projectPath ? getProjectLabel(projectAttachment.projectPath) : 'Home')
+  const autoSetupWorkspaceRef = React.useRef<string | null>(null)
+  const startPendingWorktreeSetup = React.useCallback((workspaceId: string) => {
+    autoSetupWorkspaceRef.current = workspaceId
+    setIsTerminalOpen(true)
+    window.setTimeout(() => {
+      void terminalDockRef.current?.runProjectScript({ kind: 'setup' })
+    }, 0)
+  }, [])
   const newtabTerminalId = tab.browserTabId !== null
     ? `newtab-terminal-tab-${tab.browserTabId}`
     : fallbackTerminalId
   const showBranchControl = hasAttachedProject && Boolean(currentBranch)
+
+  React.useEffect(() => {
+    const workspaceId = projectAttachment.workspaceId?.trim()
+    if (
+      projectAttachment.workspaceKind !== 'worktree' ||
+      !workspaceId ||
+      autoSetupWorkspaceRef.current === workspaceId
+    ) return
+    let disposed = false
+    void (async () => {
+      for (let attempt = 0; attempt < 40 && !disposed; attempt += 1) {
+        const coronaWorkspace = (window as NewtabCoronaWindow).chrome?.corona?.workspace
+        if (coronaWorkspace) {
+          const response = await coronaWorkspace.listRecent()
+          if (disposed) return
+          const workspace = response.success
+            ? response.recentWorkspaces.find((candidate) => candidate.workspaceId === workspaceId)
+            : null
+          if (workspace) {
+            if (workspace.setupStatus === 'pending') startPendingWorktreeSetup(workspaceId)
+            else autoSetupWorkspaceRef.current = workspaceId
+            return
+          }
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 100))
+      }
+    })().catch((error: unknown) => {
+      console.warn('[worktrees] failed to start the setup script:', error)
+    })
+    return () => {
+      disposed = true
+    }
+  }, [
+    projectAttachment.workspaceId,
+    projectAttachment.workspaceKind,
+    startPendingWorktreeSetup,
+  ])
 
   // The newtab prompt always seeds a chat. URL navigation belongs to the
   // address bar at the top of the window — routing it from here too caused
