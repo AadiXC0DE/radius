@@ -189,6 +189,15 @@ importers:
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
 
+  packages/sol-cli:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.19.13
+      esbuild:
+        specifier: ^0.27.7
+        version: 0.27.7
+
   packages/ui:
     dependencies:
       '@inspector/brand':
@@ -756,13 +765,13 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.3)
+        version: 3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.4)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.3)
+        version: 4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.4)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
@@ -770,8 +779,8 @@ importers:
         specifier: 0.144.0
         version: 0.144.0
       '@sandbox-technologies/electron':
-        specifier: 43.0.0-sandbox.1.0.3
-        version: 43.0.0-sandbox.1.0.3
+        specifier: 43.0.0-sandbox.1.0.4
+        version: 43.0.0-sandbox.1.0.4
       '@sentry/cli':
         specifier: 2.58.5
         version: 2.58.5(encoding@0.1.13)
@@ -800,8 +809,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0))
       electron:
-        specifier: npm:@sandbox-technologies/electron@43.0.0-sandbox.1.0.3
-        version: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.3'
+        specifier: npm:@sandbox-technologies/electron@43.0.0-sandbox.1.0.4
+        version: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.4'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -5037,8 +5046,8 @@ packages:
   '@rushstack/eslint-patch@1.16.1':
     resolution: {integrity: sha512-TvZbIpeKqGQQ7X0zSCvPH9riMSFQFSggnfBjFZ1mEoILW+UuXCKwOoPcgjMwiUtRqFZ8jWhPJc4um14vC6I4ag==}
 
-  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.3':
-    resolution: {integrity: sha512-9eXDKcpXVwq8kbRu83unt4bSE10eaSAb3ZwwIfO3hc5gXSsEsDFW3yEb0bwfKze8mfYGL8gubES/MKyrlDvldA==}
+  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.4':
+    resolution: {integrity: sha512-VP3FeVRvE9ngL5bRV6Q0iKNji+QWiVNJ9QYqQH2YZKLp+//FRK6b7yY26vDDtZ7ewfM6nFwdAbzF62ldcYZQnQ==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -13640,17 +13649,17 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.4': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.3)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.4)':
     dependencies:
-      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.3'
+      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.4'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.3)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.4)':
     dependencies:
-      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.3'
+      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.4'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -17047,7 +17056,7 @@ snapshots:
 
   '@rushstack/eslint-patch@1.16.1': {}
 
-  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.3':
+  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.4':
     dependencies:
       '@electron-internal/extract-zip': 1.0.4
       '@electron/get': 5.0.0
@@ -18280,7 +18289,7 @@ snapshots:
   '@types/jsonwebtoken@9.0.10':
     dependencies:
       '@types/ms': 2.1.0
-      '@types/node': 20.19.33
+      '@types/node': 22.19.13
 
   '@types/katex@0.16.8': {}
 
@@ -18349,7 +18358,7 @@ snapshots:
 
   '@types/prompts@2.4.9':
     dependencies:
-      '@types/node': 20.19.33
+      '@types/node': 22.19.13
       kleur: 3.0.3
 
   '@types/react-dom@19.2.3(@types/react@19.2.14)':
@@ -18401,7 +18410,7 @@ snapshots:
 
   '@types/ws@8.18.1':
     dependencies:
-      '@types/node': 25.6.0
+      '@types/node': 22.19.13
 
   '@types/yauzl@2.10.3':
     dependencies:
@@ -20599,7 +20608,7 @@ snapshots:
       '@next/eslint-plugin-next': 16.3.0(eslint@9.39.4(jiti@2.7.0))
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
-      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.4(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react: 7.37.5(eslint@9.39.4(jiti@2.7.0))
@@ -20622,6 +20631,21 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)):
+    dependencies:
+      '@nolyfill/is-core-module': 1.0.39
+      debug: 4.4.3
+      eslint: 9.39.4(jiti@2.7.0)
+      get-tsconfig: 4.14.0
+      is-bun-module: 2.0.0
+      stable-hash: 0.0.5
+      tinyglobby: 0.2.16
+      unrs-resolver: 1.11.1
+    optionalDependencies:
+      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+    transitivePeerDependencies:
+      - supports-color
+
   eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@8.57.1):
     dependencies:
       '@nolyfill/is-core-module': 1.0.39
@@ -20637,21 +20661,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.4(jiti@2.7.0)):
-    dependencies:
-      '@nolyfill/is-core-module': 1.0.39
-      debug: 4.4.3
-      eslint: 9.39.4(jiti@2.7.0)
-      get-tsconfig: 4.14.0
-      is-bun-module: 2.0.0
-      stable-hash: 0.0.5
-      tinyglobby: 0.2.16
-      unrs-resolver: 1.11.1
-    optionalDependencies:
-      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
-    transitivePeerDependencies:
-      - supports-color
-
   eslint-module-utils@2.12.1(@typescript-eslint/parser@6.21.0(eslint@8.57.1)(typescript@5.9.3))(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.10.1)(eslint@8.57.1):
     dependencies:
       debug: 3.2.7
@@ -20663,13 +20672,13 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-module-utils@2.12.1(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0)):
+  eslint-module-utils@2.12.1(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
     optionalDependencies:
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
-      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.4(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
@@ -20713,7 +20722,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
-      eslint-module-utils: 2.12.1(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-module-utils: 2.12.1(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
       hasown: 2.0.2
       is-core-module: 2.16.1
       is-glob: 4.0.3

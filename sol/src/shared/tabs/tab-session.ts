@@ -127,6 +127,13 @@ export type BrowserShellProfileTabSessionSnapshot = {
   lastActiveWindowId: string | null
 }
 
+export type BrowserShellNativeProfileTabSessionSnapshot = Omit<
+  BrowserShellProfileTabSessionSnapshot,
+  'version'
+> & {
+  version: 3
+}
+
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
@@ -519,9 +526,10 @@ export function browserShellTabSessionSnapshotForNativeRestore(
 
 export function browserShellProfileTabSessionSnapshotForNativeRestore(
   snapshot: BrowserShellProfileTabSessionSnapshot,
-): BrowserShellProfileTabSessionSnapshot {
+): BrowserShellNativeProfileTabSessionSnapshot {
   return {
     ...snapshot,
+    version: 3,
     windows: snapshot.windows.map((window) => ({
       ...window,
       ...browserShellTabSessionSnapshotForNativeRestore(window),

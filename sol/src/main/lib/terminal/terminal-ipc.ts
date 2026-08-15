@@ -1,4 +1,6 @@
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
+import { encodeWindowId } from '@sandbox-technologies/sol-cli/protocol'
+import { solAutomationEnvironment } from '@main/features/automation/automation-server'
 
 import {
   TERMINAL_EVENT_SUBSCRIBE_CHANNEL,
@@ -48,8 +50,16 @@ export function registerTerminalHandlers(): void {
   )
   ipcMain.handle(
     TERMINAL_START_CHANNEL,
-    (_event, request: BrowserShellTerminalStartRequest): BrowserShellTerminalStartResponse =>
-      browserShellTerminalService.start(request),
+    (event, request: BrowserShellTerminalStartRequest): BrowserShellTerminalStartResponse => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      const context = request.automationContext ?? {}
+      const environment = solAutomationEnvironment({
+        groupId: context.groupId,
+        tabId: context.tabId,
+        windowId: context.windowId ?? (window ? encodeWindowId(window.id) : undefined),
+      })
+      return browserShellTerminalService.start({ ...request, environment })
+    },
   )
   ipcMain.handle(
     TERMINAL_WRITE_CHANNEL,

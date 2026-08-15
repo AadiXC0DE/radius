@@ -50,5 +50,5 @@ test('useRenderableFavicon resets failed source when favicon disappears', async 
   assert.match(source, /useEffect/)
   assert.match(source, /useSyncExternalStore/)
   assert.match(source, /setFailedSrc\(null\)/)
-  assert.match(source, /ensureFaviconDataUri\(rawFavicon\)/)
+  assert.match(source, /ensureFaviconDataUri\(rawFavicon, preferredPixelSize\)/)
 })

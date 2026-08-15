@@ -25,6 +25,7 @@ import {
   registerFilePreviewProtocolForProfiles,
 } from '@main/features/files/file-preview-protocol'
 import { registerSolWebUiSchemeBeforeReady } from '@main/features/sol-webui-resource-bundles/register-scheme'
+import { startSolAutomationServer, stopSolAutomationServer } from '@main/features/automation/automation-server'
 
 registerSolWebUiSchemeBeforeReady()
 
@@ -38,7 +39,10 @@ if (browserShellUserDataDir) {
 }
 
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
-const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs', 'AIPromptAPI'] as const
+const SOL_ENABLED_CHROMIUM_FEATURES = [
+  'ExperimentalOmniboxLabs',
+  'AIPromptAPI',
+] as const
 const SOL_ENABLED_BLINK_FEATURES = ['AIPromptAPI'] as const
 
 function configureDevElectronSecurityWarningNoise(): void {
@@ -905,6 +909,8 @@ import {
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
   BROWSER_SHELL_FOCUS_HOST_CHANNEL,
+  BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL,
+  BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL,
   BROWSER_SHORTCUT_RUN_CHANNEL,
   BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL,
   type BrowserShortcutId,
@@ -4450,6 +4456,23 @@ function registerSettingsHandlers(): void {
     return true
   })
 
+  ipcMain.handle(BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL, (event) => {
+    if (process.env.BSHELL_TEST_BRIDGE !== '1') return false
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || window.isDestroyed()) return false
+    app.focus({ steal: true })
+    window.show()
+    window.moveTop()
+    window.focus()
+    return window.isFocused()
+  })
+
+  ipcMain.handle(BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL, (event) => {
+    if (process.env.BSHELL_TEST_BRIDGE !== '1') return false
+    const window = BrowserWindow.fromWebContents(event.sender)
+    return Boolean(window && !window.isDestroyed() && window.isFocused())
+  })
+
   onKeybindingsChanged(() => {
     refreshApplicationMenu()
     refreshSettingsWindow({
@@ -4922,6 +4945,7 @@ app.whenReady().then(async () => {
   )
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
+  await startSolAutomationServer()
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,
   })
@@ -5508,6 +5532,7 @@ app.on('window-all-closed', () => {
 
 async function runAppQuitCleanup(): Promise<void> {
   const cleanup = Promise.allSettled([
+    Promise.resolve().then(() => stopSolAutomationServer()),
     shutdownSettingsRouter(),
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.

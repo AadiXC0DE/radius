@@ -1,0 +1,21 @@
+{
+  "name": "@sandbox-technologies/sol-cli",
+  "version": "0.1.62",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "sol": "./dist/sol"
+  },
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/sol-cli/tsconfig.json",
+    "test": "pnpm -C ../../sol exec tsx --test ../packages/sol-cli/test/*.test.ts"
+  },
+  "exports": {
+    "./protocol": "./src/protocol.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.27.7"
+  }
+}

@@ -131,6 +131,7 @@ test('renderer startup adopts constructor-precreated native tabs or fails the in
     'fresh first-tab creation must fold its committed native layout without waiting for a later event',
   )
   assert.doesNotMatch(startupRestore, /if \(manager\.size\(\) > 0\) return/)
+  assert.match(startupRestore, /reason: 'startup-create-initial-tab'/)
 
   assert.doesNotMatch(startupRestore, /RESTORE_BOOTSTRAP_FALLBACK_MS/)
   assert.doesNotMatch(startupRestore, /loadPersistedTabGroupsSnapshot/)

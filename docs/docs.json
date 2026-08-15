@@ -1,0 +1,112 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "almond",
+  "name": "Sol CLI",
+  "colors": {
+    "primary": "#456D9A",
+    "light": "#456D9A",
+    "dark": "#C0AA88"
+  },
+  "favicon": "/favicon.png",
+  "fonts": {
+    "heading": {
+      "family": "DM Sans",
+      "weight": 600
+    },
+    "body": {
+      "family": "DM Sans"
+    }
+  },
+  "styling": {
+    "codeblocks": {
+      "theme": {
+        "light": "github-light",
+        "dark": "github-dark"
+      }
+    }
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Sol CLI",
+        "groups": [
+          {
+            "group": "Get started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/groups-and-splits",
+              "guides/startup-scripts"
+            ]
+          },
+          {
+            "group": "Cookbook",
+            "pages": [
+              "cookbook/index",
+              "cookbook/development-workspace",
+              "cookbook/conditional-tabs",
+              "cookbook/tab-lifecycle"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/commands",
+              "reference/output-and-errors"
+            ]
+          },
+          {
+            "group": "Advanced automation",
+            "pages": [
+              "advanced/json-and-concurrency",
+              "advanced/events",
+              "advanced/multiple-instances"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "logo": {
+    "light": "/logo/wordmark-light.png",
+    "dark": "/logo/wordmark-dark.png",
+    "href": "/introduction"
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Command reference",
+        "href": "/reference/commands"
+      }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Quickstart",
+      "href": "/quickstart"
+    }
+  },
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/introduction"
+    },
+    {
+      "source": "/welcome",
+      "destination": "/introduction"
+    },
+    {
+      "source": "/index",
+      "destination": "/introduction"
+    },
+    {
+      "source": "/reference/instances-and-events",
+      "destination": "/advanced/multiple-instances"
+    }
+  ]
+}

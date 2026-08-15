@@ -112,10 +112,14 @@ export class BrowserShellTerminalSession {
   private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
   private replayData = ''
   private snapshot: BrowserShellTerminalSnapshot
+  private readonly environment: Record<string, string>
+  private readonly initialCommand: string | null
 
   constructor(request: BrowserShellTerminalStartRequest, projectPath: string) {
     const now = Date.now()
     const shell = resolveShell()
+    this.environment = { ...(request.environment ?? {}) }
+    this.initialCommand = request.initialCommand?.trim() || null
     this.snapshot = {
       id: createTerminalId(),
       terminalInstanceId: request.terminalInstanceId?.trim() || DEFAULT_TERMINAL_INSTANCE_ID,
@@ -143,6 +147,7 @@ export class BrowserShellTerminalSession {
       cwd: this.snapshot.cwd,
       env: {
         ...process.env,
+        ...this.environment,
         COLORTERM: process.env.COLORTERM || 'truecolor',
         FORCE_COLOR: process.env.FORCE_COLOR || '1',
         PWD: this.snapshot.cwd,
@@ -160,6 +165,9 @@ export class BrowserShellTerminalSession {
     if (cwdIntegrationCommand) {
       this.startupIntegrationFilter.start()
       pty.write(cwdIntegrationCommand)
+    }
+    if (this.initialCommand) {
+      pty.write(`${this.initialCommand}\r`)
     }
     this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
       this.snapshot.exitCode = exitCode

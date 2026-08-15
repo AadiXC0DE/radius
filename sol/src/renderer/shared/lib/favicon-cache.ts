@@ -6,18 +6,30 @@
 // saved favicon database by page URL. The main-process resolver is retained
 // only for data URI passthrough and negative-caching remote URLs.
 
-const cache = new Map<string, string>()
+type FaviconCacheEntry = {
+  dataUri: string
+  pixelWidth: number
+  pixelHeight: number
+}
+
+const cache = new Map<string, FaviconCacheEntry>()
 const inflight = new Map<string, Promise<string | null>>()
 const pageInflight = new Map<string, Promise<string | null>>()
 const faviconSources = new Map<string, FaviconWebContentsSource>()
 const listeners = new Set<() => void>()
 let cacheVersion = 0
 
-const DEFAULT_FAVICON_SIZE = 32
+const DEFAULT_FAVICON_CSS_SIZE = 18
+const DEFAULT_DEVICE_PIXEL_RATIO = 2
+const MIN_FAVICON_PIXEL_SIZE = 16
+const MAX_FAVICON_PIXEL_SIZE = 64
+const FAVICON_PIXEL_SIZE_BUCKETS = [16, 32, 48, 64] as const
 
 type NativeFaviconImageResult = {
   faviconUrl?: string | null
   pngData?: Uint8Array | null
+  pixelWidth?: number | null
+  pixelHeight?: number | null
 }
 
 export type FaviconWebContentsSource = {
@@ -49,6 +61,41 @@ function isRemoteUrl(value: string): boolean {
   }
 }
 
+function faviconDataUriDimensions(dataUri: string): {
+  pixelWidth: number
+  pixelHeight: number
+} | null {
+  if (/^data:image\/svg\+xml(?:[;,])/i.test(dataUri)) {
+    return {
+      pixelWidth: MAX_FAVICON_PIXEL_SIZE,
+      pixelHeight: MAX_FAVICON_PIXEL_SIZE,
+    }
+  }
+
+  const pngPrefix = /^data:image\/png;base64,/i.exec(dataUri)
+  if (!pngPrefix) return null
+  try {
+    const payload = dataUri.slice(pngPrefix[0].length)
+    const header = atob(payload.slice(0, 64))
+    if (header.length < 24) return null
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10]
+    if (!signature.every((byte, index) => header.charCodeAt(index) === byte)) return null
+    if (header.slice(12, 16) !== 'IHDR') return null
+    const readUint32 = (offset: number) => (
+      (header.charCodeAt(offset) * 0x1000000)
+      + (header.charCodeAt(offset + 1) << 16)
+      + (header.charCodeAt(offset + 2) << 8)
+      + header.charCodeAt(offset + 3)
+    )
+    const pixelWidth = readUint32(16)
+    const pixelHeight = readUint32(20)
+    if (pixelWidth <= 0 || pixelHeight <= 0) return null
+    return { pixelWidth, pixelHeight }
+  } catch {
+    return null
+  }
+}
+
 function pngDataToDataUri(bytes: Uint8Array): string | null {
   if (bytes.byteLength === 0) return null
   let binary = ''
@@ -73,6 +120,40 @@ function normalizePngData(value: unknown): Uint8Array | null {
   return null
 }
 
+function normalizePixelDimension(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : fallback
+}
+
+function cacheEntryPixelSize(entry: FaviconCacheEntry | undefined): number {
+  return entry ? Math.min(entry.pixelWidth, entry.pixelHeight) : 0
+}
+
+function normalizeRequestedPixelSize(size: number): number {
+  if (!Number.isFinite(size)) return MAX_FAVICON_PIXEL_SIZE
+  return Math.min(
+    MAX_FAVICON_PIXEL_SIZE,
+    Math.max(MIN_FAVICON_PIXEL_SIZE, Math.ceil(size)),
+  )
+}
+
+export function getPreferredFaviconPixelSize(
+  cssSize = DEFAULT_FAVICON_CSS_SIZE,
+  devicePixelRatio?: number,
+): number {
+  const runtimeDevicePixelRatio =
+    typeof devicePixelRatio === 'number'
+      ? devicePixelRatio
+      : typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number'
+        ? window.devicePixelRatio
+        : DEFAULT_DEVICE_PIXEL_RATIO
+  const requiredSize = normalizeRequestedPixelSize(
+    Math.max(1, cssSize) * Math.max(1, runtimeDevicePixelRatio),
+  )
+  return FAVICON_PIXEL_SIZE_BUCKETS.find((size) => size >= requiredSize) ?? MAX_FAVICON_PIXEL_SIZE
+}
+
 function emitCacheChanged(): void {
   cacheVersion += 1
   for (const listener of listeners) {
@@ -83,12 +164,29 @@ function emitCacheChanged(): void {
 function cacheFaviconDataUriForKeys(
   keys: ReadonlyArray<string | undefined | null>,
   dataUri: string,
+  pixelWidth: number,
+  pixelHeight: number,
 ): void {
   if (!isDataUri(dataUri)) return
+  const entry: FaviconCacheEntry = {
+    dataUri,
+    pixelWidth: normalizePixelDimension(pixelWidth, MIN_FAVICON_PIXEL_SIZE),
+    pixelHeight: normalizePixelDimension(pixelHeight, MIN_FAVICON_PIXEL_SIZE),
+  }
+  const entryPixelSize = cacheEntryPixelSize(entry)
   let changed = false
   for (const key of keys) {
-    if (!key || cache.get(key) === dataUri) continue
-    cache.set(key, dataUri)
+    if (!key) continue
+    const existing = cache.get(key)
+    const existingPixelSize = cacheEntryPixelSize(existing)
+    if (existingPixelSize > entryPixelSize) continue
+    if (
+      existingPixelSize === entryPixelSize &&
+      existing?.dataUri === entry.dataUri
+    ) {
+      continue
+    }
+    cache.set(key, entry)
     changed = true
   }
   if (changed) emitCacheChanged()
@@ -97,6 +195,7 @@ function cacheFaviconDataUriForKeys(
 async function resolveFromWebContentsSource(
   rawFavicon: string,
   source: FaviconWebContentsSource,
+  size: number,
 ): Promise<string | null> {
   if (source.isDestroyed) {
     faviconSources.delete(rawFavicon)
@@ -105,17 +204,22 @@ async function resolveFromWebContentsSource(
 
   try {
     const result = typeof source.getFaviconImage === 'function'
-      ? await source.getFaviconImage(DEFAULT_FAVICON_SIZE)
+      ? await source.getFaviconImage(size)
       : await window.webContents?.getFaviconImageForWebContents?.(
         source.id,
-        DEFAULT_FAVICON_SIZE,
+        size,
       )
     const pngData = normalizePngData(result?.pngData)
     if (!pngData) return null
     const dataUri = pngDataToDataUri(pngData)
     if (!dataUri) return null
 
-    cacheFaviconDataUriForKeys([rawFavicon, result?.faviconUrl], dataUri)
+    cacheFaviconDataUriForKeys(
+      [rawFavicon, result?.faviconUrl],
+      dataUri,
+      normalizePixelDimension(result?.pixelWidth, size),
+      normalizePixelDimension(result?.pixelHeight, size),
+    )
     return dataUri
   } catch {
     return null
@@ -148,7 +252,12 @@ async function resolveSavedPageFaviconFromWebContents(
     const dataUri = pngDataToDataUri(pngData)
     if (!dataUri) return null
 
-    cacheFaviconDataUriForKeys([pageUrl, result?.faviconUrl, ...aliases], dataUri)
+    cacheFaviconDataUriForKeys(
+      [pageUrl, result?.faviconUrl, ...aliases],
+      dataUri,
+      normalizePixelDimension(result?.pixelWidth, size),
+      normalizePixelDimension(result?.pixelHeight, size),
+    )
     return dataUri
   } catch {
     return null
@@ -163,12 +272,26 @@ export function registerFaviconSourceForWebContents(
     return
   }
   faviconSources.set(rawFavicon, webContents)
+  const preferredPixelSize = getPreferredFaviconPixelSize()
+  if (cacheEntryPixelSize(cache.get(rawFavicon)) >= preferredPixelSize) return
+
+  const inflightKey = `${rawFavicon}\u0000${preferredPixelSize}`
+  const pending = inflight.get(inflightKey)
+  if (pending) {
+    void pending.then(() => {
+      if (faviconSources.get(rawFavicon) !== webContents) return
+      if (cacheEntryPixelSize(cache.get(rawFavicon)) >= preferredPixelSize) return
+      void ensureFaviconDataUriInternal(rawFavicon, preferredPixelSize, false)
+    })
+    return
+  }
+  void ensureFaviconDataUriInternal(rawFavicon, preferredPixelSize, false)
 }
 
 export function getCachedFaviconDataUri(rawFavicon: string | undefined | null): string | undefined {
   if (!rawFavicon) return undefined
   if (isDataUri(rawFavicon)) return rawFavicon
-  return cache.get(rawFavicon)
+  return cache.get(rawFavicon)?.dataUri
 }
 
 export function getRenderableFaviconSrc(rawFavicon: string | undefined | null): string | undefined {
@@ -187,76 +310,128 @@ export function subscribeFaviconCache(listener: () => void): () => void {
   }
 }
 
-export function ensureFaviconDataUri(
+function ensureFaviconDataUriInternal(
   rawFavicon: string | undefined | null,
+  requestedSize: number,
+  forceRefresh: boolean,
 ): Promise<string | null> {
   if (!rawFavicon) return Promise.resolve(null)
+  const size = normalizeRequestedPixelSize(requestedSize)
   if (isDataUri(rawFavicon)) {
-    cacheFaviconDataUriForKeys([rawFavicon], rawFavicon)
+    const dimensions = faviconDataUriDimensions(rawFavicon)
+    cacheFaviconDataUriForKeys(
+      [rawFavicon],
+      rawFavicon,
+      dimensions?.pixelWidth ?? MIN_FAVICON_PIXEL_SIZE,
+      dimensions?.pixelHeight ?? MIN_FAVICON_PIXEL_SIZE,
+    )
     return Promise.resolve(rawFavicon)
   }
   const cached = cache.get(rawFavicon)
-  if (cached) return Promise.resolve(cached)
+  if (!forceRefresh && cacheEntryPixelSize(cached) >= size) {
+    return Promise.resolve(cached?.dataUri ?? null)
+  }
 
-  const existing = inflight.get(rawFavicon)
+  const inflightKey = `${rawFavicon}\u0000${size}`
+  const existing = inflight.get(inflightKey)
   if (existing) return existing
 
   const task = (async (): Promise<string | null> => {
     const source = faviconSources.get(rawFavicon)
     if (source) {
-      const dataUri = await resolveFromWebContentsSource(rawFavicon, source)
+      const dataUri = await resolveFromWebContentsSource(rawFavicon, source, size)
       if (dataUri) return dataUri
     }
     return window.browserShell.resolveTabSwitcherFavicon(rawFavicon)
   })()
     .then((dataUri) => {
       const safeDataUri = dataUri && isDataUri(dataUri) ? dataUri : null
-      if (safeDataUri) {
-        cacheFaviconDataUriForKeys([rawFavicon], safeDataUri)
+      if (safeDataUri && cache.get(rawFavicon)?.dataUri !== safeDataUri) {
+        const dimensions = faviconDataUriDimensions(safeDataUri)
+        cacheFaviconDataUriForKeys(
+          [rawFavicon],
+          safeDataUri,
+          dimensions?.pixelWidth ?? MIN_FAVICON_PIXEL_SIZE,
+          dimensions?.pixelHeight ?? MIN_FAVICON_PIXEL_SIZE,
+        )
       }
-      inflight.delete(rawFavicon)
-      return safeDataUri
+      inflight.delete(inflightKey)
+      return cache.get(rawFavicon)?.dataUri ?? safeDataUri
     })
     .catch(() => {
-      inflight.delete(rawFavicon)
-      return null
+      inflight.delete(inflightKey)
+      return cache.get(rawFavicon)?.dataUri ?? null
     })
 
-  inflight.set(rawFavicon, task)
+  inflight.set(inflightKey, task)
   return task
+}
+
+export function ensureFaviconDataUri(
+  rawFavicon: string | undefined | null,
+  size = getPreferredFaviconPixelSize(),
+): Promise<string | null> {
+  return ensureFaviconDataUriInternal(rawFavicon, size, false)
+}
+
+export function refreshFaviconDataUri(
+  rawFavicon: string | undefined | null,
+  webContents?: FaviconWebContentsSource | null,
+  size = getPreferredFaviconPixelSize(),
+): Promise<string | null> {
+  if (webContents) registerFaviconSourceForWebContents(rawFavicon, webContents)
+  return ensureFaviconDataUriInternal(rawFavicon, size, true)
 }
 
 export function ensureSavedPageFaviconDataUri(
   pageUrl: string | undefined | null,
   webContents: FaviconWebContentsSource | undefined | null,
-  size = DEFAULT_FAVICON_SIZE,
+  size = getPreferredFaviconPixelSize(),
   aliases: ReadonlyArray<string | undefined | null> = [],
 ): Promise<string | null> {
   if (!pageUrl || !webContents) return Promise.resolve(null)
+  const requestedSize = normalizeRequestedPixelSize(size)
   const cached = cache.get(pageUrl)
-  if (cached) {
-    cacheFaviconDataUriForKeys(aliases, cached)
-    return Promise.resolve(cached)
+  if (cacheEntryPixelSize(cached) >= requestedSize && cached) {
+    cacheFaviconDataUriForKeys(
+      aliases,
+      cached.dataUri,
+      cached.pixelWidth,
+      cached.pixelHeight,
+    )
+    return Promise.resolve(cached.dataUri)
   }
 
-  const cacheKey = `${pageUrl}\u0000${size}`
+  const cacheKey = `${pageUrl}\u0000${requestedSize}`
   const existing = pageInflight.get(cacheKey)
   if (existing) {
     return existing.then((dataUri) => {
-      if (dataUri) cacheFaviconDataUriForKeys(aliases, dataUri)
+      const resolved = cache.get(pageUrl)
+      if (dataUri && resolved) {
+        cacheFaviconDataUriForKeys(
+          aliases,
+          dataUri,
+          resolved.pixelWidth,
+          resolved.pixelHeight,
+        )
+      }
       return dataUri
     })
   }
 
-  const task = resolveSavedPageFaviconFromWebContents(pageUrl, webContents, size, aliases)
+  const task = resolveSavedPageFaviconFromWebContents(
+    pageUrl,
+    webContents,
+    requestedSize,
+    aliases,
+  )
     .then((dataUri) => {
-      if (dataUri) cacheFaviconDataUriForKeys([pageUrl, ...aliases], dataUri)
       pageInflight.delete(cacheKey)
-      return dataUri
+      return dataUri ?? cache.get(pageUrl)?.dataUri ?? null
     })
     .catch(() => {
       pageInflight.delete(cacheKey)
-      return null
+      return cache.get(pageUrl)?.dataUri ?? null
     })
 
   pageInflight.set(cacheKey, task)
@@ -265,7 +440,7 @@ export function ensureSavedPageFaviconDataUri(
 
 export function prefetchFavicons(urls: ReadonlyArray<string | undefined | null>): void {
   for (const url of urls) {
-    if (url && !isDataUri(url) && !cache.has(url) && !inflight.has(url)) {
+    if (url && !isDataUri(url)) {
       void ensureFaviconDataUri(url)
     }
   }

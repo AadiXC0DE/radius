@@ -46,6 +46,8 @@ export interface TerminalPopoutPageUrlPayload {
   allowHomeDirectory?: boolean
   transferTerminalTabs?: boolean
   ownerBrowserTabId?: number | null
+  automationGroupId?: string | null
+  startupCommand?: string | null
 }
 
 export interface TerminalPopoutPageTabState {
@@ -334,6 +336,8 @@ export function buildTerminalPopoutPageUrl(payload: TerminalPopoutPageUrlPayload
   if (payload.terminalTabs) url.searchParams.set('terminalTabs', JSON.stringify(payload.terminalTabs))
   const ownerBrowserTabId = positiveIntegerValue(payload.ownerBrowserTabId)
   if (ownerBrowserTabId !== null) url.searchParams.set('ownerBrowserTabId', String(ownerBrowserTabId))
+  if (payload.automationGroupId?.trim()) url.searchParams.set('automationGroupId', payload.automationGroupId.trim())
+  if (payload.startupCommand?.trim()) url.searchParams.set('startupCommand', payload.startupCommand.trim())
   return url.toString()
 }
 
@@ -348,6 +352,8 @@ export function buildSolCoreTerminalPopoutPageUrl(payload: TerminalPopoutPageUrl
     transferTerminalTabs: payload.transferTerminalTabs ? '1' : null,
     terminalTabs: payload.terminalTabs ? JSON.stringify(payload.terminalTabs) : null,
     ownerBrowserTabId: positiveIntegerValue(payload.ownerBrowserTabId)?.toString() ?? null,
+    automationGroupId: payload.automationGroupId?.trim() || null,
+    startupCommand: payload.startupCommand?.trim() || null,
   }
   return buildSolCoreSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
 }
@@ -457,6 +463,12 @@ export function parseTerminalPopoutPageUrl(
       ...(url.searchParams.get('transferTerminalTabs') === '1' ? { transferTerminalTabs: true } : {}),
       ...(terminalTabs ? { terminalTabs } : {}),
       ...(ownerBrowserTabId ? { ownerBrowserTabId } : {}),
+      ...(url.searchParams.get('automationGroupId')?.trim()
+        ? { automationGroupId: url.searchParams.get('automationGroupId')?.trim() }
+        : {}),
+      ...(url.searchParams.get('startupCommand')?.trim()
+        ? { startupCommand: url.searchParams.get('startupCommand')?.trim() }
+        : {}),
     }
   } catch {
     return null

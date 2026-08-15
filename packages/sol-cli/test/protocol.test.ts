@@ -1,0 +1,19 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  decodeGroupId,
+  decodeTabId,
+  decodeWindowId,
+  encodeGroupId,
+  encodeTabId,
+  encodeWindowId,
+} from '../src/protocol.js'
+
+test('public IDs encode canonical identities without a parallel registry', () => {
+  assert.equal(decodeTabId(encodeTabId(42)), 42)
+  assert.equal(decodeWindowId(encodeWindowId(7)), 7)
+  assert.equal(decodeGroupId(encodeGroupId('group/worktree one')), 'group/worktree one')
+  assert.equal(decodeTabId('tab_0'), null)
+  assert.equal(decodeWindowId('window_nope'), null)
+})

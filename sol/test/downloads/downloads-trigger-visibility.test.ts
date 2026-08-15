@@ -176,6 +176,52 @@ test('active downloads stay surfaced ahead of recent terminal items', () => {
   assert.equal(getActiveTrayDownload(visible)?.id, 'active')
 })
 
+test('prompted downloads stay hidden until the user confirms a target path', () => {
+  const awaitingConfirmation = record('prompt-pending', 'active', NOW, {
+    filename: 'suggested-name.png',
+    savePath: '',
+    file: {
+      filename: 'suggested-name.png',
+      displayFilename: 'suggested-name.png',
+      savePath: '',
+      targetPath: '',
+      targetDisposition: 'prompt',
+    },
+  })
+  const cancelledBeforeConfirmation = record('prompt-cancelled', 'cancelled', NOW + 1, {
+    savePath: '',
+    file: {
+      filename: 'suggested-name.png',
+      displayFilename: 'suggested-name.png',
+      savePath: '',
+      targetPath: '',
+      targetDisposition: 'prompt',
+    },
+  })
+  const confirmed = record('prompt-confirmed', 'active', NOW + 2, {
+    filename: 'chosen-name.png',
+    savePath: '/tmp/chosen-name.png',
+    file: {
+      filename: 'chosen-name.png',
+      displayFilename: 'chosen-name.png',
+      savePath: '/tmp/chosen-name.png',
+      targetPath: '/tmp/chosen-name.png',
+      targetDisposition: 'prompt',
+    },
+  })
+
+  assert.deepEqual(getVisibleTrayDownloads([awaitingConfirmation], NOW), [])
+  assert.equal(getActiveTrayDownload([awaitingConfirmation]), null)
+  assert.equal(shouldShowDownloadsButton([awaitingConfirmation], NOW), false)
+  assert.deepEqual(getVisibleTrayDownloads([cancelledBeforeConfirmation], NOW), [])
+  assert.deepEqual(
+    getVisibleTrayDownloads([awaitingConfirmation, cancelledBeforeConfirmation, confirmed], NOW)
+      .map((item) => item.id),
+    ['prompt-confirmed'],
+  )
+  assert.equal(getActiveTrayDownload([awaitingConfirmation, confirmed])?.id, 'prompt-confirmed')
+})
+
 test('resumable interrupted downloads stay visible until handled', () => {
   const interrupted = record('resume-me', 'interrupted', NOW - DOWNLOADS_TRAY_RECENCY_MS - 1, {
     capabilities: {

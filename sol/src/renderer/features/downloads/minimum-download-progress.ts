@@ -1,4 +1,5 @@
 import type { DownloadRecord } from './types'
+import { isDownloadAwaitingTargetConfirmation } from '@shared/downloads/visibility'
 
 export const DOWNLOADS_MINIMUM_PROGRESS_MS = 900
 export const DOWNLOADS_COMPLETION_SHIMMER_MS = 520
@@ -22,6 +23,10 @@ export function updateMinimumDownloadProgress(
   download: DownloadRecord,
   observedAt: number,
 ): MinimumDownloadProgress | null {
+  if (isDownloadAwaitingTargetConfirmation(download)) {
+    return current?.downloadId === download.id ? null : current
+  }
+
   if (download.state === 'active' || download.state === 'paused') {
     if (current?.downloadId === download.id && current.completionDeadline === null) {
       return current

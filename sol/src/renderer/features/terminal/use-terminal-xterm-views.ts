@@ -1,6 +1,9 @@
 import * as React from 'react'
 
-import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
+import type {
+  BrowserShellTerminalSnapshot,
+  BrowserShellTerminalStartRequest,
+} from '@shared/terminal/contracts'
 
 import {
   DEFAULT_TERMINAL_COLS,
@@ -47,6 +50,8 @@ interface UseTerminalXtermViewsOptions {
    */
   retentionScope: string
   scopeId: string
+  initialCommand?: string | null
+  automationContext?: BrowserShellTerminalStartRequest['automationContext']
 }
 
 function getDocumentTerminalTheme(): TerminalDocumentTheme {
@@ -92,6 +97,8 @@ export function useTerminalXtermViews({
   projectPath,
   retentionScope,
   scopeId,
+  initialCommand,
+  automationContext,
 }: UseTerminalXtermViewsOptions) {
   const documentTheme = useDocumentTerminalTheme()
   const activeInstanceIdRef = React.useRef(activeInstanceId)
@@ -245,6 +252,8 @@ export function useTerminalXtermViews({
         label: projectLabel ?? undefined,
         cols: size.cols,
         rows: size.rows,
+        ...(initialCommand?.trim() ? { initialCommand: initialCommand.trim() } : {}),
+        ...(automationContext ? { automationContext } : {}),
       })
       .then((response) => {
         if (!response.success) {
@@ -297,11 +306,13 @@ export function useTerminalXtermViews({
       })
   }, [
     allowHomeDirectory,
+    automationContext,
     attachedViewFor,
     browserTabId,
     conversationId,
     focusTerminalInstance,
     isOpen,
+    initialCommand,
     projectLabel,
     projectPath,
     resizePtyToFit,

@@ -38,7 +38,7 @@ export interface SiteMenuShowRequest {
   secure: boolean
   /** Whether ads are currently blocked for this host. */
   adsBlocked: boolean
-  /** Whether automatic Picture-in-Picture is enabled (host-renderer pref). */
+  /** Whether automatic Picture-in-Picture is effectively allowed for this site. */
   autoPip: boolean
   /** Profile-backed local threat protection state for read-only menu summary. */
   threatProtection?: SiteMenuThreatProtectionSummary

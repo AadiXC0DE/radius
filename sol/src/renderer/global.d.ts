@@ -943,6 +943,8 @@ declare global {
   interface ElectronWebContentsFaviconImageResult {
     faviconUrl: string | null
     pngData: Uint8Array | null
+    pixelWidth: number
+    pixelHeight: number
     error?: string | null
   }
 
@@ -956,6 +958,7 @@ declare global {
   }
 
   interface BrowserShellElectronWebContentsCloseTabsOptions extends ElectronWebContentsCloseOptions {
+    expectedRevision?: number
     cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
     chromePhase?: 'wait-for-close' | 'fast-if-no-beforeunload'
     snapshotMode?: 'full' | 'deferred'
@@ -973,6 +976,7 @@ declare global {
 
   interface BrowserShellElectronWebContentsCreateActiveTabOptions
     extends Omit<BrowserShellElectronWebContentsCreateTabOptions, 'active'> {
+    expectedRevision?: number
     cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
     snapshotMode?: 'full' | 'deferred'
     deferredSnapshotDelayMs?: number
@@ -1356,7 +1360,7 @@ declare global {
         type: 'splitTabs'
         anchorTab: BrowserShellElectronWebContentsTabTransactionRef
         targetTab: BrowserShellElectronWebContentsTabTransactionRef
-        options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection }
+        options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection; size?: number }
       }
     | {
         type: 'moveSplitTab'
@@ -1677,7 +1681,10 @@ declare global {
     ): () => void
     activateTab(
       tab: BrowserShellElectronWebContentsRef,
-      options?: { cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput },
+      options?: {
+        cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+        expectedRevision?: number
+      },
     ): BrowserShellElectronWebContentsActivateTabResult
     activateAdjacentTabSlot(
       direction: 'previous' | 'next',
@@ -1716,7 +1723,7 @@ declare global {
     splitTabs(
       anchorTab: BrowserShellElectronWebContentsRef,
       targetTab: BrowserShellElectronWebContentsRef,
-      options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection },
+      options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection; size?: number },
     ): BrowserShellElectronWebContentsTabLayoutState
     moveSplitTab(
       tab: BrowserShellElectronWebContentsRef,
@@ -1725,7 +1732,7 @@ declare global {
     splitTabWithNewTab(
       anchorTab: BrowserShellElectronWebContentsRef,
       createOptions?: BrowserShellElectronWebContentsCreateTabOptions,
-      options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection },
+      options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection; size?: number },
     ): BrowserShellElectronWebContentsSplitTabWithNewTabResult
     unsplitTab(
       tab: BrowserShellElectronWebContentsRef,
@@ -1881,6 +1888,17 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      automation: {
+        onRequest: (
+          callback: (request: import('@sandbox-technologies/sol-cli/protocol').SolAutomationRendererRequest) => void,
+        ) => () => void
+        respond: (
+          response: import('@sandbox-technologies/sol-cli/protocol').SolAutomationRendererResponse,
+        ) => void
+        publish: (
+          event: import('@sandbox-technologies/sol-cli/protocol').SolAutomationEvent,
+        ) => void
+      }
       platform: {
         os: NodeJS.Platform
         macOSMajorVersion: number | null
@@ -2006,6 +2024,8 @@ declare global {
       setChatPanelEscapeShortcutActive: (active: boolean) => void
       setBrowserTabShortcutFocus?: (state: BrowserTabShortcutFocusState) => void
       focusBrowserShellHost: () => Promise<boolean>
+      focusBrowserShellWindowForTest: () => Promise<boolean>
+      isBrowserShellWindowFocusedForTest: () => Promise<boolean>
       showFindInPage: (request: FindInPageShowRequest) => Promise<boolean>
       updateFindInPage: (request: FindInPageUpdateRequest) => Promise<boolean>
       hideFindInPage: (request: FindInPageHideRequest) => Promise<boolean>

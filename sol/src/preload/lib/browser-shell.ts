@@ -1,4 +1,12 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import {
+  SOL_AUTOMATION_RENDERER_EVENT_CHANNEL,
+  SOL_AUTOMATION_RENDERER_REQUEST_CHANNEL,
+  SOL_AUTOMATION_RENDERER_RESPONSE_CHANNEL,
+  type SolAutomationEvent,
+  type SolAutomationRendererRequest,
+  type SolAutomationRendererResponse,
+} from '@sandbox-technologies/sol-cli/protocol'
 import { createPendingTabTearOutCache } from './pending-tab-tearout-cache'
 import type {
   BeginTearOutPreviewLiftRequest,
@@ -91,6 +99,8 @@ import {
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
   BROWSER_SHELL_FOCUS_HOST_CHANNEL,
+  BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL,
+  BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL,
   BROWSER_SHORTCUT_RUN_CHANNEL,
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL,
@@ -1405,6 +1415,21 @@ const captureProductAnalyticsEvent: ProductAnalyticsCapture = (
 }
 
 export const browserShell = {
+  automation: {
+    onRequest: (callback: (request: SolAutomationRendererRequest) => void) => {
+      const listener = (_event: IpcRendererEvent, request: SolAutomationRendererRequest) => {
+        callback(request)
+      }
+      ipcRenderer.on(SOL_AUTOMATION_RENDERER_REQUEST_CHANNEL, listener)
+      return () => ipcRenderer.removeListener(SOL_AUTOMATION_RENDERER_REQUEST_CHANNEL, listener)
+    },
+    respond: (response: SolAutomationRendererResponse) => {
+      ipcRenderer.send(SOL_AUTOMATION_RENDERER_RESPONSE_CHANNEL, response)
+    },
+    publish: (event: SolAutomationEvent) => {
+      ipcRenderer.send(SOL_AUTOMATION_RENDERER_EVENT_CHANNEL, event)
+    },
+  },
   platform: {
     os: process.platform,
     macOSMajorVersion: process.platform === 'darwin'
@@ -1727,6 +1752,12 @@ export const browserShell = {
   },
   focusBrowserShellHost: () => {
     return ipcRenderer.invoke(BROWSER_SHELL_FOCUS_HOST_CHANNEL) as Promise<boolean>
+  },
+  focusBrowserShellWindowForTest: () => {
+    return ipcRenderer.invoke(BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL) as Promise<boolean>
+  },
+  isBrowserShellWindowFocusedForTest: () => {
+    return ipcRenderer.invoke(BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL) as Promise<boolean>
   },
 
   showFindInPage: (request: FindInPageShowRequest) => {

@@ -2,7 +2,7 @@ import type { TabGroup } from '../groups/tab-groups'
 import type { TabSlotsState } from '../lib/tab-slots'
 import type { WorkspaceSnapshot } from './tab-workspace-model'
 
-// Stage-A parity instrument (docs/tab-workspace-model-spec.md §10): compares
+// Stage-A parity instrument (specs/tab-workspace-model-spec.md §10): compares
 // the workspace model's composed snapshot against the rendered legacy
 // projection after each React commit. Divergences are the flip-readiness
 // signal — every warning is either a missed fold path or a legacy repair

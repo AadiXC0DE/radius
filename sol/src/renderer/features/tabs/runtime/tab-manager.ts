@@ -28,6 +28,7 @@ import { respondToBrowserSurfacePrompt } from '../../browser-surfaces/browser-su
 import { requestContentViewHtmlFullscreenSync } from '../../contentview/lib/html-fullscreen-events'
 import { installSolCoreSurfaceHostApiBridge } from '../../sol-core-surfaces/host-api-bridge'
 import { metadataWithSolCoreSurfaceInstance } from '../../../../shared/sol-core-surfaces/surface-metadata.ts'
+import { refreshFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 import {
   benchmarkTime,
   recordBenchmarkDuration,
@@ -157,7 +158,7 @@ export interface TabManagerCreateActiveTabResult {
 }
 
 export interface TabManagerCloseActiveTabOptions
-  extends Pick<BrowserShellElectronWebContentsCloseActiveTabOptions, 'cause'> {
+  extends Pick<BrowserShellElectronWebContentsCloseActiveTabOptions, 'cause' | 'expectedRevision'> {
   readonly activeTabId?: number | null
   /** Tab to highlight after the close; committed natively with the close. */
   readonly nextActiveTabId?: number | null
@@ -1428,6 +1429,8 @@ export class TabManager {
       direction?: BrowserShellElectronWebContentsTabSplitDirection
       active?: boolean
       activeTab?: 'anchor' | 'created'
+      expectedRevision?: number
+      size?: number
     } = {},
   ): BrowserShellElectronWebContentsSplitTabWithNewTabResult {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
@@ -1438,6 +1441,9 @@ export class TabManager {
     const activeTab = options.activeTab ?? (options.active === false ? 'anchor' : 'created')
     const result = this.applyNativeTabTransaction({
       label: 'tab-manager.split-with-new-tab',
+      ...(options.expectedRevision !== undefined
+        ? { expectedRevision: options.expectedRevision }
+        : {}),
       operations: [
         {
           type: 'createTab',
@@ -1463,7 +1469,10 @@ export class TabManager {
           type: 'splitTabs',
           anchorTab: anchor,
           targetTab: { ref: 'tab' },
-          options: { direction: options.direction },
+          options: {
+            direction: options.direction,
+            ...(options.size !== undefined ? { size: options.size } : {}),
+          },
         },
       ],
     })
@@ -1573,7 +1582,7 @@ export class TabManager {
   async requestCreateActiveTab(
     url?: string,
     options: Omit<TabAttachOptions, 'active'> &
-      Pick<BrowserShellElectronWebContentsCreateActiveTabOptions, 'cause'> = {},
+      Pick<BrowserShellElectronWebContentsCreateActiveTabOptions, 'cause' | 'expectedRevision'> = {},
   ): Promise<TabManagerCreateActiveTabResult> {
     const traceId = operationIdFromCause(options.cause)
     return this.enqueueTabCommand(
@@ -1590,7 +1599,7 @@ export class TabManager {
     tabs: readonly WebContentsHandle[],
     options: Pick<
       BrowserShellElectronWebContentsCloseTabsOptions,
-      'cause' | 'waitForBeforeUnload' | 'chromePhase' | 'snapshotMode' | 'deferredSnapshotDelayMs' | 'nextActiveTab'
+      'cause' | 'expectedRevision' | 'waitForBeforeUnload' | 'chromePhase' | 'snapshotMode' | 'deferredSnapshotDelayMs' | 'nextActiveTab'
     > = {},
   ): Promise<BrowserShellElectronWebContentsCloseTabsResult> {
     const liveTabs: WebContentsHandle[] = []
@@ -1631,6 +1640,7 @@ export class TabManager {
         snapshotMode: options.snapshotMode,
         deferredSnapshotDelayMs: options.deferredSnapshotDelayMs,
         nextActiveTab: options.nextActiveTab,
+        expectedRevision: options.expectedRevision,
         cause: options.cause ?? { source: 'sol', label: 'tab-manager.request-close-tabs' },
       })
       if (
@@ -1737,7 +1747,7 @@ export class TabManager {
     let closeResult: BrowserShellElectronWebContentsCloseTabsResult
     try {
       const closeThroughBrowserWindow = window.browserShell.closeNativeActiveTabFast
-      if (typeof closeThroughBrowserWindow === 'function') {
+      if (typeof closeThroughBrowserWindow === 'function' && options.expectedRevision === undefined) {
         const nativeRequestStartedAtMs = instrumentationNowMs()
         const nativeResult = await closeThroughBrowserWindow({
           tabId: fallbackActiveWebContents.id,
@@ -1792,6 +1802,9 @@ export class TabManager {
           deferredSnapshotDelayMs: 80,
           restoreToken: closePreparation?.restoreToken,
           cause,
+          ...(options.expectedRevision !== undefined
+            ? { expectedRevision: options.expectedRevision }
+            : {}),
         })
       }
     } catch (error) {
@@ -1882,6 +1895,9 @@ export class TabManager {
       closeResult = await this.requestCloseTabs([fallbackActiveWebContents], {
         nextActiveTab: options.nextActiveTabId ?? undefined,
         cause,
+        ...(options.expectedRevision !== undefined
+          ? { expectedRevision: options.expectedRevision }
+          : {}),
       })
       recordBenchmarkDuration('tabManager.closeActiveTab.beforeUnloadFallback', fallbackStartedAtMs, {
         blockedTabIds: closeResult.blockedTabIds,
@@ -1896,10 +1912,10 @@ export class TabManager {
   private async requestCreateActiveTabNow(
     url?: string,
     options: Omit<TabAttachOptions, 'active'> &
-      Pick<BrowserShellElectronWebContentsCreateActiveTabOptions, 'cause'> = {},
+      Pick<BrowserShellElectronWebContentsCreateActiveTabOptions, 'cause' | 'expectedRevision'> = {},
   ): Promise<TabManagerCreateActiveTabResult> {
     const startedAtMs = instrumentationNowMs()
-    const { cause, ...attachOptions } = options
+    const { cause, expectedRevision, ...attachOptions } = options
     const traceId = operationIdFromCause(cause)
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
     // Deferred-load newtab creates may begin at about:blank with the real
@@ -1948,6 +1964,7 @@ export class TabManager {
       ...(useFastInitialHydration ? { initialHydration: 'identity' as const } : {}),
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
       cause: cause ?? { source: 'sol', label: 'tab-manager.request-create-active-tab' },
+      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       snapshotMode: 'deferred',
       deferredSnapshotDelayMs: 80,
     }
@@ -2443,6 +2460,9 @@ export class TabManager {
       const favicons = getEventFavicons(event)
       let changed = false
       if (favicons) {
+        for (const favicon of favicons) {
+          void refreshFaviconDataUri(favicon, wc)
+        }
         changed = this.updateObservedStateInternal(wc, {
           favicons,
           favicon: favicons[0],

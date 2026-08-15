@@ -7,6 +7,13 @@ export function isActiveDownload(item: DownloadRecord): boolean {
   return item.state === 'active' || item.state === 'paused'
 }
 
+export function isDownloadAwaitingTargetConfirmation(item: DownloadRecord): boolean {
+  if (item.file?.targetDisposition !== 'prompt') return false
+
+  const confirmedTarget = item.file.targetPath || item.file.savePath || item.savePath
+  return confirmedTarget.trim().length === 0
+}
+
 export function isResumableInterruptedDownload(item: DownloadRecord): boolean {
   return item.state === 'interrupted' && item.capabilities.canResume === true
 }
@@ -43,6 +50,7 @@ export function getVisibleTrayDownloads(
 ): DownloadRecord[] {
   return [...downloads]
     .filter((item) => {
+      if (isDownloadAwaitingTargetConfirmation(item)) return false
       if (isActiveDownload(item)) return true
       if (isResumableInterruptedDownload(item)) return true
       return now - getDownloadRecentTime(item) <= DOWNLOADS_TRAY_RECENCY_MS
@@ -64,7 +72,9 @@ export function getVisibleTrayDownloads(
 }
 
 export function getActiveTrayDownload(downloads: DownloadRecord[]): DownloadRecord | null {
-  return downloads.find(isActiveDownload) ?? null
+  return downloads.find((item) => (
+    isActiveDownload(item) && !isDownloadAwaitingTargetConfirmation(item)
+  )) ?? null
 }
 
 export function shouldShowDownloadsButton(

@@ -37,10 +37,6 @@ export function configurePictureInPictureExperience(): void {
     },
     video: {
       enabled: true,
-      style: 'compact-overlay',
-      showControls: true,
-      showBackToTabButton: true,
-      showCloseButton: true,
     },
   })
 }

@@ -45,7 +45,7 @@ import {
 
 // TabWorkspaceModel — renderer structural authority.
 //
-// Spec: docs/tab-workspace-model-spec.md. One composed, revisioned snapshot
+// Spec: specs/tab-workspace-model-spec.md. One composed, revisioned snapshot
 // per accepted native commit (or workspace-only change). Chromium-owned state
 // (order, active, per-tab states) passes through untouched from the folded
 // native commit; workspace-owned containers (groups/projects, split geometry,
@@ -138,6 +138,7 @@ export type WorkspaceCreateActiveTabOptions = Pick<
   | 'deferredLoadDelayMs'
   | 'deferredLoadOnlyIfHighlighted'
   | 'deferredLoadUrl'
+  | 'expectedRevision'
   | 'group'
   | 'initialObservedState'
   | 'metadata'
@@ -177,11 +178,13 @@ export type WorkspaceNativeCapabilities = {
     nextActiveTabId: number | null
     cause: BrowserShellElectronWebContentsCurrentWindowOperationCause
     beforeClose?: WorkspaceBeforeClose
+    expectedRevision?: number
   }) => Promise<BrowserShellElectronWebContentsCloseTabsResult>
   closeTabs?: (options: {
     tabIds: readonly number[]
     nextActiveTabId: number | null
     cause: BrowserShellElectronWebContentsCurrentWindowOperationCause
+    expectedRevision?: number
   }) => Promise<BrowserShellElectronWebContentsCloseTabsResult>
   createActiveTab?: (
     url: string,
@@ -194,6 +197,7 @@ export type WorkspaceNativeCapabilities = {
   activateTab?: (
     tabId: number,
     cause: BrowserShellElectronWebContentsCurrentWindowOperationCause,
+    expectedRevision?: number,
   ) => BrowserShellElectronWebContentsActivateTabResult
   activateAdjacentTabSlot?: (
     direction: 'previous' | 'next',
@@ -204,6 +208,8 @@ export type WorkspaceNativeCapabilities = {
     options: {
       direction: BrowserShellElectronWebContentsTabSplitDirection
       activeTab: 'anchor' | 'created'
+      expectedRevision?: number
+      size?: number
     },
   ) => WorkspaceNativeSplitCreateResult
 }
@@ -689,6 +695,7 @@ export class TabWorkspaceModel {
     beforeClose?: WorkspaceBeforeClose
     lastTabPolicy?: Exclude<WorkspaceLastTabDisposition, 'none'>
     closeWindowOnLastTab?: boolean
+    expectedRevision?: number
   } = {}): Promise<WorkspaceCloseOutcome | null> {
     const closeActiveTab = this.native?.closeActiveTab
     if (!closeActiveTab) return null
@@ -724,6 +731,9 @@ export class TabWorkspaceModel {
         activeTabId,
         nextActiveTabId: plannedSuccessorTabId,
         cause: options.cause ?? { source: 'sol', label: 'workspace.close-active-tab' },
+        ...(options.expectedRevision !== undefined
+          ? { expectedRevision: options.expectedRevision }
+          : {}),
         ...(options.beforeClose ? { beforeClose: options.beforeClose } : {}),
       })
     } catch (error) {
@@ -755,7 +765,10 @@ export class TabWorkspaceModel {
   /** Close arbitrary tabs (sidebar close, close-right/others, group delete). */
   async closeTabs(
     tabIds: readonly number[],
-    options: { cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause } = {},
+    options: {
+      cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      expectedRevision?: number
+    } = {},
   ): Promise<WorkspaceCloseOutcome | null> {
     const closeTabs = this.native?.closeTabs
     if (!closeTabs) return null
@@ -783,6 +796,9 @@ export class TabWorkspaceModel {
         tabIds: requestedTabIds,
         nextActiveTabId: plannedSuccessorTabId,
         cause,
+        ...(options.expectedRevision !== undefined
+          ? { expectedRevision: options.expectedRevision }
+          : {}),
       })
     } catch (error) {
       if (drainingGroups !== before.groups) {
@@ -1051,13 +1067,14 @@ export class TabWorkspaceModel {
     options: {
       focusedCellId?: string | null
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      expectedRevision?: number
     } = {},
   ): WorkspaceActivationOutcome | null {
     const activateTab = this.native?.activateTab
     const before = this.pending
     if (!activateTab || !before.orderedTabIds.includes(tabId)) return null
     const cause = options.cause ?? { source: 'sol', label: 'workspace.activate-tab' }
-    const nativeResult = activateTab(tabId, cause)
+    const nativeResult = activateTab(tabId, cause, options.expectedRevision)
     if (!nativeResult.success || nativeResult.activeTabId !== tabId) {
       return { nativeResult, snapshot: before }
     }
@@ -1112,6 +1129,8 @@ export class TabWorkspaceModel {
       direction?: BrowserShellElectronWebContentsTabSplitDirection
       activeTabId?: number
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      expectedRevision?: number
+      size?: number
     } = {},
   ): WorkspaceSplitOutcome | null {
     if (!this.native || targetTabIds.length === 0) return null
@@ -1125,12 +1144,18 @@ export class TabWorkspaceModel {
     const nativeResult = this.native.applyTransaction({
       label: cause.label ?? 'workspace.split-tabs',
       cause,
+      ...(options.expectedRevision !== undefined
+        ? { expectedRevision: options.expectedRevision }
+        : {}),
       operations: [
         ...liveTargetTabIds.map((targetTabId) => ({
           type: 'splitTabs' as const,
           anchorTab: anchorTabId,
           targetTab: targetTabId,
-          options: { direction: options.direction ?? 'right' },
+          options: {
+            direction: options.direction ?? 'right',
+            ...(options.size !== undefined ? { size: options.size } : {}),
+          },
         })),
         { type: 'activateTab' as const, tab: activeTabId },
       ],
@@ -1152,6 +1177,8 @@ export class TabWorkspaceModel {
       direction?: BrowserShellElectronWebContentsTabSplitDirection
       activeTab?: 'anchor' | 'created'
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      expectedRevision?: number
+      size?: number
     } = {},
   ): WorkspaceSplitCreateOutcome | null {
     const splitWithNewTab = this.native?.splitWithNewTab
@@ -1160,6 +1187,10 @@ export class TabWorkspaceModel {
     const nativeResult = splitWithNewTab(anchorTabId, url, {
       direction: options.direction ?? 'right',
       activeTab: options.activeTab ?? 'created',
+      ...(options.expectedRevision !== undefined
+        ? { expectedRevision: options.expectedRevision }
+        : {}),
+      ...(options.size !== undefined ? { size: options.size } : {}),
     })
     const activeTabId = options.activeTab === 'anchor' ? anchorTabId : nativeResult.tabId
     this.foldCommittedSplitSnapshot(nativeResult.snapshot, {
@@ -1177,6 +1208,7 @@ export class TabWorkspaceModel {
     options: {
       closeEmptyWindow?: boolean
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      expectedRevision?: number
     } = {},
   ): WorkspaceSplitOutcome | null {
     if (!this.native || !this.pending.orderedTabIds.includes(tabId)) return null
@@ -1184,6 +1216,9 @@ export class TabWorkspaceModel {
     const nativeResult = this.native.applyTransaction({
       label: cause.label ?? 'workspace.unsplit-tab',
       cause,
+      ...(options.expectedRevision !== undefined
+        ? { expectedRevision: options.expectedRevision }
+        : {}),
       operations: [
         { type: 'unsplitTab', tab: tabId, options: { closeEmptyWindow: options.closeEmptyWindow } },
         { type: 'activateTab', tab: tabId },
@@ -1281,7 +1316,11 @@ export class TabWorkspaceModel {
    * remain workspace-owned, but a rejected live native rename aborts without
    * changing the workspace model.
    */
-  renameGroup(groupId: string, name: string): readonly TabGroup[] | null {
+  renameGroup(
+    groupId: string,
+    name: string,
+    options: { expectedRevision?: number } = {},
+  ): readonly TabGroup[] | null {
     const groups = this.pending.groups
     const target = groups.find((candidate) => candidate.id === groupId) ?? null
     if (!target) return null
@@ -1293,6 +1332,9 @@ export class TabWorkspaceModel {
       try {
         this.native.applyTransaction({
           label: 'workspace.rename-group',
+          ...(options.expectedRevision !== undefined
+            ? { expectedRevision: options.expectedRevision }
+            : {}),
           operations: [{
             type: 'updateTabGroup',
             groupId: nativeGroupId,

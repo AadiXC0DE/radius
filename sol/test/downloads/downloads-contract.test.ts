@@ -9,6 +9,14 @@ function readSource(relativePath: string): string {
   return readFileSync(resolve(repoRoot, relativePath), 'utf8')
 }
 
+function resolveElectronSource(relativePath: string): string {
+  const configuredSrcRoot = process.env.LOCAL_ELECTRON_SRC_ROOT?.trim()
+  if (configuredSrcRoot) {
+    return resolve(configuredSrcRoot, 'electron', relativePath)
+  }
+  return resolve(repoRoot, '../electron-dev/src/electron', relativePath)
+}
+
 test('preload exposes the complete downloads API', () => {
   const source = readSource('src/preload/lib/browser-shell.ts')
 
@@ -203,14 +211,31 @@ test('electron fork exposes rich download snapshot and event plumbing', (t) => {
   assert.match(delegateSource, /payload\.Set\("downloadGuid"/)
 })
 
-test('electron native Save Image As downloads regular image URLs', (t) => {
-  const contextMenuPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/ui/content_view_context_menu_mac.mm')
-  if (!existsSync(contextMenuPath)) {
+test('electron native Save Image As prompts for regular image URLs', (t) => {
+  const contextMenuPath = resolveElectronSource('shell/browser/ui/content_view_context_menu_mac.mm')
+  const downloadDelegatePath = resolveElectronSource('shell/browser/electron_download_manager_delegate.cc')
+  const perWebContentsClientPath = resolveElectronSource('shell/browser/api/per_web_contents_client.h')
+  const contentsViewHostPath = resolveElectronSource('shell/browser/api/electron_api_contents_view_host.cc')
+  const webContentsHolderPath = resolveElectronSource('shell/browser/api/electron_api_web_contents_holder.cc')
+  const fileDialogPath = resolveElectronSource('shell/browser/ui/file_dialog_mac.mm')
+  if (
+    !existsSync(contextMenuPath) ||
+    !existsSync(downloadDelegatePath) ||
+    !existsSync(perWebContentsClientPath) ||
+    !existsSync(contentsViewHostPath) ||
+    !existsSync(webContentsHolderPath) ||
+    !existsSync(fileDialogPath)
+  ) {
     t.skip('Electron fork source checkout is not present.')
     return
   }
 
   const contextMenuSource = readFileSync(contextMenuPath, 'utf8')
+  const downloadDelegateSource = readFileSync(downloadDelegatePath, 'utf8')
+  const perWebContentsClientSource = readFileSync(perWebContentsClientPath, 'utf8')
+  const contentsViewHostSource = readFileSync(contentsViewHostPath, 'utf8')
+  const webContentsHolderSource = readFileSync(webContentsHolderPath, 'utf8')
+  const fileDialogSource = readFileSync(fileDialogPath, 'utf8')
   assert.match(contextMenuSource, /#include "third_party\/blink\/public\/common\/loader\/network_utils\.h"/)
   assert.match(
     contextMenuSource,
@@ -223,6 +248,54 @@ test('electron native Save Image As downloads regular image URLs', (t) => {
   assert.doesNotMatch(
     contextMenuSource,
     /case kSaveImageAs:[\s\S]{0,160}?SaveImageAt\(params_\.x, params_\.y\)/,
+  )
+  assert.match(
+    downloadDelegateSource,
+    /TARGET_DISPOSITION_PROMPT\) \{[\s\S]*?cv_client->RequestPromptedDownloadTarget\([\s\S]*?OnPromptedDownloadTargetResolved/,
+  )
+  assert.match(
+    perWebContentsClientSource,
+    /virtual void RequestPromptedDownloadTarget\(/,
+  )
+  assert.match(
+    contentsViewHostSource,
+    /ContentsViewHost::RequestPromptedDownloadTarget[\s\S]*?client_->OnDownloadWillBegin\(/,
+  )
+  assert.match(
+    webContentsHolderSource,
+    /WebContentsHolder::RequestPromptedDownloadTarget[\s\S]*?client_->OnDownloadWillBegin\(wc_id_/,
+  )
+  assert.match(
+    downloadDelegateSource,
+    /OnPromptedDownloadTargetResolved[\s\S]*?if \(cancel\)[\s\S]*?DOWNLOAD_INTERRUPT_REASON_USER_CANCELED/,
+  )
+  assert.match(
+    downloadDelegateSource,
+    /OnPromptedDownloadTargetResolved[\s\S]*?if \(!save_path\.empty\(\)\)[\s\S]*?target_info\.target_path = path/,
+  )
+  assert.match(
+    downloadDelegateSource,
+    /OnPromptedDownloadTargetResolved[\s\S]*?ContinueDownloadTargetResolution\(download, std::move\(download_callback\)\)/,
+  )
+  assert.match(
+    downloadDelegateSource,
+    /void ElectronDownloadManagerDelegate::OnDownloadPathGenerated[\s\S]*?file_dialog::ShowSaveDialog\(settings, std::move\(dialog_promise\)\)/,
+  )
+  assert.match(
+    perWebContentsClientSource,
+    /virtual NativeWindow\* GetEmbedderNativeWindow\(\) const/,
+  )
+  assert.match(
+    downloadDelegateSource,
+    /if \(!window && per_web_contents_client\)[\s\S]*?window = per_web_contents_client->GetEmbedderNativeWindow\(\)/,
+  )
+  assert.match(
+    downloadDelegateSource,
+    /const bool offscreen = web_preferences && web_preferences->IsOffscreen\(\)/,
+  )
+  assert.match(
+    fileDialogSource,
+    /beginSheetModalForWindow:window/,
   )
 })
 

@@ -165,13 +165,10 @@ test('per-tab host events subscribe incrementally instead of rebinding every tab
   assert.match(closeSubscription, /closeTab\(wc\.id\)/)
   assert.doesNotMatch(closeSubscription, /managerSnapshot\.tabs/)
 
-  const pictureInPictureSubscription = sliceBetween(
+  assert.doesNotMatch(
     runtime,
-    "useManagedWebContentsEvent(manager, 'picture-in-picture-button-click'",
-    'const adoptNativeCloseSnapshot',
+    /useManagedWebContentsEvent\(manager, 'picture-in-picture-button-click',[\s\S]*?switchTab\(wc\.id\)/,
   )
-  assert.match(pictureInPictureSubscription, /switchTab\(wc\.id\)/)
-  assert.doesNotMatch(pictureInPictureSubscription, /for \(const wc of manager\.list\(\)\)/)
 })
 
 test('persistent tab metadata writes do not block the renderer tab-mutation frame', () => {

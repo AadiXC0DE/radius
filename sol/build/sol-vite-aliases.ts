@@ -70,6 +70,7 @@ export function buildSolViteAliases(input: {
     { find: '@inspector/brand-icons', replacement: resolve(input.packagesDir, 'brand-icons/src/index.tsx') },
     { find: '@inspector/contracts', replacement: resolve(input.packagesDir, 'contracts/src/index.ts') },
     { find: '@inspector/profile-extractor', replacement: resolve(input.packagesDir, 'profile-extractor/src/index.ts') },
+    { find: '@sandbox-technologies/sol-cli/protocol', replacement: resolve(input.packagesDir, 'sol-cli/src/protocol.ts') },
     { find: '@inspector/chat-agents', replacement: resolve(input.packagesDir, 'chat-agents/src/index.ts') },
     { find: '@inspector/chat-core/agent/browser-harness', replacement: resolve(input.packagesDir, 'chat-core/src/agent/browser-harness.ts') },
     { find: '@inspector/chat-core/agent/canonical-sol-events', replacement: resolve(input.packagesDir, 'chat-core/src/agent/canonical-sol-events.ts') },

@@ -124,3 +124,31 @@ test('an unrelated terminal update does not replace an active animation', () => 
     active,
   )
 })
+
+test('prompted downloads start progress only after target confirmation', () => {
+  const pending = record('prompted', 'active', 0)
+  pending.savePath = ''
+  pending.file = {
+    filename: 'suggested-name.png',
+    displayFilename: 'suggested-name.png',
+    savePath: '',
+    targetPath: '',
+    targetDisposition: 'prompt',
+  }
+
+  assert.equal(updateMinimumDownloadProgress(null, pending, 6_000), null)
+
+  const confirmed = {
+    ...pending,
+    savePath: '/tmp/chosen-name.png',
+    file: {
+      ...pending.file,
+      savePath: '/tmp/chosen-name.png',
+      targetPath: '/tmp/chosen-name.png',
+    },
+  }
+  const progress = updateMinimumDownloadProgress(null, confirmed, 9_000)
+
+  assert.equal(progress?.downloadId, 'prompted')
+  assert.equal(progress?.startedAt, 9_000)
+})

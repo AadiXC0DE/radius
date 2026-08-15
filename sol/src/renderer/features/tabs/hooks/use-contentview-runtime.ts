@@ -111,6 +111,7 @@ import {
   type WorkspaceLastTabDisposition,
   type WorkspaceSnapshot,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
+import { TabAutomationAdapter } from '@renderer/features/tabs/automation/tab-automation-adapter'
 import {
   isWorkspaceModelParityEnabled,
   workspaceModelParityMismatches,
@@ -169,6 +170,7 @@ import {
 import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
+  getPreferredFaviconPixelSize,
   registerFaviconSourceForWebContents,
 } from '@renderer/shared/lib/favicon-cache'
 import {
@@ -1616,15 +1618,25 @@ function warmRestoredTabFavicons(
   tabs: readonly PersistedTabEntry[],
   handles: readonly WebContentsHandle[],
 ): void {
+  const preferredPixelSize = getPreferredFaviconPixelSize()
   for (const [index, handle] of handles.entries()) {
     const tab = tabs[index]
     if (!tab || handle.isDestroyed) continue
     const favicons = tab.favicons?.filter((favicon) => favicon.length > 0) ?? []
     for (const favicon of favicons) {
       registerFaviconSourceForWebContents(favicon, handle)
-      void ensureFaviconDataUri(favicon)
     }
-    void ensureSavedPageFaviconDataUri(tab.url, handle, undefined, favicons)
+    void ensureSavedPageFaviconDataUri(
+      tab.url,
+      handle,
+      preferredPixelSize,
+      favicons,
+    ).then((dataUri) => {
+      if (dataUri) return
+      for (const favicon of favicons) {
+        void ensureFaviconDataUri(favicon, preferredPixelSize)
+      }
+    })
   }
 }
 
@@ -2676,7 +2688,7 @@ export function useContentViewRuntime(options: {
       for (const tabId of clearIds) tearOutInFlightTabIdsRef.current.delete(tabId)
     }, TEAR_OUT_IN_FLIGHT_CLEAR_MS)
   }, [])
-  // TabWorkspaceModel (docs/tab-workspace-model-spec.md §10).
+  // TabWorkspaceModel (specs/tab-workspace-model-spec.md §10).
   // Fed at every native-commit acceptance point (reconcile, fast-path accept,
   // close adopt, tear-out adopt, and both transaction funnels below); the
   // post-commit layout effect is its single coherent publish point.
@@ -4538,7 +4550,11 @@ export function useContentViewRuntime(options: {
     const nativeWindowSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(wc)
     foldCommittedNativeSnapshotRef.current(nativeWindowSnapshot)
     stageActiveTabCursor(wc.id)
-    refreshTabPresentation({}, wc.id)
+    refreshTabPresentation({}, wc.id, {
+      nativeSnapshot: nativeWindowSnapshot,
+      reason: 'startup-create-initial-tab',
+      syncNativeHighlight: false,
+    })
     return undefined
   }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, foldWorkspaceSplits, refreshTabPresentation, webContentsReady, workspaceModel, stageActiveTabCursor, foldWorkspaceGroups])
 
@@ -7830,19 +7846,6 @@ export function useContentViewRuntime(options: {
     })
   }, [restoreRecentlyClosedEntry])
 
-  useManagedWebContentsEvent(manager, 'picture-in-picture-button-click', (wc, event) => {
-    const eventWithDetails = event as Event & {
-      role?: unknown
-      pipType?: unknown
-      detail?: { role?: unknown; type?: unknown }
-    }
-    const role = eventWithDetails.detail?.role ?? eventWithDetails.role
-    const pipType = eventWithDetails.detail?.type ?? eventWithDetails.pipType
-    if (pipType !== 'document' && pipType !== 'video') return
-    if (role !== 'back-to-tab') return
-    void switchTab(wc.id)
-  })
-
   const adoptNativeCloseSnapshot = React.useCallback(
     (
       result: BrowserShellElectronWebContentsCloseTabsResult,
@@ -9082,11 +9085,13 @@ export function useContentViewRuntime(options: {
       nextActiveTabId,
       cause,
       beforeClose,
+      expectedRevision,
     }) => {
       const result = await manager.requestCloseActiveTab({
         activeTabId,
         nextActiveTabId,
         cause,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
         ...(beforeClose
           ? {
               beforeClose: (wc, context) => beforeClose(wc.id, context),
@@ -9095,7 +9100,7 @@ export function useContentViewRuntime(options: {
       })
       return result.closeResult
     },
-    closeTabs: async ({ tabIds, nextActiveTabId, cause }) => {
+    closeTabs: async ({ tabIds, nextActiveTabId, cause, expectedRevision }) => {
       const nativeSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot()
       const observedStatesById = new Map<number, WebContentsObservedState>(
         nativeSnapshot.states.map((state) => [state.id, state as WebContentsObservedState]),
@@ -9111,6 +9116,7 @@ export function useContentViewRuntime(options: {
       return manager.requestCloseTabs(handles, {
         nextActiveTab: nextActiveTabId ?? undefined,
         cause,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       })
     },
     createActiveTab: async (url, options) => {
@@ -9142,7 +9148,7 @@ export function useContentViewRuntime(options: {
         state: manager.observedState(handle),
       }
     },
-    activateTab: (tabId, cause) => {
+    activateTab: (tabId, cause, expectedRevision) => {
       const handle = getWebContentsNamespace().fromId(tabId)
         ?? manager.list().find((candidate) => candidate.id === tabId)
         ?? null
@@ -9156,7 +9162,10 @@ export function useContentViewRuntime(options: {
           acceptedLayoutRevision: workspaceModel.getLatest().nativeLayoutRevision,
         }
       }
-      return getWebContentsNamespace().activateTab(handle, { cause })
+      return getWebContentsNamespace().activateTab(handle, {
+        cause,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      })
     },
     activateAdjacentTabSlot: (direction) =>
       getWebContentsNamespace().activateAdjacentTabSlot(direction),
@@ -9168,6 +9177,10 @@ export function useContentViewRuntime(options: {
       const result = manager.splitWithNewTab(anchor, url, {
         direction: options.direction,
         activeTab: options.activeTab,
+        ...(options.expectedRevision !== undefined
+          ? { expectedRevision: options.expectedRevision }
+          : {}),
+        ...(options.size !== undefined ? { size: options.size } : {}),
       })
       return {
         tabId: result.tab.id,
@@ -9177,6 +9190,58 @@ export function useContentViewRuntime(options: {
       }
     },
   })
+
+  React.useEffect(() => {
+    const automation = window.browserShell?.automation
+    if (!automation) return
+    const adapter = new TabAutomationAdapter({
+      manager,
+      workspaceModel,
+      navigate: async (tab, url) => {
+        openUrlInActiveTab(tab, url)
+      },
+    })
+    let commandQueue = Promise.resolve()
+    const unsubscribeRequests = automation.onRequest((request) => {
+      commandQueue = commandQueue.then(async () => {
+        try {
+          const value = await adapter.execute(request.command)
+          automation.respond({ requestId: request.requestId, value })
+        } catch (error) {
+          const candidate = error as {
+            code?: import('@sandbox-technologies/sol-cli/protocol').SolAutomationErrorCode
+            details?: Record<string, unknown>
+            message?: string
+          }
+          automation.respond({
+            requestId: request.requestId,
+            error: {
+              code: candidate.code ?? 'COMMAND_CONFLICT',
+              message: candidate.message ?? String(error),
+              ...(candidate.details ? { details: candidate.details } : {}),
+            },
+          })
+        }
+      })
+    })
+    const publishSnapshot = (snapshot: WorkspaceSnapshot) => {
+      automation.publish({
+        event: 'workspace.changed',
+        payload: adapter.serializePublishedSnapshot(snapshot),
+        timestamp: new Date().toISOString(),
+      })
+    }
+    const unsubscribeWorkspace = workspaceModel.subscribe(publishSnapshot)
+    automation.publish({
+      event: 'window.ready',
+      payload: adapter.serializePublishedSnapshot(workspaceModel.getSnapshot()),
+      timestamp: new Date().toISOString(),
+    })
+    return () => {
+      unsubscribeRequests()
+      unsubscribeWorkspace()
+    }
+  }, [manager, openUrlInActiveTab, workspaceModel])
 
   const setSplitSizes = React.useCallback(
     (splitId: string, sizes: readonly number[]) => {
@@ -10475,7 +10540,7 @@ export function useContentViewRuntime(options: {
     if (!cv?.contentSettings || !url) return false
     try {
       const value = await cv.contentSettings.get('auto-picture-in-picture', url)
-      return value === 'allow'
+      return value !== 'block'
     } catch {
       return false
     }

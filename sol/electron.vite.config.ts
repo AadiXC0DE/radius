@@ -46,6 +46,7 @@ const bundledMainDeps = [
   '@inspector/contracts',
   '@inspector/logger',
   '@inspector/profile-extractor',
+  '@sandbox-technologies/sol-cli/protocol',
   'yaml',
 ]
 const bundledPreloadDeps = [
@@ -53,6 +54,7 @@ const bundledPreloadDeps = [
   '@inspector/chat-core',
   '@inspector/contracts',
   '@inspector/logger',
+  '@sandbox-technologies/sol-cli/protocol',
   '@sentry/electron',
 ]
 const renderProbeAliases: SolViteAlias[] = RENDER_PROBE_ENABLED

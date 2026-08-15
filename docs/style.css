@@ -1,0 +1,46 @@
+:root {
+  --sol-cream: #fcfcf3;
+  --sol-deep-night: #191915;
+  --sol-charcoal: #22201a;
+  --sol-sand: #c0aa88;
+  --sol-sky: #456d9a;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.025em;
+}
+
+#navbar {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.card,
+[class*="Card_card"],
+[class*="card"] {
+  border-radius: 0.6rem !important;
+}
+
+.card:hover {
+  transform: translateY(-1px);
+  transition: transform 150ms ease;
+}
+
+.code-block {
+  border-radius: 0.6rem;
+}
+
+html:not(.dark) body {
+  background-color: var(--sol-cream);
+  color: var(--sol-deep-night);
+}
+
+.dark body {
+  color: #fff;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--sol-sky) 28%, transparent);
+}

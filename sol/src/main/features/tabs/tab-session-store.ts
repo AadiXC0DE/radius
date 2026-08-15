@@ -15,6 +15,7 @@ import {
   type BrowserShellProfileWindowSession,
   type BrowserShellPersistedWindowBounds,
   type BrowserShellPersistedWindowState,
+  type BrowserShellNativeProfileTabSessionSnapshot,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
@@ -26,7 +27,7 @@ type RegisterTabSessionHandlersOptions = {
 }
 type BrowserProfileSession = Session & {
   getBrowserTabSession?: () => unknown
-  setBrowserTabSession?: (snapshot: BrowserShellProfileTabSessionSnapshot) => void
+  setBrowserTabSession?: (snapshot: BrowserShellNativeProfileTabSessionSnapshot) => void
   setBrowserTabSessionWindow?: (
     window: BrowserShellProfileWindowSession,
     options?: { active?: boolean; maxWindows?: number; updatedAt?: number }

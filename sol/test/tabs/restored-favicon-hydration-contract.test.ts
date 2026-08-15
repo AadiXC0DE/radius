@@ -12,8 +12,10 @@ test('restored tab sessions seed and warm favicon state before page load', () =>
   )
 
   assert.match(source, /function warmRestoredTabFavicons/)
+  assert.match(source, /const preferredPixelSize = getPreferredFaviconPixelSize\(\)/)
   assert.match(source, /registerFaviconSourceForWebContents\(favicon, handle\)/)
-  assert.match(source, /ensureSavedPageFaviconDataUri\(tab\.url, handle, undefined, favicons\)/)
+  assert.match(source, /ensureSavedPageFaviconDataUri\([\s\S]*preferredPixelSize,[\s\S]*favicons/)
+  assert.match(source, /if \(dataUri\) return[\s\S]*ensureFaviconDataUri\(favicon, preferredPixelSize\)/)
   assert.match(source, /warmRestoredTabFavicons\(snapshot\.tabs, restored\.handles\)/)
   assert.match(source, /initialObservedState: tab[\s\S]*restoredObservedStateForTab/)
 })

@@ -125,7 +125,7 @@ export function useWebContentsBrowserControls(
     if (!typedWebContents?.contentSettings || !url) return false
     try {
       const value = await typedWebContents.contentSettings.get('auto-picture-in-picture', url)
-      return value === 'allow'
+      return value !== 'block'
     } catch {
       return false
     }

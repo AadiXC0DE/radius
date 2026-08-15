@@ -62,6 +62,14 @@ export interface BrowserShellTerminalStartRequest {
   label?: string
   cols?: number
   rows?: number
+  initialCommand?: string
+  automationContext?: {
+    groupId?: string
+    tabId?: string
+    windowId?: string
+  }
+  /** Main-process supplied environment. Renderer callers must not provide credentials directly. */
+  environment?: Record<string, string>
 }
 
 export type BrowserShellTerminalStartResponse =

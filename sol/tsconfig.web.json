@@ -6,7 +6,8 @@
     "src/shared/**/*.json",
     "../release-kit/packages/desktop-updates/src/index.ts",
     "../release-kit/packages/desktop-updates/src/electron.ts",
-    "../src/electron/npm/index.d.ts"
+    "../src/electron/npm/index.d.ts",
+    "../packages/sol-cli/src/protocol.ts"
   ],
   "compilerOptions": {
     // Keep ambient types explicit so TypeScript does not auto-load the
@@ -31,6 +32,7 @@
       "@shared/*": ["./src/shared/*"],
       "@inspector/brand-icons": ["../packages/brand-icons/src/index.tsx"],
       "@inspector/contracts": ["../packages/contracts/src/index.ts"],
+      "@sandbox-technologies/sol-cli/protocol": ["../packages/sol-cli/src/protocol.ts"],
       "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],

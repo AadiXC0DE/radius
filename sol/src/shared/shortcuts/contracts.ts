@@ -204,6 +204,8 @@ export const BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL = 'browser-shell:ke
 export const BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL = 'browser-shell:keybindings:get-contentview-preload-path'
 export const BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL = 'browser-shell:chat-escape-shortcut:set'
 export const BROWSER_SHELL_FOCUS_HOST_CHANNEL = 'browser-shell:focus-host'
+export const BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL = 'browser-shell:test-focus-window'
+export const BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL = 'browser-shell:test-is-window-focused'
 export const BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL = 'browser-shell:tab-shortcut-focus:set'
 
 const profileSwitchEntries: BrowserShortcutDefinition[] = Array.from(
