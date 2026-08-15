@@ -5,16 +5,16 @@
   "colors": {
     "primary": "#456D9A",
     "light": "#456D9A",
-    "dark": "#C0AA88"
+    "dark": "#91A9C4"
   },
   "favicon": "/favicon.png",
   "fonts": {
     "heading": {
-      "family": "DM Sans",
-      "weight": 600
+      "family": "Inter",
+      "weight": 400
     },
     "body": {
-      "family": "DM Sans"
+      "family": "Inter"
     }
   },
   "styling": {
