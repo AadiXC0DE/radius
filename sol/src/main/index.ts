@@ -583,6 +583,10 @@ import type { BrowserShellNuxStampAsset } from '@shared/nux/contracts'
 import { getRandomStamp } from '@main/features/nux/nux-stamps'
 import { installApplicationMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
 import {
+  scheduleSolCommandInstallPrompt,
+  showSolCommandLineToolManager,
+} from '@main/features/cli/command-line-tool'
+import {
   extractDefaultBrowserUrlsFromArgv,
   getDefaultBrowserStatus,
   handleDefaultBrowserOpenUrl,
@@ -3002,6 +3006,9 @@ function refreshApplicationMenu(): void {
     setDefaultBrowser: () => {
       setDefaultBrowser()
       refreshApplicationMenu()
+    },
+    manageCommandLineTool: () => {
+      void showSolCommandLineToolManager()
     },
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
     listProfiles: () => profileRegistry.listProfiles(),
@@ -5510,6 +5517,7 @@ app.whenReady().then(async () => {
       windowCount: BrowserWindow.getAllWindows().length,
     })
   }
+  scheduleSolCommandInstallPrompt()
 
   app.on('activate', () => {
     startupDebug('main:app-activate', {

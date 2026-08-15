@@ -305,6 +305,34 @@ function assertPackagedCodexBridgeRuntime(resourcesPath, arch) {
   )
 }
 
+function pinnedSolCliVersion() {
+  const manifest = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+  const raw = manifest.dependencies?.['@sandbox-technologies/sol-cli']
+    ?? manifest.devDependencies?.['@sandbox-technologies/sol-cli']
+  const version = typeof raw === 'string' ? raw.replace(/^workspace:/u, '') : ''
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
+    fail('Sol package.json must pin an exact @sandbox-technologies/sol-cli version')
+  }
+  return version
+}
+
+function assertPackagedSolCli(resourcesPath) {
+  const cliRoot = path.join(resourcesPath, 'cli')
+  const launcher = path.join(cliRoot, 'sol')
+  const runtime = path.join(cliRoot, 'sol-node')
+  const metadataPath = path.join(cliRoot, 'metadata.json')
+  for (const [candidate, label] of [[launcher, 'launcher'], [runtime, 'runtime']]) {
+    const stat = assertFile(candidate, `bundled Sol CLI ${label}`, 100)
+    if ((stat.mode & 0o111) === 0) fail(`bundled Sol CLI ${label} is not executable at ${candidate}`)
+  }
+  const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'))
+  const expectedVersion = pinnedSolCliVersion()
+  if (metadata.package !== '@sandbox-technologies/sol-cli' || metadata.version !== expectedVersion) {
+    fail(`bundled Sol CLI metadata does not match pinned version ${expectedVersion}`)
+  }
+  return { expectedVersion, launcher }
+}
+
 function alignAsarPickleInt(value) {
   return value + ((4 - (value % 4)) % 4)
 }
@@ -449,6 +477,30 @@ function runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute }) {
   }
 }
 
+function runSolCliVersionSmoke({ expectedVersion, launcher, skipExecute }) {
+  if (skipExecute) {
+    console.log('Skipped packaged Sol CLI version smoke (--skip-execute).')
+    return
+  }
+  if (process.platform !== 'darwin') {
+    console.log('Skipped packaged Sol CLI version smoke (not running on macOS).')
+    return
+  }
+  try {
+    const output = execFileSync(launcher, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    if (output !== expectedVersion) {
+      fail(`bundled Sol CLI reported version ${JSON.stringify(output)}, expected ${expectedVersion}`)
+    }
+    console.log(`Verified packaged Sol CLI: ${output}`)
+  } catch (error) {
+    const stderr = error?.stderr ? String(error.stderr).trim() : ''
+    fail(`bundled Sol CLI could not execute${stderr ? `\nstderr:\n${stderr}` : ''}`)
+  }
+}
+
 function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipExecute }) {
   if (!appPathOrDirectory) {
     fail('usage: node scripts/verify-packaged-runtime.mjs <path-to-Sol.app-or-output-dir> [--arch arm64|x64] [--skip-execute]')
@@ -459,11 +511,13 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   const arch = expectedArch({ requestedArch, executablePath })
   const resourcesPath = path.join(appPath, 'Contents', 'Resources')
 
+  const solCli = assertPackagedSolCli(resourcesPath)
   assertPackagedSharpRuntime(resourcesPath, arch)
   assertPackagedSolCoreExtension(resourcesPath)
   assertPackagedSolWebUiResources(resourcesPath)
   assertPackagedCodexBridgeRuntime(resourcesPath, arch)
   assertPackagedTccBuildEnv(resourcesPath)
+  runSolCliVersionSmoke({ ...solCli, skipExecute })
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
   console.log(`Verified packaged Sol native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
 }
@@ -585,6 +639,16 @@ function makeFixture(root, arch) {
   const codexRipgrepPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'codex-path', 'rg')
   mkdirSync(path.dirname(codexRipgrepPath), { recursive: true })
   writeFileSync(codexRipgrepPath, '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
+
+  const cliRoot = path.join(resourcesPath, 'cli')
+  mkdirSync(cliRoot, { recursive: true })
+  writeFileSync(path.join(cliRoot, 'sol'), '#!/bin/sh\n'.repeat(20), { mode: 0o755 })
+  writeFileSync(path.join(cliRoot, 'sol-node'), '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
+  writeFileSync(path.join(cliRoot, 'metadata.json'), `${JSON.stringify({
+    package: '@sandbox-technologies/sol-cli',
+    version: pinnedSolCliVersion(),
+    source: 'fixture',
+  })}\n`)
 
   console.log(appPath)
 }

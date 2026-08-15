@@ -9,6 +9,8 @@ import {
   type SolAutomationHandshake,
 } from './protocol.js'
 
+declare const __SOL_CLI_VERSION__: string
+
 const execFileAsync = promisify(execFile)
 
 type Parsed = {
@@ -18,7 +20,14 @@ type Parsed = {
   json: boolean
   jsonl: boolean
   launch: boolean
+  printCliVersion: boolean
   timeoutMs: number
+}
+
+const CLI_VERSION = __SOL_CLI_VERSION__
+
+function cliDistribution(): 'app' | 'npm' {
+  return process.env.SOL_CLI_DISTRIBUTION === 'app' ? 'app' : 'npm'
 }
 
 function usage(): string {
@@ -41,8 +50,11 @@ function parseSize(value: string): number {
 }
 
 function parse(argv: string[]): Parsed {
+  if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
+    return { follow: false, json: false, jsonl: false, launch: false, printCliVersion: true, timeoutMs: 10_000 }
+  }
   if (argv.length === 0 || argv.includes('--help') || argv[0] === 'help') {
-    return { follow: false, json: false, jsonl: false, launch: false, timeoutMs: 10_000 }
+    return { follow: false, json: false, jsonl: false, launch: false, printCliVersion: false, timeoutMs: 10_000 }
   }
   if (argv[0] === 'version' || argv[0] === 'doctor') {
     return {
@@ -51,6 +63,7 @@ function parse(argv: string[]): Parsed {
       json: argv.includes('--json'),
       jsonl: false,
       launch: false,
+      printCliVersion: false,
       timeoutMs: 10_000,
     }
   }
@@ -133,6 +146,7 @@ function parse(argv: string[]): Parsed {
     json,
     jsonl,
     launch,
+    printCliVersion: false,
     timeoutMs,
   }
 }
@@ -170,6 +184,10 @@ async function launchSol(): Promise<void> {
 
 async function main(): Promise<void> {
   const parsed = parse(process.argv.slice(2))
+  if (parsed.printCliVersion) {
+    process.stdout.write(`${CLI_VERSION}\n`)
+    return
+  }
   if (!parsed.command) {
     process.stdout.write(`${usage()}\n`)
     return
@@ -195,14 +213,24 @@ async function main(): Promise<void> {
   }
   const handshake = await requestInstance(instance, 'handshake', {
     client: 'sol-cli',
-    clientVersion: '0.1.62',
+    clientVersion: CLI_VERSION,
     protocol: { min: SOL_AUTOMATION_PROTOCOL_MIN, max: SOL_AUTOMATION_PROTOCOL_MAX },
   }, parsed.timeoutMs) as SolAutomationHandshake
   const capability = capabilityFor(parsed.command)
   if (capability && handshake.capabilities[capability] === undefined) {
     throw new SolCliError('CAPABILITY_UNAVAILABLE', `The connected Sol app does not support ${capability}`)
   }
-  const value = await requestInstance(instance, 'command', { command: parsed.command }, parsed.timeoutMs)
+  const commandValue = await requestInstance(instance, 'command', { command: parsed.command }, parsed.timeoutMs)
+  const value = parsed.command.resource === 'app' && parsed.command.verb === 'doctor'
+    ? {
+        ...(commandValue && typeof commandValue === 'object' ? commandValue as Record<string, unknown> : {}),
+        cliVersion: CLI_VERSION,
+        distribution: cliDistribution(),
+        appVersion: handshake.appVersion,
+        protocol: handshake.protocol,
+        compatible: true,
+      }
+    : commandValue
   if (parsed.json || parsed.jsonl) {
     process.stdout.write(`${JSON.stringify(value, null, parsed.jsonl ? 0 : 2)}\n`)
     return

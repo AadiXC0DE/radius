@@ -21,6 +21,7 @@ resources/codex/*/vendor/
 # ./scripts/stage-claude-code-runtime.mjs before release packaging.
 resources/claude-code/*/claude
 resources/claude-code/*/claude.exe
+resources/sol-cli/
 
 # === Local npm auth ===
 .npmrc

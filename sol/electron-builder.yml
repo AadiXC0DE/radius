@@ -44,12 +44,10 @@ files:
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
 extraResources:
-  - from: ../packages/sol-cli/bin/sol-app
-    to: cli/sol
-  - from: ../packages/sol-cli/dist/sol
-    to: cli/sol-node
-  - from: ../packages/sol-cli/dist/sol.map
-    to: cli/sol-node.map
+  - from: resources/sol-cli
+    to: cli
+    filter:
+      - '**/*'
   - from: resources/build/icons
     to: icons
     filter:

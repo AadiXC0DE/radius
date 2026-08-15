@@ -124,6 +124,15 @@ test('the app display name is Sol in dev and packaged builds', () => {
   assert.match(settingsSource, /heroSubtitle: 'One window for all your workflows'/)
 })
 
+test('macOS app menu exposes the Sol command line tool manager', () => {
+  const menuSource = readSource('src/main/lib/application-menu.ts')
+  const mainSource = readSource('src/main/index.ts')
+  assert.match(menuSource, /label: 'Install Command Line Tool…'/)
+  assert.match(menuSource, /deps\.manageCommandLineTool\(\)/)
+  assert.match(mainSource, /showSolCommandLineToolManager/)
+  assert.match(mainSource, /scheduleSolCommandInstallPrompt/)
+})
+
 test('settings heroes use the brand artwork assets', () => {
   const nativeSettingsSource = readSourceTree('native/macos-settings/src')
   const settingsLogo = readFileSync(join(root, 'assets/settings/account-card/secondary-logo.png'))

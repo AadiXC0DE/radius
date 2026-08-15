@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -11,6 +12,13 @@ import type { SolAutomationRequest, SolAutomationResponse } from '../src/protoco
 
 const execFileAsync = promisify(execFile)
 const cli = resolve(import.meta.dirname, '../dist/sol')
+const packageVersion = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8')).version as string
+
+test('prints the embedded CLI package version without connecting to Sol', async () => {
+  const result = await execFileAsync(cli, ['--version'])
+  assert.equal(result.stdout, `${packageVersion}\n`)
+  assert.equal(result.stderr, '')
+})
 
 async function withFakeSol(
   handler: (request: SolAutomationRequest) => SolAutomationResponse,
@@ -95,5 +103,44 @@ test('typed conflicts use exit status 4 and remain machine-readable', async () =
         return true
       },
     )
+  })
+})
+
+test('doctor reports CLI distribution and negotiated compatibility', async () => {
+  let handshakeVersion = ''
+  await withFakeSol((request) => {
+    if (request.method === 'handshake') {
+      handshakeVersion = String(request.params?.clientVersion ?? '')
+      return {
+        id: request.id,
+        ok: true,
+        value: {
+          appVersion: '0.1.63',
+          capabilities: {},
+          channel: 'stable',
+          instanceId: 'fake',
+          protocol: 1,
+        },
+      }
+    }
+    return {
+      id: request.id,
+      ok: true,
+      value: { appVersion: '0.1.63', channel: 'stable', windows: [] },
+    }
+  }, async (env) => {
+    const result = await execFileAsync(cli, ['doctor', '--json'], {
+      env: { ...env, SOL_CLI_DISTRIBUTION: 'app' },
+    })
+    assert.equal(handshakeVersion, packageVersion)
+    assert.deepEqual(JSON.parse(result.stdout), {
+      appVersion: '0.1.63',
+      channel: 'stable',
+      windows: [],
+      cliVersion: packageVersion,
+      distribution: 'app',
+      protocol: 1,
+      compatible: true,
+    })
   })
 })

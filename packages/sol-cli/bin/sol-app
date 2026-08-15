@@ -2,4 +2,4 @@
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
-ELECTRON_RUN_AS_NODE=1 exec "$APP_ROOT/MacOS/Sol" "$SCRIPT_DIR/sol-node" "$@"
+SOL_CLI_DISTRIBUTION=app ELECTRON_RUN_AS_NODE=1 exec "$APP_ROOT/MacOS/Sol" "$SCRIPT_DIR/sol-node" "$@"

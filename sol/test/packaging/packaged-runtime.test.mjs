@@ -146,6 +146,23 @@ test('packaged runtime verifier rejects an app missing bundled Codex', () => {
   assert.match(result.stderr, /bundled Codex app-server binary.*missing/)
 })
 
+test('packaged runtime verifier rejects an app missing bundled Sol CLI', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
+  const appPath = createFixture(fixtureRoot, 'arm64')
+  rmSync(path.join(appPath, 'Contents', 'Resources', 'cli'), { recursive: true, force: true })
+
+  const result = spawnSync(process.execPath, [
+    scriptPath,
+    appPath,
+    '--arch',
+    'arm64',
+    '--skip-execute',
+  ], { encoding: 'utf8' })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /bundled Sol CLI launcher.*missing/)
+})
+
 test('packaged runtime verifier rejects an app without baked TCC telemetry env', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')

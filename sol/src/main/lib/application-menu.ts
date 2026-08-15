@@ -31,6 +31,7 @@ type ApplicationMenuDeps = {
   openProfileWindow: (profileId: string) => void
   importFromAnotherBrowser: () => void
   setDefaultBrowser: () => void
+  manageCommandLineTool: () => void
   isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
   getFocusedProfileId: () => string | null
@@ -226,6 +227,10 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
           label: 'Set as Default Browser',
           enabled: !isDefaultBrowser,
           click: () => deps.setDefaultBrowser(),
+        },
+        {
+          label: 'Install Command Line Tool…',
+          click: () => deps.manageCommandLineTool(),
         },
         { type: 'separator' },
         { role: 'services' },

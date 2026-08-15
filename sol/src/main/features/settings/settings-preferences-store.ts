@@ -49,6 +49,8 @@ export type NativeSettingsPreferences = {
    * (dev on, packaged off) keeps applying; see feature-gates.ts.
    */
   focusModeTabsOverlay: boolean | null
+  /** Version of the app-owned CLI installation prompt already shown. */
+  commandLineToolPromptVersion: number
 }
 
 type NativeSettingsPreferencesInput = Partial<NativeSettingsPreferences> & {
@@ -119,6 +121,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   updateChannel: 'stable',
   shareContentData: true,
   focusModeTabsOverlay: null,
+  commandLineToolPromptVersion: 0,
 }
 
 function getPreferencesPath(): string {
@@ -168,6 +171,9 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     shareContentData: Boolean(next.shareContentData),
     focusModeTabsOverlay:
       typeof next.focusModeTabsOverlay === 'boolean' ? next.focusModeTabsOverlay : null,
+    commandLineToolPromptVersion: Number.isSafeInteger(next.commandLineToolPromptVersion)
+      ? Math.max(0, Number(next.commandLineToolPromptVersion))
+      : 0,
   }
 }
 

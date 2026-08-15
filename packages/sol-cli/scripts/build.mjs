@@ -1,19 +1,33 @@
-import { chmod, mkdir } from 'node:fs/promises'
+import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const outfile = resolve(root, 'dist/sol')
+const packageJson = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
 
 await mkdir(dirname(outfile), { recursive: true })
 await build({
   banner: { js: '#!/usr/bin/env node' },
   bundle: true,
+  define: {
+    __SOL_CLI_VERSION__: JSON.stringify(packageJson.version),
+  },
   entryPoints: [resolve(root, 'src/cli.ts')],
   format: 'esm',
   logLevel: 'info',
   outfile,
+  platform: 'node',
+  sourcemap: true,
+  target: 'node20',
+})
+await build({
+  bundle: true,
+  entryPoints: [resolve(root, 'src/protocol.ts')],
+  format: 'esm',
+  logLevel: 'info',
+  outfile: resolve(root, 'dist/protocol.js'),
   platform: 'node',
   sourcemap: true,
   target: 'node20',
