@@ -17,6 +17,14 @@ const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
   pendingEmailVerification: null,
 }
 const AUTH_SESSION_BOOTSTRAP_TIMEOUT_MS = 8_000
+const NUX_AUTH_BACKDROP_GRID_SIZE = 32
+const NUX_AUTH_BACKDROP_GLOW_RADIUS = 128
+const NUX_AUTH_BACKDROP_COLORS = [
+  [0.30, 0.45, 0.55],
+  [0.66, 0.38, 0.25],
+  [0.48, 0.50, 0.31],
+  [0.56, 0.43, 0.54],
+] as const
 
 type PendingAction = 'password' | 'google' | 'github' | 'signup' | 'verify-email' | null
 type AuthMode = 'signin' | 'signup'
@@ -24,6 +32,159 @@ type EmailVerificationState = {
   pendingAuthenticationToken: string
   email: string
   mode: AuthMode
+}
+
+function nuxAuthBackdropCellHash(column: number, row: number, salt: number): number {
+  const x = Math.imul(column, 0x9E3779B1) >>> 0
+  const y = Math.imul(row, 0x85EBCA77) >>> 0
+  let value = (x ^ y ^ salt) >>> 0
+  value = (value ^ (value >>> 16)) >>> 0
+  value = Math.imul(value, 0x7FEB352D) >>> 0
+  value = (value ^ (value >>> 15)) >>> 0
+  value = Math.imul(value, 0x846CA68B) >>> 0
+  return (value ^ (value >>> 16)) >>> 0
+}
+
+function nuxAuthBackdropCellIntensity(
+  pointer: { x: number; y: number },
+  centerX: number,
+  centerY: number,
+  pointerInside: boolean,
+  reduceMotion: boolean,
+): number {
+  if (!pointerInside || reduceMotion) return 0
+  return Math.max(
+    0,
+    1 - Math.hypot(pointer.x - centerX, pointer.y - centerY) / NUX_AUTH_BACKDROP_GLOW_RADIUS,
+  )
+}
+
+function NuxAuthBackdrop() {
+  const canvasRef = React.useRef<HTMLCanvasElement>(null)
+  const pointerRef = React.useRef({ inside: false, x: -10_000, y: -10_000 })
+  const animationFrameRef = React.useRef<number | null>(null)
+
+  const draw = React.useCallback(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    const bounds = canvas.getBoundingClientRect()
+    const width = Math.max(1, Math.round(bounds.width))
+    const height = Math.max(1, Math.round(bounds.height))
+    const scale = Math.max(1, window.devicePixelRatio || 1)
+    const pixelWidth = Math.ceil(width * scale)
+    const pixelHeight = Math.ceil(height * scale)
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth
+      canvas.height = pixelHeight
+    }
+
+    const context = canvas.getContext('2d')
+    if (!context) return
+    context.setTransform(scale, 0, 0, scale, 0, 0)
+    context.clearRect(0, 0, width, height)
+    context.fillStyle = '#1a1a1a'
+    context.fillRect(0, 0, width, height)
+
+    const columns = Math.ceil(width / NUX_AUTH_BACKDROP_GRID_SIZE) + 1
+    const rows = Math.ceil(height / NUX_AUTH_BACKDROP_GRID_SIZE) + 1
+    const pointer = pointerRef.current
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = 0; column < columns; column += 1) {
+        const seed = nuxAuthBackdropCellHash(column, row, 0x51F15EED)
+        if ((seed % 100) >= 42) continue
+
+        const cellX = column * NUX_AUTH_BACKDROP_GRID_SIZE + 0.5
+        const cellY = row * NUX_AUTH_BACKDROP_GRID_SIZE + 0.5
+        const centerX = cellX + NUX_AUTH_BACKDROP_GRID_SIZE / 2
+        const centerY = cellY + NUX_AUTH_BACKDROP_GRID_SIZE / 2
+        const intensity = nuxAuthBackdropCellIntensity(
+          pointer,
+          centerX,
+          centerY,
+          pointer.inside,
+          reduceMotion,
+        )
+        const kind = nuxAuthBackdropCellHash(column, row, 0xA17E57) % 12
+
+        if (kind <= 1) {
+          const [red, green, blue] = NUX_AUTH_BACKDROP_COLORS[seed % NUX_AUTH_BACKDROP_COLORS.length]
+          context.fillStyle = `rgb(${red * 255} ${green * 255} ${blue * 255} / ${0.24 + intensity * 0.42})`
+          context.fillRect(cellX + 1, cellY + 1, NUX_AUTH_BACKDROP_GRID_SIZE - 2, NUX_AUTH_BACKDROP_GRID_SIZE - 2)
+        } else if (kind === 2) {
+          context.fillStyle = `rgb(255 255 255 / ${0.09 + intensity * 0.32})`
+          for (let dotY = 0; dotY < 6; dotY += 1) {
+            for (let dotX = 0; dotX < 6; dotX += 1) {
+              if (((dotX + dotY + (seed & 1)) % 2) !== 0) continue
+              context.fillRect(cellX + 2 + dotX * 5, cellY + 2 + dotY * 5, 3, 3)
+            }
+          }
+        } else if (intensity > 0) {
+          context.fillStyle = `rgb(255 255 255 / ${intensity * 0.05})`
+          context.fillRect(cellX + 1, cellY + 1, NUX_AUTH_BACKDROP_GRID_SIZE - 2, NUX_AUTH_BACKDROP_GRID_SIZE - 2)
+        }
+
+        context.strokeStyle = `rgb(255 255 255 / ${0.08 + intensity * 0.22})`
+        context.lineWidth = 1
+        context.strokeRect(cellX, cellY, NUX_AUTH_BACKDROP_GRID_SIZE, NUX_AUTH_BACKDROP_GRID_SIZE)
+      }
+    }
+  }, [])
+
+  const scheduleDraw = React.useCallback(() => {
+    if (animationFrameRef.current !== null) return
+    animationFrameRef.current = window.requestAnimationFrame(() => {
+      animationFrameRef.current = null
+      draw()
+    })
+  }, [draw])
+
+  React.useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return undefined
+
+    const resizeObserver = new ResizeObserver(scheduleDraw)
+    const reduceMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    resizeObserver.observe(canvas)
+    reduceMotionQuery.addEventListener('change', scheduleDraw)
+    scheduleDraw()
+
+    return () => {
+      resizeObserver.disconnect()
+      reduceMotionQuery.removeEventListener('change', scheduleDraw)
+      if (animationFrameRef.current !== null) {
+        window.cancelAnimationFrame(animationFrameRef.current)
+        animationFrameRef.current = null
+      }
+    }
+  }, [scheduleDraw])
+
+  const updatePointer = React.useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    pointerRef.current = {
+      inside: true,
+      x: event.clientX - bounds.left,
+      y: event.clientY - bounds.top,
+    }
+    scheduleDraw()
+  }, [scheduleDraw])
+
+  return (
+    <aside className="sol-auth-gate__image-pane" aria-hidden="true">
+      <canvas
+        className="sol-auth-gate__image-canvas"
+        onPointerEnter={updatePointer}
+        onPointerMove={updatePointer}
+        onPointerLeave={() => {
+          pointerRef.current = { inside: false, x: -10_000, y: -10_000 }
+          scheduleDraw()
+        }}
+        ref={canvasRef}
+      />
+    </aside>
+  )
 }
 
 function markLoginCompletedForNux(): void {
@@ -611,7 +772,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         </div>
       </section>
 
-      <aside className="sol-auth-gate__image-pane" aria-hidden="true" />
+      <NuxAuthBackdrop />
     </main>
   )
 }

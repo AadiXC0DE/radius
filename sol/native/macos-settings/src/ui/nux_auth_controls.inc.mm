@@ -265,7 +265,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   field.selectable = YES;
   field.focusRingType = NSFocusRingTypeNone;
   field.autoresizingMask = NSViewWidthSizable;
-  field.font = [NSFont systemFontOfSize:17.0 weight:NSFontWeightRegular];
+  field.font = SolNuxSansFont(17.0, NSFontWeightRegular);
   field.textColor = HexColor(0x202020);
   field.delegate = self;
   field.placeholderString = @"";
@@ -581,7 +581,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   CGFloat accessoryInset = [self trailingAccessoryInset];
   NSRect fieldFrame = floating ? SolNuxAuthTextFieldFrameForHost(self.bounds, 25.0, 24.0, accessoryInset)
                                : SolNuxAuthTextFieldFrameForHost(self.bounds, 10.0, 36.0, accessoryInset);
-  NSFont* labelFont = [NSFont systemFontOfSize:(floating ? 13.0 : 17.0) weight:NSFontWeightRegular];
+  NSFont* labelFont = SolNuxSansFont((floating ? 13.0 : 17.0), NSFontWeightRegular);
   NSColor* labelColor = [[NSColor blackColor] colorWithAlphaComponent:(floating ? 0.44 : 0.38)];
   BOOL applyImmediately = animated && (self.editing || activeEditor);
   void (^changes)(void) = ^{
@@ -637,7 +637,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
     self.title = title ?: @"";
     self.bordered = NO;
     self.focusRingType = NSFocusRingTypeNone;
-    self.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
+    self.font = SolNuxSansFont(16.0, NSFontWeightMedium);
     self.wantsLayer = YES;
   }
   return self;
@@ -721,7 +721,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 
   NSColor* textColor = self.nuxPrimary ? NSColor.whiteColor : HexColor(0x222222);
   NSDictionary* textAttributes = @{
-    NSFontAttributeName : self.font ?: [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium],
+    NSFontAttributeName : self.font ?: SolNuxSansFont(16.0, NSFontWeightMedium),
     NSForegroundColorAttributeName : textColor,
   };
   NSString* title = self.title ?: @"";
@@ -779,7 +779,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
     self.action = action;
     self.bordered = NO;
     self.focusRingType = NSFocusRingTypeNone;
-    self.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+    self.font = SolNuxSansFont(14.0, NSFontWeightRegular);
     [self updateAttributedTitle];
   }
   return self;
@@ -833,7 +833,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 - (void)updateAttributedTitle {
   NSColor* color = self.hovered && self.enabled ? HexColor(0x174F8C) : HexColor(0x2563A9);
   NSMutableDictionary* attributes = [@{
-    NSFontAttributeName : self.font ?: [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular],
+    NSFontAttributeName : self.font ?: SolNuxSansFont(14.0, NSFontWeightRegular),
     NSForegroundColorAttributeName : color,
   } mutableCopy];
   if (self.hovered && self.enabled) {

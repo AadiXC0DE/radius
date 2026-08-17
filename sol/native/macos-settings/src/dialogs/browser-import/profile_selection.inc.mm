@@ -26,7 +26,7 @@
   self.profileSelectionModal = modal;
 
   NSTextField* title = [NSTextField labelWithString:@"Import from browser"];
-  title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
+  title.font = SolNuxSansFont(23, NSFontWeightSemibold);
   title.textColor = BrowserImportLightPrimaryTextColor();
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.frame = NSMakeRect(28, 27, 396, 30);
@@ -34,7 +34,7 @@
   self.profileSelectionTitle = title;
 
   NSTextField* subtitle = [NSTextField labelWithString:@""];
-  subtitle.font = [NSFont systemFontOfSize:14];
+  subtitle.font = SolNuxSansFont(14, NSFontWeightRegular);
   subtitle.textColor = BrowserImportLightSecondaryTextColor();
   subtitle.lineBreakMode = NSLineBreakByTruncatingTail;
   subtitle.frame = NSMakeRect(28, 60, 396, 22);
@@ -57,7 +57,7 @@
   NSButton* doneButton = [NSButton buttonWithTitle:@"Done ↩" target:self action:@selector(hideProfileSelection:)];
   doneButton.bordered = NO;
   doneButton.keyEquivalent = @"\r";
-  doneButton.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold];
+  doneButton.font = SolNuxSansFont(14.5, NSFontWeightSemibold);
   doneButton.wantsLayer = YES;
   doneButton.layer.cornerRadius = 8.0;
   doneButton.layer.backgroundColor = HexColor(0x242424).CGColor;
@@ -140,7 +140,7 @@
     if (profileId.length > 0) self.profileSelectionCheckboxes[profileId] = checkbox;
 
     NSTextField* nameLabel = [NSTextField labelWithString:profileName];
-    nameLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+    nameLabel.font = SolNuxSansFont(15, NSFontWeightSemibold);
     nameLabel.textColor = BrowserImportLightPrimaryTextColor();
     nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     CGFloat nameWidth = profileDetail.length > 0 ? MIN(120.0, MAX(68.0, profileName.length * 8.0)) : 300.0;
@@ -149,7 +149,7 @@
 
     if (profileDetail.length > 0) {
       NSTextField* detailLabel = [NSTextField labelWithString:profileDetail];
-      detailLabel.font = [NSFont systemFontOfSize:14];
+      detailLabel.font = SolNuxSansFont(14, NSFontWeightRegular);
       detailLabel.textColor = BrowserImportLightSecondaryTextColor();
       detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
       detailLabel.frame = NSMakeRect(52 + nameWidth + 8, 18, rowWidth - nameWidth - 72, 22);
@@ -260,7 +260,7 @@
   [overlay addSubview:modal];
 
   NSTextField* title = [NSTextField labelWithString:@"Overwrite existing profile?"];
-  title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
+  title.font = SolNuxSansFont(23, NSFontWeightSemibold);
   title.textColor = BrowserImportLightPrimaryTextColor();
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.frame = NSMakeRect(28, 28, modalWidth - 56, 30);
@@ -268,7 +268,7 @@
 
   NSTextField* detail = [NSTextField wrappingLabelWithString:[self overwriteConfirmationDetailForProfileNames:profileNames
                                                                                                 targetAppName:targetAppName]];
-  detail.font = [NSFont systemFontOfSize:14];
+  detail.font = SolNuxSansFont(14, NSFontWeightRegular);
   detail.textColor = BrowserImportLightSecondaryTextColor();
   detail.preferredMaxLayoutWidth = modalWidth - 56;
   detail.frame = NSMakeRect(28, 77, modalWidth - 56, 86);
@@ -283,7 +283,7 @@
 
   NSButton* addNewButton = [NSButton buttonWithTitle:@"Add New Profile" target:self action:@selector(addNewProfileFromOverwriteConfirmation:)];
   addNewButton.bordered = NO;
-  addNewButton.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightMedium];
+  addNewButton.font = SolNuxSansFont(14.5, NSFontWeightMedium);
   addNewButton.wantsLayer = YES;
   addNewButton.layer.cornerRadius = 8.0;
   addNewButton.layer.backgroundColor = HexColor(0xE8E8ED).CGColor;
@@ -293,7 +293,7 @@
 
   NSButton* overwriteButton = [NSButton buttonWithTitle:@"Overwrite" target:self action:@selector(confirmOverwriteConfirmation:)];
   overwriteButton.bordered = NO;
-  overwriteButton.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold];
+  overwriteButton.font = SolNuxSansFont(14.5, NSFontWeightSemibold);
   overwriteButton.wantsLayer = YES;
   overwriteButton.layer.cornerRadius = 8.0;
   overwriteButton.layer.backgroundColor = HexColor(0x242424).CGColor;

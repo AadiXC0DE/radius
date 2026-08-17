@@ -44,7 +44,8 @@ type ApplicationMenuDeps = {
     showUpdateProgressWindowPreview?: () => void
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
-    replayNux?: (section?: DevNuxReplaySection) => void
+    unboxNux?: () => void
+    replayNux?: (section: DevNuxReplaySection) => void
   }
 }
 
@@ -347,9 +348,20 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
               },
             ]
           : []),
-        ...(deps.dev?.replayNux
+        ...(deps.dev?.unboxNux
           ? [
               { type: 'separator' as const },
+              {
+                label: 'NUX Unboxing',
+                click: () => {
+                  deps.dev?.unboxNux?.()
+                },
+              },
+            ]
+          : []),
+        ...(deps.dev?.replayNux
+          ? [
+              ...(deps.dev?.unboxNux ? [] : [{ type: 'separator' as const }]),
               {
                 label: 'Replay NUX',
                 submenu: DEV_NUX_REPLAY_SECTIONS.map((item) => ({

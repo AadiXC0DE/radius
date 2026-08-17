@@ -3,9 +3,47 @@ import {
   type BrowserShellNuxPersonalizedStampFailureReason,
   type BrowserShellNuxPersonalizedStampResult,
   type BrowserShellNuxStampAsset,
+  type BrowserShellNuxStampRarity,
 } from '@shared/nux/contracts'
 
-const STAMP_LOOKUP_TIMEOUT_MS = 8_000
+const STAMP_LOOKUP_TIMEOUT_MS = 3_000
+const STAMP_WIDTH = 738
+const STAMP_HEIGHT = 992
+
+interface BundledStampDefinition {
+  id: string
+  displayName: string
+  rarity: BrowserShellNuxStampRarity
+  dropRatePercent: number
+}
+
+export const BUNDLED_NUX_STAMP_CATALOG: readonly BundledStampDefinition[] = Object.freeze([
+  { id: 'home', displayName: 'Home', rarity: 'common', dropRatePercent: 16 },
+  { id: 'geometry', displayName: 'Geometry', rarity: 'common', dropRatePercent: 14 },
+  { id: 'science-rules', displayName: 'Science Rules', rarity: 'common', dropRatePercent: 12 },
+  { id: 'mrr', displayName: 'MRR', rarity: 'common', dropRatePercent: 11 },
+  { id: 'takeoff', displayName: 'Takeoff', rarity: 'uncommon', dropRatePercent: 10 },
+  { id: 'saturn', displayName: 'Saturn', rarity: 'uncommon', dropRatePercent: 9 },
+  { id: 'andromeda', displayName: 'Andromeda', rarity: 'uncommon', dropRatePercent: 8 },
+  { id: 'milky', displayName: 'Milky Way', rarity: 'uncommon', dropRatePercent: 7 },
+  { id: 'einstein', displayName: 'Einstein', rarity: 'rare', dropRatePercent: 6 },
+  { id: 'blackhole', displayName: 'Black Hole', rarity: 'rare', dropRatePercent: 4 },
+  { id: 'pee-stream', displayName: 'Pee Stream', rarity: 'rare', dropRatePercent: 2 },
+  { id: 'wormhole', displayName: 'Wormhole', rarity: 'legendary', dropRatePercent: 1 },
+])
+
+export const BUNDLED_NUX_STAMP_OWNER_TAGS: readonly string[] = Object.freeze([
+  'Worktree Slinger',
+  'Contextmaxxer',
+  'Likes Pretty Apps',
+  'Diff Enjoyer',
+  'Patch Whisperer',
+  'Tab Wrangler',
+  'Pixel Pusher',
+  'Terminal Gremlin',
+  'Prompt Gardener',
+  'Agent Orchestrator',
+])
 
 interface StampLookupAsset {
   url?: unknown
@@ -21,6 +59,8 @@ interface StampLookupResponse {
     city?: unknown
     country?: unknown
     continent?: unknown
+    rarity?: unknown
+    dropRatePercent?: unknown
     pair?: {
       color?: StampLookupAsset
       gray?: StampLookupAsset
@@ -61,6 +101,55 @@ export async function getRandomStamp(options: { excludeId?: string } = {}): Prom
   } catch (error) {
     return failure('network-error', error instanceof Error ? error.message : String(error))
   }
+}
+
+export function getBundledFallbackStamp(
+  resolveAssetPath: (stampId: string, variant: BrowserShellNuxStampAsset['variant']) => string,
+  options: { excludeId?: string } = {},
+): BrowserShellNuxPersonalizedStamp {
+  const excludedId = options.excludeId?.trim().toLowerCase()
+  const candidates = BUNDLED_NUX_STAMP_CATALOG.filter((stamp) => stamp.id !== excludedId)
+  const totalWeight = candidates.reduce((total, stamp) => total + stamp.dropRatePercent, 0)
+  let target = Math.random() * totalWeight
+  const definition = candidates.find((stamp) => {
+    if (target < stamp.dropRatePercent) return true
+    target -= stamp.dropRatePercent
+    return false
+  }) ?? candidates[candidates.length - 1]
+
+  const colorAsset: BrowserShellNuxStampAsset = {
+    variant: 'color',
+    url: resolveAssetPath(definition.id, 'color'),
+    width: STAMP_WIDTH,
+    height: STAMP_HEIGHT,
+  }
+  const grayAsset: BrowserShellNuxStampAsset = {
+    variant: 'gray',
+    url: resolveAssetPath(definition.id, 'gray'),
+    width: STAMP_WIDTH,
+    height: STAMP_HEIGHT,
+  }
+
+  return {
+    id: definition.id,
+    displayName: definition.displayName,
+    city: 'Sol',
+    country: 'Sol',
+    continent: 'Cosmos',
+    rarity: definition.rarity,
+    dropRatePercent: definition.dropRatePercent,
+    asset: colorAsset,
+    colorAsset,
+    grayAsset,
+  }
+}
+
+export function getRandomBundledStampOwnerTag(excludeTag?: string): string {
+  const normalizedExcludedTag = excludeTag?.trim().toLowerCase()
+  const candidates = BUNDLED_NUX_STAMP_OWNER_TAGS.filter(
+    (tag) => tag.toLowerCase() !== normalizedExcludedTag,
+  )
+  return candidates[Math.floor(Math.random() * candidates.length)] ?? BUNDLED_NUX_STAMP_OWNER_TAGS[0] ?? ''
 }
 
 function getBackendBaseUrl(): string | null {
@@ -108,10 +197,16 @@ function normalizeStamp(response: StampLookupResponse): BrowserShellNuxPersonali
     city: stamp.city,
     country: stamp.country,
     continent: stamp.continent,
+    ...(isStampRarity(stamp.rarity) ? { rarity: stamp.rarity } : {}),
+    ...(typeof stamp.dropRatePercent === 'number' ? { dropRatePercent: stamp.dropRatePercent } : {}),
     asset,
     ...(grayAsset ? { grayAsset } : {}),
     ...(colorAsset ? { colorAsset } : {}),
   }
+}
+
+function isStampRarity(value: unknown): value is BrowserShellNuxStampRarity {
+  return value === 'common' || value === 'uncommon' || value === 'rare' || value === 'legendary'
 }
 
 function isStampAsset(asset: StampLookupAsset | undefined): asset is BrowserShellNuxStampAsset {

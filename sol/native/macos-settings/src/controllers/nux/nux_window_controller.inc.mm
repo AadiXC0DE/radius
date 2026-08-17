@@ -1,17 +1,3 @@
-static NSFont* SolNuxHandwritingFont(CGFloat size) {
-  NSArray<NSString*>* preferredNames = @[ @"Bradley Hand", @"Noteworthy", @"Marker Felt" ];
-  for (NSString* name in preferredNames) {
-    NSFont* font = [NSFont fontWithName:name size:size];
-    if (font) {
-      SolNuxLogFontResolutionOnce(@"handwriting", @"handwriting accent font", preferredNames, name, font);
-      return font;
-    }
-  }
-  NSFont* fallback = [NSFont systemFontOfSize:size weight:NSFontWeightRegular];
-  SolNuxLogFontResolutionOnce(@"handwriting", @"handwriting accent font", preferredNames, nil, fallback);
-  return fallback;
-}
-
 static NSTextField* SolNuxLabel(NSString* string, NSRect frame, NSFont* font, NSColor* color, NSTextAlignment alignment) {
   NSTextField* label = [NSTextField labelWithString:string ?: @""];
   label.frame = frame;
@@ -36,6 +22,55 @@ static const CGFloat SolNuxLargeCardCornerRadius = 16.0;
 static const CGFloat SolNuxCardCornerRadius = 12.0;
 static const CGFloat SolNuxRowCardCornerRadius = 8.0;
 static const CGFloat SolNuxAuthFormWidth = 344.0;
+static const NSTimeInterval SolNuxIntroBeatDuration = 1.55;
+static const CFTimeInterval SolNuxIntroPixelateOutDuration = 0.22;
+static const CFTimeInterval SolNuxIntroPixelateInDuration = 0.30;
+static const CGFloat SolNuxIntroPixelatePeakScale = 10.0;
+static const CGFloat SolNuxIntroPixelatePeakOpacity = 0.62;
+static const CGFloat SolNuxLaunchSoundVolume = 0.18;
+static const NSTimeInterval SolNuxLaunchSoundFadeOutDuration = 1.4;
+static const CGFloat SolNuxPixelTransitionSoundVolume = 0.28;
+static const CGFloat SolNuxEnvelopeOpeningSoundVolume = 0.12;
+static NSString* const SolNuxIntroPixelateFilterName = @"nuxIntroPixelate";
+static NSString* const SolNuxIntroPixelateScaleKeyPath = @"filters.nuxIntroPixelate.inputScale";
+
+static NSAttributedString* SolNuxIntroHeadlineAtIndex(NSUInteger index) {
+  switch (index) {
+    case 0:
+      return SolNuxLandingHeadline(@"A new way to ", @"work", 36.0, NSColor.whiteColor);
+    case 1:
+      return SolNuxLandingHeadline(@"All of your work, finally in ", @"one place", 36.0, NSColor.whiteColor);
+    default:
+      return SolNuxLandingHeadline(@"Your browser is now your ", @"IDE", 36.0, NSColor.whiteColor);
+  }
+}
+
+static BOOL SolNuxInstallIntroPixelateFilter(NSTextField* headline, CGFloat scale) {
+  if (!headline) return NO;
+  CIFilter* filter = [CIFilter filterWithName:@"CIPixellate"];
+  if (!filter) return NO;
+
+  [filter setDefaults];
+  filter.name = SolNuxIntroPixelateFilterName;
+  [filter setValue:@(scale) forKey:kCIInputScaleKey];
+  [filter setValue:[CIVector vectorWithX:NSMidX(headline.bounds) Y:NSMidY(headline.bounds)] forKey:kCIInputCenterKey];
+
+  headline.wantsLayer = YES;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  headline.layer.filters = @[ filter ];
+  [headline.layer setValue:@(scale) forKeyPath:SolNuxIntroPixelateScaleKeyPath];
+  [CATransaction commit];
+  return YES;
+}
+
+static void SolNuxClearIntroPixelateFilter(NSTextField* headline) {
+  if (!headline.layer) return;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  headline.layer.filters = @[];
+  [CATransaction commit];
+}
 
 typedef struct {
   NSRect titleFrame;
@@ -55,7 +90,7 @@ typedef struct {
 } SolNuxAuthLayoutMetrics;
 
 static NSString* SolNuxAuthTitleText(BOOL signupMode) {
-  return signupMode ? @"CREATE AN ACCOUNT" : @"SIGN IN";
+  return signupMode ? @"Create an account" : @"Sign in";
 }
 
 static NSString* SolNuxAuthSubmitText(BOOL signupMode, BOOL busy) {
@@ -122,7 +157,7 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   metrics.githubFrame = NSMakeRect(formX + (SolNuxAuthFormWidth + 10.0) / 2.0, y, (SolNuxAuthFormWidth - 10.0) / 2.0, 40.0);
   y += 56.0;
 
-  NSFont* switchFont = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+  NSFont* switchFont = SolNuxSansFont(14.0, NSFontWeightRegular);
   NSDictionary* switchAttributes = @{NSFontAttributeName : switchFont};
   NSString* promptText = SolNuxAuthSwitchPromptText(signupMode);
   NSString* actionText = SolNuxAuthSwitchActionText(signupMode);
@@ -199,16 +234,6 @@ static NSRect SolNuxCenteredIntegralRect(NSRect bounds, CGFloat width, CGFloat h
     height));
 }
 
-static NSRect SolNuxVisibleRectForImageFrame(NSRect imageFrame, NSSize imageSize, NSRect visibleBounds) {
-  if (imageSize.width <= 0.0 || imageSize.height <= 0.0) return imageFrame;
-  CGFloat scaleX = NSWidth(imageFrame) / imageSize.width;
-  CGFloat scaleY = NSHeight(imageFrame) / imageSize.height;
-  return NSMakeRect(NSMinX(imageFrame) + NSMinX(visibleBounds) * scaleX,
-    NSMinY(imageFrame) + NSMinY(visibleBounds) * scaleY,
-    NSWidth(visibleBounds) * scaleX,
-    NSHeight(visibleBounds) * scaleY);
-}
-
 static NSRect SolNuxImageFrameForVisibleAnchor(NSSize imageSize, NSRect visibleBounds, NSRect targetVisibleRect) {
   if (imageSize.width <= 0.0 || imageSize.height <= 0.0 || NSWidth(visibleBounds) <= 0.0 || NSWidth(targetVisibleRect) <= 0.0) {
     return targetVisibleRect;
@@ -218,10 +243,6 @@ static NSRect SolNuxImageFrameForVisibleAnchor(NSSize imageSize, NSRect visibleB
   CGFloat x = NSMidX(targetVisibleRect) - NSMidX(visibleBounds) * scale;
   CGFloat y = NSMaxY(targetVisibleRect) - NSMaxY(visibleBounds) * scale;
   return NSMakeRect(x, y, imageSize.width * scale, imageSize.height * scale);
-}
-
-static NSRect SolNuxVintageLetterVisibleBounds(void) {
-  return NSMakeRect(217.0, 163.0, 2860.0, 2038.0);
 }
 
 static NSRect SolNuxWelcomeClosedLetterContainerFrame(NSRect bounds) {
@@ -243,23 +264,7 @@ static NSRect SolNuxOpenCardHintFrameForLetterFrame(NSRect letterFrame) {
 }
 
 static NSRect SolNuxCardOpeningVisibleBounds(NSString* framePath, NSImage* image) {
-  NSString* name = framePath.lastPathComponent ?: @"";
-  NSDictionary<NSString*, NSValue*>* boundsByName = @{
-    @"card_01.png" : [NSValue valueWithRect:NSMakeRect(61.0, 125.0, 736.0, 527.0)],
-    @"card_02.png" : [NSValue valueWithRect:NSMakeRect(26.0, 67.0, 736.0, 529.0)],
-    @"card_03.png" : [NSValue valueWithRect:NSMakeRect(39.0, 32.0, 733.0, 811.0)],
-    @"card_04.png" : [NSValue valueWithRect:NSMakeRect(63.0, 31.0, 734.0, 857.0)],
-    @"card_05.png" : [NSValue valueWithRect:NSMakeRect(28.0, 34.0, 735.0, 858.0)],
-    @"card_06.png" : [NSValue valueWithRect:NSMakeRect(7.0, 0.0, 754.0, 1045.0)],
-    @"card_07.png" : [NSValue valueWithRect:NSMakeRect(0.0, 0.0, 1014.0, 985.0)],
-    @"card_08.png" : [NSValue valueWithRect:NSMakeRect(0.0, 5.0, 960.0, 841.0)],
-    @"card_09.png" : [NSValue valueWithRect:NSMakeRect(9.0, 5.0, 905.0, 841.0)],
-    @"card_10.png" : [NSValue valueWithRect:NSMakeRect(10.0, 5.0, 856.0, 841.0)],
-    @"card_11.png" : [NSValue valueWithRect:NSMakeRect(12.0, 5.0, 985.0, 841.0)],
-  };
-  NSValue* bounds = boundsByName[name];
-  if (bounds) return bounds.rectValue;
-
+  (void)framePath;
   NSSize imageSize = SolNuxImagePixelSize(image);
   return NSMakeRect(0.0, 0.0, imageSize.width, imageSize.height);
 }
@@ -268,9 +273,7 @@ static NSRect SolNuxWelcomePreviewLetterFrame(NSRect bounds, NSImage* letter, NS
   NSRect closedLetterFrame = SolNuxWelcomeClosedLetterFrame(bounds, letter);
   if (!previewFrame) return closedLetterFrame;
 
-  NSRect targetEnvelopeRect = SolNuxVisibleRectForImageFrame(closedLetterFrame,
-    SolNuxImagePixelSize(letter),
-    SolNuxVintageLetterVisibleBounds());
+  NSRect targetEnvelopeRect = closedLetterFrame;
   return SolNuxImageFrameForVisibleAnchor(SolNuxImagePixelSize(previewFrame),
     SolNuxCardOpeningVisibleBounds(previewFramePath, previewFrame),
     targetEnvelopeRect);
@@ -894,7 +897,7 @@ static BOOL SolNuxAgentUsesApiKeyOnly(NSString* agentId) {
   }
 
   NSDictionary* titleAttributes = @{
-    NSFontAttributeName : [NSFont systemFontOfSize:17.0 weight:NSFontWeightSemibold],
+    NSFontAttributeName : SolNuxSansFont(17.0, NSFontWeightSemibold),
     NSForegroundColorAttributeName : HexColor(0x303033),
   };
   [self.title drawInRect:NSMakeRect(82.0, 26.0, NSWidth(bounds) - 128.0, 23.0)
@@ -902,7 +905,7 @@ static BOOL SolNuxAgentUsesApiKeyOnly(NSString* agentId) {
 
   if (self.subtitle.length > 0) {
     NSDictionary* subtitleAttributes = @{
-      NSFontAttributeName : [NSFont systemFontOfSize:14.0 weight:NSFontWeightMedium],
+      NSFontAttributeName : SolNuxSansFont(14.0, NSFontWeightMedium),
       NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
     };
     [self.subtitle drawInRect:NSMakeRect(82.0, 50.0, NSWidth(bounds) - 128.0, 20.0)
@@ -972,14 +975,14 @@ static BOOL SolNuxAgentUsesApiKeyOnly(NSString* agentId) {
   NSMutableAttributedString* attributedTitle =
     [[NSMutableAttributedString alloc] initWithString:optionTitle
                                            attributes:@{
-                                             NSFontAttributeName : [NSFont systemFontOfSize:17.0 weight:NSFontWeightRegular],
+                                             NSFontAttributeName : SolNuxSansFont(17.0, NSFontWeightRegular),
                                              NSForegroundColorAttributeName : HexColor(0x303033),
                                              NSParagraphStyleAttributeName : paragraphStyle,
                                            }];
   NSString* emphasizedPrefix = [optionTitle hasPrefix:@"Yes"] ? @"Yes" : ([optionTitle hasPrefix:@"No"] ? @"No" : @"");
   if (emphasizedPrefix.length > 0) {
     [attributedTitle addAttribute:NSFontAttributeName
-                            value:[NSFont systemFontOfSize:17.0 weight:NSFontWeightBold]
+                            value:SolNuxSansFont(17.0, NSFontWeightBold)
                             range:NSMakeRange(0, emphasizedPrefix.length)];
   }
   return attributedTitle;
@@ -1049,7 +1052,6 @@ static const CGFloat SolNuxStampUnlockCoverage = 0.58;
 static const NSTimeInterval SolNuxStampIdleWiggleDelay = 1.1;
 static const CFTimeInterval SolNuxStampIdleWiggleDuration = 2.2;
 static const NSTimeInterval SolNuxStampRevealAnimationDuration = 0.72;
-static const CGFloat SolNuxStampScratchHintY = 462.0;
 static const CGFloat SolNuxStampHoverMaxTiltDegrees = 1.15;
 static const CFTimeInterval SolNuxStampHoverSettleDuration = 0.18;
 static const CGFloat SolNuxStampHoverPadding = 32.0;
@@ -1556,23 +1558,33 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @interface SolNuxWindowController : NSObject <NSWindowDelegate>
 @property(nonatomic, strong) NSPanel* panel;
 @property(nonatomic, strong) NuxBrowserImportBackdropView* backdropView;
+@property(nonatomic, strong) NSPanel* launchScrimPanel;
+@property(nonatomic, strong) NSView* launchScrimView;
+@property(nonatomic, strong) NSPanel* launchOverlayPanel;
+@property(nonatomic, strong) SolNuxLaunchOverlayView* launchOverlayView;
+@property(nonatomic, assign) BOOL launchOverlayInProgress;
+@property(nonatomic, assign) BOOL launchScrimDismissInProgress;
+@property(nonatomic, assign) NSInteger launchOriginalPanelLevel;
+@property(nonatomic, assign) BOOL launchWindowLevelRaised;
 @property(nonatomic, strong) FlippedView* sceneView;
 @property(nonatomic, strong) FlippedView* currentSceneContainer;
 @property(nonatomic, weak) FlippedView* embeddedImportContentView;
 @property(nonatomic, weak) NSButton* embeddedImportForwardActionButton;
 @property(nonatomic, strong) NSTimer* splashTimer;
 @property(nonatomic, strong) NSTimer* introTimer;
+@property(nonatomic, strong) NSSound* launchSound;
+@property(nonatomic, strong) NSTimer* launchSoundFadeTimer;
+@property(nonatomic, strong) NSSound* pixelTransitionSound;
+@property(nonatomic, strong) NSSound* headlineTransitionSound;
+@property(nonatomic, strong) NSSound* envelopeOpeningSound;
 @property(nonatomic, strong) NSTimer* cardFrameTimer;
 @property(nonatomic, strong) NSTimer* readingCardTimer;
-@property(nonatomic, strong) NSTimer* stampTimer;
 @property(nonatomic, copy) NSDictionary* configuration;
 @property(nonatomic, copy) NSString* firstName;
+@property(nonatomic, copy) NSString* lastName;
 @property(nonatomic, copy) NSString* phase;
 @property(nonatomic, assign) NSInteger cardFrameIndex;
 @property(nonatomic, assign) NSInteger readingCardStep;
-@property(nonatomic, assign) BOOL stampPlaced;
-@property(nonatomic, assign) BOOL stampAnimationShown;
-@property(nonatomic, assign) BOOL stampScratchUnlocked;
 @property(nonatomic, assign) BOOL stampConfettiShown;
 @property(nonatomic, assign) BOOL hasRenderedPostcardCard;
 @property(nonatomic, assign) CGFloat lastPostcardCardWidth;
@@ -1605,9 +1617,10 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @property(nonatomic, copy) NSString* selectedDefaultBrowserChoice;
 @property(nonatomic, strong) NSButton* defaultBrowserNextButton;
 @property(nonatomic, strong) NSButton* stampFinishButton;
-@property(nonatomic, strong) NSTextField* stampScratchHintLabel;
+@property(nonatomic, strong) NSTextField* stampStatusLabel;
 @property(nonatomic, strong) NSArray<NSButton*>* stampActionButtons;
 @property(nonatomic, strong) NSSharingServicePicker* stampSharingPicker;
+@property(nonatomic, weak) NSView* stampExportView;
 @property(nonatomic, strong) ModalScrimView* apiKeyOverlay;
 @property(nonatomic, strong) FlippedView* apiKeyModal;
 @property(nonatomic, strong) NSTextField* apiKeyField;
@@ -1640,6 +1653,11 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 + (instancetype)sharedController;
 - (BOOL)showWithData:(NSDictionary*)data;
 - (BOOL)updateWithData:(NSDictionary*)data;
+- (BOOL)startLaunchOverlay;
+- (void)cancelLaunchOverlay;
+- (void)dismissLaunchScrimAnimated:(BOOL)animated;
+- (void)updateWindowControlsForPhase:(NSString*)phase animated:(BOOL)animated;
+- (void)renderSplashScene;
 - (void)registerDisplayFontFromAssets;
 - (BOOL)focus;
 - (BOOL)close;
@@ -1653,8 +1671,20 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)scheduleConfiguredImagePreload;
 - (NSArray<NSString*>*)cardOpeningFramePaths;
 - (void)resetPostcardAnimationState;
-- (void)animateIntroHeadlineRollIn:(NSTextField*)headline;
-- (void)advanceIntroToAuth:(NSTimer*)timer;
+- (void)prepareLaunchSoundIfConfigured;
+- (void)playLaunchSoundIfConfigured;
+- (void)fadeOutLaunchSoundWithDuration:(NSTimeInterval)duration;
+- (void)stopLaunchSound;
+- (void)playPixelTransitionSoundIfConfigured;
+- (void)stopPixelTransitionSound;
+- (void)prepareHeadlineTransitionSoundIfConfigured;
+- (void)playHeadlineTransitionSound;
+- (void)stopHeadlineTransitionSound;
+- (void)playEnvelopeOpeningSoundIfConfigured;
+- (void)stopEnvelopeOpeningSound;
+- (void)animateIntroHeadlinePixelReveal:(NSTextField*)headline;
+- (void)transitionIntroHeadline:(NSTextField*)headline toIndex:(NSUInteger)nextIndex;
+- (void)advanceIntroSequence:(NSTimer*)timer;
 - (void)installWelcomeLetterWiggleAnimation:(NSView*)letterView;
 - (void)fadeLayerForView:(NSView*)view opacity:(CGFloat)opacity duration:(CFTimeInterval)duration delay:(CFTimeInterval)delay key:(NSString*)key;
 - (SolNuxWelcomeLetterView*)welcomeLetterViewForBounds:(NSRect)bounds;
@@ -1678,8 +1708,9 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)renderPrivacyScene;
 - (void)renderDefaultBrowserScene;
 - (void)renderStampRevealScene;
-- (NSButton*)stampActionButtonWithSymbol:(NSString*)symbol fallbackTitle:(NSString*)fallbackTitle toolTip:(NSString*)toolTip action:(SEL)action;
+- (NSButton*)stampActionButtonWithSymbol:(NSString*)symbol toolTip:(NSString*)toolTip action:(SEL)action;
 - (NSString*)currentStampExportPath;
+- (NSString*)personalizedStampExportPath;
 - (NSString*)currentStampId;
 - (NSString*)stampDownloadDestinationPathForSourcePath:(NSString*)sourcePath;
 - (void)setStampActionControlsVisible:(BOOL)visible animated:(BOOL)animated;
@@ -1687,7 +1718,6 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)shareStamp:(id)sender;
 - (void)downloadStamp:(id)sender;
 - (void)rerollStamp:(id)sender;
-- (void)stampScratchUnlocked:(id)sender;
 - (void)finishNux:(id)sender;
 - (void)updateSubscriptionDeviceCode:(NSString*)code url:(NSString*)url provider:(NSString*)provider;
 - (void)copySubscriptionDeviceCode:(id)sender;
@@ -1720,19 +1750,14 @@ static BOOL SolNuxWindowHasTextEntryFocus(NSWindow* window);
 @implementation SolNuxAuthFormPaneView
 
 - (BOOL)mouseDownCanMoveWindow {
-  return NO;
+  return YES;
 }
 
 - (void)mouseDown:(NSEvent*)event {
   if ([self.controller focusAuthFieldForEvent:event]) {
     return;
   }
-  // Clicking empty form space blurs whichever field was being edited so the
-  // caret stops blinking.
-  if (SolNuxWindowHasTextEntryFocus(self.window)) {
-    [self.window makeFirstResponder:nil];
-  }
-  [super mouseDown:event];
+  [self.window performWindowDragWithEvent:event];
 }
 
 @end
@@ -1817,11 +1842,44 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   if (!button) return;
   button.bordered = NO;
   button.focusRingType = NSFocusRingTypeNone;
-  button.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  button.font = SolNuxSansFont(16.5, NSFontWeightSemibold);
   button.wantsLayer = YES;
   button.layer.cornerRadius = 8.0;
   button.layer.backgroundColor = HexColor(0xF0F1F3).CGColor;
   button.contentTintColor = HexColor(0x4E5258);
+}
+
+static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
+  for (NSView* current = view; current; current = current.superview) {
+    if ([current isKindOfClass:SolNuxWelcomeLetterView.class]) {
+      return YES;
+    }
+    if ([current isKindOfClass:NSButton.class]) {
+      return YES;
+    }
+    if ([current isKindOfClass:NSTextField.class]) {
+      NSTextField* field = (NSTextField*)current;
+      if (field.enabled && (field.editable || field.selectable)) return YES;
+      continue;
+    }
+    if ([current isKindOfClass:NSImageView.class]) {
+      continue;
+    }
+    if ([current isKindOfClass:NSControl.class]) {
+      return YES;
+    }
+
+    Class viewClass = current.class;
+    IMP mouseDownImplementation = class_getMethodImplementation(viewClass, @selector(mouseDown:));
+    IMP baseMouseDownImplementation = class_getMethodImplementation(NSView.class, @selector(mouseDown:));
+    IMP mouseDraggedImplementation = class_getMethodImplementation(viewClass, @selector(mouseDragged:));
+    IMP baseMouseDraggedImplementation = class_getMethodImplementation(NSView.class, @selector(mouseDragged:));
+    if (mouseDownImplementation != baseMouseDownImplementation ||
+        mouseDraggedImplementation != baseMouseDraggedImplementation) {
+      return YES;
+    }
+  }
+  return NO;
 }
 
 @interface SolNuxPanel : NSPanel
@@ -1830,6 +1888,18 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 @implementation SolNuxPanel
 
 - (void)sendEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeLeftMouseDown && event.window == self) {
+    NSView* contentView = self.contentView;
+    NSPoint contentPoint = [contentView convertPoint:event.locationInWindow fromView:nil];
+    if (NSPointInRect(contentPoint, contentView.bounds)) {
+      NSView* hitView = [contentView hitTest:contentPoint];
+      if (hitView && !SolNuxViewConsumesMouseDown(hitView)) {
+        [self performWindowDragWithEvent:event];
+        return;
+      }
+    }
+  }
+
   SolNuxWindowController* controller = [SolNuxWindowController sharedController];
   if ([controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
@@ -1875,10 +1945,209 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   return instance;
 }
 
+- (BOOL)startLaunchOverlay {
+  if (!self.panel || !self.panel.contentView) return NO;
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return NO;
+  if (self.launchScrimPanel || self.launchScrimView || self.launchOverlayPanel || self.launchOverlayView) return NO;
+
+  NSScreen* screen = self.panel.screen ?: NSScreen.mainScreen;
+  if (!screen) return NO;
+  NSRect screenFrame = screen.frame;
+  if (NSIsEmptyRect(screenFrame)) return NO;
+
+  NSRect contentWindowRect = [self.panel.contentView convertRect:self.panel.contentView.bounds toView:nil];
+  NSRect contentScreenRect = [self.panel convertRectToScreen:contentWindowRect];
+  NSRect targetRect = NSMakeRect(
+    NSMinX(contentScreenRect) - NSMinX(screenFrame),
+    NSMaxY(screenFrame) - NSMaxY(contentScreenRect),
+    NSWidth(contentScreenRect),
+    NSHeight(contentScreenRect));
+  if (NSIsEmptyRect(targetRect)) return NO;
+
+  SolNuxLaunchOverlayView* overlayView = [[SolNuxLaunchOverlayView alloc]
+      initWithFrame:NSMakeRect(0.0, 0.0, NSWidth(screenFrame), NSHeight(screenFrame))
+         targetRect:targetRect];
+  if (!overlayView.ready) return NO;
+
+  NSView* scrimView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, NSWidth(screenFrame), NSHeight(screenFrame))];
+  scrimView.wantsLayer = YES;
+  scrimView.layer.backgroundColor = NSColor.blackColor.CGColor;
+  NSPanel* scrimPanel = [[NSPanel alloc]
+      initWithContentRect:screenFrame
+                styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+  scrimPanel.opaque = NO;
+  scrimPanel.backgroundColor = NSColor.clearColor;
+  scrimPanel.hasShadow = NO;
+  scrimPanel.ignoresMouseEvents = YES;
+  scrimPanel.floatingPanel = YES;
+  scrimPanel.hidesOnDeactivate = NO;
+  scrimPanel.releasedWhenClosed = NO;
+  // The scrim dims only the desktop background. The pixel animation and NUX
+  // remain undimmed foreground layers above it throughout the handoff.
+  scrimPanel.level = NSStatusWindowLevel + 1;
+  scrimPanel.collectionBehavior =
+    NSWindowCollectionBehaviorCanJoinAllSpaces |
+    NSWindowCollectionBehaviorFullScreenAuxiliary |
+    NSWindowCollectionBehaviorTransient |
+    NSWindowCollectionBehaviorIgnoresCycle;
+  scrimPanel.contentView = scrimView;
+  scrimPanel.alphaValue = 0.0;
+
+  NSPanel* overlayPanel = [[NSPanel alloc]
+      initWithContentRect:screenFrame
+                styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+  overlayPanel.opaque = NO;
+  overlayPanel.backgroundColor = NSColor.clearColor;
+  overlayPanel.hasShadow = NO;
+  overlayPanel.ignoresMouseEvents = YES;
+  overlayPanel.floatingPanel = YES;
+  overlayPanel.hidesOnDeactivate = NO;
+  overlayPanel.releasedWhenClosed = NO;
+  overlayPanel.level = NSStatusWindowLevel + 2;
+  overlayPanel.collectionBehavior =
+    NSWindowCollectionBehaviorCanJoinAllSpaces |
+    NSWindowCollectionBehaviorFullScreenAuxiliary |
+    NSWindowCollectionBehaviorTransient |
+    NSWindowCollectionBehaviorIgnoresCycle;
+  overlayPanel.contentView = overlayView;
+
+  self.launchScrimPanel = scrimPanel;
+  self.launchScrimView = scrimView;
+  self.launchOverlayPanel = overlayPanel;
+  self.launchOverlayView = overlayView;
+  self.launchOverlayInProgress = YES;
+  self.launchScrimDismissInProgress = NO;
+  self.launchOriginalPanelLevel = self.panel.level;
+  self.launchWindowLevelRaised = YES;
+  self.panel.level = NSStatusWindowLevel + 3;
+  self.panel.movableByWindowBackground = NO;
+
+  __weak SolNuxWindowController* weakSelf = self;
+  overlayView.onHandoffStart = ^{
+    SolNuxWindowController* strongSelf = weakSelf;
+    NSPanel* targetPanel = strongSelf.panel;
+    if (!strongSelf || !targetPanel || !strongSelf.launchOverlayInProgress) {
+      [strongSelf cancelLaunchOverlay];
+      return;
+    }
+
+    [strongSelf stopPixelTransitionSound];
+    [strongSelf renderSplashScene];
+    targetPanel.alphaValue = 0.0;
+    [targetPanel makeKeyAndOrderFront:nil];
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = SolNuxLaunchOverlayHandoffDuration;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+      targetPanel.animator.alphaValue = 1.0;
+    }];
+  };
+  overlayView.onCompletion = ^{
+    SolNuxWindowController* strongSelf = weakSelf;
+    NSPanel* targetPanel = strongSelf.panel;
+    if (!strongSelf || !targetPanel || !strongSelf.launchOverlayInProgress) {
+      [strongSelf cancelLaunchOverlay];
+      return;
+    }
+
+    strongSelf.launchOverlayInProgress = NO;
+    targetPanel.alphaValue = 1.0;
+    [targetPanel makeKeyAndOrderFront:nil];
+
+    SolNuxLaunchOverlayView* completedOverlayView = strongSelf.launchOverlayView;
+    NSPanel* completedOverlayPanel = strongSelf.launchOverlayPanel;
+    strongSelf.launchOverlayView = nil;
+    strongSelf.launchOverlayPanel = nil;
+    [completedOverlayView stopAnimation];
+    [completedOverlayPanel orderOut:nil];
+    [completedOverlayPanel close];
+  };
+
+  [scrimPanel orderFrontRegardless];
+  [self playLaunchSoundIfConfigured];
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = SolNuxLaunchOverlayScrimFadeInDuration;
+    context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    scrimPanel.animator.alphaValue = SolNuxLaunchOverlayScrimOpacity;
+  }];
+  [overlayPanel orderFrontRegardless];
+  [overlayView startAnimation];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SolNuxLaunchOverlayLeadInDuration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    SolNuxWindowController* strongSelf = weakSelf;
+    if (!strongSelf || strongSelf.launchOverlayView != overlayView || !strongSelf.launchOverlayInProgress) return;
+    [strongSelf playPixelTransitionSoundIfConfigured];
+  });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((SolNuxLaunchOverlayLeadInDuration + SolNuxLaunchOverlayFillDuration) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    SolNuxWindowController* strongSelf = weakSelf;
+    if (!strongSelf || strongSelf.launchOverlayView != overlayView || !strongSelf.launchOverlayInProgress) return;
+    [strongSelf stopPixelTransitionSound];
+  });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SolNuxLaunchOverlayTrimStart * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    SolNuxWindowController* strongSelf = weakSelf;
+    if (!strongSelf || strongSelf.launchOverlayView != overlayView || !strongSelf.launchOverlayInProgress) return;
+    [strongSelf playPixelTransitionSoundIfConfigured];
+  });
+  return YES;
+}
+
+- (void)cancelLaunchOverlay {
+  NSView* scrimView = self.launchScrimView;
+  NSPanel* scrimPanel = self.launchScrimPanel;
+  SolNuxLaunchOverlayView* overlayView = self.launchOverlayView;
+  NSPanel* overlayPanel = self.launchOverlayPanel;
+  self.launchOverlayInProgress = NO;
+  self.launchScrimDismissInProgress = NO;
+  self.launchScrimView = nil;
+  self.launchScrimPanel = nil;
+  self.launchOverlayView = nil;
+  self.launchOverlayPanel = nil;
+  if (self.launchWindowLevelRaised && self.panel) {
+    self.panel.level = self.launchOriginalPanelLevel;
+  }
+  self.launchWindowLevelRaised = NO;
+  self.panel.movableByWindowBackground = YES;
+  [self stopPixelTransitionSound];
+  [scrimView removeFromSuperview];
+  [scrimPanel orderOut:nil];
+  [scrimPanel close];
+  [overlayView stopAnimation];
+  [overlayPanel orderOut:nil];
+  [overlayPanel close];
+}
+
+- (void)dismissLaunchScrimAnimated:(BOOL)animated {
+  NSPanel* scrimPanel = self.launchScrimPanel;
+  if (!scrimPanel || self.launchScrimDismissInProgress) return;
+
+  self.launchScrimDismissInProgress = YES;
+  BOOL shouldAnimate = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (!shouldAnimate) {
+    [self cancelLaunchOverlay];
+    return;
+  }
+
+  __weak SolNuxWindowController* weakSelf = self;
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = SolNuxLaunchOverlayScrimDismissDuration;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+      scrimPanel.animator.alphaValue = 0.0;
+    }
+    completionHandler:^{
+      SolNuxWindowController* strongSelf = weakSelf;
+      if (!strongSelf || strongSelf.launchScrimPanel != scrimPanel) return;
+      [strongSelf cancelLaunchOverlay];
+    }];
+}
+
 - (BOOL)showWithData:(NSDictionary*)data {
   self.configuration = data ?: @{};
   [self registerDisplayFontFromAssets];
   self.firstName = NativeString(DictionaryValue(data, @"firstName"), @"there");
+  self.lastName = NativeString(DictionaryValue(data, @"lastName"), @"");
   NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
   requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
   self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"privacy"] || [requestedPhase isEqualToString:@"default-browser"] || [requestedPhase isEqualToString:@"stamp"];
@@ -1887,13 +2156,13 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.privacyNextButton = nil;
   self.defaultBrowserNextButton = nil;
   self.stampFinishButton = nil;
-  self.stampScratchHintLabel = nil;
+  self.stampStatusLabel = nil;
   self.stampActionButtons = @[];
   self.stampSharingPicker = nil;
-  self.stampScratchUnlocked = NO;
   self.stampConfettiShown = NO;
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
 
+  BOOL createdPanel = self.panel == nil;
   if (!self.panel) {
     const CGFloat panelWidth = 1180.0;
     const CGFloat panelHeight = 720.0;
@@ -1910,6 +2179,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.panel.autorecalculatesKeyViewLoop = NO;
     self.panel.releasedWhenClosed = NO;
     self.panel.hidesOnDeactivate = NO;
+    self.panel.acceptsMouseMovedEvents = YES;
     self.panel.delegate = self;
     self.panel.opaque = NO;
     self.panel.backgroundColor = NSColor.clearColor;
@@ -1926,12 +2196,26 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     [self.backdropView addSubview:self.sceneView];
   }
   SolNuxApplyLightAppearance(self.panel);
-  [self configureBackdropFromAssets];
-
   SolAgentActivateApp();
   [self.panel center];
   SolAgentApplyWindowPlacement(self.panel);
-  [self.panel makeKeyAndOrderFront:nil];
+  BOOL shouldAnimateLaunchOverlay =
+    createdPanel &&
+    [requestedPhase isEqualToString:@"splash"] &&
+    !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  self.panel.alphaValue = shouldAnimateLaunchOverlay ? 0.0 : 1.0;
+  if (shouldAnimateLaunchOverlay) {
+    [self.panel orderFront:nil];
+  } else {
+    [self.panel makeKeyAndOrderFront:nil];
+  }
+  [self stopLaunchSound];
+  [self stopHeadlineTransitionSound];
+  if ([requestedPhase isEqualToString:@"splash"] || [requestedPhase isEqualToString:@"intro"]) {
+    [self prepareHeadlineTransitionSoundIfConfigured];
+    [self prepareLaunchSoundIfConfigured];
+    if (!shouldAnimateLaunchOverlay) [self playLaunchSoundIfConfigured];
+  }
   if ([requestedPhase isEqualToString:@"import"]) {
     [self renderImportLoadingScene];
   } else if ([requestedPhase isEqualToString:@"subscription"]) {
@@ -1951,11 +2235,19 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   } else if ([requestedPhase isEqualToString:@"postcard"]) {
     [self resetPostcardAnimationState];
     self.readingCardStep = 3;
-    self.stampPlaced = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"").length > 0;
-    self.stampAnimationShown = self.stampPlaced;
     [self renderPostcardScene];
   } else {
     [self renderSplashScene];
+  }
+  if (shouldAnimateLaunchOverlay) {
+    if ([self startLaunchOverlay]) {
+      [self.splashTimer invalidate];
+      self.splashTimer = nil;
+    } else {
+      self.panel.alphaValue = 1.0;
+      [self.panel makeKeyAndOrderFront:nil];
+      [self playLaunchSoundIfConfigured];
+    }
   }
   [self scheduleConfiguredImagePreload];
   return YES;
@@ -1964,24 +2256,21 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 - (BOOL)updateWithData:(NSDictionary*)data {
   if (!self.panel) return NO;
   [self mergeConfigurationWithData:data ?: @{}];
-  [self configureBackdropFromAssets];
   [self preloadConfiguredNuxImages];
   NSString* phase = NativeString(DictionaryValue(data, @"phase"), @"");
   NSString* firstName = NativeString(DictionaryValue(data, @"firstName"), self.firstName ?: @"there");
+  NSString* lastName = NativeString(DictionaryValue(data, @"lastName"), self.lastName ?: @"");
   self.firstName = firstName.length > 0 ? firstName : @"there";
+  self.lastName = lastName;
+
+  if (self.launchOverlayInProgress && phase.length > 0 && ![phase isEqualToString:@"splash"]) {
+    [self cancelLaunchOverlay];
+    self.panel.alphaValue = 1.0;
+    [self.panel makeKeyAndOrderFront:nil];
+  }
 
   if (phase.length == 0) {
-    NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
-    if ([self.phase isEqualToString:@"postcard"] && self.readingCardStep >= 3 && !self.stampPlaced && stampPath.length > 0) {
-      [self.stampTimer invalidate];
-      self.stampTimer = [NSTimer scheduledTimerWithTimeInterval:0.18
-                                                         target:self
-                                                       selector:@selector(placePostcardStamp:)
-                                                       userInfo:nil
-                                                        repeats:NO];
-    }
     if ([self.phase isEqualToString:@"stamp"]) {
-      self.stampScratchUnlocked = NO;
       [self renderStampRevealScene];
     }
     return YES;
@@ -2033,15 +2322,12 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     return YES;
   }
   if ([phase isEqualToString:@"stamp"]) {
-    self.stampScratchUnlocked = NO;
     [self renderStampRevealScene];
     return YES;
   }
   if ([phase isEqualToString:@"postcard"]) {
     self.readingCardStep = 3;
-    self.stampPlaced = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"").length > 0;
     self.hasRenderedPostcardCard = NO;
-    self.stampAnimationShown = self.stampPlaced;
     [self renderPostcardScene];
     return YES;
   }
@@ -2057,8 +2343,12 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (BOOL)focus {
-  if (!self.panel) return NO;
   SolAgentActivateApp();
+  if (!self.panel) return NO;
+  if (self.launchOverlayInProgress && self.launchOverlayPanel) {
+    [self.launchOverlayPanel orderFrontRegardless];
+    return YES;
+  }
   if (self.panel.isMiniaturized) {
     [self.panel deminiaturize:nil];
   }
@@ -2073,6 +2363,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
 - (BOOL)close {
   [self invalidateTimers];
+  [self stopLaunchSound];
+  [self stopHeadlineTransitionSound];
+  [self cancelLaunchOverlay];
   NSPanel* panel = self.panel;
   self.panel = nil;
   self.backdropView = nil;
@@ -2082,10 +2375,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.embeddedImportForwardActionButton = nil;
   self.defaultBrowserNextButton = nil;
   self.stampFinishButton = nil;
-  self.stampScratchHintLabel = nil;
+  self.stampStatusLabel = nil;
   self.stampActionButtons = @[];
   self.stampSharingPicker = nil;
-  self.stampScratchUnlocked = NO;
   self.stampConfettiShown = NO;
   self.selectedDefaultBrowserChoice = @"";
   self.subscriptionDeviceCodeOverlay = nil;
@@ -2245,16 +2537,18 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 - (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose {
   if (!panel || self.panel != panel) return NO;
   [self invalidateTimers];
+  [self stopLaunchSound];
+  [self stopHeadlineTransitionSound];
+  [self cancelLaunchOverlay];
   self.panel = nil;
   self.backdropView = nil;
   self.sceneView = nil;
   self.currentSceneContainer = nil;
   self.embeddedImportContentView = nil;
   self.stampFinishButton = nil;
-  self.stampScratchHintLabel = nil;
+  self.stampStatusLabel = nil;
   self.stampActionButtons = @[];
   self.stampSharingPicker = nil;
-  self.stampScratchUnlocked = NO;
   if (notifyClose) {
     InvokeNuxCloseCallback();
   }
@@ -2264,16 +2558,18 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 - (void)windowWillClose:(NSNotification*)notification {
   (void)notification;
   [self invalidateTimers];
+  [self stopLaunchSound];
+  [self stopHeadlineTransitionSound];
+  [self cancelLaunchOverlay];
   self.panel = nil;
   self.backdropView = nil;
   self.sceneView = nil;
   self.currentSceneContainer = nil;
   self.embeddedImportContentView = nil;
   self.stampFinishButton = nil;
-  self.stampScratchHintLabel = nil;
+  self.stampStatusLabel = nil;
   self.stampActionButtons = @[];
   self.stampSharingPicker = nil;
-  self.stampScratchUnlocked = NO;
   InvokeNuxCloseCallback();
 }
 
@@ -2295,8 +2591,17 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (void)registerDisplayFontFromAssets {
-  NSString* displayFontPath = NativeString(DictionaryValue([self assetDictionary], @"displayFontPath"), @"");
-  SolNuxRegisterDisplayFontAtPath(displayFontPath);
+  NSArray<NSString*>* fontAssetKeys = @[
+    @"sansRegularFontPath",
+    @"sansMediumFontPath",
+    @"accentFontPath",
+    @"monoRegularFontPath",
+    @"monoMediumFontPath",
+  ];
+  for (NSString* assetKey in fontAssetKeys) {
+    NSString* fontPath = NativeString(DictionaryValue([self assetDictionary], assetKey), @"");
+    SolNuxRegisterDisplayFontAtPath(fontPath);
+  }
 }
 
 - (void)mergeConfigurationWithData:(NSDictionary*)data {
@@ -2310,6 +2615,8 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   }
   id firstNameValue = DictionaryValue(data, @"firstName");
   if (firstNameValue) merged[@"firstName"] = firstNameValue;
+  id lastNameValue = DictionaryValue(data, @"lastName");
+  if (lastNameValue) merged[@"lastName"] = lastNameValue;
   id agentAuthOptionsValue = DictionaryValue(data, @"agentAuthOptions");
   if ([agentAuthOptionsValue isKindOfClass:NSDictionary.class]) {
     merged[@"agentAuthOptions"] = agentAuthOptionsValue;
@@ -2375,9 +2682,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 - (void)preloadConfiguredNuxImages {
   NSDictionary* assets = [self assetDictionary];
   NSArray<NSString*>* keys = @[
-    @"vintageLetterPath",
-    @"postcardBackPath",
-    @"postmarkLinesPath",
     @"stampImagePath",
     @"stampGrayImagePath",
     @"stampColorImagePath",
@@ -2404,14 +2708,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   });
 }
 
-- (void)configureBackdropFromAssets {
-  NSDictionary* assets = [self assetDictionary];
-  NSString* backdropImagePath = NativeString(DictionaryValue(assets, @"backdropImagePath"), @"");
-  NSString* textureImagePath = NativeString(DictionaryValue(assets, @"textureImagePath"), @"");
-  [self.backdropView configureWithBackdropImagePath:backdropImagePath
-                                   textureImagePath:textureImagePath];
-}
-
 - (void)invalidateTimers {
   [self.splashTimer invalidate];
   self.splashTimer = nil;
@@ -2421,19 +2717,166 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.cardFrameTimer = nil;
   [self.readingCardTimer invalidate];
   self.readingCardTimer = nil;
-  [self.stampTimer invalidate];
-  self.stampTimer = nil;
+  [self stopEnvelopeOpeningSound];
 }
 
 - (void)resetPostcardAnimationState {
   self.cardFrameIndex = 0;
   self.readingCardStep = 0;
-  self.stampPlaced = NO;
   self.hasRenderedPostcardCard = NO;
   self.lastPostcardCardWidth = 0.0;
   self.lastPostcardReadingStep = 0;
-  self.stampAnimationShown = NO;
   self.importStartRequested = NO;
+}
+
+- (void)prepareLaunchSoundIfConfigured {
+  if (self.launchSound) return;
+  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"launchAudioPath"), @"");
+  if (path.length == 0) return;
+
+  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
+  if (!sound) {
+    NSLog(@"[browser-shell:nux] launch audio unavailable path=%@", path);
+    return;
+  }
+
+  sound.loops = NO;
+  sound.volume = SolNuxLaunchSoundVolume;
+  self.launchSound = sound;
+}
+
+- (void)playLaunchSoundIfConfigured {
+  [self prepareLaunchSoundIfConfigured];
+  NSSound* sound = self.launchSound;
+  if (!sound) return;
+  [self.launchSoundFadeTimer invalidate];
+  self.launchSoundFadeTimer = nil;
+  sound.volume = SolNuxLaunchSoundVolume;
+  sound.currentTime = 0.0;
+  if (![sound play]) {
+    NSLog(@"[browser-shell:nux] launch audio failed to play");
+    self.launchSound = nil;
+  }
+}
+
+- (void)fadeOutLaunchSoundWithDuration:(NSTimeInterval)duration {
+  [self.launchSoundFadeTimer invalidate];
+  self.launchSoundFadeTimer = nil;
+
+  NSSound* sound = self.launchSound;
+  if (!sound) return;
+  if (duration <= 0.0) {
+    [self stopLaunchSound];
+    return;
+  }
+
+  CGFloat startingVolume = sound.volume;
+  CFAbsoluteTime startedAt = CFAbsoluteTimeGetCurrent();
+  __weak SolNuxWindowController* weakSelf = self;
+  self.launchSoundFadeTimer = [NSTimer timerWithTimeInterval:(1.0 / 30.0)
+                                                     repeats:YES
+                                                       block:^(NSTimer* timer) {
+    SolNuxWindowController* strongSelf = weakSelf;
+    if (!strongSelf || strongSelf.launchSound != sound) {
+      [timer invalidate];
+      return;
+    }
+    CGFloat progress = MIN(1.0, MAX(0.0, (CFAbsoluteTimeGetCurrent() - startedAt) / duration));
+    sound.volume = startingVolume * (1.0 - progress);
+    if (progress >= 1.0) {
+      [timer invalidate];
+      strongSelf.launchSoundFadeTimer = nil;
+      [sound stop];
+      strongSelf.launchSound = nil;
+    }
+  }];
+  [[NSRunLoop mainRunLoop] addTimer:self.launchSoundFadeTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopLaunchSound {
+  [self.launchSoundFadeTimer invalidate];
+  self.launchSoundFadeTimer = nil;
+  [self.launchSound stop];
+  self.launchSound = nil;
+}
+
+- (void)playPixelTransitionSoundIfConfigured {
+  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"pixelTransitionAudioPath"), @"");
+  if (path.length == 0) return;
+  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
+  if (!sound) {
+    NSLog(@"[browser-shell:nux] pixel transition audio unavailable path=%@", path);
+    return;
+  }
+
+  [self.pixelTransitionSound stop];
+  self.pixelTransitionSound = sound;
+  sound.loops = YES;
+  sound.volume = SolNuxPixelTransitionSoundVolume;
+  if (![sound play]) {
+    NSLog(@"[browser-shell:nux] pixel transition audio failed to play path=%@", path);
+    self.pixelTransitionSound = nil;
+  }
+}
+
+- (void)stopPixelTransitionSound {
+  [self.pixelTransitionSound stop];
+  self.pixelTransitionSound = nil;
+}
+
+- (void)prepareHeadlineTransitionSoundIfConfigured {
+  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"headlineTransitionAudioPath"), @"");
+  if (path.length == 0) return;
+
+  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
+  if (!sound) {
+    NSLog(@"[browser-shell:nux] headline transition audio unavailable path=%@", path);
+    return;
+  }
+
+  sound.loops = NO;
+  sound.volume = 0.08;
+  self.headlineTransitionSound = sound;
+}
+
+- (void)playHeadlineTransitionSound {
+  NSSound* sound = self.headlineTransitionSound;
+  if (!sound) return;
+  [sound stop];
+  sound.currentTime = 0.0;
+  if (![sound play]) {
+    NSLog(@"[browser-shell:nux] headline transition audio failed to play");
+  }
+}
+
+- (void)stopHeadlineTransitionSound {
+  [self.headlineTransitionSound stop];
+  self.headlineTransitionSound = nil;
+}
+
+- (void)playEnvelopeOpeningSoundIfConfigured {
+  [self stopEnvelopeOpeningSound];
+  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"envelopeOpeningAudioPath"), @"");
+  if (path.length == 0) return;
+
+  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
+  if (!sound) {
+    NSLog(@"[browser-shell:nux] envelope opening audio unavailable path=%@", path);
+    return;
+  }
+
+  sound.loops = YES;
+  sound.volume = SolNuxEnvelopeOpeningSoundVolume;
+  self.envelopeOpeningSound = sound;
+  if (![sound play]) {
+    NSLog(@"[browser-shell:nux] envelope opening audio failed to play path=%@", path);
+    self.envelopeOpeningSound = nil;
+  }
+}
+
+- (void)stopEnvelopeOpeningSound {
+  [self.envelopeOpeningSound stop];
+  self.envelopeOpeningSound = nil;
 }
 
 - (void)removeSceneSubviews {
@@ -2452,6 +2895,59 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   return self.sceneView.subviews.count > 0 && ![self.phase isEqualToString:phase ?: @""];
 }
 
+- (void)updateWindowControlsForPhase:(NSString*)phase animated:(BOOL)animated {
+  if (!self.panel) return;
+
+  NSString* normalizedPhase = phase ?: @"";
+  BOOL shouldShow =
+    normalizedPhase.length > 0 &&
+    ![normalizedPhase isEqualToString:@"splash"] &&
+    ![normalizedPhase isEqualToString:@"intro"];
+  if (shouldShow) {
+    [self dismissLaunchScrimAnimated:animated];
+  }
+  NSArray<NSNumber*>* buttonTypes = @[
+    @(NSWindowCloseButton),
+    @(NSWindowMiniaturizeButton),
+    @(NSWindowZoomButton),
+  ];
+  NSMutableArray<NSButton*>* buttons = [NSMutableArray arrayWithCapacity:buttonTypes.count];
+  for (NSNumber* buttonType in buttonTypes) {
+    NSButton* button = [self.panel standardWindowButton:(NSWindowButton)buttonType.integerValue];
+    if (button) [buttons addObject:button];
+  }
+
+  if (!shouldShow) {
+    for (NSButton* button in buttons) {
+      button.hidden = YES;
+      button.alphaValue = 1.0;
+    }
+    return;
+  }
+
+  BOOL shouldFadeIn =
+    animated &&
+    !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion &&
+    [buttons indexOfObjectPassingTest:^BOOL(NSButton* button, NSUInteger index, BOOL* stop) {
+      (void)index;
+      (void)stop;
+      return button.hidden;
+    }] != NSNotFound;
+  for (NSButton* button in buttons) {
+    button.hidden = NO;
+    button.alphaValue = shouldFadeIn ? 0.0 : 1.0;
+  }
+  if (!shouldFadeIn) return;
+
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = 0.28;
+    context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    for (NSButton* button in buttons) {
+      button.animator.alphaValue = 1.0;
+    }
+  }];
+}
+
 - (FlippedView*)sceneContainerForPhase:(NSString*)phase
                               animated:(BOOL)animated
                              direction:(CGFloat)direction
@@ -2467,6 +2963,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   incoming.wantsLayer = YES;
   incoming.layer.backgroundColor = NSColor.clearColor.CGColor;
   self.phase = phase ?: @"";
+  [self updateWindowControlsForPhase:self.phase animated:animated];
   self.currentSceneContainer = incoming;
 
   if (!animated || outgoingViews.count == 0) {
@@ -2570,9 +3067,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (BOOL)postcardForwardReady {
-  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
-  BOOL stampReady = stampPath.length == 0 || self.stampPlaced;
-  return self.readingCardStep >= 3 && stampReady && !self.importStartRequested;
+  return self.readingCardStep >= 3 && !self.importStartRequested;
 }
 
 - (BOOL)shouldShowBottomNavigation {
@@ -2875,7 +3370,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   button.frame = frame;
   button.bordered = NO;
   button.focusRingType = NSFocusRingTypeNone;
-  button.font = [NSFont systemFontOfSize:(primary ? 17.0 : 15.0) weight:NSFontWeightSemibold];
+  button.font = SolNuxSansFont((primary ? 17.0 : 15.0), NSFontWeightSemibold);
   button.wantsLayer = YES;
   button.layer.cornerRadius = primary ? 10.0 : 8.0;
   button.layer.backgroundColor = (primary ? HexColor(0xFFFFFF) : [[NSColor whiteColor] colorWithAlphaComponent:0.82]).CGColor;
@@ -2905,7 +3400,8 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   [self addBottomNavigationToScene:scene];
 
-  self.splashTimer = [NSTimer scheduledTimerWithTimeInterval:2.2
+  CFTimeInterval splashDuration = 2.2 + (self.launchOverlayInProgress ? SolNuxLaunchOverlayHandoffDuration : 0.0);
+  self.splashTimer = [NSTimer scheduledTimerWithTimeInterval:splashDuration
                                                       target:self
                                                     selector:@selector(renderIntroScene)
                                                     userInfo:nil
@@ -2919,76 +3415,137 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
                                           direction:0.0
                                         resetTimers:YES];
   NSRect bounds = scene.bounds;
-  NSTextField* headline = SolNuxLabel(SolNuxDisplayText(@"A NEW WAY TO WORK"), NSMakeRect(220.0, NSMidY(bounds) - 46.0, NSWidth(bounds) - 440.0, 58.0), SolNuxDisplayFont(36.0, NSFontWeightBlack), NSColor.whiteColor, NSTextAlignmentCenter);
+  NSTextField* headline = SolNuxLabel(@"", NSMakeRect(180.0, NSMidY(bounds) - 46.0, NSWidth(bounds) - 360.0, 58.0), SolNuxSansFont(36.0, NSFontWeightRegular), NSColor.whiteColor, NSTextAlignmentCenter);
+  headline.attributedStringValue = SolNuxIntroHeadlineAtIndex(0);
   headline.maximumNumberOfLines = 1;
   [scene addSubview:headline];
   if (shouldAnimate) {
-    [self animateIntroHeadlineRollIn:headline];
+    [self animateIntroHeadlinePixelReveal:headline];
   }
 
   [self addBottomNavigationToScene:scene];
 
-  self.introTimer = [NSTimer scheduledTimerWithTimeInterval:1.65
+  self.introTimer = [NSTimer scheduledTimerWithTimeInterval:SolNuxIntroBeatDuration
                                                      target:self
-                                                   selector:@selector(advanceIntroToAuth:)
-                                                   userInfo:nil
+                                                   selector:@selector(advanceIntroSequence:)
+                                                   userInfo:@{ @"headline" : headline, @"nextIndex" : @1 }
                                                     repeats:NO];
 }
 
-- (void)advanceIntroToAuth:(NSTimer*)timer {
-  (void)timer;
+- (void)advanceIntroSequence:(NSTimer*)timer {
   self.introTimer = nil;
   if (![self.phase isEqualToString:@"intro"]) return;
-  [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+
+  NSDictionary* userInfo = [timer.userInfo isKindOfClass:NSDictionary.class] ? (NSDictionary*)timer.userInfo : @{};
+  NSTextField* headline = [userInfo[@"headline"] isKindOfClass:NSTextField.class] ? (NSTextField*)userInfo[@"headline"] : nil;
+  NSUInteger nextIndex = [userInfo[@"nextIndex"] unsignedIntegerValue];
+  if (!headline || nextIndex >= 3) {
+    [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+    return;
+  }
+
+  [self transitionIntroHeadline:headline toIndex:nextIndex];
+  self.introTimer = [NSTimer scheduledTimerWithTimeInterval:SolNuxIntroBeatDuration
+                                                     target:self
+                                                   selector:@selector(advanceIntroSequence:)
+                                                   userInfo:@{ @"headline" : headline, @"nextIndex" : @(nextIndex + 1) }
+                                                    repeats:NO];
 }
 
-- (void)animateIntroHeadlineRollIn:(NSTextField*)headline {
+- (void)animateIntroHeadlinePixelReveal:(NSTextField*)headline {
   if (!headline || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  if (!SolNuxInstallIntroPixelateFilter(headline, 1.0)) return;
 
-  headline.wantsLayer = YES;
+  [self playHeadlineTransitionSound];
+
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
   headline.layer.opacity = 1.0;
-  headline.layer.transform = CATransform3DIdentity;
+  [headline.layer setValue:@(1.0) forKeyPath:SolNuxIntroPixelateScaleKeyPath];
+  [CATransaction commit];
 
-  CATransform3D startTransform = CATransform3DIdentity;
-  startTransform.m34 = -1.0 / 700.0;
-  startTransform = CATransform3DTranslate(startTransform, 0.0, -72.0, 0.0);
-  startTransform = CATransform3DRotate(startTransform, SolNuxDegreesToRadians(-54.0), 1.0, 0.0, 0.0);
-
-  CATransform3D settleTransform = CATransform3DIdentity;
-  settleTransform.m34 = -1.0 / 700.0;
-  settleTransform = CATransform3DTranslate(settleTransform, 0.0, 5.0, 0.0);
-  settleTransform = CATransform3DRotate(settleTransform, SolNuxDegreesToRadians(3.5), 1.0, 0.0, 0.0);
-
-  CFTimeInterval beginTime = CACurrentMediaTime() + 0.06;
-  CFTimeInterval duration = 0.64;
-
-  CAKeyframeAnimation* roll = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
-  roll.values = @[
-    [NSValue valueWithCATransform3D:startTransform],
-    [NSValue valueWithCATransform3D:settleTransform],
-    [NSValue valueWithCATransform3D:CATransform3DIdentity],
-  ];
-  roll.keyTimes = @[ @0.0, @0.76, @1.0 ];
-  roll.beginTime = beginTime;
-  roll.duration = duration;
-  roll.fillMode = kCAFillModeBackwards;
-  roll.timingFunctions = @[
-    [CAMediaTimingFunction functionWithControlPoints:
-                                                0.16:1.0
-                                                    :0.3
-                                                    :1.0],
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
-  ];
-  [headline.layer addAnimation:roll forKey:@"nux-intro-headline-roll-in"];
+  CABasicAnimation* pixelate = [CABasicAnimation animationWithKeyPath:SolNuxIntroPixelateScaleKeyPath];
+  pixelate.fromValue = @(SolNuxIntroPixelatePeakScale);
+  pixelate.toValue = @(1.0);
+  pixelate.duration = SolNuxIntroPixelateInDuration;
+  pixelate.fillMode = kCAFillModeBackwards;
+  pixelate.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  [headline.layer addAnimation:pixelate forKey:@"nux-intro-headline-pixel-reveal"];
 
   CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  opacity.fromValue = @(0.0);
+  opacity.fromValue = @(SolNuxIntroPixelatePeakOpacity);
   opacity.toValue = @(1.0);
-  opacity.beginTime = beginTime;
-  opacity.duration = 0.28;
+  opacity.duration = SolNuxIntroPixelateInDuration;
   opacity.fillMode = kCAFillModeBackwards;
   opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-  [headline.layer addAnimation:opacity forKey:@"nux-intro-headline-opacity"];
+  [headline.layer addAnimation:opacity forKey:@"nux-intro-headline-pixel-reveal-opacity"];
+
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((SolNuxIntroPixelateInDuration + 0.02) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (![self.phase isEqualToString:@"intro"] || !headline.superview) return;
+    SolNuxClearIntroPixelateFilter(headline);
+  });
+}
+
+- (void)transitionIntroHeadline:(NSTextField*)headline toIndex:(NSUInteger)nextIndex {
+  if (!headline) return;
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || !SolNuxInstallIntroPixelateFilter(headline, 1.0)) {
+    headline.attributedStringValue = SolNuxIntroHeadlineAtIndex(nextIndex);
+    return;
+  }
+
+  [self playHeadlineTransitionSound];
+
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [headline.layer setValue:@(SolNuxIntroPixelatePeakScale) forKeyPath:SolNuxIntroPixelateScaleKeyPath];
+  headline.layer.opacity = SolNuxIntroPixelatePeakOpacity;
+  [CATransaction commit];
+
+  CABasicAnimation* pixelateOut = [CABasicAnimation animationWithKeyPath:SolNuxIntroPixelateScaleKeyPath];
+  pixelateOut.fromValue = @(1.0);
+  pixelateOut.toValue = @(SolNuxIntroPixelatePeakScale);
+  pixelateOut.duration = SolNuxIntroPixelateOutDuration;
+  pixelateOut.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+  [headline.layer addAnimation:pixelateOut forKey:@"nux-intro-headline-pixelate-out"];
+
+  CABasicAnimation* opacityOut = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  opacityOut.fromValue = @(1.0);
+  opacityOut.toValue = @(SolNuxIntroPixelatePeakOpacity);
+  opacityOut.duration = SolNuxIntroPixelateOutDuration;
+  opacityOut.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+  [headline.layer addAnimation:opacityOut forKey:@"nux-intro-headline-pixelate-out-opacity"];
+
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SolNuxIntroPixelateOutDuration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (![self.phase isEqualToString:@"intro"] || !headline.superview) return;
+
+    headline.attributedStringValue = SolNuxIntroHeadlineAtIndex(nextIndex);
+    [headline displayIfNeeded];
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [headline.layer setValue:@(1.0) forKeyPath:SolNuxIntroPixelateScaleKeyPath];
+    headline.layer.opacity = 1.0;
+    [CATransaction commit];
+
+    CABasicAnimation* pixelateIn = [CABasicAnimation animationWithKeyPath:SolNuxIntroPixelateScaleKeyPath];
+    pixelateIn.fromValue = @(SolNuxIntroPixelatePeakScale);
+    pixelateIn.toValue = @(1.0);
+    pixelateIn.duration = SolNuxIntroPixelateInDuration;
+    pixelateIn.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [headline.layer addAnimation:pixelateIn forKey:@"nux-intro-headline-pixelate-in"];
+
+    CABasicAnimation* opacityIn = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    opacityIn.fromValue = @(SolNuxIntroPixelatePeakOpacity);
+    opacityIn.toValue = @(1.0);
+    opacityIn.duration = SolNuxIntroPixelateInDuration;
+    opacityIn.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [headline.layer addAnimation:opacityIn forKey:@"nux-intro-headline-pixelate-in-opacity"];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((SolNuxIntroPixelateInDuration + 0.02) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      if (![self.phase isEqualToString:@"intro"] || !headline.superview) return;
+      SolNuxClearIntroPixelateFilter(headline);
+    });
+  });
 }
 
 - (NSTextField*)authTextFieldWithFrame:(NSRect)frame placeholder:(NSString*)placeholder secure:(BOOL)secure parent:(NSView*)parent {
@@ -3267,6 +3824,8 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     return;
   }
 
+  [self fadeOutLaunchSoundWithDuration:SolNuxLaunchSoundFadeOutDuration];
+
   BOOL shouldAnimate = [self shouldAnimateToPhase:@"auth"];
   self.authEnvelopeView = nil;
   FlippedView* scene = [self sceneContainerForPhase:@"auth"
@@ -3290,7 +3849,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     [self animateAuthFormPane:formPane paneWidth:paneWidth];
   }
 
-  NSImage* letter = [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
+  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
+  NSString* closedFramePath = openingFrames.firstObject;
+  NSImage* letter = closedFramePath.length > 0 ? [self cachedImageForPath:closedFramePath] : nil;
   if (letter) {
     NSRect envelopeFrame = SolNuxAuthEnvelopeFrame(bounds, letter);
     SolNuxWelcomeLetterView* envelope = [[SolNuxWelcomeLetterView alloc] initWithFrame:envelopeFrame
@@ -3335,11 +3896,11 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   if (nextVerificationStep) {
     SolNuxAuthLayoutMetrics layout = SolNuxAuthVerificationLayoutForPane(formPane.bounds);
-    self.authTitleLabel = SolNuxLabel(SolNuxDisplayText(@"VERIFY EMAIL"), layout.titleFrame, SolNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
+    self.authTitleLabel = SolNuxLabel(SolNuxDisplayText(@"Verify email"), layout.titleFrame, SolNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
     self.authTitleLabel.maximumNumberOfLines = 1;
     [formPane addSubview:self.authTitleLabel];
 
-    self.authVerificationHintLabel = SolNuxLabel([NSString stringWithFormat:@"A verification code has been sent to\n%@", self.authVerificationEmail ?: @""], layout.hintFrame, [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular], [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentCenter);
+    self.authVerificationHintLabel = SolNuxLabel([NSString stringWithFormat:@"A verification code has been sent to\n%@", self.authVerificationEmail ?: @""], layout.hintFrame, SolNuxSansFont(14.0, NSFontWeightRegular), [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentCenter);
     self.authVerificationHintLabel.maximumNumberOfLines = 2;
     self.authVerificationHintLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
     [formPane addSubview:self.authVerificationHintLabel];
@@ -3362,7 +3923,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
     self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
     self.authErrorLabel.frame = layout.errorFrame;
-    self.authErrorLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
+    self.authErrorLabel.font = SolNuxSansFont(13.0, NSFontWeightRegular);
     self.authErrorLabel.textColor = HexColor(0x7F1D1D);
     self.authErrorLabel.alignment = NSTextAlignmentCenter;
     self.authErrorLabel.hidden = error.length == 0;
@@ -3422,7 +3983,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
     self.authDividerLeftLine = [self authDividerLineWithFrame:layout.dividerLeftFrame];
     [formPane addSubview:self.authDividerLeftLine];
-    self.authDividerLabel = SolNuxLabel(@"OR", layout.dividerLabelFrame, [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium], [[NSColor blackColor] colorWithAlphaComponent:0.56], NSTextAlignmentCenter);
+    self.authDividerLabel = SolNuxLabel(@"OR", layout.dividerLabelFrame, SolNuxSansFont(12.0, NSFontWeightMedium), [[NSColor blackColor] colorWithAlphaComponent:0.56], NSTextAlignmentCenter);
     self.authDividerLabel.maximumNumberOfLines = 1;
     self.authDividerLabel.lineBreakMode = NSLineBreakByClipping;
     [formPane addSubview:self.authDividerLabel];
@@ -3434,7 +3995,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.authGithubButton = [self authButtonWithTitle:@"GitHub" frame:layout.githubFrame primary:NO providerIcon:SolNuxAuthProviderIconGitHub action:@selector(startGitHubAuth:)];
     [formPane addSubview:self.authGithubButton];
 
-    NSFont* switchFont = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+    NSFont* switchFont = SolNuxSansFont(14.0, NSFontWeightRegular);
     self.authSwitchPromptLabel = SolNuxLabel(SolNuxAuthSwitchPromptText(self.authSignupMode), layout.switchPromptFrame, switchFont, [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentLeft);
     self.authSwitchPromptLabel.maximumNumberOfLines = 1;
     self.authSwitchPromptLabel.lineBreakMode = NSLineBreakByClipping;
@@ -3447,7 +4008,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
     self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
     self.authErrorLabel.frame = layout.errorFrame;
-    self.authErrorLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
+    self.authErrorLabel.font = SolNuxSansFont(13.0, NSFontWeightRegular);
     self.authErrorLabel.textColor = HexColor(0x7F1D1D);
     self.authErrorLabel.alignment = NSTextAlignmentCenter;
     self.authErrorLabel.hidden = error.length == 0;
@@ -3493,10 +4054,11 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (SolNuxWelcomeLetterView*)welcomeLetterViewForBounds:(NSRect)bounds {
-  NSImage* letter = [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
+  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
+  NSString* closedFramePath = openingFrames.firstObject;
+  NSImage* letter = closedFramePath.length > 0 ? [self cachedImageForPath:closedFramePath] : nil;
   if (!letter) return nil;
 
-  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
   NSString* previewFramePath = openingFrames.count > 1 ? openingFrames[1] : openingFrames.firstObject;
   NSImage* previewFrame = previewFramePath.length > 0 ? [self cachedImageForPath:previewFramePath] : nil;
   SolNuxWelcomeLetterView* letterView = [[SolNuxWelcomeLetterView alloc] initWithFrame:SolNuxWelcomeClosedLetterFrame(bounds, letter)
@@ -3521,9 +4083,10 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSRect bounds = scene.bounds;
   NSView* formPane = self.authFormPane;
   SolNuxWelcomeLetterView* movingCard = self.authEnvelopeView;
-  NSImage* letter = movingCard.closedImage ?: [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
-  if (!letter) return NO;
   NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
+  NSString* closedFramePath = openingFrames.firstObject;
+  NSImage* letter = movingCard.closedImage ?: (closedFramePath.length > 0 ? [self cachedImageForPath:closedFramePath] : nil);
+  if (!letter) return NO;
   NSString* previewFramePath = openingFrames.count > 1 ? openingFrames[1] : openingFrames.firstObject;
   NSImage* previewFrame = previewFramePath.length > 0 ? [self cachedImageForPath:previewFramePath] : nil;
   NSRect movingCardTargetFrame = SolNuxWelcomeClosedLetterFrame(bounds, letter);
@@ -3689,7 +4252,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSTextField* body = [NSTextField wrappingLabelWithString:@"Checking local browser profiles so the import flow can continue right here."];
   body.frame = NSMakeRect(34.0, 70.0, cardWidth - 68.0, 44.0);
-  body.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+  body.font = SolNuxSansFont(14.0, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.58];
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [card addSubview:body];
@@ -3773,7 +4336,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSString* providerLabel = SolNuxProviderLabelForId(provider);
   NSTextField* title = SolNuxLabel([NSString stringWithFormat:@"%@ login", providerLabel],
     NSMakeRect(94.0, 29.0, modalWidth - 146.0, 26.0),
-    [NSFont systemFontOfSize:19.0 weight:NSFontWeightSemibold],
+    SolNuxSansFont(19.0, NSFontWeightSemibold),
     HexColor(0x242629),
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
@@ -3781,7 +4344,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSTextField* body = SolNuxLabel(@"auth will open in system browser",
     NSMakeRect(94.0, 58.0, modalWidth - 146.0, 22.0),
-    [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular],
+    SolNuxSansFont(13.0, NSFontWeightRegular),
     [[NSColor blackColor] colorWithAlphaComponent:0.56],
     NSTextAlignmentLeft);
   body.maximumNumberOfLines = 1;
@@ -3797,7 +4360,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     closeButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
   } else {
     closeButton.title = @"×";
-    closeButton.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
+    closeButton.font = SolNuxSansFont(16.0, NSFontWeightMedium);
     closeButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
   }
   closeButton.frame = NSMakeRect(modalWidth - 42.0, 20.0, 24.0, 24.0);
@@ -3807,7 +4370,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   codeButton.frame = NSMakeRect(28.0, 116.0, modalWidth - 56.0, 66.0);
   codeButton.bordered = NO;
   codeButton.focusRingType = NSFocusRingTypeNone;
-  codeButton.font = [NSFont monospacedSystemFontOfSize:28.0 weight:NSFontWeightBold];
+  codeButton.font = SolNuxMonoFont(28.0, NSFontWeightBold);
   codeButton.alignment = NSTextAlignmentCenter;
   codeButton.wantsLayer = YES;
   codeButton.layer.cornerRadius = 12.0;
@@ -3819,7 +4382,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSTextField* copyHint = SolNuxLabel(@"Click the code to copy + continue",
     NSMakeRect(28.0, 194.0, modalWidth - 56.0, 22.0),
-    [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium],
+    SolNuxSansFont(13.5, NSFontWeightMedium),
     HexColor(0x2F6BFF),
     NSTextAlignmentCenter);
   copyHint.maximumNumberOfLines = 1;
@@ -3828,7 +4391,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   if (self.subscriptionDeviceCodeUrl.length > 0) {
     NSTextField* urlHint = [NSTextField wrappingLabelWithString:self.subscriptionDeviceCodeUrl];
     urlHint.frame = NSMakeRect(28.0, 232.0, modalWidth - 56.0, 34.0);
-    urlHint.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
+    urlHint.font = SolNuxSansFont(12.0, NSFontWeightRegular);
     urlHint.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
     urlHint.alignment = NSTextAlignmentCenter;
     [modal addSubview:urlHint];
@@ -3935,7 +4498,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSString* bodyCopy = @"Sol uses your existing agent configuration for Claude Code, Codex, or Cursor. This can always be changed later in settings.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
-  body.font = [NSFont systemFontOfSize:15.0];
+  body.font = SolNuxSansFont(15.0, NSFontWeightRegular);
   body.textColor = [NSColor secondaryLabelColor];
   body.preferredMaxLayoutWidth = leftWidth - 84.0;
   body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
@@ -4009,7 +4572,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   nextButton.keyEquivalentModifierMask = 0;
   nextButton.bordered = NO;
   nextButton.focusRingType = NSFocusRingTypeNone;
-  nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  nextButton.font = SolNuxSansFont(16.5, NSFontWeightSemibold);
   nextButton.wantsLayer = YES;
   nextButton.layer.cornerRadius = 8.0;
   nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
@@ -4090,7 +4653,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   [card addSubview:title];
 
   NSTextField* body = [NSTextField wrappingLabelWithString:@"Browse with fewer distractions thanks to a built-in ad blocker. You can always use your own Chrome extensions too."];
-  body.font = [NSFont systemFontOfSize:15.0];
+  body.font = SolNuxSansFont(15.0, NSFontWeightRegular);
   body.textColor = [NSColor secondaryLabelColor];
   body.preferredMaxLayoutWidth = leftWidth - 84.0;
   body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
@@ -4124,7 +4687,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
   nextButton.bordered = NO;
   nextButton.focusRingType = NSFocusRingTypeNone;
-  nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  nextButton.font = SolNuxSansFont(16.5, NSFontWeightSemibold);
   nextButton.wantsLayer = YES;
   nextButton.layer.cornerRadius = 8.0;
   nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
@@ -4195,7 +4758,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   [card addSubview:title];
 
   NSTextField* body = [NSTextField wrappingLabelWithString:@"Choose whether Sol should open links by default. You can change this later in System Settings."];
-  body.font = [NSFont systemFontOfSize:15.0];
+  body.font = SolNuxSansFont(15.0, NSFontWeightRegular);
   body.textColor = [NSColor secondaryLabelColor];
   body.preferredMaxLayoutWidth = leftWidth - 84.0;
   body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 46.0);
@@ -4229,7 +4792,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
   nextButton.bordered = NO;
   nextButton.focusRingType = NSFocusRingTypeNone;
-  nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  nextButton.font = SolNuxSansFont(16.5, NSFontWeightSemibold);
   nextButton.wantsLayer = YES;
   nextButton.layer.cornerRadius = 8.0;
   nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
@@ -4249,6 +4812,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.apiKeyField = nil;
   self.apiKeyErrorLabel = nil;
   [self hideSubscriptionDeviceCodeModalAnimated:NO];
+  self.stampExportView = nil;
 
   FlippedView* scene = [self sceneContainerForPhase:@"stamp"
                                            animated:[self shouldAnimateToPhase:@"stamp"]
@@ -4259,6 +4823,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   const CGFloat cardHeight = 545.0;
   const CGFloat leftWidth = 500.0;
   NSRect cardFrame = SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
+  cardFrame.origin.y += 12.0;
 
   FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
   shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
@@ -4305,9 +4870,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   [card addSubview:title];
 
   NSTextField* body = [NSTextField wrappingLabelWithString:
-      @"You're ready to experience a new way to work. Here's a Sol Stamp. Collect them all by opening Sol in new cities.\n\nCode, browse, and orchestrate agents all in one place.\n\nSol is the center of your workday."];
+      @"You're ready to experience a new way to work. Here's a stamp from the Sol launch collection. Keep exploring to collect them all.\n\nCode, browse, and orchestrate agents all in one place.\n\nSol is the center of your workday."];
   body.frame = NSMakeRect(38.0, 136.0, leftWidth - 110.0, 188.0);
-  body.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightRegular];
+  body.font = SolNuxSansFont(16.0, NSFontWeightRegular);
   body.textColor = HexColor(0x303033);
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [card addSubview:body];
@@ -4319,23 +4884,91 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSString* grayPath = NativeString(DictionaryValue([self assetDictionary], @"stampGrayImagePath"), @"");
   NSImage* colorStamp = colorPath.length > 0 ? [self cachedImageForPath:colorPath] : nil;
   NSImage* grayStamp = grayPath.length > 0 ? [self cachedImageForPath:grayPath] : nil;
-  BOOL hasScratchPair = colorStamp != nil && grayStamp != nil;
-  if (!hasScratchPair && (colorStamp || grayStamp)) {
-    self.stampScratchUnlocked = YES;
+  NSImage* stampImage = colorStamp ?: grayStamp;
+
+  const CGFloat stampWidth = 260.0;
+  const CGFloat stampHeight = 350.0;
+  const CGFloat stampY = 74.0;
+  NSRect stampContentFrame = NSMakeRect(heroX + floor((heroWidth - stampWidth) / 2.0), stampY, stampWidth, stampHeight);
+  if (stampImage) {
+    NSView* stampHost = [[NSView alloc] initWithFrame:stampContentFrame];
+    stampHost.wantsLayer = YES;
+    stampHost.layer.shadowColor = NSColor.blackColor.CGColor;
+    stampHost.layer.shadowOpacity = 0.20;
+    stampHost.layer.shadowRadius = 12.0;
+    stampHost.layer.shadowOffset = NSMakeSize(0.0, -6.0);
+    [card addSubview:stampHost];
+    self.stampExportView = stampHost;
+
+    NSImageView* stampView = [[NSImageView alloc] initWithFrame:stampHost.bounds];
+    stampView.image = stampImage;
+    stampView.imageScaling = NSImageScaleProportionallyUpOrDown;
+    stampView.wantsLayer = YES;
+    stampView.layer.minificationFilter = kCAFilterNearest;
+    stampView.layer.magnificationFilter = kCAFilterNearest;
+    NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
+    NSString* stampOwnerFirstName = [rawName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString* stampOwnerLastName = [self.lastName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    BOOL hasStampOwnerFirstName = stampOwnerFirstName.length > 0 && [stampOwnerFirstName caseInsensitiveCompare:@"there"] != NSOrderedSame;
+    BOOL hasStampOwnerLastName = stampOwnerLastName.length > 0;
+    NSString* stampOwnerName = hasStampOwnerFirstName && hasStampOwnerLastName
+      ? [NSString stringWithFormat:@"%@ %@", stampOwnerFirstName, stampOwnerLastName]
+      : (hasStampOwnerFirstName ? stampOwnerFirstName : stampOwnerLastName);
+    BOOL hasStampOwnerName = stampOwnerName.length > 0;
+    stampView.accessibilityLabel = hasStampOwnerName
+      ? [NSString stringWithFormat:@"Sol stamp for %@: %@", stampOwnerName, stampName]
+      : [NSString stringWithFormat:@"Sol stamp: %@", stampName];
+    [stampHost addSubview:stampView];
+
+    if (hasStampOwnerName) {
+      NSFont* ownerFont = SolNuxMonoFont(24.0, NSFontWeightBold);
+      NSColor* ownerColor = [[NSColor blackColor] colorWithAlphaComponent:0.76];
+      if (hasStampOwnerFirstName) {
+        NSTextField* firstNameLabel = SolNuxLabel(stampOwnerFirstName.uppercaseString,
+          NSMakeRect(28.0, 46.0, stampWidth - 56.0, 34.0),
+          ownerFont,
+          ownerColor,
+          NSTextAlignmentLeft);
+        firstNameLabel.maximumNumberOfLines = 1;
+        firstNameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [stampHost addSubview:firstNameLabel];
+      }
+      if (hasStampOwnerLastName) {
+        NSTextField* lastNameLabel = SolNuxLabel(stampOwnerLastName.uppercaseString,
+          NSMakeRect(28.0, 18.0, stampWidth - 56.0, 34.0),
+          ownerFont,
+          ownerColor,
+          NSTextAlignmentLeft);
+        lastNameLabel.maximumNumberOfLines = 1;
+        lastNameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [stampHost addSubview:lastNameLabel];
+      }
+      NSString* stampOwnerTag = NativeString(DictionaryValue([self assetDictionary], @"stampOwnerTag"), @"");
+      if (stampOwnerTag.length > 0) {
+        NSFont* tagFont = SolNuxMonoFont(10.5, NSFontWeightMedium);
+        NSString* tagText = stampOwnerTag.uppercaseString;
+        NSTextField* tagLabel = SolNuxLabel(tagText,
+          NSZeroRect,
+          tagFont,
+          [[NSColor blackColor] colorWithAlphaComponent:0.72],
+          NSTextAlignmentLeft);
+        CGFloat tagWidth = MIN(stampWidth - 56.0, ceil(tagLabel.fittingSize.width) + 14.0);
+        NSView* tagPill = [[NSView alloc] initWithFrame:NSMakeRect(28.0, 84.0, tagWidth, 22.0)];
+        tagPill.wantsLayer = YES;
+        tagPill.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.09].CGColor;
+        tagPill.layer.cornerRadius = 5.0;
+        [stampHost addSubview:tagPill];
+
+        tagLabel.frame = NSMakeRect(7.0, 3.0, tagWidth - 14.0, 16.0);
+        tagLabel.maximumNumberOfLines = 1;
+        tagLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [tagPill addSubview:tagLabel];
+      }
+      stampHost.accessibilityLabel = [NSString stringWithFormat:@"Stamp owner: %@", stampOwnerName];
+    }
   }
 
-  const CGFloat stampWidth = 224.0;
-  const CGFloat stampHeight = 336.0;
-  NSRect stampContentFrame = NSMakeRect(heroX + floor((heroWidth - stampWidth) / 2.0), 70.0, stampWidth, stampHeight);
-  NSRect scratchFrame = NSInsetRect(stampContentFrame, -SolNuxStampHoverPadding, -SolNuxStampHoverPadding);
-  SolNuxStampScratchView* scratchView = [[SolNuxStampScratchView alloc] initWithFrame:scratchFrame
-                                                                           colorImage:colorStamp
-                                                                            grayImage:grayStamp
-                                                                               target:self
-                                                                               action:@selector(stampScratchUnlocked:)];
-  [card addSubview:scratchView];
-
-  if (!colorStamp && !grayStamp) {
+  if (!stampImage) {
     NSTextField* fallback = SolNuxLabel(@"SOL",
       NSMakeRect(NSMinX(stampContentFrame), NSMidY(stampContentFrame) - 24.0, NSWidth(stampContentFrame), 48.0),
       SolNuxDisplayFont(34.0, NSFontWeightBlack),
@@ -4343,42 +4976,52 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       NSTextAlignmentCenter);
     fallback.maximumNumberOfLines = 1;
     [card addSubview:fallback];
-    self.stampScratchUnlocked = YES;
   }
 
-  NSString* scratchHint = self.stampScratchUnlocked ? @"Unlocked" : @"Scratch to unlock!";
-  self.stampScratchHintLabel = SolNuxLabel(scratchHint,
-    NSMakeRect(heroX, SolNuxStampScratchHintY, heroWidth, 24.0),
-    [NSFont systemFontOfSize:15.0
-                      weight:NSFontWeightMedium],
+  NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
+  NSString* stampRarity = NativeString(DictionaryValue([self assetDictionary], @"stampRarity"), @"");
+  id dropRateValue = DictionaryValue([self assetDictionary], @"stampDropRatePercent");
+  CGFloat dropRate = [dropRateValue respondsToSelector:@selector(doubleValue)] ? [dropRateValue doubleValue] : 0.0;
+  NSString* statusText = stampName;
+  if (stampRarity.length > 0 && dropRate > 0.0) {
+    statusText = [NSString stringWithFormat:@"%@ · %@ · %.0f%%", stampName, stampRarity.capitalizedString, dropRate];
+  } else if (stampRarity.length > 0) {
+    statusText = [NSString stringWithFormat:@"%@ · %@", stampName, stampRarity.capitalizedString];
+  }
+  const CGFloat stampStatusY = NSMaxY(stampContentFrame) + 10.0;
+  self.stampStatusLabel = SolNuxLabel(statusText,
+    NSMakeRect(heroX, stampStatusY, heroWidth, 24.0),
+    SolNuxSansFont(14.0, NSFontWeightSemibold),
     HexColor(0x2F2F32),
     NSTextAlignmentCenter);
-  self.stampScratchHintLabel.maximumNumberOfLines = 1;
-  [card addSubview:self.stampScratchHintLabel];
+  self.stampStatusLabel.maximumNumberOfLines = 1;
+  [card addSubview:self.stampStatusLabel];
 
-  const CGFloat stampActionButtonSize = 28.0;
-  const CGFloat stampActionButtonGap = 12.0;
+  const CGFloat stampActionButtonWidth = 44.0;
+  const CGFloat stampActionButtonHeight = 44.0;
+  const CGFloat stampActionButtonGap = 10.0;
   NSArray<NSButton*>* actionButtons = @[
-    [self stampActionButtonWithSymbol:@"square.and.arrow.up" fallbackTitle:@"S" toolTip:@"Share stamp" action:@selector(shareStamp:)],
-    [self stampActionButtonWithSymbol:@"arrow.down.to.line" fallbackTitle:@"D" toolTip:@"Save stamp" action:@selector(downloadStamp:)],
-    [self stampActionButtonWithSymbol:@"arrow.triangle.2.circlepath" fallbackTitle:@"R" toolTip:@"Reroll stamp" action:@selector(rerollStamp:)],
+    [self stampActionButtonWithSymbol:@"square.and.arrow.up" toolTip:@"Share stamp" action:@selector(shareStamp:)],
+    [self stampActionButtonWithSymbol:@"arrow.down.to.line" toolTip:@"Save stamp" action:@selector(downloadStamp:)],
+    [self stampActionButtonWithSymbol:@"arrow.triangle.2.circlepath" toolTip:@"Get another stamp" action:@selector(rerollStamp:)],
   ];
-  CGFloat actionRowWidth = actionButtons.count * stampActionButtonSize + (actionButtons.count - 1) * stampActionButtonGap;
+  CGFloat actionRowWidth = actionButtons.count * stampActionButtonWidth + (actionButtons.count - 1) * stampActionButtonGap;
   CGFloat actionX = heroX + floor((heroWidth - actionRowWidth) / 2.0);
+  const CGFloat stampActionY = stampStatusY + 36.0;
   for (NSButton* button in actionButtons) {
-    button.frame = NSMakeRect(actionX, 424.0, stampActionButtonSize, stampActionButtonSize);
+    button.frame = NSMakeRect(actionX, stampActionY, stampActionButtonWidth, stampActionButtonHeight);
     [card addSubview:button];
-    actionX += stampActionButtonSize + stampActionButtonGap;
+    actionX += stampActionButtonWidth + stampActionButtonGap;
   }
   self.stampActionButtons = actionButtons;
-  [self setStampActionControlsVisible:self.stampScratchUnlocked animated:NO];
+  [self setStampActionControlsVisible:YES animated:NO];
 
   const CGFloat finishButtonWidth = 130.0;
   NSButton* finishButton = [NSButton buttonWithTitle:@"Enter Sol ↩" target:self action:@selector(finishNux:)];
   finishButton.frame = NSMakeRect(leftWidth - 38.0 - finishButtonWidth, 454.0, finishButtonWidth, 38.0);
   finishButton.bordered = NO;
   finishButton.focusRingType = NSFocusRingTypeNone;
-  finishButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  finishButton.font = SolNuxSansFont(16.5, NSFontWeightSemibold);
   finishButton.wantsLayer = YES;
   finishButton.layer.cornerRadius = 8.0;
   finishButton.layer.backgroundColor = [NSColor blackColor].CGColor;
@@ -4408,11 +5051,11 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 - (CGFloat)postcardWidthForReadingStep:(NSInteger)step {
   switch (step) {
   case 1:
-    return 650.0;
+    return 600.0;
   case 2:
-    return 720.0;
+    return 660.0;
   default:
-    return 795.0;
+    return 720.0;
   }
 }
 
@@ -4421,13 +5064,14 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   [self resetPostcardAnimationState];
   NSArray<NSString*>* frames = [self cardOpeningFramePaths];
   [self preloadImagePaths:frames];
+  [self playEnvelopeOpeningSoundIfConfigured];
   [self renderCardOpeningFrame];
 
   if (frames.count <= 1) {
     [self beginReadingCardAnimation];
     return;
   }
-  self.cardFrameTimer = [NSTimer scheduledTimerWithTimeInterval:0.18
+  self.cardFrameTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 10.0)
                                                          target:self
                                                        selector:@selector(advanceCardOpeningFrame:)
                                                        userInfo:nil
@@ -4449,11 +5093,12 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSString* framePath = self.cardFrameIndex < (NSInteger)frames.count ? frames[(NSUInteger)self.cardFrameIndex] : nil;
   NSImage* frameImage = framePath.length > 0 ? [self cachedImageForPath:framePath] : nil;
 
-  NSImage* letter = [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
+  NSString* closedFramePath = frames.firstObject;
+  NSImage* letter = closedFramePath.length > 0 ? [self cachedImageForPath:closedFramePath] : nil;
   NSRect closedLetterContainerFrame = NSMakeRect(NSMidX(bounds) - 285.0, 195.0, 570.0, 322.0);
   NSSize closedImageSize = SolNuxImagePixelSize(letter);
   NSRect closedLetterFrame = SolNuxAspectFitRect(closedImageSize, closedLetterContainerFrame);
-  NSRect targetEnvelopeRect = SolNuxVisibleRectForImageFrame(closedLetterFrame, closedImageSize, SolNuxVintageLetterVisibleBounds());
+  NSRect targetEnvelopeRect = closedLetterFrame;
   NSRect stageFrame = frameImage ? SolNuxImageFrameForVisibleAnchor(SolNuxImagePixelSize(frameImage),
                                      SolNuxCardOpeningVisibleBounds(framePath, frameImage),
                                      targetEnvelopeRect)
@@ -4489,6 +5134,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (void)beginReadingCardAnimation {
+  [self stopEnvelopeOpeningSound];
   self.readingCardStep = 2;
   [self renderPostcardScene];
 
@@ -4505,121 +5151,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.readingCardTimer = nil;
   self.readingCardStep = 3;
   [self renderPostcardScene];
-
-  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
-  if (stampPath.length > 0) {
-    self.stampTimer = [NSTimer scheduledTimerWithTimeInterval:0.18
-                                                       target:self
-                                                     selector:@selector(placePostcardStamp:)
-                                                     userInfo:nil
-                                                      repeats:NO];
-  }
-}
-
-- (void)placePostcardStamp:(NSTimer*)timer {
-  (void)timer;
-  self.stampPlaced = YES;
-  [self renderPostcardScene];
-}
-
-- (void)animateStampGroup:(NSView*)stampGroup linesView:(NSView*)linesView {
-  stampGroup.layer.opacity = 0.0;
-  stampGroup.layer.transform = CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(24.0, -8.0));
-
-  CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  opacity.fromValue = @(0.0);
-  opacity.toValue = @(1.0);
-  opacity.duration = 0.34;
-  opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-  stampGroup.layer.opacity = 1.0;
-  [stampGroup.layer addAnimation:opacity forKey:@"nux-stamp-opacity"];
-
-  CABasicAnimation* position = [CABasicAnimation animationWithKeyPath:@"transform"];
-  position.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(24.0, -8.0))];
-  position.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-  position.duration = 0.46;
-  position.timingFunction = [CAMediaTimingFunction functionWithControlPoints:
-                                                                        0.16:1.0
-                                                                            :0.3
-                                                                            :1.0];
-  stampGroup.layer.transform = CATransform3DIdentity;
-  [stampGroup.layer addAnimation:position forKey:@"nux-stamp-position"];
-
-  linesView.layer.opacity = 0.0;
-  linesView.layer.transform = CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(0.0, -22.0));
-  CABasicAnimation* linesOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  linesOpacity.fromValue = @(0.0);
-  linesOpacity.toValue = @(1.0);
-  linesOpacity.beginTime = CACurrentMediaTime() + 0.42;
-  linesOpacity.duration = 0.32;
-  linesOpacity.fillMode = kCAFillModeBackwards;
-  linesOpacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-  linesView.layer.opacity = 1.0;
-  [linesView.layer addAnimation:linesOpacity forKey:@"nux-postmark-opacity"];
-
-  CABasicAnimation* linesPosition = [CABasicAnimation animationWithKeyPath:@"transform"];
-  linesPosition.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(0.0, -22.0))];
-  linesPosition.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-  linesPosition.beginTime = linesOpacity.beginTime;
-  linesPosition.duration = 0.38;
-  linesPosition.fillMode = kCAFillModeBackwards;
-  linesPosition.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
-  linesView.layer.transform = CATransform3DIdentity;
-  [linesView.layer addAnimation:linesPosition forKey:@"nux-postmark-position"];
-}
-
-- (void)addStampToCard:(FlippedView*)cardContainer cardWidth:(CGFloat)cardWidth cardHeight:(CGFloat)cardHeight animate:(BOOL)animate {
-  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
-  NSImage* stampImage = stampPath.length > 0 ? [self cachedImageForPath:stampPath] : nil;
-  if (!stampImage) return;
-
-  CGFloat stampWidth = cardWidth * 0.198;
-  CGFloat stampX = cardWidth - (cardWidth * -0.006) - stampWidth;
-  CGFloat stampY = cardHeight * 0.022;
-  CGFloat linesWidth = stampWidth * 0.66;
-  CGFloat linesHeight = linesWidth * (80.0 / 132.0);
-  CGFloat stampRotationPadding = stampWidth * 0.18;
-  CGFloat stampLocalX = linesWidth * 0.72 + stampRotationPadding;
-  CGFloat stampLocalY = linesHeight * 0.04 + stampRotationPadding;
-  CGFloat linesX = stampLocalX - linesWidth / 2.0;
-  CGFloat linesY = stampLocalY + stampWidth * 0.42;
-  CGFloat groupWidth = MAX(stampLocalX + stampWidth + stampRotationPadding, linesX + linesWidth);
-  CGFloat groupHeight = MAX(stampLocalY + stampWidth + stampRotationPadding, linesY + linesHeight);
-  NSView* stampGroup = [[NSView alloc] initWithFrame:NSMakeRect(stampX - stampLocalX, stampY - stampLocalY, groupWidth, groupHeight)];
-  stampGroup.wantsLayer = YES;
-  [cardContainer addSubview:stampGroup];
-
-  NSView* stampHost = [[NSView alloc] initWithFrame:NSMakeRect(stampLocalX, stampLocalY, stampWidth, stampWidth)];
-  stampHost.wantsLayer = YES;
-  stampHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.1].CGColor;
-  stampHost.layer.shadowOpacity = 1.0;
-  stampHost.layer.shadowRadius = 4.0;
-  stampHost.layer.shadowOffset = NSMakeSize(0.0, -1.0);
-  stampHost.layer.transform = CATransform3DMakeRotation(SolNuxDegreesToRadians(18.0), 0.0, 0.0, 1.0);
-  [stampGroup addSubview:stampHost];
-
-  NSImageView* stampView = [[NSImageView alloc] initWithFrame:stampHost.bounds];
-  stampView.image = stampImage;
-  stampView.imageScaling = NSImageScaleProportionallyUpOrDown;
-  stampView.wantsLayer = YES;
-  [stampHost addSubview:stampView];
-
-  NSString* postmarkPath = NativeString(DictionaryValue([self assetDictionary], @"postmarkLinesPath"), @"");
-  NSImage* postmarkImage = postmarkPath.length > 0 ? [self cachedImageForPath:postmarkPath] : nil;
-  NSImageView* linesView = nil;
-  if (postmarkImage) {
-    linesView = [[NSImageView alloc] initWithFrame:NSMakeRect(linesX, linesY, linesWidth, linesHeight)];
-    linesView.image = postmarkImage;
-    linesView.imageScaling = NSImageScaleProportionallyUpOrDown;
-    linesView.wantsLayer = YES;
-    linesView.layer.zPosition = 2.0;
-    linesView.layer.compositingFilter = @"multiplyBlendMode";
-    [stampGroup addSubview:linesView];
-  }
-
-  if (animate) {
-    [self animateStampGroup:stampGroup linesView:linesView ?: stampView];
-  }
 }
 
 - (void)renderPostcardScene {
@@ -4635,8 +5166,14 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   }
   NSRect bounds = scene.bounds;
   const CGFloat cardWidth = [self postcardWidthForReadingStep:step];
-  const CGFloat cardHeight = round(cardWidth * (2661.0 / 3834.0));
-  FlippedView* cardContainer = [[FlippedView alloc] initWithFrame:SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight)];
+  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
+  NSString* openFramePath = openingFrames.lastObject;
+  NSImage* postcard = openFramePath.length > 0 ? [self cachedImageForPath:openFramePath] : nil;
+  NSSize postcardImageSize = SolNuxImagePixelSize(postcard);
+  const CGFloat cardHeight = round(cardWidth * (postcardImageSize.width > 0.0 ? postcardImageSize.height / postcardImageSize.width : 722.0 / 769.0));
+  NSRect cardFrame = SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
+  if (step >= 3) cardFrame.origin.y -= 24.0;
+  FlippedView* cardContainer = [[FlippedView alloc] initWithFrame:cardFrame];
   cardContainer.wantsLayer = YES;
   cardContainer.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.18].CGColor;
   cardContainer.layer.shadowOpacity = 1.0;
@@ -4647,7 +5184,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.lastPostcardCardWidth = cardWidth;
   self.lastPostcardReadingStep = step;
 
-  NSImage* postcard = [self imageForAssetKey:@"postcardBackPath" fallbackAccountAsset:@""];
   if (postcard) {
     NSImageView* imageView = [[NSImageView alloc] initWithFrame:cardContainer.bounds];
     imageView.image = postcard;
@@ -4660,17 +5196,12 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSString* name = self.firstName.length > 0 ? self.firstName : @"there";
   NSString* message = [NSString stringWithFormat:@"Dear %@,\n\nYour browser is the place where you spend much of your workday. We're grateful that you are trusting us with it.\n\nWe're building Sol because we believe the tools we use everyday should help us stay focused, creative, and in flow. Your feedback plays a huge role in shaping what we build next.\n\nWe're excited to have you with us.\n\nBest,\nQuentin & Michael", name];
   NSTextField* messageLabel = [NSTextField wrappingLabelWithString:message];
-  messageLabel.frame = SolNuxIntegralRect(NSMakeRect(cardWidth * 0.525, cardHeight * 0.235, cardWidth * 0.43, cardHeight * 0.69));
-  messageLabel.font = SolNuxHandwritingFont(step >= 3 ? 18.0 : 16.5);
+  messageLabel.frame = SolNuxIntegralRect(NSMakeRect(cardWidth * 0.10, cardHeight * 0.38, cardWidth * 0.65, cardHeight * 0.50));
+  messageLabel.font = SolNuxSansFont(step >= 3 ? 16.0 : 15.0, NSFontWeightRegular);
   messageLabel.textColor = HexColor(0x171717);
+  messageLabel.alignment = NSTextAlignmentLeft;
   messageLabel.lineBreakMode = NSLineBreakByWordWrapping;
   [cardContainer addSubview:messageLabel];
-
-  if (self.stampPlaced) {
-    BOOL animateStamp = !self.stampAnimationShown;
-    [self addStampToCard:cardContainer cardWidth:cardWidth cardHeight:cardHeight animate:animateStamp];
-    self.stampAnimationShown = YES;
-  }
 
   [self addBottomNavigationToScene:scene];
 }
@@ -4678,9 +5209,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 - (void)renderCompletedPostcardSceneForNavigation {
   [self resetPostcardAnimationState];
   self.readingCardStep = 3;
-  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
-  self.stampPlaced = stampPath.length > 0;
-  self.stampAnimationShown = self.stampPlaced;
   [self renderPostcardScene];
 }
 
@@ -4894,22 +5422,27 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   EmitNuxActionPayload(@{@"type" : @"start-import"});
 }
 
-- (NSButton*)stampActionButtonWithSymbol:(NSString*)symbol fallbackTitle:(NSString*)fallbackTitle toolTip:(NSString*)toolTip action:(SEL)action {
+- (NSButton*)stampActionButtonWithSymbol:(NSString*)symbol toolTip:(NSString*)toolTip action:(SEL)action {
   NSButton* button = [NSButton buttonWithTitle:@"" target:self action:action];
   button.bordered = NO;
   button.focusRingType = NSFocusRingTypeNone;
+  button.font = SolNuxSansFont(14.0, NSFontWeightSemibold);
   button.wantsLayer = YES;
-  button.layer.backgroundColor = NSColor.clearColor.CGColor;
+  button.layer.backgroundColor = [[NSColor whiteColor] colorWithAlphaComponent:0.90].CGColor;
+  button.layer.borderColor = [[NSColor blackColor] colorWithAlphaComponent:0.12].CGColor;
+  button.layer.borderWidth = 1.0;
+  button.layer.cornerRadius = 10.0;
+  button.layer.shadowColor = NSColor.blackColor.CGColor;
+  button.layer.shadowOpacity = 0.08;
+  button.layer.shadowRadius = 5.0;
+  button.layer.shadowOffset = NSMakeSize(0.0, -2.0);
   button.toolTip = toolTip;
+  button.accessibilityLabel = toolTip;
+  button.contentTintColor = HexColor(0x242426);
   if (@available(macOS 11.0, *)) {
     button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:toolTip];
-    button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightSemibold];
+    button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13.0 weight:NSFontWeightSemibold];
     button.imagePosition = NSImageOnly;
-    button.contentTintColor = HexColor(0x3A9676);
-  } else {
-    button.title = fallbackTitle;
-    button.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
-    button.contentTintColor = HexColor(0x3A9676);
   }
   button.alphaValue = 0.0;
   button.enabled = NO;
@@ -4922,6 +5455,58 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   return NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
 }
 
+- (NSString*)personalizedStampExportPath {
+  NSString* sourcePath = [self currentStampExportPath];
+  NSView* exportView = self.stampExportView;
+  if (sourcePath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:sourcePath] || !exportView) return @"";
+
+  NSImage* sourceImage = [self cachedImageForPath:sourcePath];
+  NSSize pixelSize = SolNuxImagePixelSize(sourceImage);
+  if (pixelSize.width <= 0.0 || pixelSize.height <= 0.0) {
+    pixelSize = exportView.bounds.size;
+  }
+
+  NSString* firstName = [self.firstName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+  NSString* lastName = [self.lastName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+  NSString* ownerName = [@[ firstName, lastName ] componentsJoinedByString:@" "];
+  ownerName = [ownerName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
+  NSString* ownerTag = NativeString(DictionaryValue([self assetDictionary], @"stampOwnerTag"), @"");
+  NSMutableArray<NSString*>* fileNameParts = [NSMutableArray arrayWithObject:@"Sol Stamp"];
+  if (ownerName.length > 0 && [ownerName caseInsensitiveCompare:@"there"] != NSOrderedSame) [fileNameParts addObject:ownerName];
+  if (stampName.length > 0) [fileNameParts addObject:stampName];
+  if (ownerTag.length > 0) [fileNameParts addObject:ownerTag];
+
+  NSCharacterSet* invalidCharacters = [NSCharacterSet characterSetWithCharactersInString:@"/\\?%*|\"<>:"];
+  NSString* baseName = [fileNameParts componentsJoinedByString:@" - "];
+  baseName = [[baseName componentsSeparatedByCharactersInSet:invalidCharacters] componentsJoinedByString:@" "];
+  baseName = [baseName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (baseName.length == 0) baseName = @"Sol Stamp";
+
+  NSString* exportDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:@"Sol NUX Stamps"];
+  if (![NSFileManager.defaultManager createDirectoryAtPath:exportDirectory withIntermediateDirectories:YES attributes:nil error:nil]) return @"";
+  NSString* exportPath = [exportDirectory stringByAppendingPathComponent:[baseName stringByAppendingPathExtension:@"png"]];
+
+  NSBitmapImageRep* bitmap = [[NSBitmapImageRep alloc]
+      initWithBitmapDataPlanes:NULL
+                   pixelsWide:(NSInteger)MAX(1.0, round(pixelSize.width))
+                   pixelsHigh:(NSInteger)MAX(1.0, round(pixelSize.height))
+                bitsPerSample:8
+              samplesPerPixel:4
+                     hasAlpha:YES
+                     isPlanar:NO
+               colorSpaceName:NSCalibratedRGBColorSpace
+                  bytesPerRow:0
+                 bitsPerPixel:0];
+  if (!bitmap) return @"";
+  bitmap.size = exportView.bounds.size;
+  [exportView displayIfNeeded];
+  [exportView cacheDisplayInRect:exportView.bounds toBitmapImageRep:bitmap];
+  NSData* pngData = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if (![pngData writeToFile:exportPath atomically:YES]) return @"";
+  return exportPath;
+}
+
 - (NSString*)currentStampId {
   return NativeString(DictionaryValue([self assetDictionary], @"stampId"), @"");
 }
@@ -4929,14 +5514,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 - (NSString*)stampDownloadDestinationPathForSourcePath:(NSString*)sourcePath {
   NSArray<NSString*>* downloadsDirectories = NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES);
   NSString* downloadsDirectory = downloadsDirectories.firstObject ?: NSHomeDirectory();
-  NSString* displayName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
-  NSCharacterSet* invalidCharacters = [NSCharacterSet characterSetWithCharactersInString:@"/\\?%*|\"<>:"];
-  NSString* safeName = [[displayName componentsSeparatedByCharactersInSet:invalidCharacters] componentsJoinedByString:@" "];
-  safeName = [safeName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  if (safeName.length == 0) safeName = @"Sol Stamp";
-
   NSString* extension = sourcePath.pathExtension.length > 0 ? sourcePath.pathExtension : @"png";
-  NSString* baseName = [NSString stringWithFormat:@"Sol Stamp - %@", safeName];
+  NSString* baseName = sourcePath.lastPathComponent.stringByDeletingPathExtension;
+  if (baseName.length == 0) baseName = @"Sol Stamp";
   NSFileManager* fileManager = NSFileManager.defaultManager;
   for (NSInteger index = 0; index < 1000; index += 1) {
     NSString* fileName = index == 0
@@ -5016,8 +5596,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (void)shareStamp:(id)sender {
-  if (!self.stampScratchUnlocked) return;
-  NSString* exportPath = [self currentStampExportPath];
+  NSString* exportPath = [self personalizedStampExportPath];
   if (exportPath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:exportPath]) return;
   NSURL* fileUrl = [NSURL fileURLWithPath:exportPath];
   self.stampSharingPicker = [[NSSharingServicePicker alloc] initWithItems:@[ fileUrl ]];
@@ -5027,41 +5606,25 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
 - (void)downloadStamp:(id)sender {
   (void)sender;
-  if (!self.stampScratchUnlocked) return;
-  NSString* exportPath = [self currentStampExportPath];
+  NSString* exportPath = [self personalizedStampExportPath];
   if (exportPath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:exportPath]) return;
   NSString* destination = [self stampDownloadDestinationPathForSourcePath:exportPath];
   if ([NSFileManager.defaultManager copyItemAtPath:exportPath toPath:destination error:nil]) {
-    self.stampScratchHintLabel.stringValue = @"Saved to Downloads";
+    self.stampStatusLabel.stringValue = @"Saved to Downloads";
   } else {
-    self.stampScratchHintLabel.stringValue = @"Could not save stamp";
+    self.stampStatusLabel.stringValue = @"Could not save stamp";
   }
 }
 
 - (void)rerollStamp:(id)sender {
   (void)sender;
-  if (!self.stampScratchUnlocked) return;
-  self.stampScratchHintLabel.stringValue = @"Finding another stamp...";
+  self.stampStatusLabel.stringValue = @"Finding another stamp...";
   [self setStampActionControlsVisible:NO animated:YES];
   NSString* stampId = [self currentStampId];
   EmitNuxActionPayload(@{
     @"type" : @"reroll-stamp",
     @"stampId" : stampId ?: @"",
   });
-}
-
-- (void)stampScratchUnlocked:(id)sender {
-  (void)sender;
-  self.stampScratchUnlocked = YES;
-  self.stampScratchHintLabel.stringValue = @"Unlocked";
-  self.stampScratchHintLabel.frame = NSMakeRect(NSMinX(self.stampScratchHintLabel.frame),
-    SolNuxStampScratchHintY,
-    NSWidth(self.stampScratchHintLabel.frame),
-    NSHeight(self.stampScratchHintLabel.frame));
-  [self setStampActionControlsVisible:YES animated:YES];
-  self.stampFinishButton.enabled = YES;
-  self.stampFinishButton.alphaValue = 1.0;
-  [self refreshBottomNavigationState];
 }
 
 - (void)finishNux:(id)sender {
@@ -5215,7 +5778,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     EmitNuxActionPayload(@{@"type" : @"set-default-browser"});
     return;
   }
-  self.stampScratchUnlocked = NO;
   [self renderStampRevealScene];
 }
 
@@ -5295,7 +5857,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSString* providerLabel = SolNuxProviderLabelForId(agent);
   NSTextField* title = SolNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
     NSMakeRect(28.0, 31.0, modalWidth - 56.0, 26.0),
-    [NSFont systemFontOfSize:19.0 weight:NSFontWeightSemibold],
+    SolNuxSansFont(19.0, NSFontWeightSemibold),
     HexColor(0x242629),
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
@@ -5303,7 +5865,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSTextField* body = [NSTextField wrappingLabelWithString:@"Sign in with your account or paste an API key."];
   body.frame = NSMakeRect(28.0, 60.0, modalWidth - 56.0, 38.0);
-  body.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightRegular];
+  body.font = SolNuxSansFont(13.5, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [modal addSubview:body];
@@ -5323,7 +5885,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   [modal addSubview:[self authDividerLineWithFrame:NSMakeRect(28.0, dividerY + 8.0, dividerLineWidth, 1.0)]];
   NSTextField* dividerLabel = SolNuxLabel(@"OR",
     NSMakeRect(28.0 + dividerLineWidth + dividerGap, dividerY, dividerLabelWidth, 16.0),
-    [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
+    SolNuxSansFont(12.0, NSFontWeightMedium),
     [[NSColor blackColor] colorWithAlphaComponent:0.56],
     NSTextAlignmentCenter);
   [modal addSubview:dividerLabel];
@@ -5339,7 +5901,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
   errorLabel.frame = NSMakeRect(28.0, 264.0, modalWidth - 56.0, 24.0);
-  errorLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+  errorLabel.font = SolNuxSansFont(12.5, NSFontWeightMedium);
   errorLabel.textColor = [NSColor systemRedColor];
   errorLabel.hidden = YES;
   [modal addSubview:errorLabel];
@@ -5425,8 +5987,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSString* providerLabel = SolNuxProviderLabelForId(provider);
   NSTextField* title = SolNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
     NSMakeRect(28.0, 26.0, modalWidth - 56.0, 30.0),
-    [NSFont systemFontOfSize:23.0
-                      weight:NSFontWeightSemibold],
+    SolNuxSansFont(23.0, NSFontWeightSemibold),
     HexColor(0x242426),
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
@@ -5434,7 +5995,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSTextField* body = [NSTextField wrappingLabelWithString:@"Paste your API key below. Sol stores it in your local auth file."];
   body.frame = NSMakeRect(28.0, 63.0, modalWidth - 56.0, 42.0);
-  body.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+  body.font = SolNuxSansFont(14.0, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [modal addSubview:body];
@@ -5446,7 +6007,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
   errorLabel.frame = NSMakeRect(28.0, 176.0, modalWidth - 56.0, 28.0);
-  errorLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+  errorLabel.font = SolNuxSansFont(12.5, NSFontWeightMedium);
   errorLabel.textColor = [NSColor systemRedColor];
   errorLabel.hidden = YES;
   [modal addSubview:errorLabel];

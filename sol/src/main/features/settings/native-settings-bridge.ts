@@ -138,21 +138,28 @@ export type NativeNuxHarnessAuthOption = {
 export type NativeNuxWindowData = {
   phase?: NativeNuxPhase
   firstName?: string
+  lastName?: string
   agentAuthOptions?: Partial<Record<NativeNuxHarnessAgentId, NativeNuxHarnessAuthOption[]>>
   assets?: {
-    backdropImagePath?: string
-    textureImagePath?: string
-    displayFontPath?: string
+    sansRegularFontPath?: string
+    sansMediumFontPath?: string
+    accentFontPath?: string
+    monoRegularFontPath?: string
+    monoMediumFontPath?: string
     cardOpeningFramePaths?: string[]
-    postmarkLinesPath?: string
-    vintageLetterPath?: string
-    postcardBackPath?: string
     subscriptionHeroImagePath?: string
     privacyHeroImagePath?: string
     defaultBrowserHeroImagePath?: string
     stampPageBackgroundImagePath?: string
+    launchAudioPath?: string
+    pixelTransitionAudioPath?: string
+    headlineTransitionAudioPath?: string
+    envelopeOpeningAudioPath?: string
     stampId?: string
     stampDisplayName?: string
+    stampRarity?: string
+    stampDropRatePercent?: number
+    stampOwnerTag?: string
     stampImagePath?: string
     stampGrayImagePath?: string
     stampColorImagePath?: string
@@ -162,6 +169,7 @@ export type NativeNuxWindowData = {
 export type NativeNuxWindowUpdate = {
   phase?: NativeNuxPhase
   firstName?: string
+  lastName?: string
   agentAuthOptions?: NativeNuxWindowData['agentAuthOptions']
   message?: string
   authMode?: NativeNuxAuthMode
@@ -264,8 +272,6 @@ export type MacNativeSettingsBridge = {
     safariExportImagePath?: string
     targetAppName?: string
     presentationMode?: BrowserImportDialogPresentationMode
-    nuxBackdropImagePath?: string
-    nuxTextureImagePath?: string
   }) => {
     confirmed: boolean
     importPasswords: boolean

@@ -52,7 +52,7 @@
   NSString* title = NativeString(DictionaryValue(item, @"title"), @"");
   NSString* fallbackText = title.length > 0 ? [[title substringToIndex:1] uppercaseString] : @"•";
   NSTextField* label = [NSTextField labelWithString:fallbackText];
-  label.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightSemibold];
+  label.font = SolNuxSansFont(15.0, NSFontWeightSemibold);
   label.textColor = HexColor(0x4C4C4E);
   label.alignment = NSTextAlignmentCenter;
   label.frame = NSMakeRect(0, (frame.size.height - 20.0) / 2.0, frame.size.width, 20.0);
@@ -84,7 +84,7 @@
     [row addSubview:imageView];
   } else {
     NSTextField* fallback = [NSTextField labelWithString:title.length > 0 ? [[title substringToIndex:1] uppercaseString] : @"•"];
-    fallback.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
+    fallback.font = SolNuxSansFont(12.0, NSFontWeightSemibold);
     fallback.textColor = textColor ?: HexColor(0x6A3B50);
     fallback.alignment = NSTextAlignmentCenter;
     fallback.frame = NSMakeRect(7.0, 7.0, 18.0, 18.0);
@@ -92,7 +92,7 @@
   }
 
   NSTextField* titleLabel = [NSTextField labelWithString:title];
-  titleLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
+  titleLabel.font = SolNuxSansFont(12.5, NSFontWeightSemibold);
   titleLabel.textColor = textColor ?: HexColor(0x5F3850);
   titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   titleLabel.frame = NSMakeRect(34.0, 3.0, frame.size.width - 42.0, 16.0);
@@ -100,7 +100,7 @@
 
   if (domain.length > 0) {
     NSTextField* domainLabel = [NSTextField labelWithString:domain];
-    domainLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular];
+    domainLabel.font = SolNuxSansFont(10.5, NSFontWeightRegular);
     domainLabel.textColor = [(textColor ?: HexColor(0x5F3850)) colorWithAlphaComponent:0.68];
     domainLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     domainLabel.frame = NSMakeRect(34.0, 17.0, frame.size.width - 42.0, 14.0);
@@ -221,7 +221,7 @@
 
   if (isPopulated) {
     NSTextField* titleLabel = [NSTextField labelWithString:title.length > 0 ? title : @"Arc Space"];
-    titleLabel.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold];
+    titleLabel.font = SolNuxSansFont(13.5, NSFontWeightSemibold);
     titleLabel.textColor = HexColor(0x4C4C4E);
     titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     titleLabel.frame = NSMakeRect(74.0, 15.0, 140.0, 20.0);
@@ -256,7 +256,7 @@
     [folderRow addSubview:folderIcon];
 
     NSTextField* folderLabel = [NSTextField labelWithString:folderName];
-    folderLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
+    folderLabel.font = SolNuxSansFont(12.0, NSFontWeightSemibold);
     folderLabel.textColor = HexColor(0x626266);
     folderLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     folderLabel.frame = NSMakeRect(36.0, 7.0, 158.0, 17.0);
@@ -329,7 +329,7 @@
 
   NSString* subtitleText = [NSString stringWithFormat:@"Bring Arc spaces, tabs, and folders into %@.", self.targetAppName ?: @"Sol"];
   NSTextField* subtitle = [NSTextField labelWithString:subtitleText];
-  subtitle.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightRegular];
+  subtitle.font = SolNuxSansFont(15.0, NSFontWeightRegular);
   subtitle.textColor = BrowserImportLightSecondaryTextColor();
   subtitle.lineBreakMode = NSLineBreakByTruncatingTail;
   subtitle.frame = NSMakeRect(contentX, 111.0, 470.0, 22.0);
@@ -349,10 +349,10 @@
     NSButton* checkbox = [NSButton checkboxWithTitle:profileName target:self action:@selector(toggleArcSpaceSelection:)];
     checkbox.frame = NSMakeRect(0.0, index * 34.0, 260.0, 30.0);
     checkbox.controlSize = NSControlSizeLarge;
-    checkbox.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold];
+    checkbox.font = SolNuxSansFont(14.5, NSFontWeightSemibold);
     checkbox.attributedTitle = [[NSAttributedString alloc] initWithString:profileName
                                                                attributes:@{
-                                                                 NSFontAttributeName : [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold],
+                                                                 NSFontAttributeName : SolNuxSansFont(14.5, NSFontWeightSemibold),
                                                                  NSForegroundColorAttributeName : HexColor(0x6F6F72),
                                                                }];
     checkbox.contentTintColor = BrowserImportLightPrimaryTextColor();
@@ -370,7 +370,7 @@
 
   NSButton* skipButton = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(arcSpacesSkip:)];
   skipButton.bordered = NO;
-  skipButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+  skipButton.font = SolNuxSansFont(13, NSFontWeightMedium);
   skipButton.wantsLayer = YES;
   skipButton.layer.cornerRadius = 9.0;
   skipButton.layer.backgroundColor = HexColor(0xE8E8EA).CGColor;
@@ -380,7 +380,7 @@
 
   NSButton* backButton = [NSButton buttonWithTitle:@"Import from another browser" target:self action:@selector(arcSpacesBack:)];
   backButton.bordered = NO;
-  backButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+  backButton.font = SolNuxSansFont(13, NSFontWeightMedium);
   backButton.wantsLayer = YES;
   backButton.layer.cornerRadius = 9.0;
   backButton.layer.borderWidth = 1.0;
@@ -392,7 +392,7 @@
 
   NSButton* importButton = [NSButton buttonWithTitle:@"Import ↩" target:self action:@selector(arcSpacesImport:)];
   importButton.bordered = NO;
-  importButton.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold];
+  importButton.font = SolNuxSansFont(14.5, NSFontWeightSemibold);
   importButton.wantsLayer = YES;
   importButton.layer.cornerRadius = 8.0;
   importButton.layer.backgroundColor = HexColor(0x242424).CGColor;

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -28,6 +29,7 @@
 #import "ui/base_views.inc.mm"
 #import "ui/nux_fonts.inc.mm"
 #import "ui/nux_browser_import_host.inc.mm"
+#import "ui/nux_launch_overlay.inc.mm"
 #import "ui/nux_auth_controls.inc.mm"
 #import "controllers/nux/nux_window_controller.inc.mm"
 #import "menus/menu_helpers.inc.mm"

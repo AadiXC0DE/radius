@@ -1,13 +1,20 @@
-.sol-auth-gate__image-pane {
-  background:
-    linear-gradient(90deg, rgb(255 255 255 / 0.2), transparent 18%),
-    url('../../../../../packages/brand/src/assets/imagery/ocean_waves_auth.png') center / cover no-repeat;
+@font-face {
+  font-family: 'Sol NUX FK Grotesk';
+  src: url('../../../../../packages/brand/src/fonts/fk/FKGroteskTrial-Regular.otf') format('opentype');
+  font-display: swap;
+  font-style: normal;
+  font-weight: 400;
 }
 
-.sol-auth-gate__image-pane::before {
-  background: url('../../../../../packages/brand/src/assets/materials/cardboard_paper_texture.png') center / cover repeat;
+@font-face {
+  font-family: 'Sol NUX FK Grotesk';
+  src: url('../../../../../packages/brand/src/fonts/fk/FKGroteskTrial-Medium.otf') format('opentype');
+  font-display: swap;
+  font-style: normal;
+  font-weight: 500 700;
 }
 
-.sol-auth-gate__image-pane::after {
-  background: url('../../../../../packages/brand/src/assets/logos/round-logo-on-white.png') center / contain no-repeat;
+.sol-auth-gate.sol-auth-gate {
+  --sol-font-display: 'Sol NUX FK Grotesk', system-ui, sans-serif;
+  --sol-font-sans: 'Sol NUX FK Grotesk', system-ui, sans-serif;
 }

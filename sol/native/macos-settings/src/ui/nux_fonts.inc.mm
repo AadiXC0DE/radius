@@ -109,26 +109,109 @@ static void SolNuxLogFontResolutionOnce(NSString* diagnosticKey,
     SolNuxAvailableFontMatchesSummary(preferredNames));
 }
 
-static NSFont* SolNuxAteliaFont(CGFloat size, NSFontWeight weight) {
-  NSArray<NSString*>* preferredNames = @[ @"Atelia", @"Atelia Display", @"Atelia Text" ];
+static NSFont* SolNuxFontWithPreferredNames(NSArray<NSString*>* preferredNames,
+  NSString* diagnosticKey,
+  NSString* purpose,
+  CGFloat size,
+  NSFontWeight fallbackWeight,
+  BOOL monospacedFallback) {
   for (NSString* name in preferredNames) {
     NSFont* font = [NSFont fontWithName:name size:size];
     if (font) {
-      SolNuxLogFontResolutionOnce(@"display", @"display title font", preferredNames, name, font);
+      SolNuxLogFontResolutionOnce(diagnosticKey, purpose, preferredNames, name, font);
       return font;
     }
   }
-  NSFont* fallback = [NSFont systemFontOfSize:size weight:weight];
-  SolNuxLogFontResolutionOnce(@"display", @"display title font", preferredNames, nil, fallback);
+
+  NSFont* fallback = monospacedFallback
+    ? [NSFont monospacedSystemFontOfSize:size weight:fallbackWeight]
+    : [NSFont systemFontOfSize:size weight:fallbackWeight];
+  SolNuxLogFontResolutionOnce(diagnosticKey, purpose, preferredNames, nil, fallback);
   return fallback;
 }
 
+static NSFont* SolNuxSansFont(CGFloat size, NSFontWeight weight) {
+  BOOL medium = weight >= NSFontWeightMedium;
+  NSArray<NSString*>* preferredNames = medium
+    ? @[ @"FKGrotesk-Medium", @"FK Grotesk Medium", @"FKGroteskTrial-Medium", @"FK Grotesk Trial Medium" ]
+    : @[ @"FKGrotesk-Regular", @"FK Grotesk Regular", @"FKGroteskTrial-Regular", @"FK Grotesk Trial Regular" ];
+  return SolNuxFontWithPreferredNames(preferredNames,
+    medium ? @"sans-medium" : @"sans-regular",
+    medium ? @"landing sans medium font" : @"landing sans regular font",
+    size,
+    weight,
+    NO);
+}
+
 static NSFont* SolNuxDisplayFont(CGFloat size, NSFontWeight weight) {
-  return SolNuxAteliaFont(size, weight);
+  return SolNuxSansFont(size, weight);
+}
+
+static NSFont* SolNuxAccentFont(CGFloat size) {
+  NSArray<NSString*>* preferredNames = @[
+    @"FKRasterRomanCompact-Blended",
+    @"FK Raster Roman Compact Blended",
+    @"FKRasterRomanCompactTrial-Blended",
+    @"FK Raster Roman Compact Trial Blended",
+  ];
+  return SolNuxFontWithPreferredNames(preferredNames,
+    @"accent",
+    @"landing raster accent font",
+    size,
+    NSFontWeightRegular,
+    NO);
+}
+
+static NSFont* SolNuxMonoFont(CGFloat size, NSFontWeight weight) {
+  BOOL medium = weight >= NSFontWeightMedium;
+  NSArray<NSString*>* preferredNames = medium
+    ? @[ @"DMMono-Medium", @"DM Mono Medium" ]
+    : @[ @"DMMono-Regular", @"DM Mono Regular" ];
+  return SolNuxFontWithPreferredNames(preferredNames,
+    medium ? @"mono-medium" : @"mono-regular",
+    medium ? @"brand mono medium font" : @"brand mono regular font",
+    size,
+    weight,
+    YES);
+}
+
+static NSAttributedString* SolNuxLandingHeadline(NSString* leadingText,
+  NSString* accentText,
+  CGFloat size,
+  NSColor* color) {
+  NSString* leading = leadingText ?: @"";
+  NSString* accent = accentText ?: @"";
+  NSMutableParagraphStyle* paragraphStyle = [[NSMutableParagraphStyle alloc] init];
+  paragraphStyle.alignment = NSTextAlignmentCenter;
+  NSMutableAttributedString* result = [[NSMutableAttributedString alloc] initWithString:leading attributes:@{
+    NSFontAttributeName : SolNuxSansFont(size, NSFontWeightRegular),
+    NSForegroundColorAttributeName : color ?: NSColor.labelColor,
+    NSParagraphStyleAttributeName : paragraphStyle,
+  }];
+  NSUInteger leadingKernLength = accent.length > 0 ? leading.length : (leading.length > 0 ? leading.length - 1 : 0);
+  if (leadingKernLength > 0) {
+    [result addAttribute:NSKernAttributeName
+                   value:@(-0.02 * size)
+                   range:NSMakeRange(0, leadingKernLength)];
+  }
+  if (accent.length > 0) {
+    NSAttributedString* accentRun = [[NSAttributedString alloc] initWithString:accent attributes:@{
+      NSFontAttributeName : SolNuxAccentFont(size * 0.94),
+      NSForegroundColorAttributeName : color ?: NSColor.labelColor,
+      NSParagraphStyleAttributeName : paragraphStyle,
+    }];
+    [result appendAttributedString:accentRun];
+    if (accent.length > 1) {
+      [result addAttribute:NSKernAttributeName
+                     value:@(0.03 * size)
+                     range:NSMakeRange(leading.length, accent.length - 1)];
+    }
+  }
+  return result;
 }
 
 static NSString* SolNuxDisplayText(NSString* string) {
-  return [(string ?: @"") uppercaseString];
+  return string ?: @"";
 }
 
 static NSFont* SolNuxScreenTitleFont(BOOL useNuxTitleFont, CGFloat size, NSFontWeight weight) {
@@ -142,21 +225,33 @@ static NSString* SolNuxScreenTitleText(BOOL useNuxTitleFont, NSString* string) {
 }
 
 static void BrowserImportRegisterDisplayFont(void) {
-  NSString* packagedPath = SettingsAssetPath(@"brand/fonts/atelia/atelia-regular.woff2");
-  if (packagedPath.length > 0) {
+  NSArray<NSString*>* relativePaths = @[
+    @"fk/FKGroteskTrial-Regular.otf",
+    @"fk/FKGroteskTrial-Medium.otf",
+    @"fk/FKRasterRomanCompactTrial-Blended.otf",
+    @"dm-mono/dm-mono-400.ttf",
+    @"dm-mono/dm-mono-500.ttf",
+  ];
+  BOOL registeredPackagedFont = NO;
+  for (NSString* relativePath in relativePaths) {
+    NSString* packagedPath = SettingsAssetPath([@"brand/fonts" stringByAppendingPathComponent:relativePath]);
+    if (packagedPath.length == 0) continue;
     SolNuxRegisterDisplayFontAtPath(packagedPath);
-    return;
+    registeredPackagedFont = YES;
   }
+  if (registeredPackagedFont) return;
 
   NSString* currentDirectory = [NSFileManager.defaultManager currentDirectoryPath];
-  NSArray<NSString*>* developmentPaths = @[
-    [currentDirectory stringByAppendingPathComponent:@"../packages/brand/src/fonts/atelia/atelia-regular.woff2"],
-    [currentDirectory stringByAppendingPathComponent:@"packages/brand/src/fonts/atelia/atelia-regular.woff2"],
-  ];
-  for (NSString* developmentPath in developmentPaths) {
-    if ([NSFileManager.defaultManager fileExistsAtPath:developmentPath]) {
-      SolNuxRegisterDisplayFontAtPath(developmentPath);
-      return;
+  for (NSString* relativePath in relativePaths) {
+    NSArray<NSString*>* developmentPaths = @[
+      [[currentDirectory stringByAppendingPathComponent:@"../packages/brand/src/fonts"] stringByAppendingPathComponent:relativePath],
+      [[currentDirectory stringByAppendingPathComponent:@"packages/brand/src/fonts"] stringByAppendingPathComponent:relativePath],
+    ];
+    for (NSString* developmentPath in developmentPaths) {
+      if ([NSFileManager.defaultManager fileExistsAtPath:developmentPath]) {
+        SolNuxRegisterDisplayFontAtPath(developmentPath);
+        break;
+      }
     }
   }
 }

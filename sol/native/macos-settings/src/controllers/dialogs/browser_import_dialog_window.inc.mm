@@ -145,7 +145,7 @@
 
   NSString* sourceBodyText = [NSString stringWithFormat:@"Import tabs, profiles, bookmarks, passwords, and history from your current browser so %@ feels familiar right away.", targetAppName];
   NSTextField* sourceBody = [NSTextField wrappingLabelWithString:sourceBodyText];
-  sourceBody.font = [NSFont systemFontOfSize:15];
+  sourceBody.font = SolNuxSansFont(15, NSFontWeightRegular);
   sourceBody.textColor = BrowserImportLightSecondaryTextColor();
   sourceBody.preferredMaxLayoutWidth = leftWidth - 84;
   sourceBody.frame = NSMakeRect(34, 89, leftWidth - 84, 46);
@@ -240,7 +240,7 @@
       NSString* browserName = NativeString(DictionaryValue(cardData, @"browserName"), @"Browser");
       NSString* initial = browserName.length > 0 ? [[browserName substringToIndex:1] uppercaseString] : @"B";
       NSTextField* initialLabel = [NSTextField labelWithString:initial];
-      initialLabel.font = [NSFont systemFontOfSize:25 weight:NSFontWeightSemibold];
+      initialLabel.font = SolNuxSansFont(25, NSFontWeightSemibold);
       initialLabel.textColor = NSColor.whiteColor;
       initialLabel.alignment = NSTextAlignmentCenter;
       initialLabel.frame = NSMakeRect(0, 7, 48, 30);
@@ -255,7 +255,7 @@
     browserCard.browserId = browserId;
     BOOL hideProfileCount = [browserId isEqualToString:@"safari"];
     NSTextField* browserLabel = [NSTextField labelWithString:browserName];
-    browserLabel.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
+    browserLabel.font = SolNuxSansFont(17, NSFontWeightSemibold);
     browserLabel.textColor = BrowserImportLightPrimaryTextColor();
     browserLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     browserLabel.frame = NSMakeRect(82, hideProfileCount ? 34.0 : 26.0, 112, 22);
@@ -271,7 +271,7 @@
     if ([browserId isEqualToString:@"arc"]) {
       NSString* pluralUnit = cardProfileCount == 1 ? countUnit : [NSString stringWithFormat:@"%@s", countUnit];
       NSTextField* profileLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld %@", (long)cardProfileCount, pluralUnit]];
-      profileLabel.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+      profileLabel.font = SolNuxSansFont(14, NSFontWeightMedium);
       profileLabel.textColor = BrowserImportLightSecondaryTextColor();
       profileLabel.lineBreakMode = NSLineBreakByTruncatingTail;
       profileLabel.frame = NSMakeRect(82, 50, 112, 20);
@@ -288,7 +288,7 @@
       profileButton = [[HoverPillButton alloc] initWithFrame:NSMakeRect(82, 48, 102, 24)];
       profileButton.bordered = NO;
       profileButton.focusRingType = NSFocusRingTypeNone;
-      profileButton.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+      profileButton.font = SolNuxSansFont(14, NSFontWeightMedium);
       profileButton.alignment = NSTextAlignmentLeft;
       profileButton.contentTintColor = BrowserImportLightSecondaryTextColor();
       if (@available(macOS 11.0, *)) {
@@ -379,7 +379,7 @@
   manualPasswordLabel.drawsBackground = NO;
   manualPasswordLabel.editable = NO;
   manualPasswordLabel.selectable = NO;
-  manualPasswordLabel.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+  manualPasswordLabel.font = SolNuxSansFont(16, NSFontWeightSemibold);
   manualPasswordLabel.textColor = HexColor(0x5C5C61);
   manualPasswordLabel.lineBreakMode = NSLineBreakByWordWrapping;
   manualPasswordLabel.maximumNumberOfLines = 2;
@@ -400,7 +400,7 @@
   NSButton* nextButton = [self makePrimaryActionButton:@"Next ↩" action:@selector(next:)];
   nextButton.target = dialogHelper;
   nextButton.keyEquivalent = @"\r";
-  nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  nextButton.font = SolNuxSansFont(16.5, NSFontWeightSemibold);
   nextButton.frame = NSMakeRect(leftWidth - 134, 482, 100, 38);
   nextButton.layer.cornerRadius = 8.0;
   [self adjustTrailingReturnGlyphForButton:nextButton baselineOffset:-1.0];
@@ -433,7 +433,7 @@
   [passwordContent addSubview:passwordTitle];
 
   NSTextField* passwordIntro = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"Bring over the passwords saved in your browser. They stay secure on this device; %@ won't upload or view them.", importAppName]];
-  passwordIntro.font = [NSFont systemFontOfSize:15];
+  passwordIntro.font = SolNuxSansFont(15, NSFontWeightRegular);
   passwordIntro.textColor = BrowserImportLightSecondaryTextColor();
   passwordIntro.preferredMaxLayoutWidth = 420.0;
   passwordIntro.frame = NSMakeRect(43, 111, 430, 76);
@@ -441,14 +441,14 @@
 
   NSString* passwordBodyText = @"To finish the import, macOS will ask for your computer password. Enter your password, then click \"Allow\" to continue.";
   NSTextField* passwordBody = [NSTextField wrappingLabelWithString:passwordBodyText];
-  passwordBody.font = [NSFont systemFontOfSize:15];
+  passwordBody.font = SolNuxSansFont(15, NSFontWeightRegular);
   passwordBody.textColor = BrowserImportLightSecondaryTextColor();
   passwordBody.preferredMaxLayoutWidth = 420.0;
   passwordBody.frame = NSMakeRect(43, 220, 430, 66);
   [passwordContent addSubview:passwordBody];
 
   NSTextField* passwordFootnote = [NSTextField labelWithString:@"You may be asked for your password more than once."];
-  passwordFootnote.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+  passwordFootnote.font = SolNuxSansFont(15, NSFontWeightSemibold);
   passwordFootnote.textColor = BrowserImportLightSecondaryTextColor();
   passwordFootnote.frame = NSMakeRect(43, 303, 430, 22);
   [passwordContent addSubview:passwordFootnote];
@@ -468,7 +468,7 @@
   NSButton* skipButton = [self makeButton:@"Skip Password Import" action:@selector(skipPasswordImport:)];
   skipButton.target = dialogHelper;
   skipButton.bordered = NO;
-  skipButton.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightMedium];
+  skipButton.font = SolNuxSansFont(14.5, NSFontWeightMedium);
   skipButton.wantsLayer = YES;
   skipButton.layer.cornerRadius = 8.0;
   skipButton.layer.backgroundColor = HexColor(0xE8E8ED).CGColor;
@@ -479,7 +479,7 @@
   NSButton* importButton = [self makePrimaryActionButton:@"Import Passwords ↩" action:@selector(confirmPasswordImport:)];
   importButton.target = dialogHelper;
   importButton.keyEquivalent = @"\r";
-  importButton.font = [NSFont systemFontOfSize:15.5 weight:NSFontWeightSemibold];
+  importButton.font = SolNuxSansFont(15.5, NSFontWeightSemibold);
   importButton.frame = NSMakeRect(353, 473, 176, 38);
   importButton.layer.cornerRadius = 8.0;
   [self adjustTrailingReturnGlyphForButton:importButton baselineOffset:-1.0];

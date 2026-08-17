@@ -1,4 +1,5 @@
 export type BrowserShellNuxStampVariant = 'gray' | 'color'
+export type BrowserShellNuxStampRarity = 'common' | 'uncommon' | 'rare' | 'legendary'
 
 export interface BrowserShellNuxStampAsset {
   variant: BrowserShellNuxStampVariant
@@ -13,6 +14,8 @@ export interface BrowserShellNuxPersonalizedStamp {
   city: string
   country: string
   continent: string
+  rarity?: BrowserShellNuxStampRarity
+  dropRatePercent?: number
   asset: BrowserShellNuxStampAsset
   grayAsset?: BrowserShellNuxStampAsset
   colorAsset?: BrowserShellNuxStampAsset

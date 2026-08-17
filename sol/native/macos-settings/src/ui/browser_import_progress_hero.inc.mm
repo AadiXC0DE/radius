@@ -177,8 +177,8 @@ static NSSize BrowserImportImageSourceSize(NSImage* image) {
   NSSize sourceSize = [self flowImageSourceSize];
   if (sourceSize.width <= 0.0 || sourceSize.height <= 0.0) return;
 
-  CGFloat scaleX = NSWidth(destination) / sourceSize.width;
-  CGFloat scaleY = NSHeight(destination) / sourceSize.height;
+  CGFloat scaleX = NSWidth(destination) / kImportFlowDesignWidth;
+  CGFloat scaleY = NSHeight(destination) / kImportFlowDesignHeight;
   NSRect tileFrame = [self flowDestinationRectForSourceRect:ImportFlowBrowserIconSourceRect()
                                                 destination:destination
                                                      scaleX:scaleX
@@ -313,10 +313,10 @@ static NSSize BrowserImportImageSourceSize(NSImage* image) {
   self.solIconForegroundLayer.contents = flowImageRef ? (__bridge id)flowImageRef : nil;
   self.solIconForegroundLayer.cornerRadius = ImportFlowSolIconCornerRadius() * ((scaleX + scaleY) / 2.0);
   self.solIconForegroundLayer.contentsRect = CGRectMake(
-    NSMinX(sourceRect) / sourceSize.width,
-    NSMinY(sourceRect) / sourceSize.height,
-    NSWidth(sourceRect) / sourceSize.width,
-    NSHeight(sourceRect) / sourceSize.height
+    NSMinX(sourceRect) / kImportFlowDesignWidth,
+    NSMinY(sourceRect) / kImportFlowDesignHeight,
+    NSWidth(sourceRect) / kImportFlowDesignWidth,
+    NSHeight(sourceRect) / kImportFlowDesignHeight
   );
 }
 
@@ -341,8 +341,8 @@ static NSSize BrowserImportImageSourceSize(NSImage* image) {
   NSRect destination = [self flowImageDestinationForBounds:bounds];
   NSSize sourceSize = [self flowImageSourceSize];
   BOOL hasFlowImage = self.flowImage && !NSIsEmptyRect(destination) && sourceSize.width > 0.0 && sourceSize.height > 0.0;
-  CGFloat scaleX = hasFlowImage ? NSWidth(destination) / sourceSize.width : 1.0;
-  CGFloat scaleY = hasFlowImage ? NSHeight(destination) / sourceSize.height : 1.0;
+  CGFloat scaleX = hasFlowImage ? NSWidth(destination) / kImportFlowDesignWidth : 1.0;
+  CGFloat scaleY = hasFlowImage ? NSHeight(destination) / kImportFlowDesignHeight : 1.0;
   CGFloat averageScale = (scaleX + scaleY) / 2.0;
   CGFloat maxRadius = kImportFlowMaximumDotRadius * averageScale;
   CGFloat backingScale = self.window.backingScaleFactor;
@@ -468,8 +468,8 @@ static NSSize BrowserImportImageSourceSize(NSImage* image) {
   if (!self.flowImage || NSIsEmptyRect(destination)) return;
   NSSize sourceSize = [self flowImageSourceSize];
   if (sourceSize.width <= 0.0 || sourceSize.height <= 0.0) return;
-  CGFloat scaleX = NSWidth(destination) / sourceSize.width;
-  CGFloat scaleY = NSHeight(destination) / sourceSize.height;
+  CGFloat scaleX = NSWidth(destination) / kImportFlowDesignWidth;
+  CGFloat scaleY = NSHeight(destination) / kImportFlowDesignHeight;
 
   for (NSUInteger index = 0; index < self.flowDotLayers.count; index++) {
     CALayer* dotLayer = self.flowDotLayers[index];

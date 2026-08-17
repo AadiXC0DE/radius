@@ -269,7 +269,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   NSButton* button = self.browserProfileButtons[browserId];
   if (!button) return;
   button.title = [self profileButtonTitleForBrowserId:browserId];
-  NSFont* font = button.font ?: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+  NSFont* font = button.font ?: SolNuxSansFont(12.5, NSFontWeightMedium);
   button.contentTintColor = BrowserImportLightSecondaryTextColor();
   button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
                                                            attributes:@{

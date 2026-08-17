@@ -470,16 +470,6 @@ export async function runBrowserImportWizard(
 
   const browserCards = buildBrowserCards(discovered.profiles)
   const presentationMode = options.presentationMode ?? 'standalone'
-  const nuxBackdropAssets = presentationMode === 'nux'
-    ? {
-      nuxBackdropImagePath: resolveBrowserShellAssetPath(
-        'settings/nux/ocean-waves-auth.png',
-      ),
-      nuxTextureImagePath: resolveBrowserShellAssetPath(
-        'settings/nux/cardboard-paper-texture.png',
-      ),
-    }
-    : {}
   const result = bridge.showBrowserImportDialog({
     profileCount: discovered.profiles.length,
     browserCount: browserCards.length,
@@ -493,7 +483,6 @@ export async function runBrowserImportWizard(
     ),
     targetAppName: 'Sol',
     presentationMode,
-    ...nuxBackdropAssets,
   })
 
   if (!result.confirmed) {

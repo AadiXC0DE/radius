@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const appSource = readFileSync(join(process.cwd(), 'src/renderer/app/App.tsx'), 'utf8')
@@ -80,22 +80,19 @@ const newtabPageSource = readFileSync(
   join(process.cwd(), 'src/renderer/internal-pages/newtab/NewTab.tsx'),
   'utf8',
 )
-const authGateBackgroundPath = join(
-  process.cwd(),
-  '../packages/brand/src/assets/imagery/ocean_waves_auth.png',
-)
-const authGateRoundLogoPath = join(
-  process.cwd(),
-  '../packages/brand/src/assets/logos/round-logo-on-white.png',
-)
-const authGateTexturePath = join(
-  process.cwd(),
-  '../packages/brand/src/assets/materials/cardboard_paper_texture.png',
-)
 const browserShellCssSource = readFileSync(
   join(process.cwd(), 'src/renderer/shared/styles/browser-shell.css'),
   'utf8',
 )
+const authGateAssetsCssSource = readFileSync(
+  join(process.cwd(), 'src/renderer/shared/styles/auth-gate-assets.css'),
+  'utf8',
+)
+const websiteDevServerSource = readFileSync(
+  join(process.cwd(), '../website/scripts/dev-server.js'),
+  'utf8',
+)
+const rootMakefileSource = readFileSync(join(process.cwd(), '../Makefile'), 'utf8')
 
 test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', () => {
   assert.match(authGateSource, /import \{ GithubOriginalIcon, GoogleOriginalIcon \} from '@devicon\/react'/)
@@ -113,6 +110,11 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
     'title should live inside the credential stack so it moves with the first field',
   )
   assert.match(authGateSource, /className="sol-auth-gate__lower"/)
+  assert.match(authGateSource, /function NuxAuthBackdrop\(\)/)
+  assert.match(authGateSource, /function nuxAuthBackdropCellHash/)
+  assert.match(authGateSource, /NUX_AUTH_BACKDROP_GRID_SIZE = 32/)
+  assert.match(authGateSource, /className="sol-auth-gate__image-canvas"/)
+  assert.match(authGateSource, /<NuxAuthBackdrop \/>/)
   assert.doesNotMatch(authGateSource, /sol-logo-mask sol-auth-gate__logo/)
   assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignIn/)
   assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignUp/)
@@ -173,7 +175,7 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   )
   assert.match(browserShellCssSource, /\.sol-auth-gate\s*\{/)
   assert.match(browserShellCssSource, /font-family: var\(--sol-font-display\)/)
-  assert.match(browserShellCssSource, /text-transform: uppercase/)
+  assert.match(browserShellCssSource, /text-transform: none/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__title \{[\s\S]*min-height: 1\.9rem;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__title-row \{/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__back-button \{/)
@@ -207,18 +209,20 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(browserShellCssSource, /\.sol-auth-gate__error \{[\s\S]*border: 0;[\s\S]*background: transparent;[\s\S]*text-align: center;/)
   assert.match(browserShellCssSource, /@media \(max-width: 520px\) \{[\s\S]*\.sol-auth-gate__error \{[\s\S]*right: 28px;[\s\S]*left: 28px;/)
   assert.match(browserShellCssSource, /grid-template-columns: minmax\(480px, 1fr\) minmax\(420px, 1fr\)/)
-  assert.match(browserShellCssSource, /ocean_waves_auth\.png/)
-  assert.doesNotMatch(browserShellCssSource, /wildflower_trail_cliffs\.png/)
-  assert.match(browserShellCssSource, /\.sol-auth-gate__image-pane::before \{[\s\S]*cardboard_paper_texture\.png[\s\S]*mix-blend-mode: soft-light;[\s\S]*opacity: 0\.42;/)
-  assert.match(browserShellCssSource, /\.sol-auth-gate__image-pane::after/)
-  assert.match(browserShellCssSource, /round-logo-on-white\.png/)
-  assert.doesNotMatch(browserShellCssSource, /logo_outlines\.svg/)
-  assert.match(browserShellCssSource, /width: clamp\(112px, 13vw, 180px\);/)
-  assert.match(browserShellCssSource, /left: 50%;/)
-  assert.match(browserShellCssSource, /transform: translate\(-50%, -50%\);/)
-  assert.equal(existsSync(authGateBackgroundPath), true)
-  assert.equal(existsSync(authGateRoundLogoPath), true)
-  assert.equal(existsSync(authGateTexturePath), true)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__image-pane \{[\s\S]*background: #1a1a1a;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__image-canvas \{[\s\S]*width: 100%;[\s\S]*height: 100%;/)
+  assert.match(authGateAssetsCssSource, /FKGroteskTrial-Regular\.otf/)
+  assert.match(authGateAssetsCssSource, /FKGroteskTrial-Medium\.otf/)
+  assert.match(authGateAssetsCssSource, /--sol-font-display: 'Sol NUX FK Grotesk'/)
+  assert.match(authGateAssetsCssSource, /--sol-font-sans: 'Sol NUX FK Grotesk'/)
+  assert.doesNotMatch(authGateAssetsCssSource, /Atelia/)
+  assert.doesNotMatch(authGateAssetsCssSource, /ocean_waves_auth\.png/)
+  assert.doesNotMatch(authGateAssetsCssSource, /wildflower_trail_cliffs\.png/)
+  assert.doesNotMatch(authGateAssetsCssSource, /cardboard_paper_texture\.png/)
+  assert.doesNotMatch(authGateAssetsCssSource, /vintage-letter\.png/)
+  assert.doesNotMatch(authGateAssetsCssSource, /wax-stamp\.png/)
+  assert.doesNotMatch(authGateAssetsCssSource, /round-logo-on-white\.png/)
+  assert.doesNotMatch(authGateAssetsCssSource, /logo_outlines\.svg/)
 })
 
 test('WorkOS login completion advances the NUX once the newtab page is ready', () => {
@@ -314,7 +318,7 @@ test('WorkOS password auth handles required email verification as a code step', 
   assert.match(nativeNuxSource, /SolNuxAuthVerificationBackText/)
   assert.match(nativeNuxSource, /SolNuxAuthVerificationLayoutForPane/)
   assert.match(nativeNuxSource, /renderAuthFormSceneWithMode:\(NSString\*\)mode email:\(NSString\*\)email error:\(NSString\*\)error busy:\(BOOL\)busy authStep:\(NSString\*\)authStep/)
-  assert.match(nativeNuxSource, /SolNuxDisplayText\(@"VERIFY EMAIL"\)/)
+  assert.match(nativeNuxSource, /SolNuxDisplayText\(@"Verify email"\)/)
   assert.match(nativeNuxSource, /A verification code has been sent to/)
   assert.match(nativeNuxSource, /placeholder:@"Verification code"/)
   assert.match(nativeNuxSource, /submitAuthVerificationCode:/)
@@ -332,7 +336,7 @@ test('WorkOS password auth handles required email verification as a code step', 
   assert.match(nativeNuxSource, /handlePrimaryReturnKeyEquivalent:event\] \|\|[\s\S]*?handleAuthTabKeyEquivalent:event\] \|\|[\s\S]*?handleEmbeddedImportTabKeyEquivalent:event/)
   assert.match(nativeNuxAuthControlsSource, /if \(event\.clickCount >= 2\) \{[\s\S]*?\[self selectText:self\];[\s\S]*?return;/)
   assert.match(nativeNuxAuthControlsSource, /BOOL selectAllText = event\.clickCount >= 2;/)
-  assert.match(nativeNuxAuthControlsSource, /NSUInteger inputLength = self\.inputField\.stringValue\.length;/)
+  assert.match(nativeNuxAuthControlsSource, /NSUInteger inputLength = active\.stringValue\.length;/)
   assert.match(nativeNuxAuthControlsSource, /selectAllText \? NSMakeRange\(0, inputLength\) : NSMakeRange\(inputLength, 0\)/)
 })
 
@@ -422,4 +426,15 @@ test('GitHub OAuth opens the system browser by default so saved Google credentia
   assert.doesNotMatch(workOSMainSource, /browser-window-auth:/)
   assert.match(workOSNativeAuthBridgeSource, /prefersEphemeralWebBrowserSession = NO/)
   assert.doesNotMatch(workOSNativeAuthBridgeSource, /NSLog\(@"\[OAUTH\]/)
+})
+
+test('the local auth backend survives detached terminals and stale listeners are restarted', () => {
+  assert.match(websiteDevServerSource, /stdio: \['ignore', 'pipe', 'pipe'\]/)
+  assert.match(websiteDevServerSource, /function drainAndForward\(source, destination, isWritable\)/)
+  assert.match(websiteDevServerSource, /process\.stdout\.on\('error'/)
+  assert.match(websiteDevServerSource, /process\.stderr\.on\('error'/)
+  assert.match(rootMakefileSource, /BACKEND_IS_LOCAL=0/)
+  assert.match(rootMakefileSource, /Found unresponsive local website backend on port/)
+  assert.match(rootMakefileSource, /BACKEND_STATUS" = "000"[\s\S]*?BACKEND_IS_LOCAL" -eq 1/)
+  assert.match(rootMakefileSource, /kill -TERM "-\$\$_pgid"/)
 })

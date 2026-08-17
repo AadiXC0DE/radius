@@ -580,7 +580,11 @@ import {
   type BrowserShellExtensionInstallConfirmResponse,
 } from '@shared/browser-extensions/install-contracts'
 import type { BrowserShellNuxStampAsset } from '@shared/nux/contracts'
-import { getRandomStamp } from '@main/features/nux/nux-stamps'
+import {
+  getBundledFallbackStamp,
+  getRandomBundledStampOwnerTag,
+  getRandomStamp,
+} from '@main/features/nux/nux-stamps'
 import { installApplicationMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
 import {
   scheduleSolCommandInstallPrompt,
@@ -1974,11 +1978,9 @@ function resolveBrowserShellAssetPath(relativePath: string): string {
   return join(assetsRoot, relativePath)
 }
 
-function resolveNativeNuxDisplayFontPath(): string {
-  if (app.isPackaged) {
-    return resolveBrowserShellAssetPath('brand/fonts/atelia/atelia-regular.woff2')
-  }
-  return join(app.getAppPath(), '../packages/brand/src/fonts/atelia/atelia-regular.woff2')
+function resolveNativeNuxBrandFontPath(relativePath: string): string {
+  if (app.isPackaged) return resolveBrowserShellAssetPath(join('brand/fonts', relativePath))
+  return join(app.getAppPath(), '../packages/brand/src/fonts', relativePath)
 }
 
 function resolveNativeNuxOrnamentPath(relativePath: string): string {
@@ -1999,19 +2001,22 @@ function isAllowedNativeNuxExternalUrl(rawUrl: string): boolean {
 
 function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
   return {
-    backdropImagePath: resolveBrowserShellAssetPath('settings/nux/ocean-waves-auth.png'),
-    textureImagePath: resolveBrowserShellAssetPath('settings/nux/cardboard-paper-texture.png'),
-    displayFontPath: resolveNativeNuxDisplayFontPath(),
-    cardOpeningFramePaths: Array.from({ length: 11 }, (_value, index) =>
-      resolveNativeNuxOrnamentPath(join('card-opening', `card_${String(index + 1).padStart(2, '0')}.png`)),
+    sansRegularFontPath: resolveNativeNuxBrandFontPath('fk/FKGroteskTrial-Regular.otf'),
+    sansMediumFontPath: resolveNativeNuxBrandFontPath('fk/FKGroteskTrial-Medium.otf'),
+    accentFontPath: resolveNativeNuxBrandFontPath('fk/FKRasterRomanCompactTrial-Blended.otf'),
+    monoRegularFontPath: resolveNativeNuxBrandFontPath('dm-mono/dm-mono-400.ttf'),
+    monoMediumFontPath: resolveNativeNuxBrandFontPath('dm-mono/dm-mono-500.ttf'),
+    cardOpeningFramePaths: Array.from({ length: 35 }, (_value, index) =>
+      resolveNativeNuxOrnamentPath(join('card-opening', `frame_${index + 1}.png`)),
     ),
-    postmarkLinesPath: resolveNativeNuxOrnamentPath('postmark-lines.png'),
-    vintageLetterPath: resolveNativeNuxOrnamentPath('vintage-letter.png'),
-    postcardBackPath: resolveNativeNuxOrnamentPath('sol-postcard-back.png'),
     subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
     privacyHeroImagePath: resolveBrowserShellAssetPath('settings/nux/privacy-hero.png'),
     defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
     stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
+    launchAudioPath: resolveBrowserShellAssetPath('settings/nux/a-new-way-to-work.mp3'),
+    pixelTransitionAudioPath: resolveBrowserShellAssetPath('settings/nux/pixel-transition.mp3'),
+    headlineTransitionAudioPath: resolveBrowserShellAssetPath('settings/nux/pixelated-glitch.mp3'),
+    envelopeOpeningAudioPath: resolveBrowserShellAssetPath('settings/nux/envelope-opening.mp3'),
   }
 }
 
@@ -2103,8 +2108,24 @@ function applyNativeNuxContentBlockingChoice(enabled: boolean): void {
 
 type NativeNuxStampImagePaths = Pick<
   NonNullable<NativeNuxWindowData['assets']>,
-  'stampId' | 'stampDisplayName' | 'stampImagePath' | 'stampGrayImagePath' | 'stampColorImagePath'
+  | 'stampId'
+  | 'stampDisplayName'
+  | 'stampRarity'
+  | 'stampDropRatePercent'
+  | 'stampOwnerTag'
+  | 'stampImagePath'
+  | 'stampGrayImagePath'
+  | 'stampColorImagePath'
 >
+
+let cachedNativeNuxStampImagePaths: NativeNuxStampImagePaths | undefined
+let pendingNativeNuxStampImagePaths: Promise<NativeNuxStampImagePaths | undefined> | null = null
+
+function resolveBundledNativeNuxStampAssetPath(stampId: string, variant: BrowserShellNuxStampAsset['variant']): string {
+  const relativePath = join('stamps/nux', stampId, `${variant}.png`)
+  if (app.isPackaged) return resolveBrowserShellAssetPath(relativePath)
+  return join(app.getAppPath(), '../website/public', relativePath)
+}
 
 async function downloadNativeNuxStampAsset(
   asset: BrowserShellNuxStampAsset,
@@ -2130,22 +2151,37 @@ async function downloadNativeNuxStampAsset(
   return stampPath
 }
 
-async function resolveNativeNuxStampImagePaths(options: { excludeId?: string } = {}): Promise<NativeNuxStampImagePaths | undefined> {
+async function resolveNativeNuxStampImagePaths(
+  options: { excludeId?: string; excludeOwnerTag?: string } = {},
+): Promise<NativeNuxStampImagePaths | undefined> {
   try {
-    const result = await getRandomStamp(options)
-    if (!result.success) return undefined
+    const remoteResult = await getRandomStamp({ excludeId: options.excludeId })
+    const stamp = remoteResult.success
+      ? remoteResult.stamp
+      : getBundledFallbackStamp(resolveBundledNativeNuxStampAssetPath, { excludeId: options.excludeId })
+    if (!remoteResult.success) {
+      console.warn('[browser-shell:nux] random stamp lookup failed; using bundled fallback', {
+        reason: remoteResult.reason,
+        error: remoteResult.error,
+      })
+    }
 
     const [defaultStampPath, grayStampPath, colorStampPath] = await Promise.all([
-      downloadNativeNuxStampAsset(result.stamp.asset, result.stamp.id),
-      result.stamp.grayAsset ? downloadNativeNuxStampAsset(result.stamp.grayAsset, result.stamp.id) : undefined,
-      result.stamp.colorAsset ? downloadNativeNuxStampAsset(result.stamp.colorAsset, result.stamp.id) : undefined,
+      downloadNativeNuxStampAsset(stamp.asset, stamp.id),
+      stamp.grayAsset ? downloadNativeNuxStampAsset(stamp.grayAsset, stamp.id) : undefined,
+      stamp.colorAsset ? downloadNativeNuxStampAsset(stamp.colorAsset, stamp.id) : undefined,
     ])
     const stampImagePath = colorStampPath ?? defaultStampPath ?? grayStampPath
     if (!stampImagePath && !grayStampPath && !colorStampPath) return undefined
 
     const paths: NativeNuxStampImagePaths = {
-      stampId: result.stamp.id,
-      stampDisplayName: result.stamp.displayName,
+      stampId: stamp.id,
+      stampDisplayName: stamp.displayName,
+      ...(stamp.rarity ? { stampRarity: stamp.rarity } : {}),
+      ...(typeof stamp.dropRatePercent === 'number'
+        ? { stampDropRatePercent: stamp.dropRatePercent }
+        : {}),
+      stampOwnerTag: getRandomBundledStampOwnerTag(options.excludeOwnerTag),
       ...(stampImagePath ? { stampImagePath } : {}),
       ...(grayStampPath ? { stampGrayImagePath: grayStampPath } : {}),
       ...(colorStampPath ? { stampColorImagePath: colorStampPath } : {}),
@@ -2157,8 +2193,23 @@ async function resolveNativeNuxStampImagePaths(options: { excludeId?: string } =
   }
 }
 
+function loadNativeNuxStampImagePaths(): Promise<NativeNuxStampImagePaths | undefined> {
+  if (cachedNativeNuxStampImagePaths) return Promise.resolve(cachedNativeNuxStampImagePaths)
+  if (pendingNativeNuxStampImagePaths) return pendingNativeNuxStampImagePaths
+
+  pendingNativeNuxStampImagePaths = resolveNativeNuxStampImagePaths()
+    .then((stampImagePaths) => {
+      cachedNativeNuxStampImagePaths = stampImagePaths
+      return stampImagePaths
+    })
+    .finally(() => {
+      pendingNativeNuxStampImagePaths = null
+    })
+  return pendingNativeNuxStampImagePaths
+}
+
 function hydrateNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
-  void resolveNativeNuxStampImagePaths().then((stampImagePaths) => {
+  void loadNativeNuxStampImagePaths().then((stampImagePaths) => {
     if (!stampImagePaths) return
     bridge.updateNuxWindow({
       assets: stampImagePaths,
@@ -2167,11 +2218,15 @@ function hydrateNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
 }
 
 async function rerollNativeNuxStamp(bridge: MacNativeSettingsBridge, excludeId?: string): Promise<void> {
-  const stampImagePaths = await resolveNativeNuxStampImagePaths({ excludeId })
+  const stampImagePaths = await resolveNativeNuxStampImagePaths({
+    excludeId,
+    excludeOwnerTag: cachedNativeNuxStampImagePaths?.stampOwnerTag,
+  })
   if (!stampImagePaths) {
     console.warn('[browser-shell:nux] reroll stamp unavailable')
     return
   }
+  cachedNativeNuxStampImagePaths = stampImagePaths
 
   const updated = bridge.updateNuxWindow({
     phase: 'stamp',
@@ -2249,6 +2304,10 @@ function nativeNuxFirstName(session: BrowserShellWorkOSAuthSession): string {
   return displayName.split(/\s+/)[0]?.trim() || 'there'
 }
 
+function nativeNuxLastName(session: BrowserShellWorkOSAuthSession): string {
+  return session.user?.lastName?.trim() || ''
+}
+
 function getNativeNuxPasswordAuthErrorMessage(
   result: BrowserShellWorkOSAuthPasswordResult,
   mode: 'signup' | 'signin',
@@ -2290,6 +2349,7 @@ function showNativeNuxWelcomeAfterAuth(
   const updated = bridge.updateNuxWindow({
     phase: 'welcome',
     firstName: nativeNuxFirstName(session),
+    lastName: nativeNuxLastName(session),
     busy: false,
   })
   if (updated) {
@@ -2883,6 +2943,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       assets: nativeNuxAssets(),
     })
     if (updated) bridge.focusNuxWindow()
+    hydrateNativeNuxStamp(bridge)
     return
   }
 
@@ -2891,7 +2952,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 }
 
-function replayNuxFromDevMenu(section: DevNuxReplaySection = 'splash'): void {
+function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
   const bridge = createMacNativeSettingsBridge()
   const opened = bridge.showNuxWindow(
     {
@@ -2918,6 +2979,12 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection = 'splash'): void {
   if (section === 'import') {
     void handleNativeNuxAction({ type: 'start-import' })
   }
+}
+
+function unboxNuxFromDevMenu(): void {
+  const bridge = createMacNativeSettingsBridge()
+  bridge.closeNuxWindow()
+  replayNuxFromDevMenu('splash')
 }
 
 async function playStartupNativeNux(): Promise<boolean> {
@@ -3044,6 +3111,7 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      unboxNux: unboxNuxFromDevMenu,
       replayNux: replayNuxFromDevMenu,
     },
   })

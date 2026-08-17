@@ -9,14 +9,14 @@
   [view addSubview:badge];
 
   NSTextField* numberLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%lu", (unsigned long)index]];
-  numberLabel.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightBold];
+  numberLabel.font = SolNuxSansFont(11.0, NSFontWeightBold);
   numberLabel.textColor = NSColor.whiteColor;
   numberLabel.alignment = NSTextAlignmentCenter;
   numberLabel.frame = NSMakeRect(0.0, 1.0, 18.0, 15.0);
   [badge addSubview:numberLabel];
 
   NSTextField* stepLabel = [NSTextField labelWithString:text];
-  stepLabel.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightRegular];
+  stepLabel.font = SolNuxSansFont(14.5, NSFontWeightRegular);
   stepLabel.textColor = HexColor(0x6C6C70);
   stepLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   stepLabel.frame = NSMakeRect(30.0, y - 1.0, 430.0, 23.0);
@@ -36,7 +36,7 @@
 
   NSString* introText = [NSString stringWithFormat:@"Open Safari, export your browsing data, and bring passwords, history, and bookmarks into %@.", self.targetAppName ?: @"Sol"];
   NSTextField* intro = [NSTextField wrappingLabelWithString:introText];
-  intro.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightRegular];
+  intro.font = SolNuxSansFont(16.0, NSFontWeightRegular);
   intro.textColor = BrowserImportLightSecondaryTextColor();
   intro.preferredMaxLayoutWidth = 438.0;
   intro.frame = NSMakeRect(35.0, 112.0, 438.0, 56.0);
@@ -71,7 +71,7 @@
 
   NSButton* cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(safariCancel:)];
   cancelButton.bordered = NO;
-  cancelButton.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
+  cancelButton.font = SolNuxSansFont(13.0, NSFontWeightMedium);
   cancelButton.wantsLayer = YES;
   cancelButton.layer.cornerRadius = 9.0;
   cancelButton.layer.backgroundColor = HexColor(0xE8E8EA).CGColor;
@@ -81,7 +81,7 @@
 
   NSButton* chooseButton = [NSButton buttonWithTitle:@"Choose File... ↩" target:self action:@selector(safariChooseArchive:)];
   chooseButton.bordered = NO;
-  chooseButton.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold];
+  chooseButton.font = SolNuxSansFont(14.5, NSFontWeightSemibold);
   chooseButton.wantsLayer = YES;
   chooseButton.layer.cornerRadius = 8.0;
   chooseButton.layer.backgroundColor = HexColor(0x242424).CGColor;
@@ -174,7 +174,7 @@
   [card addSubview:symbolView];
 
   NSTextField* labelField = [NSTextField labelWithString:label];
-  labelField.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+  labelField.font = SolNuxSansFont(15, NSFontWeightSemibold);
   labelField.textColor = BrowserImportLightPrimaryTextColor();
   labelField.lineBreakMode = NSLineBreakByTruncatingTail;
   labelField.frame = NSMakeRect(20, 56, frame.size.width - 40, 22);
@@ -261,7 +261,7 @@
   [self.importContent addSubview:spinner];
 
   NSTextField* status = [NSTextField labelWithString:@"Importing..."];
-  status.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+  status.font = SolNuxSansFont(16, NSFontWeightMedium);
   status.textColor = BrowserImportLightSecondaryTextColor();
   status.frame = NSMakeRect(78, 130, 180, 22);
   [self.importContent addSubview:status];

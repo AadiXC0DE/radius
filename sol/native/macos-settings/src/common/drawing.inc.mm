@@ -167,6 +167,8 @@ static const CGFloat kImportFlowPhaseStep = 0.034;
 static const CGFloat kImportFlowFrameRate = 30.0;
 static const CGFloat kImportFlowMaximumDotRadius = 4.8;
 static const CGFloat kImportFlowBadgeForegroundOpacity = 0.30;
+static const CGFloat kImportFlowDesignWidth = 380.0;
+static const CGFloat kImportFlowDesignHeight = 544.0;
 
 static CGFloat ImportFlowCycleDuration(void) {
   return 1.0 / (kImportFlowFrameRate * kImportFlowPhaseStep);
