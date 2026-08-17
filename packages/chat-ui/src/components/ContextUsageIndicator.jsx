@@ -71,7 +71,7 @@ export function ContextUsageIndicatorMini({ contextState, className = '', }) {
         <div className="text-neutral-500 dark:text-neutral-400">{isEstimated ? 'Estimated context window:' : 'Context window:'}</div>
         <div className="text-neutral-500 dark:text-neutral-400">{percentageUsed.toFixed(0)}% full</div>
         <div>{tokenPrefix}{formatTokens(tokensUsed)} / {formatTokens(tokenLimit)} tokens used</div>
-        <div className="mt-2 font-medium">Sol automatically compacts its context</div>
+        <div className="mt-2 font-medium">Radius automatically compacts its context</div>
       </div>
     </div>);
 }

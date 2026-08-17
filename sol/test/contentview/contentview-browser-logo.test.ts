@@ -9,7 +9,7 @@ function readSource(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
-test('contentview defaults Chromium-owned browser UI to the Sol logomark logo', () => {
+test('contentview defaults Chromium-owned browser UI to the Radius logomark logo', () => {
   const source = readSource('src/renderer/features/contentview/components/content-viewport.tsx')
   const brandingSource = readSource('src/renderer/shared/browser-branding.ts')
   const tabManagerSource = readSource('src/renderer/features/tabs/runtime/tab-manager.ts')

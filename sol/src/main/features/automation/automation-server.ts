@@ -184,7 +184,7 @@ async function handleRequest(socket: Socket, request: SolAutomationRequest): Pro
       writeResponse(socket, {
         id: request.id,
         ok: false,
-        error: automationError('PROTOCOL_INCOMPATIBLE', 'The CLI and Sol app have no compatible automation protocol', {
+        error: automationError('PROTOCOL_INCOMPATIBLE', 'The CLI and Radius app have no compatible automation protocol', {
           appProtocol: { min: SOL_AUTOMATION_PROTOCOL_MIN, max: SOL_AUTOMATION_PROTOCOL_MAX },
           clientProtocol: { min: requestedMin, max: requestedMax },
         }),
@@ -255,7 +255,7 @@ function acceptConnection(socket: Socket): void {
 }
 
 export async function startSolAutomationServer(): Promise<SolAutomationInstanceDescriptor> {
-  if (server) throw new Error('Sol automation server is already running')
+  if (server) throw new Error('Radius automation server is already running')
   token = randomBytes(32).toString('base64url')
   instanceId = randomUUID()
   endpoint = socketEndpoint()
@@ -302,7 +302,7 @@ export async function startSolAutomationServer(): Promise<SolAutomationInstanceD
 export function stopSolAutomationServer(): void {
   for (const pending of pendingRendererRequests.values()) {
     clearTimeout(pending.timer)
-    pending.reject(new Error('Sol automation server stopped'))
+    pending.reject(new Error('Radius automation server stopped'))
   }
   pendingRendererRequests.clear()
   subscribers.clear()

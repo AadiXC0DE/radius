@@ -59,7 +59,7 @@ export type RenderOpenInEditor = (filePath: string, options?: {
   children?: React.ReactNode
 }) => React.ReactNode
 
-/** Sol-specific (desktop only) view renderers. */
+/** Radius-specific (desktop only) view renderers. */
 export interface InspectorToolRenderers {
   isNavigateTool?(toolName?: string): boolean
   isVisualTool?(toolName?: string): boolean
@@ -126,7 +126,7 @@ export interface ToolHostContextValue {
   fileLinkFromMarkdownHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
   /** Opens a normalized markdown file link through the host's tab router. */
   openMarkdownFileHref?: (href: string) => boolean
-  /** Sol-specific view overrides (desktop only). */
+  /** Radius-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */
   compactMarkdownComponents?: Partial<Components>

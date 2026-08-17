@@ -124,7 +124,7 @@ async function waitForTarget(cdpPort, predicate, timeoutMs) {
     }
     await sleep(500)
   }
-  throw new Error(`Timed out waiting for Sol host target. Saw: ${lastTargets.map((target) => target.url).join(', ')}`)
+  throw new Error(`Timed out waiting for Radius host target. Saw: ${lastTargets.map((target) => target.url).join(', ')}`)
 }
 
 class CdpClient {
@@ -220,7 +220,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       { scheme: 'sol', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
       { scheme: 'browser-shell', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
     ]),
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -865,7 +865,7 @@ test('pinned tab drag handoff never flashes, snaps back, or diverges from TabStr
     hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
     await hostClient.send('Runtime.enable')
     await hostClient.send('Page.enable')
-    await waitFor(hostClient, 'Boolean(window.__browserShellBenchmark && window.webContents)', 'Sol tab bridge')
+    await waitFor(hostClient, 'Boolean(window.__browserShellBenchmark && window.webContents)', 'Radius tab bridge')
 
     const labels = [
       'Pinned A',

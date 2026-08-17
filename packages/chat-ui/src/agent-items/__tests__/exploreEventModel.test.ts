@@ -127,7 +127,7 @@ describe('explore event model', () => {
         args: {
           server: 'computer_use',
           name: 'get_app_state',
-          app: 'Sol',
+          app: 'Radius',
         },
       },
       tool: {
@@ -300,7 +300,7 @@ describe('explore event model', () => {
     })).toBe('Navigating to x.com')
   })
 
-  it('labels Sol core chat extension targets by title instead of extension id', () => {
+  it('labels Radius core chat extension targets by title instead of extension id', () => {
     const item = tool({
       callId: 'browser-run-chat',
       toolName: 'browser_run',

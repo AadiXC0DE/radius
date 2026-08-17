@@ -112,7 +112,7 @@ export type BrowserShellProfileRecord = {
   allowChromeWebUI?: boolean
   passwordSavePromptsEnabled?: boolean
   /**
-   * Runtime-only effective New Tab Page override. Sol computes this from
+   * Runtime-only effective New Tab Page override. Radius computes this from
    * enabled extensions for the active profile and does not persist it.
    */
   newtabOverride?: BrowserShellExtensionNewtabOverrideState

@@ -57,7 +57,7 @@ export function BrowserShellToolHostProvider({
     return window.browserShell?.chatPermissionReply?.(payload)
       ?? Promise.resolve({
         ok: false as const,
-        error: 'The Sol host is unavailable. Please try again.',
+        error: 'The Radius host is unavailable. Please try again.',
       })
   }, [])
 

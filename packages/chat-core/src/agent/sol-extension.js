@@ -17,16 +17,16 @@ export function defineSolExtensionManifest(extension) {
 }
 export function assertSolExtensionManifest(manifest) {
     if (manifest.protocol !== SOL_EXTENSION_PROTOCOL) {
-        throw new Error(`Unsupported Sol extension protocol: ${String(manifest.protocol)}`);
+        throw new Error(`Unsupported Radius extension protocol: ${String(manifest.protocol)}`);
     }
     if (manifest.apiVersion !== SOL_EXTENSION_API_VERSION) {
-        throw new Error(`Unsupported Sol extension apiVersion: ${String(manifest.apiVersion)}`);
+        throw new Error(`Unsupported Radius extension apiVersion: ${String(manifest.apiVersion)}`);
     }
     if (!manifest.id.trim()) {
-        throw new Error('Sol extension id is required');
+        throw new Error('Radius extension id is required');
     }
     if (!manifest.name.trim()) {
-        throw new Error('Sol extension name is required');
+        throw new Error('Radius extension name is required');
     }
 }
 export function hasSolPiExtension(manifest) {
@@ -81,5 +81,5 @@ export function hasSolExtensionPermission(manifest, permission) {
 export function assertSolExtensionPermission(manifest, permission) {
     if (hasSolExtensionPermission(manifest, permission))
         return;
-    throw new Error(`Sol extension ${manifest.id} has not declared permission: ${permission}`);
+    throw new Error(`Radius extension ${manifest.id} has not declared permission: ${permission}`);
 }

@@ -146,7 +146,7 @@ function resolveExternalProcessCommand(
 
   if (rawCommand === 'sol-agent-harness-worker') {
     if (!runtime) {
-      throw new Error('Sol bundled harness worker requires a Node runtime command.')
+      throw new Error('Radius bundled harness worker requires a Node runtime command.')
     }
     const workerArgs = rawArgs.length > 0
       ? rawArgs.map((arg) => substituteProcessToken(arg, descriptor))

@@ -14,7 +14,7 @@ export interface ClaudeCodeBinaryResolutionRuntime {
 
 /**
  * The `@anthropic-ai/claude-agent-sdk-<slug>` optional dependency that ships the
- * native `claude` CLI binary for the given platform/arch. Sol prefers glibc on
+ * native `claude` CLI binary for the given platform/arch. Radius prefers glibc on
  * Linux to match the Electron runtime.
  */
 export function claudeCodePlatformSlug(platform: NodeJS.Platform, arch: string): string | null {
@@ -75,7 +75,7 @@ function devResourceRoots(runtime: ClaudeCodeBinaryResolutionRuntime): string[] 
   ])
 }
 
-/** Candidate paths for a Sol-staged copy of the native `claude` binary. */
+/** Candidate paths for a Radius-staged copy of the native `claude` binary. */
 export function getStagedClaudeCodeCandidatePaths(
   runtime: ClaudeCodeBinaryResolutionRuntime = {},
 ): string[] {
@@ -96,7 +96,7 @@ export function getStagedClaudeCodeCandidatePaths(
 
 /**
  * Resolve the native `claude` CLI binary shipped by the Claude Agent SDK. Prefers
- * a Sol-staged copy (packaged app / `pnpm stage:claude-code-runtime`), then falls
+ * a Radius-staged copy (packaged app / `pnpm stage:claude-code-runtime`), then falls
  * back to the installed `@anthropic-ai/claude-agent-sdk-<slug>` package (dev).
  */
 export function resolveBundledClaudeCodePath(
@@ -127,6 +127,6 @@ export function requireClaudeCodeExecutable(
   const command = resolveBundledClaudeCodePath(runtime)
   if (command) return command
   throw new Error(
-    'Bundled Claude Code CLI binary was not found. Expected Sol to stage or ship it under resources/claude-code. In dev, run `pnpm stage:claude-code-runtime` from sol/, or reinstall dependencies.',
+    'Bundled Claude Code CLI binary was not found. Expected Radius to stage or ship it under resources/claude-code. In dev, run `pnpm stage:claude-code-runtime` from sol/, or reinstall dependencies.',
   )
 }

@@ -41,7 +41,7 @@ const WATCH_DEBOUNCE_MS = 150
 const SETTINGS_FILE_HEADER = `"$schema" = "${PROJECT_SETTINGS_SCHEMA_URL}"
 version = ${SETTINGS_VERSION}`
 
-const SHARED_SETTINGS_TEMPLATE = `# Shared project settings for Sol.
+const SHARED_SETTINGS_TEMPLATE = `# Shared project settings for Radius.
 # Keep machine-specific values and secrets in .sol/settings.local.toml.
 ${SETTINGS_FILE_HEADER}
 

@@ -40,9 +40,9 @@ export function createBrowserHarnessToolDefinitions(
     {
       name: 'browser_observe',
       description:
-        'Observe the active Sol browser tab: normalized tab identity, URL/title, controls, focus, dialogs/popovers/toasts, bounded text, optional screenshot image, and optional visible DOM. Input values and hidden values are never returned.',
+        'Observe the active Radius browser tab: normalized tab identity, URL/title, controls, focus, dialogs/popovers/toasts, bounded text, optional screenshot image, and optional visible DOM. Input values and hidden values are never returned.',
       promptSnippet:
-        'browser_observe: observe the active Sol browser tab; optionally pass { visibleDom: true } when node ids or bounding boxes are needed.',
+        'browser_observe: observe the active Radius browser tab; optionally pass { visibleDom: true } when node ids or bounding boxes are needed.',
       promptGuidelines: [
         'Use browser_observe when you need a fresh semantic/pixel state snapshot; most inspection and action loops should use browser_run with tab.observe(), tab.screenshot(), or tab.visibleDom().',
         'Pass visibleDom: true only when you need node ids or viewport CSS-pixel boxes.',
@@ -55,11 +55,11 @@ export function createBrowserHarnessToolDefinitions(
     {
       name: 'browser_navigate',
       description:
-        'Navigate the agent-selected Sol browser target to an absolute URL, selecting a persistent agent browser target. When starting from the full-screen chat page with no existing browser target, this opens and selects a background agent tab in a non-pinned task-titled group and keeps the chat full-screen; existing tabs keep their current tab and group layout.',
+        'Navigate the agent-selected Radius browser target to an absolute URL, selecting a persistent agent browser target. When starting from the full-screen chat page with no existing browser target, this opens and selects a background agent tab in a non-pinned task-titled group and keeps the chat full-screen; existing tabs keep their current tab and group layout.',
       promptSnippet:
-        'browser_navigate: navigate the agent-selected Sol browser target to a URL; include groupTitle only when this may need to create a new background agent tab. The selected target persists across turns.',
+        'browser_navigate: navigate the agent-selected Radius browser target to a URL; include groupTitle only when this may need to create a new background agent tab. The selected target persists across turns.',
       promptGuidelines: [
-        'When browser_navigate may open a new agent tab, provide groupTitle as a concise task title chosen for the user request; Sol uses it as a non-pinned tab group title only for that newly created agent tab.',
+        'When browser_navigate may open a new agent tab, provide groupTitle as a concise task title chosen for the user request; Radius uses it as a non-pinned tab group title only for that newly created agent tab.',
         'Do not use groupTitle to organize existing tabs: navigating, claiming, or acting on an existing user tab must preserve its current tab and group layout.',
         'Use browser_navigate for page navigation instead of calling CDP Page.navigate from browser_run.',
         'After browser_navigate completes, go directly to browser_run for page audits, route crawls, form summaries, or button inventories; reserve browser_observe for a quick sanity check.',
@@ -71,8 +71,8 @@ export function createBrowserHarnessToolDefinitions(
     },
     {
       name: 'browser_tabs',
-      description: 'List the current and open Sol browser tabs available in the current browser context.',
-      promptSnippet: 'browser_tabs: list current/open Sol browser tabs; use browser_claim_tab to claim an allowed existing tab.',
+      description: 'List the current and open Radius browser tabs available in the current browser context.',
+      promptSnippet: 'browser_tabs: list current/open Radius browser tabs; use browser_claim_tab to claim an allowed existing tab.',
       parameters: BrowserTabsParams,
       prepareArguments: () => ({}),
       execute: async () => executeBrowserHarnessTool('browser_tabs', {}),
@@ -80,12 +80,12 @@ export function createBrowserHarnessToolDefinitions(
     {
       name: 'browser_claim_tab',
       description:
-        'Select an allowed existing Sol browser tab from browser_tabs, or a harness target from targetDelta.opened, as the agent-controlled browser target without focusing the UI tab.',
+        'Select an allowed existing Radius browser tab from browser_tabs, or a harness target from targetDelta.opened, as the agent-controlled browser target without focusing the UI tab.',
       promptSnippet:
-        'browser_claim_tab: select an allowed existing Sol browser tab by tabId/browserTabId, targetId, or exact URL for agent control; it does not focus the user-visible tab and cannot claim the chat page.',
+        'browser_claim_tab: select an allowed existing Radius browser tab by tabId/browserTabId, targetId, or exact URL for agent control; it does not focus the user-visible tab and cannot claim the chat page.',
       promptGuidelines: [
-        'Use browserTabId for user-visible Sol tabs; use targetId/targetWebContentsId only as verified harness target handles returned in observations, targetDelta, or Agent Tabs responses.',
-        'Always release each tab under agent control at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId, closeOwned: false }) before yielding back to the user, including newly opened task-group tabs, so Sol unclaims the tab and stops its claimed-tab indicator without closing it.',
+        'Use browserTabId for user-visible Radius tabs; use targetId/targetWebContentsId only as verified harness target handles returned in observations, targetDelta, or Agent Tabs responses.',
+        'Always release each tab under agent control at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId, closeOwned: false }) before yielding back to the user, including newly opened task-group tabs, so Radius unclaims the tab and stops its claimed-tab indicator without closing it.',
         'Do not call browser_claim_tab after browser.tabs.open(...); open already selects the new background agent tab for subsequent browser harness calls.',
         'browser_claim_tab cannot claim a chat-page tab; use browser_navigate or browser.tabs.open({ background: true, groupTitle }) to create an agent browser target first.',
       ],
@@ -96,7 +96,7 @@ export function createBrowserHarnessToolDefinitions(
     {
       name: 'browser_run',
       description:
-        'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators, mouse, and waits; tab.storage.indexedDB exposes bounded current-origin IndexedDB helpers; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
+        'Run JavaScript in a persistent Radius browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Radius browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators, mouse, and waits; tab.storage.indexedDB exposes bounded current-origin IndexedDB helpers; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
       promptSnippet:
         'browser_run: execute a persistent JavaScript cell with browser, tab, tab.solwright, tab.inspectRoutes, tab.playwright, tab.storage, page, helpers, context, sleep, fetch, and cdp. Use globalThis.* for state across calls and return the value you want to inspect.',
       promptGuidelines: [
@@ -105,7 +105,7 @@ export function createBrowserHarnessToolDefinitions(
         'Use tab.solwright.getByRole/getByText/getByLabel/locator as the default interaction layer; its terminal actions are backed by the browser transport instead of ad hoc page strings.',
         'Use tab.solwright.observe() or tab.solwright.controls() for the same semantic observation returned by browser_observe without a new tool call.',
         'For Headless UI/Radix/shadcn-style combobox/listbox/menu flows, try await tab.solwright.selectOption({ control: /label/i, option: /name/i }) before coordinate clicks or custom DOM probing.',
-        'Use await browser.tabs.open({ url, background: true, groupTitle }) only when you need to open a new inactive real Sol tab; Sol places that new tab in a non-pinned group titled for the task and selects it as the browser target without focusing the UI.',
+        'Use await browser.tabs.open({ url, background: true, groupTitle }) only when you need to open a new inactive real Radius tab; Radius places that new tab in a non-pinned group titled for the task and selects it as the browser target without focusing the UI.',
         'When you are navigating or acting on an existing current/claimed tab, do not open a new tab or provide groupTitle; existing tabs stay in their current tab and group layout.',
         'Use browser.tabs.claim({ tabId|browserTabId|targetId|url }) only for existing user tabs or popups you did not just open; claim selects the agent target but does not focus or regroup the UI tab. Use browser.tabs.focus(...) only when the user explicitly wants the tab brought to the foreground.',
         'Always release each tab under agent control at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId, closeOwned: false }) before yielding back to the user, including newly opened task-group tabs, so the tab is unclaimed and its claimed-tab indicator stops without closing it.',

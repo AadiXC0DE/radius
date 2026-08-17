@@ -1,6 +1,6 @@
 import solLogomark from '@inspector/brand/assets/logos/logomark.png?inline'
 
-const DEFAULT_SOL_BROWSER_NAME = 'Sol'
+const DEFAULT_SOL_BROWSER_NAME = 'Radius'
 
 export const SOL_DEFAULT_BROWSER_NAME = DEFAULT_SOL_BROWSER_NAME
 export const SOL_DEFAULT_BROWSER_LOGO = solLogomark

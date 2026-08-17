@@ -383,7 +383,7 @@ test('SQLite chat history truncates oversized message strings as valid JSON', as
   })
 })
 
-test('default agent chat DB path lives under the Sol browser durable state root', async () => {
+test('default agent chat DB path lives under the Radius browser durable state root', async () => {
   const previous = process.env.SOL_BROWSER_HOME
   const dir = await mkdtemp(join(tmpdir(), 'sol-chat-home-'))
   try {

@@ -139,7 +139,7 @@ const viewportSource = readFileSync(
   'utf8',
 )
 
-test('Sol multitab benchmark bridge is gated behind the test bridge flag', () => {
+test('Radius multitab benchmark bridge is gated behind the test bridge flag', () => {
   assert.match(tabsContextSource, /window\.browserShell\.isTestBridgeEnabled/)
   assert.match(tabsContextSource, /window\.__browserShellBenchmark = bridge/)
   assert.match(tabsContextSource, /delete window\.__browserShellBenchmark/)
@@ -181,7 +181,7 @@ test('Sol multitab benchmark bridge is gated behind the test bridge flag', () =>
   assert.match(tabsContextRuntimeSource, /delete window\.__browserShellBenchmark/)
 })
 
-test('Sol multitab benchmark bridge has a typed global contract', () => {
+test('Radius multitab benchmark bridge has a typed global contract', () => {
   assert.match(globalsSource, /interface BrowserShellBenchmarkBridge/)
   assert.match(globalsSource, /openTabSet/)
   assert.match(globalsSource, /permissionPolicy\?: 'default' \| 'block'/)
@@ -447,7 +447,7 @@ test('active tab switching batches renderer-shell state updates', () => {
   assert.match(benchmarkSource, /diagnostics = await runInPageSwitchLoop\(hostClient, sequence, args\)/)
 })
 
-test('Sol multitab benchmark enforces explicit performance budgets', () => {
+test('Radius multitab benchmark enforces explicit performance budgets', () => {
   const budgetScript = packageJson.scripts['benchmark:sol-multitab:budgets'] ?? ''
   const stressScript = packageJson.scripts['benchmark:sol-multitab:stress'] ?? ''
   assert.match(budgetScript, /--workload deterministic/)

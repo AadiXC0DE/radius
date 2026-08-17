@@ -9,14 +9,14 @@ function readSource(relativePath) {
   return readFileSync(join(root, relativePath), 'utf8')
 }
 
-test('default-browser URL handoff opens incoming http URLs as Sol tabs', () => {
+test('default-browser URL handoff opens incoming http URLs as Radius tabs', () => {
   const mainSource = readSource('src/main/index.ts')
   const defaultBrowserSource = readSource('src/main/features/default-browser/default-browser.ts')
 
   assert.match(
     mainSource,
     /app\.on\('open-url',\s*\(event,\s*url\)\s*=>/,
-    'macOS default-browser URLs should be handled while Sol is already running',
+    'macOS default-browser URLs should be handled while Radius is already running',
   )
   assert.match(
     mainSource,

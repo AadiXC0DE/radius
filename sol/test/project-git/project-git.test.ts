@@ -230,7 +230,7 @@ test('checkoutProjectBranch can stash dirty work before switching branch', async
       assert.equal(response.currentBranch, 'feature')
       assert.equal(response.dirtyFileCount, 0)
       assert.equal(typeof response.stashRef, 'string')
-      assert.match(gitOutput(repo, ['stash', 'list']), /Stashed Sol branch checkout changes/)
+      assert.match(gitOutput(repo, ['stash', 'list']), /Stashed Radius branch checkout changes/)
     }
   } finally {
     rmSync(repo, { recursive: true, force: true })
@@ -240,7 +240,7 @@ test('checkoutProjectBranch can stash dirty work before switching branch', async
 function createCheckoutConflictRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), 'sol-project-git-'))
   git(repo, ['init', '-b', 'main'])
-  git(repo, ['config', 'user.name', 'Sol Test'])
+  git(repo, ['config', 'user.name', 'Radius Test'])
   git(repo, ['config', 'user.email', 'sol-test@example.com'])
   writeFileSync(join(repo, 'file.txt'), 'main\n')
   git(repo, ['add', 'file.txt'])
@@ -256,7 +256,7 @@ function createCheckoutConflictRepo(): string {
 function createUntrackedCheckoutConflictRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), 'sol-project-git-untracked-'))
   git(repo, ['init', '-b', 'main'])
-  git(repo, ['config', 'user.name', 'Sol Test'])
+  git(repo, ['config', 'user.name', 'Radius Test'])
   git(repo, ['config', 'user.email', 'sol-test@example.com'])
   writeFileSync(join(repo, 'base.txt'), 'main\n')
   git(repo, ['add', 'base.txt'])
@@ -273,7 +273,7 @@ function createUntrackedCheckoutConflictRepo(): string {
 function createBranchDiffRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), 'sol-project-git-diff-'))
   git(repo, ['init', '-b', 'main'])
-  git(repo, ['config', 'user.name', 'Sol Test'])
+  git(repo, ['config', 'user.name', 'Radius Test'])
   git(repo, ['config', 'user.email', 'sol-test@example.com'])
   writeFileSync(join(repo, 'file.txt'), 'main\n')
   git(repo, ['add', 'file.txt'])
@@ -290,7 +290,7 @@ function createScopedBranchDiffRepo(): { repo: string; project: string } {
   const project = join(repo, 'attached')
   mkdirSync(project, { recursive: true })
   git(repo, ['init', '-b', 'main'])
-  git(repo, ['config', 'user.name', 'Sol Test'])
+  git(repo, ['config', 'user.name', 'Radius Test'])
   git(repo, ['config', 'user.email', 'sol-test@example.com'])
   writeFileSync(join(project, 'app.txt'), 'main\n')
   writeFileSync(join(repo, 'outside.txt'), 'main\n')

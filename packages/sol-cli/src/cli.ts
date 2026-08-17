@@ -176,7 +176,12 @@ function human(value: unknown): string {
 
 async function launchSol(): Promise<void> {
   if (process.platform === 'darwin') {
-    await execFileAsync('open', ['-a', 'Sol'])
+    try {
+      await execFileAsync('open', ['-a', 'Radius'])
+    } catch {
+      // Older desktop releases still use the previous bundle display name.
+      await execFileAsync('open', ['-a', 'Sol'])
+    }
     return
   }
   throw new SolCliError('SOL_NOT_RUNNING', 'Automatic launch is currently supported only on macOS')
@@ -203,7 +208,7 @@ async function main(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 100))
       try { instance = selectInstance(parsed.instance); break } catch { /* keep waiting */ }
     }
-    if (!instance) throw new SolCliError('SOL_NOT_RUNNING', 'Sol did not become ready')
+    if (!instance) throw new SolCliError('SOL_NOT_RUNNING', 'Radius did not become ready')
   }
   if (parsed.command.verb === 'subscribe') {
     await subscribeInstance(instance, parsed.command.options ?? {}, (event) => {
@@ -218,7 +223,7 @@ async function main(): Promise<void> {
   }, parsed.timeoutMs) as SolAutomationHandshake
   const capability = capabilityFor(parsed.command)
   if (capability && handshake.capabilities[capability] === undefined) {
-    throw new SolCliError('CAPABILITY_UNAVAILABLE', `The connected Sol app does not support ${capability}`)
+    throw new SolCliError('CAPABILITY_UNAVAILABLE', `The connected Radius app does not support ${capability}`)
   }
   const commandValue = await requestInstance(instance, 'command', { command: parsed.command }, parsed.timeoutMs)
   const value = parsed.command.resource === 'app' && parsed.command.verb === 'doctor'

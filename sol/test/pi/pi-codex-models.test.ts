@@ -37,7 +37,7 @@ import {
   PI_CODEX_SPEED_OPTIONS,
 } from '../../src/shared/pi/codex-runtime-settings.ts'
 
-test('Sol ChatGPT Codex dropdown mirrors Pi openai-codex models', () => {
+test('Radius ChatGPT Codex dropdown mirrors Pi openai-codex models', () => {
   const piModels = getModels('openai-codex')
   const piModelIds = new Set(piModels.map((model) => model.id))
   const solCodexModels = PI_CODEX_MODELS.filter((model) => (

@@ -219,7 +219,7 @@ test('Opus 5 model identifiers declare the one-million-token context window', as
   assert.match(source, /'claude-code\/opus-5': 1_000_000/)
 })
 
-test('API key setup writes a Sol-owned credentials file and reports connected', async () => {
+test('API key setup writes a Radius-owned credentials file and reports connected', async () => {
   const claudeHome = await mkdtemp(join(tmpdir(), 'sol-claude-user-config-'))
   const env = { BROWSER_SHELL_USER_CLAUDE_HOME: claudeHome } as NodeJS.ProcessEnv
   const savedPath = await saveUserClaudeCodeApiKey('  sk-ant-test-key  ', env)
@@ -233,7 +233,7 @@ test('API key setup writes a Sol-owned credentials file and reports connected', 
   assert.equal(status.credentialType, 'api-key')
 })
 
-test('Claude Code env only injects Sol-saved API keys for the API key lane', async () => {
+test('Claude Code env only injects Radius-saved API keys for the API key lane', async () => {
   const claudeHome = await mkdtemp(join(tmpdir(), 'sol-claude-env-'))
   const env = { BROWSER_SHELL_USER_CLAUDE_HOME: claudeHome } as NodeJS.ProcessEnv
   await saveUserClaudeCodeApiKey('  sk-ant-lane-key  ', env)

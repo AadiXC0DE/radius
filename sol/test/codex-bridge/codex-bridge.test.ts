@@ -135,7 +135,7 @@ function useProcessResourcesPath(resourcesPath: string): () => void {
 }
 
 test('codex app-server command resolves staged package and dev resources, never ambient user Codex', () => {
-  const resourcesPath = '/Applications/Sol.app/Contents/Resources'
+  const resourcesPath = '/Applications/Radius.app/Contents/Resources'
   const bundledPath = join(
     resourcesPath,
     'codex',
@@ -838,7 +838,7 @@ test('codex dynamic tools report unsupported and plan-mode calls as failed tool 
     planMode: false,
   }), {
     success: false,
-    contentItems: [{ type: 'inputText', text: 'Unsupported Sol browser tool: missing_tool' }],
+    contentItems: [{ type: 'inputText', text: 'Unsupported Radius browser tool: missing_tool' }],
   })
 
   assert.deepEqual(await handleCodexDynamicToolCall({
@@ -849,12 +849,12 @@ test('codex dynamic tools report unsupported and plan-mode calls as failed tool 
     success: false,
     contentItems: [{
       type: 'inputText',
-      text: 'Plan mode: Sol browser harness tools are disabled. Switch to agent mode to operate the browser.',
+      text: 'Plan mode: Radius browser harness tools are disabled. Switch to agent mode to operate the browser.',
     }],
   })
 })
 
-test('codex structured user input uses Sol question cards and native answer ids', async () => {
+test('codex structured user input uses Radius question cards and native answer ids', async () => {
   const events: Array<{ kind: string; payload?: Record<string, unknown> }> = []
   const pending = handleCodexUserInputRequest({
     params: {
@@ -963,7 +963,7 @@ test('codex structured user input honors native auto-resolution deadlines', asyn
   assert.deepEqual(eventKinds, ['permission.requested', 'permission.expired'])
 })
 
-test('codex app-server notifications normalize directly to canonical Sol events', () => {
+test('codex app-server notifications normalize directly to canonical Radius events', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-test')
 
   assert.deepEqual(normalizer.normalize({
@@ -1234,7 +1234,7 @@ test('codex app-server citation markers are hidden across streamed deltas and co
   )
 })
 
-test('codex bridge runner emits canonical Sol events without the legacy Codex adapter', async () => {
+test('codex bridge runner emits canonical Radius events without the legacy Codex adapter', async () => {
   const runnerSource = await readFile(CODEX_BRIDGE_RUNNER_PATH, 'utf8')
   assert.doesNotMatch(runnerSource, /CodexAgentAdapter/)
   assert.doesNotMatch(runnerSource, /sink\.emitEvent/)
@@ -1515,9 +1515,9 @@ test('codex runtime extension sends model overrides without provider config', ()
   assert.equal(config.thread.cwd, '/tmp/project')
   assert.equal(config.thread.approvalPolicy, 'on-request')
   assert.equal(config.thread.approvalsReviewer, 'user')
-  assert.equal(config.thread.serviceName, 'Sol Browser')
+  assert.equal(config.thread.serviceName, 'Radius Browser')
   assert.equal(config.turn.effort, 'medium')
-  assert.match(String(config.thread.developerInstructions), /Sol Browser hosts this Codex app-server session/)
+  assert.match(String(config.thread.developerInstructions), /Radius Browser hosts this Codex app-server session/)
   assert.equal('baseInstructions' in config.thread, false)
   assert.deepEqual(config.thread.runtimeWorkspaceRoots, ['/tmp/project'])
   assert.deepEqual(config.turn.collaborationMode, {
@@ -1891,7 +1891,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
       }
       if (message.method === 'account/login/start') {
         capture('account/login/start', message.params)
-        process.stdout.write(JSON.stringify({ id: message.id, error: { code: -32000, message: 'Sol must not log Codex in' } }) + '\\n')
+        process.stdout.write(JSON.stringify({ id: message.id, error: { code: -32000, message: 'Radius must not log Codex in' } }) + '\\n')
         return
       }
       if (message.method === 'thread/start') {
@@ -2003,7 +2003,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
       CODEX_ACCESS_TOKEN: null,
       OPENAI_BASE_URL: 'https://ambient.example.test/v1',
     })
-    assert.match(String(threadStart.developerInstructions), /Sol Browser hosts this Codex app-server session/)
+    assert.match(String(threadStart.developerInstructions), /Radius Browser hosts this Codex app-server session/)
     assert.equal('baseInstructions' in threadStart, false)
     assert.equal(threadStart.model, 'gpt-5.1-codex')
     assert.equal('modelProvider' in threadStart, false)

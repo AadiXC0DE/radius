@@ -26,9 +26,9 @@ test('system open command uses the platform file opener', () => {
     command: 'xdg-open',
     args: ['/tmp/config.toml'],
   })
-  assert.deepEqual(systemOpenCommandForPath('C:\\Users\\Sol\\config.toml', 'win32'), {
+  assert.deepEqual(systemOpenCommandForPath('C:\\Users\\Radius\\config.toml', 'win32'), {
     command: 'cmd',
-    args: ['/c', 'start', '', 'C:\\Users\\Sol\\config.toml'],
+    args: ['/c', 'start', '', 'C:\\Users\\Radius\\config.toml'],
   })
 })
 

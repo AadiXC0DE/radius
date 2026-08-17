@@ -68,7 +68,7 @@ async function writeSkillInSkillsDir(
     '---',
     `name: ${id}`,
     `description: ${description}`,
-    'author: Sol',
+    'author: Radius',
     '---',
     body,
     '',
@@ -105,12 +105,12 @@ test('browser-shell skills service loads enabled skill metadata', async () => {
   })
 })
 
-test('browser-shell skills service loads Sol and Codex skills and prefers Sol duplicates', async () => {
+test('browser-shell skills service loads Radius and Codex skills and prefers Radius duplicates', async () => {
   await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
     await writeSkillInSkillsDir(solSkillsDir, 'sol-skill')
     await writeSkillInSkillsDir(codexSkillsDir, 'codex-skill')
     await writeSkillInSkillsDir(codexSkillsDir, 'shared-skill', 'Codex duplicate.', 'codex duplicate description')
-    await writeSkillInSkillsDir(solSkillsDir, 'shared-skill', 'Sol duplicate.', 'sol duplicate description')
+    await writeSkillInSkillsDir(solSkillsDir, 'shared-skill', 'Radius duplicate.', 'sol duplicate description')
 
     const result = await loadEnabledSkills()
 
@@ -125,11 +125,11 @@ test('browser-shell skills service loads Sol and Codex skills and prefers Sol du
     )
     const full = await getSkill('shared-skill')
     assert.equal(full.success, true)
-    assert.match(full.content ?? '', /Sol duplicate\./)
+    assert.match(full.content ?? '', /Radius duplicate\./)
   })
 })
 
-test('browser-shell skills service ignores legacy Sol skills', async () => {
+test('browser-shell skills service ignores legacy Radius skills', async () => {
   await withTempSkills(async ({ root }) => {
     await writeSkillInSkillsDir(join(root, '.inspector', 'skills'), 'legacy-inspector-skill')
 
@@ -246,7 +246,7 @@ test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async
 
 test('browser-shell skills service preserves custom skills named like browser site skills', async () => {
   await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
-    await writeSkillInSkillsDir(solSkillsDir, 'github', 'Custom Sol GitHub skill.', 'custom Sol GitHub description')
+    await writeSkillInSkillsDir(solSkillsDir, 'github', 'Custom Radius GitHub skill.', 'custom Radius GitHub description')
     await writeSkillInSkillsDir(codexSkillsDir, 'figma', 'Custom Codex Figma skill.', 'custom Codex Figma description')
 
     const result = await loadEnabledSkills()
@@ -255,12 +255,12 @@ test('browser-shell skills service preserves custom skills named like browser si
     const figma = await getSkill('figma')
 
     assert.equal(result.success, true)
-    assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'github')?.description, 'custom Sol GitHub description')
+    assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'github')?.description, 'custom Radius GitHub description')
     assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'figma')?.description, 'custom Codex Figma description')
     assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'linear')?.source, 'sol-bundled')
     assert.equal(github.success, true)
     assert.equal(github.skill?.source, 'sol-user')
-    assert.match(github.content ?? '', /Custom Sol GitHub skill\./)
+    assert.match(github.content ?? '', /Custom Radius GitHub skill\./)
     assert.equal(figma.success, true)
     assert.equal(figma.skill?.source, 'codex')
     assert.match(figma.content ?? '', /Custom Codex Figma skill\./)
@@ -411,7 +411,7 @@ test('browser-shell skills service keeps bundled linear site skill available for
   })
 })
 
-test('browser-shell skills service seeds bundled Sol skills into the central Sol registry', async () => {
+test('browser-shell skills service seeds bundled Radius skills into the central Radius registry', async () => {
   await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
     await writeBundledSkillCopyInSkillsDir(solSkillsDir, 'figma')
     await writeBundledSkillCopyInSkillsDir(solSkillsDir, 'github')
@@ -468,6 +468,6 @@ test('browser-shell skills service returns full content for a skill', async () =
 
     assert.equal(result.success, true)
     assert.match(result.content ?? '', /Full skill instructions\./)
-    assert.equal(result.skill?.author, 'Sol')
+    assert.equal(result.skill?.author, 'Radius')
   })
 })

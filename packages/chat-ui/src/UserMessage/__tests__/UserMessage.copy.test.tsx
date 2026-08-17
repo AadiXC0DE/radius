@@ -233,7 +233,7 @@ describe('UserMessage copy button', () => {
           pageReferences={[{
             id: 'tab:2',
             path: 'browser-tab',
-            label: 'Sol Custom Functions',
+            label: 'Radius Custom Functions',
             url: 'https://docs.google.com/document/d/abc',
             favicon: 'data:image/png;base64,page',
           }]}
@@ -242,14 +242,14 @@ describe('UserMessage copy button', () => {
     })
 
     const pageCard = container.querySelector<HTMLElement>(
-      '[aria-label="Attached page Sol Custom Functions"]',
+      '[aria-label="Attached page Radius Custom Functions"]',
     )
     const bubble = container.querySelector<HTMLElement>('[data-chat-user-message-bubble="true"]')
 
     expect(pageCard).not.toBeNull()
-    expect(pageCard?.textContent).toContain('Sol Custom Functions')
+    expect(pageCard?.textContent).toContain('Radius Custom Functions')
     expect(bubble?.textContent).toContain('what is this')
-    expect(bubble?.textContent).not.toContain('Sol Custom Functions')
+    expect(bubble?.textContent).not.toContain('Radius Custom Functions')
   })
 
   it('expands stacked sent attachments with the see all button', async () => {

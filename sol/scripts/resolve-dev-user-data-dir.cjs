@@ -24,9 +24,9 @@ const profileName = `${repoName}-${repoHash}-slot${slot}`
 
 let baseDir
 if (process.platform === 'darwin') {
-  baseDir = path.join(homedir(), 'Library', 'Application Support', 'Sol Dev')
+  baseDir = path.join(homedir(), 'Library', 'Application Support', 'Radius Dev')
 } else if (process.platform === 'win32') {
-  baseDir = path.join(process.env.LOCALAPPDATA || path.join(homedir(), 'AppData', 'Local'), 'Sol Dev')
+  baseDir = path.join(process.env.LOCALAPPDATA || path.join(homedir(), 'AppData', 'Local'), 'Radius Dev')
 } else {
   baseDir = path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), '.config'), 'sol-dev')
 }

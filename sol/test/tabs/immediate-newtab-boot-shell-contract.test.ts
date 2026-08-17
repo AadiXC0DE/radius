@@ -105,7 +105,7 @@ test('renderer active newtab creates load the target immediately with no stamp',
   assert.doesNotMatch(source, /DEFERRED_NEWTAB_MATERIALIZE_DELAY_MS/)
 
   // Burst background tabs now use BrowserWindow.createBrowserTabs with
-  // lazyBrowserTabs; Sol no longer maintains a renderer about:blank path.
+  // lazyBrowserTabs; Radius no longer maintains a renderer about:blank path.
   assert.doesNotMatch(source, /const createBlankTabs = React\.useCallback/)
   assert.doesNotMatch(source, /metadataWithDeferredNewtab/)
   assert.doesNotMatch(source, /DEFERRED_NEWTAB_PLACEHOLDER_URL/)

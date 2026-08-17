@@ -52,7 +52,7 @@ function writeChromiumFaviconDb(profilePath: string, pageUrl: string, imageHex: 
   `])
 }
 
-test('profile extractor adapter maps packaged browser discovery into Sol contracts', () => {
+test('profile extractor adapter maps packaged browser discovery into Radius contracts', () => {
   const discovery: BrowserDiscoveryResult = {
     profiles: (['arc', 'dia', 'chrome', 'safari'] as const).map((browser) =>
       profileCandidate(browser, {
@@ -223,7 +223,7 @@ test('profile extractor adapter seeds imported tab favicons from source caches',
   ])
 })
 
-test('profile extractor adapter maps selected package profiles to Sol import inputs', () => {
+test('profile extractor adapter maps selected package profiles to Radius import inputs', () => {
   const arcProfile = profileCandidate('arc', {
     profileName: 'Quentin',
     userDataPath: '/Users/example/Arc/User Data',

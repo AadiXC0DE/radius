@@ -12,7 +12,7 @@ export interface ContentViewInternalPageInfo {
   allowedPageChannels: string[]
 }
 
-// Shape of `window.contentViewPage`, the bridge injected into Sol Core
+// Shape of `window.contentViewPage`, the bridge injected into Radius Core
 // extension surfaces before user scripts run.
 export interface ContentViewPageBridge {
   readonly info: ContentViewInternalPageInfo

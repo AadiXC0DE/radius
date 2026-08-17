@@ -314,7 +314,7 @@ test('address bar filters entity suggestions before showing native rows', () => 
   assert.match(source, /maxResults: NATIVE_OMNIBOX_RESULT_BATCH_SIZE/)
 })
 
-test('address bar renders generic search rows with the active Sol search provider', () => {
+test('address bar renders generic search rows with the active Radius search provider', () => {
   const source = readAddressBarSource()
 
   assert.match(source, /function isGenericSearchSuggestion/)

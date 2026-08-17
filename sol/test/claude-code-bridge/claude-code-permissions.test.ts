@@ -185,7 +185,7 @@ test('ExitPlanMode surfaces a blocking plan and resumes the same query after app
   await manager.closeAll()
 })
 
-test('ExitPlanMode preserves Sol auto-approve while returning Claude to default mode', async () => {
+test('ExitPlanMode preserves Radius auto-approve while returning Claude to default mode', async () => {
   const { manager, clients, capturedOptions } = promptingHarness()
   const human = recordingSink()
   const request = startRequest({

@@ -318,7 +318,7 @@
 }
 
 - (void)installArcSpacesViewInView:(FlippedView*)parentView targetAppName:(NSString*)targetAppName {
-  self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
+  self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Radius";
   const CGFloat contentX = 34.0;
 
   NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Select spaces to import")];
@@ -327,7 +327,7 @@
   title.frame = NSMakeRect(contentX, 58.0, 480.0, 34.0);
   [parentView addSubview:title];
 
-  NSString* subtitleText = [NSString stringWithFormat:@"Bring Arc spaces, tabs, and folders into %@.", self.targetAppName ?: @"Sol"];
+  NSString* subtitleText = [NSString stringWithFormat:@"Bring Arc spaces, tabs, and folders into %@.", self.targetAppName ?: @"Radius"];
   NSTextField* subtitle = [NSTextField labelWithString:subtitleText];
   subtitle.font = SolNuxSansFont(15.0, NSFontWeightRegular);
   subtitle.textColor = BrowserImportLightSecondaryTextColor();

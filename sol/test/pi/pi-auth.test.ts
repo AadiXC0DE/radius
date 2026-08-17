@@ -185,7 +185,7 @@ test('Pi auth path resolves inside the Pi agent directory', () => {
   assert.equal(getPiAuthPath('/tmp/sol-pi-agent'), '/tmp/sol-pi-agent/auth.json')
 })
 
-test('Pi agent directory defaults inside Sol Browser home unless explicitly overridden', async () => {
+test('Pi agent directory defaults inside Radius Browser home unless explicitly overridden', async () => {
   const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
   const explicitAgentDir = join(solHome, 'explicit-pi-agent')
 
@@ -207,7 +207,7 @@ test('Pi agent directory defaults inside Sol Browser home unless explicitly over
   })
 })
 
-test('legacy Pi auth and models config migrate into Sol Browser home', async () => {
+test('legacy Pi auth and models config migrate into Radius Browser home', async () => {
   const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
   const legacyAgentDir = await mkdtemp(join(tmpdir(), 'legacy-pi-agent-'))
   const legacyAuth = `${JSON.stringify({
@@ -982,7 +982,7 @@ test('Claude Code callback server returns a confirmation page on localhost callb
     assert.match(response.body, /sol-auth-hero-image/)
     assert.match(response.body, /sol-auth-round-logo/)
     assert.doesNotMatch(response.body, /sol-auth-logomark/)
-    assert.match(response.body, /Return to Sol to continue\./)
+    assert.match(response.body, /Return to Radius to continue\./)
     assert.doesNotMatch(response.body, /font-family: "Atelia"/)
     assert.match(response.body, /font-family: "DM Sans"/)
     assert.match(response.body, /data:image\/jpeg;base64/)
@@ -1098,7 +1098,7 @@ test('OpenAI Codex login keeps preferred callback port and exchanges the same re
         assert.match(response.body, /sol-auth-hero-image/)
         assert.match(response.body, /sol-auth-round-logo/)
         assert.doesNotMatch(response.body, /sol-auth-logomark/)
-        assert.match(response.body, /Return to Sol to continue\./)
+        assert.match(response.body, /Return to Radius to continue\./)
       },
       onPrompt: async () => '',
     })
@@ -1183,7 +1183,7 @@ test('Claude Code login keeps localhost callback reachable and stores OAuth cred
         assert.match(response.body, /sol-auth-hero-image/)
         assert.match(response.body, /sol-auth-round-logo/)
         assert.doesNotMatch(response.body, /sol-auth-logomark/)
-        assert.match(response.body, /Return to Sol to continue\./)
+        assert.match(response.body, /Return to Radius to continue\./)
       },
       onPrompt: async () => '',
     })

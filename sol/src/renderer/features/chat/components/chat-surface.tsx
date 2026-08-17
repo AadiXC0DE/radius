@@ -879,7 +879,7 @@ function ShellChatSurfaceControllerHost({
   const citationSources = useConversationSources(activeConversation.conversation.id)
 
   // Auth-fallback banner state. The agent-auth subscription clears the
-  // fallback once Sol reconnects (see onChange below).
+  // fallback once Radius reconnects (see onChange below).
   const [authFallback, dismissAuthFallback] = useChatAuthFallback(
     activeConversation.conversation.id,
     runtime.provider,

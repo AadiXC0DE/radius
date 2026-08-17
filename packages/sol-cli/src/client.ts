@@ -67,15 +67,15 @@ export function discoverInstances(): SolAutomationInstanceDescriptor[] {
 
 export function selectInstance(selector?: string): SolAutomationInstanceDescriptor {
   const instances = discoverInstances()
-  if (instances.length === 0) throw new SolCliError('SOL_NOT_RUNNING', 'Sol is not running')
+  if (instances.length === 0) throw new SolCliError('SOL_NOT_RUNNING', 'Radius is not running')
   if (selector) {
     const selected = instances.find((instance) =>
       instance.instanceId === selector || instance.channel === selector || String(instance.pid) === selector)
-    if (!selected) throw new SolCliError('SOL_NOT_RUNNING', `No running Sol instance matches ${selector}`)
+    if (!selected) throw new SolCliError('SOL_NOT_RUNNING', `No running Radius instance matches ${selector}`)
     return selected
   }
   if (instances.length > 1) {
-    throw new SolCliError('INSTANCE_AMBIGUOUS', 'Multiple Sol instances are running', {
+    throw new SolCliError('INSTANCE_AMBIGUOUS', 'Multiple Radius instances are running', {
       instances: instances.map(({ channel, instanceId, pid }) => ({ channel, instanceId, pid })),
     })
   }
@@ -94,7 +94,7 @@ export async function requestInstance(
     let buffer = ''
     const timer = setTimeout(() => {
       socket.destroy()
-      reject(new SolCliError('COMMAND_TIMEOUT', `Sol command timed out after ${timeoutMs}ms`))
+      reject(new SolCliError('COMMAND_TIMEOUT', `Radius command timed out after ${timeoutMs}ms`))
     }, timeoutMs)
     const finish = (error?: Error, value?: unknown) => {
       clearTimeout(timer)

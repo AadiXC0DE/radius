@@ -1,7 +1,7 @@
 /**
  * useChatSession — React hook that wraps a `StreamingSessionService` instance.
  *
- * Generic over message + metadata + persistence-state shapes so non-Sol
+ * Generic over message + metadata + persistence-state shapes so non-Radius
  * hosts (browser-shell, etc.) can use it with their own types.
  *
  * Responsibilities:
@@ -10,7 +10,7 @@
  *   - Debounce-save chat history on changes.
  *   - Maintain an `IncrementalAgentProcessor` per session for O(k) re-renders.
  *
- * Sol-specific bits (handled call IDs, title cache reads) are passed in
+ * Radius-specific bits (handled call IDs, title cache reads) are passed in
  * through the optional `extras` adapter.
  */
 import * as React from 'react';
@@ -70,7 +70,7 @@ export function useChatSession({ scopeId, sessionId, streamingService, persisten
             const revived = persisted.messages?.length
                 ? reviveMessages(persisted.messages)
                 : [];
-            // Notify Sol-style consumer about handled call IDs
+            // Notify Radius-style consumer about handled call IDs
             const handledCallIds = persisted.persistence?.handledCallIds;
             if (handledCallIds && handledCallIds.length > 0) {
                 extras?.loadHandledCallIds?.(sessionId, handledCallIds);
@@ -108,7 +108,7 @@ export function useChatSession({ scopeId, sessionId, streamingService, persisten
     }, [scopeId, sessionId, persistence, streamingService, reviveMessages, extras, persistenceContext]);
     // Track handled call IDs version for save triggering
     const [handledVersion, setHandledVersion] = React.useState(0);
-    // Listen for handled events to trigger saves (Sol-style; no-op when unused)
+    // Listen for handled events to trigger saves (Radius-style; no-op when unused)
     React.useEffect(() => {
         if (typeof window === 'undefined')
             return;

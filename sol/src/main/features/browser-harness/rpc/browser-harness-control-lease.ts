@@ -101,7 +101,7 @@ export function assertBrowserHarnessControlLeaseActive(
 ): void {
   if (isBrowserHarnessControlLeaseActive(lease)) return
   throw new Error(
-    `${method} requires an active visible chat connection. Reopen the chat so Sol can resume the turn before continuing browser actions.`,
+    `${method} requires an active visible chat connection. Reopen the chat so Radius can resume the turn before continuing browser actions.`,
   )
 }
 

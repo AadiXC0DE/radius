@@ -358,7 +358,7 @@
 - (NSString*)shortcutPolicyTitle:(NSString*)policy {
   if ([policy isEqualToString:@"website-first"]) return @"Use Website First";
   if ([policy isEqualToString:@"prompt-after-website"]) return @"Prompt after using on Website";
-  return @"Use Sol First";
+  return @"Use Radius First";
 }
 
 - (void)showShortcutConflictPolicyMenu:(NSButton*)sender {

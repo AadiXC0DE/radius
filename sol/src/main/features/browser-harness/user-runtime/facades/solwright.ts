@@ -46,7 +46,7 @@ async function selectModernControlOption(
 }
 
 /**
- * Sol-flavoured Playwright facade plus observation helpers, control listing,
+ * Radius-flavoured Playwright facade plus observation helpers, control listing,
  * combobox/listbox selection, popup capture, and the dual-strategy
  * native+synthetic drag-and-drop.
  */

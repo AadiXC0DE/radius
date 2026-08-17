@@ -3,7 +3,7 @@
 // The Claude Code CLI warns interactively before resuming a long-idle, large
 // session because the resume re-ingests the whole transcript uncached and can
 // burn a substantial share of subscription usage limits. That warning never
-// crosses the SDK wire, so Sol replicates the same heuristic host-side and the
+// crosses the SDK wire, so Radius replicates the same heuristic host-side and the
 // composer asks here before dispatching a send.
 //
 // Everything on this path must stay cheap (two SQLite point reads at worst,

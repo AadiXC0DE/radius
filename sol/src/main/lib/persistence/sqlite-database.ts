@@ -102,7 +102,7 @@ function requireNodeSqlite(): NodeSqliteModule {
     return req('node:sqlite') as NodeSqliteModule
   } catch (error) {
     throw new Error(
-      'Sol persistence requires Electron/Node with node:sqlite support. Durable persistence is unavailable.',
+      'Radius persistence requires Electron/Node with node:sqlite support. Durable persistence is unavailable.',
       { cause: error },
     )
   }
@@ -118,7 +118,7 @@ export function openSqliteDatabase(options: {
   mkdirSync(path.dirname(dbPath), { recursive: true })
   const sqlite = requireNodeSqlite()
   const adapter = new NodeSqliteDatabaseAdapter(new sqlite.DatabaseSync(dbPath))
-  // Sol runs multiple instances against one shared ~/.sol/state DB (installed app +
+  // Radius runs multiple instances against one shared ~/.sol/state DB (installed app +
   // dev build, main process + agent-host). WAL permits concurrent writers, but the
   // node:sqlite default busy_timeout is 0, so a write that hits a momentarily-held
   // write lock throws "database is locked" instead of waiting. Give writers a window

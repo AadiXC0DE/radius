@@ -11,7 +11,7 @@ import {
   type SolExtensionModule,
 } from '../index'
 
-describe('Sol extension SDK manifest', () => {
+describe('Radius extension SDK manifest', () => {
   it('adds protocol defaults and validates required identity fields', () => {
     const manifest = defineSolExtensionManifest({
       id: 'sol.test.extension',
@@ -99,7 +99,7 @@ describe('Sol extension SDK manifest', () => {
     ])
     expect(hasSolExtensionPermission(manifest, 'shell.run')).toBe(true)
     expect(() => assertSolExtensionPermission(manifest, 'secrets')).toThrow(
-      'Sol extension sol.test.permissions has not declared permission: secrets',
+      'Radius extension sol.test.permissions has not declared permission: secrets',
     )
   })
 
@@ -115,7 +115,7 @@ describe('Sol extension SDK manifest', () => {
         return context.agent.registerContextProvider({
           id: 'sol.test.context',
           title: 'Test context',
-          provideContext: () => [{ content: 'hello from Sol' }],
+          provideContext: () => [{ content: 'hello from Radius' }],
         })
       },
     }
@@ -129,6 +129,6 @@ describe('Sol extension SDK manifest', () => {
       protocol: 'other.protocol' as typeof SOL_EXTENSION_PROTOCOL,
       id: 'sol.test.bad',
       name: 'Bad extension',
-    })).toThrow('Unsupported Sol extension protocol')
+    })).toThrow('Unsupported Radius extension protocol')
   })
 })

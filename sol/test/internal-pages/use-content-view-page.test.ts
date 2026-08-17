@@ -61,7 +61,7 @@ function createBridge() {
   return { bridge, posted }
 }
 
-test('Sol Core contentview bridge announces readiness after installing window.contentViewPage', () => {
+test('Radius Core contentview bridge announces readiness after installing window.contentViewPage', () => {
   const dom = new JSDOM('<!doctype html><head></head><body></body>', {
     url: 'sol://chat/',
     runScripts: 'outside-only',

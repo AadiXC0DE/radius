@@ -36,27 +36,27 @@ const browserImportOrchestratorSource = readFileSync(
 )
 const mainSource = readFileSync(resolve(repoRoot, 'src/main/index.ts'), 'utf8')
 
-test('packaged Sol core extension path resolves to app.asar.unpacked', () => {
+test('packaged Radius core extension path resolves to app.asar.unpacked', () => {
   assert.equal(
-    resolveSolCoreExtensionPathFromAppPath('/Applications/Sol.app/Contents/Resources/app.asar'),
-    '/Applications/Sol.app/Contents/Resources/app.asar.unpacked/out/sol-core-extension',
+    resolveSolCoreExtensionPathFromAppPath('/Applications/Radius.app/Contents/Resources/app.asar'),
+    '/Applications/Radius.app/Contents/Resources/app.asar.unpacked/out/sol-core-extension',
   )
   assert.equal(
-    resolveSolWebUiResourceBundlesPathFromAppPath('/Applications/Sol.app/Contents/Resources/app.asar'),
-    '/Applications/Sol.app/Contents/Resources/app.asar.unpacked/out/sol-webui-resources',
+    resolveSolWebUiResourceBundlesPathFromAppPath('/Applications/Radius.app/Contents/Resources/app.asar'),
+    '/Applications/Radius.app/Contents/Resources/app.asar.unpacked/out/sol-webui-resources',
   )
 })
 
-test('Sol WebUI resource loader registers fork-owned pages per profile', () => {
+test('Radius WebUI resource loader registers fork-owned pages per profile', () => {
   assert.match(webUiResourceLoaderSource, /session\.fromPartition\(profile\.partition\)/)
   assert.match(webUiResourceLoaderSource, /session\.contentViewPages/)
   assert.match(webUiResourceLoaderSource, /registerResourceBundleManifest/)
-  assert.match(webUiResourceLoaderSource, /Sol WebUI resource bundles require the Sol Electron fork/)
-  assert.match(webUiResourceLoaderSource, /built-in Sol WebUI resource bundle manifest is missing/)
+  assert.match(webUiResourceLoaderSource, /Radius WebUI resource bundles require the Radius Electron fork/)
+  assert.match(webUiResourceLoaderSource, /built-in Radius WebUI resource bundle manifest is missing/)
   assert.match(webUiResourceLoaderSource, /parseSolWebUiResourceBundleManifest/)
 })
 
-test('Sol WebUI manifest parser preserves route and bridge declarations', () => {
+test('Radius WebUI manifest parser preserves route and bridge declarations', () => {
   const manifest = parseSolWebUiResourceBundleManifest({
     schemaVersion: 1,
     scheme: 'sol',
@@ -87,7 +87,7 @@ test('Sol WebUI manifest parser preserves route and bridge declarations', () => 
   })
 })
 
-test('Sol core extension loader is profile-scoped and does not persist built-in installs', () => {
+test('Radius core extension loader is profile-scoped and does not persist built-in installs', () => {
   assert.match(loaderSource, /profileAllowsExtensionAccess\(profile\)[\s\S]*'skipped'/)
   assert.match(loaderSource, /session\.fromPartition\(profile\.partition\)/)
   assert.match(loaderSource, /extension\.id === SOL_CORE_EXTENSION_ID/)
@@ -99,13 +99,13 @@ test('Sol core extension loader is profile-scoped and does not persist built-in 
   assert.match(loaderSource, /SOL_CORE_EXTENSION_ID_PLACEHOLDER = '__SOL_CORE_EXTENSION_ID__'/)
   assert.match(loaderSource, /replaceAll\(SOL_CORE_EXTENSION_ID_PLACEHOLDER, SOL_CORE_EXTENSION_ID\)/)
   assert.match(loaderSource, /session\.registerPreloadScript is unavailable/)
-  assert.match(loaderSource, /built-in Sol core extension bridge preload is missing/)
+  assert.match(loaderSource, /built-in Radius core extension bridge preload is missing/)
   assert.match(loaderSource, /allowTemporarySession: true/)
   assert.doesNotMatch(loaderSource, /persistExtensionPathForProfile/)
   assert.doesNotMatch(loaderSource, /const SOL_CORE_EXTENSION_HOST = /)
 })
 
-test('newly created and imported profiles receive the native Sol page substrate before use', () => {
+test('newly created and imported profiles receive the native Radius page substrate before use', () => {
   const prepareSource = profileCreateSource.slice(
     profileCreateSource.indexOf('export async function prepareProfileBuiltIns'),
     profileCreateSource.indexOf('function normalizeProfileName'),
@@ -115,7 +115,7 @@ test('newly created and imported profiles receive the native Sol page substrate 
   assert.ok(
     prepareSource.indexOf('await registerSolWebUiResourceBundlesForProfile(profile)') <
       prepareSource.indexOf('await loadSolCoreExtensionForProfile(profile)'),
-    'Sol WebUI resources must register before the Sol core extension in regular profiles',
+    'Radius WebUI resources must register before the Radius core extension in regular profiles',
   )
   assert.match(profileCreateSource, /function startPreparingProfileBuiltIns\(profile: BrowserShellProfileRecord\)/)
   assert.match(profileCreateSource, /prepareProfileBuiltIns\(profile\)\.catch/)
@@ -127,7 +127,7 @@ test('newly created and imported profiles receive the native Sol page substrate 
   assert.match(browserImportOrchestratorSource, /await waitForImportedStartupTabs\(profile\.id\)[\s\S]*await prepareProfileBuiltIns\(profile\)/)
 })
 
-test('private browsing windows preload Sol core before creating the first tab', () => {
+test('private browsing windows preload Radius core before creating the first tab', () => {
   const privateWindowSource = mainSource.slice(
     mainSource.indexOf('async function openPrivateBrowsingWindow'),
     mainSource.indexOf('function openPwaAppWindow'),
@@ -151,11 +151,11 @@ test('private browsing windows preload Sol core before creating the first tab', 
   assert.ok(
     privateWindowSource.indexOf('await registerSolWebUiResourceBundlesForProfile(profile)') <
       privateWindowSource.indexOf('await loadSolCoreExtensionForProfile(profile)'),
-    'Sol WebUI resources must register before the Sol core extension in private partitions',
+    'Radius WebUI resources must register before the Radius core extension in private partitions',
   )
   assert.ok(
     privateWindowSource.indexOf('await loadSolCoreExtensionForProfile(profile)') <
       privateWindowSource.indexOf('const window = createBrowserWindow({'),
-    'Sol core must load into the private partition before the private window creates its first tab',
+    'Radius core must load into the private partition before the private window creates its first tab',
   )
 })

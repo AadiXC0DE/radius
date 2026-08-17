@@ -35,7 +35,7 @@ const PI_CLI_RELATIVE_PATH = path.join(
 // path here.
 const PI_INSPECTOR_RUNTIME_EXTENSION_FILENAME = 'pi-inspector-runtime-extension.cjs'
 // Pi's current dependency tree includes undici 8.x, whose published engine range is
-// Node >=22.19.0. If pnpm launched Sol under an older `npm_node_execpath`, the Pi
+// Node >=22.19.0. If pnpm launched Radius under an older `npm_node_execpath`, the Pi
 // provider process exits during startup before `set_model` can respond.
 const MINIMUM_PI_NODE_RUNTIME_VERSION = '22.19.0'
 
@@ -170,7 +170,7 @@ export function getPiNodeRuntimeCommand(): { command: string; env: NodeJS.Proces
 
   throw new Error(
     `Pi requires Node ${MINIMUM_PI_NODE_RUNTIME_VERSION}+ to start the inference provider. ` +
-      'Set SOL_NODE_EXEC_PATH to a compatible Node executable or upgrade the Node runtime used to launch Sol.',
+      'Set SOL_NODE_EXEC_PATH to a compatible Node executable or upgrade the Node runtime used to launch Radius.',
   )
 }
 

@@ -1,6 +1,6 @@
 // `ContentFetcher` contract for the ported electron-dev fetchers.
 //
-// Sol's `Integration<T>` (integrations/integration-controller.ts)
+// Radius's `Integration<T>` (integrations/integration-controller.ts)
 // returns parsed structured data and leaves markdown formatting to the
 // caller. This contract is different — fetchers return formatted
 // markdown directly inside `ContentFetchResult.content`, plus the raw

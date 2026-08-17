@@ -9,13 +9,13 @@
   title.font = [NSFont systemFontOfSize:20 weight:NSFontWeightSemibold];
   title.frame = NSMakeRect(originX, 32.0, maxContentWidth, 26.0);
 
-  NSTextField* desc = [self makeSecondaryLabel:NativeString(pane[@"description"], @"Open this pane in Sol to continue.")];
+  NSTextField* desc = [self makeSecondaryLabel:NativeString(pane[@"description"], @"Open this pane in Radius to continue.")];
   desc.maximumNumberOfLines = 0;
   desc.preferredMaxLayoutWidth = maxContentWidth;
   desc.lineBreakMode = NSLineBreakByWordWrapping;
   desc.frame = NSMakeRect(originX, 66.0, maxContentWidth, 40.0);
 
-  NSButton* fallback = [self makeButton:[NSString stringWithFormat:@"Open in Sol"] action:@selector(openElectronSectionFromButton:)];
+  NSButton* fallback = [self makeButton:[NSString stringWithFormat:@"Open in Radius"] action:@selector(openElectronSectionFromButton:)];
   fallback.identifier = NativeString(pane[@"fallbackSection"], self.selectedPaneId ?: @"account");
   [fallback sizeToFit];
   fallback.frame = NSMakeRect(originX, 118.0, MAX(160.0, fallback.frame.size.width + 24.0), 28.0);
@@ -35,7 +35,7 @@
   CGFloat y = 28.0;
 
   // --- App name (centered) ---
-  NSTextField* nameLabel = [NSTextField labelWithString:NativeString(pane[@"heroTitle"], @"Sol")];
+  NSTextField* nameLabel = [NSTextField labelWithString:NativeString(pane[@"heroTitle"], @"Radius")];
   nameLabel.font = [NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
   nameLabel.textColor = [NSColor labelColor];
   nameLabel.alignment = NSTextAlignmentCenter;

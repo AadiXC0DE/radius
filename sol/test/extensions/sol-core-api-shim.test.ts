@@ -484,7 +484,7 @@ test('Corona terminal subscriptions use explicit unsubscribe', async () => {
   }
 })
 
-test('Corona terminal API preserves direct contentview preload terminal on Sol Core pages', async () => {
+test('Corona terminal API preserves direct contentview preload terminal on Radius Core pages', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {

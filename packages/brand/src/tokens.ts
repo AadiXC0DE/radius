@@ -210,7 +210,7 @@ export const solBrandLogos = {
     minSizePx: 180,
     clearspace: "1x on all sides, where x is 50% of the center logomark size.",
     description:
-      "Dotted alternate secondary logo with four SOL labels around the mark. Use for larger square brand moments that can support the extra detail.",
+      "Dotted alternate secondary logo with four RADIUS labels around the mark. Use for larger square brand moments that can support the extra detail.",
   },
   wordmark: {
     nodeId: "2:1818",
@@ -276,7 +276,7 @@ export const solBrandLogoLayouts = [
     name: "Logomark",
     asset: "logomark",
     sourceNodeId: "2:4082",
-    use: "Default compact mark when Sol Browser is already understood from context.",
+    use: "Default compact mark when Radius Browser is already understood from context.",
   },
   {
     name: "Secondary circular logo",
@@ -305,7 +305,7 @@ export const solBrandLogoGuidance = {
   usageMatrix: [
     {
       asset: "logomark",
-      use: "Default brand mark when the Sol Browser name is already known.",
+      use: "Default brand mark when the Radius Browser name is already known.",
       goodFor: ["app icon contexts", "favicons", "small product marks", "brand-owned UI details"],
       avoid: "Do not use as the only identifier in low-context third-party placements.",
     },
@@ -317,7 +317,7 @@ export const solBrandLogoGuidance = {
     },
     {
       asset: "secondaryDotLogo",
-      use: "Dotted alternate secondary logo for larger square brand moments with enough room for the four SOL labels.",
+      use: "Dotted alternate secondary logo for larger square brand moments with enough room for the four RADIUS labels.",
       goodFor: ["campaign cards", "large social marks", "stickers", "brand-owned square compositions"],
       avoid: "Do not use below 180px or in dense product UI.",
     },
@@ -341,13 +341,13 @@ export const solBrandLogoGuidance = {
     "Do not recolor logos outside the brand palette unless the surface is explicitly user-theme-owned.",
     "Do not place dark marks on dark imagery or white marks on pale imagery without a contrast-protecting field.",
     "Do not use the secondary circular logo so small that its ring text is unreadable.",
-    "Do not use the dotted secondary logo so small that the dots and rotated SOL labels become noise.",
+    "Do not use the dotted secondary logo so small that the dots and rotated RADIUS labels become noise.",
     "Do not use the logomark as a generic bullet, loading spinner, or repeated wallpaper pattern.",
   ],
 } as const;
 
 export const solBrand = {
-  name: "Sol Browser",
+  name: "Radius Browser",
   source: {
     url: SOL_BRAND_FIGMA_URL,
     extractedAt: SOL_BRAND_SOURCE_DATE,
@@ -377,14 +377,14 @@ export const solBrand = {
       use:
         "Use for operating-system surfaces, installers, app stores, release notes, Dock/taskbar contexts, high-level product identity, and the ContentView browserLogo passed into Chromium-owned pages.",
       avoid:
-        "Do not use as a normal in-product logo replacement, page ornament, button icon, loading state, or general marketing lockup. For Sol-owned internal page favicons, use the logomark instead.",
+        "Do not use as a normal in-product logo replacement, page ornament, button icon, loading state, or general marketing lockup. For Radius-owned internal page favicons, use the logomark instead.",
     },
   },
   logos: solBrandLogos,
   logoGuidance: solBrandLogoGuidance,
   imagery: {
     mood:
-      "Open landscapes, sun-drenched fields, and skies that make the product feel like home. The mood is warm and familiar, with tones ranging from dawn to dusk; Sol should feel like an open, warm place to be.",
+      "Open landscapes, sun-drenched fields, and skies that make the product feel like home. The mood is warm and familiar, with tones ranging from dawn to dusk; Radius should feel like an open, warm place to be.",
     subjects: [
       "open landscapes",
       "sun-drenched fields",
@@ -507,7 +507,7 @@ export const solBrand = {
       "Do not use ornaments as replacement logos, app icons, buttons, or status indicators.",
       "Do not place them behind dense browser chrome, forms, code, tables, or small body text.",
       "Do not scatter multiple ornaments as filler; one strong object is usually enough.",
-      "Do not push ornament treatments onto user-customizable Sol surfaces.",
+      "Do not push ornament treatments onto user-customizable Radius surfaces.",
     ],
   },
   brandInAction: {
@@ -527,7 +527,7 @@ export const solBrand = {
       "One window. Every task.",
       "One window. All workflows.",
       "One Window. Infinite Workflows.",
-      "Sol Browser is everything you need, in one place.",
+      "Radius Browser is everything you need, in one place.",
       "A browser to eliminate context shift.",
       "Built for everyone. Made for you.",
     ],
@@ -538,7 +538,7 @@ export const solBrand = {
   agentRules: [
     "Use @inspector/brand as the source of truth before inventing colors, typography, logo spacing, or imagery direction.",
     "Keep Sky as an accent. Do not make the interface a blue product.",
-    "Respect user-customized browser themes. Do not overwrite Sol chrome surfaces, panes, text roles, or borders with brand palette values.",
+    "Respect user-customized browser themes. Do not overwrite Radius chrome surfaces, panes, text roles, or borders with brand palette values.",
     "Use Cream and Deep Night as the default warm light-mode foundation for brand-owned pages and editorial surfaces.",
     "Use the logo suite intentionally: logomark by default, wordmark for low-context placements, secondary logo for circular or social contexts.",
     "Use brand ornaments only in brand-owned editorial, onboarding, campaign, and storytelling surfaces; never as default product chrome.",

@@ -243,7 +243,7 @@ function getPasswordAuthErrorMessage(
     if (lower.includes('stronger password') || lower.includes('password')) {
       return rawError || 'Use a stronger password and try again.'
     }
-    return rawError || 'Sol could not create that account. Check your details and try again.'
+    return rawError || 'Radius could not create that account. Check your details and try again.'
   }
 
   if (
@@ -253,7 +253,7 @@ function getPasswordAuthErrorMessage(
     return 'That email and password do not match. Check your password, or use the provider you used to create the account.'
   }
 
-  return rawError || 'Sol could not sign in with those credentials.'
+  return rawError || 'Radius could not sign in with those credentials.'
 }
 
 export function AuthForm({
@@ -332,7 +332,7 @@ export function AuthForm({
     } catch (caught) {
       setError(caught instanceof Error
         ? caught.message
-        : `Sol could not ${mode === 'signup' ? 'create that account' : 'sign in with those credentials'}.`)
+        : `Radius could not ${mode === 'signup' ? 'create that account' : 'sign in with those credentials'}.`)
     } finally {
       setPending(null)
     }
@@ -369,9 +369,9 @@ export function AuthForm({
           mode: emailVerification.mode,
         })
       }
-      setError(result.error || 'Sol could not verify that code. Check the email and try again.')
+      setError(result.error || 'Radius could not verify that code. Check the email and try again.')
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Sol could not verify that code.')
+      setError(caught instanceof Error ? caught.message : 'Radius could not verify that code.')
     } finally {
       setPending(null)
     }
@@ -397,7 +397,7 @@ export function AuthForm({
       })
       if (!result.success) setError(result.error)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Sol could not open Google sign in.')
+      setError(caught instanceof Error ? caught.message : 'Radius could not open Google sign in.')
     } finally {
       setPending(null)
     }
@@ -413,7 +413,7 @@ export function AuthForm({
       })
       if (!result.success) setError(result.error)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Sol could not open GitHub sign in.')
+      setError(caught instanceof Error ? caught.message : 'Radius could not open GitHub sign in.')
     } finally {
       setPending(null)
     }
@@ -754,7 +754,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   // Keep startup visually quiet while main resolves the persisted session.
   if (checking) {
     return (
-      <main className="sol-auth-splash" aria-label="Loading Sol Browser" aria-busy="true">
+      <main className="sol-auth-splash" aria-label="Loading Radius Browser" aria-busy="true">
         <div className="sol-auth-splash__logo" aria-hidden="true" />
       </main>
     )
@@ -762,7 +762,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   return (
     <main className="sol-auth-gate" data-brand="sol" aria-busy={checking}>
-      <section className="sol-auth-gate__form-pane" aria-label="Sol sign in">
+      <section className="sol-auth-gate__form-pane" aria-label="Radius sign in">
         <div className="sol-auth-gate__stack">
           <AuthForm
             busy={checking}

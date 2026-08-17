@@ -341,7 +341,7 @@ function createSolCoreTabsHarness() {
   }
 }
 
-test('Sol Core tabs dispatch reads current-window snapshots through webContents', async () => {
+test('Radius Core tabs dispatch reads current-window snapshots through webContents', async () => {
   const harness = createSolCoreTabsHarness()
   const restoreWindow = installFakeWindow(harness.window)
   try {
@@ -365,7 +365,7 @@ test('Sol Core tabs dispatch reads current-window snapshots through webContents'
   }
 })
 
-test('Sol Core tabs dispatches tab mutations through current-window webContents APIs', async () => {
+test('Radius Core tabs dispatches tab mutations through current-window webContents APIs', async () => {
   const harness = createSolCoreTabsHarness()
   const restoreWindow = installFakeWindow(harness.window)
   try {
@@ -416,7 +416,7 @@ test('Sol Core tabs dispatches tab mutations through current-window webContents 
   }
 })
 
-test('Sol Core tabs dispatches group mutations through current-window webContents APIs', async () => {
+test('Radius Core tabs dispatches group mutations through current-window webContents APIs', async () => {
   const harness = createSolCoreTabsHarness()
   const restoreWindow = installFakeWindow(harness.window)
   try {

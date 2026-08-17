@@ -1,5 +1,5 @@
 /**
- * Slash commands a harness elevates into Sol's composer `/` popup.
+ * Slash commands a harness elevates into Radius's composer `/` popup.
  *
  * Commands ride the harness runtime catalog (`AgentHarnessRuntimeProviderRuntimeCatalog.commands`),
  * so they reach the renderer over the same settings-preferences → snapshot
@@ -8,7 +8,7 @@
  * in its shared catalog factory, its manifest `runtimeCatalog`, or the
  * `commands.list()` extension facet (which wins when present).
  *
- * Curation happens at the source: a harness returns only the commands Sol
+ * Curation happens at the source: a harness returns only the commands Radius
  * should know about. CLI commands that only make sense in the harness's own
  * TUI (login, config, mcp pickers) must not be declared here.
  */
@@ -26,12 +26,12 @@ export type AgentHarnessSlashCommandVisibility = 'listed' | 'unlisted'
  * What selecting the command does.
  *
  * - `passthrough` (default): the command is plain message text on the wire —
- *   the harness CLI recognizes it, not Sol. `invoke` picks the composer UX:
+ *   the harness CLI recognizes it, not Radius. `invoke` picks the composer UX:
  *   `immediate` dispatches `/name` as its own turn on select; `composed`
  *   inserts `/name ` so the user can append arguments before sending. When
  *   `invoke` is omitted, commands with an `argumentHint` compose and the rest
  *   dispatch immediately.
- * - `sol-ui`: the command is backed by a dedicated Sol affordance named by
+ * - `sol-ui`: the command is backed by a dedicated Radius affordance named by
  *   `affordance`. A renderer only surfaces it when it has a handler registered
  *   for that affordance — an older renderer silently hides commands it cannot
  *   drive instead of degrading them to raw text.

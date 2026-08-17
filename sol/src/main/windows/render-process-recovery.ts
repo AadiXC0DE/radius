@@ -1,7 +1,7 @@
 /**
  * Host-window render-process recovery policy.
  *
- * Sol's host renderer can die with `render-process-gone` (e.g. a V8
+ * Radius's host renderer can die with `render-process-gone` (e.g. a V8
  * pointer-compression "cage" exhaustion crash: reason `crashed`/`oom`). Without
  * recovery the window simply goes blank, because nothing reloads the host page.
  * This module decides whether to auto-reload after such a death.

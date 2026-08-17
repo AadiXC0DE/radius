@@ -22,7 +22,7 @@ import {
 } from '../../src/main/lib/project-git/project-git-change-service.ts'
 import type { ProjectGitChangedEvent } from '../../src/shared/project-git/contracts.ts'
 
-const AUTHOR = { name: 'Sol Test', email: 'sol-test@example.com' } as const
+const AUTHOR = { name: 'Radius Test', email: 'sol-test@example.com' } as const
 
 function makeTempRepo(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `sol-git-change-${prefix}-`))

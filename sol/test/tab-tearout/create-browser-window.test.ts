@@ -41,7 +41,7 @@ test('buildWindowOptions still defaults to visible windows', () => {
   assert.equal(options.webPreferences?.preload, '/tmp/preload.js')
 })
 
-test('buildWindowOptions resolves Sol Core aliases before native session restore', () => {
+test('buildWindowOptions resolves Radius Core aliases before native session restore', () => {
   const snapshot: BrowserShellTabSessionSnapshot = {
     version: 3,
     tabs: [

@@ -181,7 +181,7 @@ test('draft html normalization drops empty and oversized rich drafts', () => {
   )
 })
 
-test('Sol composer wires rich draft html back into TipTap on conversation restore', () => {
+test('Radius composer wires rich draft html back into TipTap on conversation restore', () => {
   const chatSurfaceSource = readRepoSource('src/renderer/features/chat/components/chat-surface.tsx')
   const chatInputSource = readRepoSource('../packages/chat-ui/src/composer/ChatInput.tsx')
   const tipTapEditorSource = readRepoSource('../packages/chat-ui/src/composer/TipTapEditor.tsx')

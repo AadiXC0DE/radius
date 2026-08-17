@@ -26,8 +26,8 @@ function createSolReleaseKitProduct() {
   return releaseKitProduct({
     key: 'solbrowser',
     appId: 'solbrowser',
-    displayName: 'Sol Browser',
-    productName: 'Sol',
+    displayName: 'Radius Browser',
+    productName: 'Radius',
     bundleId: 'com.inspector.solbrowser',
     channels: {
       stable: { public: true, requireConfirmation: true },
@@ -100,7 +100,7 @@ async function waitForCall(calls, expected, timeoutMs = 2_000) {
   }
 }
 
-test('SolBrowser updater is initialized from the main process', () => {
+test('Radius Browser updater is initialized from the main process', () => {
   const source = readSource('src/main/index.ts')
   assert.match(source, /setupBrowserShellAutoUpdater\(\{/)
   assert.match(source, /beforeInstall: prepareUpdateRestartBrowserRestore/)
@@ -163,7 +163,7 @@ test('packaged update wiring targets the live ReleaseKit policy service', () => 
   assert.doesNotMatch(updateControllerSource, /autoUpdater\.channel\s*=\s*['"]x64['"]/)
 })
 
-test('Sol build metadata loads through the packaged ReleaseKit SDK export', () => {
+test('Radius build metadata loads through the packaged ReleaseKit SDK export', () => {
   const packageMetadata = JSON.parse(readSource('package.json'))
   assert.match(packageMetadata.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
 
@@ -197,7 +197,7 @@ test('Sol build metadata loads through the packaged ReleaseKit SDK export', () =
   assert.equal(result.status, 0, [result.stdout, result.stderr].filter(Boolean).join('\n'))
 })
 
-test('Sol 0.1.17 packaged updater path hands ReleaseKit policy feeds to electron-updater', async () => {
+test('Radius 0.1.17 packaged updater path hands ReleaseKit policy feeds to electron-updater', async () => {
   const feedUrl = 'https://release-kit.dev/fixtures/solbrowser-0.1.18/latest-mac.yml'
   const policyRequests = []
   const updater = {
@@ -293,7 +293,7 @@ test('Sol 0.1.17 packaged updater path hands ReleaseKit policy feeds to electron
   assert.equal(updater.autoDownload, false)
 })
 
-test('local Sol Electron update journey moves between independent stable and nightly lanes', async () => {
+test('local Radius Electron update journey moves between independent stable and nightly lanes', async () => {
   const tmp = tmpdir()
   const product = createSolReleaseKitProduct()
   const appPolicy = {
@@ -579,7 +579,7 @@ test('available-update prompts are native so they stay above browser content', (
   assert.doesNotMatch(source, /Update ready to install/)
 })
 
-test('background optional update prompts do not activate Sol over another app', () => {
+test('background optional update prompts do not activate Radius over another app', () => {
   const source = readSource('src/main/lib/updates/update-controller.ts')
   assert.match(source, /function resolveNativeUpdatePromptPresentation/)
   assert.match(source, /allowVisibleFallback: options\.activateApp/)
@@ -657,7 +657,7 @@ test('renderer does not render update overlays above the native contentview', ()
   assert.doesNotMatch(source, /browser-update-gate/)
 })
 
-test('release builds choose the matching Sol app icon', () => {
+test('release builds choose the matching Radius app icon', () => {
   const builderConfig = readSource('electron-builder.yml')
   const managedBuilds = readWorkspaceSource('release-kit/src/lib/managed-builds.ts')
   const releaseKitBuilder = readWorkspaceSource('release-kit/packages/cli/src/builder/cli.mjs')
@@ -713,7 +713,7 @@ test('release builds choose the matching Sol app icon', () => {
   assert.match(buildMacScript, /verify-macos-update-artifacts/)
   assert.match(buildMacScript, /notarize-macos-dmgs/)
   assert.match(buildMacScript, /--bundle-id com\.inspector\.solbrowser/)
-  assert.match(buildMacScript, /--product-name Sol/)
+  assert.match(buildMacScript, /--product-name Radius/)
   assert.match(mainSource, /createDevelopmentDockIconPath/)
   assert.doesNotMatch(mainSource, /createDevelopmentDockIconFramePaths/)
   assert.doesNotMatch(devDockIconBlock, /browser-window-focus/)
@@ -726,7 +726,7 @@ test('release builds choose the matching Sol app icon', () => {
   assert.match(devDockIconBlock, /app\.dock\.setIcon/)
 })
 
-test('production Sol icon assets use the brand app icon artwork', () => {
+test('production Radius icon assets use the brand app icon artwork', () => {
   const solProductionPng = readFileSync(resolve(repoRoot, 'resources/build/icons/sol-prod.png'))
   const brandAppIconPng = readFileSync(resolve(repoRoot, '../packages/brand/src/assets/icons/app-icon.png'))
   const solProductionIcns = readFileSync(resolve(repoRoot, 'resources/build/icons/sol-prod.icns'))

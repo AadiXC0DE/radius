@@ -7,7 +7,7 @@ build/
 !resources/build/entitlements.mac.plist
 
 # === Bundled agent binaries (downloaded by ./scripts/download-agents.sh
-# before release builds; copied into Sol.app via electron-builder
+# before release builds; copied into Radius.app via electron-builder
 # mac.extraResources). ~120MB per arch — never commit. ===
 resources/bin/agents/
 

@@ -72,7 +72,7 @@ async function runPrivilegedShell(command: string): Promise<void> {
 
 async function installSolCommand(status: Exclude<SolCommandInstallStatus, { kind: 'unsupported' | 'installed' }>): Promise<void> {
   const target = resolve(status.target)
-  if (!isSolOwnedCommandTarget(target)) throw new Error('Refusing to install an invalid Sol command target.')
+  if (!isSolOwnedCommandTarget(target)) throw new Error('Refusing to install an invalid Radius command target.')
   const installPath = status.installPath
   const replace = status.kind === 'repairable'
     || (status.kind === 'conflict' && resolve(status.existingCommand) === resolve(installPath))
@@ -115,8 +115,8 @@ async function showResultError(error: unknown): Promise<void> {
   if (/User canceled/u.test(detail)) return
   await showMessageBox({
     type: 'error',
-    title: 'Sol Command Line Tool',
-    message: 'Sol could not update the command line tool.',
+    title: 'Radius Command Line Tool',
+    message: 'Radius could not update the command line tool.',
     detail,
   })
 }
@@ -127,8 +127,8 @@ export async function showSolCommandLineToolManager(): Promise<void> {
     if (status.kind === 'unsupported') {
       await showMessageBox({
         type: 'info',
-        title: 'Sol Command Line Tool',
-        message: 'The command line tool installer is available in packaged Sol builds on macOS.',
+        title: 'Radius Command Line Tool',
+        message: 'The command line tool installer is available in packaged Radius builds on macOS.',
       })
       return
     }
@@ -136,8 +136,8 @@ export async function showSolCommandLineToolManager(): Promise<void> {
     if (status.kind === 'installed') {
       const result = await showMessageBox({
         type: 'info',
-        title: 'Sol Command Line Tool',
-        message: 'The Sol command line tool is installed.',
+        title: 'Radius Command Line Tool',
+        message: 'The Radius command line tool is installed.',
         detail: `${status.installPath} → ${status.target}`,
         buttons: ['Done', 'Remove'],
         defaultId: 0,
@@ -150,8 +150,8 @@ export async function showSolCommandLineToolManager(): Promise<void> {
     if (status.kind === 'repairable') {
       const result = await showMessageBox({
         type: 'warning',
-        title: 'Sol Command Line Tool',
-        message: 'The Sol command points to a different Sol application.',
+        title: 'Radius Command Line Tool',
+        message: 'The Radius command points to a different Radius application.',
         detail: `${status.installPath} → ${status.existingTarget}`,
         buttons: ['Repair', 'Remove', 'Cancel'],
         defaultId: 0,
@@ -165,10 +165,10 @@ export async function showSolCommandLineToolManager(): Promise<void> {
     if (status.kind === 'conflict') {
       const result = await showMessageBox({
         type: 'warning',
-        title: 'Sol Command Line Tool',
+        title: 'Radius Command Line Tool',
         message: 'Another sol command is already installed.',
-        detail: `${status.existingCommand}\n\nSol will preserve it unless you explicitly install the app-owned command.`,
-        buttons: ['Keep Existing', 'Replace with Sol Command'],
+        detail: `${status.existingCommand}\n\nRadius will preserve it unless you explicitly install the app-owned command.`,
+        buttons: ['Keep Existing', 'Replace with Radius Command'],
         defaultId: 0,
         cancelId: 0,
       })
@@ -178,9 +178,9 @@ export async function showSolCommandLineToolManager(): Promise<void> {
 
     const result = await showMessageBox({
       type: 'info',
-      title: 'Install Sol Command Line Tool',
+      title: 'Install Radius Command Line Tool',
       message: 'Install the sol command for Terminal and other shell applications?',
-      detail: `${status.installPath} will point to the command bundled with this Sol application.`,
+      detail: `${status.installPath} will point to the command bundled with this Radius application.`,
       buttons: ['Install', 'Cancel'],
       defaultId: 0,
       cancelId: 1,
@@ -202,9 +202,9 @@ export async function maybePromptToInstallSolCommand(): Promise<void> {
   try {
     const result = await showMessageBox({
       type: 'info',
-      title: 'Install Sol Command Line Tool',
+      title: 'Install Radius Command Line Tool',
       message: 'Use the sol command from any terminal.',
-      detail: 'Sol terminals already include it. Installing adds an app-owned launcher at /usr/local/bin/sol.',
+      detail: 'Radius terminals already include it. Installing adds an app-owned launcher at /usr/local/bin/sol.',
       buttons: ['Install', 'Not Now'],
       defaultId: 0,
       cancelId: 1,

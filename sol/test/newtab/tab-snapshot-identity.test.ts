@@ -26,7 +26,7 @@ test('newtab project snapshots bind permanently to one browser tab id', () => {
     browserTabId: 42,
     projectAttachment: {
       projectPath: '/work/sol',
-      projectLabel: 'Sol',
+      projectLabel: 'Radius',
     },
   })
 

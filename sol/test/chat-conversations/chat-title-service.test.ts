@@ -117,7 +117,7 @@ test('chat title generation uses Prompt API exposed on the renderer window', asy
       conversationId: 'window-prompt-api-title-generation',
       currentLabel: 'New Chat',
       context: chatContext('window-prompt-api-title-generation'),
-      userMessage: 'Rename this Sol chat from the renderer Prompt API.',
+      userMessage: 'Rename this Radius chat from the renderer Prompt API.',
       onTitle: (title) => titles.push(title),
     })
   } finally {

@@ -4,7 +4,7 @@ import test from 'node:test'
 import { loadInitialChatConversationsState } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
 import { resolveTabChatRestoreConversationId } from '../../src/renderer/features/chat/tab-restore/use-chat-tab-restore.ts'
 
-test('chat restore can identify in-place Sol Core chat routes from tab extras', () => {
+test('chat restore can identify in-place Radius Core chat routes from tab extras', () => {
   assert.equal(
     resolveTabChatRestoreConversationId(
       { url: 'sol://chat/' },

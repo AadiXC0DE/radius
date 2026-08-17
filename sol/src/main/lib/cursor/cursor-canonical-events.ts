@@ -519,7 +519,7 @@ export class CursorCanonicalEventNormalizer {
           source: CURSOR_EVENT_SOURCE,
           payload: {
             level: 'warning',
-            message: 'Cursor requested interaction that Sol does not support for this harness yet.',
+            message: 'Cursor requested interaction that Radius does not support for this harness yet.',
             display: 'notice',
             details: {
               requestId: message.request_id,

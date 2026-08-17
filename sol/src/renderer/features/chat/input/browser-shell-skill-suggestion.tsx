@@ -151,7 +151,7 @@ export type LoadSkillSuggestionItems = (query: string) => Promise<CommandSuggest
 /**
  * A `/` menu row for a harness-declared slash command (as opposed to a skill
  * mention). Harness slash commands (e.g. Claude Code's `/compact`) are plain
- * message text on the wire — the harness CLI recognizes them, not Sol.
+ * message text on the wire — the harness CLI recognizes them, not Radius.
  * `invoke: 'immediate'` dispatches `sendText` as its own turn on select (via
  * the surface's `onRunSlashCommand`); `'composed'` inserts `sendText ` so the
  * user appends arguments. `disabled` grays the row while a turn is streaming.

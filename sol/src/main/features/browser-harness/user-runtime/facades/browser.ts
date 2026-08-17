@@ -46,7 +46,7 @@ export function createBrowserMetaFacade(options: BrowserMetaFacadeOptions): {
   const isVisibleTab = (tab: { tabId?: unknown }) => visibleTabIds.has(String(tab.tabId))
   const browser: Record<string, unknown> = {
     id: 'sol',
-    name: 'Sol Browser',
+    name: 'Radius Browser',
     capabilities: tabCapabilities,
     currentTab,
     tabs: {
@@ -121,7 +121,7 @@ export function createBrowserMetaFacade(options: BrowserMetaFacadeOptions): {
     browsers: {
       list: () => [{
         id: 'sol',
-        name: 'Sol Browser',
+        name: 'Radius Browser',
         currentTab,
         capabilities: tabCapabilities,
       }],

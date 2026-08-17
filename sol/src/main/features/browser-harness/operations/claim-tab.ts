@@ -93,7 +93,7 @@ export async function claimTab(
     (url && typeof tab.url === 'string' && tab.url === url)
   ))
   if (!requested) {
-    throw new Error('browser_claim_tab could not find a matching tab in the current Sol context.')
+    throw new Error('browser_claim_tab could not find a matching tab in the current Radius context.')
   }
   if (isChatSurfaceUrl(requested.url)) {
     throw new Error('browser_claim_tab cannot claim the chat page target.')

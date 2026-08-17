@@ -2062,7 +2062,7 @@ test('native tab group merge preserves empty restored group insertion index', ()
   )
 })
 
-test('native session projection persists exact Chromium membership with Sol metadata only', () => {
+test('native session projection persists exact Chromium membership with Radius metadata only', () => {
   const projectGroup: TabGroup = {
     id: 'project-chat:project:one',
     savedGroupId: 'saved-project-one',

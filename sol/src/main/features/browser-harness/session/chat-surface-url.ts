@@ -1,7 +1,7 @@
 import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 
 /**
- * True for the agent's own chat conversation UI, including the Sol Core
+ * True for the agent's own chat conversation UI, including the Radius Core
  * extension-backed chat page. Chat surfaces are never controllable browser
  * targets: the session layer excludes them from seeding and `browser_claim_tab`
  * refuses them. The bare newtab page is served at the chat URL without an id

@@ -1,6 +1,6 @@
 // Favicons returned by the contentview can be plain http/https URLs (e.g.
 // `https://example.com/favicon.ico`). The native tab-switcher overlay only
-// renders data URIs. Remote favicon URLs must not be fetched from Sol chrome,
+// renders data URIs. Remote favicon URLs must not be fetched from Radius chrome,
 // so URL metadata is resolved through WebContents-scoped cached Chromium
 // favicon state when available. Omnibox page rows can also ask Chromium's
 // saved favicon database by page URL. The main-process resolver is retained

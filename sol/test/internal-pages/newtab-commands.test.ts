@@ -569,7 +569,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
   assert.ok(requestId?.length)
   assert.match(hash, /^set-default-browser-\d+\?requestId=\d+-[a-z0-9]+$/)
   assert.match(pageSource, /newtab-default-browser-prompt/, 'newtab should render the bottom default-browser prompt')
-  assert.match(pageSource, /Sol works best as your default browser/, 'prompt should clearly describe the default-browser action')
+  assert.match(pageSource, /Radius works best as your default browser/, 'prompt should clearly describe the default-browser action')
   assert.match(
     pageSource,
     /useState<DefaultBrowserPromptState>\('visible'\)/,
@@ -864,7 +864,7 @@ test('start-chat submissions activate the current chat extension page in place',
   assert.match(
     runtimeSource,
     /isSolCoreChatInPlaceRouteTransition\(wc\.url, loadTarget\)/,
-    'Sol Core chat transitions should stay inside the mounted extension page',
+    'Radius Core chat transitions should stay inside the mounted extension page',
   )
 })
 

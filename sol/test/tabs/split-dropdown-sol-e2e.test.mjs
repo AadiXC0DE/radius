@@ -292,7 +292,7 @@ async function seedAuthenticatedSolProfile(userDataDir, label) {
         user: {
           id: `user_${label}`,
           email: `${label}@example.test`,
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -366,7 +366,7 @@ async function waitForTarget(cdpPort, predicate, timeoutMs) {
     }
     await sleep(500)
   }
-  throw new Error(`Timed out waiting for Sol host target. Saw: ${lastTargets.map((target) => target.url).join(', ')}`)
+  throw new Error(`Timed out waiting for Radius host target. Saw: ${lastTargets.map((target) => target.url).join(', ')}`)
 }
 
 class CdpClient {
@@ -463,7 +463,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -523,7 +523,7 @@ async function waitForBridge(hostClient) {
     if (ready) return
     await sleep(250)
   }
-  throw new Error('Sol benchmark bridge did not become ready')
+  throw new Error('Radius benchmark bridge did not become ready')
 }
 
 async function waitForContentViewBindings(hostClient, tabIds, timeoutMs) {
@@ -1298,7 +1298,7 @@ async function startTrustedDropdownServer() {
   }
 }
 
-test('Sol split tab first click opens an inactive pane internal project dropdown', { timeout: 180_000 }, async () => {
+test('Radius split tab first click opens an inactive pane internal project dropdown', { timeout: 180_000 }, async () => {
   const electronPath = discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-split-dropdown-'))
   const cdpPort = uniquePort(47200)
@@ -1330,12 +1330,12 @@ test('Sol split tab first click opens an inactive pane internal project dropdown
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(openResult.backgroundTabIds.length, 1, 'Sol should open one background tab for the split')
+    assert.equal(openResult.backgroundTabIds.length, 1, 'Radius should open one background tab for the split')
     const splitSetup = await hostClient.evaluate(
       `window.__browserShellBenchmark.splitActiveWithTabs(${JSON.stringify(openResult.backgroundTabIds)})`,
       { awaitPromise: true },
     )
-    assert.equal(splitSetup.leaves.length, 2, 'Sol should expose two split leaves')
+    assert.equal(splitSetup.leaves.length, 2, 'Radius should expose two split leaves')
     const [leftLeaf, rightLeaf] = splitSetup.leaves
     await waitForContentViewBindings(
       hostClient,
@@ -1394,7 +1394,7 @@ test('Sol split tab first click opens an inactive pane internal project dropdown
           };
         })()`,
     )
-    assert.equal(leftResult.triggerExists, true, 'project dropdown trigger should exist in the left Sol internal page')
+    assert.equal(leftResult.triggerExists, true, 'project dropdown trigger should exist in the left Radius internal page')
     assert.equal(leftResult.ariaExpanded, 'true', 'first click should expand the left project dropdown')
     assert.equal(leftResult.dropdownExists, true, 'first click should render the left project dropdown')
 
@@ -1424,7 +1424,7 @@ test('Sol split tab first click opens an inactive pane internal project dropdown
         };
       })()`,
     )
-    assert.equal(rightResult.triggerExists, true, 'project dropdown trigger should exist in the right Sol internal page')
+    assert.equal(rightResult.triggerExists, true, 'project dropdown trigger should exist in the right Radius internal page')
     assert.equal(rightResult.ariaExpanded, 'true', 'first click should expand the right project dropdown after the left dropdown was open')
     assert.equal(rightResult.dropdownExists, true, 'first click should render the right project dropdown after the left dropdown was open')
   } finally {
@@ -1434,7 +1434,7 @@ test('Sol split tab first click opens an inactive pane internal project dropdown
   }
 })
 
-test('Sol split tab first click dispatches trusted page dropdown clicks across panes', { timeout: 180_000 }, async () => {
+test('Radius split tab first click dispatches trusted page dropdown clicks across panes', { timeout: 180_000 }, async () => {
   const server = await startTrustedDropdownServer()
   const electronPath = discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-split-trusted-dropdown-'))
@@ -1467,12 +1467,12 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(openResult.backgroundTabIds.length, 1, 'Sol should open one background tab for the split')
+    assert.equal(openResult.backgroundTabIds.length, 1, 'Radius should open one background tab for the split')
     const splitSetup = await hostClient.evaluate(
       `window.__browserShellBenchmark.splitActiveWithTabs(${JSON.stringify(openResult.backgroundTabIds)})`,
       { awaitPromise: true },
     )
-    assert.equal(splitSetup.leaves.length, 2, 'Sol should expose two split leaves')
+    assert.equal(splitSetup.leaves.length, 2, 'Radius should expose two split leaves')
     const [leftLeaf, rightLeaf] = splitSetup.leaves
     await waitForContentViewBindings(
       hostClient,
@@ -1592,7 +1592,7 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
   }
 })
 
-test('Sol active tab native drag selects Google-like search box text', { timeout: 180_000 }, async (t) => {
+test('Radius active tab native drag selects Google-like search box text', { timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native active-tab drag coverage requires macOS CGEvent input')
     return
@@ -1630,7 +1630,7 @@ test('Sol active tab native drag selects Google-like search box text', { timeout
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(typeof openResult.activeTabId, 'number', 'Sol should expose an active tab id')
+    assert.equal(typeof openResult.activeTabId, 'number', 'Radius should expose an active tab id')
     await waitForContentViewBindings(hostClient, [openResult.activeTabId], 15_000)
     await waitForGuestSelector(hostClient, openResult.activeTabId, '#google-searchbox', 30_000)
 
@@ -1665,7 +1665,7 @@ test('Sol active tab native drag selects Google-like search box text', { timeout
   }
 })
 
-test('Sol live Google native drag selects search box text', { timeout: 240_000 }, async (t) => {
+test('Radius live Google native drag selects search box text', { timeout: 240_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('live Google native drag coverage requires macOS CGEvent input')
     return
@@ -1706,7 +1706,7 @@ test('Sol live Google native drag selects search box text', { timeout: 240_000 }
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(typeof openResult.activeTabId, 'number', 'Sol should expose an active tab id')
+    assert.equal(typeof openResult.activeTabId, 'number', 'Radius should expose an active tab id')
     await waitForContentViewBindings(hostClient, [openResult.activeTabId], 15_000)
     const liveBox = await waitForLiveGoogleSearchbox(hostClient, openResult.activeTabId, 45_000)
     const prepared = await prepareLiveGoogleSearchbox(hostClient, openResult.activeTabId, LIVE_GOOGLE_SEARCH_TEXT)
@@ -1755,7 +1755,7 @@ test('Sol live Google native drag selects search box text', { timeout: 240_000 }
   }
 })
 
-test('Sol live Google native click type and drag selects search box text', { timeout: 240_000 }, async (t) => {
+test('Radius live Google native click type and drag selects search box text', { timeout: 240_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('live Google native click/type/drag coverage requires macOS CGEvent input')
     return
@@ -1796,7 +1796,7 @@ test('Sol live Google native click type and drag selects search box text', { tim
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(typeof openResult.activeTabId, 'number', 'Sol should expose an active tab id')
+    assert.equal(typeof openResult.activeTabId, 'number', 'Radius should expose an active tab id')
     await waitForContentViewBindings(hostClient, [openResult.activeTabId], 15_000)
     const liveBox = await waitForLiveGoogleSearchbox(hostClient, openResult.activeTabId, 45_000)
     const prepared = await collectGuestDiagnostics(
@@ -1908,7 +1908,7 @@ test('Sol live Google native click type and drag selects search box text', { tim
   }
 })
 
-test('Sol split tab native clicks dispatch trusted controls across panes repeatedly', { timeout: 180_000 }, async (t) => {
+test('Radius split tab native clicks dispatch trusted controls across panes repeatedly', { timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native split-click coverage requires macOS CGEvent input')
     return
@@ -1946,12 +1946,12 @@ test('Sol split tab native clicks dispatch trusted controls across panes repeate
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(openResult.backgroundTabIds.length, 1, 'Sol should open one background tab for the native split test')
+    assert.equal(openResult.backgroundTabIds.length, 1, 'Radius should open one background tab for the native split test')
     const splitSetup = await hostClient.evaluate(
       `window.__browserShellBenchmark.splitActiveWithTabs(${JSON.stringify(openResult.backgroundTabIds)})`,
       { awaitPromise: true },
     )
-    assert.equal(splitSetup.leaves.length, 2, 'Sol should expose two split leaves for the native split test')
+    assert.equal(splitSetup.leaves.length, 2, 'Radius should expose two split leaves for the native split test')
     const [leftLeaf, rightLeaf] = splitSetup.leaves
     await waitForContentViewBindings(
       hostClient,
@@ -2181,7 +2181,7 @@ test('Sol split tab native clicks dispatch trusted controls across panes repeate
   }
 })
 
-test('Sol split tab native clicks keep internal editors focused across panes', { timeout: 180_000 }, async (t) => {
+test('Radius split tab native clicks keep internal editors focused across panes', { timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native split-click coverage requires macOS CGEvent input')
     return
@@ -2218,12 +2218,12 @@ test('Sol split tab native clicks keep internal editors focused across panes', {
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(openResult.backgroundTabIds.length, 1, 'Sol should open one background tab for the internal editor split test')
+    assert.equal(openResult.backgroundTabIds.length, 1, 'Radius should open one background tab for the internal editor split test')
     const splitSetup = await hostClient.evaluate(
       `window.__browserShellBenchmark.splitActiveWithTabs(${JSON.stringify(openResult.backgroundTabIds)})`,
       { awaitPromise: true },
     )
-    assert.equal(splitSetup.leaves.length, 2, 'Sol should expose two split leaves for the internal editor split test')
+    assert.equal(splitSetup.leaves.length, 2, 'Radius should expose two split leaves for the internal editor split test')
     const [leftLeaf, rightLeaf] = splitSetup.leaves
     await waitForContentViewBindings(
       hostClient,
@@ -2266,8 +2266,8 @@ test('Sol split tab native clicks keep internal editors focused across panes', {
     await typeNativeText('leftinput')
     await sleep(500)
     const leftEditorResult = await readEditorState(leftLeaf.tabId)
-    assert.equal(leftEditorResult.activeIsEditor, true, 'native cross-pane click should leave the left Sol internal editor focused')
-    assert.match(leftEditorResult.editorText, /leftinput/, 'native typing should land in the left Sol internal editor')
+    assert.equal(leftEditorResult.activeIsEditor, true, 'native cross-pane click should leave the left Radius internal editor focused')
+    assert.match(leftEditorResult.editorText, /leftinput/, 'native typing should land in the left Radius internal editor')
 
     const rightEditorPoint = await guestPoint(hostClient, rightLeaf.tabId, '.ProseMirror')
     await clickHostPoint(hostClient, rightEditorPoint, { native: true })
@@ -2275,8 +2275,8 @@ test('Sol split tab native clicks keep internal editors focused across panes', {
     await typeNativeText('rightinput')
     await sleep(500)
     const rightEditorResult = await readEditorState(rightLeaf.tabId)
-    assert.equal(rightEditorResult.activeIsEditor, true, 'native cross-pane click should leave the right Sol internal editor focused')
-    assert.match(rightEditorResult.editorText, /rightinput/, 'native typing should land in the right Sol internal editor')
+    assert.equal(rightEditorResult.activeIsEditor, true, 'native cross-pane click should leave the right Radius internal editor focused')
+    assert.match(rightEditorResult.editorText, /rightinput/, 'native typing should land in the right Radius internal editor')
 
   } finally {
     hostClient?.close()
@@ -2285,7 +2285,7 @@ test('Sol split tab native clicks keep internal editors focused across panes', {
   }
 })
 
-test('Sol split tab native clicks keep internal project search inputs focused across panes', { timeout: 180_000 }, async (t) => {
+test('Radius split tab native clicks keep internal project search inputs focused across panes', { timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native split-click coverage requires macOS CGEvent input')
     return
@@ -2322,12 +2322,12 @@ test('Sol split tab native clicks keep internal project search inputs focused ac
       })})`,
       { awaitPromise: true },
     )
-    assert.equal(openResult.backgroundTabIds.length, 1, 'Sol should open one background tab for the project search split test')
+    assert.equal(openResult.backgroundTabIds.length, 1, 'Radius should open one background tab for the project search split test')
     const splitSetup = await hostClient.evaluate(
       `window.__browserShellBenchmark.splitActiveWithTabs(${JSON.stringify(openResult.backgroundTabIds)})`,
       { awaitPromise: true },
     )
-    assert.equal(splitSetup.leaves.length, 2, 'Sol should expose two split leaves for the project search split test')
+    assert.equal(splitSetup.leaves.length, 2, 'Radius should expose two split leaves for the project search split test')
     const [leftLeaf, rightLeaf] = splitSetup.leaves
     await waitForContentViewBindings(
       hostClient,

@@ -172,7 +172,7 @@ describe('classifyChatError', () => {
   })
 
   // -------------------------------------------------------------------------
-  // Sol outage
+  // Radius outage
   // -------------------------------------------------------------------------
 
   describe('inspector_outage', () => {
@@ -270,8 +270,8 @@ describe('classifyChatError', () => {
 
   describe('provider extraction', () => {
     it('extracts provider from [provider:X] prefix', () => {
-      const result = classifyChatError(makeError('[provider:Sol Agent] APIError: Internal server error'))
-      expect(result.provider).toBe('Sol Agent')
+      const result = classifyChatError(makeError('[provider:Radius Agent] APIError: Internal server error'))
+      expect(result.provider).toBe('Radius Agent')
       expect(result.category).toBe('provider_outage')
     })
 

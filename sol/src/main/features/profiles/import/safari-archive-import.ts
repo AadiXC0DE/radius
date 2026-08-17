@@ -371,7 +371,7 @@ async function importBookmarksWithSession(
   return {
     imported,
     skipped,
-    warnings: importResultWarnings(result, 'Safari bookmarks could not be written to the Sol profile.'),
+    warnings: importResultWarnings(result, 'Safari bookmarks could not be written to the Radius profile.'),
   }
 }
 
@@ -392,7 +392,7 @@ async function importHistoryChunkWithSession(
   return {
     imported,
     skipped,
-    warnings: importResultWarnings(result, 'Safari history could not be written to the Sol profile.'),
+    warnings: importResultWarnings(result, 'Safari history could not be written to the Radius profile.'),
   }
 }
 

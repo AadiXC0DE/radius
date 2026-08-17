@@ -153,7 +153,7 @@ async function waitForHostClient(port, getLogs) {
     }
     await sleep(300)
   }
-  fail('Timed out waiting for the packaged Sol shell CDP target', getLogs())
+  fail('Timed out waiting for the packaged Radius shell CDP target', getLogs())
 }
 
 const guestPageProbeExpression = String.raw`(() => {
@@ -336,7 +336,7 @@ async function runScenario({ appPath, disableWarm }) {
     BROWSER_SHELL_SKIP_STARTUP_NUX: '1',
     ELECTRON_ENABLE_LOGGING: '1',
     ELECTRON_OS_CRYPT_APP_NAME:
-      process.env.SOL_PACKAGED_SMOKE_OS_CRYPT_APP_NAME?.trim() || 'Sol Packaged Chat Smoke',
+      process.env.SOL_PACKAGED_SMOKE_OS_CRYPT_APP_NAME?.trim() || 'Radius Packaged Chat Smoke',
     ...(disableWarm ? { SOL_DISABLE_WARM_NEWTAB_SURFACE: '1' } : {}),
   }
   delete env.ELECTRON_EARLY_REGISTER_SCHEMES
@@ -409,7 +409,7 @@ async function runScenario({ appPath, disableWarm }) {
 
 const appPath = process.argv[2] ? path.resolve(process.argv[2]) : ''
 if (!appPath || !existsSync(appPath)) {
-  console.error('Usage: node scripts/verify-packaged-chat-newtab.mjs /path/to/Sol.app')
+  console.error('Usage: node scripts/verify-packaged-chat-newtab.mjs /path/to/Radius.app')
   process.exit(2)
 }
 

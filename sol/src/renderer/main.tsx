@@ -43,7 +43,7 @@ function renderBootstrapFailure(error: unknown): void {
   appElement.innerHTML = ''
   const shell = document.createElement('main')
   shell.className = 'sol-auth-splash'
-  shell.setAttribute('aria-label', 'Sol Browser failed to start')
+  shell.setAttribute('aria-label', 'Radius Browser failed to start')
 
   const stack = document.createElement('div')
   stack.style.display = 'grid'
@@ -55,7 +55,7 @@ function renderBootstrapFailure(error: unknown): void {
   stack.style.textAlign = 'center'
 
   const title = document.createElement('div')
-  title.textContent = 'Sol could not finish loading.'
+  title.textContent = 'Radius could not finish loading.'
   title.style.fontSize = '15px'
   title.style.fontWeight = '600'
 

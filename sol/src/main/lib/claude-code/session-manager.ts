@@ -68,7 +68,7 @@ interface StartTurnOptions {
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
 }
 
-/** One Sol chat turn attached to (or queued on) a persistent SDK session. */
+/** One Radius chat turn attached to (or queued on) a persistent SDK session. */
 interface AttachedTurn {
   requestId: string
   runId: string
@@ -81,7 +81,7 @@ interface AttachedTurn {
   aborted: boolean
   finished: boolean
   /**
-   * The SDK turn finished but background tasks are still running: the Sol turn
+   * The SDK turn finished but background tasks are still running: the Radius turn
    * stays attached ("Waiting for N background tasks…") so live task rows keep
    * updating and the follow-up streams in place instead of mutating a
    * completed transcript.
@@ -103,7 +103,7 @@ interface TaskRegistryEntry {
   /** SDK task kind (`task_type`/`subagent_type`), for kind-aware hold policy. */
   kind?: string
   /**
-   * Whether this task keeps the Sol turn open after the SDK result (agent
+   * Whether this task keeps the Radius turn open after the SDK result (agent
    * kinds: subagents, workflows, remote agents). Plain background commands
    * (`local_bash`) never hold — a dev server or `while true` watcher never
    * exits, and "will this shell end?" is undecidable, so any hold on it is
@@ -130,7 +130,7 @@ interface ClaudeCodeSession {
   backgroundTasks: Map<string, TaskRegistryEntry>
   /**
    * Immediate Claude inputs interrupt the active SDK query, which emits its
-   * own result before Claude starts answering the steer. Keep the same Sol
+   * own result before Claude starts answering the steer. Keep the same Radius
    * turn attached across one such result per accepted steer so the replacement
    * answer cannot race turn teardown and disappear.
    */
@@ -473,7 +473,7 @@ function taskFieldsFromMessage(message: SDKMessage): {
 
 /**
  * Agent-kind tasks (Task-tool subagents, workflow scripts, remote CCR agents)
- * hold the Sol turn open: they are bounded delegated work with reliable
+ * hold the Radius turn open: they are bounded delegated work with reliable
  * terminal notifications. Everything else — `local_bash` foremost, and any
  * unknown future kind — must not hold: a background command can be a daemon
  * that never exits, so holding on it leaves the composer's stop square and
@@ -485,7 +485,7 @@ function taskHoldsTurn(task: { subagentType?: string; taskType?: string }): bool
 }
 
 /**
- * True when a message arriving with no attached Sol turn should open an
+ * True when a message arriving with no attached Radius turn should open an
  * agent-initiated turn: the SDK's synthetic follow-up after a background task
  * finishes (top-level assistant/stream/user traffic and the completion
  * notification itself). Subagent progress frames (parent_tool_use_id set) are
@@ -509,7 +509,7 @@ function messageStartsAgentTurn(message: SDKMessage, session: ClaudeCodeSession)
 }
 
 /**
- * Owns one persistent Claude Agent SDK session per conversation. Sol turns
+ * Owns one persistent Claude Agent SDK session per conversation. Radius turns
  * attach a sink to the session; the pump routes normalized events to the
  * attached turn and detaches it on each SDK `result`. Background tasks
  * (run_in_background Bash, background subagents, Monitor watches) keep the
@@ -621,7 +621,7 @@ export class ClaudeCodeSessionManager {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (/ENOENT|not found/i.test(message)) {
-        sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Sol.')
+        sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Radius.')
       }
       sink.end({ ok: false, reason: 'error', message })
       return
@@ -702,7 +702,7 @@ export class ClaudeCodeSessionManager {
     void session.client.interrupt()
     if (turn.holding || turn.origin === 'agent') {
       // No SDK turn is streaming (holding) or none may be (agent-origin), so a
-      // `result` can't be relied on: end the Sol turn directly and skip the
+      // `result` can't be relied on: end the Radius turn directly and skip the
       // watchdog — a missing result is expected here and must not hard-restart
       // a healthy session.
       this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
@@ -831,7 +831,7 @@ export class ClaudeCodeSessionManager {
    * participate in the fingerprint, as sorted entries so serialization is
    * order-stable. Hashing all of process.env restarted healthy sessions
    * (killing their background tasks) whenever an unrelated var churned
-   * inside Sol; vars outside the allowlist stay whatever they were at spawn
+   * inside Radius; vars outside the allowlist stay whatever they were at spawn
    * until the session is otherwise recycled.
    */
   private sessionEnvFingerprint(env: NodeJS.ProcessEnv | undefined): string {
@@ -1192,7 +1192,7 @@ export class ClaudeCodeSessionManager {
         const turn = session.currentTurn
         if (turn) {
           if (/ENOENT|not found/i.test(messageText)) {
-            turn.sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Sol.')
+            turn.sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Radius.')
           }
           if (!turn.aborted) {
             emitCanonicalEvents(turn.sink, [session.normalizer.turnErrorFromMessage(messageText)], turn.modelId)
@@ -1411,7 +1411,7 @@ export class ClaudeCodeSessionManager {
     return count
   }
 
-  /** Running tasks that keep the Sol turn open past the SDK result (see taskHoldsTurn). */
+  /** Running tasks that keep the Radius turn open past the SDK result (see taskHoldsTurn). */
   private holdingTaskCount(session: ClaudeCodeSession): number {
     let count = 0
     for (const entry of session.backgroundTasks.values()) {

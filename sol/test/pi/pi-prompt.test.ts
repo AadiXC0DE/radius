@@ -13,7 +13,7 @@ test('Pi prompt includes browser harness context without global skills wrapper',
     },
     [
       '## Browser Harness',
-      'Use the browser harness when the user asks you to inspect or operate the active Sol browser tab.',
+      'Use the browser harness when the user asks you to inspect or operate the active Radius browser tab.',
     ].join('\n'),
   )
 
@@ -75,7 +75,7 @@ function baseChatStartRequest(messageText: string): BrowserShellChatStartRequest
   }
 }
 
-test('Pi prompt keeps bare /skill commands parseable after adding Sol context', async () => {
+test('Pi prompt keeps bare /skill commands parseable after adding Radius context', async () => {
   const request = baseChatStartRequest('/skill:visual-debug')
   request.request.browserUrl = 'https://example.com'
   request.context.browserUrl = 'https://example.com'

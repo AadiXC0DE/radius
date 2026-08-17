@@ -17,7 +17,7 @@
 //
 // The same native addon also exposes the bookmark-bar overflow dropdown as an
 // AppKit overlay view. It is intentionally not an NSPopover: it inserts a
-// transparent root view above Electron content views and draws the Sol-styled
+// transparent root view above Electron content views and draws the Radius-styled
 // menu card + scrollable rows in AppKit.
 
 import { existsSync } from 'fs'

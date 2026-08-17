@@ -199,7 +199,7 @@ async function seedAuthenticatedSolProfile(userDataDir) {
         user: {
           id: 'user_picture_in_picture_e2e',
           email: 'picture-in-picture-e2e@example.test',
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -249,7 +249,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -319,7 +319,7 @@ async function waitForBridge(hostClient) {
     if (await hostClient.evaluate('Boolean(window.__browserShellBenchmark && window.browserShell)')) return
     await sleep(250)
   }
-  throw new Error('Sol test bridge did not become ready')
+  throw new Error('Radius test bridge did not become ready')
 }
 
 async function collectGuestDiagnostics(hostClient, tabId, script, pageTimeoutMs = 5_000) {
@@ -356,7 +356,7 @@ function fixtureHtml({ mediaUrl, mode }) {
 <html>
   <head>
     <meta charset="utf-8">
-    <title>Sol PiP ${mode} probe</title>
+    <title>Radius PiP ${mode} probe</title>
     <style>
       html, body { margin: 0; width: 100%; height: 100%; background: #111; color: white; }
       body { display: grid; place-items: center; font: 16px system-ui; }
@@ -605,12 +605,12 @@ async function exerciseWindowBlurDoesNotEnter(hostClient, tabId, label, readStat
     'window.browserShell.openPrivateWindow({ show: true })',
     { awaitPromise: true },
   )
-  assert.equal(privateWindow?.opened, true, `${label}: private Sol window failed to open`)
+  assert.equal(privateWindow?.opened, true, `${label}: private Radius window failed to open`)
 
   await waitForValue(
     () => hostClient.evaluate('document.hasFocus()'),
     (focused) => focused === false,
-    `${label}: main Sol window to lose focus`,
+    `${label}: main Radius window to lose focus`,
   )
   await sleep(1_500)
   const blurredState = await readState(hostClient, tabId)
@@ -624,7 +624,7 @@ async function exerciseWindowBlurDoesNotEnter(hostClient, tabId, label, readStat
   await waitForValue(
     () => hostClient.evaluate('window.browserShell.focusBrowserShellWindowForTest()', { awaitPromise: true }),
     (focused) => focused === true,
-    `${label}: owner Sol window to regain focus`,
+    `${label}: owner Radius window to regain focus`,
   )
   return blurredState
 }
@@ -704,7 +704,7 @@ async function exerciseDocumentMeetingLifecycle(hostClient, tabId) {
   assert.equal(
     await hostClient.evaluate('window.browserShell.isBrowserShellWindowFocusedForTest()', { awaitPromise: true }),
     true,
-    'Sol owner window should remain focused',
+    'Radius owner window should remain focused',
   )
 
   await returnToMeeting()
@@ -762,9 +762,9 @@ async function exerciseDocumentMeetingLifecycle(hostClient, tabId) {
 }
 
 if (process.platform !== 'darwin') {
-  test('actual Sol validates video, YouTube Shorts, and meeting Document PiP lifecycles', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('actual Radius validates video, YouTube Shorts, and meeting Document PiP lifecycles', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('actual Sol validates video, YouTube Shorts, and meeting Document PiP lifecycles', { timeout: 240_000 }, async () => {
+  test('actual Radius validates video, YouTube Shorts, and meeting Document PiP lifecycles', { timeout: 240_000 }, async () => {
     const { electronPath, electronSrcRoot } = discoverElectronEnvironment()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-picture-in-picture-e2e-user-data-'))
     const fixtureDir = await mkdtemp(join(tmpdir(), 'sol-picture-in-picture-e2e-fixtures-'))
@@ -788,7 +788,7 @@ if (process.platform !== 'darwin') {
           || String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForBridge(hostClient)
@@ -815,7 +815,7 @@ if (process.platform !== 'darwin') {
       assert.equal(youtubeTabResult.exited.hasPictureInPicture, false)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-16_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-16_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-16_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-16_000)}`
       throw error
     } finally {
       try {

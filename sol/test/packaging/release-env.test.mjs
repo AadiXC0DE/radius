@@ -54,7 +54,7 @@ test('release env script fails before building an app without baked auth config'
   assert.match(result.stderr, /MAIN_VITE_WORKOS_CLIENT_ID/)
   assert.match(result.stderr, /MAIN_VITE_INSPECTOR_API_BASE_URL/)
   assert.match(result.stderr, /MAIN_VITE_TCC_API_KEY/)
-  assert.match(result.stderr, /baked into Sol's Electron main bundle/)
+  assert.match(result.stderr, /baked into Radius's Electron main bundle/)
 })
 
 test('release env script rejects invalid backend base URLs', () => {
@@ -68,7 +68,7 @@ test('release env script rejects invalid backend base URLs', () => {
   assert.match(result.stderr, /must start with http:\/\/ or https:\/\//)
 })
 
-test('release env script rejects the legacy WorkOS client for Sol builds', () => {
+test('release env script rejects the legacy WorkOS client for Radius builds', () => {
   const result = runShell(`. "${scriptPath}"`, {
     MAIN_VITE_WORKOS_CLIENT_ID: 'client_inspector',
     SOL_WORKOS_CLIENT_ID: 'client_sol',
@@ -106,7 +106,7 @@ test('release env script allows non-production Release Kit builds without Sentry
   assert.equal(result.status, 0, result.stderr)
 })
 
-test('Mac Studio build uses Sol release env keys for packaged auth config', () => {
+test('Mac Studio build uses Radius release env keys for packaged auth config', () => {
   const source = readFileSync(studioBuildScriptPath, 'utf8')
 
   assert.match(source, /source sol\/scripts\/prepare-release-env\.sh/)

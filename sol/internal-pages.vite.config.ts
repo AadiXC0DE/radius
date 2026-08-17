@@ -16,7 +16,7 @@ import {
   SOL_VITE_RESOLVE_EXTENSIONS,
 } from './build/sol-vite-aliases.ts'
 
-// Each Sol Core extension source page is built as its own self-contained bundle so
+// Each Radius Core extension source page is built as its own self-contained bundle so
 // that asset URLs resolve correctly once copied into the built-in extension
 // (vite's multi-page mode shares an `assets/` dir at outDir root, which would
 // not resolve from each surface directory).
@@ -25,7 +25,7 @@ import {
 //   pnpm vite build --config internal-pages.vite.config.ts --mode production
 //   INTERNAL_PAGE=chat pnpm vite build --config internal-pages.vite.config.ts
 //
-// Add new source pages by declaring a Sol Core surface in
+// Add new source pages by declaring a Radius Core surface in
 // `src/shared/sol-core-surfaces/surfaces.json`.
 
 const PAGE = process.env.INTERNAL_PAGE ?? 'chat'
@@ -34,7 +34,7 @@ const PAGE = process.env.INTERNAL_PAGE ?? 'chat'
 // internal pages can import inspector packages and the shared TipTap composer
 // without resolving a second ProseMirror module graph.
 //
-// Sol lives at the monorepo root. Override with INSPECTOR_REPO to point at a
+// Radius lives at the monorepo root. Override with INSPECTOR_REPO to point at a
 // different checkout.
 const PACKAGES_DIR = process.env.INSPECTOR_REPO
   ? resolve(process.env.INSPECTOR_REPO, 'packages')

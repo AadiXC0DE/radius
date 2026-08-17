@@ -63,7 +63,7 @@ function readSolWebUiResourceBundleManifest(
   const manifestPath = resolve(resourcesPath, SOL_WEBUI_RESOURCE_BUNDLES_MANIFEST_FILE)
   if (!existsSync(manifestPath)) {
     throw new Error(
-      `built-in Sol WebUI resource bundle manifest is missing at ${manifestPath}; run \`pnpm build:sol-webui-resources\``,
+      `built-in Radius WebUI resource bundle manifest is missing at ${manifestPath}; run \`pnpm build:sol-webui-resources\``,
     )
   }
 
@@ -71,7 +71,7 @@ function readSolWebUiResourceBundleManifest(
     JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown,
   )
   if (!manifest) {
-    throw new Error(`built-in Sol WebUI resource bundle manifest is invalid at ${manifestPath}`)
+    throw new Error(`built-in Radius WebUI resource bundle manifest is invalid at ${manifestPath}`)
   }
   return manifest
 }
@@ -84,7 +84,7 @@ async function registerSolWebUiResourceBundles(
   const contentViewPages = browserSession.contentViewPages
   if (!contentViewPages || typeof contentViewPages.registerResourceBundleManifest !== 'function') {
     throw new Error(
-      'session.contentViewPages.registerResourceBundleManifest is unavailable; Sol WebUI resource bundles require the Sol Electron fork',
+      'session.contentViewPages.registerResourceBundleManifest is unavailable; Radius WebUI resource bundles require the Radius Electron fork',
     )
   }
 
@@ -93,7 +93,7 @@ async function registerSolWebUiResourceBundles(
   for (const bundle of manifest.bundles) {
     const directory = resolve(resourcesPath, bundle.directory)
     if (!existsSync(resolve(directory, 'index.html'))) {
-      throw new Error(`Sol WebUI resource bundle "${bundle.name}" is missing ${resolve(directory, 'index.html')}`)
+      throw new Error(`Radius WebUI resource bundle "${bundle.name}" is missing ${resolve(directory, 'index.html')}`)
     }
   }
 
@@ -137,7 +137,7 @@ export async function registerSolWebUiResourceBundlesForProfile(
     return result
   } catch (error) {
     registrationPromises.delete(browserSession)
-    throw new Error(`failed to register Sol WebUI resource bundles: ${errorMessage(error)}`)
+    throw new Error(`failed to register Radius WebUI resource bundles: ${errorMessage(error)}`)
   }
 }
 

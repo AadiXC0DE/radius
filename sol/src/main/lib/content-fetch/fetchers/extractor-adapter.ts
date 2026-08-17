@@ -2,7 +2,7 @@
 // sol's `Extractor` API used by `pickExtractor` / `fetchTabAttachment`.
 //
 // Why this exists:
-//   - Sol's @-mention pipeline routes through `pickExtractor(url)` and
+//   - Radius's @-mention pipeline routes through `pickExtractor(url)` and
 //     calls `Extractor.run(ctx)` to get `{ markdown, methods, title }`.
 //   - The ported electron-dev fetchers have a richer `ContentFetcher`
 //     contract returning `{ ok, content: { markdown, raw, mediaType }, method }`
@@ -16,7 +16,7 @@
 //     generic at 0) — when both a fetcher and a selector exist for a
 //     URL (github / reddit / linkedin / notion / google-serp), the
 //     fetcher wins.
-//   - Sol's user-facing `tab-context-{site}` flag gates the adapter's
+//   - Radius's user-facing `tab-context-{site}` flag gates the adapter's
 //     `match()`. Flag off → match returns undefined → pickExtractor
 //     falls through to the selector (if any) or generic.
 //   - Session is resolved at call time from the descriptor's tabId
@@ -81,7 +81,7 @@ function lazyWebContents(): WebContentsModule {
 }
 
 /**
- * Sol's renderer-side `tab.tabId` is NOT the same number space as the
+ * Radius's renderer-side `tab.tabId` is NOT the same number space as the
  * main-process `webContents.id`. The renderer assigns its own
  * sequential token (e.g. "tab:1") that's only meaningful to sol's tab
  * manager; passing that integer to `webContents.fromId()` typically
@@ -127,7 +127,7 @@ function findWebContentsByDescriptorUrl(
   let urlMatch: WebContents | null = null
   let pathPrefixMatch: WebContents | null = null
   let prefixMatch: WebContents | null = null
-  // Sol's `<contentview>` element unbinds a tab's webContents when the
+  // Radius's `<contentview>` element unbinds a tab's webContents when the
   // chat panel takes focus (or the tab isn't currently in a visible
   // contentview). The wc stays ALIVE — sol re-binds it on tab-switch
   // — but it disappears from `webContents.getAllWebContents()` while
@@ -178,7 +178,7 @@ function findWebContentsByDescriptorUrl(
 /**
  * Main-process lifecycle tracker for tab webContents.
  *
- * Sol's `<contentview>` element unbinds a tab's webContents when the
+ * Radius's `<contentview>` element unbinds a tab's webContents when the
  * chat panel takes focus (or the tab isn't currently in a visible
  * contentview). The wc stays alive — sol re-binds it on tab switch —
  * but it disappears from `electron.webContents.getAllWebContents()`
@@ -262,7 +262,7 @@ export function setSessionResolverForTesting(override: SessionResolver | null): 
 
 export interface FetcherAsExtractorOptions {
   /**
-   * Sol-side feature flag that gates this fetcher. When false, the
+   * Radius-side feature flag that gates this fetcher. When false, the
    * adapter's `match()` returns undefined so `pickExtractor` falls
    * through. When the flag does not exist for this fetcher (e.g. a
    * future fetcher with no sol-side flag), pass `null` to opt out of
@@ -373,7 +373,7 @@ export function fetcherAsExtractor(
           warn: (...args) => tabContextDebugLog(`[fetcher:${fetcher.name}:warn]`, ...args),
           error: (...args) => tabContextDebugLog(`[fetcher:${fetcher.name}:error]`, ...args),
         },
-        // Sol has its own telemetry pipeline; the fetcher's per-event
+        // Radius has its own telemetry pipeline; the fetcher's per-event
         // hook is not wired through (parallel system). Treat as no-op
         // for now — sol's `emitFetch` in content-fetch-controller still
         // runs at the outer level.
@@ -453,7 +453,7 @@ export function fetcherAsExtractor(
 }
 
 /**
- * Resolve the Electron `Session` for a tab. Sol's tabId is an opaque
+ * Resolve the Electron `Session` for a tab. Radius's tabId is an opaque
  * renderer-assigned token like "tab:1" — NOT the main-process
  * `webContents.id` — so we cannot just `webContents.fromId(...)` on
  * it. Resolution falls back to URL-matching against all live
@@ -498,7 +498,7 @@ function resolveWebContentsForTab(opts: ResolveOpts): WebContents {
       if (wc && !wc.isDestroyed()) {
         // Only accept the fromId result if its URL matches the
         // descriptor — otherwise we'd be running the script against
-        // an unrelated webContents (e.g. the Sol shell window).
+        // an unrelated webContents (e.g. the Radius shell window).
         if (!descriptorUrl || normalizeUrlForMatch(wc.getURL()) === normalizeUrlForMatch(descriptorUrl)) {
           return wc
         }

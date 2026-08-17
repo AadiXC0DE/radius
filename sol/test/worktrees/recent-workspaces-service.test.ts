@@ -33,9 +33,9 @@ import type { BrowserShellWorkspaceRecord } from '../../src/shared/worktrees/con
 
 const GIT_ENV = {
   ...process.env,
-  GIT_AUTHOR_NAME: 'Sol Test',
+  GIT_AUTHOR_NAME: 'Radius Test',
   GIT_AUTHOR_EMAIL: 'sol-test@example.com',
-  GIT_COMMITTER_NAME: 'Sol Test',
+  GIT_COMMITTER_NAME: 'Radius Test',
   GIT_COMMITTER_EMAIL: 'sol-test@example.com',
 }
 
@@ -50,7 +50,7 @@ function git(cwd: string, args: string[]): string {
 function createRepo(prefix: string): string {
   const repoPath = mkdtempSync(path.join(tmpdir(), `sol-recent-workspaces-repo-${prefix}-`))
   git(repoPath, ['init'])
-  git(repoPath, ['config', 'user.name', 'Sol Test'])
+  git(repoPath, ['config', 'user.name', 'Radius Test'])
   git(repoPath, ['config', 'user.email', 'sol-test@example.com'])
   git(repoPath, ['config', 'commit.gpgsign', 'false'])
   writeFileSync(path.join(repoPath, 'tracked.txt'), 'base\n', 'utf8')
@@ -85,7 +85,7 @@ function writeWorktreeMetadata(solHome: string, records: BrowserShellWorkspaceRe
   writeFileSync(path.join(worktreesRoot, 'worktrees.json'), `${JSON.stringify(records, null, 2)}\n`, 'utf8')
 }
 
-test('recent workspace opens persist to Sol state with a backup file', async () => {
+test('recent workspace opens persist to Radius state with a backup file', async () => {
   await withSolHome('persist', (solHome) => {
     const firstPath = path.join(solHome, 'projects', 'alpha')
     const secondPath = path.join(solHome, 'projects', 'beta')

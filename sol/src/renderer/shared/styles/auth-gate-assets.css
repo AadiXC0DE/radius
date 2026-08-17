@@ -1,5 +1,5 @@
 @font-face {
-  font-family: 'Sol NUX FK Grotesk';
+  font-family: 'Radius NUX FK Grotesk';
   src: url('../../../../../packages/brand/src/fonts/fk/FKGroteskTrial-Regular.otf') format('opentype');
   font-display: swap;
   font-style: normal;
@@ -7,7 +7,7 @@
 }
 
 @font-face {
-  font-family: 'Sol NUX FK Grotesk';
+  font-family: 'Radius NUX FK Grotesk';
   src: url('../../../../../packages/brand/src/fonts/fk/FKGroteskTrial-Medium.otf') format('opentype');
   font-display: swap;
   font-style: normal;
@@ -15,6 +15,6 @@
 }
 
 .sol-auth-gate.sol-auth-gate {
-  --sol-font-display: 'Sol NUX FK Grotesk', system-ui, sans-serif;
-  --sol-font-sans: 'Sol NUX FK Grotesk', system-ui, sans-serif;
+  --sol-font-display: 'Radius NUX FK Grotesk', system-ui, sans-serif;
+  --sol-font-sans: 'Radius NUX FK Grotesk', system-ui, sans-serif;
 }

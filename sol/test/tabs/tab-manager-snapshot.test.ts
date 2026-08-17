@@ -834,8 +834,8 @@ test('TabManager leaves unknown mutation-snapshot tabs for the native event adop
       manager.adopt(second)
     })
 
-    // A popup/extension tab created natively between Sol transactions: it is
-    // in the native window (and therefore in accepted snapshots) but Sol has
+    // A popup/extension tab created natively between Radius transactions: it is
+    // in the native window (and therefore in accepted snapshots) but Radius has
     // never attached it.
     const popup = createNativeTab('https://popup.example/')
 

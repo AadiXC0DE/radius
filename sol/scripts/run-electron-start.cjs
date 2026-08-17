@@ -17,8 +17,8 @@ for (const name of [
 
 if (process.platform === 'darwin') {
   // A local Electron.app is ad-hoc signed, so it must never claim the
-  // production Sol OSCrypt identity or touch the production Keychain item.
-  env.ELECTRON_OS_CRYPT_APP_NAME = 'Sol Dev'
+  // production Radius OSCrypt identity or touch the production Keychain item.
+  env.ELECTRON_OS_CRYPT_APP_NAME = 'Radius Dev'
   if (!env.BROWSER_SHELL_USER_DATA_DIR?.trim()) {
     env.BROWSER_SHELL_USER_DATA_DIR = execFileSync(
       process.execPath,

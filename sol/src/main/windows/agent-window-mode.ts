@@ -2,7 +2,7 @@ import type { BrowserWindow } from 'electron'
 
 import type { BrowserShellPersistedWindowBounds } from '@shared/tabs/tab-session'
 
-// Agent-drive window mode. Automation harnesses drive Sol on a headless
+// Agent-drive window mode. Automation harnesses drive Radius on a headless
 // virtual display (see the drive-sol-on-virtual-display agent skill); windows
 // must then open on that display and never activate the app over whatever the
 // user is working in. The same env vars gate the native (AppKit) windows in

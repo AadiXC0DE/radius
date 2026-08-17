@@ -14,7 +14,7 @@ function repoSource(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
-test('Sol extension action contracts expose Chromium pinning state', () => {
+test('Radius extension action contracts expose Chromium pinning state', () => {
   const contractsSource = solSource('src/shared/browser-extensions/action-contracts.ts')
 
   assert.match(contractsSource, /EXTENSION_ACTIONS_SET_PINNED_CHANNEL/)
@@ -29,7 +29,7 @@ test('Sol extension action contracts expose Chromium pinning state', () => {
   assert.match(contractsSource, /'preferences-updated'/)
 })
 
-test('Sol main process preserves and writes extension action pinning prefs', () => {
+test('Radius main process preserves and writes extension action pinning prefs', () => {
   const normalizationSource = solSource('src/main/features/browser-extensions/lib/action-normalization.ts')
   const actionsSource = solSource('src/main/features/browser-extensions/extension-actions.ts')
 
@@ -57,7 +57,7 @@ test('browser imports mirror source pinning and pin extensions with unknown stat
   )
 })
 
-test('Sol preload and renderer expose pin and unpin controls', () => {
+test('Radius preload and renderer expose pin and unpin controls', () => {
   const preloadSource = solSource('src/preload/lib/browser-shell.ts')
   const globalSource = solSource('src/renderer/global.d.ts')
   const toolbarSource = solSource('src/renderer/features/browser-extensions/components/extension-action-toolbar.tsx')

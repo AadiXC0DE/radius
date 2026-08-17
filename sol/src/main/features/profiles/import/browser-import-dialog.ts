@@ -252,7 +252,7 @@ async function showBrowserImportFailureIfNeeded(result: BrowserImportRunResult):
     type: allFailed ? 'error' : 'warning',
     message: allFailed ? 'Browser import failed' : 'Some browser profiles could not be imported',
     detail: allFailed
-      ? 'Sol could not import the selected browser data. Verify the selected browser profile or Safari export and try again.'
+      ? 'Radius could not import the selected browser data. Verify the selected browser profile or Safari export and try again.'
       : `${failedCount} of ${result.profiles.length} selected browser profiles could not be imported. The remaining profiles were imported successfully.`,
   })
 }
@@ -286,7 +286,7 @@ async function confirmOverwriteExistingProfiles(
   const names = [...new Set(duplicates.map((profile) => profile.name.trim()).filter(Boolean))]
   return bridge.showBrowserImportOverwriteConfirmation({
     profileNames: names,
-    targetAppName: 'Sol',
+    targetAppName: 'Radius',
   })
 }
 
@@ -458,7 +458,7 @@ export async function runBrowserImportWizard(
     await dialog.showMessageBox({
       type: 'info',
       message: 'No browser profiles found',
-      detail: 'Sol did not find any local Chrome, Safari, Arc, Dia, Firefox, or Brave profiles available to import on this Mac.',
+      detail: 'Radius did not find any local Chrome, Safari, Arc, Dia, Firefox, or Brave profiles available to import on this Mac.',
     })
     return []
   }
@@ -481,7 +481,7 @@ export async function runBrowserImportWizard(
     safariExportImagePath: resolveBrowserShellAssetPath(
       'settings/browser-import/safari-export-menu.png',
     ),
-    targetAppName: 'Sol',
+    targetAppName: 'Radius',
     presentationMode,
   })
 

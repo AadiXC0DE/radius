@@ -2,7 +2,7 @@
 
 // Route 1 (restored-model-population) repro + regression guard: a restored
 // launch must expose every persisted tab through the native TabStripModel
-// before Sol adopts handles. Regression under investigation: 10 persisted
+// before Radius adopts handles. Regression under investigation: 10 persisted
 // tabs surfaced as 1 native tab (`expected: 10, actual: 1`).
 
 import assert from 'node:assert/strict'
@@ -206,7 +206,7 @@ async function seedAuthenticatedSolProfile(userDataDir, label) {
         user: {
           id: `user_${label}`,
           email: `${label}@example.test`,
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -311,7 +311,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify(earlySchemes),
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -466,7 +466,7 @@ async function waitForCurrentWindowBridge(hostClient) {
     if (ready) return
     await sleep(250)
   }
-  throw new Error('Sol current-window bridge did not become ready')
+  throw new Error('Radius current-window bridge did not become ready')
 }
 
 async function connectToHostWindow(cdpPort, vitePort) {
@@ -477,7 +477,7 @@ async function connectToHostWindow(cdpPort, vitePort) {
       String(target.url).includes(`localhost:${vitePort}`)
     ),
     APP_READY_TIMEOUT_MS,
-    'Sol host target',
+    'Radius host target',
   )
   const hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
   await waitForCurrentWindowBridge(hostClient)
@@ -1185,7 +1185,7 @@ async function runRestoreScenario(scenario) {
   } catch (error) {
     if (app) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
     }
     throw error
   } finally {
@@ -1350,11 +1350,11 @@ const selectedScenarios = requestedScenarioNames.size > 0
   : SCENARIOS
 
 if (process.platform !== 'darwin') {
-  test('Sol restores every persisted tab into the native tab model', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('Radius restores every persisted tab into the native tab model', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
   for (const scenario of selectedScenarios) {
     const options = { timeout: 900_000, ...(scenario.todo ? { todo: scenario.todo } : {}) }
-    test(`Sol restores every persisted tab into the native tab model (${scenario.name})`, options, async () => {
+    test(`Radius restores every persisted tab into the native tab model (${scenario.name})`, options, async () => {
       await runRestoreScenario(scenario)
     })
   }

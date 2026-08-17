@@ -7,7 +7,7 @@
 
 /* Tailwind v4's autoscan only walks the current Vite root by default.
    The app renderer build roots at `sol/`, but internal-page extension
-   builds root at `src/renderer/internal-pages/<page>`. Without the Sol
+   builds root at `src/renderer/internal-pages/<page>`. Without the Radius
    renderer source below, shared feature surfaces imported by those pages
    can render className strings whose utilities were never compiled.
 
@@ -29,7 +29,7 @@
 }
 
 /* ====================================================================   Browser Shell Design System - Liquid Glass Edition
-   Extracted from Sol's window.css for standalone use
+   Extracted from Radius's window.css for standalone use
    =========================================================================== */
 
 /* Light mode (default) */
@@ -1156,7 +1156,7 @@ html, body, #app {
      browser card) reads as a continuation of the tab strip rather than a
      stripe of bare vibrancy. */
   background: var(--window-c-titlebar-background);
-  /* Inset the browser frame from the window edges (matches Sol workspace). */
+  /* Inset the browser frame from the window edges (matches Radius workspace). */
   padding: 0 6px 6px 6px;
 }
 
@@ -1626,7 +1626,7 @@ html, body, #app {
 
 /* =========================================================================== */
 /* Two pane inset layout                                                        */
-/* Mirrors Sol's chat-open shell: the contentview stays mounted while          */
+/* Mirrors Radius's chat-open shell: the contentview stays mounted while          */
 /* the browser pane becomes an inset card beside the sliding right pane.         */
 /* =========================================================================== */
 
@@ -1842,7 +1842,7 @@ html, body, #app {
 }
 
 /* Page-initiated HTML fullscreen must resize the native contentview itself,
- * not just the macOS window. The browser frame stays mounted, but every Sol
+ * not just the macOS window. The browser frame stays mounted, but every Radius
  * chrome surface gets out of the way until Chromium exits fullscreen. */
 :root[data-contentview-html-fullscreen='true'] .window-frame {
   border-radius: 0;
@@ -8248,7 +8248,7 @@ button.tab-audio-indicator {
 }
 
 /* =========================================================================== */
-/* New tab page — mirrors the Sol app's StartPage so opening a new tab in
+/* New tab page — mirrors the Radius app's StartPage so opening a new tab in
    the browser shell looks identical to the product's start page (cream bg with
    profile halo, centered logo, rounded card with prompt input + suggestion list +
    attach/Google buttons). Class names are scoped under .newtab-* so they don't
@@ -8271,7 +8271,7 @@ button.tab-audio-indicator {
     0 1px 2px rgba(15, 23, 42, 0.04);
   --newtab-inner-bg: rgba(255, 255, 255, 0.45);
 
-  /* Halo tint behind the card. Defaults to the Sol mint; overridden
+  /* Halo tint behind the card. Defaults to the Radius mint; overridden
      at runtime by `profiles:updated` (see `NewTab.tsx`) so the wash matches
      the active profile colour while the window glass stays neutral. */
   --newtab-halo-rgb: 123, 211, 160;
@@ -8353,7 +8353,7 @@ button.tab-audio-indicator {
 }
 
 /* Two soft pink/rose washes that bleed through the card — same recipe as the
-   Sol app StartPage so the halo reads identically. */
+   Radius app StartPage so the halo reads identically. */
 .newtab-root::before,
 .newtab-root::after {
   content: '';
@@ -9377,7 +9377,7 @@ button.tab-audio-indicator {
   browser-shell bundle it can inherit the browser default inline layout for
   unknown/custom elements, which makes the rendered diff body collapse or
   appear empty even though EditToolView has valid old/new file contents.
-  Sol's main app styles happen to give this element a usable layout
+  Radius's main app styles happen to give this element a usable layout
   via its broader CSS environment; browser-shell needs the explicit host rule.
 */
 diffs-container {

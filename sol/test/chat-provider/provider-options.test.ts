@@ -371,7 +371,7 @@ test('browser-shell provider options are rendered from the runtime catalog', asy
   assert.doesNotMatch(source, /ENABLED_RUNTIME_PROVIDERS/)
   assert.doesNotMatch(source, /RUNTIME_PROVIDER_CATALOG/)
   assert.doesNotMatch(source, /providerIcon\('pi'\)/)
-  assert.doesNotMatch(source, /createElement\(Sol/)
+  assert.doesNotMatch(source, /createElement\(Radius/)
 })
 
 test('browser-shell Codex harness exposes models through its extension catalog', async () => {
@@ -756,7 +756,7 @@ test('composer places add-context before runtime controls on the left', async ()
   assert.doesNotMatch(rightControlsBlock, /ProviderSelector/)
   assert.match(indicatorSource, /<circle/)
   assert.match(indicatorSource, /Context window:/)
-  assert.match(indicatorSource, /Sol automatically compacts its context/)
+  assert.match(indicatorSource, /Radius automatically compacts its context/)
 })
 
 test('browser-shell chat composer exposes modes instead of runtime providers', async () => {

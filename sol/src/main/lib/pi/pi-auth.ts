@@ -300,7 +300,7 @@ export function migrateLegacyPiAgentConfigIfNeeded({
   }
 
   if (migratedFiles.length > 0) {
-    console.info('[browser-shell:pi-auth] migrated legacy Pi agent config into Sol Browser home', JSON.stringify({
+    console.info('[browser-shell:pi-auth] migrated legacy Pi agent config into Radius Browser home', JSON.stringify({
       legacyAgentDir: resolvedLegacyAgentDir,
       targetAgentDir: resolvedTargetAgentDir,
       files: migratedFiles,
@@ -367,7 +367,7 @@ export function createPiOpenAICodexCredentialsFromIdToken(idToken: string): OAut
     piOpenAICodexWarn('id-token callback rejected because token is expired', {
       expiredMsAgo: Date.now() - expires,
     })
-    throw new Error('OpenAI Codex token is already expired. Return to Sol and try connecting again.')
+    throw new Error('OpenAI Codex token is already expired. Return to Radius and try connecting again.')
   }
 
   return {
@@ -665,13 +665,13 @@ async function startPiOpenAICodexLocalServer(
       if (url.pathname === '/auth/callback') {
         if (url.searchParams.get('state') !== state) {
           piOpenAICodexWarn('callback rejected state mismatch', { host, pathname: url.pathname })
-          sendPiOpenAICodexCallbackResponse(response, 400, piOpenAICodexErrorHtml('State mismatch. Return to Sol and try connecting again.'))
+          sendPiOpenAICodexCallbackResponse(response, 400, piOpenAICodexErrorHtml('State mismatch. Return to Radius and try connecting again.'))
           return
         }
         const code = url.searchParams.get('code')
         if (!code) {
           piOpenAICodexWarn('callback rejected missing authorization code', { host, pathname: url.pathname })
-          sendPiOpenAICodexCallbackResponse(response, 400, piOpenAICodexErrorHtml('Missing authorization code. Return to Sol and try connecting again.'))
+          sendPiOpenAICodexCallbackResponse(response, 400, piOpenAICodexErrorHtml('Missing authorization code. Return to Radius and try connecting again.'))
           return
         }
         piOpenAICodexLog('authorization-code callback accepted', {
@@ -687,7 +687,7 @@ async function startPiOpenAICodexLocalServer(
         const idToken = url.searchParams.get('id_token')
         if (!idToken) {
           piOpenAICodexWarn('success callback rejected missing id token', { host, pathname: url.pathname })
-          sendPiOpenAICodexCallbackResponse(response, 400, piOpenAICodexErrorHtml('Missing Codex token. Return to Sol and try connecting again.'))
+          sendPiOpenAICodexCallbackResponse(response, 400, piOpenAICodexErrorHtml('Missing Codex token. Return to Radius and try connecting again.'))
           return
         }
         piOpenAICodexLog('id-token success callback accepted', {
@@ -700,7 +700,7 @@ async function startPiOpenAICodexLocalServer(
       }
 
       piOpenAICodexWarn('callback route not found', { host, pathname: url.pathname })
-      sendPiOpenAICodexCallbackResponse(response, 404, piOpenAICodexErrorHtml('Callback route not found. Return to Sol and try connecting again.'))
+      sendPiOpenAICodexCallbackResponse(response, 404, piOpenAICodexErrorHtml('Callback route not found. Return to Radius and try connecting again.'))
     } catch (error) {
       piOpenAICodexWarn('callback request failed', { host, error: piOpenAICodexErrorMessage(error) })
       sendPiOpenAICodexCallbackResponse(response, 500, piOpenAICodexErrorHtml('Internal error while processing the Codex callback.'))
@@ -736,7 +736,7 @@ async function startPiOpenAICodexLocalServer(
     })
     settleWait?.(null)
     throw new Error(
-      `Sol could not start the ${PI_OPENAI_CODEX_PROVIDER_NAME} OAuth callback server on a dual-loopback localhost port. Try again after closing the app using the callback port, or check Sol logs for the bind failure.`,
+      `Radius could not start the ${PI_OPENAI_CODEX_PROVIDER_NAME} OAuth callback server on a dual-loopback localhost port. Try again after closing the app using the callback port, or check Radius logs for the bind failure.`,
     )
   }
 
@@ -868,14 +868,14 @@ async function startPiAnthropicLocalServer(
       })
       if (url.pathname !== '/callback') {
         piAnthropicWarn('callback route not found', { host, pathname: url.pathname })
-        sendPiOpenAICodexCallbackResponse(response, 404, piAnthropicErrorHtml('Callback route not found. Return to Sol and try connecting again.'))
+        sendPiOpenAICodexCallbackResponse(response, 404, piAnthropicErrorHtml('Callback route not found. Return to Radius and try connecting again.'))
         return
       }
 
       const error = url.searchParams.get('error')
       if (error) {
         piAnthropicWarn('callback rejected provider error', { host, error })
-        sendPiOpenAICodexCallbackResponse(response, 400, piAnthropicErrorHtml('Claude Code authentication did not complete. Return to Sol and try connecting again.'))
+        sendPiOpenAICodexCallbackResponse(response, 400, piAnthropicErrorHtml('Claude Code authentication did not complete. Return to Radius and try connecting again.'))
         return
       }
 
@@ -883,12 +883,12 @@ async function startPiAnthropicLocalServer(
       const callbackState = url.searchParams.get('state')
       if (!code || !callbackState) {
         piAnthropicWarn('callback rejected missing code or state', { host, pathname: url.pathname })
-        sendPiOpenAICodexCallbackResponse(response, 400, piAnthropicErrorHtml('Missing Claude Code authorization code. Return to Sol and try connecting again.'))
+        sendPiOpenAICodexCallbackResponse(response, 400, piAnthropicErrorHtml('Missing Claude Code authorization code. Return to Radius and try connecting again.'))
         return
       }
       if (callbackState !== state) {
         piAnthropicWarn('callback rejected state mismatch', { host, pathname: url.pathname })
-        sendPiOpenAICodexCallbackResponse(response, 400, piAnthropicErrorHtml('State mismatch. Return to Sol and try connecting again.'))
+        sendPiOpenAICodexCallbackResponse(response, 400, piAnthropicErrorHtml('State mismatch. Return to Radius and try connecting again.'))
         return
       }
 
@@ -933,7 +933,7 @@ async function startPiAnthropicLocalServer(
     })
     settleWait?.(null)
     throw new Error(
-      `Sol could not start the ${PI_ANTHROPIC_PROVIDER_NAME} OAuth callback server on a dual-loopback localhost port. Try again after closing the app using the callback port, or check Sol logs for the bind failure.`,
+      `Radius could not start the ${PI_ANTHROPIC_PROVIDER_NAME} OAuth callback server on a dual-loopback localhost port. Try again after closing the app using the callback port, or check Radius logs for the bind failure.`,
     )
   }
 
@@ -998,7 +998,7 @@ async function exchangePiOpenAICodexAuthorizationCode(
     })
     if (options.usedFallbackPort && /redirect[_\s-]?uri|redirect/i.test(text)) {
       throw new Error(
-        `OpenAI Codex rejected the dynamic localhost redirect URI (${response.status}). Sol used a dynamic callback port because localhost:${PI_OPENAI_CODEX_PREFERRED_CALLBACK_PORT} was unavailable on both loopback hosts. The OAuth client must allow the dynamic localhost redirect URI, or the preferred port must be freed manually.`,
+        `OpenAI Codex rejected the dynamic localhost redirect URI (${response.status}). Radius used a dynamic callback port because localhost:${PI_OPENAI_CODEX_PREFERRED_CALLBACK_PORT} was unavailable on both loopback hosts. The OAuth client must allow the dynamic localhost redirect URI, or the preferred port must be freed manually.`,
       )
     }
     throw new Error(`OpenAI Codex token exchange failed (${response.status}): ${response.statusText || 'Unexpected response'}`)
@@ -1390,7 +1390,7 @@ function addPiModelsConfigComments(json: string, config: PiModelsConfig): string
       } else if (trimmed.startsWith('"baseUrl":')) {
         commented.push(
           '      // Azure resource endpoint. Keep /openai/v1 here; deployment names are mapped below.',
-          '      // If you paste a /openai/deployments/<name>/responses URL, Sol normalizes it and fills the map.',
+          '      // If you paste a /openai/deployments/<name>/responses URL, Radius normalizes it and fills the map.',
         )
       } else if (trimmed.startsWith('"deploymentName":')) {
         commented.push('      // Default Azure deployment name used for the primary Pi model.')
@@ -2289,7 +2289,7 @@ function promptNotSupported(prompt: OAuthPrompt): Promise<string> {
   if (prompt.allowEmpty) return Promise.resolve('')
 
   return Promise.reject(new Error(
-    `${prompt.message} Sol could not finish the browser callback automatically. Try connecting the inference provider again and complete the browser login window.`,
+    `${prompt.message} Radius could not finish the browser callback automatically. Try connecting the inference provider again and complete the browser login window.`,
   ))
 }
 
@@ -2473,7 +2473,7 @@ export async function loginToPiOpenAICodex(options: PiOpenAICodexLoginOptions): 
       piOpenAICodexWarn('manual waiter timed out', { seconds })
       finish(() => {
         const dynamicRedirectHint = server.usedFallbackPort
-          ? ` Sol used a dynamic callback port because localhost:${PI_OPENAI_CODEX_PREFERRED_CALLBACK_PORT} was unavailable on both loopback hosts; if the browser showed an invalid redirect URI error, the OAuth client must allow dynamic localhost redirects.`
+          ? ` Radius used a dynamic callback port because localhost:${PI_OPENAI_CODEX_PREFERRED_CALLBACK_PORT} was unavailable on both loopback hosts; if the browser showed an invalid redirect URI error, the OAuth client must allow dynamic localhost redirects.`
           : ''
         reject(new Error(`Timed out after ${seconds}s waiting for ${PI_OPENAI_CODEX_PROVIDER_NAME} OAuth to finish in the browser.${dynamicRedirectHint}`))
       })

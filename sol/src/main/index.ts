@@ -36,6 +36,10 @@ if (browserShellUserDataDir) {
   const resolvedUserDataDir = resolve(browserShellUserDataDir)
   mkdirSync(resolvedUserDataDir, { recursive: true })
   app.setPath('userData', resolvedUserDataDir)
+} else if (app.isPackaged) {
+  // Keep the pre-Radius data directory so the product rename does not strand
+  // existing profiles, sessions, credentials, or encrypted browser data.
+  app.setPath('userData', join(app.getPath('appData'), 'Sol'))
 }
 
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
@@ -973,7 +977,7 @@ import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/p
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
 
-const BROWSER_SHELL_APP_NAME = 'Sol'
+const BROWSER_SHELL_APP_NAME = 'Radius'
 app.setName(BROWSER_SHELL_APP_NAME)
 
 const DEFAULT_CHAT_CHROME_TITLE = 'New Chat'
@@ -1202,7 +1206,7 @@ function closeNativeActiveTabForShortcut(window: BrowserWindow): boolean {
       })),
     })
   }
-  // Pinned tabs use Sol's "select an unpinned neighbor" policy. Grouped and
+  // Pinned tabs use Radius's "select an unpinned neighbor" policy. Grouped and
   // surface-hosted tabs need renderer-owned group/surface bookkeeping.
   if (
     activeTab.pinned === true ||
@@ -2331,14 +2335,14 @@ function getNativeNuxPasswordAuthErrorMessage(
     if (lower.includes('password')) {
       return rawError || 'Use a stronger password and try again.'
     }
-    return rawError || 'Sol could not create that account. Check your details and try again.'
+    return rawError || 'Radius could not create that account. Check your details and try again.'
   }
 
   if (lower.includes('invalid credentials') || lower.includes('invalid email or password')) {
     return 'That email and password do not match. Check your password, or use the provider you used to create the account.'
   }
 
-  return rawError || 'Sol could not sign in with those credentials.'
+  return rawError || 'Radius could not sign in with those credentials.'
 }
 
 function showNativeNuxWelcomeAfterAuth(
@@ -2584,7 +2588,7 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
       authStep: 'credentials',
       email: action.email,
       busy: false,
-      error: error instanceof Error ? error.message : 'Sol could not finish that sign in.',
+      error: error instanceof Error ? error.message : 'Radius could not finish that sign in.',
     })
   } finally {
     nativeNuxAuthInFlight = false
@@ -2635,7 +2639,7 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
       authStep: 'verify-email',
       email: pendingVerification.email,
       busy: false,
-      error: result.error || 'Sol could not verify that code. Check the email and try again.',
+      error: result.error || 'Radius could not verify that code. Check the email and try again.',
     })
   } catch (error) {
     bridge.updateNuxWindow({
@@ -2644,7 +2648,7 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
       authStep: 'verify-email',
       email: pendingVerification.email,
       busy: false,
-      error: error instanceof Error ? error.message : 'Sol could not verify that code.',
+      error: error instanceof Error ? error.message : 'Radius could not verify that code.',
     })
   } finally {
     nativeNuxAuthInFlight = false
@@ -2713,7 +2717,7 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
       authStep: 'credentials',
       email: action.email ?? '',
       busy: false,
-      error: error instanceof Error ? error.message : 'Sol could not open that sign in.',
+      error: error instanceof Error ? error.message : 'Radius could not open that sign in.',
     })
   } finally {
     nativeNuxAuthInFlight = false
@@ -4523,7 +4527,7 @@ function registerSettingsHandlers(): void {
   ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || window.isDestroyed()) return false
-    // Only move focus WITHIN an already-focused window. Never raise Sol over
+    // Only move focus WITHIN an already-focused window. Never raise Radius over
     // another app the user is working in: the docked side chat re-requests host
     // focus whenever its conversation/tab/surface changes, which fires while the
     // agent drives the page in the background, and `window.focus()` here would

@@ -206,7 +206,7 @@ export interface BrowserShellRuntimeSelection {
   speed: PiCodexSpeed
   agentExecutionMode: 'project' | 'no-project-browsing'
   /**
-   * Sol chat surface mode. Defaults to `'agent'`; `'plan'` is honored by
+   * Radius chat surface mode. Defaults to `'agent'`; `'plan'` is honored by
    * the Pi runtime.
    */
   chatMode?: BrowserShellChatMode

@@ -570,7 +570,7 @@ export async function handleCodexUserInputRequest(args: {
   const parsed = parseCodexUserInputQuestions(args.params)
   if (!parsed) {
     emitCanonicalEvents(args.sink, [args.normalizer.systemNotice(
-      'Codex sent a structured user-input prompt that Sol could not parse.',
+      'Codex sent a structured user-input prompt that Radius could not parse.',
       { __adapter: 'codex-bridge', method: 'item/tool/requestUserInput', params: args.params },
     )], args.modelId)
     return { answers: {} }
@@ -841,7 +841,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     client.on('error', (error) => {
       if (!turnFinished) {
         if (/ENOENT|not found/i.test(error.message)) {
-          sink.authFallback('Bundled Codex app-server binary was not found. Reinstall or repair Sol.')
+          sink.authFallback('Bundled Codex app-server binary was not found. Reinstall or repair Radius.')
         }
         finish({
           ok: false,
@@ -952,7 +952,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     if (!active.aborted) {
       const message = error instanceof Error ? error.message : String(error)
       if (/ENOENT|not found/i.test(message)) {
-        sink.authFallback('Bundled Codex app-server binary was not found. Reinstall or repair Sol.')
+        sink.authFallback('Bundled Codex app-server binary was not found. Reinstall or repair Radius.')
       }
     }
     finish({

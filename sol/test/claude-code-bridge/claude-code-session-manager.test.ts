@@ -210,7 +210,7 @@ test('steering forwards image blocks and rejects a closed input stream', async (
   )
   clients[0].closed = false
   // Claude emits a result for the interrupted query before it starts the
-  // replacement answer. That boundary must not finish the visible Sol turn.
+  // replacement answer. That boundary must not finish the visible Radius turn.
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.deepEqual(recorder.ends, [])
@@ -302,7 +302,7 @@ test('a queued turn attaches after the running turn results', async () => {
   await manager.closeAll()
 })
 
-/** A plain background command (local_bash kind): never holds the Sol turn. */
+/** A plain background command (local_bash kind): never holds the Radius turn. */
 function pushBackgroundLaunch(client: FakeSdkClient, conversationTag: string): void {
   client.push({
     type: 'assistant',
@@ -334,7 +334,7 @@ test('turn holds open while background tasks run and completes when they drain',
   await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
 
   // Claude backgrounds a command mid-turn, answers, and the SDK turn ends —
-  // but the Sol turn holds because the task is still running.
+  // but the Radius turn holds because the task is still running.
   pushSubagentLaunch(clients[0], 'conv4')
   await waitUntil(() => human.events.some((event) =>
     event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
@@ -686,7 +686,7 @@ test('env churn outside the Claude allowlist does not restart the session', asyn
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await firstTurn
 
-  // Unrelated process.env churn inside Sol must not recycle a healthy session.
+  // Unrelated process.env churn inside Radius must not recycle a healthy session.
   env = { ...env, PATH: '/usr/bin:/opt/homebrew/bin', SOME_FEATURE_FLAG: '1' }
   const second = recordingSink()
   const secondRequest = startRequest({ conversationId: 'conv-env-churn', text: 'after unrelated churn' })
@@ -811,7 +811,7 @@ test('a background command never holds the turn: notification-only completion mi
 
   // A plain background command (local_bash) can be a daemon that never exits
   // — a dev server, a `while true` watcher — so "still running" must not keep
-  // the Working ticker alive: the result ends the Sol turn deterministically.
+  // the Working ticker alive: the result ends the Radius turn deterministically.
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await turn
   assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])

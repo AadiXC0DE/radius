@@ -28,7 +28,7 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
 }
 
 // Invariant under test: split members are always contiguous in the native
-// strip order (a split occupies one logical strip position), and Sol tab
+// strip order (a split occupies one logical strip position), and Radius tab
 // traversal steps over slots — one stop per split — instead of raw strip ids.
 
 test('fork splitTabs flattens the strip to slot-major order when a split forms', () => {

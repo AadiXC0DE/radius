@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 // Diffs the committed app-server protocol snapshot (see
-// scripts/snapshot-codex-protocol.mjs) against what Sol's codex integration
+// scripts/snapshot-codex-protocol.mjs) against what Radius's codex integration
 // actually handles, so a codex bump that changes the wire contract fails here
 // with named methods instead of surfacing as silent chat-surface bugs.
 
@@ -21,7 +21,7 @@ const runnerPath = join(
   '../../src/main/lib/codex/codex-bridge-runner.ts',
 )
 
-// Methods from older app-server protocols that Sol still references for
+// Methods from older app-server protocols that Radius still references for
 // back-compat but that no longer exist in the pinned schema. A method listed
 // here must NOT be in the snapshot; drop the entry once the reference goes.
 const LEGACY_NOTIFICATION_METHODS = new Set([

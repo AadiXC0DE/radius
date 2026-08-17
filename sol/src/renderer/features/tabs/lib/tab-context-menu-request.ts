@@ -49,7 +49,7 @@ function canCreateWorktreeFromGroup(group: TabGroup | null): boolean {
 }
 
 /**
- * Whether the group projects a Sol-managed worktree workspace, in which case the
+ * Whether the group projects a Radius-managed worktree workspace, in which case the
  * menu offers an explicit "Delete Worktree" action (with renderer-side confirm).
  */
 function canDeleteWorktreeFromGroup(group: TabGroup | null): boolean {

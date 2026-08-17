@@ -265,7 +265,7 @@ class SolAgentHostManager {
       this.resolveReady = resolve
       this.rejectReady = reject
       this.readyTimeout = setTimeout(() => {
-        this.rejectHostReady(new Error('Timed out waiting for Sol agent host to start.'))
+        this.rejectHostReady(new Error('Timed out waiting for Radius agent host to start.'))
       }, HOST_READY_TIMEOUT_MS)
     })
 
@@ -285,11 +285,11 @@ class SolAgentHostManager {
         captureProcessHealthDiagnostic({
           kind: 'agent-host-exited-abnormally',
           processName: 'agent-host',
-          message: `Sol agent host exited abnormally with ${exitDescription}.`,
+          message: `Radius agent host exited abnormally with ${exitDescription}.`,
           extra: { code, signal },
         })
       }
-      this.handleHostTerminated(new Error(`Sol agent host exited with ${exitDescription}`))
+      this.handleHostTerminated(new Error(`Radius agent host exited with ${exitDescription}`))
     })
 
     return this.readyPromise
@@ -312,7 +312,7 @@ class SolAgentHostManager {
 
   private send(message: SolAgentHostClientMessage): void {
     if (!this.child || this.child.killed) {
-      throw new Error('Sol agent host is not running.')
+      throw new Error('Radius agent host is not running.')
     }
     writeJsonLineToWritable(this.child.stdin, message)
   }

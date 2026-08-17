@@ -458,7 +458,7 @@ export type ProviderConnectionStatus = Record<string, boolean>
 
 /**
  * Map the agent auth statuses payload to the connection-status shape that
- * the shared `ChatInput` provider dropdown expects. Pi reflects Sol-owned
+ * the shared `ChatInput` provider dropdown expects. Pi reflects Radius-owned
  * inference provider credentials; runtime harnesses report their own config
  * and auth readiness under their provider ids. Before the first statuses
  * payload arrives, providers read as optimistically connected — the picker
@@ -778,7 +778,7 @@ function stripPendingPermissionItem(item: AgentEventItem): AgentEventItem | null
  * Move pending tool approval out of the transcript event stream.
  *
  * The agent processor stores permission prompts on pending `ToolItem`s
- * because that keeps runner state provider-agnostic. Sol presents the
+ * because that keeps runner state provider-agnostic. Radius presents the
  * active prompt in the same anchored-above-composer slot as error/auth
  * banners, so this derivation returns both the latest pending prompt and
  * an immutable transcript view with permission cards stripped out.

@@ -356,7 +356,7 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   tabAttachments?: BrowserTabAttachmentDescriptor[]
   /** User-visible page cards attached to this turn, including internal pages. */
   attachedPages?: BrowserPageAttachmentDescriptor[]
-  /** Message snapshots for attached internal Sol chat pages. */
+  /** Message snapshots for attached internal Radius chat pages. */
   attachedChatPages?: BrowserChatPageAttachmentSnapshot<TMessage>[]
   /**
    * Optionally pre-resolved tab attachments. When present the prompt builder
@@ -560,7 +560,7 @@ export const noopChatTelemetry: ChatTelemetry = {}
 // ============================================================================
 
 /**
- * Generates and caches semantic chat titles. Sol uses Cerebras via main
+ * Generates and caches semantic chat titles. Radius uses Cerebras via main
  * process IPC; browser-shell can no-op or wire its own LLM.
  */
 export interface TitleGenerator {
@@ -602,7 +602,7 @@ export interface ChatMessageInput<TMetadata = ChatMessageMetadata> {
 /**
  * Constructs new chat messages on behalf of the engine. Hosts implement this
  * to control message id generation, default metadata, and message-shape
- * extensions (e.g. Sol's `InspectorUIMessage` parts).
+ * extensions (e.g. Radius's `InspectorUIMessage` parts).
  */
 export interface MessageBuilder<TMessage = ChatMessage, TMetadata = ChatMessageMetadata> {
   createUserMessage(input: ChatMessageInput<TMetadata>): TMessage

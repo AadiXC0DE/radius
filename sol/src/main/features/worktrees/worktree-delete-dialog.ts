@@ -101,7 +101,7 @@ async function showElectronFallbackUnavailableDialog(
 ): Promise<void> {
   await showElectronFallbackDialog(parent, {
     title,
-    detail: 'Sol could not load the native worktree dialog.',
+    detail: 'Radius could not load the native worktree dialog.',
     primaryLabel: 'OK',
     primaryKind: 'primary',
   })
@@ -213,7 +213,7 @@ export async function showNativeWorktreeCreateError(
 ): Promise<void> {
   await showWorktreeNativeDialog(parent, {
     title: 'Unable to create worktree',
-    detail: response.error || 'Sol could not create this worktree.',
+    detail: response.error || 'Radius could not create this worktree.',
     primaryLabel: 'OK',
     primaryKind: 'primary',
   })
@@ -225,7 +225,7 @@ export async function showNativeWorktreeDeleteError(
 ): Promise<void> {
   await showWorktreeNativeDialog(parent, {
     title: 'Unable to delete worktree',
-    detail: response.error || 'Sol could not delete this worktree.',
+    detail: response.error || 'Radius could not delete this worktree.',
     primaryLabel: 'OK',
     primaryKind: 'primary',
   })

@@ -22,7 +22,7 @@ function steeringMessage(text: string): ChatMessage {
   }
 }
 
-test('live Sol turns use the full local transcript turn index even when provider messages are truncated', () => {
+test('live Radius turns use the full local transcript turn index even when provider messages are truncated', () => {
   const fullLocalMessages = [
     message('user', 'first'),
     message('assistant', 'first response'),
@@ -45,7 +45,7 @@ test('live Sol turns use the full local transcript turn index even when provider
   }), 2)
 })
 
-test('live Sol turns fall back to counting request messages for older callers', () => {
+test('live Radius turns fall back to counting request messages for older callers', () => {
   assert.equal(resolveChatRequestActiveTurnIndex({
     id: 'chat-1',
     scopeId: 'scope-1',

@@ -740,7 +740,7 @@ test('native ambient setup lanes can still route setup and config paths', () => 
   )
 })
 
-test('native auth result dialogs use Sol app icon', () => {
+test('native auth result dialogs use Radius app icon', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /function getSolDialogIcon\(\)/,
@@ -1305,7 +1305,7 @@ test('native settings list footers draw a continuous separator above controls', 
   )
 })
 
-test('native custom providers row uses the Sol logo artwork', () => {
+test('native custom providers row uses the Radius logo artwork', () => {
   assert.match(
     PI_INFERENCE_PROVIDERS_SOURCE,
     /PI_CUSTOM_PROVIDER_ROW[\s\S]*logo: 'pi'/,

@@ -166,7 +166,7 @@ function executablePathForApp(appPath) {
     fail(`no executable found in ${macosPath}`)
   }
 
-  const namedSol = executables.find((candidate) => path.basename(candidate) === 'Sol')
+  const namedSol = executables.find((candidate) => path.basename(candidate) === 'Radius')
   return namedSol ?? executables[0]
 }
 
@@ -230,17 +230,17 @@ function assertPackagedSharpRuntime(resourcesPath, arch) {
 
 function assertPackagedSolCoreExtension(resourcesPath) {
   const extensionPath = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'sol-core-extension')
-  assertDirectory(extensionPath, 'Sol Core extension')
+  assertDirectory(extensionPath, 'Radius Core extension')
 
   for (const [relativePath, label] of [
-    ['manifest.json', 'Sol Core extension manifest'],
-    ['sol.json', 'Sol Core surface manifest'],
-    ['sol-core-contentview-bridge.js', 'Sol Core contentview bridge'],
-    ['sol-core-contentview-preload.js', 'Sol Core contentview preload bridge'],
-    [path.join('pages', 'chat', 'index.html'), 'Sol Core chat page'],
-    [path.join('pages', 'terminal', 'index.html'), 'Sol Core terminal page'],
-    [path.join('pages', 'diffs', 'index.html'), 'Sol Core diffs page'],
-    [path.join('pages', 'files', 'index.html'), 'Sol Core files page'],
+    ['manifest.json', 'Radius Core extension manifest'],
+    ['sol.json', 'Radius Core surface manifest'],
+    ['sol-core-contentview-bridge.js', 'Radius Core contentview bridge'],
+    ['sol-core-contentview-preload.js', 'Radius Core contentview preload bridge'],
+    [path.join('pages', 'chat', 'index.html'), 'Radius Core chat page'],
+    [path.join('pages', 'terminal', 'index.html'), 'Radius Core terminal page'],
+    [path.join('pages', 'diffs', 'index.html'), 'Radius Core diffs page'],
+    [path.join('pages', 'files', 'index.html'), 'Radius Core files page'],
   ]) {
     assertFile(path.join(extensionPath, relativePath), label)
   }
@@ -272,13 +272,13 @@ function assertPackagedHtmlAssetReferences(pageDirectory, label) {
 
 function assertPackagedSolWebUiResources(resourcesPath) {
   const resourcesRoot = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'sol-webui-resources')
-  assertDirectory(resourcesRoot, 'Sol WebUI resources')
+  assertDirectory(resourcesRoot, 'Radius WebUI resources')
 
   for (const [relativePath, label] of [
-    ['manifest.json', 'Sol WebUI resource manifest'],
-    [path.join('pages', 'chat', 'index.html'), 'Sol WebUI chat page'],
-    [path.join('pages', 'terminal', 'index.html'), 'Sol WebUI terminal page'],
-    [path.join('pages', 'diffs', 'index.html'), 'Sol WebUI diffs page'],
+    ['manifest.json', 'Radius WebUI resource manifest'],
+    [path.join('pages', 'chat', 'index.html'), 'Radius WebUI chat page'],
+    [path.join('pages', 'terminal', 'index.html'), 'Radius WebUI terminal page'],
+    [path.join('pages', 'diffs', 'index.html'), 'Radius WebUI diffs page'],
   ]) {
     assertFile(path.join(resourcesRoot, relativePath), label)
   }
@@ -286,7 +286,7 @@ function assertPackagedSolWebUiResources(resourcesPath) {
   for (const page of ['chat', 'terminal', 'diffs']) {
     assertPackagedHtmlAssetReferences(
       path.join(resourcesRoot, 'pages', page),
-      `Sol WebUI ${page} page`,
+      `Radius WebUI ${page} page`,
     )
   }
 }
@@ -311,7 +311,7 @@ function pinnedSolCliVersion() {
     ?? manifest.devDependencies?.['@sandbox-technologies/sol-cli']
   const version = typeof raw === 'string' ? raw.replace(/^workspace:/u, '') : ''
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
-    fail('Sol package.json must pin an exact @sandbox-technologies/sol-cli version')
+    fail('Radius package.json must pin an exact @sandbox-technologies/sol-cli version')
   }
   return version
 }
@@ -322,13 +322,13 @@ function assertPackagedSolCli(resourcesPath) {
   const runtime = path.join(cliRoot, 'sol-node')
   const metadataPath = path.join(cliRoot, 'metadata.json')
   for (const [candidate, label] of [[launcher, 'launcher'], [runtime, 'runtime']]) {
-    const stat = assertFile(candidate, `bundled Sol CLI ${label}`, 100)
-    if ((stat.mode & 0o111) === 0) fail(`bundled Sol CLI ${label} is not executable at ${candidate}`)
+    const stat = assertFile(candidate, `bundled Radius CLI ${label}`, 100)
+    if ((stat.mode & 0o111) === 0) fail(`bundled Radius CLI ${label} is not executable at ${candidate}`)
   }
   const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'))
   const expectedVersion = pinnedSolCliVersion()
   if (metadata.package !== '@sandbox-technologies/sol-cli' || metadata.version !== expectedVersion) {
-    fail(`bundled Sol CLI metadata does not match pinned version ${expectedVersion}`)
+    fail(`bundled Radius CLI metadata does not match pinned version ${expectedVersion}`)
   }
   return { expectedVersion, launcher }
 }
@@ -479,11 +479,11 @@ function runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute }) {
 
 function runSolCliVersionSmoke({ expectedVersion, launcher, skipExecute }) {
   if (skipExecute) {
-    console.log('Skipped packaged Sol CLI version smoke (--skip-execute).')
+    console.log('Skipped packaged Radius CLI version smoke (--skip-execute).')
     return
   }
   if (process.platform !== 'darwin') {
-    console.log('Skipped packaged Sol CLI version smoke (not running on macOS).')
+    console.log('Skipped packaged Radius CLI version smoke (not running on macOS).')
     return
   }
   try {
@@ -492,18 +492,18 @@ function runSolCliVersionSmoke({ expectedVersion, launcher, skipExecute }) {
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim()
     if (output !== expectedVersion) {
-      fail(`bundled Sol CLI reported version ${JSON.stringify(output)}, expected ${expectedVersion}`)
+      fail(`bundled Radius CLI reported version ${JSON.stringify(output)}, expected ${expectedVersion}`)
     }
-    console.log(`Verified packaged Sol CLI: ${output}`)
+    console.log(`Verified packaged Radius CLI: ${output}`)
   } catch (error) {
     const stderr = error?.stderr ? String(error.stderr).trim() : ''
-    fail(`bundled Sol CLI could not execute${stderr ? `\nstderr:\n${stderr}` : ''}`)
+    fail(`bundled Radius CLI could not execute${stderr ? `\nstderr:\n${stderr}` : ''}`)
   }
 }
 
 function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipExecute }) {
   if (!appPathOrDirectory) {
-    fail('usage: node scripts/verify-packaged-runtime.mjs <path-to-Sol.app-or-output-dir> [--arch arm64|x64] [--skip-execute]')
+    fail('usage: node scripts/verify-packaged-runtime.mjs <path-to-Radius.app-or-output-dir> [--arch arm64|x64] [--skip-execute]')
   }
 
   const appPath = resolveAppPath(appPathOrDirectory)
@@ -519,7 +519,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagedTccBuildEnv(resourcesPath)
   runSolCliVersionSmoke({ ...solCli, skipExecute })
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
-  console.log(`Verified packaged Sol native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
+  console.log(`Verified packaged Radius native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
 }
 
 function createAsarPickleForUInt32(value) {
@@ -572,9 +572,9 @@ function makeFixture(root, arch) {
   const runtime = sharpRuntimeByArch[arch]
   if (!runtime) fail(`unsupported fixture architecture: ${arch}`)
 
-  const appPath = path.resolve(root, 'Sol.app')
+  const appPath = path.resolve(root, 'Radius.app')
   const resourcesPath = path.join(appPath, 'Contents', 'Resources')
-  const executablePath = path.join(appPath, 'Contents', 'MacOS', 'Sol')
+  const executablePath = path.join(appPath, 'Contents', 'MacOS', 'Radius')
 
   mkdirSync(path.dirname(executablePath), { recursive: true })
   mkdirSync(resourcesPath, { recursive: true })
@@ -607,7 +607,7 @@ function makeFixture(root, arch) {
   ]) {
     const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
     mkdirSync(path.dirname(filePath), { recursive: true })
-    writeFileSync(filePath, 'fake Sol Core extension file')
+    writeFileSync(filePath, 'fake Radius Core extension file')
   }
 
 

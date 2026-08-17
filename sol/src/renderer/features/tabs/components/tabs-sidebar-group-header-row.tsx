@@ -224,7 +224,7 @@ function TabsSidebarGroupHeaderRowComponent({
           <span
             className="tabs-sidebar__group-worktree-indicator"
             aria-hidden="true"
-            title="Sol-managed worktree"
+            title="Radius-managed worktree"
           >
             <WorkspaceIcon
               size={13}

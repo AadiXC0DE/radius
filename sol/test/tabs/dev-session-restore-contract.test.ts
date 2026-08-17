@@ -52,7 +52,7 @@ test('empty project folder groups use the native tab-session writer', () => {
   assert.doesNotMatch(
     storeSource,
     /windowHasEmptySolProjectFolderGroups|read-profile-using-file-empty-sol-project-groups|startup-windows-using-profile-empty-sol-project-groups/,
-    'Sol should not keep the pre-fork fallback that bypassed native restore for empty project folders',
+    'Radius should not keep the pre-fork fallback that bypassed native restore for empty project folders',
   )
   const windowWriter = storeSource.slice(
     storeSource.indexOf('function writeProfileWindowSnapshot('),

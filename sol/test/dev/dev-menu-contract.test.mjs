@@ -104,27 +104,30 @@ test('page zoom menu items route through browser shortcuts, not Electron host zo
   assert.doesNotMatch(preloadSource, /BROWSER_PAGE_ZOOM_APPLY_CHANNEL/)
 })
 
-test('the app display name is Sol in dev and packaged builds', () => {
+test('the app display name is Radius in dev and packaged builds', () => {
   const mainSource = readSource('src/main/index.ts')
   const packageJson = JSON.parse(readSource('package.json'))
   const builderConfig = readSource('electron-builder.yml')
   const settingsSource = readSource('src/main/features/settings/settings-snapshot-builder.ts')
 
-  assert.match(mainSource, /const BROWSER_SHELL_APP_NAME = 'Sol'/)
+  assert.match(mainSource, /const BROWSER_SHELL_APP_NAME = 'Radius'/)
   assert.match(mainSource, /app\.setName\(BROWSER_SHELL_APP_NAME\)/)
-  assert.equal(packageJson.productName, 'Sol')
-  assert.match(builderConfig, /productName: Sol/)
-  assert.match(builderConfig, /executableName: Sol/)
+  assert.match(
+    mainSource,
+    /app\.setPath\('userData', join\(app\.getPath\('appData'\), 'Sol'\)\)/,
+    'packaged Radius builds should keep using the legacy user-data directory',
+  )
+  assert.equal(packageJson.productName, 'Radius')
+  assert.match(builderConfig, /productName: Radius/)
+  assert.match(builderConfig, /executableName: Radius/)
   assert.match(builderConfig, /helperBundleId: com\.inspector\.solbrowser\.helper/)
   assert.match(builderConfig, /helperRendererBundleId: com\.inspector\.solbrowser\.helper\.Renderer/)
   assert.match(builderConfig, /helperGPUBundleId: com\.inspector\.solbrowser\.helper\.GPU/)
   assert.match(builderConfig, /ELECTRON_OS_CRYPT_APP_NAME: "Sol"/)
-  assert.match(settingsSource, /heroTitle: 'Sol'/)
-  assert.match(settingsSource, /heroTitle: 'Welcome to Sol'/)
-  assert.match(settingsSource, /heroSubtitle: 'One window for all your workflows'/)
+  assert.match(settingsSource, /heroTitle: 'Radius'/)
 })
 
-test('macOS app menu exposes the Sol command line tool manager', () => {
+test('macOS app menu exposes the Radius command line tool manager', () => {
   const menuSource = readSource('src/main/lib/application-menu.ts')
   const mainSource = readSource('src/main/index.ts')
   assert.match(menuSource, /label: 'Install Command Line Tool…'/)

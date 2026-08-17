@@ -71,7 +71,7 @@ export function cursorCustomToolsFromDefinitions(
           return {
             content: [{
               type: 'text',
-              text: 'Plan mode: Sol browser harness tools are disabled. Switch to agent mode to operate the browser.',
+              text: 'Plan mode: Radius browser harness tools are disabled. Switch to agent mode to operate the browser.',
             }],
             isError: true,
           }

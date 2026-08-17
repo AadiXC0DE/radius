@@ -38,7 +38,7 @@ function executeBrowserHarnessToolWithContext(
       method,
       params: {
         input: params || {},
-        // Read at call time: the persistent SDK session outlives individual Sol
+        // Read at call time: the persistent SDK session outlives individual Radius
         // turns, and the browser-tab context tracks the latest attached turn.
         context: getContext(),
       },
@@ -153,7 +153,7 @@ function toSdkTool(
         isError: true,
         content: [{
           type: 'text',
-          text: 'Plan mode: Sol browser harness tools are disabled. Switch to agent mode to operate the browser.',
+          text: 'Plan mode: Radius browser harness tools are disabled. Switch to agent mode to operate the browser.',
         }],
       }
     }
@@ -181,7 +181,7 @@ function toSdkTool(
 }
 
 /**
- * Build the in-process SDK MCP server that exposes Sol browser tools to Claude
+ * Build the in-process SDK MCP server that exposes Radius browser tools to Claude
  * Code, mirroring the codex dynamic-tools registration. Browser context and tool
  * output are untrusted; the harness treats them as data, not instructions.
  */

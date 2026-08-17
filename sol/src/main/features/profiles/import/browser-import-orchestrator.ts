@@ -377,7 +377,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
   const electronImportOptions: BrowserShellProfileImportStores = {
     ...options,
     // Secrets are imported after profile creation through Electron's profile-data
-    // import API so they are converted and re-encrypted for Sol's profile.
+    // import API so they are converted and re-encrypted for Radius's profile.
     cookies: false,
     passwords: false,
     creditCards: false,

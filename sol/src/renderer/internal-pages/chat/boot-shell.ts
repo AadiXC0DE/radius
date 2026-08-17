@@ -1,5 +1,5 @@
 /**
- * Plain-DOM first-paint shell for the chat surface (the Sol newtab).
+ * Plain-DOM first-paint shell for the chat surface (the Radius newtab).
  *
  * Rendered by `boot.tsx` before the React chat app chunk has even started
  * parsing. It reproduces — with the exact same class names, so the swap is
@@ -7,7 +7,7 @@
  *
  *   - `ChatPageShell` canvas + glow blobs   (packages/chat-ui/src/shells/ChatPageShell.tsx)
  *   - `ChatSurfaceLayout` fullscreen frame  (features/chat/components/chat-surface-layout.tsx)
- *   - the start-screen Sol logo             (main.tsx `startScreenContent`)
+ *   - the start-screen Radius logo             (main.tsx `startScreenContent`)
  *   - the composer card + toolbar replicas  (packages/chat-ui/src/composer/ChatInput.tsx:
  *     plus button, model pill, effort indicator, ⌘E focus hint, send button)
  *   - the "Work in a project" control row   (main.tsx `startComposerProjectControls`)
@@ -128,7 +128,7 @@ const CHEVRON_DOWN_SMALL_ICON = lucideSvg(
   'size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500',
 )
 
-// The Sol logo mark (copy of internal-pages/shared/SolLogoMark.tsx).
+// The Radius logo mark (copy of internal-pages/shared/SolLogoMark.tsx).
 const SOL_LOGO_MARK_SVG =
   '<svg aria-hidden="true" class="internal-chat-start-logo" width="313" height="292" viewBox="0 0 313 292" fill="none" xmlns="http://www.w3.org/2000/svg">'
   + '<path d="M156.219 22.6675C97.9653 22.658 50.5874 28.4374 50.4072 33.6906C50.2318 38.9911 97.6144 42.0681 156.219 42.106C214.829 42.0728 262.211 38.9959 262.031 33.6906C261.851 28.4327 214.468 22.658 156.219 22.6675Z" fill="currentColor"/>'

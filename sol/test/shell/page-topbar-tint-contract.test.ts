@@ -19,7 +19,7 @@ function source(path: string): string {
   return readFileSync(join(repoRoot, path), 'utf8')
 }
 
-test('Sol browser chrome consumes native top-edge color state', () => {
+test('Radius browser chrome consumes native top-edge color state', () => {
   assert.equal(normalizePageThemeColor('#36d'), '#3366dd')
   assert.equal(resolvePageTopBarTint('#000000', 'https://example.test')?.foregroundColor, 'rgba(255, 255, 255, 0.94)')
   assert.equal(resolvePageTopBarTint('#ffffff', 'https://example.test')?.foregroundColor, 'rgba(0, 0, 0, 0.84)')

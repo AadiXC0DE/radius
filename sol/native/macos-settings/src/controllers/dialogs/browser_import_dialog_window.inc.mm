@@ -14,7 +14,7 @@
   }
   NSString* passwordPromptImagePath = NativeString(DictionaryValue(data, @"passwordPromptImagePath"), @"");
   NSString* safariExportImagePath = NativeString(DictionaryValue(data, @"safariExportImagePath"), @"");
-  NSString* targetAppName = NativeString(DictionaryValue(data, @"targetAppName"), @"Sol");
+  NSString* targetAppName = NativeString(DictionaryValue(data, @"targetAppName"), @"Radius");
   NSString* presentationMode = NativeString(DictionaryValue(data, @"presentationMode"), @"standalone");
   BOOL isNuxPresentation = [presentationMode isEqualToString:@"nux"];
   BrowserImportRegisterDisplayFont();
@@ -422,8 +422,8 @@
                                     imagePath:safariExportImagePath
                                 targetAppName:targetAppName];
 
-  NSString* fallbackAppName = [NSRunningApplication currentApplication].localizedName ?: @"Sol";
-  if ([fallbackAppName isEqualToString:@"Electron"]) fallbackAppName = @"Sol";
+  NSString* fallbackAppName = [NSRunningApplication currentApplication].localizedName ?: @"Radius";
+  if ([fallbackAppName isEqualToString:@"Electron"]) fallbackAppName = @"Radius";
   NSString* importAppName = targetAppName.length > 0 ? targetAppName : fallbackAppName;
   NSTextField* passwordTitle = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import your passwords")];
   passwordTitle.font = BrowserImportDisplayTitleFont(26.0, NSFontWeightRegular);

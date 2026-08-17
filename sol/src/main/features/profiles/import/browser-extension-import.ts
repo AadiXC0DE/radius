@@ -135,7 +135,7 @@ export async function importBrowserExtensionsToProfile(options: {
       }
       // Mirror the source browser's toolbar pinning. Profiles without recorded
       // pinning state fall back to pinned so imported extensions stay reachable
-      // (Sol has no unpinned-extensions overflow menu).
+      // (Radius has no unpinned-extensions overflow menu).
       pinImportedExtensionAction(ses.extensions, extension, installation.pinnedInSource ?? true)
       if (extension.id !== installation.id) {
         warnings.push(

@@ -32,7 +32,7 @@ function readServerContentViewPageBridge(): ContentViewPageBridge | null {
 
 interface UseContentViewPageResult<P extends InternalPage> {
   // Bridge metadata for the active internal page. `null` if the bridge has
-  // not been injected (should never happen for Sol Core extension surfaces;
+  // not been injected (should never happen for Radius Core extension surfaces;
   // only relevant for SSR-style mounts).
   info: ContentViewInternalPageInfo | null
   // Send a message to the embedder. Channel must be declared in the

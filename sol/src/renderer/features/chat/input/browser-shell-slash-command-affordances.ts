@@ -1,8 +1,8 @@
 /**
- * Sol-UI affordances this renderer can drive for harness slash commands.
+ * Radius-UI affordances this renderer can drive for harness slash commands.
  *
  * A harness may declare a command as `handling: { kind: 'sol-ui', affordance }`
- * when selecting it must open a dedicated Sol surface instead of sending
+ * when selecting it must open a dedicated Radius surface instead of sending
  * `/name` as message text. The `/` popup only lists such a command when its
  * affordance id appears here (see `composerVisibleSlashCommands`) — a renderer
  * that doesn't know the affordance hides the command rather than mis-handling

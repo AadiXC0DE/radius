@@ -63,7 +63,7 @@ test('native overlay consumes the signal and applies inline stickiness', () => {
   assert.match(native, /isEqualToDictionary:suggestion/)
 })
 
-test('Sol uses Chrome desktop row count and NTP page context', () => {
+test('Radius uses Chrome desktop row count and NTP page context', () => {
   const addressBar = read('src/renderer/features/navigation/components/address-bar.tsx')
   const main = read('src/main/features/navigation/omnibar-overlay.ts')
   const native = read('native/macos-omnibar-overlay/src/omnibar_overlay_bridge.mm')

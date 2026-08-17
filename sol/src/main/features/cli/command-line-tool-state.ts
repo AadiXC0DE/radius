@@ -19,7 +19,7 @@ export type SolCommandInstallStatus =
   | { kind: 'conflict'; installPath: string; target: string; existingCommand: string }
 
 export function isSolOwnedCommandTarget(target: string): boolean {
-  return /(?:^|\/)Sol(?: [^/]+)?\.app\/Contents\/Resources\/cli\/sol$/u.test(target)
+  return /(?:^|\/)Radius(?: [^/]+)?\.app\/Contents\/Resources\/cli\/sol$/u.test(target)
 }
 
 export function classifySolCommandInstall(input: {

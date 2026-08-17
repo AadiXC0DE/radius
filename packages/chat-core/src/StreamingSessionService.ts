@@ -141,7 +141,7 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
     imageAttachments?: ChatAttachment[]
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
-    /** Active/focused browser tab metadata from the Sol window */
+    /** Active/focused browser tab metadata from the Radius window */
     currentBrowserTab?: { tabId: string; title: string; url: string; favicon?: string }
     /** Browser tabs currently visible in the user's active browser view/split */
     visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
@@ -152,13 +152,13 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
       focusedBrowserTabId?: number | null
       visibleBrowserTabIds?: number[]
     }
-    /** Other open browser tabs visible in the same Sol window */
+    /** Other open browser tabs visible in the same Radius window */
     openBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
     /** Surface that submitted the message: full chat page, sidechat, newtab, etc. */
     surfaceMode?: BrowserShellSurfaceMode
     /** User-visible page cards attached to this turn, including internal pages. */
     attachedPages?: BrowserPageAttachmentDescriptor[]
-    /** Message snapshots for attached internal Sol chat pages. */
+    /** Message snapshots for attached internal Radius chat pages. */
     attachedChatPages?: BrowserChatPageAttachmentSnapshot<TMessage>[]
     /**
      * Tab attachment descriptors (unresolved). Sent from the chat
@@ -624,7 +624,7 @@ class StreamingSessionServiceImpl<
     options?: { skipCompaction?: boolean }
   ): void {
     try {
-      // Internal Sol helpers (contextManager, ImageStripper, etc.) are
+      // Internal Radius helpers (contextManager, ImageStripper, etc.) are
       // typed against ChatMessageLike. They'll be parameterized in a future
       // chunk; for now we cast at the boundary.
       const inspectorMessages = messages as unknown as ChatMessageLike[]
@@ -701,7 +701,7 @@ class StreamingSessionServiceImpl<
     session.isCompacting = true
     
     try {
-      // Internal Sol helpers expect ChatMessageLike; cast at boundary.
+      // Internal Radius helpers expect ChatMessageLike; cast at boundary.
       const inspectorMessages = messages as unknown as ChatMessageLike[]
       const messagesToSummarize = session.contextManager.getMessagesToSummarize(inspectorMessages)
 

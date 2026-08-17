@@ -1,7 +1,7 @@
-// Shared contract format for Sol Core extension-backed pages.
+// Shared contract format for Radius Core extension-backed pages.
 //
 // One contract per page (e.g. `contracts/chat.ts`) is imported by:
-//   * the Sol Core extension builder — to derive page→host / host→page channel
+//   * the Radius Core extension builder — to derive page→host / host→page channel
 //     allowlists for the contentview bridge.
 //   * the host renderer — to type-check the embedder's handlers for messages
 //     posted from the page (`useInternalPageHost`).
@@ -53,7 +53,7 @@ export const defineInternalPage = <
 
 // --- Allowlist derivation -------------------------------------------------
 
-// Channel arrays for the Sol Core contentview bridge config.
+// Channel arrays for the Radius Core contentview bridge config.
 // The runtime values are produced by walking the contract's message maps.
 export const pageChannelsOf = (def: InternalPage): readonly string[] =>
   Object.keys(def.pageMessages)

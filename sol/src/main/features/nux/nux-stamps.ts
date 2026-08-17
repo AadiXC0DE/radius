@@ -133,8 +133,8 @@ export function getBundledFallbackStamp(
   return {
     id: definition.id,
     displayName: definition.displayName,
-    city: 'Sol',
-    country: 'Sol',
+    city: 'Radius',
+    country: 'Radius',
     continent: 'Cosmos',
     rarity: definition.rarity,
     dropRatePercent: definition.dropRatePercent,

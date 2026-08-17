@@ -6,7 +6,7 @@ export { BROWSER_HARNESS_EXTENSION_ID }
 
 export const browserHarnessExtensionManifest = defineSolExtensionManifest({
   id: BROWSER_HARNESS_EXTENSION_ID,
-  name: 'Sol Browser Harness',
+  name: 'Radius Browser Harness',
   version: '0.1.0',
   trustLevel: 'builtin',
   permissions: [

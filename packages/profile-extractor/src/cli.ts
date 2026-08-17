@@ -48,7 +48,7 @@ Options:
   --no-site-storage        Skip site-storage inventory.
   --timeout-ms <number>    AppleScript timeout for --include-live-tabs.
   --summary                Output compact counts instead of full profile data.
-  --sol                    Output Sol-compatible discovery JSON.
+  --sol                    Output Radius-compatible discovery JSON.
   --compact                Minified JSON.
   --help                   Show this help.
 `.trim()

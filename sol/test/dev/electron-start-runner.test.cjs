@@ -21,7 +21,7 @@ test('the built-output runner isolates macOS development from production Safe St
     ...process.env,
     ELECTRON_CLI_ARGS: '["--remote-debugging-port=9444"]',
     ELECTRON_EXEC_PATH: '/tmp/should-be-removed',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius',
     ELECTRON_RUN_AS_NODE: '1',
     SOL_ELECTRON_START_DRY_RUN: '1',
   }
@@ -40,9 +40,9 @@ test('the built-output runner isolates macOS development from production Safe St
 
   if (process.platform === 'darwin') {
     assert.deepEqual(result.args, ['.', '--remote-debugging-port=9444', '--use-mock-keychain'])
-    assert.equal(result.environment.appName, 'Sol Dev')
-    assert.match(result.environment.userDataDir, /Application Support[/\\]Sol Dev/)
-    assert.doesNotMatch(result.environment.userDataDir, /Application Support[/\\]Sol(?:[/\\]|$)/)
+    assert.equal(result.environment.appName, 'Radius Dev')
+    assert.match(result.environment.userDataDir, /Application Support[/\\]Radius Dev/)
+    assert.doesNotMatch(result.environment.userDataDir, /Application Support[/\\]Radius(?:[/\\]|$)/)
   } else {
     assert.deepEqual(result.args, ['.', '--remote-debugging-port=9444'])
   }

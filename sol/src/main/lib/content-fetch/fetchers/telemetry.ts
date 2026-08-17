@@ -1,6 +1,6 @@
 // Telemetry shape for the ported electron-dev fetchers.
 //
-// Sol has its own broader telemetry pipeline in `../telemetry.ts`; this
+// Radius has its own broader telemetry pipeline in `../telemetry.ts`; this
 // is the narrower per-fetch event shape that electron-dev's tests
 // import. They're disjoint surfaces — kept separate so the port is
 // traceable.

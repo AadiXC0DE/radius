@@ -8,7 +8,7 @@ description = "Bundled Claude Code (Claude Agent SDK) harness"
 runtimeProvider = "claude-code"
 runtimeLabel = "Bundled Claude Agent SDK"
 permissionsConfigurable = true
-overview = "Sol launches the bundled Claude Code agent with your Claude auth and ~/.claude config."
+overview = "Radius launches the bundled Claude Code agent with your Claude auth and ~/.claude config."
 defaultSetupLane = "claude-oauth"
 advancedSetupLabel = "Claude settings"
 advancedSetupFile = "settings.json"
@@ -16,7 +16,7 @@ advancedSetupActionId = "claude.openSettings"
 advancedSetupActionLabel = "Open settings.json"
 models = ["Opus 4.8", "Fable 5", "Sonnet 5", "Haiku 4.5"]
 settings = ["Claude settings.json", "Claude credentials", "Plan / Agent mode"]
-capabilities = ["Browser tools", "File edits with Sol approvals", "Shell commands with Sol approvals", "Runtime workspace roots", "Native Claude input"]
+capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Claude input"]
 
 [[setupLanes]]
 id = "claude-oauth"

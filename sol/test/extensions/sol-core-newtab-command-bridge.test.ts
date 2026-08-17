@@ -101,7 +101,7 @@ function createFakeCommandHost(options: {
   }
 }
 
-test('newtab archived worktree actions route through the Sol Core bridge', () => {
+test('newtab archived worktree actions route through the Radius Core bridge', () => {
   const { handlers, archivedProjectActions } = createFakeCommandHost()
   for (const channel of [
     'newtab:archive-recent-project',
@@ -150,7 +150,7 @@ test('newtab default-browser hash fallback survives missing typed bridge', () =>
   assert.equal(defaultBrowserSetRequests.length, 1)
 })
 
-test('newtab start-chat accepts Sol Core extension internal-page envelopes', () => {
+test('newtab start-chat accepts Radius Core extension internal-page envelopes', () => {
   const { handlers, started } = createFakeCommandHost()
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
@@ -205,7 +205,7 @@ test('newtab start-chat accepts Sol Core extension internal-page envelopes', () 
   }])
 })
 
-test('newtab open-url can request fullscreen promotion from Sol Core envelopes', () => {
+test('newtab open-url can request fullscreen promotion from Radius Core envelopes', () => {
   const { handlers, openedUrls } = createFakeCommandHost()
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
@@ -224,7 +224,7 @@ test('newtab open-url can request fullscreen promotion from Sol Core envelopes',
   }])
 })
 
-test('newtab split-url accepts Sol Core extension internal-page envelopes', () => {
+test('newtab split-url accepts Radius Core extension internal-page envelopes', () => {
   const { handlers, splitUrls } = createFakeCommandHost()
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
@@ -241,7 +241,7 @@ test('newtab split-url accepts Sol Core extension internal-page envelopes', () =
   ])
 })
 
-test('terminal focus accepts Sol Core extension internal-page envelopes', () => {
+test('terminal focus accepts Radius Core extension internal-page envelopes', () => {
   const { handlers, terminalFocusEvents } = createFakeCommandHost()
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
@@ -257,7 +257,7 @@ test('terminal focus accepts Sol Core extension internal-page envelopes', () => 
   }])
 })
 
-test('terminal command running state accepts Sol Core extension internal-page envelopes', () => {
+test('terminal command running state accepts Radius Core extension internal-page envelopes', () => {
   const { handlers, terminalCommandRunningEvents } = createFakeCommandHost()
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
@@ -273,7 +273,7 @@ test('terminal command running state accepts Sol Core extension internal-page en
   }])
 })
 
-test('newtab start-chat uses raw Sol Core extension ipc envelopes while typed bridge is pending', async () => {
+test('newtab start-chat uses raw Radius Core extension ipc envelopes while typed bridge is pending', async () => {
   const controller = new AbortController()
   const activeWebContents = {
     id: 42,

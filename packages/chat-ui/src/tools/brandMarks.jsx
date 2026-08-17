@@ -1,5 +1,5 @@
 import { Bot } from 'lucide-react';
-import { Claude, Cursor, OpenAI, Sol, ZLM } from '@inspector/brand-icons';
+import { Claude, Cursor, OpenAI, Radius, ZLM } from '@inspector/brand-icons';
 /**
  * Brand-id → mark registry for harness rows (subagents, questions). Ids are
  * declared by each harness's runtime catalog (`catalog.brand`); anything the
@@ -10,7 +10,7 @@ const BRAND_MARKS = {
     claude: Claude,
     cursor: Cursor,
     openai: OpenAI,
-    sol: Sol,
+    sol: Radius,
     zlm: ZLM,
 };
 export function brandMarkFor(brand) {

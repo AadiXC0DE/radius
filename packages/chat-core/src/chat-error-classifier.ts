@@ -185,7 +185,7 @@ export function classifyChatError(error: Error): ClassifiedChatError {
     return {
       category: 'inspector_outage',
       title: 'Something went wrong',
-      description: 'Sol is having trouble processing your request. Our team has been notified.',
+      description: 'Radius is having trouble processing your request. Our team has been notified.',
       retryable: true,
       autoRetry: false,
       autoRetryMaxAttempts: 0,

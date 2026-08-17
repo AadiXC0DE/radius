@@ -170,7 +170,7 @@ test('newtab first paint keeps the bundled agent identity internal', async () =>
   assert.match(contractSource, /\[NEWTAB_TAB_SNAPSHOT_CHANNEL\]: channel<NewtabTabSnapshot>\(\)/)
 })
 
-test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', async () => {
+test('newtab hero uses the profile-tinted Radius logo instead of prompt copy', async () => {
   const [newtabSource, solLogoSource, cssSource] = await Promise.all([
     readFile(newtabPath, 'utf8'),
     readFile(solLogoMarkPath, 'utf8'),
@@ -180,7 +180,7 @@ test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', asyn
   assert.match(solLogoSource, /function SolLogoMark/)
   assert.match(newtabSource, /import \{ SolLogoMark \} from '\.\/components\/SolLogoMark'/)
   assert.doesNotMatch(newtabSource, /favicon\.svg/)
-  assert.match(newtabSource, /aria-label="Sol"/)
+  assert.match(newtabSource, /aria-label="Radius"/)
   assert.doesNotMatch(newtabSource, /useNewtabLogoReplayKey/)
   assert.doesNotMatch(newtabSource, /key=\{logoReplayKey\}/)
   assert.doesNotMatch(newtabSource, /What should we work on\?/)
@@ -259,7 +259,7 @@ test('newtab command-o opens the project folder picker', async () => {
   assert.match(newtabSource, /sendNewtabAttachProject\(post\)/)
 })
 
-test('internal-page cache tracks Sol Core source pages and sibling newtab source imported by chat', async () => {
+test('internal-page cache tracks Radius Core source pages and sibling newtab source imported by chat', async () => {
   const buildScriptSource = await readFile(buildInternalPagesScriptPath, 'utf8')
 
   assert.match(buildScriptSource, /STAMP_VERSION = 3/)

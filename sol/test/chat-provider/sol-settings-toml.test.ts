@@ -15,7 +15,7 @@ import {
 test('parses declared chat defaults from the [chat] section', () => {
   assert.deepEqual(
     parseSolDeclaredChatDefaults([
-      '# Sol settings',
+      '# Radius settings',
       '[chat]',
       'default_model = "claude-code/fable-5"',
       'intelligence = "xhigh"  # trailing comment',

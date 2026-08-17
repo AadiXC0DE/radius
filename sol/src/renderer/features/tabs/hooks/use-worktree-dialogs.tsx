@@ -161,7 +161,7 @@ export function useWorktreeDialogs({
           projectGroupPlacement: options?.projectGroupPlacement,
         })
         if (result === null) {
-          console.warn('[worktrees] worktree was created, but Sol could not open a tab for it.')
+          console.warn('[worktrees] worktree was created, but Radius could not open a tab for it.')
           return
         }
         options?.onWorkspaceOpened?.(result, response.workspace)

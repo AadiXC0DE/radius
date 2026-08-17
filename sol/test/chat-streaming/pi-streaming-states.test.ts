@@ -156,7 +156,7 @@ test('Pi side surface mode is passed to the hosted runtime and injected into the
   assert.match(promptMarkdown, /\[SIDE OR BTW MODE ACTIVE\]/)
 })
 
-test('Pi steering uses the active Sol turn and emits a visible steering event', async () => {
+test('Pi steering uses the active Radius turn and emits a visible steering event', async () => {
   const [
     contractsSource,
     mainSource,

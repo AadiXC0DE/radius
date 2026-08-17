@@ -246,7 +246,7 @@ test('project terminal owns file drops before xterm child handlers can consume t
   )
 })
 
-test('native file paths are exposed only to first-party Sol drop targets', async () => {
+test('native file paths are exposed only to first-party Radius drop targets', async () => {
   const source = await readFile(electronBrowserClientPath, 'utf8')
 
   assert.match(source, /url\.SchemeIs\("sol"\)/)
@@ -256,7 +256,7 @@ test('native file paths are exposed only to first-party Sol drop targets', async
   assert.match(
     source,
     /custom_data\[u"application\/x-sol-native-file-paths"\]/,
-    'the browser process must carry authoritative native paths through the trusted Sol-only drag payload',
+    'the browser process must carry authoritative native paths through the trusted Radius-only drag payload',
   )
 })
 

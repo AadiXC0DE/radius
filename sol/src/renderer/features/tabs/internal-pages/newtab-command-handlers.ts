@@ -132,7 +132,7 @@ function shouldNotifyReadyAfterBridgeAttach(wc: NewtabHostWebContents): boolean 
 }
 
 /**
- * Restored/background Sol Core chat tabs can appear in `manager.list()` before
+ * Restored/background Radius Core chat tabs can appear in `manager.list()` before
  * the native `internalPages.onMessage` bridge has hydrated. Do not resolve the
  * subscription with noop listeners in that window: wait for the real bridge via
  * native readiness signals, then the caller can mark this WebContents subscribed.

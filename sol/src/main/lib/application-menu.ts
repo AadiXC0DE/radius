@@ -294,7 +294,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             ...developerMenuItems,
           ]),
       // Page zoom is registry-driven. Electron's built-in zoom roles target
-      // the focused host webContents, which scales the Sol shell instead of
+      // the focused host webContents, which scales the Radius shell instead of
       // the active contentview tab.
       { type: 'separator' },
       { role: 'togglefullscreen' },

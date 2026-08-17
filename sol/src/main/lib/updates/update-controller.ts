@@ -262,7 +262,7 @@ function maybeShowNativeUpdatePrompt(
         focusNativeDialogParent(presentation.parent)
         await dialog.showMessageBox(presentation.parent, {
           type: 'info',
-          message: 'Sol is up to date',
+          message: 'Radius is up to date',
           detail: `You are running version ${nextState.currentVersion} on the ${nextState.channel} channel.`,
           buttons: ['OK'],
           defaultId: 0,

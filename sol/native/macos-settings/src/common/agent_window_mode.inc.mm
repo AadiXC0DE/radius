@@ -1,6 +1,6 @@
 // Agent-drive window mode for native (AppKit) windows.
 //
-// Automation harnesses drive Sol on a headless virtual display (see the
+// Automation harnesses drive Radius on a headless virtual display (see the
 // drive-sol-on-virtual-display agent skill). Native windows must then avoid
 // stealing OS focus from the user and should open directly on the virtual
 // display instead of flashing on the user's screen. Two env vars, shared

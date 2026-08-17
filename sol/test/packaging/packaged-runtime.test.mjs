@@ -10,7 +10,7 @@ const testDir = path.dirname(fileURLToPath(import.meta.url))
 const solRoot = path.resolve(testDir, '../..')
 const scriptPath = path.join(solRoot, 'scripts', 'verify-packaged-runtime.mjs')
 
-test('packaged runtime verifier accepts an app with unpacked sharp native runtime, Sol Core extension, and bundled Codex', () => {
+test('packaged runtime verifier accepts an app with unpacked sharp native runtime, Radius Core extension, and bundled Codex', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
 
@@ -24,7 +24,7 @@ test('packaged runtime verifier accepts an app with unpacked sharp native runtim
     encoding: 'utf8',
   })
 
-  assert.match(output, /Verified packaged Sol native runtime/)
+  assert.match(output, /Verified packaged Radius native runtime/)
 })
 
 test('packaged runtime verifier rejects an app missing the target sharp binding', () => {
@@ -58,7 +58,7 @@ test('packaged runtime verifier rejects an app missing the target sharp binding'
   assert.match(result.stderr, /sharp-darwin-x64 native binding.*missing/)
 })
 
-test('packaged runtime verifier rejects an app missing the Sol Core extension', () => {
+test('packaged runtime verifier rejects an app missing the Radius Core extension', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
   rmSync(
@@ -84,10 +84,10 @@ test('packaged runtime verifier rejects an app missing the Sol Core extension', 
   })
 
   assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /Sol Core extension.*missing/)
+  assert.match(result.stderr, /Radius Core extension.*missing/)
 })
 
-test('packaged runtime verifier rejects a Sol WebUI page with a missing referenced script', () => {
+test('packaged runtime verifier rejects a Radius WebUI page with a missing referenced script', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
   rmSync(
@@ -116,7 +116,7 @@ test('packaged runtime verifier rejects a Sol WebUI page with a missing referenc
   })
 
   assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /Sol WebUI chat page referenced asset.*index\.js.*missing/)
+  assert.match(result.stderr, /Radius WebUI chat page referenced asset.*index\.js.*missing/)
 })
 
 test('packaged runtime verifier rejects an app missing bundled Codex', () => {
@@ -146,7 +146,7 @@ test('packaged runtime verifier rejects an app missing bundled Codex', () => {
   assert.match(result.stderr, /bundled Codex app-server binary.*missing/)
 })
 
-test('packaged runtime verifier rejects an app missing bundled Sol CLI', () => {
+test('packaged runtime verifier rejects an app missing bundled Radius CLI', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
   rmSync(path.join(appPath, 'Contents', 'Resources', 'cli'), { recursive: true, force: true })
@@ -160,7 +160,7 @@ test('packaged runtime verifier rejects an app missing bundled Sol CLI', () => {
   ], { encoding: 'utf8' })
 
   assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /bundled Sol CLI launcher.*missing/)
+  assert.match(result.stderr, /bundled Radius CLI launcher.*missing/)
 })
 
 test('packaged runtime verifier rejects an app without baked TCC telemetry env', () => {

@@ -35,15 +35,15 @@ function solInternalPageLabel(parsed: URL): string | undefined {
   const surfaceLabel = (() => {
     switch (surface) {
       case 'chat':
-        return 'Sol Chat conversation'
+        return 'Radius Chat conversation'
       case 'terminal':
-        return 'Sol Terminal'
+        return 'Radius Terminal'
       case 'diffs':
-        return 'Sol Diffs'
+        return 'Radius Diffs'
       case 'newtab':
-        return 'Sol New Tab'
+        return 'Radius New Tab'
       default:
-        return `Sol ${titleCaseSolSurface(surface)}`
+        return `Radius ${titleCaseSolSurface(surface)}`
     }
   })()
   const projectLabel = parsed.searchParams.get('projectLabel')?.trim()

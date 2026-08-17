@@ -101,7 +101,7 @@ test('transcript renders steer bubbles inside the active agent turn at the steer
   assert.match(transcriptSource, /flushWorkEntries\(Boolean\(fileChangeSummary\)\)/)
 })
 
-test('Sol composer prepares queued payloads once and drains them after the active turn', async () => {
+test('Radius composer prepares queued payloads once and drains them after the active turn', async () => {
   const [helpersSource, surfaceSource, sendHookSource, sessionHookSource, streamingServiceSource, internalPageSource] = await Promise.all([
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.helpers.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),

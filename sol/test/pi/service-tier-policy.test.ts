@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { serviceTierForPiSpeed } from '../../src/main/lib/pi/runtime-extension/policies/service-tier.ts'
 
-test('Pi runtime extension maps Sol speed to explicit OpenAI service tier', () => {
+test('Pi runtime extension maps Radius speed to explicit OpenAI service tier', () => {
   assert.equal(serviceTierForPiSpeed('fast'), 'priority')
   assert.equal(serviceTierForPiSpeed('standard'), 'default')
   assert.equal(serviceTierForPiSpeed(undefined), 'default')

@@ -60,7 +60,7 @@ test('chat render benchmark drives the real transcript surface with deterministi
   assert.match(benchmarkPageSource, /suspendedAgentContentCount/)
 })
 
-test('chat render benchmark exposes an automation API and Sol runner', () => {
+test('chat render benchmark exposes an automation API and Radius runner', () => {
   assert.match(benchmarkPageSource, /window\.__solChatRenderBenchmark = api/)
   assert.match(benchmarkPageSource, /runBenchmark/)
   assert.match(benchmarkPageSource, /settleAnimationFrames/)

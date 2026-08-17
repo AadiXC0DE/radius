@@ -1234,9 +1234,9 @@ export class CodexCanonicalEventNormalizer {
     })]
   }
 
-  // Sol-registered dynamic tools (the browser-use surface) stream as dedicated
+  // Radius-registered dynamic tools (the browser-use surface) stream as dedicated
   // dynamicToolCall items: in_progress on item/started, completed or failed with
-  // content_items once Sol answers the item/tool/call request. Without this case
+  // content_items once Radius answers the item/tool/call request. Without this case
   // those items fall through the switch and browser tool activity never reaches
   // the chat UI.
   private normalizeDynamicToolItem(

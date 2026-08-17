@@ -13,7 +13,7 @@ test('make dev-nux launches NUX with a fresh profile and mock keychain', async (
   assert.match(makefile, /^\.PHONY: .*dev-nux .*dev-nux-local-electron/m)
   assert.match(
     makefile,
-    /dev-nux: ## Start Sol with a fresh temporary user profile so native NUX runs/,
+    /dev-nux: ## Start Radius with a fresh temporary user profile so native NUX runs/,
   )
   assert.match(makefile, /mktemp -d "\$\$tmp_base\/sol-nux-user-data\.XXXXXX"/)
   assert.match(

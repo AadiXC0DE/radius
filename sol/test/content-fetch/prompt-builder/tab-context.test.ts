@@ -174,7 +174,7 @@ test('preparePiPrompt prioritizes visible browser-view tabs over global open tab
   assert.doesNotMatch(availableBlock, /Preview \(https:\/\/preview\.example\.com\)/)
 })
 
-test('preparePiPrompt anchors side mode to attached internal Sol pages', async () => {
+test('preparePiPrompt anchors side mode to attached internal Radius pages', async () => {
   const request: BrowserShellChatStartRequest = {
     ...BASE_REQUEST,
     context: {
@@ -220,14 +220,14 @@ test('preparePiPrompt anchors side mode to attached internal Sol pages', async (
   assert.match(text, /Do not choose another open tab/)
   assert.match(text, /\[Attached Page Context\]/)
   assert.match(text, /Chat - sol:\/\/chat\//)
-  assert.match(text, /Internal Sol chat page; message transcript appears in \[Attached Chat Page Messages\]/)
+  assert.match(text, /Internal Radius chat page; message transcript appears in \[Attached Chat Page Messages\]/)
   assert.match(text, /Focused visible tab:/)
   assert.match(text, /Chat \(sol:\/\/chat\/\)/)
   assert.match(text, /\[Other Browser Tabs Available\]/)
   assert.match(text, /example on X \(https:\/\/x\.com\/example\)/)
 })
 
-test('preparePiPrompt emits attached Sol chat page messages when present', async () => {
+test('preparePiPrompt emits attached Radius chat page messages when present', async () => {
   const request: BrowserShellChatStartRequest = {
     ...BASE_REQUEST,
     context: {

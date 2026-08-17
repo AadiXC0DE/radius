@@ -44,7 +44,7 @@ test('split cell contentview focus capture does not steal guest focus routing', 
   assert.match(browserSplitCellSource, /focusLatestCell\('focus-capture'\)/)
 })
 
-test('Sol browser contentviews opt into native first-mouse forwarding', () => {
+test('Radius browser contentviews opt into native first-mouse forwarding', () => {
   assert.match(contentViewportSource, /setFirstMouseBehavior\?\.\('focus-and-forward'\)/)
   assert.match(contentViewportSource, /firstmousebehavior="focus-and-forward"/)
   assert.match(rendererGlobalTypesSource, /type ContentViewFirstMouseBehavior = 'legacy' \| 'focus-and-forward'/)

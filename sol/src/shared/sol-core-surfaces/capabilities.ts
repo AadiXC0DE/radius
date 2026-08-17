@@ -30,7 +30,7 @@ function readSurfaceCapabilities(
 ): SolCoreSurfaceCapabilityDeclaration {
   const capabilities = surfaceCapabilities[surfaceName]
   if (!capabilities) {
-    throw new Error(`Unknown Sol Core surface capabilities: ${surfaceName}`)
+    throw new Error(`Unknown Radius Core surface capabilities: ${surfaceName}`)
   }
   return capabilities
 }
@@ -44,7 +44,7 @@ function resolveGroups(
   for (const groupName of groupNames ?? []) {
     const group = groupMap[groupName]
     if (!group) {
-      throw new Error(`Unknown Sol Core capability group "${groupName}" for ${context}`)
+      throw new Error(`Unknown Radius Core capability group "${groupName}" for ${context}`)
     }
     values.push(...group)
   }

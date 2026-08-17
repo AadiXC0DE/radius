@@ -30,12 +30,12 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   assert.match(
     runtimeSource,
     /isChatRouteTransition[\s\S]*window\.dispatchEvent\(new CustomEvent\('browser-shell:chat-route-replaced'/,
-    'Sol Core chat route transitions should wake the mounted extension page without changing location',
+    'Radius Core chat route transitions should wake the mounted extension page without changing location',
   )
   assert.match(
     runtimeSource,
     /currentUrl: isChatRouteTransition \? toUserFacingInternalPageUrl\(wc\.url\) : displayTarget/,
-    'Sol Core chat route transitions should keep the user-facing address at sol://chat/',
+    'Radius Core chat route transitions should keep the user-facing address at sol://chat/',
   )
   assert.match(
     runtimeSource,
@@ -79,7 +79,7 @@ test('fullscreen start submit is optimistic while delivery stays host-owned', ()
   assert.match(queueSource, /origin: 'page'/)
 })
 
-test('presentation seed cannot authorize a chat turn before Sol runtime state arrives', () => {
+test('presentation seed cannot authorize a chat turn before Radius runtime state arrives', () => {
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
   const snapshotSource = readSolSource('src/renderer/internal-pages/newtab/use-newtab-snapshot.ts')
 
@@ -113,7 +113,7 @@ test('fullscreen start transition respects reduced motion', () => {
   assert.match(chatPageSource, /lift\.finished\.then\(/)
 })
 
-test('blank Sol Core chat start surface keeps a fallback terminal dock identity', () => {
+test('blank Radius Core chat start surface keeps a fallback terminal dock identity', () => {
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
 
   assert.match(chatPageSource, /const \[fallbackNewtabTerminalId\] = React\.useState\(\(\) => `newtab-terminal-\$\{createClientMessageId\(\)\}`\)/)
@@ -132,7 +132,7 @@ test('blank Sol Core chat start surface keeps a fallback terminal dock identity'
   assert.doesNotMatch(chatPageSource, /const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'/)
 })
 
-test('Sol Core chat page owns the newtab UI and conversation chats', () => {
+test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
   const mainSource = readSolSource('src/main/index.ts')
@@ -501,7 +501,7 @@ test('newtab explicit Pi browser harness tasks stay full-screen when browser nav
   assert.doesNotMatch(routingSource, /options\.surface === 'docked'/)
 })
 
-test('Sol Core chat tabs use the contentview without a shell chat fallback', () => {
+test('Radius Core chat tabs use the contentview without a shell chat fallback', () => {
   const cellContentSource = readSolSource('src/renderer/features/shell/components/browser-cell-content.tsx')
   const sidePanelSource = readSolSource('src/renderer/features/chat/components/chat-side-panel.tsx')
 

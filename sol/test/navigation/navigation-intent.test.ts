@@ -8,7 +8,7 @@ import {
   searchProviderFromNativeEnginesInfo,
 } from '../../src/shared/navigation/intent.ts'
 
-test('built-in native search engine keywords map back to stable Sol provider ids', () => {
+test('built-in native search engine keywords map back to stable Radius provider ids', () => {
   assert.equal(getSearchProviderById('google.com')?.id, 'google')
   assert.equal(getSearchProviderById('www.google.com')?.id, 'google')
   assert.equal(getSearchProviderById('duckduckgo.com')?.id, 'duckduckgo')

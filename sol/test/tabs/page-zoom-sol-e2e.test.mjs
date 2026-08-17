@@ -188,7 +188,7 @@ async function seedAuthenticatedSolProfile(userDataDir, label) {
         user: {
           id: `user_${label}`,
           email: `${label}@example.test`,
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -214,7 +214,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_SOL_SHORTCUT_DEBUG: '1',
@@ -298,7 +298,7 @@ async function waitForBridge(hostClient) {
     if (ready) return
     await sleep(250)
   }
-  throw new Error('Sol test bridge did not become ready')
+  throw new Error('Radius test bridge did not become ready')
 }
 
 async function collectPageDiagnostics(hostClient, script, pageTimeoutMs = 5_000) {
@@ -366,9 +366,9 @@ async function dispatchHostWebsiteZoomKey(hostClient, accelerator) {
 }
 
 if (process.platform !== 'darwin') {
-  test('Sol page zoom fallback handles site-owned plus/minus key events', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('Radius page zoom fallback handles site-owned plus/minus key events', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('Sol page zoom fallback handles site-owned plus/minus key events', { timeout: 180_000 }, async () => {
+  test('Radius page zoom fallback handles site-owned plus/minus key events', { timeout: 180_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-page-zoom-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'page_zoom')
@@ -423,7 +423,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForBridge(hostClient)
@@ -492,7 +492,7 @@ if (process.platform !== 'darwin') {
       assert.ok(afterShiftMinus.devicePixelRatio < afterEqual.devicePixelRatio, `shift-minus should zoom out, got ${afterShiftMinus.devicePixelRatio}`)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()

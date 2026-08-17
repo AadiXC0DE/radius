@@ -21,7 +21,7 @@ function skipWhenWorkspaceSourcesMissing(paths: readonly string[]): string | fal
     : false
 }
 
-test('Sol handles contentview file prompts with the native file dialog bridge', () => {
+test('Radius handles contentview file prompts with the native file dialog bridge', () => {
   const managerSource = readSource('src/renderer/features/tabs/runtime/tab-manager.ts')
   const preloadSource = readSource('src/preload/lib/browser-shell.ts')
   const mainSource = readSource('src/main/features/permissions/file-dialogs.ts')

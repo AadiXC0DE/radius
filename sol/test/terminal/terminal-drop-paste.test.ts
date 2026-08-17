@@ -64,7 +64,7 @@ test('buildDroppedPathsPasteText quotes and de-duplicates trusted native paths',
   )
 })
 
-test('terminal drop reads trusted native paths from the Sol drag payload', () => {
+test('terminal drop reads trusted native paths from the Radius drag payload', () => {
   const dataTransfer = {
     getData: (type: string) => type === 'application/x-sol-native-file-paths'
       ? JSON.stringify(['/tmp/shot.png'])

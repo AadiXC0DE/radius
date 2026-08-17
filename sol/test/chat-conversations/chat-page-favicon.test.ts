@@ -17,7 +17,7 @@ import {
   isSolInternalPageFavicon,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
-test('sol internal page URLs use the full Sol logomark favicon', () => {
+test('sol internal page URLs use the full Radius logomark favicon', () => {
   for (const url of [
     'sol://chat/',
     'sol://chat/?id=chat-1',
@@ -58,7 +58,7 @@ test('sol internal page favicon can be emitted as theme-specific artwork', () =>
   assert.notEqual(SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI, SOL_INTERNAL_PAGE_FAVICON_DATA_URI)
 })
 
-test('chrome webui URLs use the Sol logomark favicon when Chromium emits no favicon', () => {
+test('chrome webui URLs use the Radius logomark favicon when Chromium emits no favicon', () => {
   for (const url of [
     'chrome://password-manager',
     'chrome://password-manager/passwords',

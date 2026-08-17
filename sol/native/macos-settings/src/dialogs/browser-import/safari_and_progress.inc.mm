@@ -26,7 +26,7 @@
 - (void)installSafariImportViewInView:(FlippedView*)parentView
                             imagePath:(NSString*)imagePath
                         targetAppName:(NSString*)targetAppName {
-  self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
+  self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Radius";
 
   NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import from Safari")];
   title.font = BrowserImportDisplayTitleFont(25.0, NSFontWeightSemibold);
@@ -34,7 +34,7 @@
   title.frame = NSMakeRect(35.0, 56.0, 420.0, 34.0);
   [parentView addSubview:title];
 
-  NSString* introText = [NSString stringWithFormat:@"Open Safari, export your browsing data, and bring passwords, history, and bookmarks into %@.", self.targetAppName ?: @"Sol"];
+  NSString* introText = [NSString stringWithFormat:@"Open Safari, export your browsing data, and bring passwords, history, and bookmarks into %@.", self.targetAppName ?: @"Radius"];
   NSTextField* intro = [NSTextField wrappingLabelWithString:introText];
   intro.font = SolNuxSansFont(16.0, NSFontWeightRegular);
   intro.textColor = BrowserImportLightSecondaryTextColor();
@@ -49,7 +49,7 @@
   [self addSafariStepToView:steps index:1 text:@"Open Safari" y:0.0];
   [self addSafariStepToView:steps index:2 text:@"Open File menu and click Export Browsing Data to File..." y:38.0];
   [self addSafariStepToView:steps index:3 text:@"Click Download and save the file" y:76.0];
-  [self addSafariStepToView:steps index:4 text:[NSString stringWithFormat:@"Upload the .zip file to %@", self.targetAppName ?: @"Sol"] y:114.0];
+  [self addSafariStepToView:steps index:4 text:[NSString stringWithFormat:@"Upload the .zip file to %@", self.targetAppName ?: @"Radius"] y:114.0];
 
   SafariArchiveDropZoneView* dropZone = [[SafariArchiveDropZoneView alloc] initWithFrame:NSMakeRect(35.0, 346.0, 487.0, 120.0)];
   dropZone.target = self;

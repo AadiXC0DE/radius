@@ -39,7 +39,7 @@ export {
 
 const GIT_TIMEOUT_MS = 5000
 const FALLBACK_DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk'] as const
-const CHECKOUT_STASH_MESSAGE = 'Stashed Sol branch checkout changes'
+const CHECKOUT_STASH_MESSAGE = 'Stashed Radius branch checkout changes'
 const NO_LOCAL_CHANGES_TO_SAVE = 'No local changes to save'
 
 interface CheckoutProjectBranchOptions {

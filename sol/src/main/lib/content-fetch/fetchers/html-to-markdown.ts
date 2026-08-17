@@ -1,5 +1,5 @@
 // Lightweight HTML-to-markdown used by google-docs/sheets/slides
-// fetchers. Sol has its own (richer) html2markdown elsewhere; this is
+// fetchers. Radius has its own (richer) html2markdown elsewhere; this is
 // a smaller dep-free variant ported from electron-dev that the
 // fetchers were built against. Keeping it parallel preserves the
 // fetcher contracts without disturbing sol's existing pipeline.

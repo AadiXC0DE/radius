@@ -270,7 +270,7 @@ export function useChatTabRouting(
         }
       }
 
-      // Same-document Sol Core chat navigation dispatches route replacement
+      // Same-document Radius Core chat navigation dispatches route replacement
       // inside the mounted page. Commit the binding/runtime first; modern start
       // messages are then enqueued before navigation, while legacy callers keep
       // the pending-seed path.

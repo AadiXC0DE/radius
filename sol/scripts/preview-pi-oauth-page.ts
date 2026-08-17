@@ -14,7 +14,7 @@ const server = createServer((request, response) => {
   const html = url.pathname === '/error'
     ? renderPiOAuthErrorHtml(
         'Codex',
-        url.searchParams.get('message') ?? 'State mismatch. Return to Sol and try connecting again.',
+        url.searchParams.get('message') ?? 'State mismatch. Return to Radius and try connecting again.',
       )
     : renderPiOAuthSuccessHtml()
 

@@ -197,7 +197,7 @@ async function waitForBridge(hostClient) {
     if (ready) return
     await sleep(250)
   }
-  throw new Error('Sol test bridge did not become ready')
+  throw new Error('Radius test bridge did not become ready')
 }
 
 function base64UrlJson(value) {
@@ -236,7 +236,7 @@ async function seedAuthenticatedSolProfile(userDataDir, label) {
         user: {
           id: `user_${label}`,
           email: `${label}@example.test`,
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -298,7 +298,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify(earlySchemes),
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -376,7 +376,7 @@ async function startFixtureServer() {
       return
     }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    response.end('<!doctype html><title>Sol Extension Capture Fixture</title><body>EMPTY PAGE</body>')
+    response.end('<!doctype html><title>Radius Extension Capture Fixture</title><body>EMPTY PAGE</body>')
   })
   const port = uniquePort(55800)
   await new Promise((resolveListen, rejectListen) => {
@@ -406,7 +406,7 @@ async function waitForAction(hostClient, tabId, extensionId) {
   throw new Error(`Timed out waiting for extension action. Saw: ${JSON.stringify(lastActions)}`)
 }
 
-test('Sol extension popup can capture the active page end to end', { timeout: 180_000 }, async () => {
+test('Radius extension popup can capture the active page end to end', { timeout: 180_000 }, async () => {
   const electronPath = discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-extension-popup-'))
   const cdpPort = uniquePort(48400)
@@ -424,7 +424,7 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
       cdpPort,
       (target) => target.type === 'page' && target.url.includes(`localhost:${vitePort}`),
       APP_READY_TIMEOUT_MS,
-      'Sol host page',
+      'Radius host page',
     )
     hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
     await hostClient.send('Runtime.enable')
@@ -606,10 +606,10 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
 Debug context:
 ${JSON.stringify(debugContext, null, 2)}
 
-Sol stdout:
+Radius stdout:
 ${output.stdout.slice(-8000)}
 
-Sol stderr:
+Radius stderr:
 ${output.stderr.slice(-16000)}`)
   } finally {
     popupClient?.close()

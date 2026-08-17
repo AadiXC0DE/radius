@@ -74,7 +74,7 @@ export function captureHostWindowRenderProcessGone(
     message: 'render-process-gone',
     level: 'error',
     extra: { ...metadata, ...details },
-    error: new Error(`Sol Browser render process gone: ${details.reason ?? 'unknown'}`),
+    error: new Error(`Radius Browser render process gone: ${details.reason ?? 'unknown'}`),
   })
 }
 

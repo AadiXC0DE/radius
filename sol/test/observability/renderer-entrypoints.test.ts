@@ -23,7 +23,7 @@ async function findMainEntrypoints(directory: string): Promise<string[]> {
   return files.sort()
 }
 
-test('every Sol-owned renderer entrypoint initializes Sentry before rendering React', async () => {
+test('every Radius-owned renderer entrypoint initializes Sentry before rendering React', async () => {
   const entrypoints = await findMainEntrypoints(rendererRoot)
   assert.deepEqual(
     entrypoints.map((path) => relative(rendererRoot, path).replaceAll('\\', '/')),
@@ -59,7 +59,7 @@ test('every Sol-owned renderer entrypoint initializes Sentry before rendering Re
       assert.match(
         source,
         /React\.createElement\(\s*SentryErrorBoundary,/,
-        'host renderer must wrap its React root in the Sol Sentry boundary',
+        'host renderer must wrap its React root in the Radius Sentry boundary',
       )
       continue
     }
@@ -77,7 +77,7 @@ test('every Sol-owned renderer entrypoint initializes Sentry before rendering Re
     assert.match(
       source,
       /<SentryErrorBoundary boundaryName=/,
-      `${relativePath} must wrap its React root in the Sol Sentry boundary`,
+      `${relativePath} must wrap its React root in the Radius Sentry boundary`,
     )
   }
 })

@@ -15,7 +15,7 @@ const all = args.has('--all')
 const changed = args.has('--changed') || !all
 
 if (process.platform !== 'darwin' && process.env.SOL_NATIVE_LINT_FORCE !== '1') {
-  console.log('[native lint] skipping Sol native lint on non-macOS host')
+  console.log('[native lint] skipping Radius native lint on non-macOS host')
   process.exit(0)
 }
 

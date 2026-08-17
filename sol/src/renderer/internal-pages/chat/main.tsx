@@ -372,7 +372,7 @@ function runtimeSelectionValuesEqual(
 
 // 'unknown' until the host answers `newtab:default-browser-status-request`:
 // the banner is omitted from the first frame (and from the boot shell, which
-// must match it pixel-for-pixel) and only appears once the host confirms Sol
+// must match it pixel-for-pixel) and only appears once the host confirms Radius
 // is not the default browser and prompting is allowed.
 type DefaultBrowserPromptState = 'unknown' | 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
@@ -3610,7 +3610,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       !isStartTransitioning ? (
         <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
           <div className="newtab-default-browser-copy">
-            <span>Sol works best as your default browser</span>
+            <span>Radius works best as your default browser</span>
           </div>
           <div className="newtab-default-browser-actions">
             <button

@@ -11,7 +11,7 @@ const { default: normalizeMacFrameworks } = require('../../scripts/normalize-mac
 test('macOS afterPack hook removes quarantined executable hazards before signing', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'sol-normalize-mac-frameworks-'))
   const appOutDir = path.join(root, 'dist', 'mac-arm64')
-  const appPath = path.join(appOutDir, 'Sol.app')
+  const appPath = path.join(appOutDir, 'Radius.app')
   const unpacked = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked')
 
   createFramework(appPath, 'Electron Framework')
@@ -31,7 +31,7 @@ test('macOS afterPack hook removes quarantined executable hazards before signing
     electronPlatformName: 'darwin',
     appOutDir,
     arch: 'arm64',
-    packager: { appInfo: { productFilename: 'Sol' } },
+    packager: { appInfo: { productFilename: 'Radius' } },
   })
 
   assert.equal(existsSync(path.join(unpacked, 'node_modules/node-pty/prebuilds/darwin-arm64/pty.node')), true)

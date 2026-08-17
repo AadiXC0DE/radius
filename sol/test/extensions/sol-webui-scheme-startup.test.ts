@@ -10,13 +10,13 @@ function readSol(path: string): string {
   return readFileSync(resolve(solRoot, path), 'utf8')
 }
 
-test('Sol declares its fixed product scheme synchronously before app readiness', () => {
+test('Radius declares its fixed product scheme synchronously before app readiness', () => {
   const main = readSol('src/main/index.ts')
   const startup = readSol('src/main/features/sol-webui-resource-bundles/register-scheme.ts')
   const callIndex = main.indexOf('registerSolWebUiSchemeBeforeReady()')
   const readyIndex = main.indexOf('app.whenReady()')
 
-  assert.ok(callIndex >= 0, 'main must register the Sol scheme')
+  assert.ok(callIndex >= 0, 'main must register the Radius scheme')
   assert.ok(readyIndex > callIndex, 'scheme registration must precede app.whenReady')
   assert.match(startup, /if \(app\.isReady\(\)\)/)
   assert.match(
@@ -44,7 +44,7 @@ test('early registration and generated manifests share one scheme definition', (
   assert.match(shared, /import schemeConfig from '\.\/scheme\.json'/)
 })
 
-test('normal Sol development no longer injects the production scheme contract', () => {
+test('normal Radius development no longer injects the production scheme contract', () => {
   const makefile = readFileSync(resolve(workspaceRoot, 'Makefile'), 'utf8')
   const devTarget = makefile.slice(
     makefile.indexOf('dev-sol:'),
@@ -53,7 +53,7 @@ test('normal Sol development no longer injects the production scheme contract', 
   assert.doesNotMatch(devTarget, /ELECTRON_EARLY_REGISTER_SCHEMES/)
 })
 
-test('Sol performance harnesses use application-owned scheme registration', () => {
+test('Radius performance harnesses use application-owned scheme registration', () => {
   const multitabBenchmark = readSol('scripts/sol-multitab-benchmark.mjs')
 
   assert.doesNotMatch(multitabBenchmark, /ELECTRON_EARLY_REGISTER_SCHEMES/)

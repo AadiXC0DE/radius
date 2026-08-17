@@ -27,7 +27,7 @@ test('make electron is the complete Electron development CLI', () => {
   assert.match(electronLanes, /make electron ACTION=doctor \[FORMAT=json\]/)
 })
 
-test('one command creates, builds, and launches an Electron feature branch with Sol', () => {
+test('one command creates, builds, and launches an Electron feature branch with Radius', () => {
   assert.match(electronLanes, /function runFeature\(branchInput\)/)
   assert.match(electronLanes, /function runLane\(root = activeLane\(\)\)/)
   assert.match(electronLanes, /lane\.freshness === 'missing' \|\| lane\.freshness === 'stale'/)
@@ -40,14 +40,14 @@ test('one command creates, builds, and launches an Electron feature branch with 
 test('named lane launch and launch output identify both source branches', () => {
   assert.match(makefile, /electron-lane-launch:.*NAME=feature\/foo/)
   assert.match(electronLanes, /Launch context:/)
-  assert.match(electronLanes, /Sol:\s+\$\{sol\.branch\}/)
+  assert.match(electronLanes, /Radius:\s+\$\{sol\.branch\}/)
   assert.match(electronLanes, /Electron:\s+\$\{electron\.branch\}/)
   assert.match(electronLanes, /Checkout:\s+\$\{ROOT\}/)
   assert.match(electronLanes, /Source:\s+\$\{electron\.sourceFingerprint\}/)
 })
 
-test('the interactive dashboard can build if needed and launch Sol', () => {
-  assert.match(electronLanes, /menuAction\('▶', 'Launch Sol'/)
+test('the interactive dashboard can build if needed and launch Radius', () => {
+  assert.match(electronLanes, /menuAction\('▶', 'Launch Radius'/)
   assert.match(electronLanes, /value: 'run-current'/)
   assert.match(electronLanes, /if \(action === 'run-current'\)[\s\S]*runLane\(\)/)
 })

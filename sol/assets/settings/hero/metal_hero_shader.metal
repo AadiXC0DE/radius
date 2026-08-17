@@ -45,7 +45,7 @@ float sdCursorPoly(float2 p, thread float2* v, int n) {
   return s * sqrt(d);
 }
 
-// Sol pointer — traced from inspector_pointer_filled.svg
+// Radius pointer — traced from inspector_pointer_filled.svg
 // SVG path bezier curves sampled and converted to shader coords
 // (centered on 194x195 viewBox, y-flipped, normalized to -1..1)
 float sdCursor2D(float2 p) {

@@ -4,7 +4,7 @@ import { isProviderImageMimeType } from '../../../../../shared/chat/image-helper
 // forwarding the provider payload. Some providers reject the entire request if any image
 // URL is invalid or uses an unsupported media type (for example `image/svg+xml`), even
 // when other parts are valid; we silently strip those parts and leave everything else
-// untouched. Sol rasterizes SVGs to PNG before this point, so an SVG reaching this guard
+// untouched. Radius rasterizes SVGs to PNG before this point, so an SVG reaching this guard
 // is a missed normalization path rather than a provider-safe payload.
 
 export function validDataImageUrl(value: unknown): boolean {

@@ -120,7 +120,7 @@ function registerSolCoreExtensionContentViewBridge(
   } catch (error) {
     return {
       success: false,
-      error: `built-in Sol core extension bridge preload is missing: ${errorMessage(error)}`,
+      error: `built-in Radius core extension bridge preload is missing: ${errorMessage(error)}`,
     }
   }
 
@@ -182,7 +182,7 @@ async function loadSolCoreExtension(
       extensionPath,
       'failed',
       undefined,
-      'built-in Sol core extension is missing; run `pnpm build:sol-core-extension`',
+      'built-in Radius core extension is missing; run `pnpm build:sol-core-extension`',
     )
   }
 

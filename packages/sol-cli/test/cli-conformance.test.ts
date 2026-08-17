@@ -14,7 +14,7 @@ const execFileAsync = promisify(execFile)
 const cli = resolve(import.meta.dirname, '../dist/sol')
 const packageVersion = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8')).version as string
 
-test('prints the embedded CLI package version without connecting to Sol', async () => {
+test('prints the embedded CLI package version without connecting to Radius', async () => {
   const result = await execFileAsync(cli, ['--version'])
   assert.equal(result.stdout, `${packageVersion}\n`)
   assert.equal(result.stderr, '')

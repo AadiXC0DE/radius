@@ -19,7 +19,7 @@ import {
   watchProjectGitChanges,
 } from '../../src/main/lib/project-git/project-git-change-service.ts'
 
-const AUTHOR = { name: 'Sol Test', email: 'sol-test@example.com' } as const
+const AUTHOR = { name: 'Radius Test', email: 'sol-test@example.com' } as const
 
 function makeTempRepo(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `sol-iso-${prefix}-`))

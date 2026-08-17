@@ -31,10 +31,10 @@ export const BrowserNavigateParams: JsonSchema = {
   additionalProperties: false,
   required: ['url'],
   properties: {
-    url: { type: 'string', description: 'Absolute http(s) URL to load in the active Sol browser tab.' },
+    url: { type: 'string', description: 'Absolute http(s) URL to load in the active Radius browser tab.' },
     groupTitle: {
       type: 'string',
-      description: 'Concise task title for the non-pinned tab group Sol creates only if this call must open a new agent-owned tab. Existing tabs keep their current tab and group layout.',
+      description: 'Concise task title for the non-pinned tab group Radius creates only if this call must open a new agent-owned tab. Existing tabs keep their current tab and group layout.',
     },
     timeoutMs: { type: 'number', description: 'Optional timeout from 1000 to 30000 milliseconds.' },
   },
@@ -93,7 +93,7 @@ export const BrowserRunParams: JsonSchema = {
     timeoutMs: { type: 'number', description: 'Optional timeout from 1000 to 30000 milliseconds.' },
     groupTitle: {
       type: 'string',
-      description: 'Concise task title for the non-pinned tab group Sol creates only if this browser_run must open a new agent-owned tab. Existing tabs keep their current tab and group layout.',
+      description: 'Concise task title for the non-pinned tab group Radius creates only if this browser_run must open a new agent-owned tab. Existing tabs keep their current tab and group layout.',
     },
   },
 }

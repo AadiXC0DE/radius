@@ -157,7 +157,7 @@ export interface RuntimeAgentSettingsController {
 }
 
 /**
- * Opt-in stale-resume advice for a harness. When declared, Sol warns before a
+ * Opt-in stale-resume advice for a harness. When declared, Radius warns before a
  * send that would resume a long-idle, large conversation whose re-ingestion is
  * billed against subscription usage limits (mirrors the Claude Code CLI's
  * stale-session warning). Harnesses without the block never warn.
@@ -206,7 +206,7 @@ export interface RuntimeManagedAgentExtension {
    * present, the registry stamps the result onto the provider's runtime
    * catalog (overriding any `commands` the catalog factory or manifest
    * declared), so the renderer sees one merged list per provider. Return only
-   * curated commands — never TUI-only CLI commands Sol can't deliver.
+   * curated commands — never TUI-only CLI commands Radius can't deliver.
    * Harnesses whose commands are static can skip this facet and declare them
    * directly on their runtime catalog / manifest `runtimeCatalog.commands`.
    */
@@ -215,7 +215,7 @@ export interface RuntimeManagedAgentExtension {
   }
   settings?: RuntimeAgentSettingsController
   auth?: RuntimeAgentAuthController
-  /** Relay Sol permission/question decisions into this harness process. */
+  /** Relay Radius permission/question decisions into this harness process. */
   permissions?: RuntimeAgentPermissionController
   /** Native plan review/continuation controller owned by this harness. */
   plan?: RuntimeAgentPlanController

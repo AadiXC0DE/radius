@@ -16,8 +16,8 @@ const base = {
   timestampMs: 123,
 } as const
 
-describe('Sol agent events', () => {
-  it('projects semantic Sol message and reasoning events to legacy AgentEvents', () => {
+describe('Radius agent events', () => {
+  it('projects semantic Radius message and reasoning events to legacy AgentEvents', () => {
     const events: SolAgentEvent[] = [
       { ...base, type: 'turn.started' },
       { ...base, type: 'reasoning.started', itemId: 'reasoning-1', channel: 'summary' },
@@ -41,7 +41,7 @@ describe('Sol agent events', () => {
     expect(projected[0].raw).toMatchObject({ protocol: 'sol.agent.event', type: 'reasoning.started' })
   })
 
-  it('preserves Sol tool metadata for renderer extensions', () => {
+  it('preserves Radius tool metadata for renderer extensions', () => {
     const events: SolAgentEvent[] = [
       {
         ...base,
@@ -74,7 +74,7 @@ describe('Sol agent events', () => {
     })
   })
 
-  it('projects Sol context telemetry into provider-authoritative AgentEvents', () => {
+  it('projects Radius context telemetry into provider-authoritative AgentEvents', () => {
     const [projected] = projectSolAgentEventsToAgentEvents([
       {
         ...base,
@@ -101,7 +101,7 @@ describe('Sol agent events', () => {
     })
   })
 
-  it('projects Sol bash completions into Codex command result shape', () => {
+  it('projects Radius bash completions into Codex command result shape', () => {
     const [projected] = projectSolAgentEventsToAgentEvents([
       {
         ...base,
@@ -141,7 +141,7 @@ describe('Sol agent events', () => {
     })
   })
 
-  it('keeps Sol tool errors as completed tool events with error payloads', () => {
+  it('keeps Radius tool errors as completed tool events with error payloads', () => {
     const [projected] = projectSolAgentEventsToAgentEvents([
       {
         ...base,

@@ -1,11 +1,11 @@
 // Stub for `@inspector/ui` so that the small subset of `@inspector/chat-ui`
 // we render in browser-shell can find the names it imports without pulling the
-// full Sol design system into the bundle.
+// full Radius design system into the bundle.
 import clsx, { type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import * as React from 'react'
 
-export { Claude, Cursor, Sol, OpenAI, ZLM } from '@inspector/brand-icons'
+export { Claude, Cursor, Radius, OpenAI, ZLM } from '@inspector/brand-icons'
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))

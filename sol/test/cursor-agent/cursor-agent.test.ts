@@ -460,7 +460,7 @@ test('cursor extension catalog owns composer control visibility and credentials'
   }
 })
 
-test('cursor dynamic tools map Sol browser tool results and disable execution in plan mode', async () => {
+test('cursor dynamic tools map Radius browser tool results and disable execution in plan mode', async () => {
   const calls: Array<{ id: string; params: Record<string, unknown> }> = []
   const definition: ToolDefinition = {
     name: 'browser_click',
@@ -691,7 +691,7 @@ test('cursor file labels strip shell quotes from path args', () => {
     callId: 'call-ls',
     toolCall: {
       type: 'ls',
-      args: { path: '"/Users/dev/Documents/Sol/2026-07-11-final-check"' },
+      args: { path: '"/Users/dev/Documents/Radius/2026-07-11-final-check"' },
     },
   }))
   const payload = eventPayload(events, events.length - 1)

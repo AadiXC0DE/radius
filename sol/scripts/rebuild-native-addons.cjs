@@ -26,7 +26,7 @@ const appRoot = path.join(__dirname, '..')
 const nativeRoot = path.join(appRoot, 'native')
 
 if (process.platform !== 'darwin') {
-  console.log('[native] skipping Sol native addons (not on macOS)')
+  console.log('[native] skipping Radius native addons (not on macOS)')
   process.exit(0)
 }
 
@@ -80,7 +80,7 @@ const externalNativeAddonDirs = [
 const addonDirs = [...solNativeAddonDirs, ...externalNativeAddonDirs].sort()
 
 if (addonDirs.length === 0) {
-  console.log('[native] no Sol native addons found')
+  console.log('[native] no Radius native addons found')
   process.exit(0)
 }
 
@@ -106,7 +106,7 @@ function walkSync(rootDir) {
 
 // `binding.gyp` is JSON-superset (Python-style dict, can have trailing
 // commas), so a regex is more reliable than JSON.parse for extracting the
-// product name. Every Sol binding.gyp declares exactly one target.
+// product name. Every Radius binding.gyp declares exactly one target.
 function getTargetName(bindingGypPath) {
   try {
     const raw = readFileSync(bindingGypPath, 'utf8')

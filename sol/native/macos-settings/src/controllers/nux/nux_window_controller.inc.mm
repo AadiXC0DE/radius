@@ -1205,7 +1205,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
     self.layer.shadowOpacity = 0.18;
     self.layer.shadowRadius = 10.0;
     self.layer.shadowOffset = NSMakeSize(0.0, -5.0);
-    self.accessibilityLabel = @"Scratch to reveal your Sol stamp";
+    self.accessibilityLabel = @"Scratch to reveal your Radius stamp";
     [self scheduleIdleWiggle];
   }
   return self;
@@ -3394,7 +3394,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
     logoView.contentTintColor = NSColor.whiteColor;
     [scene addSubview:logoView];
   } else {
-    NSTextField* fallback = SolNuxLabel(SolNuxDisplayText(@"SOL"), NSMakeRect(NSMidX(bounds) - 120.0, NSMidY(bounds) - 36.0, 240.0, 72.0), SolNuxDisplayFont(56.0, NSFontWeightBlack), NSColor.whiteColor, NSTextAlignmentCenter);
+    NSTextField* fallback = SolNuxLabel(SolNuxDisplayText(@"RADIUS"), NSMakeRect(NSMidX(bounds) - 120.0, NSMidY(bounds) - 36.0, 240.0, 72.0), SolNuxDisplayFont(56.0, NSFontWeightBlack), NSColor.whiteColor, NSTextAlignmentCenter);
     [scene addSubview:fallback];
   }
 
@@ -4496,7 +4496,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
   [card addSubview:title];
 
-  NSString* bodyCopy = @"Sol uses your existing agent configuration for Claude Code, Codex, or Cursor. This can always be changed later in settings.";
+  NSString* bodyCopy = @"Radius uses your existing agent configuration for Claude Code, Codex, or Cursor. This can always be changed later in settings.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
   body.font = SolNuxSansFont(15.0, NSFontWeightRegular);
   body.textColor = [NSColor secondaryLabelColor];
@@ -4667,7 +4667,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   CGFloat optionY = 166.0;
 
   SolNuxDefaultBrowserOptionButton* yesOption = [[SolNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
-                                                                                                  title:@"Yes, use our built in Sol Adblock"
+                                                                                                  title:@"Yes, use our built in Radius Adblock"
                                                                                                  target:self
                                                                                                  action:@selector(choosePrivacyOption:)];
   yesOption.identifier = @"yes";
@@ -4751,13 +4751,13 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
     [card addSubview:heroFallback];
   }
 
-  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Settle down with Sol")];
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Settle down with Radius")];
   title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
   [card addSubview:title];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Choose whether Sol should open links by default. You can change this later in System Settings."];
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Choose whether Radius should open links by default. You can change this later in System Settings."];
   body.font = SolNuxSansFont(15.0, NSFontWeightRegular);
   body.textColor = [NSColor secondaryLabelColor];
   body.preferredMaxLayoutWidth = leftWidth - 84.0;
@@ -4772,7 +4772,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   CGFloat optionY = 166.0;
 
   SolNuxDefaultBrowserOptionButton* yesOption = [[SolNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
-                                                                                                  title:@"Yes, make Sol my default browser"
+                                                                                                  title:@"Yes, make Radius my default browser"
                                                                                                  target:self
                                                                                                  action:@selector(chooseDefaultBrowserOption:)];
   yesOption.identifier = @"yes";
@@ -4870,7 +4870,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   [card addSubview:title];
 
   NSTextField* body = [NSTextField wrappingLabelWithString:
-      @"You're ready to experience a new way to work. Here's a stamp from the Sol launch collection. Keep exploring to collect them all.\n\nCode, browse, and orchestrate agents all in one place.\n\nSol is the center of your workday."];
+      @"You're ready to experience a new way to work. Here's a stamp from the Radius launch collection. Keep exploring to collect them all.\n\nCode, browse, and orchestrate agents all in one place.\n\nRadius is the center of your workday."];
   body.frame = NSMakeRect(38.0, 136.0, leftWidth - 110.0, 188.0);
   body.font = SolNuxSansFont(16.0, NSFontWeightRegular);
   body.textColor = HexColor(0x303033);
@@ -4906,7 +4906,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
     stampView.wantsLayer = YES;
     stampView.layer.minificationFilter = kCAFilterNearest;
     stampView.layer.magnificationFilter = kCAFilterNearest;
-    NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
+    NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Radius Stamp");
     NSString* stampOwnerFirstName = [rawName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSString* stampOwnerLastName = [self.lastName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     BOOL hasStampOwnerFirstName = stampOwnerFirstName.length > 0 && [stampOwnerFirstName caseInsensitiveCompare:@"there"] != NSOrderedSame;
@@ -4916,8 +4916,8 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
       : (hasStampOwnerFirstName ? stampOwnerFirstName : stampOwnerLastName);
     BOOL hasStampOwnerName = stampOwnerName.length > 0;
     stampView.accessibilityLabel = hasStampOwnerName
-      ? [NSString stringWithFormat:@"Sol stamp for %@: %@", stampOwnerName, stampName]
-      : [NSString stringWithFormat:@"Sol stamp: %@", stampName];
+      ? [NSString stringWithFormat:@"Radius stamp for %@: %@", stampOwnerName, stampName]
+      : [NSString stringWithFormat:@"Radius stamp: %@", stampName];
     [stampHost addSubview:stampView];
 
     if (hasStampOwnerName) {
@@ -4969,7 +4969,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   }
 
   if (!stampImage) {
-    NSTextField* fallback = SolNuxLabel(@"SOL",
+    NSTextField* fallback = SolNuxLabel(@"RADIUS",
       NSMakeRect(NSMinX(stampContentFrame), NSMidY(stampContentFrame) - 24.0, NSWidth(stampContentFrame), 48.0),
       SolNuxDisplayFont(34.0, NSFontWeightBlack),
       [[NSColor blackColor] colorWithAlphaComponent:0.30],
@@ -4978,7 +4978,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
     [card addSubview:fallback];
   }
 
-  NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
+  NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Radius Stamp");
   NSString* stampRarity = NativeString(DictionaryValue([self assetDictionary], @"stampRarity"), @"");
   id dropRateValue = DictionaryValue([self assetDictionary], @"stampDropRatePercent");
   CGFloat dropRate = [dropRateValue respondsToSelector:@selector(doubleValue)] ? [dropRateValue doubleValue] : 0.0;
@@ -5017,7 +5017,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   [self setStampActionControlsVisible:YES animated:NO];
 
   const CGFloat finishButtonWidth = 130.0;
-  NSButton* finishButton = [NSButton buttonWithTitle:@"Enter Sol ↩" target:self action:@selector(finishNux:)];
+  NSButton* finishButton = [NSButton buttonWithTitle:@"Enter Radius ↩" target:self action:@selector(finishNux:)];
   finishButton.frame = NSMakeRect(leftWidth - 38.0 - finishButtonWidth, 454.0, finishButtonWidth, 38.0);
   finishButton.bordered = NO;
   finishButton.focusRingType = NSFocusRingTypeNone;
@@ -5194,7 +5194,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   }
 
   NSString* name = self.firstName.length > 0 ? self.firstName : @"there";
-  NSString* message = [NSString stringWithFormat:@"Dear %@,\n\nYour browser is the place where you spend much of your workday. We're grateful that you are trusting us with it.\n\nWe're building Sol because we believe the tools we use everyday should help us stay focused, creative, and in flow. Your feedback plays a huge role in shaping what we build next.\n\nWe're excited to have you with us.\n\nBest,\nQuentin & Michael", name];
+  NSString* message = [NSString stringWithFormat:@"Dear %@,\n\nYour browser is the place where you spend much of your workday. We're grateful that you are trusting us with it.\n\nWe're building Radius because we believe the tools we use everyday should help us stay focused, creative, and in flow. Your feedback plays a huge role in shaping what we build next.\n\nWe're excited to have you with us.\n\nBest,\nQuentin & Michael", name];
   NSTextField* messageLabel = [NSTextField wrappingLabelWithString:message];
   messageLabel.frame = SolNuxIntegralRect(NSMakeRect(cardWidth * 0.10, cardHeight * 0.38, cardWidth * 0.65, cardHeight * 0.50));
   messageLabel.font = SolNuxSansFont(step >= 3 ? 16.0 : 15.0, NSFontWeightRegular);
@@ -5470,9 +5470,9 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   NSString* lastName = [self.lastName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
   NSString* ownerName = [@[ firstName, lastName ] componentsJoinedByString:@" "];
   ownerName = [ownerName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
+  NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Radius Stamp");
   NSString* ownerTag = NativeString(DictionaryValue([self assetDictionary], @"stampOwnerTag"), @"");
-  NSMutableArray<NSString*>* fileNameParts = [NSMutableArray arrayWithObject:@"Sol Stamp"];
+  NSMutableArray<NSString*>* fileNameParts = [NSMutableArray arrayWithObject:@"Radius Stamp"];
   if (ownerName.length > 0 && [ownerName caseInsensitiveCompare:@"there"] != NSOrderedSame) [fileNameParts addObject:ownerName];
   if (stampName.length > 0) [fileNameParts addObject:stampName];
   if (ownerTag.length > 0) [fileNameParts addObject:ownerTag];
@@ -5481,9 +5481,9 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   NSString* baseName = [fileNameParts componentsJoinedByString:@" - "];
   baseName = [[baseName componentsSeparatedByCharactersInSet:invalidCharacters] componentsJoinedByString:@" "];
   baseName = [baseName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  if (baseName.length == 0) baseName = @"Sol Stamp";
+  if (baseName.length == 0) baseName = @"Radius Stamp";
 
-  NSString* exportDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:@"Sol NUX Stamps"];
+  NSString* exportDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:@"Radius NUX Stamps"];
   if (![NSFileManager.defaultManager createDirectoryAtPath:exportDirectory withIntermediateDirectories:YES attributes:nil error:nil]) return @"";
   NSString* exportPath = [exportDirectory stringByAppendingPathComponent:[baseName stringByAppendingPathExtension:@"png"]];
 
@@ -5516,7 +5516,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   NSString* downloadsDirectory = downloadsDirectories.firstObject ?: NSHomeDirectory();
   NSString* extension = sourcePath.pathExtension.length > 0 ? sourcePath.pathExtension : @"png";
   NSString* baseName = sourcePath.lastPathComponent.stringByDeletingPathExtension;
-  if (baseName.length == 0) baseName = @"Sol Stamp";
+  if (baseName.length == 0) baseName = @"Radius Stamp";
   NSFileManager* fileManager = NSFileManager.defaultManager;
   for (NSInteger index = 0; index < 1000; index += 1) {
     NSString* fileName = index == 0
@@ -5993,7 +5993,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Paste your API key below. Sol stores it in your local auth file."];
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Paste your API key below. Radius stores it in your local auth file."];
   body.frame = NSMakeRect(28.0, 63.0, modalWidth - 56.0, 42.0);
   body.font = SolNuxSansFont(14.0, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];

@@ -40,10 +40,10 @@ test('browser-shell chat surface no longer overrides the @ / hint placeholder', 
 
   // The desktop default placeholder ('Plan, @ for context, / for skills, ...')
   // must reach the editor so users see the affordance hint. The chat
-  // surface previously hardcoded 'Message Sol Agent...' both as
+  // surface previously hardcoded 'Message Radius Agent...' both as
   // the createBrowserShellChatInputExtensions argument and as the
   // <ChatInput placeholder=...> prop; both must stay gone.
-  assert.doesNotMatch(source, /Message Sol Agent/)
+  assert.doesNotMatch(source, /Message Radius Agent/)
   assert.match(
     source,
     /createBrowserShellChatInputExtensions\(\{\s*getMentionTabs:/,
@@ -73,7 +73,7 @@ test('@inspector/brand-icons renders real SVG paths', async () => {
 
   // Browser-shell's @inspector/ui stub re-exports these glyphs; the
   // source package must carry real SVG paths rather than empty stubs.
-  for (const brandName of ['Claude', 'Cursor', 'OpenAI', 'ZLM', 'Sol']) {
+  for (const brandName of ['Claude', 'Cursor', 'OpenAI', 'ZLM', 'Radius']) {
     const exportPattern = new RegExp(`export const ${brandName}\\s*=\\s*memo`)
     assert.match(source, exportPattern, `${brandName} export should be a memoized component`)
   }
@@ -82,7 +82,7 @@ test('@inspector/brand-icons renders real SVG paths', async () => {
   assert.match(source, /<title>Cursor<\/title>/)
   assert.match(source, /<title>Claude<\/title>/)
   assert.match(source, /<title>OpenAI<\/title>/)
-  assert.match(source, /<title>Sol<\/title>/)
+  assert.match(source, /<title>Radius<\/title>/)
   assert.match(source, /<title>Z\.AI<\/title>/)
 })
 

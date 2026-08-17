@@ -31,7 +31,7 @@ const CODEX_AZURE_API_KEY_ENV_VAR = 'AZURE_OPENAI_API_KEY'
 
 const CODEX_CONFIG_TEMPLATE = [
   '# Codex configuration',
-  '# Sol launches the bundled Codex app-server with this CODEX_HOME.',
+  '# Radius launches the bundled Codex app-server with this CODEX_HOME.',
   '# Add model, model_provider, profiles, MCP servers, and provider config here.',
   '',
 ].join('\n')

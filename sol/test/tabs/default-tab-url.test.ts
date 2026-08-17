@@ -20,11 +20,11 @@ import {
   readSolCoreSurfaceInstanceFromMetadata,
 } from '../../src/shared/sol-core-surfaces'
 
-test('default browser tab URL opens the Sol chat start page', () => {
+test('default browser tab URL opens the Radius chat start page', () => {
   assert.equal(NEWTAB_URL, 'sol://chat/')
 })
 
-test('newtab aliases execute as the Sol Core chat start surface', () => {
+test('newtab aliases execute as the Radius Core chat start surface', () => {
   const solCoreChatUrl = buildSolCoreSurfaceUrl('chat')
   assert.equal(resolveInternalPageAlias('chrome://newtab'), solCoreChatUrl)
   assert.equal(resolveInternalPageAlias('chrome://new-tab-page/'), solCoreChatUrl)
@@ -46,7 +46,7 @@ test('newtab aliases execute as the Sol Core chat start surface', () => {
   assert.equal(toUserFacingInternalPageUrl(buildSolCoreSurfaceUrl('newtab')), 'sol://newtab/')
 })
 
-test('newtab command URLs execute on the Sol Core surface that owns their route', () => {
+test('newtab command URLs execute on the Radius Core surface that owns their route', () => {
   assert.equal(
     resolveInternalPageAlias('sol://newtab/?startChat=1&prompt=hello'),
     buildSolCoreSurfaceUrl('chat', {
@@ -83,7 +83,7 @@ test('chrome webui routes display as sol aliases while loading chrome internals'
   assert.equal(toUserFacingInternalPageUrl('chrome://history/'), 'sol://history/')
 })
 
-test('removed direct Sol pages fall back to Chrome-owned routes', () => {
+test('removed direct Radius pages fall back to Chrome-owned routes', () => {
   assert.equal(resolveInternalPageAlias('sol://editing-events'), 'chrome://editing-events')
   assert.equal(resolveInternalPageAlias('browser-shell://editing-events'), 'chrome://editing-events')
   assert.equal(resolveInternalPageAlias('sol://tab-tearout-debug'), 'chrome://tab-tearout-debug')
@@ -91,7 +91,7 @@ test('removed direct Sol pages fall back to Chrome-owned routes', () => {
   assert.equal(toUserFacingInternalPageUrl('browser-shell://chat/?id=abc'), 'sol://chat/?id=abc')
 })
 
-test('Sol Core surface aliases execute as WebUI resource pages and display as sol routes', () => {
+test('Radius Core surface aliases execute as WebUI resource pages and display as sol routes', () => {
   const chatUrl = buildSolCoreChatPageUrl('chat:abc')
   const terminalUrl = buildSolCoreTerminalPopoutPageUrl({
     scopeId: 'scope-1',
@@ -158,12 +158,12 @@ test('Sol Core surface aliases execute as WebUI resource pages and display as so
 
 test('encoded absolute file paths decode once before file viewer routing', () => {
   const filesUrl = resolveInternalPageAlias(
-    '/Users/dev/Desktop/Sol%20File%20Viewer%20Test%20Files/02-sample-image.png',
+    '/Users/dev/Desktop/Radius%20File%20Viewer%20Test%20Files/02-sample-image.png',
   )
 
   assert.doesNotMatch(filesUrl, /%2520/u)
   assert.deepEqual(parseFileViewerPageUrl(filesUrl), {
-    filePath: '/Users/dev/Desktop/Sol File Viewer Test Files/02-sample-image.png',
+    filePath: '/Users/dev/Desktop/Radius File Viewer Test Files/02-sample-image.png',
     line: null,
     column: null,
     workspacePath: null,
@@ -186,7 +186,7 @@ test('encoded absolute file paths decode once before file viewer routing', () =>
   })
 })
 
-test('Sol Core internal page metadata is stamped from user-facing aliases', () => {
+test('Radius Core internal page metadata is stamped from user-facing aliases', () => {
   const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(
     undefined,
     'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch',

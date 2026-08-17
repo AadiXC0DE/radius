@@ -81,7 +81,7 @@ function getCopy(
       }
       return {
         title: 'Internal Error',
-        description: 'Sol encountered an internal error. Please try again, or contact support if the issue persists.',
+        description: 'Radius encountered an internal error. Please try again, or contact support if the issue persists.',
       }
   }
 }

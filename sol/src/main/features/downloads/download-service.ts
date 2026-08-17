@@ -724,7 +724,7 @@ export class DownloadService {
       try {
         if (session.showDownloadInFolder(id)) return true
       } catch {
-        // Fall back to Sol's validated savePath below.
+        // Fall back to Radius's validated savePath below.
       }
     }
 
@@ -753,7 +753,7 @@ export class DownloadService {
       try {
         if (session.openDownload(id)) return true
       } catch {
-        // Fall back to Sol's validated path below.
+        // Fall back to Radius's validated path below.
       }
     }
 
@@ -902,8 +902,8 @@ export class DownloadService {
     }
 
     // Chromium can evict completed native DownloadItems shortly after completion.
-    // Keep Sol's terminal snapshot so tray recency, file actions, and explicit
-    // clear/remove flows stay controlled by Sol's 24-hour visibility window.
+    // Keep Radius's terminal snapshot so tray recency, file actions, and explicit
+    // clear/remove flows stay controlled by Radius's 24-hour visibility window.
     this.recordSessions.delete(id)
     this.recordItems.delete(id)
   }

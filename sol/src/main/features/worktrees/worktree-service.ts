@@ -1110,7 +1110,7 @@ export function renameSolWorktree(
 
   const record = records[index]
   if (!record.worktree || !isSolManagedWorktreeRecord(record)) {
-    return { success: false, error: 'Only Sol-managed worktrees can be renamed.', errorType: 'not-managed' }
+    return { success: false, error: 'Only Radius-managed worktrees can be renamed.', errorType: 'not-managed' }
   }
   if (record.worktree.status === 'creating' || record.worktree.status === 'deleting') {
     return { success: false, error: 'Worktree is not ready to rename yet.', errorType: 'not-ready' }
@@ -1148,7 +1148,7 @@ function prepareSolWorktreeDeletion(request: BrowserShellDeleteWorktreeRequest):
     return { success: false, error: 'Worktree was not found.', errorType: 'not-found' }
   }
   if (!record.worktree || !isSolManagedWorktreeRecord(record)) {
-    return { success: false, error: 'Only Sol-managed worktrees can be deleted.', errorType: 'not-managed' }
+    return { success: false, error: 'Only Radius-managed worktrees can be deleted.', errorType: 'not-managed' }
   }
   if (record.worktree.status === 'creating' || record.worktree.status === 'deleting') {
     return { success: false, error: 'Worktree is not ready to delete yet.', errorType: 'git-command-failed' }

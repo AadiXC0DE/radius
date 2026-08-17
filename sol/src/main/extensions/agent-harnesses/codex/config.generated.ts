@@ -8,7 +8,7 @@ description = "Bundled Codex app-server harness"
 runtimeProvider = "codex-bridge"
 runtimeLabel = "Bundled Codex app-server"
 permissionsConfigurable = true
-overview = "Sol launches the bundled Codex app-server with your Codex config and auth."
+overview = "Radius launches the bundled Codex app-server with your Codex config and auth."
 defaultSetupLane = "codex-cli"
 advancedSetupLabel = "Codex config"
 advancedSetupFile = "config.toml"
@@ -16,7 +16,7 @@ advancedSetupActionId = "codex.openConfig"
 advancedSetupActionLabel = "Open config.toml"
 models = ["GPT-5.6 Sol", "GPT-5.6 Luna", "GPT-5.6 Terra", "GPT-5.5", "GPT-5.4", "GPT-5.4 mini"]
 settings = ["Codex config.toml", "Codex auth.json", "Plan / Agent mode"]
-capabilities = ["Browser tools", "File edits with Sol approvals", "Shell commands with Sol approvals", "Runtime workspace roots", "Native Codex input items"]
+capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Codex input items"]
 
 [[setupLanes]]
 id = "codex-cli"

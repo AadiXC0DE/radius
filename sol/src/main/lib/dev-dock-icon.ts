@@ -68,7 +68,7 @@ export function buildDevelopmentDockIconSvg(
   )
 
   if (!templateSvg.includes(BRANCH_NAME_MARKUP_TOKEN)) {
-    throw new Error('Sol dev icon template is missing the branch name placeholder')
+    throw new Error('Radius dev icon template is missing the branch name placeholder')
   }
 
   return templateSvg.replace(BRANCH_NAME_MARKUP_TOKEN, branchNameMarkup)

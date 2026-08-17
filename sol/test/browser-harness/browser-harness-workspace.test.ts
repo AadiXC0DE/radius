@@ -118,7 +118,7 @@ function makeContext(url = 'https://docs.example.com/guide/start'): SolAgentHost
       scopeId: 'scope-1',
       profileId: 'profile-1',
       projectPath: '/Users/test/project',
-      persistenceRootPath: '/Users/test/Library/Application Support/Sol',
+      persistenceRootPath: '/Users/test/Library/Application Support/Radius',
     },
     currentBrowserTab: {
       tabId: 'renderer-tab-9999',
@@ -575,7 +575,7 @@ test('browser harness skill hint refreshes the system prompt after skills change
     await writeFile(join(harnessSkillDir, 'SKILL.md'), [
       '---',
       'name: sol-browser-harness',
-      'description: Updated hidden Sol system skill.',
+      'description: Updated hidden Radius system skill.',
       'hidden: true',
       'system: true',
       '---',

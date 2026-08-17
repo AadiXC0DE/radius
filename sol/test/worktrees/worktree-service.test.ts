@@ -27,9 +27,9 @@ import {
 
 const GIT_ENV = {
   ...process.env,
-  GIT_AUTHOR_NAME: 'Sol Test',
+  GIT_AUTHOR_NAME: 'Radius Test',
   GIT_AUTHOR_EMAIL: 'sol-test@example.com',
-  GIT_COMMITTER_NAME: 'Sol Test',
+  GIT_COMMITTER_NAME: 'Radius Test',
   GIT_COMMITTER_EMAIL: 'sol-test@example.com',
 }
 
@@ -50,7 +50,7 @@ function writeRepoFile(repoPath: string, relativePath: string, contents: string)
 function createRepo(prefix: string): string {
   const repoPath = mkdtempSync(path.join(tmpdir(), `sol-worktree-${prefix}-`))
   git(repoPath, ['init'])
-  git(repoPath, ['config', 'user.name', 'Sol Test'])
+  git(repoPath, ['config', 'user.name', 'Radius Test'])
   git(repoPath, ['config', 'user.email', 'sol-test@example.com'])
   git(repoPath, ['config', 'commit.gpgsign', 'false'])
   return repoPath
@@ -147,7 +147,7 @@ test('worktree nicknames must be unique (case-insensitive) across worktrees', as
   })
 })
 
-test('rename updates a Sol-managed worktree label without moving the worktree path', async () => {
+test('rename updates a Radius-managed worktree label without moving the worktree path', async () => {
   await withSolHome('rename-label', async () => {
     const repoPath = createRepo('rename-label')
     try {
@@ -443,7 +443,7 @@ test('patch conflicts leave a failed worktree record for recovery', async () => 
   })
 })
 
-test('delete removes a Sol-managed Git worktree and its metadata', async () => {
+test('delete removes a Radius-managed Git worktree and its metadata', async () => {
   await withSolHome('delete', async () => {
     const repoPath = createRepo('delete')
     try {

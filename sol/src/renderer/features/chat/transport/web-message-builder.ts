@@ -3,7 +3,7 @@ import type { ChatMessage, ChatMessageMetadata, MessageBuilder } from '@inspecto
 // Mirrors `inspector/website/src/app/inspector-agent/InspectorAgentClient.tsx`'s
 // `webMessageBuilder`. We construct lightweight `ChatMessage` objects directly
 // rather than the heavier `InspectorUIMessage` builder used inside the
-// Sol renderer; the website backend only consumes the user-text + role
+// Radius renderer; the website backend only consumes the user-text + role
 // fields anyway.
 function genId(role: 'user' | 'assistant'): string {
   const random =

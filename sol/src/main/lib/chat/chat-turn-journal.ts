@@ -869,7 +869,7 @@ export function openChatTurnJournal(
   options: { dbPath?: string; db?: AgentChatDatabase; blobDir?: string } = {},
 ): ChatTurnJournal {
   // Keep image blobs beside the database so a custom (e.g. test) db path gets an
-  // isolated blob dir instead of writing into the shared Sol state directory.
+  // isolated blob dir instead of writing into the shared Radius state directory.
   const blobDir = options.blobDir
     ?? (options.dbPath ? path.join(path.dirname(options.dbPath), 'chat-blobs') : solBrowserStatePath('chat-blobs'))
   return new SqliteChatTurnJournal(openAgentChatDatabase(options), blobDir)

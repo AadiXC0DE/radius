@@ -92,7 +92,7 @@ export function claudeCodeUserMessage(
 export interface ClaudeCodeSdkClientOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
-  /** Options mapped from Sol runtime state (model, permissionMode, mcpServers, canUseTool, ...). */
+  /** Options mapped from Radius runtime state (model, permissionMode, mcpServers, canUseTool, ...). */
   sdkOptions: Options
 }
 

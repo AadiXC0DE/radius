@@ -1,7 +1,7 @@
 /**
  * Canonical Event Grammar
  *
- * Sequencing contract for canonical Sol agent event streams: which event
+ * Sequencing contract for canonical Radius agent event streams: which event
  * orderings are legal, independent of which harness adapter produced them.
  * The schema types in canonical-sol-events.ts define the vocabulary; this
  * module defines the grammar, so an adapter bug like "a tool from a cancelled

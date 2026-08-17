@@ -122,7 +122,7 @@ function extractRegistryPromptKinds(source: string): Map<string, {
   return entries
 }
 
-test('Sol permission popover catalog has explicit cross-layer coverage', {
+test('Radius permission popover catalog has explicit cross-layer coverage', {
   skip: skipWhenWorkspaceSourcesMissing([
     'electron-dev/src/electron/lib/renderer/content-view/prompt-kinds.ts',
     'electron-dev/src/electron/lib/renderer/content-view/content-view-permissions.ts',
@@ -187,7 +187,7 @@ test('Sol permission popover catalog has explicit cross-layer coverage', {
     assert.match(
       permissionHook,
       new RegExp(`(?:'${escapeRegExp(kind)}'|${escapeRegExp(kind)}): '${escapeRegExp(solContentSettingType)}'`),
-      `${kind} missing Sol content setting persistence mapping`,
+      `${kind} missing Radius content setting persistence mapping`,
     )
   }
 
@@ -205,6 +205,6 @@ test('Sol permission popover catalog has explicit cross-layer coverage', {
   assert.match(
     permissionHook,
     /kind === 'protocol-handler'[\s\S]*?accept: response\.decision === 'grant'/,
-    'Sol should answer protocol-handler prompts with the accept/proceed response shape',
+    'Radius should answer protocol-handler prompts with the accept/proceed response shape',
   )
 })

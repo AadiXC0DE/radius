@@ -2,7 +2,7 @@
 // install dialogs.
 //
 // Presents a full-content AppKit overlay view with a native-drawn translucent
-// scrim and Sol-styled dialog card. The overlay is inserted as the top
+// scrim and Radius-styled dialog card. The overlay is inserted as the top
 // AppKit sibling in the host window's content view so it can sit above Electron
 // ContentsView/WebContentsView surfaces that renderer DOM cannot cover.
 
@@ -1150,7 +1150,7 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   NSString* detail = StringFromPayload(payload, @"detail",
     @"This extension did not request special permissions.");
   NSString* primaryLabel =
-    StringFromPayload(payload, @"primaryLabel", @"Add to Sol");
+    StringFromPayload(payload, @"primaryLabel", @"Add to Radius");
   NSString* appIconDataUrl = StringFromPayload(payload, @"appIconDataUrl", @"");
   NSString* extensionIconDataUrl =
     StringFromPayload(payload, @"extensionIconDataUrl", @"");

@@ -52,9 +52,9 @@ test('extension load preflight rejects manifests that should not reach Electron'
     [{ manifest_version: 1 }, 'Manifest version 1 is not supported.'],
     [{ manifest_version: 4 }, 'Manifest version 4 is not supported.'],
     [{ manifest_version: '3' }, 'Manifest version is missing or invalid.'],
-    [{ manifest_version: 2, app: { background: { scripts: ['background.js'] } } }, 'Chrome Apps are not supported by Sol extension import.'],
-    [{ manifest_version: 2, theme: { colors: { frame: [255, 255, 255] } } }, 'Chrome themes are not supported by Sol extension import.'],
-    [{ manifest_version: 2, export: { resources: ['shared.js'] } }, 'Chrome shared modules are not supported by Sol extension import.'],
+    [{ manifest_version: 2, app: { background: { scripts: ['background.js'] } } }, 'Chrome Apps are not supported by Radius extension import.'],
+    [{ manifest_version: 2, theme: { colors: { frame: [255, 255, 255] } } }, 'Chrome themes are not supported by Radius extension import.'],
+    [{ manifest_version: 2, export: { resources: ['shared.js'] } }, 'Chrome shared modules are not supported by Radius extension import.'],
   ]
   const paths = cases.map(([manifest]) => makeExtension(manifest))
 

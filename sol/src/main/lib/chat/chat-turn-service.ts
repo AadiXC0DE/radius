@@ -960,7 +960,7 @@ export class ChatTurnService {
         if (typeof turn.activeTurnIndex !== 'number') return []
         const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
         const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
-        const staleError = 'Chat turn ended before Sol recorded completion.'
+        const staleError = 'Chat turn ended before Radius recorded completion.'
         const error = status === 'failed' && turn.status === 'running'
           ? turn.error ?? staleError
           : turn.error

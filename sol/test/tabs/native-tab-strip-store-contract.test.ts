@@ -73,7 +73,7 @@ test('fork exposes the chrome-tuple tab-strip store with stable snapshot semanti
   assert.match(transaction, /updateTabStripStoreFromSnapshot\(snapshot\)/)
 })
 
-test('Sol declares the native tab-strip store on the webContents namespace', () => {
+test('Radius declares the native tab-strip store on the webContents namespace', () => {
   const source = readRepoFile('src/renderer/global.d.ts')
   assert.match(source, /readonly tabStripStore: \{/)
   assert.match(source, /getSnapshot\(\): \{/)
@@ -255,7 +255,7 @@ test('group enumeration merges native live collections with explicit empty proje
   assertIncludes(groups, 'tab_strip_model->GetTabGroupForTab(index)')
   assertIncludes(groups, 'native_group->visual_data()')
   assertIncludes(groups, 'GetExtensionTabGroupDetailsForBrowserContext(')
-  assertIncludes(groups, 'Empty Sol project groups are semantic window records')
+  assertIncludes(groups, 'Empty Radius project groups are semantic window records')
   assertNotIncludes(groups, 'FirstLiveHolderForTabGroupFromHolderFallback')
 })
 

@@ -103,6 +103,6 @@ export function requireCodexAppServerCommand(
   const command = resolveCodexAppServerCommand(runtime)
   if (command) return command
   throw new Error(
-    'Bundled Codex app-server binary was not found. Expected Sol to stage or ship Codex under resources/codex. In dev, run `pnpm stage:codex-runtime` from sol/.',
+    'Bundled Codex app-server binary was not found. Expected Radius to stage or ship Codex under resources/codex. In dev, run `pnpm stage:codex-runtime` from sol/.',
   )
 }

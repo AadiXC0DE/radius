@@ -198,7 +198,7 @@ export function BrowserShortcutsProvider({
 
       if (detail.defaultPrevented && entry.conflictPolicy === 'prompt-after-website') {
         const shouldUseSol = window.confirm(
-          `This website used ${entry.display ?? 'this shortcut'} before Sol could run ${entry.label}.\n\nOK: Use Sol First from now on.\nCancel: Use Website First from now on.`,
+          `This website used ${entry.display ?? 'this shortcut'} before Radius could run ${entry.label}.\n\nOK: Use Radius First from now on.\nCancel: Use Website First from now on.`,
         )
         void window.browserShell.setKeybindingConflictPolicy(
           entry.id,

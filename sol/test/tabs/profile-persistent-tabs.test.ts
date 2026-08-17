@@ -11,7 +11,7 @@ function readSolSource(relativePath: string): string {
   return readFileSync(resolve(solRoot, relativePath), 'utf8')
 }
 
-test('Sol opts normal browser windows into Electron profile-persistent tabs', () => {
+test('Radius opts normal browser windows into Electron profile-persistent tabs', () => {
   const windowOptions = readSolSource('src/main/windows/browser-window-options.ts')
 
   assert.match(windowOptions, /profilePersistentTabs\?: boolean/)
@@ -56,7 +56,7 @@ test('normal windows configure the persistent restore partition without an initi
   assert.equal(popupOptions['browserTabSessionOptions'], undefined)
 })
 
-test('Sol projects project identity and tab extras through native WebContents metadata', () => {
+test('Radius projects project identity and tab extras through native WebContents metadata', () => {
   const tabsContext = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
   const tabExtras = readSolSource('src/renderer/features/tabs/state/tab-extras-store.ts')
 

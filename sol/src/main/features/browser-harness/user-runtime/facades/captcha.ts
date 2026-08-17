@@ -8,7 +8,7 @@
  *   captcha.readText(page?, bounds?)        -> Promise<string | null>
  *
  * The leading `page?` argument is optional: Aside passes a Playwright Page,
- * but in Sol everything operates on the current `tab` web contents, so we
+ * but in Radius everything operates on the current `tab` web contents, so we
  * accept and ignore it for signature parity.
  */
 import type { Rectangle, WebContents } from 'electron'
@@ -60,7 +60,7 @@ function isRectLike(value: unknown): value is Rectangle {
 }
 
 /**
- * Aside passes the Playwright `page` as the first arg. In Sol the active
+ * Aside passes the Playwright `page` as the first arg. In Radius the active
  * tab is implicit, so we shift it off when present. Returns the remaining
  * positional arguments in order.
  */

@@ -1,5 +1,5 @@
 - (void)installProfileSelectionOverlayInView:(NSView*)parentView targetAppName:(NSString*)targetAppName {
-  self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
+  self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Radius";
 
   ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -92,7 +92,7 @@
 
   NSString* browserName = self.browserNames[browserId] ?: @"Browser";
   self.profileSelectionTitle.stringValue = [NSString stringWithFormat:@"Import from %@", browserName];
-  self.profileSelectionSubtitle.stringValue = [NSString stringWithFormat:@"Choose which profiles to bring into %@.", self.targetAppName ?: @"Sol"];
+  self.profileSelectionSubtitle.stringValue = [NSString stringWithFormat:@"Choose which profiles to bring into %@.", self.targetAppName ?: @"Radius"];
 
   for (NSView* subview in [self.profileSelectionList.subviews copy]) {
     [subview removeFromSuperview];
@@ -178,7 +178,7 @@
     }
   }
 
-  NSString* appName = targetAppName.length > 0 ? targetAppName : (self.targetAppName ?: @"Sol");
+  NSString* appName = targetAppName.length > 0 ? targetAppName : (self.targetAppName ?: @"Radius");
   NSString* plural = cleanedNames.count == 1 ? @"profile" : @"profiles";
   NSString* nameList = @"that name";
   if (cleanedNames.count == 1) {

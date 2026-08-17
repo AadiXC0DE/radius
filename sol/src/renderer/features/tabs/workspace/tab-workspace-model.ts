@@ -656,7 +656,7 @@ export class TabWorkspaceModel {
   /**
    * Accept a complete restored window as one workspace generation. Session
    * restore is a native commit just like a live mutation; the adapter only
-   * translates durable Sol group records and recursive layout geometry before
+   * translates durable Radius group records and recursive layout geometry before
    * folding the authoritative snapshot.
    */
   restoreCommittedSnapshot(
@@ -1058,7 +1058,7 @@ export class TabWorkspaceModel {
 
   /**
    * Activate one browser tab through Chromium and fold the compact native
-   * acknowledgement into the same workspace generation as Sol's focused
+   * acknowledgement into the same workspace generation as Radius's focused
    * split cell. The caller may project presentation before invoking this;
    * this method remains the structural/selection authority.
    */
@@ -1091,7 +1091,7 @@ export class TabWorkspaceModel {
     return { nativeResult, snapshot: this.pending }
   }
 
-  /** Activate the next Chromium slot while retaining Sol's recursive cell identity. */
+  /** Activate the next Chromium slot while retaining Radius's recursive cell identity. */
   activateAdjacentTabSlot(
     direction: 'previous' | 'next',
   ): WorkspaceAdjacentActivationOutcome | null {

@@ -61,7 +61,7 @@ test('tab runtime creates real native contentview tabs and activates them throug
   assert.doesNotMatch(source, /syncTabs\(\)/)
 })
 
-test('browser-shell routes password save prompts through the native Sol overlay', () => {
+test('browser-shell routes password save prompts through the native Radius overlay', () => {
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
   const overlaySource = readBrowserShellSource('src/renderer/features/passwords/components/password-save-prompt-overlay.tsx')
   const shellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-shell-frame-shell.tsx')

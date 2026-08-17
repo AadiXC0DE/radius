@@ -12,7 +12,7 @@ function readPackageMetadata(): Record<string, unknown> {
     const packagePath = join(app.getAppPath(), 'package.json')
     return JSON.parse(readFileSync(packagePath, 'utf8')) as Record<string, unknown>
   } catch (error) {
-    console.warn('[build] Failed to read SolBrowser package metadata:', error)
+    console.warn('[build] Failed to read Radius Browser package metadata:', error)
     return {}
   }
 }

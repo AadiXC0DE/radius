@@ -60,7 +60,7 @@ export function getDefaultSkillPaths(): string[] {
 }
 
 // Records the SKILL.md content hash a seed wrote, so a later seed pass can tell a
-// stale Sol-managed copy (safe to refresh) from a user-modified one (left alone).
+// stale Radius-managed copy (safe to refresh) from a user-modified one (left alone).
 const SEED_HASH_FILENAME = '.sol-seed-hash'
 
 function contentHash(content: Buffer | string): string {
@@ -104,7 +104,7 @@ export async function seedBundledDefaultSkills(solSkillsDir: string): Promise<vo
         // The user changed their copy since we seeded it; never clobber their edits.
         continue
       }
-      // Stale Sol-managed copy: either it still matches what we seeded, or it predates
+      // Stale Radius-managed copy: either it still matches what we seeded, or it predates
       // the marker (legacy seed). These are hidden system skills, so refresh them.
     }
 
@@ -116,7 +116,7 @@ export async function seedBundledDefaultSkills(solSkillsDir: string): Promise<vo
       await writeFile(seedHashPath, bundledHash)
     } catch (error) {
       if (!existsSync(destinationSkillPath)) {
-        console.warn(`[skills-service] failed to seed bundled Sol skill ${skillId}:`, error)
+        console.warn(`[skills-service] failed to seed bundled Radius skill ${skillId}:`, error)
       }
     }
   }

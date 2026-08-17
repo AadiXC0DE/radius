@@ -1,12 +1,12 @@
 appId: com.inspector.solbrowser
-productName: Sol
-executableName: Sol
+productName: Radius
+executableName: Radius
 electronDist: node_modules/electron/dist
 directories:
   output: dist
   buildResources: resources/build
 protocols:
-  - name: Sol WorkOS Auth
+  - name: Radius WorkOS Auth
     schemes:
       - sol-workos-auth
 fileAssociations:
@@ -125,10 +125,10 @@ asarUnpack:
   # rather than `out/main/` so electron-vite's main-build outDir cleanup does not wipe it.
   - 'out/pi/pi-inspector-runtime-extension.cjs'
   # Chromium loads unpacked extensions from normal filesystem paths. Keep the
-  # first-party Sol core extension outside app.asar so session.extensions can
+  # first-party Radius core extension outside app.asar so session.extensions can
   # load its manifest, sol.json, and page assets in packaged builds.
   - 'out/sol-core-extension/**'
-  # The Electron fork serves first-party Sol WebUI pages through
+  # The Electron fork serves first-party Radius WebUI pages through
   # session.contentViewPages from normal filesystem paths.
   - 'out/sol-webui-resources/**'
 mac:
@@ -151,10 +151,12 @@ mac:
   notarize: false
   extendInfo:
     ElectronTeamID: "B4BHNQSDZ5"
-    NSCameraUsageDescription: "Sol requests access to the device's camera."
-    NSMicrophoneUsageDescription: "Sol requests access to the device's microphone."
-    NSDownloadsFolderUsageDescription: "Sol requests access to the user's Downloads folder."
+    NSCameraUsageDescription: "Radius requests access to the device's camera."
+    NSMicrophoneUsageDescription: "Radius requests access to the device's microphone."
+    NSDownloadsFolderUsageDescription: "Radius requests access to the user's Downloads folder."
     LSEnvironment:
+      # Stable legacy keychain namespace. Renaming this would make existing
+      # encrypted browser data unreadable after the product rename.
       ELECTRON_OS_CRYPT_APP_NAME: "Sol"
       NODE_OPTIONS: "--max-old-space-size=4096"
 dmg:

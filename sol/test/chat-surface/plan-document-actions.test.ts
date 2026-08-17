@@ -61,7 +61,7 @@ test('native plan document keeps artifact controls and exposes harness-declared 
   assert.doesNotMatch(replyCardSource, /onPlanDismiss/)
 })
 
-test('Sol plan actions replace the composer input and queue the correct mode', () => {
+test('Radius plan actions replace the composer input and queue the correct mode', () => {
   const chatSurfaceSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/chat-surface.tsx'),
   )
@@ -121,7 +121,7 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(internalChatContractSource, /lastTurnEnd\?: BrowserShellChatEndPayload \| null/)
 })
 
-test('Sol derives the latest unresolved native plan proposal from agent runs', () => {
+test('Radius derives the latest unresolved native plan proposal from agent runs', () => {
   const helperSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/chat-surface.helpers.ts'),
   )
@@ -139,7 +139,7 @@ test('Sol derives the latest unresolved native plan proposal from agent runs', (
   assert.match(payloadSource, /planPayload\?\.args\?\.markdown/)
 })
 
-test('Sol exposes host clipboard and save-file bridges for plan affordances', () => {
+test('Radius exposes host clipboard and save-file bridges for plan affordances', () => {
   const contractsSource = readSource(resolve(solRoot, 'src/shared/chat/contracts.ts'))
   const preloadSource = readSource(resolve(solRoot, 'src/preload/lib/browser-shell.ts'))
   const mainSource = readSource(resolve(solRoot, 'src/main/index.ts'))

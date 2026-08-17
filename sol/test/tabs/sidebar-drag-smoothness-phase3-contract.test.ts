@@ -321,7 +321,7 @@ test('pinned project groups accept a validated section-aware live order index', 
     ...group('sol', [1, 2, 3]),
     kind: 'project-chat' as const,
     pinned: true,
-    projectId: '/tmp/Sol',
+    projectId: '/tmp/Radius',
   }
   const codex = {
     ...group('codex', [4, 5]),
@@ -376,12 +376,12 @@ test('pinned project groups accept a validated section-aware live order index', 
   )
 })
 
-test('external tab entering the first Codex position preserves the earlier Sol project block', () => {
+test('external tab entering the first Codex position preserves the earlier Radius project block', () => {
   const sol = {
     ...group('sol', [1]),
     kind: 'project-chat' as const,
     pinned: true,
-    projectId: '/tmp/Sol',
+    projectId: '/tmp/Radius',
   }
   const codex = {
     ...group('codex', [2, 3]),
@@ -392,7 +392,7 @@ test('external tab entering the first Codex position preserves the earlier Sol p
   const sectionByGroupId = buildSidebarGroupSectionMap({
     groups: [sol, codex],
     projectsById: {
-      '/tmp/Sol': { id: '/tmp/Sol', label: 'Sol', rootPath: '/tmp/Sol' },
+      '/tmp/Radius': { id: '/tmp/Radius', label: 'Radius', rootPath: '/tmp/Radius' },
       '/tmp/Codex': { id: '/tmp/Codex', label: 'Codex', rootPath: '/tmp/Codex' },
     },
   })

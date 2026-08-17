@@ -18,14 +18,14 @@ import {
   type SolViteAlias,
 } from './build/sol-vite-aliases.ts'
 
-// Path back to the inspector monorepo's `packages/` directory. Sol installs
+// Path back to the inspector monorepo's `packages/` directory. Radius installs
 // as a standalone package, so we resolve the chat-related packages
 // directly from source via Vite aliases rather than `pnpm` workspace
 // resolution. `@inspector/ui` and `@inspector/logger` are stubbed in
 // `src/renderer/shared/inspector-stubs/` to avoid pulling the full
-// Sol design system / consola into the bundle.
+// Radius design system / consola into the bundle.
 //
-// Sol lives at the monorepo root. Override with INSPECTOR_REPO to point at a
+// Radius lives at the monorepo root. Override with INSPECTOR_REPO to point at a
 // different checkout.
 const PACKAGES_DIR = process.env.INSPECTOR_REPO
   ? resolve(process.env.INSPECTOR_REPO, 'packages')
@@ -101,7 +101,7 @@ function assertRequiredMainBuildEnv(mode: string): void {
   )
   if (missing.length > 0) {
     throw new Error(
-      `Missing required Sol build env: ${missing.join(', ')}. ` +
+      `Missing required Radius build env: ${missing.join(', ')}. ` +
         'These are inlined into the packaged main bundle at build time. Set them in the build ' +
         'environment (ReleaseKit project environment variables for releases) or in sol/.env — ' +
         'see sol/.env.example.',
@@ -121,14 +121,14 @@ function assertRequiredMainBuildEnv(mode: string): void {
   ) {
     throw new Error(
       'MAIN_VITE_WORKOS_CLIENT_ID points at the legacy WorkOS application. ' +
-        'Set MAIN_VITE_WORKOS_CLIENT_ID to SOL_WORKOS_CLIENT_ID for Sol release builds.',
+        'Set MAIN_VITE_WORKOS_CLIENT_ID to SOL_WORKOS_CLIENT_ID for Radius release builds.',
     )
   }
 }
 
 const config: UserConfig = {
   main: {
-    // These Sol workspace packages are shipped only as raw TypeScript.
+    // These Radius workspace packages are shipped only as raw TypeScript.
     // Letting `externalizeDepsPlugin` mark them external makes the production
     // main.js do a runtime package import, which Node then resolves to source
     // files in node_modules and cannot load reliably in Electron.

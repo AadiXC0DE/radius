@@ -218,7 +218,7 @@ export class AgentHarnessRegistryService extends EventEmitter<AgentHarnessRegist
           const invalid = {
             ...status,
             state: 'invalid' as const,
-            message: 'Main-process harness is not bundled with Sol.',
+            message: 'Main-process harness is not bundled with Radius.',
           }
           statuses.push(invalid)
           records.push({ descriptor, status: invalid })

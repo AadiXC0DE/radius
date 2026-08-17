@@ -1,7 +1,7 @@
 {
   "name": "@sandbox-technologies/sol-cli",
   "version": "0.1.62",
-  "description": "Command-line automation for the Sol browser.",
+  "description": "Command-line automation for the Radius browser.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://release-kit.dev/docs",

@@ -1,7 +1,7 @@
 // Run JavaScript inside a tab's renderer and get its serialized result
 // back. Mirrors electron-dev's `webcontents-exec.ts`.
 //
-// Sol's tab system uses string IDs (e.g. "tab:42"). Per-fetcher
+// Radius's tab system uses string IDs (e.g. "tab:42"). Per-fetcher
 // `parseTabWebContentsId()` helpers strip the prefix and parse to the
 // numeric Electron WebContents id this function expects.
 //

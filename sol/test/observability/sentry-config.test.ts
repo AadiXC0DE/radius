@@ -16,7 +16,7 @@ import {
   SOL_BROWSER_SENTRY_PROJECT,
 } from '../../src/shared/observability/sentry-config.ts'
 
-test('buildSolBrowserSentryRelease uses the Sol Browser release namespace', () => {
+test('buildSolBrowserSentryRelease uses the Radius Browser release namespace', () => {
   assert.equal(buildSolBrowserSentryRelease('1.2.3'), 'solbrowser@1.2.3')
   assert.equal(buildSolBrowserSentryRelease(' 1.2.3-beta.4 '), 'solbrowser@1.2.3-beta.4')
   assert.equal(buildSolBrowserSentryRelease(''), 'solbrowser@0.0.0')
@@ -59,13 +59,13 @@ test('shouldEnableSolBrowserSentry requires a dsn and keeps local dev disabled b
   )
 })
 
-test('readSolBrowserSentryDsn prefers the Sol-specific dsn over the generic fallback', () => {
+test('readSolBrowserSentryDsn prefers the Radius-specific dsn over the generic fallback', () => {
   assert.equal(readSolBrowserSentryDsn(' https://sol@sentry.example/1 ', 'https://generic@sentry.example/2'), 'https://sol@sentry.example/1')
   assert.equal(readSolBrowserSentryDsn('', ' https://generic@sentry.example/2 '), 'https://generic@sentry.example/2')
   assert.equal(readSolBrowserSentryDsn(undefined, undefined), '')
 })
 
-test('Sol Browser Sentry constants target the provisioned Sentry project', () => {
+test('Radius Browser Sentry constants target the provisioned Sentry project', () => {
   assert.equal(SOL_BROWSER_SENTRY_PROJECT, 'sol')
   assert.equal(
     SOL_BROWSER_SENTRY_DSN,

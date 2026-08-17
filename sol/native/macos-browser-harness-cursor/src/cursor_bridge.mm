@@ -1,7 +1,7 @@
 // Browser-shell native module: Pi browser harness cursor.
 //
 // A tiny click-through NSPanel overlay used to show where Pi is about to
-// operate a Sol <contentview>. The renderer provides Electron screen
+// operate a Radius <contentview>. The renderer provides Electron screen
 // coordinates; this module draws a software cursor above the native
 // contentview without stealing mouse or keyboard focus.
 

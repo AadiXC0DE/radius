@@ -586,7 +586,7 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
   assertNotIncludes(solRuntime, "const browserTabIdentityKey = browser.tabs.map((tab) => tab.tabId).join(',')")
 })
 
-test('central current-window emitter preserves Sol payload shape and cancels observer echoes', () => {
+test('central current-window emitter preserves Radius payload shape and cancels observer echoes', () => {
   const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
   )
@@ -1395,7 +1395,7 @@ test('explicit renderer transaction commits remain required for create/layout co
   )
 })
 
-test('Sol tab transactions mirror accepted native snapshots', () => {
+test('Radius tab transactions mirror accepted native snapshots', () => {
   const tabManager = readWorkspaceFile('sol/src/renderer/features/tabs/runtime/tab-manager.ts')
   const contentviewRuntime = readWorkspaceFile(
     'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
@@ -1571,7 +1571,7 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
       'acceptedNativeTabRevisionRef.current = Math.max(',
       'acceptedNativeLayoutRevisionRef.current = Math.max(',
     ],
-    'all Sol-authored native transactions fold before advancing acknowledgement fences',
+    'all Radius-authored native transactions fold before advancing acknowledgement fences',
   )
   assertNotIncludes(acceptedTransaction, 'foldedNativeSnapshotRevisionRef.current')
 
@@ -1716,7 +1716,7 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
       "label: 'workspace.sidebar-slot.join-group'",
       'committedSnapshot = result.snapshot',
     ],
-    'sidebar group join mirrors Sol-only groups into native before rendering native snapshot',
+    'sidebar group join mirrors Radius-only groups into native before rendering native snapshot',
   )
 
   assertNotIncludes(
@@ -1727,7 +1727,7 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
   assertNotIncludes(
     contentviewRuntime,
     'Product-only group (no native group id): local reorder only.',
-    'Sol-only groups must be mirrored to native before drag/drop instead of locally reordered',
+    'Radius-only groups must be mirrored to native before drag/drop instead of locally reordered',
   )
 
   const runtimeGroupReorder = sliceBetween(

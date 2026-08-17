@@ -9,7 +9,7 @@ function readSol(path: string): Promise<string> {
   return readFile(join(repoRoot, 'sol', path), 'utf8')
 }
 
-test('Advanced settings expose Sol Browser commit attribution toggle', async () => {
+test('Advanced settings expose Radius Browser commit attribution toggle', async () => {
   const [
     preferencesStore,
     settingsTypes,
@@ -29,7 +29,7 @@ test('Advanced settings expose Sol Browser commit attribution toggle', async () 
   assert.match(settingsTypes, /'addCoAuthorTrailer'/)
   assert.match(
     settingsSnapshot,
-    /case 'advanced':[\s\S]*sectionHeader\('advanced-chat-header', 'Chat'\)[\s\S]*infoRow\('add-co-author-trailer', 'Sol Browser commit attribution'[\s\S]*checkboxValue: preferences\.addCoAuthorTrailer[\s\S]*key: 'addCoAuthorTrailer'/,
+    /case 'advanced':[\s\S]*sectionHeader\('advanced-chat-header', 'Chat'\)[\s\S]*infoRow\('add-co-author-trailer', 'Radius Browser commit attribution'[\s\S]*checkboxValue: preferences\.addCoAuthorTrailer[\s\S]*key: 'addCoAuthorTrailer'/,
   )
   assert.match(mainProcess, /if \('addCoAuthorTrailer' in updates\) \{\s*resetIdlePiSessions\(\)\s*\}/)
   assert.match(piRunner, /addCoAuthorTrailer: preferences\.addCoAuthorTrailer/)

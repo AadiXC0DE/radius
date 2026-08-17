@@ -38,7 +38,7 @@ export type { WorkOSAuthCallbackResult } from './types'
 
 function requireConfig(name: string, value: string | undefined): string {
   const trimmed = value?.trim()
-  if (!trimmed) throw new Error(`Missing required Sol auth config: ${name}`)
+  if (!trimmed) throw new Error(`Missing required Radius auth config: ${name}`)
   return trimmed
 }
 
@@ -403,14 +403,14 @@ async function postAuthJson(
     })
     const errorName = (error as { name?: string })?.name
     if (errorName === 'TimeoutError' || errorName === 'AbortError') {
-      throw new Error(`Sol auth timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. Check your connection and try again.`)
+      throw new Error(`Radius auth timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. Check your connection and try again.`)
     }
     // Transport failure — no HTTP response was received (proxy/VPN/DNS/TLS/
     // offline). Record the underlying cause for telemetry and surface an
     // actionable message instead of the raw "fetch failed".
     captureMainException(error, { scope: 'workos-auth:transport', path, ...describeAuthError(error) })
     throw new Error(
-      "Sol couldn't reach the sign-in server. Check your connection — if you're on a VPN or restricted network, try switching it off or changing networks, then sign in again.",
+      "Radius couldn't reach the sign-in server. Check your connection — if you're on a VPN or restricted network, try switching it off or changing networks, then sign in again.",
       { cause: error },
     )
   }
@@ -457,7 +457,7 @@ async function postAuthJson(
 
   if (!response.ok) {
     throw new WorkOSAuthHttpError(
-      parsed.error || text || `Sol auth failed with HTTP ${response.status}`,
+      parsed.error || text || `Radius auth failed with HTTP ${response.status}`,
       response.status,
     )
   }
@@ -653,7 +653,7 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
 // it for the renderer instead of leaking the internal wording.
 export function workOSAuthUserFacingErrorMessage(error: unknown): string {
   if (error instanceof SecureJsonStoreTransientCryptoError) {
-    return 'Sol could not access the macOS keychain to read your sign-in state. Please try again in a moment.'
+    return 'Radius could not access the macOS keychain to read your sign-in state. Please try again in a moment.'
   }
   return error instanceof Error ? error.message : String(error)
 }

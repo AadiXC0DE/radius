@@ -340,7 +340,7 @@ async function convertBrowserSecretsToProfile(options: {
       const creditCardCount = chromiumCreditCardCount(options.sourceProfilePath)
       result.counts.creditCards = 0
       result.skipped.creditCards = creditCardCount
-      result.warnings.push('Credit card migration needs a Sol/Electron autofill-card writer and was skipped in this build.')
+      result.warnings.push('Credit card migration needs a Radius/Electron autofill-card writer and was skipped in this build.')
       if (creditCardCount > 0) {
         result.warningDetails = [
           ...(result.warningDetails ?? []),
@@ -412,7 +412,7 @@ export async function importBrowserSecretsToProfile(options: {
       }
     : {
         // Chrome, Arc, and Dia all expose passwords from the selected Chromium
-        // profile directory; Arc/Dia workspace tabs are mapped separately by Sol.
+        // profile directory; Arc/Dia workspace tabs are mapped separately by Radius.
         browserProfilePath: options.sourceProfilePath,
         sourcePath: options.sourceProfilePath,
       }
@@ -839,7 +839,7 @@ async function prepareProfilePasswordStoreForImport(
     if (result?.success !== false) return null
     const warning = Array.isArray(result.warnings) && result.warnings.length > 0
       ? result.warnings.join('\n')
-      : 'Sol could not unlock its password store for import.'
+      : 'Radius could not unlock its password store for import.'
     return {
       importedCount: 0,
       skippedCount: 0,
@@ -878,7 +878,7 @@ export async function importPasswordEntriesToProfile(
     return {
       importedCount: 0,
       skippedCount: entries.length,
-      warnings: ['This Electron build does not expose session.importPasswords(). Rebuild the Sol Electron fork to enable password import.'],
+      warnings: ['This Electron build does not expose session.importPasswords(). Rebuild the Radius Electron fork to enable password import.'],
       warningDetails: [{
         surface: 'passwords',
         count: entries.length,
@@ -918,7 +918,7 @@ export async function importPasswordEntriesToProfile(
     skippedCount,
     warnings: [
       ...warnings,
-      ...(importedCount === 0 ? ['Passwords could not be written to the Sol profile password store.'] : []),
+      ...(importedCount === 0 ? ['Passwords could not be written to the Radius profile password store.'] : []),
     ],
     warningDetails,
   }

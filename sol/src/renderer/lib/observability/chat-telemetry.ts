@@ -73,7 +73,7 @@ export const browserShellChatTelemetry: ChatTelemetry = {
     })
   },
   onStreamingFailed(payload) {
-    failureMessage('Sol Browser chat streaming failed', payload, {
+    failureMessage('Radius Browser chat streaming failed', payload, {
       component: 'chat',
       errorType: payload.errorType,
     })
@@ -128,7 +128,7 @@ export const browserShellChatTelemetry: ChatTelemetry = {
     })
   },
   errorRun(payload) {
-    failureMessage('Sol Browser chat run failed', payload, { component: 'chat.run' })
+    failureMessage('Radius Browser chat run failed', payload, { component: 'chat.run' })
   },
   cancelRun(payload) {
     breadcrumb('chat.run', 'run-cancelled', payload)

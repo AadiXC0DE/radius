@@ -37,7 +37,7 @@ import { HeaderActionButton } from './header-action-button'
  * so streaming state and scroll position survive the layout transition.
  *
  * Header chrome mirrors the desktop app's side-chat top row so the docked
- * panel feels consistent with Sol's side chat: same size-8 hit
+ * panel feels consistent with Radius's side chat: same size-8 hit
  * target, rounded-md corners, theme-token colors, and native tooltip on
  * the close button.
  */

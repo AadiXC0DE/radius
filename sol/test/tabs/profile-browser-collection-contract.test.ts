@@ -1312,7 +1312,7 @@ test('Electron keeps extension tab-util redirect and tri-source tab merge fork-o
   assert.ok(
     extensionActionResolver.indexOf('GetExtensionTabInfoByElectronTabId(') <
       extensionActionResolver.indexOf('GetExtensionTabInfoById('),
-    'Sol host extension action APIs must resolve native tab ids before Chrome session tab ids',
+    'Radius host extension action APIs must resolve native tab ids before Chrome session tab ids',
   )
 
   const rawInfo = sliceBetween(
@@ -28583,7 +28583,7 @@ test('Electron keeps Chrome Projects panel UI split from saved-group and AI owne
   assertNotIncludes(electronSavedGroupOpen, 'ContextualTasksService')
 })
 
-test('Electron keeps Chrome profile avatar/sign-in UI split from Sol profile owners', () => {
+test('Electron keeps Chrome profile avatar/sign-in UI split from Radius profile owners', () => {
   const linkShims = readWorkspaceFile(
     'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
   )
@@ -31106,7 +31106,7 @@ test('Electron M7 retained boundaries delete holder-order and unsupported-live c
   assertIncludes(browserWindow, 'public TabStripModelObserver')
   assertIncludes(browserWindow, 'ScheduleCurrentWindowModelObserverEmit();')
 })
-test('Sol TabStripModel migration lanes keep Chromium as the sole live mutation authority', () => {
+test('Radius TabStripModel migration lanes keep Chromium as the sole live mutation authority', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )

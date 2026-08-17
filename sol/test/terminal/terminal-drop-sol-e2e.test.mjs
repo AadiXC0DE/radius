@@ -188,7 +188,7 @@ async function seedAuthenticatedSolProfile(userDataDir) {
         user: {
           id: 'user_terminal_drop_e2e',
           email: 'terminal-drop-e2e@example.test',
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -213,7 +213,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -270,7 +270,7 @@ async function waitForBridge(hostClient) {
     if (await hostClient.evaluate('Boolean(window.__browserShellBenchmark && window.browserShell)')) return
     await sleep(250)
   }
-  throw new Error('Sol test bridge did not become ready')
+  throw new Error('Radius test bridge did not become ready')
 }
 
 async function collectGuestDiagnostics(hostClient, tabId, script, pageTimeoutMs = 5_000) {
@@ -303,9 +303,9 @@ async function waitForGuest(hostClient, tabId, script, predicate, label, timeout
 }
 
 if (process.platform !== 'darwin') {
-  test('Sol terminal consumes trusted native file-drop paths', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('Radius terminal consumes trusted native file-drop paths', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('Sol terminal consumes trusted native file-drop paths', { timeout: 180_000 }, async () => {
+  test('Radius terminal consumes trusted native file-drop paths', { timeout: 180_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-terminal-drop-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir)
@@ -322,7 +322,7 @@ if (process.platform !== 'darwin') {
           || String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForBridge(hostClient)

@@ -206,7 +206,7 @@ test('synthetic mention tabContexts preserve member favicons', () => {
   )
 })
 
-test('chat tab favicons reuse Sol internal dark-mode treatment', () => {
+test('chat tab favicons reuse Radius internal dark-mode treatment', () => {
   const faviconSource = readFileSync(sourcePath(
     'renderer/features/chat/input/browser-shell-tab-favicon.tsx',
   ), 'utf8')
@@ -217,17 +217,17 @@ test('chat tab favicons reuse Sol internal dark-mode treatment', () => {
   assert.match(
     faviconSource,
     /isSolInternalPageFavicon\(faviconSrc\)/,
-    'chat-rendered tab favicons should detect Sol internal favicon data URIs',
+    'chat-rendered tab favicons should detect Radius internal favicon data URIs',
   )
   assert.match(
     faviconSource,
     /data-sol-internal-favicon=\{isSolFavicon \? 'true' : undefined\}/,
-    'chat-rendered Sol favicon images should opt into the shared dark-mode filter',
+    'chat-rendered Radius favicon images should opt into the shared dark-mode filter',
   )
   assert.match(
     stylesSource,
     /img\[data-sol-internal-favicon='true'\][\s\S]*?filter: brightness\(0\) invert\(1\);/,
-    'shared dark-mode Sol favicon CSS should also apply to directly-marked chat images',
+    'shared dark-mode Radius favicon CSS should also apply to directly-marked chat images',
   )
 })
 

@@ -1061,7 +1061,7 @@ export default function NewTab() {
       } as React.CSSProperties}
     >
       <div className="newtab-stack">
-        <h1 ref={logoRef} className="newtab-title newtab-title--logo" aria-label="Sol">
+        <h1 ref={logoRef} className="newtab-title newtab-title--logo" aria-label="Radius">
           <SolLogoMark className="newtab-title-logo" />
         </h1>
 
@@ -1379,7 +1379,7 @@ export default function NewTab() {
       {defaultBrowserPromptState !== 'dismissed' ? (
         <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
           <div className="newtab-default-browser-copy">
-            <span>Sol works best as your default browser</span>
+            <span>Radius works best as your default browser</span>
           </div>
           <div className="newtab-default-browser-actions">
             <button

@@ -86,7 +86,7 @@ test('browser downloads leave file destination management to Chromium', () => {
   assert.doesNotMatch(source, /setSavePath\(/)
 })
 
-test('download history stays on Chromium WebUI, not a Sol Core page', () => {
+test('download history stays on Chromium WebUI, not a Radius Core page', () => {
   const directCatalogPath = resolve(repoRoot, 'src/main/lib/internal-pages/register-internal-pages.ts')
   const buildScriptSource = readSource('scripts/build-internal-pages.cjs')
   const solCoreSurfacesSource = readSource('src/shared/sol-core-surfaces/surfaces.json')

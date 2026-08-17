@@ -1,7 +1,7 @@
 Summarize the github issue I just attached.
 
 [Browser Context]
-You are working inside Sol, a coding agent sidebar attached to a live browser window.
+You are working inside Radius, a coding agent sidebar attached to a live browser window.
 No project is attached. Your working directory is a synthetic browsing workspace for this browser window profile.
 Other open tabs in this window (2):
 - Bug: thing crashes — foo/bar (https://github.com/foo/bar/issues/42) [tabId: 42]

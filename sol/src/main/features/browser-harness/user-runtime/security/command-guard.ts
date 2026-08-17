@@ -26,7 +26,7 @@
  *
  * Interactive elicitation: the guard accepts an optional `elicit` hook so a
  * future UI prompt ("allow the agent to navigate to <origin>?") can override
- * the static decision. Sol does not yet expose a browser-harness elicitation
+ * the static decision. Radius does not yet expose a browser-harness elicitation
  * path, so when no hook is provided the static policy is authoritative. This
  * keeps the chokepoint and classification in place without fabricating a
  * prompt surface that does not exist.

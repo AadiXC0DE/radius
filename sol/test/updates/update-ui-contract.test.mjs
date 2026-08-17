@@ -165,7 +165,7 @@ test('browser update progress renders in a parented status window', () => {
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
-    /title: 'Sol Updater'/,
+    /title: 'Radius Updater'/,
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
@@ -209,7 +209,7 @@ test('browser update progress renders in a parented status window', () => {
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
-    /Sol Updater/,
+    /Radius Updater/,
   )
   assert.doesNotMatch(
     BROWSER_SHELL_CSS,

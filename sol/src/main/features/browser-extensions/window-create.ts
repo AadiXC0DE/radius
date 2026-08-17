@@ -132,14 +132,14 @@ export function createWindowForExtensionRequest(
   dependencies: ExtensionWindowCreateDependencies,
 ): ExtensionWindowCreateResult {
   if (request.incognito) {
-    return { error: 'Incognito extension windows are not supported by Sol profiles yet.' }
+    return { error: 'Incognito extension windows are not supported by Radius profiles yet.' }
   }
 
   const tabAdoption = typeof request.tabId === 'number'
     ? resolveExtensionWindowTabAdoption(request.tabId, dependencies.getWindowsForProfile(profileId))
     : null
   if (typeof request.tabId === 'number' && !tabAdoption) {
-    return { error: `No Sol tab exists with tabId ${request.tabId}.` }
+    return { error: `No Radius tab exists with tabId ${request.tabId}.` }
   }
 
   const urls = tabAdoption

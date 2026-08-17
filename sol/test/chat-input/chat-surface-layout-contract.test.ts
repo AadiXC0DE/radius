@@ -496,7 +496,7 @@ test('fullscreen chat branch shortcut copies the branch and bumps the toast', as
   assert.match(
     appSource,
     /<Toaster[\s\S]*?className="browser-shell-toast-host"[\s\S]*?position="bottom-right"[\s\S]*?offset=\{24\}/,
-    'Sol should mount a Sonner toaster at the page bottom-right',
+    'Radius should mount a Sonner toaster at the page bottom-right',
   )
   assert.match(
     branchSource,

@@ -1,7 +1,7 @@
 /**
  * useChatSession — React hook that wraps a `StreamingSessionService` instance.
  *
- * Generic over message + metadata + persistence-state shapes so non-Sol
+ * Generic over message + metadata + persistence-state shapes so non-Radius
  * hosts (browser-shell, etc.) can use it with their own types.
  *
  * Responsibilities:
@@ -10,7 +10,7 @@
  *   - Debounce-save chat history on changes.
  *   - Maintain an `IncrementalAgentProcessor` per session for O(k) re-renders.
  *
- * Sol-specific bits (handled call IDs, title cache reads) are passed in
+ * Radius-specific bits (handled call IDs, title cache reads) are passed in
  * through the optional `extras` adapter.
  */
 import * as React from 'react'
@@ -37,7 +37,7 @@ import {
 } from '@inspector/chat-core'
 
 export interface UseChatSessionExtras<TMessage, TPersistence> {
-  /** Optional: hook to read+write Sol-style "handled call IDs". */
+  /** Optional: hook to read+write Radius-style "handled call IDs". */
   loadHandledCallIds?(sessionId: string, ids: string[]): void
   getHandledCallIdsForPersistence?(sessionId: string): string[]
   /** Optional: title to merge into persistence on save (e.g. Cerebras-generated). */
@@ -54,7 +54,7 @@ export interface UseChatSessionExtras<TMessage, TPersistence> {
 }
 
 export interface UseChatSessionOptions<TMessage extends ChatMessageLike, TMetadata, TPersistence> {
-  /** Logical conversation scope (Sol uses workspacePath). */
+  /** Logical conversation scope (Radius uses workspacePath). */
   scopeId: string
   /** Unique session ID (used as chatId). */
   sessionId: string
@@ -76,7 +76,7 @@ export interface UseChatSessionOptions<TMessage extends ChatMessageLike, TMetada
    * and 4th arg to `persistence.save(...)`.
    */
   persistenceContext?: ChatPersistenceContext
-  /** Optional Sol-specific hooks (handled call IDs, title, backfill). */
+  /** Optional Radius-specific hooks (handled call IDs, title, backfill). */
   extras?: UseChatSessionExtras<TMessage, TPersistence>
 }
 
@@ -192,7 +192,7 @@ export function useChatSession<
           ? reviveMessages(persisted.messages as unknown as unknown[])
           : []
 
-        // Notify Sol-style consumer about handled call IDs
+        // Notify Radius-style consumer about handled call IDs
         const handledCallIds = (persisted.persistence as { handledCallIds?: string[] } | undefined)?.handledCallIds
         if (handledCallIds && handledCallIds.length > 0) {
           extras?.loadHandledCallIds?.(sessionId, handledCallIds)
@@ -247,7 +247,7 @@ export function useChatSession<
   // Track handled call IDs version for save triggering
   const [handledVersion, setHandledVersion] = React.useState(0)
 
-  // Listen for handled events to trigger saves (Sol-style; no-op when unused)
+  // Listen for handled events to trigger saves (Radius-style; no-op when unused)
   React.useEffect(() => {
     if (typeof window === 'undefined') return
     const handler = (event: Event) => {

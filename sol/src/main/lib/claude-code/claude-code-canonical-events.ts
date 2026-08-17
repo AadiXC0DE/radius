@@ -22,7 +22,7 @@ const { filePatchesFromToolCompletion } =
   unwrapModuleNamespace(canonicalSolEventsModule) as CanonicalSolEventsModule
 
 const CLAUDE_CODE_EVENT_SOURCE = 'claude-code' as const
-/** Prefix the in-process Sol browser MCP server prepends to every tool name. */
+/** Prefix the in-process Radius browser MCP server prepends to every tool name. */
 const BROWSER_MCP_PREFIX = 'mcp__sol_browser__'
 
 type ClaudeContentBlock =
@@ -166,7 +166,7 @@ interface ClaudeStreamEventMessage {
 }
 
 /**
- * Map a Claude Code tool name to a Sol tool kind. Mirrors the mapping the
+ * Map a Claude Code tool name to a Radius tool kind. Mirrors the mapping the
  * `ClaudeCodeAdapter` uses so the canonical events render with the same icons.
  */
 const CLAUDE_CODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
@@ -205,7 +205,7 @@ const CLAUDE_CODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
   Skill: 'skill',
   ListMcpResources: 'ls',
   ReadMcpResource: 'read',
-  // Synthetic row identities Sol mints (no matching Claude tool_use).
+  // Synthetic row identities Radius mints (no matching Claude tool_use).
   Hook: 'terminal',
 }
 
@@ -280,7 +280,7 @@ const COMPACTION_TOOL_METADATA: ToolMetadata = {
   isExploreLike: false,
 }
 
-/** Strip the Sol browser MCP prefix so a tool reads as `browser_click`, not the raw MCP id. */
+/** Strip the Radius browser MCP prefix so a tool reads as `browser_click`, not the raw MCP id. */
 /** 27346 → "27.3K", 1452 → "1.5K", 980 → "980"; undefined/invalid → undefined. */
 function tokenCountLabel(value: number | undefined): string | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
@@ -669,7 +669,7 @@ function toolEvent(args: {
 }
 
 /**
- * Normalizes Claude Agent SDK messages into canonical Sol agent events so the
+ * Normalizes Claude Agent SDK messages into canonical Radius agent events so the
  * Claude Code harness renders through the same "Pi agent" UI pipeline as Codex.
  * Mirrors {@link CodexCanonicalEventNormalizer}.
  */
@@ -697,7 +697,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
   private readonly hookInfoById = new Map<string, { name: string; event: string }>()
   /**
    * The trailing "Waiting on background tasks" row appended when the SDK turn
-   * ends while tasks still run (the manager holds the Sol turn open). It is the
+   * ends while tasks still run (the manager holds the Radius turn open). It is the
    * visible reason the send button keeps playing; task settlement completes it
    * in place of the settled marker while it is active.
    */
@@ -738,7 +738,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
   ) {}
 
   /**
-   * The normalizer now lives as long as the SDK session (which spans many Sol
+   * The normalizer now lives as long as the SDK session (which spans many Radius
    * turns); the session pump restamps the run id at each turn attach so `raw`
    * provenance tracks the turn that rendered the event.
    */
@@ -1038,7 +1038,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
   /**
    * Build a `tool.started` canonical event keyed by the Claude `tool_use.id`.
-   * The canonical `toolName` is the display name (Sol browser MCP prefix stripped)
+   * The canonical `toolName` is the display name (Radius browser MCP prefix stripped)
    * so the interleaved browser UI recognizes it; label/kind/metadata derive from
    * the raw name (they handle the prefix internally).
    */
@@ -1246,7 +1246,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * Complete a subagent permission card row after the decision. The card was
    * created by permissionRequested (subagent tool_uses render no rows of their
    * own), and later subagent traffic is suppressed, so no SDK message will
-   * ever resolve it — Sol closes it out explicitly.
+   * ever resolve it — Radius closes it out explicitly.
    */
   subagentPermissionResolved(args: {
     toolName: string
@@ -1749,7 +1749,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
   /**
    * The SDK turn ended while background tasks still run and the session
-   * manager is holding the Sol turn open. Append the trailing wait row — the
+   * manager is holding the Radius turn open. Append the trailing wait row — the
    * visible reason the send button keeps playing — anchored after the final
    * text (background rows keep creation order). Safe to call while a row is
    * active: it re-emits the same row with a fresh label.

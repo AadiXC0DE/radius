@@ -35,7 +35,7 @@ const CLAUDE_SETTINGS_TEMPLATE = `${JSON.stringify(
   2,
 )}\n`
 
-/** Sol-owned side file that stores the API key for the "API key" setup lane. */
+/** Radius-owned side file that stores the API key for the "API key" setup lane. */
 const SOL_CLAUDE_CREDENTIALS_FILE = '.sol-credentials.json'
 /** Native Claude Code OAuth credential file written by `claude login`. */
 const CLAUDE_NATIVE_CREDENTIALS_FILE = '.credentials.json'
@@ -96,7 +96,7 @@ async function readJsonRecord(path: string): Promise<Record<string, unknown>> {
   }
 }
 
-/** Persist an Anthropic API key to the Sol-owned side file (API-key lane). */
+/** Persist an Anthropic API key to the Radius-owned side file (API-key lane). */
 export async function saveUserClaudeCodeApiKey(
   apiKey: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -125,7 +125,7 @@ async function readSolApiKey(env: NodeJS.ProcessEnv = process.env): Promise<stri
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-/** Whether the Sol-owned API-key side file holds a key (cheap file read). */
+/** Whether the Radius-owned API-key side file holds a key (cheap file read). */
 export async function hasUserClaudeCodeSavedApiKey(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   return (await readSolApiKey(env)) !== null
 }
@@ -263,7 +263,7 @@ export async function getUserClaudeCodeConfigStatus(
 
 /**
  * Build the environment for the Claude Agent SDK subprocess. Respects native
- * `~/.claude` auth; injects the Sol-saved API key only when present.
+ * `~/.claude` auth; injects the Radius-saved API key only when present.
  */
 export async function buildClaudeCodeEnv(args: {
   cwd?: string

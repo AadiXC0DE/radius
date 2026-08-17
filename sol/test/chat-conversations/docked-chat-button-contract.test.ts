@@ -179,7 +179,7 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   assert.equal(isNewtabUrl('sol://chat/?id=chat-1'), false)
 })
 
-test('terminal popout URLs render through the Sol Core extension contentview', () => {
+test('terminal popout URLs render through the Radius Core extension contentview', () => {
   const cellContentSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
 
@@ -193,7 +193,7 @@ test('terminal popout URLs render through the Sol Core extension contentview', (
   assert.match(splitCellSource, /const chatButtonEligible =\s*isLastVisible && chatButtonAvailable/)
 })
 
-test('project diff button lives in the Sol browser top bar', () => {
+test('project diff button lives in the Radius browser top bar', () => {
   const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
   const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
   const cellContentSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
@@ -230,7 +230,7 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.match(
     cellContentSource,
     /url\.protocol === 'sol:' \|\| url\.protocol === 'browser-shell:'/,
-    'internal Sol pages should not briefly paint stale cached previews during split remounts',
+    'internal Radius pages should not briefly paint stale cached previews during split remounts',
   )
   assert.match(cellContentSource, /cellUrl=\{cellUrl\}/)
   assert.match(cellContentSource, /getCachedPreviewForWebContents\(webContents\.id, webContents\.url \|\| cellUrl\)/)
@@ -533,7 +533,7 @@ test('browser-shell empty chat uses the shared desktop empty state', () => {
 
   assert.doesNotMatch(
     chatSurfaceSource,
-    /Ask the Sol agent a question\. Conversations are saved locally to\s+this profile\./,
+    /Ask the Radius agent a question\. Conversations are saved locally to\s+this profile\./,
   )
   assert.doesNotMatch(chatSurfaceSource, /renderEmptyState=\{/)
   assert.doesNotMatch(chatSurfaceSource, /CapabilityPillsEmptyState/)

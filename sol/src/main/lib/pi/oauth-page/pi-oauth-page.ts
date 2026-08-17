@@ -176,7 +176,7 @@ export function renderPiOAuthPageHtml(input: PiOAuthPageInput): string {
 
 export function renderPiOAuthSuccessHtml(): string {
   return renderPiOAuthPageHtml({
-    body: 'Return to Sol to continue.',
+    body: 'Return to Radius to continue.',
     heading: "You're all set.",
     title: "You're all set.",
     variant: 'success',

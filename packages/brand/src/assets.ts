@@ -30,14 +30,14 @@ export interface SolBrandAsset {
 export const solBrandIconAssets = {
   appIconPng: {
     id: "icon.app.png",
-    title: "Sol App Icon PNG",
+    title: "Radius App Icon PNG",
     category: "app-icon",
     intent: "production",
     format: "png",
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/icons/app-icon.png`,
     sourcePath: "packages/brand/src/assets/icons/app-icon.png",
     description:
-      "1024px production source PNG for the Sol Browser desktop app icon, using the logomark on a Sky-to-Dark gradient field.",
+      "1024px production source PNG for the Radius Browser desktop app icon, using the logomark on a Sky-to-Dark gradient field.",
     use: [
       "desktop app identity",
       "Dock and taskbar contexts",
@@ -75,7 +75,7 @@ export const solBrandLogoAssets = {
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark.png`,
     sourcePath: "packages/brand/src/assets/logos/logomark.png",
     figmaNodeId: "2:4082",
-    description: "Exact Figma PNG export of the primary Sol logomark for preview and non-vector contexts.",
+    description: "Exact Figma PNG export of the primary Radius logomark for preview and non-vector contexts.",
     use: ["previews", "docs", "non-vector contexts", "agent visual references"],
     avoid: ["Prefer the SVG in product UI when color, scale, or crisp rendering matter."],
     tags: ["logo", "mark", "png", "preview"],
@@ -88,7 +88,7 @@ export const solBrandLogoAssets = {
     format: "png",
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark-on-white.png`,
     sourcePath: "packages/brand/src/assets/logos/logomark-on-white.png",
-    description: "White Sol logomark raster export prepared for white-backed or masked brand compositions.",
+    description: "White Radius logomark raster export prepared for white-backed or masked brand compositions.",
     use: ["raster-only placements", "white-backed brand compositions", "docs", "visual references"],
     avoid: ["Prefer the SVG when product code needs dynamic color, masking, or crisp scaling."],
     tags: ["logo", "mark", "png", "white", "production"],
@@ -115,7 +115,7 @@ export const solBrandLogoAssets = {
     format: "png",
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/round-logo-on-white.png`,
     sourcePath: "packages/brand/src/assets/logos/round-logo-on-white.png",
-    description: "White circular Sol Browser logo raster export prepared for white-backed square placements.",
+    description: "White circular Radius Browser logo raster export prepared for white-backed square placements.",
     use: ["social avatars", "press kit previews", "badges", "round or square raster-only placements"],
     avoid: ["Do not use below 150px or where the ring text becomes unreadable."],
     tags: ["logo", "secondary", "round", "social", "badge", "png", "white", "production"],
@@ -132,7 +132,7 @@ export const solBrandLogoAssets = {
     description:
       "Code-friendly vector export of the dotted alternate secondary logo from the brandbook logo suite.",
     use: ["social avatars", "stickers", "campaign marks", "brand-owned square placements"],
-    avoid: ["Do not use below 180px or where the rotated SOL labels and dots become decorative noise."],
+    avoid: ["Do not use below 180px or where the rotated RADIUS labels and dots become decorative noise."],
     tags: ["logo", "secondary", "dot", "social", "badge", "svg", "currentColor", "production"],
   },
   secondaryLogoDotPng: {
@@ -173,7 +173,7 @@ export const solBrandLogoAssets = {
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark.png`,
     sourcePath: "packages/brand/src/assets/logos/wordmark.png",
     figmaNodeId: "2:1818",
-    description: "Exact Figma PNG preview of the Sol Browser wordmark.",
+    description: "Exact Figma PNG preview of the Radius Browser wordmark.",
     use: ["previews", "docs", "non-vector contexts", "agent visual references"],
     avoid: ["Prefer the SVG when scale, crispness, or color control matter."],
     tags: ["logo", "wordmark", "png", "preview"],
@@ -186,7 +186,7 @@ export const solBrandLogoAssets = {
     format: "png",
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark-darkmode.png`,
     sourcePath: "packages/brand/src/assets/logos/wordmark-darkmode.png",
-    description: "White Sol Browser wordmark raster export for dark-mode and reversed logo placements.",
+    description: "White Radius Browser wordmark raster export for dark-mode and reversed logo placements.",
     use: ["dark-mode headers", "press kit previews", "partner pages", "raster-only reversed lockups"],
     avoid: ["Prefer the SVG when scale, crispness, or color control matter."],
     tags: ["logo", "wordmark", "png", "dark-mode", "reversed", "white", "production"],
@@ -254,21 +254,21 @@ export const solBrandInActionReferenceAssets = {
 export const solBrandOrnamentAssets = {
   waxStamp: {
     id: "ornament.waxStamp",
-    title: "Sol Wax Stamp",
+    title: "Radius Wax Stamp",
     category: "ornament",
     intent: "production",
     format: "png",
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/ornaments/wax-stamp.png`,
     sourcePath: "packages/brand/src/assets/ornaments/wax-stamp.png",
     description:
-      "Tactile wax-stamp ornament with the Sol secondary mark, used for premium physical-feeling brand moments.",
+      "Tactile wax-stamp ornament with the Radius secondary mark, used for premium physical-feeling brand moments.",
     use: ["campaign cards", "launch moments", "editorial brand layouts", "packaging-like compositions"],
     avoid: ["Do not use as a logo replacement, app icon, button icon, loading state, or dense product UI decoration."],
     tags: ["ornament", "stamp", "wax", "tactile", "premium", "brand"],
   },
   postcardFront: {
     id: "ornament.postcardFront",
-    title: "Sol Postcard Front",
+    title: "Radius Postcard Front",
     category: "ornament",
     intent: "production",
     format: "png",
@@ -282,14 +282,14 @@ export const solBrandOrnamentAssets = {
   },
   postcardBack: {
     id: "ornament.postcardBack",
-    title: "Sol Postcard Back",
+    title: "Radius Postcard Back",
     category: "ornament",
     intent: "production",
     format: "png",
     packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/ornaments/postcard-back.png`,
     sourcePath: "packages/brand/src/assets/ornaments/postcard-back.png",
     description:
-      "Postcard back ornament with warm paper, divided postcard structure, and subtle Sol atmosphere.",
+      "Postcard back ornament with warm paper, divided postcard structure, and subtle Radius atmosphere.",
     use: ["message cards", "empty state artwork", "campaign scenes", "editorial brand storytelling"],
     avoid: ["Do not use as a functional form background or put small body text over textured areas without contrast checks."],
     tags: ["ornament", "postcard", "back", "paper", "message", "editorial"],
@@ -355,7 +355,7 @@ export const solBrandAssetCollections = [
   {
     id: "imagery-references",
     title: "Imagery References",
-    description: "Brandbook exports for the Sol imagery mood, generation prompts, and visual taste calibration.",
+    description: "Brandbook exports for the Radius imagery mood, generation prompts, and visual taste calibration.",
     assets: Object.values(solBrandImageryReferenceAssets),
   },
   {

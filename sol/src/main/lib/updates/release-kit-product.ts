@@ -3,8 +3,8 @@ import { releaseKitProduct } from '@sandbox-technologies/release-kit/desktop'
 export const solReleaseKitProduct = releaseKitProduct({
   key: 'solbrowser',
   appId: 'solbrowser',
-  displayName: 'Sol Browser',
-  productName: 'Sol',
+  displayName: 'Radius Browser',
+  productName: 'Radius',
   bundleId: 'com.inspector.solbrowser',
   channels: {
     stable: { public: true, requireConfirmation: true },

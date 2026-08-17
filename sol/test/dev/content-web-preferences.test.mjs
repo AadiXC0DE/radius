@@ -16,12 +16,12 @@ test('content tabs enable the Chromium PDF viewer plugin', () => {
   assert.match(
     tabManagerSource,
     /SOL_CONTENT_WEB_PREFERENCES\s*=\s*['"][^'"]*plugins=yes/,
-    'Sol content tabs should enable plugins so PDF navigations render inline instead of downloading',
+    'Radius content tabs should enable plugins so PDF navigations render inline instead of downloading',
   )
   assert.match(
     windowOptionsSource,
     /browserTabSessionOptions[\s\S]*webPreferences:\s*['"][^'"]*plugins=yes/,
-    'restored Sol browser tabs should enable plugins so PDF navigations render inline instead of downloading',
+    'restored Radius browser tabs should enable plugins so PDF navigations render inline instead of downloading',
   )
 })
 
@@ -32,11 +32,11 @@ test('content tabs expose the Chromium Prompt API', () => {
   assert.match(
     tabManagerSource,
     /SOL_CONTENT_WEB_PREFERENCES\s*=\s*['"][^'"]*enableBlinkFeatures=[^'"]*AIPromptAPI/,
-    'Sol content tabs should enable the Prompt API Blink runtime feature',
+    'Radius content tabs should enable the Prompt API Blink runtime feature',
   )
   assert.match(
     windowOptionsSource,
     /browserTabSessionOptions[\s\S]*webPreferences:\s*['"][^'"]*enableBlinkFeatures=[^'"]*AIPromptAPI/,
-    'restored Sol browser tabs should enable the Prompt API Blink runtime feature',
+    'restored Radius browser tabs should enable the Prompt API Blink runtime feature',
   )
 })

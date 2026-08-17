@@ -1626,7 +1626,7 @@ export function TabsContextProvider({
     for (const tab of runtime.browser.tabs) {
       // Electron clears the persistent marker as soon as a close is accepted
       // so its profile service cannot recreate the parked recently-closed
-      // holder. Do not derive a fresh project/group marker from Sol extras
+      // holder. Do not derive a fresh project/group marker from Radius extras
       // while that close is pending.
       if (runtimeIsTabClosing(tab.tabId)) continue
       liveTabIds.add(tab.tabId)

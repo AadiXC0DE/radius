@@ -72,7 +72,7 @@ function createAuthBypassSession(): BrowserShellWorkOSAuthSession {
     user: {
       email: 'dev@sol.local',
       emailVerified: true,
-      firstName: 'Sol',
+      firstName: 'Radius',
       id: 'sol-auth-bypass-user',
       lastName: 'Dev',
     },

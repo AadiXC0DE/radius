@@ -62,7 +62,7 @@ test('Electron fork owns the content-blocking request hot path', {
   assert.match(sessionApiSource, /getContentBlockingDiagnostics/)
 })
 
-test('Sol routes content-blocking UI to Electron fork APIs without request interception', () => {
+test('Radius routes content-blocking UI to Electron fork APIs without request interception', () => {
   const mainSource = readSource('src/main/index.ts')
   const createProfileSource = readSource(
     'src/main/features/profiles/import/create-or-import-profile.ts',
@@ -88,7 +88,7 @@ test('Sol routes content-blocking UI to Electron fork APIs without request inter
   assert.doesNotMatch(contentBlockingSource, /shouldBlockBuiltIn/)
 })
 
-test('Sol site-menu ad toggle uses contentBlocking instead of inert Chromium ads storage', () => {
+test('Radius site-menu ad toggle uses contentBlocking instead of inert Chromium ads storage', () => {
   const contentViewControls = readSource(
     'src/renderer/features/contentview/hooks/use-web-contents-browser-controls.ts',
   )
@@ -110,7 +110,7 @@ test('Sol site-menu ad toggle uses contentBlocking instead of inert Chromium ads
   assert.doesNotMatch(tabsRuntime, /contentSettings\.set\('ads'/)
 })
 
-test('Sol settings read and write Electron content-blocking prefs', () => {
+test('Radius settings read and write Electron content-blocking prefs', () => {
   const settingsStoreSource = readSource('src/main/features/settings/settings-preferences-store.ts')
   const settingsRouterSource = readSource('src/main/features/settings/settings-router.ts')
   const settingsSnapshotSource = readSource('src/main/features/settings/settings-snapshot-builder.ts')

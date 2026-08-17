@@ -145,7 +145,7 @@ export function showExtensionActionContextMenu(
         enabled: false,
       },
       {
-        label: 'Remove from Sol',
+        label: 'Remove from Radius',
         click: () => resolveAction('remove'),
       },
       { type: 'separator' },

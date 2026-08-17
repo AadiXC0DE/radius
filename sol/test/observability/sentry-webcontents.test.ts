@@ -15,7 +15,7 @@ function webContents(input: { type?: string; url?: string }): SolWebContentsLike
   }
 }
 
-test('isSolOwnedWebContents allows known Sol host chrome windows', () => {
+test('isSolOwnedWebContents allows known Radius host chrome windows', () => {
   assert.equal(isSolOwnedWebContents(webContents({ type: 'window' }), { ownedHostWindow: true }), true)
   assert.equal(isSolOwnedWebContents(webContents({}), { ownedHostWindow: true }), true)
 })
@@ -25,7 +25,7 @@ test('isSolOwnedWebContents rejects non-window host-owned surfaces', () => {
   assert.equal(isSolOwnedWebContents(webContents({ type: 'browserView' }), { ownedHostWindow: true }), false)
 })
 
-test('isSolOwnedWebContents allows Sol Core surfaces and excludes arbitrary guest content', () => {
+test('isSolOwnedWebContents allows Radius Core surfaces and excludes arbitrary guest content', () => {
   const chatSurfaceUrl = buildSolCoreExtensionSurfaceUrl('chat')
   assert.ok(chatSurfaceUrl)
   assert.equal(isSolOwnedWebContents(webContents({ url: chatSurfaceUrl })), true)

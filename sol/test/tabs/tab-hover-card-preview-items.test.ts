@@ -24,7 +24,7 @@ import type { ChatMessage } from '@inspector/contracts'
 test('buildTabHoverCardPreviewItems shows only colored diff stats for diff tabs', () => {
   const url = buildSolCoreProjectGitDiffPageUrl({
     projectPath: '/Users/alice/work/inspector-monorepo',
-    projectLabel: 'Sol',
+    projectLabel: 'Radius',
     mode: 'branch',
     baseBranch: 'main',
     turnFiles: [
@@ -47,7 +47,7 @@ test('buildTabHoverCardPreviewItems shows only colored diff stats for diff tabs'
 test('buildTabHoverCardPreviewItems prefers live diff stats over URL fallback', () => {
   const url = buildSolCoreProjectGitDiffPageUrl({
     projectPath: '/Users/alice/work/inspector-monorepo',
-    projectLabel: 'Sol',
+    projectLabel: 'Radius',
     mode: 'branch',
     baseBranch: 'main',
   })
@@ -73,7 +73,7 @@ test('buildTabHoverCardPreviewItems prefers live diff stats over URL fallback', 
 test('buildTabHoverCardPreviewItems omits diff tabs without loaded stats', () => {
   const url = buildSolCoreProjectGitDiffPageUrl({
     projectPath: '/Users/alice/work/inspector-monorepo',
-    projectLabel: 'Sol',
+    projectLabel: 'Radius',
     mode: 'branch',
     baseBranch: 'main',
   })

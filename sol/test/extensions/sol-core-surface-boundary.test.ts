@@ -104,7 +104,7 @@ function collectBrowserBarrelFiles(entryPath: string): string[] {
   return [...visited].sort()
 }
 
-test('Sol Core shared public barrel stays browser-safe', () => {
+test('Radius Core shared public barrel stays browser-safe', () => {
   const publicBarrelPath = resolve(solCoreSurfacesRoot, 'index.ts')
   const files = collectBrowserBarrelFiles(publicBarrelPath)
 
@@ -134,7 +134,7 @@ test('Sol Core shared public barrel stays browser-safe', () => {
   }
 })
 
-test('Sol Core surface capabilities stay aligned with declared surfaces', () => {
+test('Radius Core surface capabilities stay aligned with declared surfaces', () => {
   const surfacesConfig = requireRecord(readJson(solCoreSurfacesConfigPath), 'surfaces.json')
   const capabilitiesConfig = requireRecord(
     readJson(solCoreCapabilitiesConfigPath),
@@ -333,7 +333,7 @@ test('chat and newtab surfaces can enumerate workspace files for @ mentions', ()
   assert.match(
     browserShellShimSource,
     /listWorkspaceFiles: existingBrowserShell\.listWorkspaceFiles \?\? \(\(request: unknown\) => requestOne\(client, 'fs\.list', request\)\)/,
-    'the Sol Core browser-shell shim must route workspace enumeration through fs.list',
+    'the Radius Core browser-shell shim must route workspace enumeration through fs.list',
   )
 
   for (const entryPath of [

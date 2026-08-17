@@ -71,14 +71,14 @@ export async function handleCodexDynamicToolCall(args: {
   if (!definition) {
     return {
       success: false,
-      contentItems: [{ type: 'inputText', text: `Unsupported Sol browser tool: ${toolName || 'unknown'}` }],
+      contentItems: [{ type: 'inputText', text: `Unsupported Radius browser tool: ${toolName || 'unknown'}` }],
     }
   }
 
   if (args.planMode) {
     return {
       success: false,
-      contentItems: [{ type: 'inputText', text: 'Plan mode: Sol browser harness tools are disabled. Switch to agent mode to operate the browser.' }],
+      contentItems: [{ type: 'inputText', text: 'Plan mode: Radius browser harness tools are disabled. Switch to agent mode to operate the browser.' }],
     }
   }
 

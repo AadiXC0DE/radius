@@ -10,7 +10,7 @@ export type EffectiveTheme = 'light' | 'dark'
 export type UseAppearanceOptions = {
   /**
    * Forces the rendered UI theme without changing the persisted preference.
-   * Private browsing uses this so Sol chrome/internal pages stay dark even
+   * Private browsing uses this so Radius chrome/internal pages stay dark even
    * when the user's app preference or system appearance resolves to light.
    */
   forceTheme?: EffectiveTheme

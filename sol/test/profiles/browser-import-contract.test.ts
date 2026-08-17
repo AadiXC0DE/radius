@@ -132,7 +132,7 @@ test('secret stores are converted through Electron import APIs instead of direct
   assert.match(secrets, /browserProfilePath: options\.sourceProfilePath/)
   assert.match(secrets, /function convertBrowserSecretsToProfile/)
   assert.match(secrets, /SECRET_IMPORT_SURFACES = \['cookies', 'passwords', 'creditCards'\] as const/)
-  assert.match(secrets, /Credit card migration needs a Sol\/Electron autofill-card writer/)
+  assert.match(secrets, /Credit card migration needs a Radius\/Electron autofill-card writer/)
   assert.match(secrets, /if \(options\.sourceBrowser !== 'safari'\) \{\s*return convertBrowserSecretsToProfile\(options\)/)
   assert.match(profileExtractor, /decryptChromiumCookieString\(row\.__encrypted_value_hex, secret, host\)/)
   assert.match(secrets, /GOOGLE_BROWSER_BOUND_COOKIE_NAMES/)
@@ -184,7 +184,7 @@ test('browser import preloads imported startup tabs before the wizard closes', (
   assert.match(dialog, /item\.id === 'safari-passwords'\) return options\.importPasswords/)
 })
 
-test('new Sol profiles default to Google search without overriding imported profiles', () => {
+test('new Radius profiles default to Google search without overriding imported profiles', () => {
   const types = readBrowserShellSource('src/shared/profiles/types.ts')
   const createOrImportProfile = readBrowserShellSource('src/main/features/profiles/import/create-or-import-profile.ts')
 
@@ -240,7 +240,7 @@ test('Dia encrypted tabs metadata and secret import share one Safe Storage cache
   assert.doesNotMatch(secrets, /find-generic-password/)
 })
 
-test('Sol exposes multi-browser import IPC while keeping Chrome compatibility', () => {
+test('Radius exposes multi-browser import IPC while keeping Chrome compatibility', () => {
   const contracts = readBrowserShellSource('src/shared/profiles/contracts.ts')
   const types = readBrowserShellSource('src/shared/profiles/types.ts')
   const channels = readBrowserShellSource('src/shared/profiles/channels.ts')
@@ -326,7 +326,7 @@ test('Sol exposes multi-browser import IPC while keeping Chrome compatibility', 
   assert.match(dialog, /brave-logo\.png/)
   assert.match(dialog, /firefox-logo\.png/)
   assert.match(dialog, /iconSize/)
-  assert.match(dialog, /targetAppName: 'Sol'/)
+  assert.match(dialog, /targetAppName: 'Radius'/)
   assert.match(dialog, /importItems:/)
   assert.match(createOrImportProfile, /sourceBrowser: options\.sourceBrowser/)
   assert.doesNotMatch(createOrImportProfile, /input\.targetProfileId/)

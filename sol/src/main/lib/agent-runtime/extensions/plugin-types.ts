@@ -19,7 +19,7 @@ export type AgentHarnessCapability =
   | 'browser.dynamic-tools'
   | 'permissions.sol-ui'
   /**
-   * The harness can block on user questions rendered by Sol's question
+   * The harness can block on user questions rendered by Radius's question
    * card. Helpers for emitting/answering these prompts live in
    * `@main/lib/agent-runtime/user-questions.ts`.
    */

@@ -67,7 +67,7 @@ export function resolveCwdForChat(chatId: string, chatTitle?: string): string {
     return map[chatId]
   }
 
-  const baseRoot = join(homedir(), 'Documents', 'Sol')
+  const baseRoot = join(homedir(), 'Documents', 'Radius')
   const slug = slugify(chatTitle || chatId)
   let candidate = join(baseRoot, `${todayStamp()}-${slug}`)
   if (existsSync(candidate) && map[chatId] !== candidate) {

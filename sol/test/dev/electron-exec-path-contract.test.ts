@@ -12,7 +12,7 @@ const devElectronCliArgsPath = join(solRoot, 'scripts/resolve-dev-electron-cli-a
 const devElectronViteRunnerPath = join(solRoot, 'scripts/run-electron-vite-dev.cjs')
 const devUserDataDirPath = join(solRoot, 'scripts/resolve-dev-user-data-dir.cjs')
 
-test('Sol dev forces electron-vite to use the Sol Electron fork alias', async () => {
+test('Radius dev forces electron-vite to use the Radius Electron fork alias', async () => {
   const packageJson = JSON.parse(
     await readFile(join(solRoot, 'package.json'), 'utf8'),
   ) as { scripts?: Record<string, string> }
@@ -37,13 +37,13 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
   )
   assert.match(
     devScript,
-    /ELECTRON_OS_CRYPT_APP_NAME="\$\{ELECTRON_OS_CRYPT_APP_NAME:-Sol Dev\}"/,
-    'direct Sol dev launches should use the dev-only macOS OSCrypt identity',
+    /ELECTRON_OS_CRYPT_APP_NAME="\$\{ELECTRON_OS_CRYPT_APP_NAME:-Radius Dev\}"/,
+    'direct Radius dev launches should use the dev-only macOS OSCrypt identity',
   )
   assert.match(
     devScript,
     /run-electron-vite-dev\.cjs/,
-    'direct Sol dev launches should use the wrapper that forwards Electron CLI args after --',
+    'direct Radius dev launches should use the wrapper that forwards Electron CLI args after --',
   )
   assert.match(
     devRunner,
@@ -58,17 +58,17 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
   assert.match(
     devScript,
     /resolve-dev-user-data-dir\.cjs/,
-    'direct Sol dev launches should use an isolated dev user data directory',
+    'direct Radius dev launches should use an isolated dev user data directory',
   )
   assert.doesNotMatch(
     devScript,
     /SOL_SECURE_JSON_STORE_ALLOW_PLAINTEXT_FALLBACK/,
-    'direct Sol dev launches should not expose a plaintext secure-store write fallback',
+    'direct Radius dev launches should not expose a plaintext secure-store write fallback',
   )
   assert.doesNotMatch(
     devScript,
     /unset [^;']*ELECTRON_EXEC_PATH/,
-    'the dev script should not clear the Sol-local Electron executable override',
+    'the dev script should not clear the Radius-local Electron executable override',
   )
 
   const resolved = execFileSync(
@@ -80,22 +80,22 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
   assert.match(
     resolved,
     /@sandbox-technologies[+/]electron/,
-    'Sol-local electron alias should resolve to @sandbox-technologies/electron',
+    'Radius-local electron alias should resolve to @sandbox-technologies/electron',
   )
   assert.match(
     makefile,
-    /ELECTRON_OS_CRYPT_APP_NAME="Sol Dev"/,
+    /ELECTRON_OS_CRYPT_APP_NAME="Radius Dev"/,
     'local Electron.app launches should use a dev-only macOS OSCrypt Keychain identity',
   )
   assert.doesNotMatch(
     makefile,
     /node scripts\/resolve-dev-electron-cli-args\.cjs/,
-    'make dev should let the Sol dev runner forward Electron args after --',
+    'make dev should let the Radius dev runner forward Electron args after --',
   )
   assert.match(
     makefile,
     /BROWSER_SHELL_USER_DATA_DIR="\$\$BROWSER_SHELL_USER_DATA_DIR"/,
-    'make dev should pass an isolated dev user data directory to Sol',
+    'make dev should pass an isolated dev user data directory to Radius',
   )
   assert.match(
     makefile,
@@ -110,22 +110,22 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
   assert.match(
     builderConfig,
     /helperBundleId: com\.inspector\.solbrowser\.helper/,
-    'packaged helpers should use stable Sol bundle identifiers for macOS trust decisions',
+    'packaged helpers should use stable Radius bundle identifiers for macOS trust decisions',
   )
   assert.match(
     builderConfig,
     /ELECTRON_OS_CRYPT_APP_NAME: "Sol"/,
-    'packaged launches should pin Chromium OSCrypt to the Sol keychain identity',
+    'packaged launches should preserve the legacy Chromium OSCrypt keychain identity',
   )
   assert.match(
     electronBrowserMainParts,
     /trimmed_env_app_name == kSolOSCryptAppName[\s\S]*bundle_app_name == kSolOSCryptAppName[\s\S]*return kSolOSCryptAppName[\s\S]*return kSolDevOSCryptAppName/,
-    'the Electron fork should only honor the production Sol OSCrypt identity for a bundled Sol.app',
+    'the Electron fork should only honor the legacy production OSCrypt identity for a bundled Radius.app',
   )
   assert.match(
     electronBrowserMainParts,
     /fallback_app_name == kSolOSCryptAppName\)[\s\S]*return kSolDevOSCryptAppName/,
-    'unbranded local Electron.app launches should not fall back to the production Sol Keychain item',
+    'unbranded local Electron.app launches should not fall back to the production Radius Keychain item',
   )
   assert.match(
     browserProcessImpl,
@@ -206,11 +206,11 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
   )
   assert.match(devUserDataDir, /slot7/, 'dev user data should be slot-scoped')
   if (process.platform === 'darwin') {
-    assert.match(devUserDataDir, /Application Support[/\\]Sol Dev/, 'macOS dev user data should live under Sol Dev')
+    assert.match(devUserDataDir, /Application Support[/\\]Radius Dev/, 'macOS dev user data should live under Radius Dev')
   }
 })
 
-test('Sol omnibox search metadata does not access macOS Safe Storage', async () => {
+test('Radius omnibox search metadata does not access macOS Safe Storage', async () => {
   const electronChromiumRoot = join(solRoot, '..', 'electron-dev', 'src')
   const electronForkRoot = join(electronChromiumRoot, 'electron')
   const [
@@ -269,7 +269,7 @@ test('Sol omnibox search metadata does not access macOS Safe Storage', async () 
   )
 })
 
-test('Sol repairs corrupted built-in native search engine rows before omnibox use', async () => {
+test('Radius repairs corrupted built-in native search engine rows before omnibox use', async () => {
   const electronForkRoot = join(solRoot, '..', 'electron-dev', 'src', 'electron')
   const searchEngineService = await readFile(
     join(electronForkRoot, 'shell/browser/search/electron_search_engine_service.cc'),
@@ -293,7 +293,7 @@ test('Sol repairs corrupted built-in native search engine rows before omnibox us
   )
 })
 
-test('Sol dev can opt into a local Electron fork executable', () => {
+test('Radius dev can opt into a local Electron fork executable', () => {
   const tempDir = mkdtempSync(join(tmpdir(), 'sol-electron-exec-path-'))
   try {
     const fakeElectron = join(tempDir, 'Electron')

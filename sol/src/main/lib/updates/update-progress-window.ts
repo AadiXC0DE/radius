@@ -77,7 +77,7 @@ function getSolAppIconImage(): NativeImage | null {
     join(appPath, 'src/renderer/assets/brand/app-icon.png'),
     join(appPath, '../packages/brand/src/assets/icons/app-icon.png'),
     join(resourcesPath, 'sol-prod.icns'),
-    join(resourcesPath, 'Sol.icns'),
+    join(resourcesPath, 'Radius.icns'),
     join(resourcesPath, 'icon.icns'),
   ]
 
@@ -102,9 +102,9 @@ function statusTitle(state: BrowserShellUpdateState): string {
 }
 
 function statusDetail(state: BrowserShellUpdateState): string {
-  if (state.status === 'installing') return 'Sol will restart when the update is ready.'
+  if (state.status === 'installing') return 'Radius will restart when the update is ready.'
   if (state.version) return `Version ${state.version}`
-  return 'Getting the latest Sol build.'
+  return 'Getting the latest Radius build.'
 }
 
 function toWindowPayload(state: BrowserShellUpdateState) {
@@ -147,7 +147,7 @@ function createProgressWindow(parent: BrowserWindow): BrowserWindow {
     fullscreenable: false,
     focusable: true,
     skipTaskbar: true,
-    title: 'Sol Updater',
+    title: 'Radius Updater',
     hasShadow: true,
     ...(icon ? { icon } : {}),
     webPreferences: {
@@ -380,7 +380,7 @@ function updateProgressWindowHtml(): string {
         <div class="track" id="track">
           <div class="bar" id="bar"></div>
         </div>
-        <div class="detail" id="detail">Getting the latest Sol build.</div>
+        <div class="detail" id="detail">Getting the latest Radius build.</div>
       </div>
     </section>
     <script>

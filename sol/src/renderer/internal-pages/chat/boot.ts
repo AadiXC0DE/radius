@@ -1,6 +1,6 @@
 /**
  * Chat surface boot entry — the only JavaScript on the critical
- * first-paint path of the Sol newtab (the sol-core chat surface).
+ * first-paint path of the Radius newtab (the sol-core chat surface).
  *
  * Responsibilities, in order:
  *   1. Pull in the page stylesheet (extracted to CSS at build time, so it

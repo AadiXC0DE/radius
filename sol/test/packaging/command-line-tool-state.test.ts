@@ -7,7 +7,7 @@ import {
 } from '../../src/main/features/cli/command-line-tool-state.ts'
 
 const installPath = '/usr/local/bin/sol'
-const target = '/Applications/Sol.app/Contents/Resources/cli/sol'
+const target = '/Applications/Radius.app/Contents/Resources/cli/sol'
 
 test('classifies absent and current app launchers', () => {
   assert.deepEqual(classifySolCommandInstall({ entry: { kind: 'missing' }, installPath, target }), {
@@ -27,9 +27,9 @@ test('classifies absent and current app launchers', () => {
   })
 })
 
-test('classifies stale Sol links as repairable and foreign commands as conflicts', () => {
-  const stale = '/Applications/Sol Preview.app/Contents/Resources/cli/sol'
-  const relativeStale = '../../../Applications/Sol Preview.app/Contents/Resources/cli/sol'
+test('classifies stale Radius links as repairable and foreign commands as conflicts', () => {
+  const stale = '/Applications/Radius Preview.app/Contents/Resources/cli/sol'
+  const relativeStale = '../../../Applications/Radius Preview.app/Contents/Resources/cli/sol'
   assert.deepEqual(classifySolCommandInstall({
     entry: { kind: 'symlink', target: stale, linkTarget: relativeStale },
     installPath,

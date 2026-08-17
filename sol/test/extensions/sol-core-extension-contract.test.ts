@@ -217,11 +217,11 @@ function installFakeBrowserShell(value: unknown): () => void {
   }
 }
 
-test('Sol core extension manifest declares stable identity and surface metadata', () => {
+test('Radius core extension manifest declares stable identity and surface metadata', () => {
   const manifest = createSolCoreSurfaceManifest()
 
   assert.equal(SOL_CORE_EXTENSION_ID, 'ipfpagldkkhnhogkiickbhfhealnoimd')
-  assert.equal(SOL_CORE_EXTENSION_NAME, 'Sol Core')
+  assert.equal(SOL_CORE_EXTENSION_NAME, 'Radius Core')
   assert.equal(SOL_CORE_EXTENSION_KIND, 'first-party-sol-core')
   assert.match(SOL_CORE_EXTENSION_PUBLIC_KEY, /^MIIBIjANBgkqh/)
   assert.deepEqual(
@@ -264,7 +264,7 @@ test('Sol core extension manifest declares stable identity and surface metadata'
   assert.doesNotMatch(solCoreSurfacesSource, /"sol\.downloads"/)
 })
 
-test('Sol Core surface bridge scripts live beside the surface manifest', () => {
+test('Radius Core surface bridge scripts live beside the surface manifest', () => {
   assert.match(solCoreThemeBootstrapSource, /sol:internal-page:appearance:v1/)
   assert.match(solCoreThemeBootstrapSource, /__solPersistInternalPageAppearance/)
   assert.match(solCoreContentViewBridgeSource, /electron-contentview-page-config/)
@@ -283,7 +283,7 @@ test('Sol Core surface bridge scripts live beside the surface manifest', () => {
   assert.match(solCoreContentViewPreloadSource, /ipcRendererRef\.sendToHost\(CHANNEL, payload\)/)
 })
 
-test('Sol core extension is built after internal pages and unpacked for packaged runtime', () => {
+test('Radius core extension is built after internal pages and unpacked for packaged runtime', () => {
   assert.match(packageJsonSource, /"build:sol-core-extension": "node \.\/scripts\/build-sol-core-extension\.cjs"/)
   assert.match(packageJsonSource, /"build:sol-webui-resources": "node \.\/scripts\/build-sol-webui-resources\.cjs"/)
   assert.match(packageJsonSource, /build:internal-pages && pnpm build:sol-webui-resources && pnpm build:sol-core-extension/)
@@ -298,7 +298,7 @@ test('Sol core extension is built after internal pages and unpacked for packaged
   assert.match(solWebUiResourceLoaderSource, /registerResourceBundleManifest/)
 })
 
-test('Sol WebUI resource generator scaffolds native internal-page shells', () => {
+test('Radius WebUI resource generator scaffolds native internal-page shells', () => {
   assert.match(packageJsonSource, /"define:sol-webui-resource": "node \.\/scripts\/define-sol-webui-resource\.cjs"/)
   assert.match(webUiResourceDefineScriptSource, /--create-page/)
   assert.match(webUiResourceDefineScriptSource, /--scaffold-page/)
@@ -308,12 +308,12 @@ test('Sol WebUI resource generator scaffolds native internal-page shells', () =>
   assert.match(webUiResourceDefineScriptSource, /pnpm build:internal-pages && pnpm check:sol-webui-resources/)
 })
 
-test('Sol core extension pages compile shared renderer surface utilities', () => {
+test('Radius core extension pages compile shared renderer surface utilities', () => {
   assert.match(browserShellStylesSource, /@source '\.\.\/\.\.\/\*\*\/\*\.\{ts,tsx\}'/)
   assert.match(browserShellStylesSource, /@source '\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/packages\/chat-ui\/src\/\*\*\/\*\.\{ts,tsx\}'/)
 })
 
-test('startup loads Sol core before user extensions', () => {
+test('startup loads Radius core before user extensions', () => {
   assert.match(mainSource, /await registerSolWebUiResourceBundlesForProfiles\(profileRegistry\.listProfiles\(\)\)/)
   assert.match(mainSource, /await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)/)
   assert.match(
@@ -404,7 +404,7 @@ test('sol.json parser builds extension surface URLs with query and hash', () => 
   )
 })
 
-test('Sol core surface registry includes first-party tab surfaces', () => {
+test('Radius core surface registry includes first-party tab surfaces', () => {
   assert.equal(isSolCoreSurfaceName('chat'), true)
   assert.equal(isSolCoreSurfaceName('newtab'), true)
   assert.equal(isSolCoreSurfaceName('terminal'), true)
@@ -428,7 +428,7 @@ test('Sol core surface registry includes first-party tab surfaces', () => {
   assert.equal(buildSolCoreSurfaceUrl('downloads'), null)
 })
 
-test('Sol core surface URLs round-trip chat, terminal, diffs, and project settings payloads', () => {
+test('Radius core surface URLs round-trip chat, terminal, diffs, and project settings payloads', () => {
   const chatUrl = buildSolCoreChatPageUrl('chat:abc')
   assert.equal(
     chatUrl,
@@ -554,7 +554,7 @@ test('project git diff URLs can carry fallback last-turn files', () => {
   })
 })
 
-test('Sol core surface instance metadata records host-owned surface authority', () => {
+test('Radius core surface instance metadata records host-owned surface authority', () => {
   const url = buildSolCoreProjectGitDiffPageUrl({
     projectPath: '/repo/app',
     projectLabel: 'App',
@@ -597,7 +597,7 @@ test('Sol core surface instance metadata records host-owned surface authority', 
   })
 })
 
-test('Sol Core API paths are scoped to their first-party surface', () => {
+test('Radius Core API paths are scoped to their first-party surface', () => {
   assert.match(solCoreHostApiCapabilitiesSource, /@shared\/sol-core-surfaces\/capabilities/)
   assert.match(solCoreSurfaceCapabilitiesSource, /capabilities\.json/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"runtime\.getContext"/)
@@ -834,7 +834,7 @@ test('Corona fs host paths delegate to the browser shell file APIs', async () =>
   }
 })
 
-test('Sol Core surface host API bridge waits for extension contentview readiness', () => {
+test('Radius Core surface host API bridge waits for extension contentview readiness', () => {
   assert.match(solCoreHostApiBridgeSource, /attachSolCoreSurfaceHostApiBridgeHandlers/)
   assert.match(solCoreHostApiBridgeSource, /BRIDGE_ATTACH_ATTEMPTS = 40/)
   assert.match(solCoreHostApiBridgeSource, /waitForSolCoreSurfaceHostApiBridge/)
@@ -857,7 +857,7 @@ test('Sol Core surface host API bridge waits for extension contentview readiness
   assert.doesNotMatch(chatInternalPageBridgeSource, /host\.defaultInferenceProvider/)
 })
 
-test('Sol Core surface host API bridge refreshes internal-page info for an already-loaded Sol Core URL', () => {
+test('Radius Core surface host API bridge refreshes internal-page info for an already-loaded Radius Core URL', () => {
   const { wc, getRefreshCount } = createFakeSolCoreWebContents(
     buildSolCoreExtensionSurfaceUrl('diffs', {
       query: { projectPath: '/repo/app' },
@@ -869,7 +869,7 @@ test('Sol Core surface host API bridge refreshes internal-page info for an alrea
   cleanup()
 })
 
-test('Sol Core surface host API bridge delegates generic lifecycle plumbing to Electron platform APIs', async () => {
+test('Radius Core surface host API bridge delegates generic lifecycle plumbing to Electron platform APIs', async () => {
   const { wc, getRefreshCount } = createFakeSolCoreWebContents(
     buildSolCoreExtensionSurfaceUrl('diffs', {
       query: { projectPath: '/repo/app' },
@@ -945,7 +945,7 @@ test('Sol Core surface host API bridge delegates generic lifecycle plumbing to E
   assert.equal(platformCleanupCalled, true)
 })
 
-test('Sol Core surface platform API authorizes against the live URL when page info is stale', async () => {
+test('Radius Core surface platform API authorizes against the live URL when page info is stale', async () => {
   const diffsUrl = buildSolCoreExtensionSurfaceUrl('diffs') ?? ''
   const chatUrl = buildSolCoreExtensionSurfaceUrl('chat') ?? ''
   assert.ok(diffsUrl)
@@ -989,7 +989,7 @@ test('Sol Core surface platform API authorizes against the live URL when page in
   cleanup()
 })
 
-test('Sol Core surface host API bridge recognizes restored Diffs display aliases', async () => {
+test('Radius Core surface host API bridge recognizes restored Diffs display aliases', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {
@@ -1050,7 +1050,7 @@ test('Sol Core surface host API bridge recognizes restored Diffs display aliases
   }
 })
 
-test('Sol Core surface host API bridge answers in-flight restore requests after URL transitions', async () => {
+test('Radius Core surface host API bridge answers in-flight restore requests after URL transitions', async () => {
   let resolveStatus: ((value: unknown) => void) | null = null
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
@@ -1118,7 +1118,7 @@ test('Sol Core surface host API bridge answers in-flight restore requests after 
   }
 })
 
-test('Sol Core surface host API bridge handles raw IPC requests for the active surface', async () => {
+test('Radius Core surface host API bridge handles raw IPC requests for the active surface', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {
@@ -1174,7 +1174,7 @@ test('Sol Core surface host API bridge handles raw IPC requests for the active s
   }
 })
 
-test('Sol Core surface host API bridge authorizes restore requests from host-owned metadata while wc url is stale', async () => {
+test('Radius Core surface host API bridge authorizes restore requests from host-owned metadata while wc url is stale', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {
@@ -1232,7 +1232,7 @@ test('Sol Core surface host API bridge authorizes restore requests from host-own
   }
 })
 
-test('Sol Core surface host API bridge authorizes raw restore requests from page info while wc url is stale', async () => {
+test('Radius Core surface host API bridge authorizes raw restore requests from page info while wc url is stale', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {
@@ -1290,7 +1290,7 @@ test('Sol Core surface host API bridge authorizes raw restore requests from page
   }
 })
 
-test('Sol Core surface host API bridge rejects privileged paths from chat', async () => {
+test('Radius Core surface host API bridge rejects privileged paths from chat', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {
@@ -1344,7 +1344,7 @@ test('Sol Core surface host API bridge rejects privileged paths from chat', asyn
   }
 })
 
-test('Sol Core surface host API bridge forwards skill requests from chat', async () => {
+test('Radius Core surface host API bridge forwards skill requests from chat', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {},
@@ -1429,7 +1429,7 @@ test('Sol Core surface host API bridge forwards skill requests from chat', async
   }
 })
 
-test('Sol Core chat APIs use the host-bound conversation when the page URL is bare', async () => {
+test('Radius Core chat APIs use the host-bound conversation when the page URL is bare', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {},
@@ -1483,7 +1483,7 @@ test('Sol Core chat APIs use the host-bound conversation when the page URL is ba
   }
 })
 
-test('Sol Core surface host API bridge unsubscribes terminal events from raw IPC', async () => {
+test('Radius Core surface host API bridge unsubscribes terminal events from raw IPC', async () => {
   let terminalListener: ((payload: unknown) => void) | null = null
   let unsubscribeCount = 0
   const restoreWindow = installFakeBrowserShell({
@@ -1554,7 +1554,7 @@ test('Sol Core surface host API bridge unsubscribes terminal events from raw IPC
   }
 })
 
-test('Sol Core surface host API bridge keeps page-authorized terminal subscriptions alive under a chat host URL', async () => {
+test('Radius Core surface host API bridge keeps page-authorized terminal subscriptions alive under a chat host URL', async () => {
   let terminalListener: ((payload: unknown) => void) | null = null
   let unsubscribeCount = 0
   const restoreWindow = installFakeBrowserShell({
@@ -1641,7 +1641,7 @@ test('Sol Core surface host API bridge keeps page-authorized terminal subscripti
   }
 })
 
-test('Sol Core display aliases still render the extension-owned contentview', () => {
+test('Radius Core display aliases still render the extension-owned contentview', () => {
   assert.match(browserCellContentSource, /\{webContents \? \(/)
   assert.match(browserCellContentSource, /<ContentViewportPane/)
   assert.doesNotMatch(browserCellContentSource, /StartChatSplitSurface/)

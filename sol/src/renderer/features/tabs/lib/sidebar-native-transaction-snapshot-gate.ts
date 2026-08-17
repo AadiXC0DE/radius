@@ -27,7 +27,7 @@ export function sidebarNativeTransactionSnapshotsEquivalent(
 }
 
 /**
- * Holds only snapshots emitted for a Sol-authored sidebar transaction while
+ * Holds only snapshots emitted for a Radius-authored sidebar transaction while
  * that transaction still owns the drag preview. The transaction reply remains
  * the commit fence; unrelated native events continue through normal revision
  * reconciliation.

@@ -74,7 +74,7 @@ test('native stream returns a compact create ack before the deferred canonical n
   )
 })
 
-test('Sol create ack projection is incremental and the observer echo only converges revisions', () => {
+test('Radius create ack projection is incremental and the observer echo only converges revisions', () => {
   const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const ack = sliceBetween(
     runtime,
@@ -236,7 +236,7 @@ test('blank newtab focus uses one durable intent instead of retry timers', () =>
 
 })
 
-test('Cmd+W uses a compact native acknowledgement and one Sol close delta', () => {
+test('Cmd+W uses a compact native acknowledgement and one Radius close delta', () => {
   const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const close = sliceBetween(
     runtime,

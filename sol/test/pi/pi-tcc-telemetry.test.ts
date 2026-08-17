@@ -87,7 +87,7 @@ test('Pi TCC telemetry metadata identifies live agent harness dev runs', () => {
   })
 })
 
-test('Pi TCC telemetry metadata identifies ordinary Sol Pi chat runs', () => {
+test('Pi TCC telemetry metadata identifies ordinary Radius Pi chat runs', () => {
   assert.deepEqual(buildPiTccTelemetryMetadata({ TCC_API_KEY: 'tcc_key_test-key' }), {
     'tcc.agent': 'sol-browser-pi',
     product: 'sol',

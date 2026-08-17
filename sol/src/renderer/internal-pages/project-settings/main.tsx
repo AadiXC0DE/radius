@@ -342,7 +342,7 @@ function GitSection({
 
   return (
     <>
-      <SettingsSectionHeader description="Configure how Sol creates and manages project worktrees." />
+      <SettingsSectionHeader description="Configure how Radius creates and manages project worktrees." />
       <div className="project-settings__card project-settings__settings-card">
         <SettingRow
           title="Branch new worktrees from"

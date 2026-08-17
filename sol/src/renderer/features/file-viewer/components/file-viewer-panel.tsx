@@ -674,7 +674,7 @@ const FileViewerMedia = React.memo(function FileViewerMedia({
     return (
       <FileViewerStatusMessage
         title="Unable to preview file"
-        subtitle={`Sol could not decode ${fileName} as ${response.mimeType}.`}
+        subtitle={`Radius could not decode ${fileName} as ${response.mimeType}.`}
       />
     )
   }

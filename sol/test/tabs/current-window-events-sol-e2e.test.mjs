@@ -336,7 +336,7 @@ async function seedAuthenticatedSolProfile(userDataDir, label) {
         user: {
           id: `user_${label}`,
           email: `${label}@example.test`,
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -398,7 +398,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort, extensionPath
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify(earlySchemes),
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -471,7 +471,7 @@ async function waitForCurrentWindowBridge(hostClient) {
     if (ready) return
     await sleep(250)
   }
-  throw new Error('Sol current-window bridge did not become ready')
+  throw new Error('Radius current-window bridge did not become ready')
 }
 
 function currentWindowSmokeScript(extensionHarnessUrl) {
@@ -783,7 +783,7 @@ function currentWindowSmokeScript(extensionHarnessUrl) {
             return extensionTabsBefore.find((tab) => tab.index === targetIndex)?.id ?? null
           })
           if (expectedExtensionTabIds.some((id) => !Number.isInteger(id))) {
-            fail('extension highlight setup could not map Sol tab indices to extension tab ids', {
+            fail('extension highlight setup could not map Radius tab indices to extension tab ids', {
               extensionTabsBefore,
               snapshot,
               targetIds,
@@ -1154,15 +1154,15 @@ function currentWindowSmokeScript(extensionHarnessUrl) {
 
 function liveRestoreClosedBehindSplitSmokeScript() {
   const oldUrl = `data:text/html,${encodeURIComponent(`
-    <!doctype html><title>Sol closed tab behind split</title>
+    <!doctype html><title>Radius closed tab behind split</title>
     <body style="margin:0;background:#171717;color:#ffef00"><h1>OLD CLOSED TAB</h1></body>
   `)}`
   const leftUrl = `data:text/html,${encodeURIComponent(`
-    <!doctype html><title>Sol left split</title>
+    <!doctype html><title>Radius left split</title>
     <body style="margin:0;background:#d2f5ff"><h1>LEFT SPLIT</h1></body>
   `)}`
   const rightUrl = `data:text/html,${encodeURIComponent(`
-    <!doctype html><title>Sol right split</title>
+    <!doctype html><title>Radius right split</title>
     <body style="margin:0;background:#ffebf0"><h1>RIGHT SPLIT</h1></body>
   `)}`
 
@@ -1222,7 +1222,7 @@ function liveRestoreClosedBehindSplitSmokeScript() {
 
 function consecutiveRightSplitsSmokeScript() {
   const firstUrl = `data:text/html,${encodeURIComponent(`
-    <!doctype html><title>Sol split first</title>
+    <!doctype html><title>Radius split first</title>
     <style>html,body{margin:0;width:100%;height:100%;background:rgb(210,20,80);color:white}</style>
     <h1 id="paint-marker">FIRST PANE PAINT MARKER</h1>
   `)}`
@@ -2159,7 +2159,7 @@ function pinnedNewTabShortcutSmokeScript() {
 }
 
 if (process.platform !== 'darwin') {
-  test('Sol current-window events stay fresh and ordered across webContents tab mutations', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('Radius current-window events stay fresh and ordered across webContents tab mutations', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
   test('Cmd+T from a pinned tab publishes every new tab to the sidebar immediately', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
@@ -2179,7 +2179,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2214,7 +2214,7 @@ if (process.platform !== 'darwin') {
       )
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2223,7 +2223,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol current-window events stay fresh and ordered across webContents tab mutations', { timeout: 300_000 }, async () => {
+  test('Radius current-window events stay fresh and ordered across webContents tab mutations', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-current-window-events-e2e-'))
     const extensionPath = await createChromeTabsHighlightExtension(userDataDir)
@@ -2242,7 +2242,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2254,7 +2254,7 @@ if (process.platform !== 'darwin') {
       assert.equal(result.finalSnapshot.validation.valid, true, 'native tab model should remain valid')
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2263,7 +2263,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol preserves three panes across consecutive right splits', { timeout: 300_000 }, async () => {
+  test('Radius preserves three panes across consecutive right splits', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-consecutive-right-splits-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'consecutive_right_splits')
@@ -2281,7 +2281,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2311,7 +2311,7 @@ if (process.platform !== 'darwin') {
       }
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2320,7 +2320,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol Cmd+Shift+[/] traverses native slots and restores split focus during bursts', { timeout: 300_000 }, async () => {
+  test('Radius Cmd+Shift+[/] traverses native slots and restores split focus during bursts', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-adjacent-slot-shortcuts-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'adjacent_slot_shortcuts')
@@ -2338,7 +2338,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2359,7 +2359,7 @@ if (process.platform !== 'darwin') {
       assert.equal(result.parity.valid, true)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2368,7 +2368,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol switches a reused content viewport with one atomic native replacement', { timeout: 300_000 }, async () => {
+  test('Radius switches a reused content viewport with one atomic native replacement', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-tab-switch-viewport-handoff-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'tab_switch_viewport_handoff')
@@ -2386,7 +2386,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2410,7 +2410,7 @@ if (process.platform !== 'darwin') {
       assert.equal(result.parity.valid, true)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2419,7 +2419,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol paints sidebar tab selection before mouse release without replaying activation', { timeout: 300_000 }, async () => {
+  test('Radius paints sidebar tab selection before mouse release without replaying activation', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-sidebar-selection-presentation-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'sidebar_selection_presentation')
@@ -2437,7 +2437,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2483,7 +2483,7 @@ if (process.platform !== 'darwin') {
       assert.deepEqual(settled.transitionEvents, [], JSON.stringify(settled))
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2492,7 +2492,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol restores, rematerializes, inserts into, and reorders native tab groups', { timeout: 300_000 }, async () => {
+  test('Radius restores, rematerializes, inserts into, and reorders native tab groups', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-tab-group-lifecycle-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'tab_group_lifecycle')
@@ -2510,7 +2510,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2548,7 +2548,7 @@ if (process.platform !== 'darwin') {
       assert.doesNotMatch(output.stderr, /cannot add tab to group without a native tab group/)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2557,7 +2557,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol preserves ordinary and project group topology across close permutations', { timeout: 300_000 }, async () => {
+  test('Radius preserves ordinary and project group topology across close permutations', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-tab-group-close-permutations-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'tab_group_close_permutations')
@@ -2575,7 +2575,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2636,7 +2636,7 @@ if (process.platform !== 'darwin') {
       assert.doesNotMatch(output.stderr, /native tab model validation failed/)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2645,7 +2645,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol keeps an attached project chat grouped when a newly added project tab is ungrouped', { timeout: 300_000 }, async () => {
+  test('Radius keeps an attached project chat grouped when a newly added project tab is ungrouped', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-attached-project-group-ungroup-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'attached_project_group_ungroup')
@@ -2663,7 +2663,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2799,7 +2799,7 @@ if (process.platform !== 'darwin') {
       )
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2808,7 +2808,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol closes a newly added project tab without creating an ungrouped replacement', { timeout: 300_000 }, async () => {
+  test('Radius closes a newly added project tab without creating an ungrouped replacement', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-close-added-project-tab-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'close_added_project_tab')
@@ -2826,7 +2826,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2865,7 +2865,7 @@ if (process.platform !== 'darwin') {
       )
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2874,7 +2874,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol detaches a live-restorable closed tab behind an active split', { timeout: 300_000 }, async () => {
+  test('Radius detaches a live-restorable closed tab behind an active split', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-closed-behind-split-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'closed_behind_split')
@@ -2892,7 +2892,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2907,7 +2907,7 @@ if (process.platform !== 'darwin') {
       assert.equal(result.afterRestoreValidation.valid, true)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -2916,7 +2916,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Sol keeps Read Anything disabled in product chrome', { timeout: 300_000 }, async () => {
+  test('Radius keeps Read Anything disabled in product chrome', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-read-anything-disabled-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'read_anything_disabled')
@@ -2934,7 +2934,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -2946,7 +2946,7 @@ if (process.platform !== 'darwin') {
       assert.equal(result.panelPresent, false)
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -3085,9 +3085,9 @@ function workspaceModelRestoreParityScript() {
 }
 
 if (process.platform !== 'darwin') {
-  test('Sol workspace model parity settles clean across tab mutations', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('Radius workspace model parity settles clean across tab mutations', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('Sol workspace model parity settles clean across tab mutations', { timeout: 300_000 }, async () => {
+  test('Radius workspace model parity settles clean across tab mutations', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-workspace-parity-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'workspace_parity')
@@ -3105,7 +3105,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -3138,7 +3138,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${restartVitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol restarted host target',
+        'Radius restarted host target',
       )
       hostClient = new CdpClient(restartTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -3155,7 +3155,7 @@ if (process.platform !== 'darwin') {
       )
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()
@@ -3251,9 +3251,9 @@ function crossGroupMoveMembershipScript() {
 }
 
 if (process.platform !== 'darwin') {
-  test('Sol keeps source group membership when moving one tab to another project group', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('Radius keeps source group membership when moving one tab to another project group', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('Sol keeps source group membership when moving one tab to another project group', { timeout: 300_000 }, async () => {
+  test('Radius keeps source group membership when moving one tab to another project group', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-cross-group-move-e2e-'))
     await seedAuthenticatedSolProfile(userDataDir, 'cross_group_move')
@@ -3271,7 +3271,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
@@ -3347,7 +3347,7 @@ if (process.platform !== 'darwin') {
       )
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-8_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-8_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-8_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-8_000)}`
       throw error
     } finally {
       hostClient?.close()

@@ -274,7 +274,7 @@ async function seedAuthenticatedSolProfile(userDataDir, label) {
         user: {
           id: `user_${label}`,
           email: `${label}@example.test`,
-          firstName: 'Sol',
+          firstName: 'Radius',
           lastName: 'E2E',
         },
         sessionId,
@@ -302,7 +302,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       `--log-file=${debugLogPath}`,
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -368,7 +368,7 @@ async function waitForBridge(hostClient) {
     if (ready) return
     await sleep(250)
   }
-  throw new Error('Sol test bridge did not become ready')
+  throw new Error('Radius test bridge did not become ready')
 }
 
 async function collectPageDiagnostics(hostClient, script, pageTimeoutMs = 5_000) {
@@ -624,9 +624,9 @@ function createGoogleFormLikeServer() {
 }
 
 if (process.platform !== 'darwin') {
-  test('Sol submits a Google Forms-shaped page without crashing', { skip: 'macOS local Electron smoke only' }, () => {})
+  test('Radius submits a Google Forms-shaped page without crashing', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('Sol submits a Google Forms-shaped page without crashing', { timeout: 180_000 }, async () => {
+  test('Radius submits a Google Forms-shaped page without crashing', { timeout: 180_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'sol-google-forms-e2e-'))
     await mkdir(dirname(debugLogPath), { recursive: true })
@@ -650,7 +650,7 @@ if (process.platform !== 'darwin') {
           String(target.url).includes(`localhost:${vitePort}`)
         ),
         APP_READY_TIMEOUT_MS,
-        'Sol host target',
+        'Radius host target',
       )
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForBridge(hostClient)
@@ -727,7 +727,7 @@ if (process.platform !== 'darwin') {
       )
 
       await sleep(2_000)
-      assert.equal(app.child.exitCode, null, 'Sol/Electron process should still be running after form submission')
+      assert.equal(app.child.exitCode, null, 'Radius/Electron process should still be running after form submission')
       assert.match(afterSubmit.href, /\/formResponse$/)
       assert.match(afterSubmit.body, /entry\.1000001=sol\+metrics\+user/)
       assert.match(afterSubmit.body, /entry\.1000002=sol-metrics%40example\.test/)
@@ -737,10 +737,10 @@ if (process.platform !== 'darwin') {
         { awaitPromise: true },
       )
       await sleep(2_000)
-      assert.equal(app.child.exitCode, null, 'Sol/Electron process should still be running after closing the submitted form tab')
+      assert.equal(app.child.exitCode, null, 'Radius/Electron process should still be running after closing the submitted form tab')
     } catch (error) {
       const output = app.output()
-      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+      error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
       throw error
     } finally {
       hostClient?.close()

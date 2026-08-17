@@ -18,7 +18,7 @@
   if (!helper || !panel) return NO;
 
   NSArray<NSString*>* profileNames = NativeArray(DictionaryValue(data, @"profileNames"));
-  NSString* targetAppName = NativeString(DictionaryValue(data, @"targetAppName"), @"Sol");
+  NSString* targetAppName = NativeString(DictionaryValue(data, @"targetAppName"), @"Radius");
   return [helper showOverwriteConfirmationWithProfileNames:profileNames ?: @[]
                                                    inPanel:panel
                                              targetAppName:targetAppName];

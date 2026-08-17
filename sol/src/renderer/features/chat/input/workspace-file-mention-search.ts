@@ -17,7 +17,7 @@ export type WorkspaceFileMentionResult = BrowserShellWorkspaceFileEntry & {
 
 /**
  * Optional harness-owned search adapter. A provider can expose its native
- * file-search semantics here; throwing cleanly falls back to Sol's shared,
+ * file-search semantics here; throwing cleanly falls back to Radius's shared,
  * git-aware enumeration and scorer.
  */
 export interface WorkspaceFileMentionSearchBackend {
@@ -142,7 +142,7 @@ export async function searchWorkspaceFileMentions(options: {
         limit,
       })).slice(0, limit)
     } catch {
-      // Provider-native discovery is an optimization. Sol's shared search is
+      // Provider-native discovery is an optimization. Radius's shared search is
       // always the compatibility baseline for Codex, Cursor, and Claude.
     }
   }

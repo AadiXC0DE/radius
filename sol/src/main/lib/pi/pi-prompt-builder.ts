@@ -260,7 +260,7 @@ function isPromptEligibleBrowserTab(tab: BrowserTabContext | undefined): tab is 
   if (!tab) return false
   const url = tab.url.trim()
   if (!url) return false
-  // Sol pages (chat, terminal, diffs, etc.) are visible browser surfaces too;
+  // Radius pages (chat, terminal, diffs, etc.) are visible browser surfaces too;
   // include them when they are attached/visible. Still ignore empty or
   // browser-shell implementation URLs that do not represent a user-facing page.
   if (/^browser-shell:\/\//i.test(url)) return false
@@ -290,15 +290,15 @@ function requestSurfaceMode(request: BrowserShellChatStartRequest): BrowserShell
 function browserContextIntro(surfaceMode: BrowserShellSurfaceMode | undefined): string {
   switch (surfaceMode) {
     case 'side':
-      return 'You are working inside Sol sidechat, a lightweight chat surface attached to the current browser view.'
+      return 'You are working inside Radius sidechat, a lightweight chat surface attached to the current browser view.'
     case 'btw':
-      return 'You are working inside Sol BTW mode, a lightweight chat surface attached to the current browser view.'
+      return 'You are working inside Radius BTW mode, a lightweight chat surface attached to the current browser view.'
     case 'chat-page':
-      return 'You are working inside a full Sol chat page. Browser context comes from attached pages and the current browser view.'
+      return 'You are working inside a full Radius chat page. Browser context comes from attached pages and the current browser view.'
     case 'newtab':
-      return 'You are working inside Sol newtab chat. Browser context comes from attached pages and the current browser view.'
+      return 'You are working inside Radius newtab chat. Browser context comes from attached pages and the current browser view.'
     default:
-      return 'You are working inside Sol, an AI chat sidebar attached to the current browser view.'
+      return 'You are working inside Radius, an AI chat sidebar attached to the current browser view.'
   }
 }
 
@@ -310,10 +310,10 @@ function buildSurfaceModeContext(request: BrowserShellChatStartRequest): string 
   const surfaceName = surfaceMode === 'btw' ? 'BTW mode' : 'sidechat'
   return [
     `[${label}]`,
-    `This turn was sent from Sol ${surfaceName}, a lightweight surface anchored to the current browser view.`,
+    `This turn was sent from Radius ${surfaceName}, a lightweight surface anchored to the current browser view.`,
     'Treat attached pages as the primary referent for phrases like "this page", "attached page", "what is this", and "here".',
     'Do not choose another open tab as the answer target unless the user explicitly names or mentions it.',
-    'If an attached page is internal to Sol or cannot be inspected, say that clearly when no [Tab Context] content is available for it.',
+    'If an attached page is internal to Radius or cannot be inspected, say that clearly when no [Tab Context] content is available for it.',
   ].join('\n')
 }
 
@@ -358,15 +358,15 @@ function inspectabilityForAttachedPage(page: BrowserPageAttachmentDescriptor): s
       try {
         const parsed = new URL(url)
         if (parsed.hostname === 'chat') {
-          return 'Internal Sol chat page; message transcript appears in [Attached Chat Page Messages] when available.'
+          return 'Internal Radius chat page; message transcript appears in [Attached Chat Page Messages] when available.'
         }
       } catch {
-        // Fall through to the generic Sol-page copy below.
+        // Fall through to the generic Radius-page copy below.
       }
-      return 'Internal Sol page; visible as an attached context target but not directly extractable as web content.'
+      return 'Internal Radius page; visible as an attached context target but not directly extractable as web content.'
     }
     if (protocol === 'browser-shell:') {
-      return 'Sol implementation page; visible as attachment metadata but not a user-facing page to extract.'
+      return 'Radius implementation page; visible as attachment metadata but not a user-facing page to extract.'
     }
     return `Protocol ${protocol || 'unknown'} is not directly extractable as web content.`
   } catch {
@@ -461,7 +461,7 @@ function buildDevServerContext(request: BrowserShellChatStartRequest): string | 
   const statusText = devServerRunning ? 'is running' : 'may be running'
   return [
     '[Dev Server Status]',
-    `A development server ${statusText}${urlText} and is managed by Sol.`,
+    `A development server ${statusText}${urlText} and is managed by Radius.`,
     'Do not start, restart, or build the app unless the user explicitly asks.',
   ].join('\n')
 }
@@ -557,7 +557,7 @@ function buildAttachedChatPageContext(request: BrowserShellChatStartRequest): st
 
   return [
     '[Attached Chat Page Messages]',
-    'These are message transcripts from internal Sol chat pages attached to this turn. Treat them as the primary content for references to an attached chat page.',
+    'These are message transcripts from internal Radius chat pages attached to this turn. Treat them as the primary content for references to an attached chat page.',
     ...snapshots.map((snapshot, index) => {
       return `${index + 1}. ${formatAttachedChatPageMessages(snapshot, modelId)}`
     }),

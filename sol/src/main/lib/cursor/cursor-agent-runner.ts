@@ -275,7 +275,7 @@ function cursorMode(chatMode: BrowserShellChatMode | undefined): 'agent' | 'plan
 /**
  * `autoReview: true` flips the SDK's local approval mode to the
  * classifier-backed allowlist, which rejects unclassified shell commands —
- * the only tool-gating mechanism the headless SDK exposes. Sol's
+ * the only tool-gating mechanism the headless SDK exposes. Radius's
  * auto-approve/bypass modes promise unattended execution, so they must run
  * unrestricted (same mapping codex uses for its `never` approval policy).
  */
@@ -364,7 +364,7 @@ async function createOrResumeCursorAgent(args: {
   const agent = await Agent.create({
     ...commonOptions,
     agentId: `sol-cursor-${randomUUID()}`,
-    name: args.request.chatTitle?.trim() || 'Sol Cursor Agent',
+    name: args.request.chatTitle?.trim() || 'Radius Cursor Agent',
   })
   threadStore.setCursorAgentId(args.request.conversationId, agent.agentId)
   debugHarnessRuntime('cursor-agent:create-agent-success', {
@@ -593,7 +593,7 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
     try {
       active.agent?.close()
     } catch {
-      // Cursor agent cleanup is best-effort after the Sol turn is already closed.
+      // Cursor agent cleanup is best-effort after the Radius turn is already closed.
     }
     debugHarnessRuntime('cursor-agent:run-cleanup', {
       requestId,

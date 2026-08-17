@@ -192,7 +192,7 @@ export interface AgentPlanAction {
 
 /**
  * Provider-neutral review contract attached to a `kind: 'plan'` tool row.
- * The originating harness owns the action semantics and continuation; Sol only
+ * The originating harness owns the action semantics and continuation; Radius only
  * persists, renders, and relays the selected action.
  */
 export interface AgentPlanProposal {

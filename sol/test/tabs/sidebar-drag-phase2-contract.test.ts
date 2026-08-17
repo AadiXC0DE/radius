@@ -100,7 +100,7 @@ test('existing-group sidebar inserts commit through a single JOIN moveTabs op', 
     modelMoveSource,
     /reorderManagerToTabIds\(nextOrder\)[\s\S]*?sidebar-slot\.join-group/,
   )
-  // Sol-authored commits fence their own echoes.
+  // Radius-authored commits fence their own echoes.
   assert.match(
     runtimeMoveSource,
     /flushSync\(\(\) => \{\s*options\.onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction\(outcome\.committedResult\)/,

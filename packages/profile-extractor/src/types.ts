@@ -429,7 +429,7 @@ export type ExtractProfilesOptions = {
    */
   allowKeychainAccess?: boolean
   /**
-   * Optional Safari export archive selected by the user in Sol's Safari import flow.
+   * Optional Safari export archive selected by the user in Radius's Safari import flow.
    * The extractor reads non-secret Bookmarks.html and History.json entries from it.
    */
   safariArchivePath?: string

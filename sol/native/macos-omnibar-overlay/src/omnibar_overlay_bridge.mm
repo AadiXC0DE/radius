@@ -1795,7 +1795,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
                   backing:NSBackingStoreBuffered
                     defer:NO];
   self.panel.delegate = self;
-  self.panel.title = @"Sol Omnibar";
+  self.panel.title = @"Radius Omnibar";
   self.panel.opaque = NO;
   self.panel.backgroundColor = NSColor.clearColor;
   self.panel.hasShadow = NO;

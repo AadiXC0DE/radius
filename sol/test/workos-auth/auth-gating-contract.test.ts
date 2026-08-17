@@ -94,7 +94,7 @@ const websiteDevServerSource = readFileSync(
 )
 const rootMakefileSource = readFileSync(join(process.cwd(), '../Makefile'), 'utf8')
 
-test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', () => {
+test('WorkOS auth state gates the Radius renderer with a branded sign-in screen', () => {
   assert.match(authGateSource, /import \{ GithubOriginalIcon, GoogleOriginalIcon \} from '@devicon\/react'/)
   assert.match(authGateSource, /import \{ ArrowLeft, Eye, EyeOff \} from 'lucide-react'/)
   assert.match(appSource, /import \{ AuthGate \} from '.\/AuthGate'/)
@@ -213,8 +213,8 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(browserShellCssSource, /\.sol-auth-gate__image-canvas \{[\s\S]*width: 100%;[\s\S]*height: 100%;/)
   assert.match(authGateAssetsCssSource, /FKGroteskTrial-Regular\.otf/)
   assert.match(authGateAssetsCssSource, /FKGroteskTrial-Medium\.otf/)
-  assert.match(authGateAssetsCssSource, /--sol-font-display: 'Sol NUX FK Grotesk'/)
-  assert.match(authGateAssetsCssSource, /--sol-font-sans: 'Sol NUX FK Grotesk'/)
+  assert.match(authGateAssetsCssSource, /--sol-font-display: 'Radius NUX FK Grotesk'/)
+  assert.match(authGateAssetsCssSource, /--sol-font-sans: 'Radius NUX FK Grotesk'/)
   assert.doesNotMatch(authGateAssetsCssSource, /Atelia/)
   assert.doesNotMatch(authGateAssetsCssSource, /ocean_waves_auth\.png/)
   assert.doesNotMatch(authGateAssetsCssSource, /wildflower_trail_cliffs\.png/)
@@ -273,7 +273,7 @@ test('WorkOS auth session persists in SecureJsonStore without Electron safeStora
   assert.doesNotMatch(workOSAuthSource, /import Store from 'electron-store'/)
   assert.doesNotMatch(workOSAuthSource, /safeStorage/)
   assert.doesNotMatch(workOSAuthSource, /encryptionKey/)
-  assert.doesNotMatch(workOSAuthSource, /Sol Safe Storage/)
+  assert.doesNotMatch(workOSAuthSource, /Radius Safe Storage/)
 })
 
 test('WorkOS signup errors identify the existing auth provider when possible', () => {
@@ -371,7 +371,7 @@ test('WorkOS native sign-in owns callbacks while ASWebAuthenticationSession is a
 })
 
 test('GitHub OAuth opens the system browser by default so saved Google credentials are available', () => {
-  assert.match(builderConfigSource, /protocols:[\s\S]*name: Sol WorkOS Auth[\s\S]*schemes:[\s\S]*- sol-workos-auth/)
+  assert.match(builderConfigSource, /protocols:[\s\S]*name: Radius WorkOS Auth[\s\S]*schemes:[\s\S]*- sol-workos-auth/)
   assert.doesNotMatch(packageJsonSource, /ensure-workos-auth-dev-protocol/)
   assert.match(workOSMainSource, /type WorkOSAuthLaunchStrategy = 'native-auth-session' \| 'external-browser'/)
   assert.match(workOSMainSource, /provider === 'GitHubOAuth'[\s\S]{0,80}return 'external-browser'/)

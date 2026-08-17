@@ -59,13 +59,13 @@ export interface ClaudeCodePermissionTurn {
 }
 
 export interface ClaudeCodeCanUseToolDeps {
-  /** Sol browser MCP tools are always allowed (they carry their own gating). */
+  /** Radius browser MCP tools are always allowed (they carry their own gating). */
   browserToolNames: ReadonlySet<string>
   /** Read at call time so prompts always track the currently attached turn. */
   getTurn: () => ClaudeCodePermissionTurn | null
   /** Null until the owning session finishes construction. */
   getNormalizer: () => ClaudeCodeCanonicalEventNormalizer | null
-  /** Keep Sol's plan-only tool gate aligned with the SDK's accepted mode. */
+  /** Keep Radius's plan-only tool gate aligned with the SDK's accepted mode. */
   leavePlanMode: (mode: ClaudeCodeImplementationPermissionMode, autoApprove: boolean) => void
   /** Names the asking background agent on subagent prompt cards. */
   getTaskDescription: (agentId: string) => string | undefined
@@ -401,7 +401,7 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
       if (turn?.planMode && !deps.browserToolNames.has(toolName) && toolName !== 'EnterPlanMode') {
         return {
           behavior: 'deny',
-          message: 'Sol is in plan mode. Finish the plan and request approval before making changes.',
+          message: 'Radius is in plan mode. Finish the plan and request approval before making changes.',
         }
       }
       if (deps.browserToolNames.has(toolName) || turn?.autoApprove) {
@@ -449,7 +449,7 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
  * no rows of its own) and attributed to the asking agent. Unlike foreground
  * prompts this one is deadline-bound and fails closed: a pending permission
  * parks the CLI's entire session, and later subagent traffic never resolves the
- * card, so both the timeout and the resolution row are Sol's responsibility.
+ * card, so both the timeout and the resolution row are Radius's responsibility.
  */
 async function promptForSubagent(
   deps: ClaudeCodeCanUseToolDeps,
@@ -512,7 +512,7 @@ async function promptForSubagent(
 }
 
 /**
- * Surface an AskUserQuestion call as Sol's question card and answer the
+ * Surface an AskUserQuestion call as Radius's question card and answer the
  * SDK per its own contract: allow with `answers` merged into the input
  * (question text → chosen label, multi-select comma-joined), or deny
  * whose message carries the user's free-text reply / decline. Subagent

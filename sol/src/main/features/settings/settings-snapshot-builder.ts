@@ -1474,7 +1474,7 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('privacy-data-header', 'Data'),
-            infoRow('share-content-data', 'Share content data to help improve Sol', {
+            infoRow('share-content-data', 'Share content data to help improve Radius', {
               description: 'This data will not be tied to your profile',
               checkboxValue: preferences.shareContentData,
               actionPayload: {
@@ -1607,7 +1607,7 @@ export async function buildNativeSettingsSnapshot(
             }),
             sectionHeader('advanced-extensions-header', 'Extensions'),
             infoRow('disable-extension-newtab-overrides', 'Disable New Tab overrides', {
-              description: 'Ignore extension New Tab Page overrides and keep Sol as the New Tab page.',
+              description: 'Ignore extension New Tab Page overrides and keep Radius as the New Tab page.',
               checkboxValue: preferences.disableExtensionNewtabOverrides,
               actionPayload: {
                 type: 'update-preference',
@@ -1637,8 +1637,8 @@ export async function buildNativeSettingsSnapshot(
                 value: !preferences.hideReasoningEvents,
               },
             }),
-            infoRow('add-co-author-trailer', 'Sol Browser commit attribution', {
-              description: 'Add Sol Browser as a co-author when the agent creates Git commits.',
+            infoRow('add-co-author-trailer', 'Radius Browser commit attribution', {
+              description: 'Add Radius Browser as a co-author when the agent creates Git commits.',
               checkboxValue: preferences.addCoAuthorTrailer,
               actionPayload: {
                 type: 'update-preference',
@@ -1646,8 +1646,8 @@ export async function buildNativeSettingsSnapshot(
                 value: !preferences.addCoAuthorTrailer,
               },
             }),
-            infoRow('share-chat-telemetry', 'Use my chats to improve Sol', {
-              description: 'Share agent chat telemetry to help us improve Sol.',
+            infoRow('share-chat-telemetry', 'Use my chats to improve Radius', {
+              description: 'Share agent chat telemetry to help us improve Radius.',
               checkboxValue: preferences.shareChatTelemetry,
               actionPayload: {
                 type: 'update-preference',
@@ -1675,7 +1675,7 @@ export async function buildNativeSettingsSnapshot(
           title: label,
           toolbarLabel: pane.toolbarLabel,
           toolbarIcon: pane.toolbarIcon,
-          heroTitle: 'Sol',
+          heroTitle: 'Radius',
           rows: [
             sectionHeader('app-header', 'Application'),
             infoRow('app-version', 'Version', {

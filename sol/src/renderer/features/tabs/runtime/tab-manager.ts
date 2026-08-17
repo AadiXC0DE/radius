@@ -961,9 +961,9 @@ function getBrowserDisplayName(): Promise<string> {
       .getExtensionBrowserDisplayName()
       .then((response) => {
         const browserName = String(response?.browserName || '').trim()
-        return browserName || 'Sol'
+        return browserName || 'Radius'
       })
-      .catch(() => 'Sol')
+      .catch(() => 'Radius')
   }
   return browserDisplayNamePromise
 }

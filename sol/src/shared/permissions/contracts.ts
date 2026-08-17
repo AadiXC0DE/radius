@@ -65,7 +65,7 @@ export interface PermissionPopoverRequest {
    */
   anchorRect: { x: number; y: number; width: number; height: number }
   /**
-   * BrowserSurface descriptor emitted by contentview. Sol supplies the
+   * BrowserSurface descriptor emitted by contentview. Radius supplies the
    * concrete anchor rect from its address-bar indicator while preserving the
    * fork-owned owner tab/window identity and lifecycle hints.
    */

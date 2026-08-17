@@ -160,7 +160,7 @@ test('chat URL without an id displays New Chat while routing canonicalizes it', 
   )
 })
 
-test('new chat tab metadata uses the white Sol favicon in dark theme', () => {
+test('new chat tab metadata uses the white Radius favicon in dark theme', () => {
   assert.deepEqual(
     deriveChatTabDisplayMetadata('sol://chat/', {
       ...EMPTY_STATE,
@@ -440,7 +440,7 @@ test('chat address bar project path stays null for scratch workspaces', () => {
             workspace: {
               kind: 'scratch',
               scratchId: 'scratch-1',
-              cwdPath: '/Users/dev/Documents/Sol/scratch-1',
+              cwdPath: '/Users/dev/Documents/Radius/scratch-1',
             },
           },
         ],

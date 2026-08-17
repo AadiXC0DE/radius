@@ -83,7 +83,7 @@ export function getChatPageDoneFaviconDataUri(_color?: string | null, theme?: Br
 }
 
 // Compatibility exports for callers that still think in chat-specific terms.
-// Empty chat pages use the Sol logomark. Once the conversation has message
+// Empty chat pages use the Radius logomark. Once the conversation has message
 // activity it uses Lucide's chat bubble; active agent runs swap in the animated
 // three-ball indicator; completed-but-unviewed chats add a blue unread dot.
 export const CHAT_PAGE_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI

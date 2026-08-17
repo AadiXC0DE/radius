@@ -850,10 +850,10 @@ test('discoverBrowserProfiles preserves Arc split rows and duplicate sidebar URL
   ])
 })
 
-test('Sol compatibility helpers preserve selected profile inputs and filter unsupported surfaces', () => {
+test('Radius compatibility helpers preserve selected profile inputs and filter unsupported surfaces', () => {
   const pendingTabsSnapshot = {
     version: 1 as const,
-    tabs: [{ url: 'https://sol.example/', title: 'Sol', pinned: true }],
+    tabs: [{ url: 'https://sol.example/', title: 'Radius', pinned: true }],
     groups: [],
     activeTabIndex: 0,
   }

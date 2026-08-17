@@ -47,7 +47,7 @@ async function readNativeSettingsAggregate(): Promise<string> {
   return sources.join('\n')
 }
 
-test('Sol packages runtime dependencies used by production main-process agents', async () => {
+test('Radius packages runtime dependencies used by production main-process agents', async () => {
   const packageJson = JSON.parse(
     await readFile(join(repoRoot, 'sol/package.json'), 'utf8'),
   ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
@@ -87,7 +87,7 @@ test('Sol packages runtime dependencies used by production main-process agents',
   assert.doesNotMatch(tsconfig, /agent-versions\.json/)
 })
 
-test('Sol persistence uses Electron node:sqlite without localStorage or in-memory production fallback', async () => {
+test('Radius persistence uses Electron node:sqlite without localStorage or in-memory production fallback', async () => {
   const sqlite = await readFile(
     join(repoRoot, 'sol/src/main/lib/persistence/sqlite-database.ts'),
     'utf8',
@@ -112,7 +112,7 @@ test('Sol persistence uses Electron node:sqlite without localStorage or in-memor
   assert.doesNotMatch(cacheBootstrap, /better-sqlite3|fallback-in-memory/)
 })
 
-test('Sol chat path streams after listener attach and replays by polling the turn journal', async () => {
+test('Radius chat path streams after listener attach and replays by polling the turn journal', async () => {
   const transport = await readFile(
     join(repoRoot, 'sol/src/renderer/features/chat/transport/browser-shell-chat-transport.ts'),
     'utf8',
@@ -148,7 +148,7 @@ test('Sol chat path streams after listener attach and replays by polling the tur
   assert.match(chatSession, /if \(!historyLoaded\) return[\s\S]*if \(state\.isStreaming\) return undefined/)
 })
 
-test('Sol wires Pi directly as the only production agent runtime', async () => {
+test('Radius wires Pi directly as the only production agent runtime', async () => {
   const main = await readFile(
     join(repoRoot, 'sol/src/main/index.ts'),
     'utf8',
@@ -168,7 +168,7 @@ test('Sol wires Pi directly as the only production agent runtime', async () => {
   assert.match(contracts, /BrowserShellRuntimeProvider = 'pi'/)
 })
 
-test('Sol tells Pi which ChatGPT Codex model the user selected', async () => {
+test('Radius tells Pi which ChatGPT Codex model the user selected', async () => {
   const runner = await readFile(
     join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
     'utf8',
@@ -187,7 +187,7 @@ test('Sol tells Pi which ChatGPT Codex model the user selected', async () => {
   assert.match(host, /modelId: selectedModel\.modelId/)
 })
 
-test('Sol applies Codex intelligence and speed settings through Pi', async () => {
+test('Radius applies Codex intelligence and speed settings through Pi', async () => {
   const runner = await readFile(
     join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
     'utf8',
@@ -214,7 +214,7 @@ test('Sol applies Codex intelligence and speed settings through Pi', async () =>
   assert.match(runtimeExtension, /AGENT_BEHAVIOR_INSTRUCTIONS, attributionInstructions/)
 })
 
-test('Sol runs Pi through a long-lived background agent host sidecar', async () => {
+test('Radius runs Pi through a long-lived background agent host sidecar', async () => {
   const runner = await readFile(
     join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
     'utf8',
@@ -248,7 +248,7 @@ test('Sol runs Pi through a long-lived background agent host sidecar', async () 
   assert.match(viteAliases, /SOL_VITE_RESOLVE_EXTENSIONS = \['\.tsx', '\.ts', '\.jsx', '\.js', '\.mjs', '\.json'\]/)
 })
 
-test('Sol packages Pi runtime with browser harness tools and RPC bridge', async () => {
+test('Radius packages Pi runtime with browser harness tools and RPC bridge', async () => {
   const runner = await readFile(
     join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
     'utf8',
@@ -341,20 +341,20 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /data:image\//)
   assert.match(runtimeExtension, /redactedBrowserHarnessValue/)
   assert.match(runtimeExtension, /\[image data omitted\]/)
-  assert.match(runtimeExtension, /browser_observe: observe the active Sol browser tab/)
+  assert.match(runtimeExtension, /browser_observe: observe the active Radius browser tab/)
   assert.match(runtimeExtension, /agent-system-prompt\.md/)
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
   assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
   assert.match(agentSystemPrompt, /Git commit attribution/)
   assert.match(agentSystemPrompt, /preserve the user's configured Git author and committer metadata/)
-  assert.match(agentSystemPrompt, /Co-authored-by: Sol Browser <sol@solbrowser\.com>/)
+  assert.match(agentSystemPrompt, /Co-authored-by: Radius Browser <sol@solbrowser\.com>/)
   assert.doesNotMatch(agentSystemPrompt, /The efficient default path is browser_run/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
   assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
   assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - web_search[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Browser Harness/)
   assert.match(browserHarnessPrompt, /## Sharing progress updates/)
-  assert.match(browserHarnessPrompt, /Prefer browser_run as the efficient Sol path/)
+  assert.match(browserHarnessPrompt, /Prefer browser_run as the efficient Radius path/)
   assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
   assert.match(browserHarnessWorkspace, /loadBrowserHarnessAgentPrompt/)
   assert.match(browserHarnessWorkspace, /loadResolvedSiteSkillPrompts/)
@@ -393,7 +393,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(contracts, /browserHarness: SolAgentHostBrowserHarnessContext/)
 })
 
-test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
+test('Radius feeds enabled skills into Pi built-in skill loading', async () => {
   const runner = await readFile(
     join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
     'utf8',
@@ -470,7 +470,7 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
   assert.doesNotMatch(prompt, /## Available Skills/)
 })
 
-test('Sol starts Pi RPC with a background Node runtime instead of the main app executable', async () => {
+test('Radius starts Pi RPC with a background Node runtime instead of the main app executable', async () => {
   const runner = await readFile(
     join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
     'utf8',
@@ -538,7 +538,7 @@ test('Pi runner hides reasoning events for every provider when the setting is en
   )
 })
 
-test('Sol connects inference providers through Pi OAuth instead of asking users to run /login', async () => {
+test('Radius connects inference providers through Pi OAuth instead of asking users to run /login', async () => {
   const authService = await readFile(
     join(repoRoot, 'sol/src/main/lib/agent-auth/agent-auth-service.ts'),
     'utf8',

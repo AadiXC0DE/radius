@@ -26,7 +26,7 @@ test('Pi skills prompt uses absolute file paths for compact skill lists', () => 
 })
 
 test('Pi skills prompt aliases repeated skill roots when shorter', () => {
-  const root = '/Users/test/Library/Application Support/Sol/Very/Long/Skill/Root/skills'
+  const root = '/Users/test/Library/Application Support/Radius/Very/Long/Skill/Root/skills'
   const prompt = formatSkillsForSolPrompt([
     {
       name: 'first',
@@ -52,7 +52,7 @@ test('Pi skills prompt aliases repeated skill roots when shorter', () => {
 
   assert.ok(prompt)
   assert.match(prompt, /### Skill roots/)
-  assert.match(prompt, /- `r0` = `\/Users\/test\/Library\/Application Support\/Sol\/Very\/Long\/Skill\/Root\/skills`/)
+  assert.match(prompt, /- `r0` = `\/Users\/test\/Library\/Application Support\/Radius\/Very\/Long\/Skill\/Root\/skills`/)
   assert.match(prompt, /\(file: r0\/first-skill\/SKILL\.md\)/)
   assert.match(prompt, /expand the listed short `path`/)
 })
@@ -64,7 +64,7 @@ test('Pi skills prompt tracks repeated roots with a set', async () => {
   assert.doesNotMatch(source, /const seen = new Map<string, string>\(\)/)
 })
 
-test('Pi runtime extension replaces Pi stock skills XML with Sol resolver wording', () => {
+test('Pi runtime extension replaces Pi stock skills XML with Radius resolver wording', () => {
   const stockPrompt = [
     'You are Pi.',
     '',

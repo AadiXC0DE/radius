@@ -299,7 +299,7 @@ test('package scripts expose the real tab-mutation E2E regression lane', () => {
   const makefile = readFileSync(resolve(import.meta.dirname, '../../../Makefile'), 'utf8')
   assert.match(
     makefile,
-    /test-e2e: ## Run the Sol tab-mutation performance E2E regression matrix\n\tcd \$\(SOL_DIR\) && \$\(PNPM\) test:e2e:tab-mutation-performance/,
+    /test-e2e: ## Run the Radius tab-mutation performance E2E regression matrix\n\tcd \$\(SOL_DIR\) && \$\(PNPM\) test:e2e:tab-mutation-performance/,
   )
 })
 

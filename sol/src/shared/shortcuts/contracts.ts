@@ -1,4 +1,4 @@
-// Shared command catalog and keybinding helpers for Sol browser actions.
+// Shared command catalog and keybinding helpers for Radius browser actions.
 //
 // This file is intentionally safe to import from main, preload, renderer,
 // and settings snapshot builders. Main-process code combines this catalog
@@ -504,7 +504,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     id: 'app.open-settings',
     accelerator: 'CommandOrControl+,',
     label: 'Settings...',
-    description: 'Open Sol settings.',
+    description: 'Open Radius settings.',
     category: 'sol',
     target: 'main',
     menu: { menuId: 'app', order: 10 },
@@ -525,7 +525,7 @@ export const BROWSER_SHORTCUT_CATEGORIES: readonly {
   id: BrowserShortcutCategory
   label: string
 }[] = [
-  { id: 'sol', label: 'Sol' },
+  { id: 'sol', label: 'Radius' },
   { id: 'file', label: 'File' },
   { id: 'edit', label: 'Edit' },
   { id: 'view', label: 'View' },

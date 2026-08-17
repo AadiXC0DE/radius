@@ -18,26 +18,26 @@ test('Sentry debug file uploader dry-run discovers packaged app and dSYM compani
 
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /dry run/)
-  assert.match(result.stdout, /Sol\.app/)
-  assert.match(result.stdout, /Sol\.app\.dSYM/)
+  assert.match(result.stdout, /Radius\.app/)
+  assert.match(result.stdout, /Radius\.app\.dSYM/)
 })
 
 test('Sentry debug file uploader does not collect sibling architecture debug files', () => {
   const fixture = createFixture()
-  const x64DsymPath = path.join(fixture.root, 'dist', 'mac', 'Sol.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Sol')
+  const x64DsymPath = path.join(fixture.root, 'dist', 'mac', 'Radius.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Radius')
   mkdirSync(path.dirname(x64DsymPath), { recursive: true })
   writeFileSync(x64DsymPath, 'x64-debug')
 
   const result = runUploader([fixture.appOutDir, '--arch', 'arm64', '--dry-run'], {})
 
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /mac-arm64\/Sol\.app\.dSYM/)
-  assert.doesNotMatch(result.stdout, /dist\/mac\/Sol\.app\.dSYM/)
+  assert.match(result.stdout, /mac-arm64\/Radius\.app\.dSYM/)
+  assert.doesNotMatch(result.stdout, /dist\/mac\/Radius\.app\.dSYM/)
 })
 
 test('Sentry debug file uploader keeps same-output debug companions', () => {
   const fixture = createFixture()
-  const helperDsymPath = path.join(fixture.appOutDir, 'Sol Helper.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Sol Helper')
+  const helperDsymPath = path.join(fixture.appOutDir, 'Radius Helper.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Radius Helper')
   const addonSymPath = path.join(fixture.appOutDir, 'native-addon.sym')
   const addonDebugPath = path.join(fixture.appOutDir, 'native-addon.debug')
   mkdirSync(path.dirname(helperDsymPath), { recursive: true })
@@ -48,7 +48,7 @@ test('Sentry debug file uploader keeps same-output debug companions', () => {
   const result = runUploader([fixture.appOutDir, '--arch', 'arm64', '--dry-run'], {})
 
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /mac-arm64\/Sol Helper\.app\.dSYM/)
+  assert.match(result.stdout, /mac-arm64\/Radius Helper\.app\.dSYM/)
   assert.match(result.stdout, /mac-arm64\/native-addon\.sym/)
   assert.match(result.stdout, /mac-arm64\/native-addon\.debug/)
 })
@@ -75,7 +75,7 @@ test('Sentry debug file uploader skips non-production Release Kit builds without
   assert.match(result.stderr, /skipping native debug file upload/)
 })
 
-test('Release Kit Sol recipe uploads native Sentry debug files after packaging', () => {
+test('Release Kit Radius recipe uploads native Sentry debug files after packaging', () => {
   const recipe = readFileSync(path.join(projectRoot, '.release-kit/config.yml'), 'utf8')
   const packageJson = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
 
@@ -86,9 +86,9 @@ test('Release Kit Sol recipe uploads native Sentry debug files after packaging',
 function createFixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'sol-sentry-debug-files-'))
   const appOutDir = path.join(root, 'dist', 'mac-arm64')
-  const appPath = path.join(appOutDir, 'Sol.app')
-  const appExecutable = path.join(appPath, 'Contents', 'MacOS', 'Sol')
-  const dsymPath = path.join(appOutDir, 'Sol.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Sol')
+  const appPath = path.join(appOutDir, 'Radius.app')
+  const appExecutable = path.join(appPath, 'Contents', 'MacOS', 'Radius')
+  const dsymPath = path.join(appOutDir, 'Radius.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Radius')
   mkdirSync(path.dirname(appExecutable), { recursive: true })
   mkdirSync(path.dirname(dsymPath), { recursive: true })
   writeFileSync(appExecutable, 'mach-o')

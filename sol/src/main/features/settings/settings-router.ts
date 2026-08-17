@@ -158,7 +158,7 @@ function getProviderSetupDialog(providerId: string): { detail: string; message: 
         'ECS task role environment variables',
         'AWS_WEB_IDENTITY_TOKEN_FILE for IRSA',
         '',
-        'Set AWS_REGION or AWS_DEFAULT_REGION when needed, then return to Sol and choose a Bedrock model.',
+        'Set AWS_REGION or AWS_DEFAULT_REGION when needed, then return to Radius and choose a Bedrock model.',
       ].join('\n'),
     }
   }
@@ -175,7 +175,7 @@ function getProviderSetupDialog(providerId: string): { detail: string; message: 
         'That creates Google credentials at:',
         '~/.config/gcloud/application_default_credentials.json',
         '',
-        'Then set GOOGLE_CLOUD_PROJECT (or GCLOUD_PROJECT) and GOOGLE_CLOUD_LOCATION before starting Sol.',
+        'Then set GOOGLE_CLOUD_PROJECT (or GCLOUD_PROJECT) and GOOGLE_CLOUD_LOCATION before starting Radius.',
         '',
         'For a service account, set GOOGLE_APPLICATION_CREDENTIALS to the JSON key path.',
         'Service accounts also need GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION.',

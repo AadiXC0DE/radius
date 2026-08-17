@@ -47,7 +47,7 @@ if (!existsSync(internalPagesSrc)) {
 }
 
 if (!existsSync(solCoreSurfacesConfigPath)) {
-  console.error(`[internal-pages] missing Sol Core surfaces config at ${solCoreSurfacesConfigPath}`)
+  console.error(`[internal-pages] missing Radius Core surfaces config at ${solCoreSurfacesConfigPath}`)
   process.exit(1)
 }
 
@@ -57,7 +57,7 @@ const forceRebuild = process.env.SOL_FORCE_REBUILD_INTERNAL_PAGES === '1'
 // monorepo root for shared monorepo packages and the pnpm lockfile.
 const SHARED_INPUT_DIRS = [
   // Internal pages import broadly from renderer code: chat surface, terminal,
-  // project diff UI, Sol Core shims, shared hooks, native tooltip wrappers, etc.
+  // project diff UI, Radius Core shims, shared hooks, native tooltip wrappers, etc.
   // Fingerprint the whole renderer tree so extension-owned page bundles are not
   // incorrectly treated as fresh after those dependencies change.
   'src/renderer',
@@ -187,7 +187,7 @@ function readSolCoreSourcePages() {
     const indexHtml = path.join(internalPagesSrc, sourcePage, 'index.html')
     if (!existsSync(indexHtml)) {
       throw new Error(
-        `Sol Core surface "${surface?.name ?? sourcePage}" references missing internal page source "${sourcePage}" at ${indexHtml}`,
+        `Radius Core surface "${surface?.name ?? sourcePage}" references missing internal page source "${sourcePage}" at ${indexHtml}`,
       )
     }
     pages.add(sourcePage)

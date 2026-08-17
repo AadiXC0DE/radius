@@ -276,7 +276,7 @@ async function resolveFaviconToDataUri(url: string): Promise<string | null> {
     return dataUri
   }
 
-  // Remote favicon URLs must never be fetched from the Sol app process. The
+  // Remote favicon URLs must never be fetched from the Radius app process. The
   // renderer/contentview layer may resolve cached page favicon bytes via
   // WebContents-scoped Chromium state; this legacy URL resolver only preserves
   // data URI passthrough and negative-caches remote URLs.

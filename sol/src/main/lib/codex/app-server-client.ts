@@ -72,7 +72,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     if (this.child) return
     const env = this.options.env ?? process.env
     const command = requireCodexAppServerCommand()
-    // Sol does not yet surface Codex's hosted image-generation item. Leaving the
+    // Radius does not yet surface Codex's hosted image-generation item. Leaving the
     // stable-by-default tool enabled also makes Azure OpenAI reject every turn
     // unless an image deployment is supplied through its provider-specific
     // header, even for ordinary coding prompts.
@@ -114,7 +114,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     const result = await this.request('initialize', {
       clientInfo: {
         name: 'sol_pi_codex_bridge',
-        title: 'Sol Pi Codex Bridge',
+        title: 'Radius Pi Codex Bridge',
         version,
       },
       capabilities: {

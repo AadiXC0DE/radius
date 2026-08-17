@@ -94,7 +94,7 @@ describe('copy chat history', () => {
           status: 'cancelled',
           payload: {
             args: { code: 'return document.title' },
-            result: { error: { message: 'No active Sol browser tab' } },
+            result: { error: { message: 'No active Radius browser tab' } },
           },
         },
       ],
@@ -105,7 +105,7 @@ describe('copy chat history', () => {
     expect(copied).toContain('[Tool: browser_run - Browser action failed]')
     expect(copied).toContain('Status: cancelled')
     expect(copied).toContain('return document.title')
-    expect(copied).toContain('No active Sol browser tab')
+    expect(copied).toContain('No active Radius browser tab')
   })
 
   it('keeps steering entries in their parent turn and appends same-turn agent runs', () => {

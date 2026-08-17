@@ -468,7 +468,7 @@ export function buildTabGroupsFromNativeSnapshots(
   // project whenever any live group existed, so empty projects vanished
   // across a restart. Steady-state folds must NOT opt in: a sidecar is a
   // restore description, not a command, and resurrecting one would undo an
-  // explicit Sol-side group deletion.
+  // explicit Radius-side group deletion.
   if (options.includePreservedEmptyProjectGroups) {
     for (const [nativeGroupId, nativeGroup] of nativeById) {
       if (orderedGroupTabIds.has(nativeGroupId)) continue
@@ -618,7 +618,7 @@ function overlayProductMetadataOnNativeGroup(
 /**
  * Converts one coherent Chromium snapshot into restorable session state.
  * Live order, selection, pinning, grouping, and group visuals come only from
- * the native snapshot. Sol contributes product metadata and durable empty
+ * the native snapshot. Radius contributes product metadata and durable empty
  * project groups, never alternate live membership.
  */
 export function projectNativeTabSessionSnapshot(

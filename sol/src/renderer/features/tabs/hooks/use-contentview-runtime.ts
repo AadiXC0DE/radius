@@ -2583,7 +2583,7 @@ export function useContentViewRuntime(options: {
       : value
   }, [])
 
-  // Sol owns split geometry and product group metadata. All mutations of
+  // Radius owns split geometry and product group metadata. All mutations of
   // those containers are folded into TabWorkspaceModel; the refs below are
   // command cursors synchronized to the model's latest accepted generation,
   // never an independent render authority.
@@ -2803,7 +2803,7 @@ export function useContentViewRuntime(options: {
     }
   }, [activeTabId, browser, tabGroups, tabSlots, workspaceModel])
   /**
-   * Fold a Sol-authored transaction's complete committed snapshot before
+   * Fold a Radius-authored transaction's complete committed snapshot before
    * advancing its acknowledgement fences. This keeps transaction replies and
    * observer-originated revisions on the same authoritative reducer path.
    */
@@ -5524,7 +5524,7 @@ export function useContentViewRuntime(options: {
       const nativeHandle = nativeHandlesById.get(tabId)
       return nativeHandle ? observedStateForHandle(nativeHandle) : undefined
     }
-    // A tab Sol is in the middle of a native close may
+    // A tab Radius is in the middle of a native close may
     // still be natively highlighted; treating it as the highlight anchor
     // would re-activate a disappearing tab and cascade to a first-id
     // fallback. Skip closing tabs when resolving the native highlight.
@@ -5551,7 +5551,7 @@ export function useContentViewRuntime(options: {
     // switches push the native highlight synchronously at commit, so an
     // eligible event/native active is authoritative. The local active only
     // fills in when the event carries no eligible active (e.g. the natively
-    // highlighted tab is one Sol is mid-close on). There is deliberately no
+    // highlighted tab is one Radius is mid-close on). There is deliberately no
     // strip-head fallback: unknown selection stays unknown instead of flashing.
     let nextActiveId: number | null
     if (highlightedId !== null) {
@@ -5691,7 +5691,7 @@ export function useContentViewRuntime(options: {
         },
       )
       // Revision fence: a changed event at or below the accepted high-water
-      // is an echo of state Sol already accepted (its own transaction, an
+      // is an echo of state Radius already accepted (its own transaction, an
       // accepted snapshot, or an earlier reconcile). Re-entering the full
       // reconcile for it can clobber newer local state (e.g. right after a
       // drag-drop FLIP settles).
@@ -8220,7 +8220,7 @@ export function useContentViewRuntime(options: {
         if (sourceGroup?.tabIds.length === 1) {
           setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
         }
-        // The close carried nextActiveTab, so native committed Sol's
+        // The close carried nextActiveTab, so native committed Radius's
         // successor atomically with the close — no post-adopt highlight
         // reconcile is needed.
         const nativeActiveTabId = adoptNativeCloseSnapshot(closeResult, {
@@ -8385,7 +8385,7 @@ export function useContentViewRuntime(options: {
 
     const closedTabIds = closeResult.closedTabIds
     if (closedTabIds.length === 0) {
-      // Blocked close: the tab survives and Sol's active never moved off it,
+      // Blocked close: the tab survives and Radius's active never moved off it,
       // so there is nothing to roll back.
       recordBenchmarkDuration('closeActiveTab.total', interactionStartedAtMs, {
         result: 'blocked',

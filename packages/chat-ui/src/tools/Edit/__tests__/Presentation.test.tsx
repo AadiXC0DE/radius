@@ -60,7 +60,7 @@ describe('EditToolPresentation', () => {
     }
   })
 
-  it('renders expanded diffs with the Sol diff renderer theme', async () => {
+  it('renders expanded diffs with the Radius diff renderer theme', async () => {
     const diffContent = [
       'diff --git a/src/Example.tsx b/src/Example.tsx',
       '--- a/src/Example.tsx',
@@ -127,7 +127,7 @@ describe('EditToolPresentation', () => {
     expect(container.querySelector('diffs-container')).toBeNull()
   })
 
-  it('uses the Sol dark theme for completed diffs when the app is dark', async () => {
+  it('uses the Radius dark theme for completed diffs when the app is dark', async () => {
     document.documentElement.classList.add('dark')
     document.documentElement.setAttribute('data-theme', 'dark')
 

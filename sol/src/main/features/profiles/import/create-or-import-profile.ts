@@ -104,7 +104,7 @@ export async function prepareProfileBuiltIns(
 
 function startPreparingProfileBuiltIns(profile: BrowserShellProfileRecord): void {
   void prepareProfileBuiltIns(profile).catch((error) => {
-    console.warn('[browser-shell:profiles] failed to prepare built-in Sol pages', error)
+    console.warn('[browser-shell:profiles] failed to prepare built-in Radius pages', error)
   })
 }
 

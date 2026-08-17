@@ -22,7 +22,7 @@ export const CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE = CLAUDE_CODE_CONFIG_CREDENTI
 export type ClaudeCodeEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /**
- * Sol runtime model id (`claude-code/<modelId>`) mapped to the native Claude
+ * Radius runtime model id (`claude-code/<modelId>`) mapped to the native Claude
  * Agent SDK model id passed to `query({ options: { model } })`.
  */
 export interface ClaudeCodeModelDefinition {
@@ -177,7 +177,7 @@ function claudeCodeIntelligenceLevelFromInput(
   return parsed === 'minimal' ? 'low' : parsed
 }
 
-/** Maps the Sol intelligence level to the SDK `effort`, or null to disable thinking. */
+/** Maps the Radius intelligence level to the SDK `effort`, or null to disable thinking. */
 export function claudeCodeEffortFromIntelligenceLevel(
   level?: string | null,
 ): ClaudeCodeEffortLevel | null {
@@ -245,7 +245,7 @@ export function clampClaudeCodeSpeedForRuntimeModel(
   return parsed
 }
 
-/** Whether the Sol speed selection maps to Claude Code fast mode (`Settings.fastMode`). */
+/** Whether the Radius speed selection maps to Claude Code fast mode (`Settings.fastMode`). */
 export function claudeCodeFastModeFromSpeed(speed?: string | null): boolean {
   return parsePiCodexSpeed(speed) === 'fast'
 }

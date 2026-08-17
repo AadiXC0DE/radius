@@ -77,7 +77,7 @@ function getToolRendererSlots(item) {
 }
 export const codexLikeSolRendererExtension = defineSolExtension({
     id: 'sol.renderer.codex-like',
-    name: 'Codex-like Sol renderer',
+    name: 'Codex-like Radius renderer',
     version: '0.1.0',
     renderers: [],
 });

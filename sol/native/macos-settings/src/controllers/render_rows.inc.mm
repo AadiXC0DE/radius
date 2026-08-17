@@ -60,7 +60,7 @@
   [self.paneContainer addSubview:dataLabel];
 
   NSDictionary* shareRow = RowWithId(rows, @"share-content-data");
-  NSButton* share = [NSButton checkboxWithTitle:NativeString(DictionaryValue(shareRow, @"label"), @"Share content data to help improve Sol")
+  NSButton* share = [NSButton checkboxWithTitle:NativeString(DictionaryValue(shareRow, @"label"), @"Share content data to help improve Radius")
                                          target:self
                                          action:@selector(performNativeCheckboxAction:)];
   share.font = [NSFont systemFontOfSize:13];

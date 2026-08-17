@@ -11,7 +11,7 @@ type Props = {
 // Thin wrapper around `@sentry/react`'s `ErrorBoundary` that tags each
 // boundary with its name (so the renderer-entrypoints guard test can keep
 // asserting boundary coverage by readable identifier) and renders the same
-// fallback markup across every Sol renderer entrypoint.
+// fallback markup across every Radius renderer entrypoint.
 //
 // The `@sentry/react` SDK is initialized in `sentry-runtime.ts` via
 // `reactInit`, so this component picks up the existing instrumentation

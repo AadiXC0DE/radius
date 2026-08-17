@@ -47,7 +47,7 @@ function event(
   })
 }
 
-describe('canonical Sol agent events', () => {
+describe('canonical Radius agent events', () => {
   it('validates required million-user-grade stream fields', () => {
     const value = event(1, 'turn.started')
     expect(isCanonicalSolAgentEvent(value)).toBe(true)
