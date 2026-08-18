@@ -4,7 +4,7 @@
   "description": "Command-line automation for the Sol browser.",
   "type": "module",
   "license": "MIT",
-  "homepage": "https://release-kit.dev/docs",
+  "homepage": "https://solbrowser.com/docs",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sandbox-technologies/inspector.git",
