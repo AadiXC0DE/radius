@@ -216,7 +216,70 @@ test('release packaging lint rejects sharp without macOS runtime packages and un
   assert.match(message, /asarUnpack must include node_modules\/@img\/sharp-libvips-darwin-arm64/)
 })
 
-function createFixture({ packageJson, builderConfig, mainSource, iconName, packages = {} }) {
+test('release packaging lint rejects Retina DMG backgrounds that open at double size', () => {
+  const fixture = createFixture({
+    packageJson: {
+      name: 'fixture-app',
+      version: '1.0.0',
+      type: 'module',
+      dependencies: {},
+      devDependencies: {},
+    },
+    builderConfig: [
+      'files:',
+      '  - out/**',
+      'mac:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      'dmg:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      '  background: resources/build/dmg-background.png',
+      '  window:',
+      '    width: 640',
+      '    height: 420',
+      '',
+    ].join('\n'),
+    mainSource: '',
+    iconName: 'radius-prod.icns',
+    dmgBackground: { width: 1280, height: 840, dpi: 144 },
+  })
+
+  const message = validateReleasePackaging(fixture).errors.join('\n')
+
+  assert.match(message, /dmg\.background is 1280x840, but dmg\.window is 640x420/)
+  assert.match(message, /tagged at 144x144 DPI/)
+})
+
+test('release packaging lint accepts a 1x DMG background matching its window', () => {
+  const fixture = createFixture({
+    packageJson: {
+      name: 'fixture-app',
+      version: '1.0.0',
+      type: 'module',
+      dependencies: {},
+      devDependencies: {},
+    },
+    builderConfig: [
+      'files:',
+      '  - out/**',
+      'mac:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      'dmg:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      '  background: resources/build/dmg-background.png',
+      '  window:',
+      '    width: 640',
+      '    height: 420',
+      '',
+    ].join('\n'),
+    mainSource: '',
+    iconName: 'radius-prod.icns',
+    dmgBackground: { width: 640, height: 420, dpi: 72 },
+  })
+
+  assert.deepEqual(validateReleasePackaging(fixture).errors, [])
+})
+
+function createFixture({ packageJson, builderConfig, mainSource, iconName, packages = {}, dmgBackground = null }) {
   const root = mkdtempSync(path.join(tmpdir(), 'radius-release-packaging-lint-'))
 
   mkdirSync(path.join(root, 'out/main'), { recursive: true })
@@ -227,6 +290,13 @@ function createFixture({ packageJson, builderConfig, mainSource, iconName, packa
   writeFileSync(path.join(root, 'out/main/main.js'), mainSource)
   writeFileSync(path.join(root, 'resources/build/icons', iconName), 'icon')
 
+  if (dmgBackground) {
+    writeFileSync(
+      path.join(root, 'resources/build/dmg-background.png'),
+      createPngMetadata(dmgBackground),
+    )
+  }
+
   for (const [packageName, packageManifest] of Object.entries(packages)) {
     const packagePath = path.join(root, 'node_modules', ...packageName.split('/'))
     mkdirSync(packagePath, { recursive: true })
@@ -234,4 +304,28 @@ function createFixture({ packageJson, builderConfig, mainSource, iconName, packa
   }
 
   return root
+}
+
+function createPngMetadata({ width, height, dpi }) {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const ihdr = Buffer.alloc(25)
+  ihdr.writeUInt32BE(13, 0)
+  ihdr.write('IHDR', 4, 'ascii')
+  ihdr.writeUInt32BE(width, 8)
+  ihdr.writeUInt32BE(height, 12)
+  ihdr[16] = 8
+  ihdr[17] = 6
+
+  const phys = Buffer.alloc(21)
+  phys.writeUInt32BE(9, 0)
+  phys.write('pHYs', 4, 'ascii')
+  const pixelsPerMeter = Math.round(dpi / 0.0254)
+  phys.writeUInt32BE(pixelsPerMeter, 8)
+  phys.writeUInt32BE(pixelsPerMeter, 12)
+  phys[16] = 1
+
+  const iend = Buffer.alloc(12)
+  iend.write('IEND', 4, 'ascii')
+
+  return Buffer.concat([signature, ihdr, phys, iend])
 }

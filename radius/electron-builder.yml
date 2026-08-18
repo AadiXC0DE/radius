@@ -185,7 +185,7 @@ dmg:
       name: .VolumeIcon.icns
   window:
     width: 640
-    height: 440
+    height: 450
 publish:
   - provider: generic
     url: https://storage.googleapis.com/example-delivery-bucket/stable

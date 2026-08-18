@@ -68,6 +68,7 @@ export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
   }
 
   validateAppIcons({ projectRoot, builderConfig, errors })
+  validateDmgBackground({ projectRoot, builderConfig, errors })
   validateRuntimeDependencies({ runtimePackages: runtimeScan.packages, dependencies, devDependencies, errors })
   validateRuntimeExcludes({ runtimePackages: runtimeScan.packages, files, errors })
   validateRuntimePackageEntrypoints({ projectRoot, runtimePackages: runtimeScan.packages, errors })
@@ -110,6 +111,85 @@ function validateAppIcons({ projectRoot, builderConfig, errors }) {
       errors.push(`${fieldName} points at a missing file: ${iconPath}`)
     }
   }
+}
+
+function validateDmgBackground({ projectRoot, builderConfig, errors }) {
+  const backgroundPath = readNestedScalar(builderConfig, 'dmg', 'background')
+  if (!backgroundPath) {
+    return
+  }
+
+  const absoluteBackgroundPath = path.resolve(projectRoot, backgroundPath)
+  if (!existsSync(absoluteBackgroundPath)) {
+    errors.push(`dmg.background points at a missing file: ${backgroundPath}`)
+    return
+  }
+
+  const metadata = readPngMetadata(absoluteBackgroundPath)
+  if (!metadata) {
+    errors.push(`dmg.background must be a readable PNG file: ${backgroundPath}`)
+    return
+  }
+
+  const windowWidthValue = readNestedScalar(builderConfig, 'dmg', 'width')
+  const windowHeightValue = readNestedScalar(builderConfig, 'dmg', 'height')
+  const windowWidth = windowWidthValue === null ? null : Number(windowWidthValue)
+  const windowHeight = windowHeightValue === null ? null : Number(windowHeightValue)
+  if (Number.isFinite(windowWidth) && Number.isFinite(windowHeight) &&
+      (metadata.width !== windowWidth || metadata.height !== windowHeight)) {
+    errors.push(
+      `dmg.background is ${metadata.width}x${metadata.height}, but dmg.window is ${windowWidth}x${windowHeight}. ` +
+        'Electron Builder sizes a background-backed DMG from the PNG pixel dimensions, so the values must match at 1x scale.',
+    )
+  }
+
+  if (metadata.dpi && (metadata.dpi.x > 96 || metadata.dpi.y > 96)) {
+    errors.push(
+      `dmg.background is tagged at ${Math.round(metadata.dpi.x)}x${Math.round(metadata.dpi.y)} DPI. ` +
+        'Use a 1x PNG at 72 DPI so Finder and Electron Builder agree on the installer window size.',
+    )
+  }
+}
+
+function readPngMetadata(filePath) {
+  const source = readFileSync(filePath)
+  const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  if (source.length < 24 ||
+      !source.subarray(0, pngSignature.length).equals(pngSignature) ||
+      source.readUInt32BE(8) !== 13 ||
+      source.toString('ascii', 12, 16) !== 'IHDR') {
+    return null
+  }
+
+  const width = source.readUInt32BE(16)
+  const height = source.readUInt32BE(20)
+  let dpi = null
+
+  for (let offset = 8; offset + 12 <= source.length;) {
+    const chunkLength = source.readUInt32BE(offset)
+    const chunkType = source.toString('ascii', offset + 4, offset + 8)
+    const dataOffset = offset + 8
+    const nextOffset = dataOffset + chunkLength + 4
+    if (nextOffset > source.length) {
+      return null
+    }
+
+    if (chunkType === 'pHYs' && chunkLength === 9 && source[dataOffset + 8] === 1) {
+      const pixelsPerMeterX = source.readUInt32BE(dataOffset)
+      const pixelsPerMeterY = source.readUInt32BE(dataOffset + 4)
+      dpi = {
+        x: pixelsPerMeterX * 0.0254,
+        y: pixelsPerMeterY * 0.0254,
+      }
+    }
+
+    if (chunkType === 'IEND') {
+      break
+    }
+    offset = nextOffset
+  }
+
+  return { width, height, dpi }
 }
 
 function validateRuntimeDependencies({ runtimePackages, dependencies, devDependencies, errors }) {
