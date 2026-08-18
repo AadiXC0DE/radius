@@ -187,6 +187,52 @@ test('packaged runtime verifier rejects an app without baked TCC telemetry env',
   assert.match(result.stderr, /MAIN_VITE_TCC_API_KEY is not baked/)
 })
 
+test('packaged runtime verifier rejects a legacy Sol backend URL', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+  const appPath = createFixture(fixtureRoot, 'arm64')
+  const asarPath = path.join(appPath, 'Contents', 'Resources', 'app.asar')
+  const asar = readFileSync(asarPath)
+  writeFileSync(asarPath, Buffer.from(
+    asar.toString().replace('https://radiusbrowser.com', 'https://solbrowser.com///'),
+  ))
+
+  const result = spawnSync(process.execPath, [
+    scriptPath,
+    appPath,
+    '--arch',
+    'arm64',
+    '--skip-execute',
+  ], {
+    encoding: 'utf8',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /must be baked as https:\/\/radiusbrowser\.com/)
+})
+
+test('packaged runtime verifier rejects the legacy Sol auth callback protocol', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+  const appPath = createFixture(fixtureRoot, 'arm64')
+  const asarPath = path.join(appPath, 'Contents', 'Resources', 'app.asar')
+  const asar = readFileSync(asarPath)
+  writeFileSync(asarPath, Buffer.from(
+    asar.toString().replace('radius-workos-auth://callback', 'sol-workos-auth://callback///'),
+  ))
+
+  const result = spawnSync(process.execPath, [
+    scriptPath,
+    appPath,
+    '--arch',
+    'arm64',
+    '--skip-execute',
+  ], {
+    encoding: 'utf8',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /radius-workos-auth callback protocol is not baked/)
+})
+
 function createFixture(root, arch) {
   return execFileSync(process.execPath, [
     scriptPath,

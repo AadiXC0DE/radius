@@ -435,6 +435,27 @@ function assertPackagedTccBuildEnv(resourcesPath) {
   fail('MAIN_VITE_TCC_API_KEY is not baked into the packaged Electron main bundle')
 }
 
+function assertPackagedRadiusAuthConfig(resourcesPath) {
+  const asarPath = path.join(resourcesPath, 'app.asar')
+  const headerInfo = readAsarHeader(asarPath)
+  const mainSource = listAsarFiles(headerInfo.header, 'out/main')
+    .filter((relativePath) => relativePath.endsWith('.js'))
+    .map((relativePath) => readAsarFile(asarPath, headerInfo, relativePath).toString())
+    .join('\n')
+
+  if (!/"MAIN_VITE_INSPECTOR_API_BASE_URL"\s*:\s*"https:\/\/radiusbrowser\.com\/?"/.test(mainSource)) {
+    fail('MAIN_VITE_INSPECTOR_API_BASE_URL must be baked as https://radiusbrowser.com')
+  }
+
+  if (!mainSource.includes('radius-workos-auth')) {
+    fail('radius-workos-auth callback protocol is not baked into the packaged Electron main bundle')
+  }
+
+  if (mainSource.includes('sol-workos-auth')) {
+    fail('legacy sol-workos-auth callback protocol is baked into the packaged Electron main bundle')
+  }
+}
+
 function runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute }) {
   if (skipExecute) {
     console.log('Skipped packaged sharp require smoke (--skip-execute).')
@@ -516,6 +537,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagedRadiusCoreExtension(resourcesPath)
   assertPackagedRadiusWebUiResources(resourcesPath)
   assertPackagedCodexBridgeRuntime(resourcesPath, arch)
+  assertPackagedRadiusAuthConfig(resourcesPath)
   assertPackagedTccBuildEnv(resourcesPath)
   runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
@@ -580,7 +602,8 @@ function makeFixture(root, arch) {
   mkdirSync(resourcesPath, { recursive: true })
   writeFileSync(executablePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   writeFixtureAsar(path.join(resourcesPath, 'app.asar'), {
-    'out/main/main.js': 'const __vite_import_meta_env__ = { "MAIN_VITE_TCC_API_KEY": "tcc_prod_fixture" };\n'
+    'out/main/main.js': 'const __vite_import_meta_env__ = { "MAIN_VITE_TCC_API_KEY": "tcc_prod_fixture", "MAIN_VITE_INSPECTOR_API_BASE_URL": "https://radiusbrowser.com", "MAIN_VITE_WORKOS_CLIENT_ID": "client_radius_fixture" };\n'
+      + 'const WORKOS_AUTH_REDIRECT_URI = "radius-workos-auth://callback";\n'
       + 'console.log("fixture");\n'.repeat(80),
   })
   writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')

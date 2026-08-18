@@ -68,6 +68,24 @@ test('release env script rejects invalid backend base URLs', () => {
   assert.match(result.stderr, /must start with http:\/\/ or https:\/\//)
 })
 
+for (const legacyBackendUrl of [
+  'https://solbrowser.com',
+  'https://api.solbrowser.com/v1',
+  'https://tryinspector.com',
+]) {
+  test(`release env script rejects deprecated backend ${legacyBackendUrl}`, () => {
+    const result = runShell(`. "${scriptPath}"`, {
+      MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
+      MAIN_VITE_INSPECTOR_API_BASE_URL: legacyBackendUrl,
+      MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
+    })
+
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /deprecated backend host/)
+    assert.match(result.stderr, /https:\/\/radiusbrowser\.com/)
+  })
+}
+
 test('release env script rejects the legacy WorkOS client for Radius builds', () => {
   const result = runShell(`. "${scriptPath}"`, {
     MAIN_VITE_WORKOS_CLIENT_ID: 'client_inspector',
