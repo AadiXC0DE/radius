@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import test from 'node:test'
 
@@ -54,6 +55,11 @@ import {
   parseTerminalPopoutPageUrl,
 } from '../../src/shared/internal-pages/urls'
 import { buildRadiusCoreChatPageUrl, parseChatPageUrl } from '../../src/shared/chat/chat-url'
+
+const require = createRequire(import.meta.url)
+const { chromeExtensionVersion } = require('../../scripts/lib/chrome-extension-version.cjs') as {
+  chromeExtensionVersion: (version?: string) => string
+}
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const buildScriptSource = readFileSync(
@@ -262,6 +268,14 @@ test('Radius core extension manifest declares stable identity and surface metada
   assert.match(buildScriptSource, /radius-core-contentview-preload\.js/)
   assert.doesNotMatch(radiusCoreSurfacesSource, /"name": "downloads"/)
   assert.doesNotMatch(radiusCoreSurfacesSource, /"radius\.downloads"/)
+})
+
+test('Radius core extension converts prerelease app versions to valid Chrome versions', () => {
+  assert.equal(chromeExtensionVersion('0.1.61-preview.202608180804'), '0.1.61')
+  assert.equal(chromeExtensionVersion('0.1.64+release-kit.42'), '0.1.64')
+  assert.equal(chromeExtensionVersion('1.2'), '1.2.0')
+  assert.equal(chromeExtensionVersion('70000.2.3'), '65535.2.3')
+  assert.equal(chromeExtensionVersion(), '0.0.1')
 })
 
 test('Radius Core surface bridge scripts live beside the surface manifest', () => {

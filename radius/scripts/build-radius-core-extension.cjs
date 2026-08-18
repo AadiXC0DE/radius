@@ -10,6 +10,8 @@ const {
 } = require('node:fs')
 const path = require('node:path')
 
+const { chromeExtensionVersion } = require('./lib/chrome-extension-version.cjs')
+
 const appRoot = path.join(__dirname, '..')
 const internalPagesOut = path.join(appRoot, 'out', 'internal-pages')
 const extensionOut = path.join(appRoot, 'out', 'radius-core-extension')
@@ -53,16 +55,6 @@ const RADIUS_CORE_PRELOAD_BRIDGE_SCRIPT = readFileSync(
   path.join(radiusCoreBridgeSourceDir, 'contentview-preload.js'),
   'utf8',
 ).trimEnd()
-
-function chromeExtensionVersion(version) {
-  const parts = String(version || '0.0.1')
-    .split('.')
-    .map((part) => part.replace(/\D.*/u, ''))
-    .filter(Boolean)
-    .slice(0, 4)
-  while (parts.length < 3) parts.push('0')
-  return parts.join('.')
-}
 
 function writeJson(filePath, value) {
   writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`)
