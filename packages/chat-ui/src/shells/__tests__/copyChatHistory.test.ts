@@ -42,7 +42,7 @@ describe('copy chat history', () => {
               status: 'completed',
               payload: {
                 args: {
-                  code: 'return await page.evaluate(() => fetch("https://rdap.org/domain/solbrowser.com").then(r => r.status));',
+                  code: 'return await page.evaluate(() => fetch("https://rdap.org/domain/radiusbrowser.com").then(r => r.status));',
                   timeoutMs: 1000,
                 },
                 result: {
@@ -60,7 +60,7 @@ describe('copy chat history', () => {
           key: 'assistant-1',
           runId: 'run-1',
           segmentId: 'assistant-1',
-          text: 'solbrowser.com appears available by RDAP.',
+          text: 'radiusbrowser.com appears available by RDAP.',
           isFinal: true,
         },
       ],
@@ -75,7 +75,7 @@ describe('copy chat history', () => {
     expect(copied).toContain('```js\nreturn await page.evaluate')
     expect(copied).toContain('"code": "[shown in Code block:')
     expect(copied).toContain('"status": 404')
-    expect(copied).toContain('solbrowser.com appears available by RDAP.')
+    expect(copied).toContain('radiusbrowser.com appears available by RDAP.')
   })
 
   it('copies failed tool calls instead of dropping their debugging payload', () => {

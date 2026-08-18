@@ -229,9 +229,10 @@ test('project diff button lives in the Radius browser top bar', () => {
   assert.match(cellContentSource, /function rendererPreviewDecisionForUrl\(rawUrl: string \| undefined\): \{/)
   assert.match(
     cellContentSource,
-    /url\.protocol === 'radius:' \|\| url\.protocol === 'browser-shell:'/,
+    /url\.protocol === 'radius:'/,
     'internal Radius pages should not briefly paint stale cached previews during split remounts',
   )
+  assert.doesNotMatch(cellContentSource, /url\.protocol === 'browser-shell:'/, 'retired internal-page schemes must not remain active')
   assert.match(cellContentSource, /cellUrl=\{cellUrl\}/)
   assert.match(cellContentSource, /getCachedPreviewForWebContents\(webContents\.id, webContents\.url \|\| cellUrl\)/)
   assert.doesNotMatch(cellContentSource, /parseRadiusCoreExtensionSurfaceUrl/)

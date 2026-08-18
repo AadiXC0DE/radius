@@ -215,7 +215,7 @@ describe('explore event model', () => {
       status: 'completed',
       payload: {
         args: {
-          code: 'return fetch("https://rdap.org/domain/solbrowser.com").then((r) => r.status)',
+          code: 'return fetch("https://rdap.org/domain/radiusbrowser.com").then((r) => r.status)',
         },
         result: {
           success: {
@@ -228,10 +228,10 @@ describe('explore event model', () => {
 
     const payload = __sharedInterleavedExploreViewTest.browserHarnessPayloadView(item)
 
-    expect(payload.code).toContain('rdap.org/domain/solbrowser.com')
+    expect(payload.code).toContain('rdap.org/domain/radiusbrowser.com')
     expect(payload.visibleJson).toContain('"toolName": "browser_run"')
     expect(payload.visibleJson).toContain('[shown in JavaScript block')
-    expect(payload.copyText).toContain('rdap.org/domain/solbrowser.com')
+    expect(payload.copyText).toContain('rdap.org/domain/radiusbrowser.com')
     expect(payload.copyText).toContain('"status": 404')
   })
 

@@ -1,8 +1,5 @@
 const INTERNAL_URL_SCHEMES = new Set<string>([
   'radius:',
-  'browser-shell:',
-  'chat:',
-  'inspector:',
   'about:',
   'view-source:',
   'chrome:',

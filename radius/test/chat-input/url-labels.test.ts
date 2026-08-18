@@ -9,14 +9,18 @@ import {
 
 test('isInternalTabUrl flags the documented internal schemes', () => {
   assert.equal(isInternalTabUrl('radius://newtab/'), true)
-  assert.equal(isInternalTabUrl('chat://session/abc'), true)
-  assert.equal(isInternalTabUrl('inspector://settings'), true)
   assert.equal(isInternalTabUrl('about:blank'), true)
   assert.equal(isInternalTabUrl('view-source:https://example.com'), true)
   assert.equal(isInternalTabUrl('chrome://flags'), true)
   assert.equal(isInternalTabUrl('devtools://devtools/'), true)
   assert.equal(isInternalTabUrl('data:text/html,foo'), true)
   assert.equal(isInternalTabUrl('file:///etc/hosts'), true)
+})
+
+test('isInternalTabUrl rejects retired product schemes', () => {
+  assert.equal(isInternalTabUrl('browser-shell://newtab/'), false)
+  assert.equal(isInternalTabUrl('chat://session/abc'), false)
+  assert.equal(isInternalTabUrl('inspector://settings'), false)
 })
 
 test('isInternalTabUrl returns false for normal http/https URLs', () => {

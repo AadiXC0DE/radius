@@ -7,7 +7,7 @@ export const PROJECT_SETTINGS_OPEN_FILE_CHANNEL = 'browser-shell:project-setting
 export const PROJECT_SETTINGS_CHANGED_EVENT = 'browser-shell:project-settings:changed'
 
 export const PROJECT_SETTINGS_SCHEMA_URL =
-  'https://solbrowser.com/schemas/settings.repo.schema.json'
+  'https://radiusbrowser.com/schemas/settings.repo.schema.json'
 
 export type ProjectSettingsLayerName = 'shared' | 'local'
 

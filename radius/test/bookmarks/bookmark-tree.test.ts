@@ -15,7 +15,7 @@ const tree: BookmarkNode[] = [{
       id: '1',
       title: 'Bookmarks bar',
       children: [
-        { id: '10', parentId: '1', title: 'Radius', url: 'https://solbrowser.com/' },
+        { id: '10', parentId: '1', title: 'Radius', url: 'https://radiusbrowser.com/' },
         {
           id: '11',
           parentId: '1',
@@ -54,8 +54,8 @@ test('bookmark bar items preserve folders and nested ordering', () => {
       type: 'bookmark',
       id: '10',
       title: 'Radius',
-      url: 'https://solbrowser.com/',
-      faviconUrl: 'https://solbrowser.com/favicon.ico',
+      url: 'https://radiusbrowser.com/',
+      faviconUrl: 'https://radiusbrowser.com/favicon.ico',
     },
     {
       type: 'folder',
