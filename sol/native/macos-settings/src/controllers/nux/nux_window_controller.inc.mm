@@ -5016,7 +5016,7 @@ static BOOL SolNuxViewConsumesMouseDown(NSView* view) {
   self.stampActionButtons = actionButtons;
   [self setStampActionControlsVisible:YES animated:NO];
 
-  const CGFloat finishButtonWidth = 130.0;
+  const CGFloat finishButtonWidth = 146.0;
   NSButton* finishButton = [NSButton buttonWithTitle:@"Enter Radius ↩" target:self action:@selector(finishNux:)];
   finishButton.frame = NSMakeRect(leftWidth - 38.0 - finishButtonWidth, 454.0, finishButtonWidth, 38.0);
   finishButton.bordered = NO;
