@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 
 import type { ExtractableBrowser, ExtractProfilesOptions } from './types.js'
 import { discoverBrowserProfiles, extractBrowserProfiles } from './profile-extractor.js'
-import { toSolDiscoverBrowserImportsResult } from './sol-compat.js'
+import { toRadiusDiscoverBrowserImportsResult } from './radius-compat.js'
 
 type CliCommand = 'discover' | 'extract' | 'help'
 
@@ -14,7 +14,7 @@ type ParsedCli = {
   outputPath?: string
   pretty: boolean
   summary: boolean
-  solCompatible: boolean
+  radiusCompatible: boolean
 }
 
 const BROWSERS = new Set<ExtractableBrowser>(['chrome', 'dia', 'arc', 'safari'])
@@ -48,7 +48,7 @@ Options:
   --no-site-storage        Skip site-storage inventory.
   --timeout-ms <number>    AppleScript timeout for --include-live-tabs.
   --summary                Output compact counts instead of full profile data.
-  --sol                    Output Sol-compatible discovery JSON.
+  --radius                    Output Radius-compatible discovery JSON.
   --compact                Minified JSON.
   --help                   Show this help.
 `.trim()
@@ -73,7 +73,7 @@ function parseCli(argv: string[]): ParsedCli {
   let outputPath: string | undefined
   let pretty = true
   let summary = false
-  let solCompatible = false
+  let radiusCompatible = false
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
@@ -160,12 +160,12 @@ function parseCli(argv: string[]): ParsedCli {
       case '--summary':
         summary = true
         break
-      case '--sol':
-        solCompatible = true
+      case '--radius':
+        radiusCompatible = true
         break
       case '--help':
       case '-h':
-        return { command: 'help', options, outputPath, pretty, summary, solCompatible }
+        return { command: 'help', options, outputPath, pretty, summary, radiusCompatible }
       default:
         throw new Error(`Unknown option "${arg}".`)
     }
@@ -177,7 +177,7 @@ function parseCli(argv: string[]): ParsedCli {
     outputPath,
     pretty,
     summary,
-    solCompatible,
+    radiusCompatible,
   }
 }
 
@@ -254,7 +254,7 @@ async function main(): Promise<void> {
 
   if (parsed.command === 'discover') {
     const result = discoverBrowserProfiles(parsed.options)
-    writeJson(parsed.solCompatible ? toSolDiscoverBrowserImportsResult(result) : result, parsed.outputPath, parsed.pretty)
+    writeJson(parsed.radiusCompatible ? toRadiusDiscoverBrowserImportsResult(result) : result, parsed.outputPath, parsed.pretty)
     return
   }
 

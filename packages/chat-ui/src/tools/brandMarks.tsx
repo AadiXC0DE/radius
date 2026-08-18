@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { Bot } from 'lucide-react'
-import { Claude, Cursor, OpenAI, Sol, ZLM } from '@inspector/brand-icons'
+import { Claude, Cursor, OpenAI, Radius, ZLM } from '@inspector/brand-icons'
 
 /**
  * Props every brand mark accepts — the subset shared by @inspector/brand-icons
@@ -24,7 +24,7 @@ const BRAND_MARKS: Record<string, BrandMarkComponent> = {
   claude: Claude,
   cursor: Cursor,
   openai: OpenAI,
-  sol: Sol,
+  radius: Radius,
   zlm: ZLM,
 }
 

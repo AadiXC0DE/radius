@@ -391,7 +391,7 @@ export const detectToolType = (label: string, toolName?: string): ToolType => {
 export function isCommandExecutionTool(item: ToolItem): boolean {
   const toolNameLower = item.toolName?.toLowerCase() ?? ''
   return item.toolName === 'CodexCommandExec' ||
-    item.toolName === 'SolCommandExecution' ||
+    item.toolName === 'RadiusCommandExecution' ||
     item.tool?.protocol === 'bash' ||
     (item.tool?.kind === 'terminal' && Boolean(item.tool?.command)) ||
     toolNameLower === 'bash' ||

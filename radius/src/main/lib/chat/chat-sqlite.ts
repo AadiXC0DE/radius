@@ -1,0 +1,174 @@
+import {
+  openSqliteDatabase,
+  type SqliteDatabaseLike,
+  type StatementLike,
+} from '../persistence/sqlite-database.ts'
+import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
+
+export type AgentChatDatabase = SqliteDatabaseLike
+export type { StatementLike }
+
+export function defaultAgentChatDbPath(): string {
+  return radiusBrowserStatePath('agent-chat.sqlite')
+}
+
+export function openAgentChatDatabase(options: {
+  dbPath?: string
+  db?: AgentChatDatabase
+} = {}): AgentChatDatabase {
+  if (options.db) return openSqliteDatabase(options)
+  return openSqliteDatabase({
+    ...options,
+    dbPath: options.dbPath ?? defaultAgentChatDbPath(),
+  })
+}
+
+function hasColumn(db: AgentChatDatabase, table: string, column: string): boolean {
+  return db.prepare(`PRAGMA table_info(${table})`).all()
+    .some((row) => typeof (row as { name?: unknown }).name === 'string' && (row as { name: string }).name === column)
+}
+
+export function ensureAgentChatSchema(db: AgentChatDatabase): void {
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS turns (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      model TEXT NOT NULL,
+      active_turn_index INTEGER,
+      created_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      error TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_chat_turns_request_id ON turns(request_id);
+
+    CREATE TABLE IF NOT EXISTS events (
+      turn_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      event_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      payload_json TEXT NOT NULL,
+      PRIMARY KEY (turn_id, seq),
+      UNIQUE (turn_id, event_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_events_turn_seq ON events(turn_id, seq);
+
+    CREATE TABLE IF NOT EXISTS turn_file_changes (
+      turn_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      event_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      project_path TEXT,
+      tool_id TEXT,
+      path TEXT NOT NULL,
+      status TEXT NOT NULL,
+      additions INTEGER NOT NULL DEFAULT 0,
+      deletions INTEGER NOT NULL DEFAULT 0,
+      patch TEXT,
+      display_diff TEXT,
+      first_changed_line INTEGER,
+      is_binary INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (turn_id, seq, path),
+      UNIQUE (turn_id, event_id, path)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_turn_file_changes_turn ON turn_file_changes(turn_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_turn_file_changes_project ON turn_file_changes(project_path, turn_id);
+
+    CREATE TABLE IF NOT EXISTS chat_sessions (
+      scope_hash TEXT NOT NULL,
+      session_hash TEXT NOT NULL,
+      scope_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      persistence_root_path TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      memory_mode TEXT NOT NULL DEFAULT 'enabled',
+      PRIMARY KEY (scope_hash, session_hash)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_sessions_updated_at ON chat_sessions(updated_at);
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      scope_hash TEXT NOT NULL,
+      session_hash TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      message_id TEXT,
+      role TEXT,
+      message_json TEXT NOT NULL,
+      PRIMARY KEY (scope_hash, session_hash, ordinal),
+      FOREIGN KEY (scope_hash, session_hash)
+        REFERENCES chat_sessions(scope_hash, session_hash)
+        ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_messages_session ON chat_messages(scope_hash, session_hash, ordinal);
+
+    CREATE TABLE IF NOT EXISTS chat_conversations (
+      conversation_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      scope_id TEXT NOT NULL,
+      persistence_root_path TEXT NOT NULL,
+      label TEXT NOT NULL,
+      preview TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_used_at INTEGER NOT NULL,
+      last_message_at INTEGER,
+      workspace_kind TEXT NOT NULL DEFAULT 'unknown',
+      project_id TEXT,
+      project_path TEXT,
+      project_label TEXT,
+      profile_id TEXT,
+      archived INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_conversations_updated_at
+      ON chat_conversations(archived, updated_at DESC, conversation_id DESC);
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_conversations_scope
+      ON chat_conversations(scope_id, updated_at DESC, conversation_id DESC);
+
+    CREATE TABLE IF NOT EXISTS codex_bridge_threads (
+      conversation_id TEXT PRIMARY KEY,
+      codex_thread_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_codex_bridge_threads_updated_at
+      ON codex_bridge_threads(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS claude_code_sessions (
+      conversation_id TEXT PRIMARY KEY,
+      claude_session_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_claude_code_sessions_updated_at
+      ON claude_code_sessions(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS cursor_agent_threads (
+      conversation_id TEXT PRIMARY KEY,
+      cursor_agent_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_cursor_agent_threads_updated_at
+      ON cursor_agent_threads(updated_at DESC);
+  `)
+  if (!hasColumn(db, 'turn_file_changes', 'display_diff')) {
+    db.exec('ALTER TABLE turn_file_changes ADD COLUMN display_diff TEXT')
+  }
+  if (!hasColumn(db, 'turn_file_changes', 'first_changed_line')) {
+    db.exec('ALTER TABLE turn_file_changes ADD COLUMN first_changed_line INTEGER')
+  }
+  if (!hasColumn(db, 'turns', 'active_turn_index')) {
+    db.exec('ALTER TABLE turns ADD COLUMN active_turn_index INTEGER')
+  }
+  // Databases created before memory_mode joined the base DDL got the column
+  // from the (since-removed) memory pipeline's migration.
+  if (!hasColumn(db, 'chat_sessions', 'memory_mode')) {
+    db.exec("ALTER TABLE chat_sessions ADD COLUMN memory_mode TEXT NOT NULL DEFAULT 'enabled'")
+  }
+}

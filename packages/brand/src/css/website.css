@@ -1,16 +1,16 @@
 :root,
-[data-brand="sol"] {
-  --rk-ink: var(--sol-color-deep-night);
-  --rk-graphite: var(--sol-color-charcoal);
-  --rk-cyan: var(--sol-color-sky);
-  --rk-cyan-dark: color-mix(in srgb, var(--sol-color-sky) 72%, var(--sol-color-deep-night));
-  --rk-sky: var(--sol-accent-soft);
-  --rk-slate: var(--sol-color-forest);
-  --rk-paper: var(--sol-color-cream);
+[data-brand="radius"] {
+  --rk-ink: var(--radius-color-deep-night);
+  --rk-graphite: var(--radius-color-charcoal);
+  --rk-cyan: var(--radius-color-sky);
+  --rk-cyan-dark: color-mix(in srgb, var(--radius-color-sky) 72%, var(--radius-color-deep-night));
+  --rk-sky: var(--radius-accent-soft);
+  --rk-slate: var(--radius-color-forest);
+  --rk-paper: var(--radius-color-cream);
 }
 
 body {
-  background: var(--sol-surface-canvas);
-  color: var(--sol-text-primary);
-  font-family: var(--sol-font-sans);
+  background: var(--radius-surface-canvas);
+  color: var(--radius-text-primary);
+  font-family: var(--radius-font-sans);
 }

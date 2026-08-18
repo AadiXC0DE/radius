@@ -1,0 +1,59 @@
+{
+  "name": "@sandbox-technologies/radius-cli",
+  "version": "0.1.62",
+  "description": "Command-line automation for the Radius browser.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://radiusbrowser.com/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sandbox-technologies/inspector.git",
+    "directory": "packages/radius-cli"
+  },
+  "bugs": {
+    "url": "https://github.com/sandbox-technologies/inspector/issues"
+  },
+  "keywords": [
+    "radius",
+    "browser",
+    "automation",
+    "cli"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "radius": "./dist/radius"
+  },
+  "files": [
+    "dist",
+    "src/protocol.ts",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "pnpm build && tsx --test test/*.test.ts",
+    "test:pack": "node ./scripts/pack-smoke.mjs",
+    "prepack": "pnpm build"
+  },
+  "exports": {
+    "./protocol": {
+      "types": "./src/protocol.ts",
+      "default": "./dist/protocol.js"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.27.7",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

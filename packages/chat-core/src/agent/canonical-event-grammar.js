@@ -1,9 +1,9 @@
 /**
  * Canonical Event Grammar
  *
- * Sequencing contract for canonical Sol agent event streams: which event
+ * Sequencing contract for canonical Radius agent event streams: which event
  * orderings are legal, independent of which harness adapter produced them.
- * The schema types in canonical-sol-events.ts define the vocabulary; this
+ * The schema types in canonical-radius-events.ts define the vocabulary; this
  * module defines the grammar, so an adapter bug like "a tool from a cancelled
  * turn keeps streaming into the next run" becomes a named violation instead
  * of a rendering glitch.
@@ -17,7 +17,7 @@
  *   legitimately emit some of these on resume/abort paths, so they are
  *   surfaced without failing conformance.
  *
- * Works over full CanonicalSolAgentEvent streams (turnId/seq present) and
+ * Works over full CanonicalRadiusAgentEvent streams (turnId/seq present) and
  * over adapter RuntimeAgentCanonicalEventInput streams (turnId/seq absent —
  * the stream is treated as a single turn scope, seq checks are skipped).
  * Lifecycle pairing only applies when an event carries a stable identity

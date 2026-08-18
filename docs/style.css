@@ -1,23 +1,23 @@
 :root {
-  --sol-cream: #fcfcfb;
-  --sol-deep-night: #1a1a1a;
-  --sol-ink: #171717;
-  --sol-charcoal: #2d2d2d;
-  --sol-sky: #456d9a;
-  --sol-sky-light: #91a9c4;
-  --sol-line-light: #e7e7e8;
-  --sol-line-dark: #2d2d2d;
-  --sol-muted-light: #737373;
-  --sol-muted-dark: rgba(255, 255, 255, 0.62);
+  --radius-cream: #fcfcfb;
+  --radius-deep-night: #1a1a1a;
+  --radius-ink: #171717;
+  --radius-charcoal: #2d2d2d;
+  --radius-sky: #456d9a;
+  --radius-sky-light: #91a9c4;
+  --radius-line-light: #e7e7e8;
+  --radius-line-dark: #2d2d2d;
+  --radius-muted-light: #737373;
+  --radius-muted-dark: rgba(255, 255, 255, 0.62);
 }
 
 html,
 body {
-  background-color: var(--sol-cream) !important;
+  background-color: var(--radius-cream) !important;
 }
 
 body {
-  color: var(--sol-ink);
+  color: var(--radius-ink);
   letter-spacing: -0.01em;
   background-image:
     linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
@@ -27,7 +27,7 @@ body {
 
 .dark,
 .dark body {
-  background-color: var(--sol-deep-night) !important;
+  background-color: var(--radius-deep-night) !important;
 }
 
 .dark body {
@@ -52,16 +52,16 @@ h6 {
 }
 
 #navbar {
-  border-bottom: 1px solid var(--sol-line-light);
-  background: color-mix(in srgb, var(--sol-cream) 92%, transparent) !important;
+  border-bottom: 1px solid var(--radius-line-light);
+  background: color-mix(in srgb, var(--radius-cream) 92%, transparent) !important;
   box-shadow: none !important;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
 
 .dark #navbar {
-  border-bottom-color: var(--sol-line-dark);
-  background: color-mix(in srgb, var(--sol-deep-night) 92%, transparent) !important;
+  border-bottom-color: var(--radius-line-dark);
+  background: color-mix(in srgb, var(--radius-deep-night) 92%, transparent) !important;
 }
 
 #navbar a,
@@ -74,7 +74,7 @@ h6 {
 #navbar a[class*="bg-primary"] {
   border: 1px solid transparent !important;
   border-radius: 999px !important;
-  background: var(--sol-ink) !important;
+  background: var(--radius-ink) !important;
   color: #fff !important;
   box-shadow: none !important;
   font-weight: 500 !important;
@@ -87,21 +87,21 @@ h6 {
 
 .dark #navbar a[class*="bg-primary"] {
   background: #fff !important;
-  color: var(--sol-ink) !important;
+  color: var(--radius-ink) !important;
 }
 
 .dark #navbar a[class*="bg-primary"] * {
-  color: var(--sol-ink) !important;
+  color: var(--radius-ink) !important;
 }
 
 #sidebar-content {
-  border-right: 1px solid var(--sol-line-light);
-  background: color-mix(in srgb, var(--sol-cream) 96%, transparent);
+  border-right: 1px solid var(--radius-line-light);
+  background: color-mix(in srgb, var(--radius-cream) 96%, transparent);
 }
 
 .dark #sidebar-content {
-  border-right-color: var(--sol-line-dark);
-  background: color-mix(in srgb, var(--sol-deep-night) 96%, transparent);
+  border-right-color: var(--radius-line-dark);
+  background: color-mix(in srgb, var(--radius-deep-night) 96%, transparent);
 }
 
 #search-bar-entry {
@@ -122,12 +122,12 @@ h6 {
 
 #sidebar-content a[aria-current="page"] {
   background: rgba(69, 109, 154, 0.11) !important;
-  color: var(--sol-sky) !important;
+  color: var(--radius-sky) !important;
 }
 
 .dark #sidebar-content a[aria-current="page"] {
   background: rgba(145, 169, 196, 0.12) !important;
-  color: var(--sol-sky-light) !important;
+  color: var(--radius-sky-light) !important;
 }
 
 #sidebar-content a:not([aria-current="page"]):hover {
@@ -141,15 +141,15 @@ h6 {
 /* The landing page is built from flat sections and hairline guides. Remove
    Almond's floating rounded content card while retaining its responsive grid. */
 #content-container {
-  border-color: var(--sol-line-light) !important;
+  border-color: var(--radius-line-light) !important;
   border-radius: 0 !important;
-  background: var(--sol-cream) !important;
+  background: var(--radius-cream) !important;
   box-shadow: none !important;
 }
 
 .dark #content-container {
-  border-color: var(--sol-line-dark) !important;
-  background: var(--sol-deep-night) !important;
+  border-color: var(--radius-line-dark) !important;
+  background: var(--radius-deep-night) !important;
 }
 
 #content-container h1 {
@@ -164,12 +164,12 @@ h6 {
 
 #content-container p,
 #content-container li {
-  color: var(--sol-muted-light) !important;
+  color: var(--radius-muted-light) !important;
 }
 
 .dark #content-container p,
 .dark #content-container li {
-  color: var(--sol-muted-dark) !important;
+  color: var(--radius-muted-dark) !important;
 }
 
 /* Keep page titles and the lead above the secondary body-copy treatment. */
@@ -177,7 +177,7 @@ h6 {
 #content-container h2,
 #content-container h3,
 #content-container h4 {
-  color: var(--sol-ink) !important;
+  color: var(--radius-ink) !important;
 }
 
 .dark #content-container h1,
@@ -198,7 +198,7 @@ h6 {
 .card,
 [class*="Card_card"],
 [class*="card"] {
-  border-color: var(--sol-line-light) !important;
+  border-color: var(--radius-line-light) !important;
   border-radius: 8px !important;
   box-shadow: none !important;
 }
@@ -206,18 +206,18 @@ h6 {
 .dark .card,
 .dark [class*="Card_card"],
 .dark [class*="card"] {
-  border-color: var(--sol-line-dark) !important;
+  border-color: var(--radius-line-dark) !important;
 }
 
 .code-block {
-  border-color: var(--sol-line-light) !important;
+  border-color: var(--radius-line-light) !important;
   border-radius: 8px !important;
   background: #f6f6f5 !important;
   box-shadow: none !important;
 }
 
 .dark .code-block {
-  border-color: var(--sol-line-dark) !important;
+  border-color: var(--radius-line-dark) !important;
   background: #0d0e0f !important;
 }
 
@@ -227,28 +227,28 @@ h6 {
 }
 
 :not(pre) > code {
-  border: 1px solid var(--sol-line-light);
+  border: 1px solid var(--radius-line-light);
   border-radius: 4px !important;
   background: #f3f3f2 !important;
-  color: var(--sol-ink) !important;
+  color: var(--radius-ink) !important;
 }
 
 .dark :not(pre) > code {
-  border-color: var(--sol-line-dark);
+  border-color: var(--radius-line-dark);
   background: #242424 !important;
   color: rgba(255, 255, 255, 0.86) !important;
 }
 
 #pagination a {
-  border-color: var(--sol-line-light) !important;
+  border-color: var(--radius-line-light) !important;
   border-radius: 8px !important;
   box-shadow: none !important;
 }
 
 .dark #pagination a {
-  border-color: var(--sol-line-dark) !important;
+  border-color: var(--radius-line-dark) !important;
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--sol-sky) 28%, transparent);
+  background: color-mix(in srgb, var(--radius-sky) 28%, transparent);
 }

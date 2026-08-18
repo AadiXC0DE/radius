@@ -18,7 +18,7 @@ describe('MCP identity helpers', () => {
     })
   })
 
-  it('parses Sol gateway server/tool names when allowed', () => {
+  it('parses Radius gateway server/tool names when allowed', () => {
     expect(parseMcpToolIdentity('github__list_issues', { allowUnprefixedServerTool: true })).toEqual({
       serverId: 'github',
       toolName: 'list_issues',

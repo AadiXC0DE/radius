@@ -127,7 +127,7 @@ describe('explore event model', () => {
         args: {
           server: 'computer_use',
           name: 'get_app_state',
-          app: 'Sol',
+          app: 'Radius',
         },
       },
       tool: {
@@ -215,7 +215,7 @@ describe('explore event model', () => {
       status: 'completed',
       payload: {
         args: {
-          code: 'return fetch("https://rdap.org/domain/solbrowser.com").then((r) => r.status)',
+          code: 'return fetch("https://rdap.org/domain/radiusbrowser.com").then((r) => r.status)',
         },
         result: {
           success: {
@@ -228,10 +228,10 @@ describe('explore event model', () => {
 
     const payload = __sharedInterleavedExploreViewTest.browserHarnessPayloadView(item)
 
-    expect(payload.code).toContain('rdap.org/domain/solbrowser.com')
+    expect(payload.code).toContain('rdap.org/domain/radiusbrowser.com')
     expect(payload.visibleJson).toContain('"toolName": "browser_run"')
     expect(payload.visibleJson).toContain('[shown in JavaScript block')
-    expect(payload.copyText).toContain('rdap.org/domain/solbrowser.com')
+    expect(payload.copyText).toContain('rdap.org/domain/radiusbrowser.com')
     expect(payload.copyText).toContain('"status": 404')
   })
 
@@ -300,7 +300,7 @@ describe('explore event model', () => {
     })).toBe('Navigating to x.com')
   })
 
-  it('labels Sol core chat extension targets by title instead of extension id', () => {
+  it('labels Radius core chat extension targets by title instead of extension id', () => {
     const item = tool({
       callId: 'browser-run-chat',
       toolName: 'browser_run',
@@ -595,7 +595,7 @@ describe('explore event model', () => {
   })
 
   it('keeps sed reads in the command detail lane', () => {
-    const command = "sed -n '1,120p' sol/src/renderer/features/tabs/components/tabs-bar.tsx"
+    const command = "sed -n '1,120p' radius/src/renderer/features/tabs/components/tabs-bar.tsx"
     const model = __sharedInterleavedExploreViewTest.buildWorkModel([
       tool({
         callId: 'sed-read',

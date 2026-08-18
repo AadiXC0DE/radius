@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { AgentEventItem, ExploreItem, ToolItem } from '@inspector/chat-core'
-import type { SolRendererRegistry } from '../sol'
+import type { RadiusRendererRegistry } from '../radius'
 
 import { SharedInterleavedExploreView } from './SharedInterleavedExploreView'
 import { SharedThinkingView } from './SharedThinkingView'
@@ -16,7 +16,7 @@ export interface SharedStreamingAgentItemRendererProps {
   renderTool: (item: ToolItem, isStreaming: boolean, options?: SharedToolRenderOptions) => React.ReactNode
   renderExplore?: (item: ExploreItem, isStreaming: boolean) => React.ReactNode
   renderFallback?: (item: AgentEventItem, isStreaming: boolean) => React.ReactNode
-  solRendererRegistry?: SolRendererRegistry
+  radiusRendererRegistry?: RadiusRendererRegistry
 }
 
 export function SharedStreamingAgentItemRenderer({
@@ -26,7 +26,7 @@ export function SharedStreamingAgentItemRenderer({
   renderTool,
   renderExplore,
   renderFallback,
-  solRendererRegistry,
+  radiusRendererRegistry,
 }: SharedStreamingAgentItemRendererProps) {
   const renderDefault = (): React.ReactNode => {
     if (item.kind === 'thinking') {
@@ -60,7 +60,7 @@ export function SharedStreamingAgentItemRenderer({
     return renderFallback ? <>{renderFallback(item, isStreaming)}</> : null
   }
 
-  const extensionRendered = solRendererRegistry?.render(item, {
+  const extensionRendered = radiusRendererRegistry?.render(item, {
     isStreaming,
     isLastItem,
     renderDefault,

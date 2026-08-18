@@ -14,9 +14,9 @@ const plainTextStyles: React.CSSProperties = {
   lineHeight: 1.5,
 }
 
-const SOL_DIFF_THEME = { dark: 'github-dark', light: 'github-light' } as const
+const RADIUS_DIFF_THEME = { dark: 'github-dark', light: 'github-light' } as const
 
-const SOL_DIFF_HEADER_CSS = /* css */ `
+const RADIUS_DIFF_HEADER_CSS = /* css */ `
 [data-diffs-header] {
   display: none;
 }
@@ -34,7 +34,7 @@ const SOL_DIFF_HEADER_CSS = /* css */ `
 }
 `
 
-const SOL_DIFF_STYLE = {
+const RADIUS_DIFF_STYLE = {
   '--diffs-font-family': "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
   '--diffs-font-size': '12px',
   '--diffs-line-height': '22px',
@@ -71,9 +71,9 @@ const SOL_DIFF_STYLE = {
   fontSynthesisWeight: 'none',
 } as React.CSSProperties
 
-type SolDiffThemeType = 'light' | 'dark'
+type RadiusDiffThemeType = 'light' | 'dark'
 
-const SOL_DIFF_OPTIONS = {
+const RADIUS_DIFF_OPTIONS = {
   diffStyle: 'unified',
   diffIndicators: 'bars',
   hunkSeparators: 'simple',
@@ -82,14 +82,14 @@ const SOL_DIFF_OPTIONS = {
   lineDiffType: 'word-alt',
   overflow: 'scroll',
   disableBackground: false,
-  theme: SOL_DIFF_THEME,
-  unsafeCSS: SOL_DIFF_HEADER_CSS,
+  theme: RADIUS_DIFF_THEME,
+  unsafeCSS: RADIUS_DIFF_HEADER_CSS,
 } as const
 
-function useSolDiffOptions(themeType: SolDiffThemeType) {
+function useRadiusDiffOptions(themeType: RadiusDiffThemeType) {
   return React.useMemo(
     () => ({
-      ...SOL_DIFF_OPTIONS,
+      ...RADIUS_DIFF_OPTIONS,
       themeType,
     }),
     [themeType],
@@ -549,23 +549,23 @@ function createContentPreviewMetadata(
   }
 }
 
-function SolDiffPreview({
+function RadiusDiffPreview({
   patch,
   metadata,
   themeType,
 }: {
   patch?: string
   metadata?: FileDiffMetadata
-  themeType: SolDiffThemeType
+  themeType: RadiusDiffThemeType
 }) {
-  const options = useSolDiffOptions(themeType)
+  const options = useRadiusDiffOptions(themeType)
 
   if (metadata) {
     return (
       <PierreFileDiff
         fileDiff={metadata}
         options={options}
-        style={SOL_DIFF_STYLE}
+        style={RADIUS_DIFF_STYLE}
         disableWorkerPool
       />
     )
@@ -576,7 +576,7 @@ function SolDiffPreview({
     <PatchDiff
       patch={patch}
       options={options}
-      style={SOL_DIFF_STYLE}
+      style={RADIUS_DIFF_STYLE}
       disableWorkerPool
     />
   )
@@ -808,7 +808,7 @@ export function EditToolPresentation({
           className="max-h-[420px] min-w-0 max-w-full overflow-auto border-t border-(--chat-surface-border) bg-(--chat-canvas) scrollbar-hide"
         >
           {previewPatch || previewMetadata ? (
-            <SolDiffPreview
+            <RadiusDiffPreview
               patch={previewPatch || undefined}
               metadata={previewMetadata}
               themeType={isDarkMode ? 'dark' : 'light'}

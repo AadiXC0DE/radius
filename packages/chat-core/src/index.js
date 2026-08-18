@@ -122,10 +122,10 @@ export * from './agent';
 // runner's ESM loader only surfaces `export *`-chained *types*, not runtime
 // values, so modules that import the reducer value from this barrel (e.g. the
 // surface chat turn runtime) fail to load under the test runner without it.
-export { SolAgentEventReducer } from './agent/sol-event-reducer';
+export { RadiusAgentEventReducer } from './agent/radius-event-reducer';
 export { collectAgentEvents } from './agent/collect-events';
 export { reconcileText } from './agent/reconcile-text';
-export { createPatchFromDisplayDiff, filePatchFromPayload, filePatchesFromToolCompletion, } from './agent/canonical-sol-events';
+export { createPatchFromDisplayDiff, filePatchFromPayload, filePatchesFromToolCompletion, } from './agent/canonical-radius-events';
 export { TOOL_TYPE_PATTERNS, BASH_EXPLORE_PATTERNS, INTERLEAVED_ADAPTER_IDS, isInterleavedAdapter, detectToolType, isBashExploreCommand, isExploreTask, isImageProcessingEdit, isInspectorNativeTool, isMcpTool, isExploreLikeTool, getToolMetadata, isToolMcp, isToolExploreLike, } from './agent/tool-detection';
 export { buildMcpToolMetadata, parseMcpToolIdentity, resolveMcpToolIdentity, } from './agent/mcp';
 export { LEGACY_TOOL_NAME_TO_KIND, legacyToolKindForName, upgradeLegacyToolMetadata, legacyInterleavedModeForSource, legacySubagentBrandForToolName, resolveHarnessBrand, } from './agent/legacy-harness-compat';

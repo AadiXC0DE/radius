@@ -171,7 +171,7 @@ export function isImageProcessingEdit(toolName?: string, label?: string, payload
 }
 
 /**
- * Check if this is a Sol native MCP tool (visual debug, browser control).
+ * Check if this is a Radius native MCP tool (visual debug, browser control).
  * These should render as top-level chat items instead of being folded into
  * interleaved explore/thinking traces.
  */
@@ -219,7 +219,7 @@ export function isExploreLikeTool(toolName?: string, label?: string, payload?: u
   const lowerToolName = toolName?.toLowerCase() ?? ''
   
   // Check for MCP tools - they're exploratory (fetching external data)
-  // Exception: Sol navigate tool renders inline, not as an explore event
+  // Exception: Radius navigate tool renders inline, not as an explore event
   if (isMcpTool(toolName) && !/(?:^|__)inspector__navigate_browser$/.test(toolName ?? '')) return true
   
   // Check for explore task (Claude Code's subagent exploration)

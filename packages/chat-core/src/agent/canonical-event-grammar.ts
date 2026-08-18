@@ -1,9 +1,9 @@
 /**
  * Canonical Event Grammar
  *
- * Sequencing contract for canonical Sol agent event streams: which event
+ * Sequencing contract for canonical Radius agent event streams: which event
  * orderings are legal, independent of which harness adapter produced them.
- * The schema types in canonical-sol-events.ts define the vocabulary; this
+ * The schema types in canonical-radius-events.ts define the vocabulary; this
  * module defines the grammar, so an adapter bug like "a tool from a cancelled
  * turn keeps streaming into the next run" becomes a named violation instead
  * of a rendering glitch.
@@ -17,7 +17,7 @@
  *   legitimately emit some of these on resume/abort paths, so they are
  *   surfaced without failing conformance.
  *
- * Works over full CanonicalSolAgentEvent streams (turnId/seq present) and
+ * Works over full CanonicalRadiusAgentEvent streams (turnId/seq present) and
  * over adapter RuntimeAgentCanonicalEventInput streams (turnId/seq absent —
  * the stream is treated as a single turn scope, seq checks are skipped).
  * Lifecycle pairing only applies when an event carries a stable identity
@@ -25,7 +25,7 @@
  * keying; events without one are never flagged for pairing rules.
  */
 
-import type { CanonicalSolEventStatus, SolAgentEventKind } from './canonical-sol-events'
+import type { CanonicalRadiusEventStatus, RadiusAgentEventKind } from './canonical-radius-events'
 
 export type CanonicalEventGrammarSeverity = 'error' | 'warning'
 
@@ -40,8 +40,8 @@ export type CanonicalEventGrammarRule =
   | 'unresolved-permission-at-turn-completed'
 
 export interface CanonicalEventGrammarEvent {
-  kind: SolAgentEventKind
-  status?: CanonicalSolEventStatus
+  kind: RadiusAgentEventKind
+  status?: CanonicalRadiusEventStatus
   seq?: number
   turnId?: string
   parentId?: string
@@ -54,12 +54,12 @@ export interface CanonicalEventGrammarViolation {
   severity: CanonicalEventGrammarSeverity
   message: string
   eventIndex: number
-  kind: SolAgentEventKind
+  kind: RadiusAgentEventKind
   turnId?: string
   itemKey?: string
 }
 
-const STREAMING_KINDS: ReadonlySet<SolAgentEventKind> = new Set([
+const STREAMING_KINDS: ReadonlySet<RadiusAgentEventKind> = new Set([
   'message.started',
   'message.delta',
   'message.completed',
@@ -72,7 +72,7 @@ const STREAMING_KINDS: ReadonlySet<SolAgentEventKind> = new Set([
   'turn.heartbeat',
 ])
 
-const PERMISSION_RESOLUTION_KINDS: ReadonlySet<SolAgentEventKind> = new Set([
+const PERMISSION_RESOLUTION_KINDS: ReadonlySet<RadiusAgentEventKind> = new Set([
   'permission.resolved',
   'permission.expired',
   'permission.cancelled',
@@ -92,7 +92,7 @@ function stringField(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined
 }
 
-function itemFamilyForKind(kind: SolAgentEventKind): ItemFamily | null {
+function itemFamilyForKind(kind: RadiusAgentEventKind): ItemFamily | null {
   if (kind.startsWith('tool.')) return 'tool'
   if (kind.startsWith('message.')) return 'message'
   if (kind.startsWith('reasoning.')) return 'reasoning'

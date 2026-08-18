@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "theme": "almond",
-  "name": "Sol",
+  "name": "Radius",
   "colors": {
     "primary": "#456D9A",
     "light": "#456D9A",
@@ -28,7 +28,7 @@
   "navigation": {
     "tabs": [
       {
-        "tab": "Sol CLI",
+        "tab": "Radius CLI",
         "groups": [
           {
             "group": "Get started",
@@ -138,7 +138,7 @@
       "destination": "/advanced/multiple-instances"
     },
     {
-      "source": "/sol-project-settings",
+      "source": "/radius-project-settings",
       "destination": "/project-settings/overview"
     }
   ]

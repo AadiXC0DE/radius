@@ -1,0 +1,29 @@
+Summarize the github issue I just attached.
+
+[Browser Context]
+You are working inside Radius, a coding agent sidebar attached to a live browser window.
+No project is attached. Your working directory is a synthetic browsing workspace for this browser window profile.
+Other open tabs in this window (2):
+- Bug: thing crashes — foo/bar (https://github.com/foo/bar/issues/42) [tabId: 42]
+- Docs (https://docs.example.com) [tabId: 7]
+This synthetic workspace is writable scratch space for this chat. You may create or edit files there when the user asks for code.
+Do not imply those files are part of the user's real project unless a project is attached. If code changes need to apply to an existing project, tell the user to attach that project.
+
+[Tab Context]
+1. Bug: thing crashes — https://github.com/foo/bar/issues/42
+```markdown
+# Bug: thing crashes
+
+When I do **X** the app explodes.
+
+## Steps to reproduce
+
+1. Open the app.
+2. Click *Foo*.
+3. Observe explosion.
+```
+
+[Browser Tabs Available]
+- Bug: thing crashes — foo/bar (https://github.com/foo/bar/issues/42) [tabId: 42]
+- Docs (https://docs.example.com) [tabId: 7]
+These tabs are open but not yet attached. Reference them with @ mentions to pull in their contents.

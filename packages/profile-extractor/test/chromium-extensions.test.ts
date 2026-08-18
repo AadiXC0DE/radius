@@ -196,14 +196,14 @@ test('Chromium extension import compatibility reports precise skip reasons', () 
   })
   assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 2, app: {} }), {
     supported: false,
-    reason: 'Chrome Apps are not supported by Sol extension import.',
+    reason: 'Chrome Apps are not supported by Radius extension import.',
   })
   assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 2, theme: {} }), {
     supported: false,
-    reason: 'Chrome themes are not supported by Sol extension import.',
+    reason: 'Chrome themes are not supported by Radius extension import.',
   })
   assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 2, export: {} }), {
     supported: false,
-    reason: 'Chrome shared modules are not supported by Sol extension import.',
+    reason: 'Chrome shared modules are not supported by Radius extension import.',
   })
 })

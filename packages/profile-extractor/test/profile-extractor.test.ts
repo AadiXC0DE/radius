@@ -12,8 +12,8 @@ import {
   extractBrowserProfiles,
   parseChromiumSessionBuffer,
   readChromiumLastTabsSnapshot,
-  toSolDiscoveredBrowserImportProfile,
-  toSolImportBrowserProfileInput,
+  toRadiusDiscoveredBrowserImportProfile,
+  toRadiusImportBrowserProfileInput,
 } from '../src/index.ts'
 
 type AnyBuffer = Buffer<ArrayBufferLike>
@@ -850,10 +850,10 @@ test('discoverBrowserProfiles preserves Arc split rows and duplicate sidebar URL
   ])
 })
 
-test('Sol compatibility helpers preserve selected profile inputs and filter unsupported surfaces', () => {
+test('Radius compatibility helpers preserve selected profile inputs and filter unsupported surfaces', () => {
   const pendingTabsSnapshot = {
     version: 1 as const,
-    tabs: [{ url: 'https://sol.example/', title: 'Sol', pinned: true }],
+    tabs: [{ url: 'https://radius.example/', title: 'Radius', pinned: true }],
     groups: [],
     activeTabIndex: 0,
   }
@@ -880,15 +880,15 @@ test('Sol compatibility helpers preserve selected profile inputs and filter unsu
     warnings: [{ code: 'note', message: 'Non-fatal note' }],
   }
 
-  const solProfile = toSolDiscoveredBrowserImportProfile(candidate)
-  assert.deepEqual(solProfile.supportedSurfaces, ['tabs', 'tabGroups', 'bookmarks', 'cookies', 'passwords'])
-  assert.deepEqual(solProfile.availability.map((entry) => entry.surface), ['tabs', 'cookies', 'passwords'])
-  assert.equal(solProfile.availability.find((entry) => entry.surface === 'cookies')?.requiresUserConsent, true)
-  assert.equal(solProfile.pendingImportedTabsSnapshot, pendingTabsSnapshot)
-  assert.deepEqual(solProfile.warnings, ['note: Non-fatal note'])
+  const radiusProfile = toRadiusDiscoveredBrowserImportProfile(candidate)
+  assert.deepEqual(radiusProfile.supportedSurfaces, ['tabs', 'tabGroups', 'bookmarks', 'cookies', 'passwords'])
+  assert.deepEqual(radiusProfile.availability.map((entry) => entry.surface), ['tabs', 'cookies', 'passwords'])
+  assert.equal(radiusProfile.availability.find((entry) => entry.surface === 'cookies')?.requiresUserConsent, true)
+  assert.equal(radiusProfile.pendingImportedTabsSnapshot, pendingTabsSnapshot)
+  assert.deepEqual(radiusProfile.warnings, ['note: Non-fatal note'])
 
-  const solInput = toSolImportBrowserProfileInput(candidate, { tabs: true, bookmarks: true })
-  assert.deepEqual(solInput, {
+  const radiusInput = toRadiusImportBrowserProfileInput(candidate, { tabs: true, bookmarks: true })
+  assert.deepEqual(radiusInput, {
     sourceBrowser: 'arc',
     sourceProfilePath: candidate.profilePath,
     sourceUserDataPath: candidate.userDataPath,
@@ -899,7 +899,7 @@ test('Sol compatibility helpers preserve selected profile inputs and filter unsu
     pendingImportedTabsSnapshot: pendingTabsSnapshot,
   })
 
-  const safariInput = toSolImportBrowserProfileInput({
+  const safariInput = toRadiusImportBrowserProfileInput({
     ...candidate,
     id: 'safari:/Users/test/Library/Safari',
     browser: 'safari',

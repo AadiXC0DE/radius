@@ -192,7 +192,7 @@ export class IncrementalAgentProcessor {
         this.assistantSequenceByRunId.clear();
         // Append-only item lists (declared next to their apply methods below).
         // A reset that misses one duplicates its items on every out-of-order
-        // rebuild re-feed (SolAgentEventReducer resets + replays all events).
+        // rebuild re-feed (RadiusAgentEventReducer resets + replays all events).
         this.systemItems = [];
         this.errorItems = [];
         this.logItems = [];
@@ -747,7 +747,7 @@ export class IncrementalAgentProcessor {
                 this.closeCurrentInterleavedBatch(runId, evt.timestampMs);
             }
             else if (isInspectorNativeTool(item.toolName)) {
-                // Sol native tools (screenshot, navigate, scroll) close the batch
+                // Radius native tools (screenshot, navigate, scroll) close the batch
                 // and render standalone so the screenshot image / navigation is visible
                 // inline in the chat instead of being collapsed into "Explored …".
                 this.closeCurrentInterleavedBatch(runId, evt.timestampMs);

@@ -124,21 +124,21 @@ export function chromiumExtensionImportCompatibility(
   if (manifestHasOwnKey(manifest, 'app')) {
     return {
       supported: false,
-      reason: 'Chrome Apps are not supported by Sol extension import.',
+      reason: 'Chrome Apps are not supported by Radius extension import.',
     }
   }
 
   if (manifestHasOwnKey(manifest, 'theme')) {
     return {
       supported: false,
-      reason: 'Chrome themes are not supported by Sol extension import.',
+      reason: 'Chrome themes are not supported by Radius extension import.',
     }
   }
 
   if (manifestHasOwnKey(manifest, 'export')) {
     return {
       supported: false,
-      reason: 'Chrome shared modules are not supported by Sol extension import.',
+      reason: 'Chrome shared modules are not supported by Radius extension import.',
     }
   }
 

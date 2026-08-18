@@ -1,0 +1,661 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const sharpRuntimeByArch = {
+  arm64: {
+    bindingPackage: '@img/sharp-darwin-arm64',
+    bindingPath: path.join('node_modules', '@img', 'sharp-darwin-arm64', 'lib', 'sharp-darwin-arm64.node'),
+    libvipsPackage: '@img/sharp-libvips-darwin-arm64',
+    libvipsPath: path.join('node_modules', '@img', 'sharp-libvips-darwin-arm64', 'lib', 'libvips-cpp.8.17.3.dylib'),
+  },
+  x64: {
+    bindingPackage: '@img/sharp-darwin-x64',
+    bindingPath: path.join('node_modules', '@img', 'sharp-darwin-x64', 'lib', 'sharp-darwin-x64.node'),
+    libvipsPackage: '@img/sharp-libvips-darwin-x64',
+    libvipsPath: path.join('node_modules', '@img', 'sharp-libvips-darwin-x64', 'lib', 'libvips-cpp.8.17.3.dylib'),
+  },
+}
+
+function fail(message) {
+  console.error(`Packaged runtime verification failed: ${message}`)
+  process.exit(1)
+}
+
+function assertFile(filePath, label, minBytes = 1) {
+  if (!existsSync(filePath)) {
+    fail(`${label} is missing at ${filePath}`)
+  }
+
+  const stat = statSync(filePath)
+  if (!stat.isFile()) {
+    fail(`${label} is not a file at ${filePath}`)
+  }
+
+  if (stat.size < minBytes) {
+    fail(`${label} is unexpectedly small (${stat.size} bytes) at ${filePath}`)
+  }
+
+  return stat
+}
+
+function assertDirectory(directoryPath, label) {
+  if (!existsSync(directoryPath)) {
+    fail(`${label} is missing at ${directoryPath}`)
+  }
+
+  const stat = statSync(directoryPath)
+  if (!stat.isDirectory()) {
+    fail(`${label} is not a directory at ${directoryPath}`)
+  }
+
+  return stat
+}
+
+function findAppBundles(root, depth = 2) {
+  if (depth < 0 || !existsSync(root)) return []
+
+  const stat = statSync(root)
+  if (stat.isDirectory() && root.endsWith('.app')) {
+    return [root]
+  }
+
+  if (!stat.isDirectory()) return []
+
+  const bundles = []
+  for (const entry of readdirSync(root)) {
+    const child = path.join(root, entry)
+    if (entry.endsWith('.app') && statSync(child).isDirectory()) {
+      bundles.push(child)
+      continue
+    }
+    if (depth > 0) {
+      bundles.push(...findAppBundles(child, depth - 1))
+    }
+  }
+  return bundles
+}
+
+function resolveAppPath(inputPath) {
+  const resolved = path.resolve(projectRoot, inputPath)
+  if (!existsSync(resolved)) {
+    fail(`app path does not exist: ${resolved}`)
+  }
+
+  if (resolved.endsWith('.app') && statSync(resolved).isDirectory()) {
+    return resolved
+  }
+
+  const bundles = findAppBundles(resolved)
+  if (bundles.length === 0) {
+    fail(`no .app bundle found under ${resolved}`)
+  }
+  if (bundles.length > 1) {
+    fail(`multiple .app bundles found under ${resolved}: ${bundles.join(', ')}`)
+  }
+  return bundles[0]
+}
+
+function parseArgs(argv) {
+  const args = {
+    appPathOrDirectory: null,
+    arch: '',
+    skipExecute: false,
+    makeFixture: '',
+  }
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (arg === '--skip-execute') {
+      args.skipExecute = true
+      continue
+    }
+    if (arg === '--arch') {
+      args.arch = argv[++index] ?? ''
+      continue
+    }
+    if (arg.startsWith('--arch=')) {
+      args.arch = arg.slice('--arch='.length)
+      continue
+    }
+    if (arg === '--make-fixture') {
+      args.makeFixture = argv[++index] ?? ''
+      continue
+    }
+    if (arg.startsWith('--make-fixture=')) {
+      args.makeFixture = arg.slice('--make-fixture='.length)
+      continue
+    }
+    if (arg.startsWith('-')) {
+      fail(`unknown option: ${arg}`)
+    }
+    if (args.appPathOrDirectory) {
+      fail(`unexpected extra argument: ${arg}`)
+    }
+    args.appPathOrDirectory = arg
+  }
+
+  return args
+}
+
+function executablePathForApp(appPath) {
+  const macosPath = path.join(appPath, 'Contents', 'MacOS')
+  if (!existsSync(macosPath)) {
+    fail(`MacOS executable directory is missing at ${macosPath}`)
+  }
+
+  const executables = readdirSync(macosPath)
+    .map((entry) => path.join(macosPath, entry))
+    .filter((candidate) => statSync(candidate).isFile())
+
+  if (executables.length === 0) {
+    fail(`no executable found in ${macosPath}`)
+  }
+
+  const namedRadius = executables.find((candidate) => path.basename(candidate) === 'Radius')
+  return namedRadius ?? executables[0]
+}
+
+function normalizeArch(value) {
+  if (value === 'x64' || value === 'arm64') return value
+  if (value === 'amd64') return 'x64'
+  if (value === 'aarch64') return 'arm64'
+  return ''
+}
+
+function detectExecutableArch(executablePath) {
+  if (process.platform !== 'darwin') return ''
+
+  try {
+    const output = execFileSync('/usr/bin/lipo', ['-archs', executablePath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const arches = output.trim().split(/\s+/).map(normalizeArch).filter(Boolean)
+    if (arches.length === 1) return arches[0]
+  } catch {
+    return ''
+  }
+
+  return ''
+}
+
+function expectedArch({ requestedArch, executablePath }) {
+  return normalizeArch(requestedArch)
+    || normalizeArch(process.env.RELEASE_KIT_ARCH || '')
+    || normalizeArch(process.env.npm_config_arch || '')
+    || detectExecutableArch(executablePath)
+    || normalizeArch(process.arch)
+}
+
+function assertPackagedSharpRuntime(resourcesPath, arch) {
+  const runtime = sharpRuntimeByArch[arch]
+  if (!runtime) {
+    fail(`unsupported macOS architecture "${arch}". Expected one of: ${Object.keys(sharpRuntimeByArch).join(', ')}`)
+  }
+
+  const asarPath = path.join(resourcesPath, 'app.asar')
+  const unpackedPath = path.join(resourcesPath, 'app.asar.unpacked')
+  assertFile(asarPath, 'app.asar', 1024)
+
+  if (!existsSync(unpackedPath) || !statSync(unpackedPath).isDirectory()) {
+    fail(`app.asar.unpacked is missing at ${unpackedPath}`)
+  }
+
+  assertFile(
+    path.join(unpackedPath, runtime.bindingPath),
+    `${runtime.bindingPackage} native binding`,
+    1024,
+  )
+  assertFile(
+    path.join(unpackedPath, runtime.libvipsPath),
+    `${runtime.libvipsPackage} libvips dylib`,
+    1024,
+  )
+}
+
+function assertPackagedRadiusCoreExtension(resourcesPath) {
+  const extensionPath = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'radius-core-extension')
+  assertDirectory(extensionPath, 'Radius Core extension')
+
+  for (const [relativePath, label] of [
+    ['manifest.json', 'Radius Core extension manifest'],
+    ['radius.json', 'Radius Core surface manifest'],
+    ['radius-core-contentview-bridge.js', 'Radius Core contentview bridge'],
+    ['radius-core-contentview-preload.js', 'Radius Core contentview preload bridge'],
+    [path.join('pages', 'chat', 'index.html'), 'Radius Core chat page'],
+    [path.join('pages', 'terminal', 'index.html'), 'Radius Core terminal page'],
+    [path.join('pages', 'diffs', 'index.html'), 'Radius Core diffs page'],
+    [path.join('pages', 'files', 'index.html'), 'Radius Core files page'],
+  ]) {
+    assertFile(path.join(extensionPath, relativePath), label)
+  }
+}
+
+function assertPackagedHtmlAssetReferences(pageDirectory, label) {
+  const indexPath = path.join(pageDirectory, 'index.html')
+  const html = readFileSync(indexPath, 'utf8')
+  const references = [...html.matchAll(/\b(?:src|href)=["']([^"']+)["']/giu)]
+    .map((match) => match[1]?.trim() || '')
+    .filter((reference) => (
+      reference &&
+      !reference.startsWith('#') &&
+      !reference.startsWith('data:') &&
+      !/^[a-z][a-z\d+.-]*:/iu.test(reference)
+    ))
+
+  for (const reference of references) {
+    const withoutQuery = reference.split(/[?#]/u, 1)[0]
+    const relativePath = decodeURIComponent(withoutQuery).replace(/^\.\//u, '')
+    const assetPath = path.resolve(pageDirectory, relativePath)
+    const pagePrefix = `${path.resolve(pageDirectory)}${path.sep}`
+    if (assetPath !== indexPath && !assetPath.startsWith(pagePrefix)) {
+      fail(`${label} references an asset outside its page directory: ${reference}`)
+    }
+    assertFile(assetPath, `${label} referenced asset ${reference}`)
+  }
+}
+
+function assertPackagedRadiusWebUiResources(resourcesPath) {
+  const resourcesRoot = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'radius-webui-resources')
+  assertDirectory(resourcesRoot, 'Radius WebUI resources')
+
+  for (const [relativePath, label] of [
+    ['manifest.json', 'Radius WebUI resource manifest'],
+    [path.join('pages', 'chat', 'index.html'), 'Radius WebUI chat page'],
+    [path.join('pages', 'terminal', 'index.html'), 'Radius WebUI terminal page'],
+    [path.join('pages', 'diffs', 'index.html'), 'Radius WebUI diffs page'],
+  ]) {
+    assertFile(path.join(resourcesRoot, relativePath), label)
+  }
+
+  for (const page of ['chat', 'terminal', 'diffs']) {
+    assertPackagedHtmlAssetReferences(
+      path.join(resourcesRoot, 'pages', page),
+      `Radius WebUI ${page} page`,
+    )
+  }
+}
+
+function assertPackagedCodexBridgeRuntime(resourcesPath, arch) {
+  const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
+  const codexPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'bin', 'codex')
+  const stat = assertFile(codexPath, 'bundled Codex app-server binary', 1024)
+  if ((stat.mode & 0o111) === 0) {
+    fail(`bundled Codex app-server binary is not executable at ${codexPath}`)
+  }
+  assertFile(
+    path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'codex-path', 'rg'),
+    'bundled Codex ripgrep helper',
+    1024,
+  )
+}
+
+function pinnedRadiusCliVersion() {
+  const manifest = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+  const raw = manifest.dependencies?.['@sandbox-technologies/radius-cli']
+    ?? manifest.devDependencies?.['@sandbox-technologies/radius-cli']
+  const version = typeof raw === 'string' ? raw.replace(/^workspace:/u, '') : ''
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
+    fail('Radius package.json must pin an exact @sandbox-technologies/radius-cli version')
+  }
+  return version
+}
+
+function assertPackagedRadiusCli(resourcesPath) {
+  const cliRoot = path.join(resourcesPath, 'cli')
+  const launcher = path.join(cliRoot, 'radius')
+  const runtime = path.join(cliRoot, 'radius-node')
+  const metadataPath = path.join(cliRoot, 'metadata.json')
+  for (const [candidate, label] of [[launcher, 'launcher'], [runtime, 'runtime']]) {
+    const stat = assertFile(candidate, `bundled Radius CLI ${label}`, 100)
+    if ((stat.mode & 0o111) === 0) fail(`bundled Radius CLI ${label} is not executable at ${candidate}`)
+  }
+  const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'))
+  const expectedVersion = pinnedRadiusCliVersion()
+  if (metadata.package !== '@sandbox-technologies/radius-cli' || metadata.version !== expectedVersion) {
+    fail(`bundled Radius CLI metadata does not match pinned version ${expectedVersion}`)
+  }
+  return { expectedVersion, launcher }
+}
+
+function alignAsarPickleInt(value) {
+  return value + ((4 - (value % 4)) % 4)
+}
+
+function readAsarHeader(asarPath) {
+  const fd = openSync(asarPath, 'r')
+  try {
+    const sizePickle = Buffer.alloc(8)
+    if (readSync(fd, sizePickle, 0, sizePickle.length, 0) !== sizePickle.length) {
+      fail(`could not read app.asar header size at ${asarPath}`)
+    }
+
+    const headerSize = sizePickle.readUInt32LE(4)
+    const headerPickle = Buffer.alloc(headerSize)
+    if (readSync(fd, headerPickle, 0, headerPickle.length, sizePickle.length) !== headerPickle.length) {
+      fail(`could not read app.asar header at ${asarPath}`)
+    }
+
+    const payloadSize = headerPickle.readUInt32LE(0)
+    const payloadOffset = headerPickle.length - payloadSize
+    const headerStringLength = headerPickle.readInt32LE(payloadOffset)
+    const headerStringOffset = payloadOffset + 4
+    const headerString = headerPickle.slice(headerStringOffset, headerStringOffset + headerStringLength).toString()
+    return {
+      header: JSON.parse(headerString),
+      headerSize,
+    }
+  } catch (error) {
+    fail(`could not parse app.asar header: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function getAsarEntry(header, relativePath) {
+  const parts = relativePath.split('/').filter(Boolean)
+  let entry = { files: header.files }
+  for (const part of parts) {
+    entry = entry.files?.[part]
+    if (!entry) return null
+  }
+  return entry
+}
+
+function listAsarFiles(header, relativePath = '') {
+  const entry = relativePath ? getAsarEntry(header, relativePath) : { files: header.files }
+  if (!entry?.files) return []
+
+  const files = []
+  for (const [name, child] of Object.entries(entry.files)) {
+    const childPath = relativePath ? `${relativePath}/${name}` : name
+    if (child.files) {
+      files.push(...listAsarFiles(header, childPath))
+    } else {
+      files.push(childPath)
+    }
+  }
+  return files
+}
+
+function readAsarFile(asarPath, headerInfo, relativePath) {
+  const entry = getAsarEntry(headerInfo.header, relativePath)
+  if (!entry || entry.files) {
+    fail(`app.asar file is missing: ${relativePath}`)
+  }
+
+  if (entry.unpacked) {
+    return readFileSync(path.join(`${asarPath}.unpacked`, relativePath))
+  }
+
+  const size = Number(entry.size ?? 0)
+  const buffer = Buffer.alloc(size)
+  if (size <= 0) return buffer
+
+  const fd = openSync(asarPath, 'r')
+  try {
+    const offset = 8 + headerInfo.headerSize + Number.parseInt(String(entry.offset ?? '0'), 10)
+    if (readSync(fd, buffer, 0, size, offset) !== size) {
+      fail(`could not read app.asar file: ${relativePath}`)
+    }
+    return buffer
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function assertPackagedTccBuildEnv(resourcesPath) {
+  const asarPath = path.join(resourcesPath, 'app.asar')
+  const headerInfo = readAsarHeader(asarPath)
+  const mainFiles = listAsarFiles(headerInfo.header, 'out/main')
+    .filter((relativePath) => relativePath.endsWith('.js'))
+
+  for (const relativePath of mainFiles) {
+    const source = readAsarFile(asarPath, headerInfo, relativePath).toString()
+    if (/"MAIN_VITE_TCC_API_KEY"\s*:\s*"[^"]+"/.test(source)) {
+      return
+    }
+  }
+
+  fail('MAIN_VITE_TCC_API_KEY is not baked into the packaged Electron main bundle')
+}
+
+function runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute }) {
+  if (skipExecute) {
+    console.log('Skipped packaged sharp require smoke (--skip-execute).')
+    return
+  }
+
+  if (process.platform !== 'darwin') {
+    console.log('Skipped packaged sharp require smoke (not running on macOS).')
+    return
+  }
+
+  if (normalizeArch(process.arch) !== arch) {
+    console.log(`Skipped packaged sharp require smoke (runner is ${process.arch}, app is ${arch}).`)
+    return
+  }
+
+  const resourcesPath = path.join(appPath, 'Contents', 'Resources')
+  const code = [
+    "const path = require('node:path')",
+    `const resourcesPath = ${JSON.stringify(resourcesPath)}`,
+    "const sharp = require(path.join(resourcesPath, 'app.asar', 'node_modules', 'sharp'))",
+    "if (!sharp.versions?.sharp || !sharp.versions?.vips) throw new Error('sharp loaded without version metadata')",
+    "console.log(`sharp=${sharp.versions.sharp} vips=${sharp.versions.vips}`)",
+  ].join(';')
+
+  try {
+    const output = execFileSync(executablePath, ['-e', code], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    console.log(`Verified packaged sharp require smoke: ${output}`)
+  } catch (error) {
+    const stderr = error?.stderr ? String(error.stderr).trim() : ''
+    const stdout = error?.stdout ? String(error.stdout).trim() : ''
+    fail(`packaged Electron could not require sharp${stdout ? `\nstdout:\n${stdout}` : ''}${stderr ? `\nstderr:\n${stderr}` : ''}`)
+  }
+}
+
+function runRadiusCliVersionSmoke({ expectedVersion, launcher, skipExecute }) {
+  if (skipExecute) {
+    console.log('Skipped packaged Radius CLI version smoke (--skip-execute).')
+    return
+  }
+  if (process.platform !== 'darwin') {
+    console.log('Skipped packaged Radius CLI version smoke (not running on macOS).')
+    return
+  }
+  try {
+    const output = execFileSync(launcher, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    if (output !== expectedVersion) {
+      fail(`bundled Radius CLI reported version ${JSON.stringify(output)}, expected ${expectedVersion}`)
+    }
+    console.log(`Verified packaged Radius CLI: ${output}`)
+  } catch (error) {
+    const stderr = error?.stderr ? String(error.stderr).trim() : ''
+    fail(`bundled Radius CLI could not execute${stderr ? `\nstderr:\n${stderr}` : ''}`)
+  }
+}
+
+function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipExecute }) {
+  if (!appPathOrDirectory) {
+    fail('usage: node scripts/verify-packaged-runtime.mjs <path-to-Radius.app-or-output-dir> [--arch arm64|x64] [--skip-execute]')
+  }
+
+  const appPath = resolveAppPath(appPathOrDirectory)
+  const executablePath = executablePathForApp(appPath)
+  const arch = expectedArch({ requestedArch, executablePath })
+  const resourcesPath = path.join(appPath, 'Contents', 'Resources')
+
+  const radiusCli = assertPackagedRadiusCli(resourcesPath)
+  assertPackagedSharpRuntime(resourcesPath, arch)
+  assertPackagedRadiusCoreExtension(resourcesPath)
+  assertPackagedRadiusWebUiResources(resourcesPath)
+  assertPackagedCodexBridgeRuntime(resourcesPath, arch)
+  assertPackagedTccBuildEnv(resourcesPath)
+  runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })
+  runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
+  console.log(`Verified packaged Radius native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
+}
+
+function createAsarPickleForUInt32(value) {
+  const buffer = Buffer.alloc(8)
+  buffer.writeUInt32LE(4, 0)
+  buffer.writeUInt32LE(value, 4)
+  return buffer
+}
+
+function createAsarPickleForString(value) {
+  const text = Buffer.from(value)
+  const payloadSize = 4 + alignAsarPickleInt(text.length)
+  const buffer = Buffer.alloc(4 + payloadSize)
+  buffer.writeUInt32LE(payloadSize, 0)
+  buffer.writeInt32LE(text.length, 4)
+  text.copy(buffer, 8)
+  return buffer
+}
+
+function writeFixtureAsar(asarPath, files) {
+  let offset = 0
+  const root = { files: {} }
+  const payloads = []
+
+  for (const [relativePath, content] of Object.entries(files)) {
+    const buffer = Buffer.isBuffer(content) ? content : Buffer.from(String(content))
+    const parts = relativePath.split('/').filter(Boolean)
+    let directory = root
+    for (const part of parts.slice(0, -1)) {
+      directory.files[part] ??= { files: {} }
+      directory = directory.files[part]
+    }
+    directory.files[parts.at(-1)] = {
+      size: buffer.length,
+      offset: String(offset),
+    }
+    payloads.push(buffer)
+    offset += buffer.length
+  }
+
+  const headerPickle = createAsarPickleForString(JSON.stringify(root))
+  writeFileSync(asarPath, Buffer.concat([
+    createAsarPickleForUInt32(headerPickle.length),
+    headerPickle,
+    ...payloads,
+  ]))
+}
+
+function makeFixture(root, arch) {
+  const runtime = sharpRuntimeByArch[arch]
+  if (!runtime) fail(`unsupported fixture architecture: ${arch}`)
+
+  const appPath = path.resolve(root, 'Radius.app')
+  const resourcesPath = path.join(appPath, 'Contents', 'Resources')
+  const executablePath = path.join(appPath, 'Contents', 'MacOS', 'Radius')
+
+  mkdirSync(path.dirname(executablePath), { recursive: true })
+  mkdirSync(resourcesPath, { recursive: true })
+  writeFileSync(executablePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  writeFixtureAsar(path.join(resourcesPath, 'app.asar'), {
+    'out/main/main.js': 'const __vite_import_meta_env__ = { "MAIN_VITE_TCC_API_KEY": "tcc_prod_fixture" };\n'
+      + 'console.log("fixture");\n'.repeat(80),
+  })
+  writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')
+
+  for (const relativePath of [runtime.bindingPath, runtime.libvipsPath]) {
+    const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
+    mkdirSync(path.dirname(filePath), { recursive: true })
+    writeFileSync(filePath, 'fake native runtime'.repeat(200))
+  }
+
+  for (const relativePath of [
+    path.join('out', 'radius-core-extension', 'manifest.json'),
+    path.join('out', 'radius-core-extension', 'radius.json'),
+    path.join('out', 'radius-core-extension', 'radius-core-contentview-bridge.js'),
+    path.join('out', 'radius-core-extension', 'radius-core-contentview-preload.js'),
+    path.join('out', 'radius-core-extension', 'pages', 'chat', 'index.html'),
+    path.join('out', 'radius-core-extension', 'pages', 'terminal', 'index.html'),
+    path.join('out', 'radius-core-extension', 'pages', 'diffs', 'index.html'),
+    path.join('out', 'radius-core-extension', 'pages', 'files', 'index.html'),
+    path.join('out', 'radius-webui-resources', 'manifest.json'),
+    path.join('out', 'radius-webui-resources', 'pages', 'chat', 'index.html'),
+    path.join('out', 'radius-webui-resources', 'pages', 'terminal', 'index.html'),
+    path.join('out', 'radius-webui-resources', 'pages', 'diffs', 'index.html'),
+  ]) {
+    const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
+    mkdirSync(path.dirname(filePath), { recursive: true })
+    writeFileSync(filePath, 'fake Radius Core extension file')
+  }
+
+
+  for (const resourceRoot of ['radius-core-extension', 'radius-webui-resources']) {
+    for (const page of ['chat', 'terminal', 'diffs']) {
+      const pageDirectory = path.join(
+        resourcesPath,
+        'app.asar.unpacked',
+        'out',
+        resourceRoot,
+        'pages',
+        page,
+      )
+      const assetsDirectory = path.join(pageDirectory, 'assets')
+      mkdirSync(assetsDirectory, { recursive: true })
+      writeFileSync(
+        path.join(pageDirectory, 'index.html'),
+        '<!doctype html><link rel="stylesheet" href="./assets/index.css"><script type="module" src="./assets/index.js"></script>',
+      )
+      writeFileSync(path.join(assetsDirectory, 'index.css'), 'body { color: black; }')
+      writeFileSync(path.join(assetsDirectory, 'index.js'), 'document.body.dataset.fixture = "ready";')
+    }
+  }
+
+  const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
+  const codexPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'bin', 'codex')
+  mkdirSync(path.dirname(codexPath), { recursive: true })
+  writeFileSync(codexPath, '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
+  const codexRipgrepPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'codex-path', 'rg')
+  mkdirSync(path.dirname(codexRipgrepPath), { recursive: true })
+  writeFileSync(codexRipgrepPath, '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
+
+  const cliRoot = path.join(resourcesPath, 'cli')
+  mkdirSync(cliRoot, { recursive: true })
+  writeFileSync(path.join(cliRoot, 'radius'), '#!/bin/sh\n'.repeat(20), { mode: 0o755 })
+  writeFileSync(path.join(cliRoot, 'radius-node'), '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
+  writeFileSync(path.join(cliRoot, 'metadata.json'), `${JSON.stringify({
+    package: '@sandbox-technologies/radius-cli',
+    version: pinnedRadiusCliVersion(),
+    source: 'fixture',
+  })}\n`)
+
+  console.log(appPath)
+}
+
+const args = parseArgs(process.argv.slice(2))
+if (args.makeFixture) {
+  makeFixture(args.makeFixture, normalizeArch(args.arch) || 'arm64')
+} else {
+  verifyPackagedRuntime(args)
+}

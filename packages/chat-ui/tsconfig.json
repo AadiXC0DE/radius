@@ -9,11 +9,11 @@
     "ignoreDeprecations": "6.0",
     "baseUrl": ".",
     "paths": {
-      "@tiptap/react": ["../../sol/node_modules/@tiptap/react"],
-      "@tiptap/extension-placeholder": ["../../sol/node_modules/@tiptap/extension-placeholder"],
-      "@tiptap/extension-mention": ["../../sol/node_modules/@tiptap/extension-mention"],
-      "@tiptap/starter-kit": ["../../sol/node_modules/@tiptap/starter-kit"],
-      "@tiptap/pm": ["../../sol/node_modules/@tiptap/pm"]
+      "@tiptap/react": ["../../radius/node_modules/@tiptap/react"],
+      "@tiptap/extension-placeholder": ["../../radius/node_modules/@tiptap/extension-placeholder"],
+      "@tiptap/extension-mention": ["../../radius/node_modules/@tiptap/extension-mention"],
+      "@tiptap/starter-kit": ["../../radius/node_modules/@tiptap/starter-kit"],
+      "@tiptap/pm": ["../../radius/node_modules/@tiptap/pm"]
     }
   },
   "include": ["src"],

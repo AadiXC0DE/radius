@@ -55,7 +55,7 @@ export const McpTool: React.FC<{ item: ToolItem; payload: any; showIcon?: boolea
         ? `${actualToolName}:${actualServerName}`
         : (item.label || item.toolName || 'MCP Tool'))
 
-  // Sol hosts wire `useInspectorScreenshotData` to fetch attached
+  // Radius hosts wire `useInspectorScreenshotData` to fetch attached
   // screenshots from the screenshot store. Hosts that don't (browser shell)
   // get a no-op default. The hook is always called so React's hook order
   // stays stable across renders.

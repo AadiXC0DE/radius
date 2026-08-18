@@ -1,0 +1,528 @@
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import electronUpdater from 'electron-updater'
+
+import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
+import {
+  createReleaseKitElectronProductUpdates,
+  truncateReleaseKitElectronUpdateDetail,
+  type ReleaseKitElectronUpdatePromptOptions,
+  type ReleaseKitElectronUpdateState,
+} from '@sandbox-technologies/release-kit/electron'
+import {
+  UPDATE_CHECK_CHANNEL,
+  UPDATE_DOWNLOAD_CHANNEL,
+  UPDATE_GET_STATE_CHANNEL,
+  UPDATE_INSTALL_CHANNEL,
+  UPDATE_SET_CHANNEL_CHANNEL,
+  UPDATE_STATE_EVENT,
+  type BrowserShellUpdateActionResult,
+  type BrowserShellUpdateState,
+} from '@shared/updates/contracts'
+import {
+  getNativeSettingsPreferenceOverrides,
+  updateNativeSettingsPreferences,
+} from '@main/features/settings/settings-preferences-store'
+import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
+import { getInstallId } from '@main/lib/install-id'
+import { radiusReleaseKitProduct } from './release-kit-product'
+import { syncUpdateProgressWindow } from './update-progress-window'
+
+const { autoUpdater } = electronUpdater as typeof import('electron-updater')
+
+let registered = false
+let nativeUpdatePromptInFlight: Promise<void> | null = null
+let activeNativeUpdatePromptKey: string | null = null
+let devForceUpdateButtonVisible = false
+let devUpdateProgressPreviewTimers: Array<ReturnType<typeof setTimeout>> = []
+let pendingPassiveNativeUpdatePrompt: {
+  state: BrowserShellUpdateState
+  options: ReleaseKitElectronUpdatePromptOptions
+} | null = null
+let passiveNativeUpdatePromptFocusListenerRegistered = false
+const dismissedNativeUpdatePrompts = new Set<string>()
+const buildMetadata = getRadiusBrowserBuildMetadata()
+const updateDebugLoggingEnabled =
+  process.env.RADIUS_BROWSER_DEBUG_UPDATES === '1' ||
+  process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
+type UpdateRestartWindowCloseGuardDisarm = () => void
+type UpdateRestartWindowCloseGuardArm = () => UpdateRestartWindowCloseGuardDisarm
+let beforeInstallBrowserShellUpdate: (() => Promise<void> | void) | null = null
+let armUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardArm | null = null
+let disarmUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardDisarm | null = null
+
+function logRadiusUpdateDebug(message: string, metadata?: unknown): void {
+  if (!updateDebugLoggingEnabled) return
+  console.info(message, metadata)
+}
+
+function withRadiusUpdateState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
+  return {
+    ...next,
+    dev: {
+      forceUpdateButtonVisible: devForceUpdateButtonVisible,
+    },
+  }
+}
+
+function broadcastState(next: BrowserShellUpdateState): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    const { webContents } = window
+    if (webContents.isDestroyed() || webContents.isCrashed()) continue
+    try {
+      webContents.send(UPDATE_STATE_EVENT, next)
+    } catch (error) {
+      console.warn('[updates] Failed to broadcast update state:', error)
+    }
+  }
+}
+
+function disarmUpdateRestartWindowCloseGuardIfArmed(): void {
+  disarmUpdateRestartWindowCloseGuard?.()
+  disarmUpdateRestartWindowCloseGuard = null
+}
+
+function shouldDisarmUpdateRestartWindowCloseGuard(next: BrowserShellUpdateState): boolean {
+  return next.status !== 'installing'
+}
+
+function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
+  state = withRadiusUpdateState(next)
+  if (
+    disarmUpdateRestartWindowCloseGuard &&
+    shouldDisarmUpdateRestartWindowCloseGuard(state)
+  ) {
+    disarmUpdateRestartWindowCloseGuardIfArmed()
+  }
+  syncUpdateProgressWindow(state)
+  broadcastState(state)
+  return state
+}
+
+const releaseKitUpdates = createReleaseKitElectronProductUpdates(radiusReleaseKitProduct, {
+  app,
+  autoUpdater,
+  state: {
+    buildMetadata,
+    currentVersion: () => app.getVersion(),
+    getInstallId,
+    platform: process.platform,
+    arch: process.arch,
+  },
+  preferences: {
+    getChannel: () => {
+      const channel = getNativeSettingsPreferenceOverrides().updateChannel
+      logRadiusUpdateDebug('[radius updates debug] preferred channel read', {
+        preferredChannel: channel ?? null,
+        buildReleaseChannel: buildMetadata.releaseChannel,
+        buildReleaseLane: buildMetadata.releaseLane,
+        currentVersion: app.getVersion(),
+      })
+      return channel
+    },
+    setChannel: (channel) => {
+      logRadiusUpdateDebug('[radius updates debug] preferred channel write', {
+        channel,
+        buildReleaseChannel: buildMetadata.releaseChannel,
+        buildReleaseLane: buildMetadata.releaseLane,
+        currentVersion: app.getVersion(),
+      })
+      updateNativeSettingsPreferences({ updateChannel: channel })
+    },
+  },
+  userContext: () => {
+    return {
+      userId: getInstallId(),
+      userEmail: null,
+    }
+  },
+  ui: {
+    onPrompt: (next, options) => maybeShowNativeUpdatePrompt(withRadiusUpdateState(next), options),
+  },
+  onState: syncControllerState,
+  logger: console,
+})
+
+let state: BrowserShellUpdateState = withRadiusUpdateState(releaseKitUpdates.getState())
+
+function truncateUpdateDetail(value: string): string {
+  return truncateReleaseKitElectronUpdateDetail(value)
+}
+
+type NativeUpdatePromptPresentation = {
+  parent: BrowserWindow | undefined
+  shouldShow: boolean
+  shouldActivateApp: boolean
+}
+
+function getNativeDialogParent(options: { allowVisibleFallback?: boolean } = {}): BrowserWindow | undefined {
+  const focused = BrowserWindow.getFocusedWindow()
+  if (focused && !focused.isDestroyed()) return focused
+  if (options.allowVisibleFallback === false) return undefined
+  return BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && window.isVisible())
+}
+
+function resolveNativeUpdatePromptPresentation(options: { activateApp: boolean }): NativeUpdatePromptPresentation {
+  const parent = getNativeDialogParent({ allowVisibleFallback: options.activateApp })
+  if (!parent && !options.activateApp) {
+    return { parent, shouldShow: false, shouldActivateApp: false }
+  }
+  return { parent, shouldShow: true, shouldActivateApp: options.activateApp }
+}
+
+function flushPendingPassiveNativeUpdatePrompt(): void {
+  if (!pendingPassiveNativeUpdatePrompt) return
+  if (!getNativeDialogParent({ allowVisibleFallback: false })) return
+  if (nativeUpdatePromptInFlight) {
+    setTimeout(flushPendingPassiveNativeUpdatePrompt, 0)
+    return
+  }
+
+  const pending = pendingPassiveNativeUpdatePrompt
+  pendingPassiveNativeUpdatePrompt = null
+  maybeShowNativeUpdatePrompt(pending.state, pending.options)
+}
+
+function deferPassiveNativeUpdatePrompt(
+  nextState: BrowserShellUpdateState,
+  options: ReleaseKitElectronUpdatePromptOptions,
+): void {
+  pendingPassiveNativeUpdatePrompt = { state: nextState, options }
+
+  if (passiveNativeUpdatePromptFocusListenerRegistered) return
+  passiveNativeUpdatePromptFocusListenerRegistered = true
+  app.on('browser-window-focus', flushPendingPassiveNativeUpdatePrompt)
+}
+
+function focusNativeDialogParent(parent: BrowserWindow | undefined): void {
+  try {
+    if (parent && !parent.isDestroyed()) {
+      if (parent.isMinimized()) parent.restore()
+      parent.show()
+      parent.focus()
+    }
+    app.focus({ steal: true })
+  } catch {
+    // Focusing is best-effort; the native dialog will still be shown.
+  }
+}
+
+function buildUpdateDialogDetail(nextState: BrowserShellUpdateState): string {
+  const parts = [
+    nextState.forceReason,
+    nextState.message,
+    nextState.version ? `Version ${nextState.version} is available.` : undefined,
+    nextState.releaseNotes ? `\nRelease notes:\n${nextState.releaseNotes}` : undefined,
+  ].filter((part): part is string => Boolean(part?.trim()))
+
+  return truncateUpdateDetail(parts.join('\n\n') || 'A new version is available.')
+}
+
+function showNativeUpdatePrompt(
+  key: string,
+  options: {
+    forced?: boolean
+    allowDismiss?: boolean
+    show: () => Promise<boolean | void>
+  },
+): void {
+  if (nativeUpdatePromptInFlight || activeNativeUpdatePromptKey === key) return
+  if (options.allowDismiss !== false && dismissedNativeUpdatePrompts.has(key)) return
+
+  activeNativeUpdatePromptKey = key
+  nativeUpdatePromptInFlight = (async () => {
+    const dismissed = await options.show()
+    if (dismissed && !options.forced) {
+      dismissedNativeUpdatePrompts.add(key)
+    }
+  })()
+    .catch((error) => {
+      console.warn('[updates] Native update prompt failed:', error)
+    })
+    .finally(() => {
+      nativeUpdatePromptInFlight = null
+      activeNativeUpdatePromptKey = null
+    })
+}
+
+function maybeShowNativeUpdatePrompt(
+  nextState: BrowserShellUpdateState,
+  options: ReleaseKitElectronUpdatePromptOptions = {},
+): void {
+  if (!app.isReady()) return
+
+  const forced = nextState.status === 'forced-update-required' || nextState.forced === true
+  const versionKey = nextState.version ?? nextState.status
+
+  if (nextState.status === 'no-update' && options.manual) {
+    showNativeUpdatePrompt(`no-update:${nextState.currentVersion}:${nextState.channel}`, {
+      allowDismiss: false,
+      show: async () => {
+        const presentation = resolveNativeUpdatePromptPresentation({ activateApp: true })
+        focusNativeDialogParent(presentation.parent)
+        await dialog.showMessageBox(presentation.parent, {
+          type: 'info',
+          message: 'Radius is up to date',
+          detail: `You are running version ${nextState.currentVersion} on the ${nextState.channel} channel.`,
+          buttons: ['OK'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        })
+      },
+    })
+    return
+  }
+
+  if (nextState.status === 'error' && (options.manual || forced)) {
+    showNativeUpdatePrompt(`error:${versionKey}:${nextState.error ?? nextState.message ?? 'unknown'}`, {
+      forced,
+      allowDismiss: false,
+      show: async () => {
+        const presentation = resolveNativeUpdatePromptPresentation({ activateApp: true })
+        focusNativeDialogParent(presentation.parent)
+        const result = await dialog.showMessageBox(presentation.parent, {
+          type: 'warning',
+          message: 'Unable to check for updates',
+          detail: truncateUpdateDetail(nextState.error || nextState.message || 'Please try again later.'),
+          buttons: nextState.canDownload ? ['Try Again', forced ? 'Quit' : 'Later'] : [forced ? 'Quit' : 'OK'],
+          defaultId: 0,
+          cancelId: nextState.canDownload ? 1 : 0,
+          noLink: true,
+        })
+        if (nextState.canDownload && result.response === 0) {
+          void downloadBrowserShellUpdate()
+          return false
+        }
+        if (forced && (!nextState.canDownload || result.response === 1)) {
+          app.quit()
+          return false
+        }
+        return true
+      },
+    })
+    return
+  }
+
+  if (
+    (nextState.status === 'update-available' || nextState.status === 'forced-update-required')
+    && nextState.canDownload
+  ) {
+    showNativeUpdatePrompt(`available:${versionKey}:${forced ? 'forced' : 'optional'}`, {
+      forced,
+      allowDismiss: !forced,
+      show: async () => {
+        const presentation = resolveNativeUpdatePromptPresentation({
+          activateApp: forced || options.manual === true,
+        })
+        if (!presentation.shouldShow) {
+          deferPassiveNativeUpdatePrompt(nextState, options)
+          return false
+        }
+        if (presentation.shouldActivateApp) {
+          focusNativeDialogParent(presentation.parent)
+        }
+        const result = await dialog.showMessageBox(presentation.parent, {
+          type: forced ? 'warning' : 'info',
+          message: forced ? 'Update required' : 'Update available',
+          detail: buildUpdateDialogDetail(nextState),
+          buttons: forced ? ['Update and Restart', 'Quit'] : ['Update and Restart', 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        })
+        if (result.response === 0) {
+          void downloadBrowserShellUpdate({ installAfterDownload: true })
+          return false
+        }
+        if (forced) {
+          app.quit()
+          return false
+        }
+        return true
+      },
+    })
+    return
+  }
+
+  if ((nextState.status === 'ready-to-install' || nextState.status === 'downloaded') && nextState.canInstall) {
+    return
+  }
+}
+
+function toRadiusActionResult(result: { ok: boolean; state: ReleaseKitElectronUpdateState; error?: string }): BrowserShellUpdateActionResult {
+  return {
+    ok: result.ok,
+    state: syncControllerState(result.state),
+    error: result.error,
+  }
+}
+
+export async function checkForBrowserShellUpdatesManually(options: {
+  showNativePrompt?: boolean
+} = {}): Promise<BrowserShellUpdateActionResult> {
+  logRadiusUpdateDebug('[radius updates debug] manual check requested', {
+    options,
+    state,
+  })
+  return toRadiusActionResult(await releaseKitUpdates.checkManually(options))
+}
+
+export async function setBrowserShellUpdateChannel(
+  channel: DesktopUpdateChannel,
+  options: { showNativePrompt?: boolean } = {},
+): Promise<BrowserShellUpdateActionResult> {
+  logRadiusUpdateDebug('[radius updates debug] set channel requested', {
+    channel,
+    options,
+    state,
+  })
+  return toRadiusActionResult(await releaseKitUpdates.setChannel(channel, options))
+}
+
+async function prepareBrowserShellUpdateInstall(): Promise<void> {
+  if (!beforeInstallBrowserShellUpdate) return
+  try {
+    await beforeInstallBrowserShellUpdate()
+  } catch (error) {
+    console.warn('[updates] Failed to prepare browser session restore before install:', error)
+  }
+}
+
+function updateStateCanInstall(next: ReleaseKitElectronUpdateState): boolean {
+  return next.canInstall === true ||
+    next.status === 'ready-to-install' ||
+    next.status === 'downloaded'
+}
+
+function installPreparedBrowserShellUpdate(): BrowserShellUpdateActionResult {
+  if (!disarmUpdateRestartWindowCloseGuard) {
+    disarmUpdateRestartWindowCloseGuard = armUpdateRestartWindowCloseGuard?.() ?? null
+  }
+  const result = toRadiusActionResult(releaseKitUpdates.install())
+  if (!result.ok || shouldDisarmUpdateRestartWindowCloseGuard(result.state)) {
+    disarmUpdateRestartWindowCloseGuardIfArmed()
+  }
+  return result
+}
+
+export async function downloadBrowserShellUpdate(
+  options: { installAfterDownload?: boolean } = { installAfterDownload: true },
+): Promise<BrowserShellUpdateActionResult> {
+  const installAfterDownload = options.installAfterDownload !== false
+  if (!installAfterDownload) {
+    return toRadiusActionResult(await releaseKitUpdates.download({ installAfterDownload: false }))
+  }
+
+  const downloadResult = await releaseKitUpdates.download({ installAfterDownload: false })
+  if (!downloadResult.ok || !updateStateCanInstall(downloadResult.state)) {
+    return toRadiusActionResult(downloadResult)
+  }
+
+  await prepareBrowserShellUpdateInstall()
+  return installPreparedBrowserShellUpdate()
+}
+
+export async function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionResult> {
+  await prepareBrowserShellUpdateInstall()
+  return installPreparedBrowserShellUpdate()
+}
+
+export function getBrowserShellUpdateState(): BrowserShellUpdateState {
+  return state
+}
+
+export function getBrowserShellUpdateChannelOptions() {
+  return releaseKitUpdates.getChannelOptions()
+}
+
+export function getBrowserShellUpdateChannelLabel(channel: string): string {
+  if (channel === 'nightly') return 'Early Access'
+  return releaseKitUpdates.getChannelLabel(channel)
+}
+
+export function getBrowserShellDevUpdateButtonOverride(): boolean {
+  return devForceUpdateButtonVisible
+}
+
+export function setBrowserShellDevUpdateButtonOverride(enabled: boolean): BrowserShellUpdateState {
+  devForceUpdateButtonVisible = enabled
+  state = {
+    ...state,
+    dev: {
+      ...state.dev,
+      forceUpdateButtonVisible: enabled,
+    },
+  }
+  broadcastState(state)
+  return state
+}
+
+export function showBrowserShellDevUpdateProgressWindowPreview(): void {
+  for (const timer of devUpdateProgressPreviewTimers) {
+    clearTimeout(timer)
+  }
+  devUpdateProgressPreviewTimers = []
+
+  const previewState: BrowserShellUpdateState = {
+    ...state,
+    status: 'downloading',
+    version: state.version ?? '0.1.33',
+    progress: 3,
+    message: 'Downloading update 3%',
+    canDownload: false,
+    canInstall: false,
+  }
+
+  syncUpdateProgressWindow(previewState)
+  devUpdateProgressPreviewTimers.push(
+    setTimeout(() => {
+      syncUpdateProgressWindow({
+        ...previewState,
+        progress: 38,
+        message: 'Downloading update 38%',
+      })
+    }, 900),
+    setTimeout(() => {
+      syncUpdateProgressWindow({
+        ...previewState,
+        progress: 82,
+        message: 'Downloading update 82%',
+      })
+    }, 1800),
+    setTimeout(() => {
+      syncUpdateProgressWindow({
+        ...previewState,
+        status: 'installing',
+        progress: 100,
+        message: 'Installing update',
+      })
+    }, 2900),
+    setTimeout(() => {
+      syncUpdateProgressWindow(state)
+      devUpdateProgressPreviewTimers = []
+    }, 5200),
+  )
+}
+
+function registerUpdateIpc(): void {
+  ipcMain.handle(UPDATE_GET_STATE_CHANNEL, () => state)
+  ipcMain.handle(UPDATE_CHECK_CHANNEL, async () => checkForBrowserShellUpdatesManually())
+  ipcMain.handle(UPDATE_DOWNLOAD_CHANNEL, async () => downloadBrowserShellUpdate())
+  ipcMain.handle(UPDATE_INSTALL_CHANNEL, () => installBrowserShellUpdate())
+  ipcMain.handle(UPDATE_SET_CHANNEL_CHANNEL, async (_event, channel: DesktopUpdateChannel) => {
+    return setBrowserShellUpdateChannel(channel)
+  })
+}
+
+export function setupBrowserShellAutoUpdater(options: {
+  beforeInstall?: () => Promise<void> | void
+  armRestartWindowCloseGuard?: UpdateRestartWindowCloseGuardArm
+} = {}): void {
+  beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
+  armUpdateRestartWindowCloseGuard = options.armRestartWindowCloseGuard ?? null
+  if (registered) return
+  registered = true
+  registerUpdateIpc()
+  releaseKitUpdates.start()
+}

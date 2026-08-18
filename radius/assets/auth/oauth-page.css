@@ -1,0 +1,119 @@
+:root {
+  --radius-auth-background: #fbfbfb;
+  --radius-auth-ink: #202020;
+  --radius-auth-muted: rgb(0 0 0 / 0.62);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--radius-auth-background);
+  color: var(--radius-auth-ink);
+  font-family: "DM Sans", "Avenir Next", "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
+}
+
+.radius-auth-page {
+  display: grid;
+  grid-template-columns: minmax(480px, 1fr) minmax(420px, 1fr);
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+.radius-auth-copy-panel,
+.radius-auth-image-panel {
+  min-height: 100vh;
+}
+
+.radius-auth-copy-panel {
+  background: var(--radius-auth-background);
+  display: grid;
+  min-width: 0;
+  place-items: center;
+  padding: 40px 28px;
+}
+
+.radius-auth-image-panel {
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.radius-auth-content {
+  display: grid;
+  justify-items: center;
+  padding: 0 48px;
+  text-align: center;
+  width: min(100%, 440px);
+}
+
+.radius-auth-heading {
+  color: var(--radius-auth-ink);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.15;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.radius-auth-body {
+  color: var(--radius-auth-muted);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.4;
+  margin: 18px 0 0;
+  max-width: 280px;
+}
+
+.radius-auth-hero-image {
+  display: block;
+  height: 100%;
+  min-height: 100vh;
+  object-fit: cover;
+  object-position: center;
+  width: 100%;
+}
+
+.radius-auth-round-logo {
+  display: block;
+  height: auto;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: clamp(112px, 13vw, 180px);
+}
+
+@media (max-width: 920px) {
+  .radius-auth-page {
+    grid-template-columns: 1fr;
+  }
+
+  .radius-auth-copy-panel {
+    min-height: 100vh;
+    padding: 40px 28px;
+  }
+
+  .radius-auth-image-panel {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .radius-auth-copy-panel {
+    padding: 32px 18px;
+  }
+
+  .radius-auth-content {
+    padding: 0 28px;
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
+  "include": [
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/shared/**/*",
+    "src/shared/**/*.json",
+    "build/**/*",
+    "../packages/contracts/src/**/*",
+    "../packages/chat-agents/src/*.ts",
+    "../packages/profile-extractor/src/**/*",
+    "../packages/radius-cli/src/protocol.ts",
+    "../packages/logger/src/**/*",
+    "../release-kit/packages/desktop-updates/src/index.ts",
+    "../release-kit/packages/desktop-updates/src/electron.ts",
+    "../packages/chat-core/src/**/*",
+    "electron.vite.config.ts",
+    "internal-pages.vite.config.ts"
+  ],
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "../",
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "allowImportingTsExtensions": true,
+    "outDir": "./.tsbuild/node",
+    "tsBuildInfoFile": "./.tsbuild/tsconfig.node.tsbuildinfo",
+    "paths": {
+      "@main/*": ["./src/main/*"],
+      "@preload/*": ["./src/preload/*"],
+      "@renderer/*": ["./src/renderer/*"],
+      "@shared/*": ["./src/shared/*"],
+      "@inspector/contracts": ["../packages/contracts/src/index.ts"],
+      "@inspector/chat-agents": ["../packages/chat-agents/src/index.ts"],
+      "@inspector/profile-extractor": ["../packages/profile-extractor/src/index.ts"],
+      "@sandbox-technologies/radius-cli/protocol": ["../packages/radius-cli/src/protocol.ts"],
+      "@inspector/logger": ["../packages/logger/src/index.ts"],
+      "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
+      "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
+      "@inspector/chat-core": ["../packages/chat-core/src/index.ts"]
+    }
+  }
+}

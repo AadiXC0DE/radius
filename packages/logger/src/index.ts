@@ -37,7 +37,7 @@ export function createLogger(tag: string): LoggerWithDecorative {
   })
 }
 
-/** Sol logo ASCII art - use with log.decorative() or logInspectorBanner() */
+/** Radius logo ASCII art - use with log.decorative() or logInspectorBanner() */
 export const INSPECTOR_BANNER = `                          .+=*+*+++++++++++++==-                                           
                      +=++#%@@@%%%@@@@@@@@@@@@@@%*++-                                       
                   *+*%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@#*==                                   
@@ -89,7 +89,7 @@ export const INSPECTOR_BANNER = `                          .+=*+*+++++++++++++==
                                                                                            
                                                                                            `
 
-/** Logs the Sol banner. Never muted, even in production. */
+/** Logs the Radius banner. Never muted, even in production. */
 export function logInspectorBanner(log?: LoggerWithDecorative): void {
   const l = log ?? createLogger('inspector')
   l.decorative(INSPECTOR_BANNER)

@@ -7,7 +7,7 @@ index 28afc5027d51d89d0966985bd6dd0af0723c3576..edf4bf09f6580a10a5fc14ae836c9f4e
  exports.signals.push('SIGHUP', 'SIGINT', 'SIGTERM');
  if (process.platform !== 'win32') {
 -    exports.signals.push('SIGALRM', 'SIGABRT', 'SIGVTALRM', 'SIGXCPU', 'SIGXFSZ', 'SIGUSR2', 'SIGTRAP', 'SIGSYS', 'SIGQUIT', 'SIGIOT'
-+    // SOL PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS removed — a JS listener
++    // RADIUS PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS removed — a JS listener
 +    // for a synchronous fatal signal turns a native trap into an infinite
 +    // handler livelock (frozen app) instead of a crash, and preempts
 +    // Crashpad/Sentry minidumps (June 11 2026 prod freeze).
@@ -24,7 +24,7 @@ index 7dbf15a5a63212d29186a43832656846931f4ed5..8e569090c7ce65b12a78c88706c33a9d
  signals.push('SIGHUP', 'SIGINT', 'SIGTERM');
  if (process.platform !== 'win32') {
 -    signals.push('SIGALRM', 'SIGABRT', 'SIGVTALRM', 'SIGXCPU', 'SIGXFSZ', 'SIGUSR2', 'SIGTRAP', 'SIGSYS', 'SIGQUIT', 'SIGIOT'
-+    // SOL PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS removed — a JS listener
++    // RADIUS PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS removed — a JS listener
 +    // for a synchronous fatal signal turns a native trap into an infinite
 +    // handler livelock (frozen app) instead of a crash, and preempts
 +    // Crashpad/Sentry minidumps (June 11 2026 prod freeze).

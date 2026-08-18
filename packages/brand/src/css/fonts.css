@@ -63,8 +63,8 @@
 }
 
 :root,
-[data-brand="sol"] {
-  --sol-font-display: "Atelia";
-  --sol-font-sans: "DM Sans";
-  --sol-font-mono: "DM Mono";
+[data-brand="radius"] {
+  --radius-font-display: "Atelia";
+  --radius-font-sans: "DM Sans";
+  --radius-font-mono: "DM Mono";
 }

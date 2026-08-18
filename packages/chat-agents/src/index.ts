@@ -9,8 +9,8 @@
  * Browser-shell hosts that talk to a backend which always emits pre-normalized
  * `data-normalizedAgentEvent` chunks may not need any of these.
  *
- * NOTE: Sol does NOT use this package — its harnesses (claude-code, codex,
- * cursor) normalize in the main process onto canonical Sol events instead.
+ * NOTE: Radius does NOT use this package — its harnesses (claude-code, codex,
+ * cursor) normalize in the main process onto canonical Radius events instead.
  * The only live consumer is the vendored electron-dev/browser-shell app,
  * which path-aliases `@inspector/chat-agents` into this workspace directory
  * (see its tsconfig.node.json / electron.vite.config.ts) for its

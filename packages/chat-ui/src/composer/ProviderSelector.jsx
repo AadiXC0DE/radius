@@ -8,7 +8,7 @@ function getVisibleOptions(options) {
 function isExplicitlyDisconnected(option, connectionStatus) {
     if (!connectionStatus)
         return false;
-    if (option.id === 'Claude' || option.id === 'Sol Agent')
+    if (option.id === 'Claude' || option.id === 'Radius Agent' || option.id === 'Radius Agent')
         return false;
     return connectionStatus[option.id] === false;
 }

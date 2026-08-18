@@ -16,7 +16,7 @@ import {
   Claude,
   Cursor,
   OpenAI,
-  Sol,
+  Radius,
   ZLM,
   cn,
 } from '@inspector/ui'
@@ -95,13 +95,13 @@ function getProviderIcon(provider: string) {
       return <Claude className="size-3.5" />
     case 'Codex':
       return <OpenAI className="size-3.5" />
-    case 'Sol Agent':
-    case 'Sol':
-      return <Sol className="size-4" />
+    case 'Radius Agent':
+    case 'Radius':
+      return <Radius className="size-4" />
     case 'Z.AI':
       return <ZLM className="size-3.5" />
     default:
-      return <Sol className="size-4" />
+      return <Radius className="size-4" />
   }
 }
 

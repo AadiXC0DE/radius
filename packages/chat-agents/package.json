@@ -3,8 +3,8 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "pnpm -C ../../sol exec tsc -p ../packages/chat-agents/tsconfig.json",
-    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/chat-agents/tsconfig.json"
+    "build": "pnpm -C ../../radius exec tsc -p ../packages/chat-agents/tsconfig.json",
+    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/chat-agents/tsconfig.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
