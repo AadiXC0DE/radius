@@ -164,7 +164,7 @@
     "@electron-toolkit/utils": "^4.0.0",
     "@eslint/js": "^9.39.4",
     "@openai/codex": "0.144.0",
-    "@sandbox-technologies/radius-cli": "workspace:0.1.62",
+    "@sandbox-technologies/radius-cli": "workspace:0.1.63",
     "@sandbox-technologies/electron": "43.0.0-sandbox.1.0.5",
     "@sentry/cli": "2.58.5",
     "@sentry/vite-plugin": "^5.1.1",
