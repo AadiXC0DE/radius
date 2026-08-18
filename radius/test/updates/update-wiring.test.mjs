@@ -692,6 +692,8 @@ test('release builds choose the matching Radius app icon', () => {
   assert.match(repoBuildRecipe, /\. scripts\/prepare-release-env\.sh/)
   assert.match(repoBuildRecipe, /cp \.\.\/\.npmrc \.\.\/\.npmrc\.local/)
   assert.match(repoBuildRecipe, /NPM_CONFIG_USERCONFIG=\.\.\/\.npmrc\.local pnpm install --frozen-lockfile --os=darwin --cpu=arm64 --cpu=x64/)
+  assert.match(repoBuildRecipe, /RADIUS_CLI_STAGE_SOURCE=workspace pnpm run build/)
+  assert.doesNotMatch(repoBuildRecipe, /RADIUS_CLI_STAGE_SOURCE=npm/)
   assert.match(repoBuildRecipe, /electron-builder --mac --"\$\{RELEASE_KIT_MATRIX_ARCH\}"/)
   assert.match(repoBuildRecipe, /pnpm verify:packaged-runtime "\$APP_OUT_DIR" --arch "\$\{RELEASE_KIT_MATRIX_ARCH\}"/)
   assert.match(repoBuildRecipe, /MAIN_VITE_WORKOS_CLIENT_ID/)
