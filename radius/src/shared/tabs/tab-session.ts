@@ -134,6 +134,75 @@ export type BrowserShellNativeProfileTabSessionSnapshot = Omit<
   version: 3
 }
 
+export type BrowserShellProfileTabSessionUrlMigrationResult = {
+  snapshot: BrowserShellProfileTabSessionSnapshot
+  migratedUrlCount: number
+}
+
+function migrateRetiredSolUrl(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl)
+    if (url.protocol !== 'sol:') return rawUrl
+    const separatorIndex = rawUrl.indexOf(':')
+    return separatorIndex >= 0
+      ? `radius:${rawUrl.slice(separatorIndex + 1)}`
+      : rawUrl
+  } catch {
+    return rawUrl
+  }
+}
+
+function migrateRetiredSolNavigationHistory(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): { navigationHistory: BrowserShellPersistedNavigationHistory | undefined; migratedUrlCount: number } {
+  if (!navigationHistory) return { navigationHistory, migratedUrlCount: 0 }
+  let migratedUrlCount = 0
+  const entries = navigationHistory.entries.map((entry) => {
+    const url = migrateRetiredSolUrl(entry.url)
+    if (url === entry.url) return entry
+    migratedUrlCount += 1
+    return { ...entry, url }
+  })
+  return {
+    navigationHistory: migratedUrlCount > 0 ? { ...navigationHistory, entries } : navigationHistory,
+    migratedUrlCount,
+  }
+}
+
+/**
+ * One-way persisted-session migration for the retired Sol product protocol.
+ * Runtime URL parsing remains strict: only snapshots already stored on disk
+ * are rewritten, and the caller persists the returned Radius-only snapshot.
+ */
+export function migrateRetiredSolProfileTabSessionSnapshot(
+  snapshot: BrowserShellProfileTabSessionSnapshot,
+): BrowserShellProfileTabSessionUrlMigrationResult {
+  let migratedUrlCount = 0
+  const windows = snapshot.windows.map((window) => {
+    let windowChanged = false
+    const tabs = window.tabs.map((tab) => {
+      const url = migrateRetiredSolUrl(tab.url)
+      const historyMigration = migrateRetiredSolNavigationHistory(tab.navigationHistory)
+      const tabMigratedUrlCount = (url === tab.url ? 0 : 1) + historyMigration.migratedUrlCount
+      if (tabMigratedUrlCount === 0) return tab
+      migratedUrlCount += tabMigratedUrlCount
+      windowChanged = true
+      return {
+        ...tab,
+        url,
+        ...(historyMigration.navigationHistory
+          ? { navigationHistory: historyMigration.navigationHistory }
+          : {}),
+      }
+    })
+    return windowChanged ? { ...window, tabs } : window
+  })
+  return {
+    snapshot: migratedUrlCount > 0 ? { ...snapshot, windows } : snapshot,
+    migratedUrlCount,
+  }
+}
+
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }

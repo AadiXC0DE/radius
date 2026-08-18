@@ -72,7 +72,13 @@ test('native session ownership has no route-8 rollback modes or file fallback', 
 
   assert.doesNotMatch(equivalenceSource, /TabSessionReadMode|selectTabSessionRead|RADIUS_TAB_SESSION_READ_MODE/)
   assert.doesNotMatch(storeSource, /legacy|shadow|route8|writeProfileSnapshotFile|readProfileSnapshotFile/)
-  assert.match(storeSource, /return normalizeProfileSnapshot\(browserSession\.getBrowserTabSession\(\)\)/)
+  assert.match(storeSource, /const normalized = normalizeProfileSnapshot\(browserSession\.getBrowserTabSession\(\)\)/)
+  assert.match(storeSource, /migrateRetiredSolProfileTabSessionSnapshot\(normalized\)/)
+  assert.match(
+    storeSource,
+    /browserSession\.setBrowserTabSession\(\s*browserShellProfileTabSessionSnapshotForNativeRestore\(migration\.snapshot\)/,
+    'retired Sol URLs should be rewritten and persisted before native window restore',
+  )
 
   const profileWriter = storeSource.slice(
     storeSource.indexOf('function writeProfileSnapshot('),

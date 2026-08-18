@@ -6,6 +6,7 @@ import {
   TAB_SESSION_SAVE_CHANNEL,
   browserShellProfileTabSessionSnapshotForNativeRestore,
   browserShellTabSessionSnapshotForNativeRestore,
+  migrateRetiredSolProfileTabSessionSnapshot,
   normalizeBrowserShellProfileTabSessionSnapshot,
   normalizeBrowserShellTabSessionSnapshot,
   orderBrowserShellProfileWindowsForStartup,
@@ -131,7 +132,25 @@ function readProfileSnapshot(profileId: string | null): BrowserShellProfileTabSe
     return null
   }
   try {
-    return normalizeProfileSnapshot(browserSession.getBrowserTabSession())
+    const normalized = normalizeProfileSnapshot(browserSession.getBrowserTabSession())
+    if (!normalized) return null
+    const migration = migrateRetiredSolProfileTabSessionSnapshot(normalized)
+    if (migration.migratedUrlCount === 0) return normalized
+    if (typeof browserSession.setBrowserTabSession !== 'function') {
+      console.warn('[browser-shell] migrated retired Sol tab URLs in memory but native write API is unavailable')
+      return migration.snapshot
+    }
+    try {
+      browserSession.setBrowserTabSession(
+        browserShellProfileTabSessionSnapshotForNativeRestore(migration.snapshot),
+      )
+      console.info('[browser-shell] migrated retired Sol tab-session URLs to Radius', {
+        migratedUrlCount: migration.migratedUrlCount,
+      })
+    } catch (error) {
+      console.warn('[browser-shell] failed to persist migrated Radius tab-session URLs', error)
+    }
+    return migration.snapshot
   } catch (error) {
     console.warn('[browser-shell] failed to load native browser tab session snapshot', error)
     return null
