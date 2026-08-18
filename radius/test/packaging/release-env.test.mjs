@@ -124,6 +124,38 @@ test('release env script allows non-production Release Kit builds without Sentry
   assert.equal(result.status, 0, result.stderr)
 })
 
+test('release env script disables Sentry uploads for preview candidates', () => {
+  const result = runShell(
+    `. "${scriptPath}"; if [ "\${SENTRY_AUTH_TOKEN+x}" = x ]; then printf set; else printf unset; fi`,
+    {
+      MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
+      MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
+      MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
+      RELEASE_KIT_LANE: 'preview',
+      SENTRY_AUTH_TOKEN: 'test-token',
+    },
+  )
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, 'unset')
+})
+
+test('release env script preserves Sentry uploads for production candidates', () => {
+  const result = runShell(
+    `. "${scriptPath}"; printf '%s' "$SENTRY_AUTH_TOKEN"`,
+    {
+      MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
+      MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
+      MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
+      RELEASE_KIT_LANE: 'production',
+      SENTRY_AUTH_TOKEN: 'test-token',
+    },
+  )
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, 'test-token')
+})
+
 test('Mac Studio build uses Radius release env keys for packaged auth config', () => {
   const source = readFileSync(studioBuildScriptPath, 'utf8')
 
