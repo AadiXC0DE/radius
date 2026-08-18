@@ -143,6 +143,21 @@ test('NUX traffic lights stay hidden until the auth phase', () => {
   assert.match(controller, /self\.phase = phase \?: @"";[\s\S]*?\[self updateWindowControlsForPhase:self\.phase animated:animated\]/)
 })
 
+test('NUX splash uses the bare Radius logomark', () => {
+  const controller = readWorkspaceSource('radius/native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const main = readWorkspaceSource('radius/src/main/index.ts')
+  const nativeSettingsBridge = readWorkspaceSource('radius/src/main/features/settings/native-settings-bridge.ts')
+  const splashStart = controller.indexOf('- (void)renderSplashScene')
+  const splashEnd = controller.indexOf('- (void)renderIntroScene', splashStart)
+  const splashScene = controller.slice(splashStart, splashEnd)
+
+  assert.ok(splashStart >= 0 && splashEnd > splashStart)
+  assert.match(nativeSettingsBridge, /splashLogoImagePath\?: string/)
+  assert.match(main, /splashLogoImagePath: resolveNativeNuxBrandLogoPath\('logomark\.png'\)/)
+  assert.match(splashScene, /imageForAssetKey:@"splashLogoImagePath" fallbackAccountAsset:@""/)
+  assert.doesNotMatch(splashScene, /secondary-logo\.png/)
+})
+
 test('Dev menu exposes a one-click NUX Unboxing replay', () => {
   const applicationMenu = readWorkspaceSource('radius/src/main/lib/application-menu.ts')
   const main = readWorkspaceSource('radius/src/main/index.ts')

@@ -1994,6 +1994,11 @@ function resolveNativeNuxOrnamentPath(relativePath: string): string {
   return join(app.getAppPath(), '../packages/brand/src/assets/ornaments', relativePath)
 }
 
+function resolveNativeNuxBrandLogoPath(fileName: string): string {
+  if (app.isPackaged) return resolveBrowserShellAssetPath(join('auth/logos', fileName))
+  return join(app.getAppPath(), '../packages/brand/src/assets/logos', fileName)
+}
+
 function isAllowedNativeNuxExternalUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl)
@@ -2010,6 +2015,7 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
     accentFontPath: resolveNativeNuxBrandFontPath('fk/FKRasterRomanCompactTrial-Blended.otf'),
     monoRegularFontPath: resolveNativeNuxBrandFontPath('dm-mono/dm-mono-400.ttf'),
     monoMediumFontPath: resolveNativeNuxBrandFontPath('dm-mono/dm-mono-500.ttf'),
+    splashLogoImagePath: resolveNativeNuxBrandLogoPath('logomark.png'),
     cardOpeningFramePaths: Array.from({ length: 35 }, (_value, index) =>
       resolveNativeNuxOrnamentPath(join('card-opening', `frame_${index + 1}.png`)),
     ),

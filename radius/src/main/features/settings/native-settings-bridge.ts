@@ -146,6 +146,7 @@ export type NativeNuxWindowData = {
     accentFontPath?: string
     monoRegularFontPath?: string
     monoMediumFontPath?: string
+    splashLogoImagePath?: string
     cardOpeningFramePaths?: string[]
     subscriptionHeroImagePath?: string
     privacyHeroImagePath?: string

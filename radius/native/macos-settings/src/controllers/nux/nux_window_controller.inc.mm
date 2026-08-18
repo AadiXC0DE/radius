@@ -39,7 +39,7 @@ static NSAttributedString* RadiusNuxIntroHeadlineAtIndex(NSUInteger index) {
     case 0:
       return RadiusNuxLandingHeadline(@"A new way to ", @"work", 36.0, NSColor.whiteColor);
     case 1:
-      return RadiusNuxLandingHeadline(@"All of your work, finally in ", @"one place", 36.0, NSColor.whiteColor);
+      return RadiusNuxLandingHeadline(@"Everything you need, just ", @"one tab away", 36.0, NSColor.whiteColor);
     default:
       return RadiusNuxLandingHeadline(@"Your browser is now your ", @"IDE", 36.0, NSColor.whiteColor);
   }
@@ -2682,6 +2682,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)preloadConfiguredNuxImages {
   NSDictionary* assets = [self assetDictionary];
   NSArray<NSString*>* keys = @[
+    @"splashLogoImagePath",
     @"stampImagePath",
     @"stampGrayImagePath",
     @"stampColorImagePath",
@@ -2698,7 +2699,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
 
   [self preloadImagePaths:[self cardOpeningFramePaths]];
-  [self cachedAccountAssetImage:@"secondary-logo.png"];
 }
 
 - (void)scheduleConfiguredImagePreload {
@@ -3385,10 +3385,15 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
                                           direction:-1.0
                                         resetTimers:YES];
   NSRect bounds = scene.bounds;
-  NSImage* logo = [[self cachedAccountAssetImage:@"secondary-logo.png"] copy];
+  NSImage* logo = [[self imageForAssetKey:@"splashLogoImagePath" fallbackAccountAsset:@""] copy];
   if (logo) {
     [logo setTemplate:YES];
-    NSImageView* logoView = [[NSImageView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - 120.0, NSMidY(bounds) - 75.0, 240.0, 150.0)];
+    const CGFloat logoWidth = 92.0;
+    const CGFloat logoHeight = 86.0;
+    NSImageView* logoView = [[NSImageView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - logoWidth / 2.0,
+                                                                         NSMidY(bounds) - logoHeight / 2.0,
+                                                                         logoWidth,
+                                                                         logoHeight)];
     logoView.image = logo;
     logoView.imageScaling = NSImageScaleProportionallyUpOrDown;
     logoView.contentTintColor = NSColor.whiteColor;
