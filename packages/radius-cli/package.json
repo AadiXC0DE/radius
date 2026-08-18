@@ -1,6 +1,6 @@
 {
   "name": "@sandbox-technologies/radius-cli",
-  "version": "0.1.62",
+  "version": "0.1.63",
   "description": "Command-line automation for the Radius browser.",
   "type": "module",
   "license": "MIT",
