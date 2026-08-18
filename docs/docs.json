@@ -106,10 +106,6 @@
   "navbar": {
     "links": [
       {
-        "label": "Project settings",
-        "href": "/project-settings/overview"
-      },
-      {
         "label": "Command reference",
         "href": "/reference/commands"
       }
