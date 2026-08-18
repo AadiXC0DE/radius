@@ -26,74 +26,54 @@
     }
   },
   "navigation": {
-    "tabs": [
+    "groups": [
       {
-        "tab": "Radius CLI",
-        "groups": [
-          {
-            "group": "Get started",
-            "pages": [
-              "introduction",
-              "installation",
-              "quickstart"
-            ]
-          },
-          {
-            "group": "Guides",
-            "pages": [
-              "guides/groups-and-splits",
-              "guides/startup-scripts"
-            ]
-          },
-          {
-            "group": "Cookbook",
-            "pages": [
-              "cookbook/index",
-              "cookbook/development-workspace",
-              "cookbook/conditional-tabs",
-              "cookbook/tab-lifecycle"
-            ]
-          },
-          {
-            "group": "Reference",
-            "pages": [
-              "reference/commands",
-              "reference/output-and-errors"
-            ]
-          },
-          {
-            "group": "Advanced automation",
-            "pages": [
-              "advanced/json-and-concurrency",
-              "advanced/events",
-              "advanced/multiple-instances"
-            ]
-          }
+        "group": "Get started",
+        "pages": [
+          "introduction",
+          "installation",
+          "quickstart"
         ]
       },
       {
-        "tab": "Project settings",
-        "groups": [
-          {
-            "group": "Get started",
-            "pages": [
-              "project-settings/overview"
-            ]
-          },
-          {
-            "group": "Configure",
-            "pages": [
-              "project-settings/environment-and-files",
-              "project-settings/git-and-worktrees",
-              "project-settings/scripts-and-automation"
-            ]
-          },
-          {
-            "group": "Reference",
-            "pages": [
-              "project-settings/file-reference"
-            ]
-          }
+        "group": "Guides",
+        "pages": [
+          "guides/groups-and-splits",
+          "guides/startup-scripts"
+        ]
+      },
+      {
+        "group": "Cookbook",
+        "pages": [
+          "cookbook/index",
+          "cookbook/development-workspace",
+          "cookbook/conditional-tabs",
+          "cookbook/tab-lifecycle"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "reference/commands",
+          "reference/output-and-errors"
+        ]
+      },
+      {
+        "group": "Advanced automation",
+        "pages": [
+          "advanced/json-and-concurrency",
+          "advanced/events",
+          "advanced/multiple-instances"
+        ]
+      },
+      {
+        "group": "Project settings",
+        "pages": [
+          "project-settings/overview",
+          "project-settings/environment-and-files",
+          "project-settings/git-and-worktrees",
+          "project-settings/scripts-and-automation",
+          "project-settings/file-reference"
         ]
       }
     ]
@@ -102,19 +82,6 @@
     "light": "/logo/wordmark-light.png",
     "dark": "/logo/wordmark-dark.png",
     "href": "/introduction"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Command reference",
-        "href": "/reference/commands"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Quickstart",
-      "href": "/quickstart"
-    }
   },
   "redirects": [
     {
