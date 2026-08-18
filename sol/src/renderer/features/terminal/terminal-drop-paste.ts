@@ -28,7 +28,7 @@ export function getDroppedFilesFromDataTransfer(dataTransfer: DataTransfer | nul
   return files
 }
 
-/** Read trusted native paths injected only for first-party sol:// surfaces. */
+/** Read trusted native paths injected only for first-party radius:// surfaces. */
 export function getNativeDroppedFilePaths(dataTransfer: DataTransfer | null): string[] {
   if (!dataTransfer || typeof dataTransfer.getData !== 'function') return []
   let serialized = ''

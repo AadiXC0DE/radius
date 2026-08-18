@@ -99,10 +99,10 @@ test('preparePiPrompt summarizes and truncates internal diff tab URLs in browser
       diffContent: 'diff --git a/secret b/secret',
     },
   ]))
-  const turnDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/Users/dev/Desktop/inspector-root/inspector')}&projectLabel=inspector&turnId=turn-2f109bbf-5e30-47de-b50d-5ab0201ffd19&turnFiles=${longTurnFiles}`
-  const branchDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/tmp/agentPasswordAutofill')}&projectLabel=agentPasswordAutofill&mode=branch&baseBranch=main`
-  const stagedDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=staged`
-  const unstagedDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=unstaged`
+  const turnDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/Users/dev/Desktop/inspector-root/inspector')}&projectLabel=inspector&turnId=turn-2f109bbf-5e30-47de-b50d-5ab0201ffd19&turnFiles=${longTurnFiles}`
+  const branchDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/agentPasswordAutofill')}&projectLabel=agentPasswordAutofill&mode=branch&baseBranch=main`
+  const stagedDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=staged`
+  const unstagedDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=unstaged`
   const request: BrowserShellChatStartRequest = {
     ...BASE_REQUEST,
     context: {
@@ -142,7 +142,7 @@ test('preparePiPrompt prioritizes visible browser-view tabs over global open tab
       visibleBrowserTabs: [
         { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
         { tabId: '102', title: 'Preview', url: 'https://preview.example.com' },
-        { tabId: '103', title: 'New Chat', url: 'sol://chat/?id=chat%3Aone' },
+        { tabId: '103', title: 'New Chat', url: 'radius://chat/?id=chat%3Aone' },
       ],
       browserViewContext: {
         id: 'tab-slot:slot-a',
@@ -153,7 +153,7 @@ test('preparePiPrompt prioritizes visible browser-view tabs over global open tab
       openBrowserTabs: [
         { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
         { tabId: '102', title: 'Preview', url: 'https://preview.example.com' },
-        { tabId: '103', title: 'New Chat', url: 'sol://chat/?id=chat%3Aone' },
+        { tabId: '103', title: 'New Chat', url: 'radius://chat/?id=chat%3Aone' },
         { tabId: '104', title: 'Issues', url: 'https://issues.example.com' },
       ],
     },
@@ -165,11 +165,11 @@ test('preparePiPrompt prioritizes visible browser-view tabs over global open tab
   assert.match(text, /Docs \(https:\/\/docs\.example\.com\)/)
   assert.match(text, /Also visible in this browser view \(2\):/)
   assert.match(text, /Preview \(https:\/\/preview\.example\.com\)/)
-  assert.match(text, /New Chat \(sol:\/\/chat\/\?id=chat%3Aone\)/)
+  assert.match(text, /New Chat \(radius:\/\/chat\/\?id=chat%3Aone\)/)
   assert.match(text, /\[Other Browser Tabs Available\]/)
   assert.match(text, /Issues \(https:\/\/issues\.example\.com\)/)
   const availableBlock = text.split('[Other Browser Tabs Available]')[1] ?? ''
-  assert.doesNotMatch(availableBlock, /New Chat \(sol:\/\/chat/)
+  assert.doesNotMatch(availableBlock, /New Chat \(radius:\/\/chat/)
   assert.doesNotMatch(availableBlock, /Docs \(https:\/\/docs\.example\.com\)/)
   assert.doesNotMatch(availableBlock, /Preview \(https:\/\/preview\.example\.com\)/)
 })
@@ -180,12 +180,12 @@ test('preparePiPrompt anchors side mode to attached internal Radius pages', asyn
     context: {
       ...BASE_REQUEST.context,
       surfaceMode: 'side',
-      currentBrowserTab: { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+      currentBrowserTab: { tabId: 'tab:103', title: 'Chat', url: 'radius://chat/' },
       visibleBrowserTabs: [
-        { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+        { tabId: 'tab:103', title: 'Chat', url: 'radius://chat/' },
       ],
       openBrowserTabs: [
-        { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+        { tabId: 'tab:103', title: 'Chat', url: 'radius://chat/' },
         { tabId: 'tab:201', title: 'example on X', url: 'https://x.com/example' },
       ],
     },
@@ -197,7 +197,7 @@ test('preparePiPrompt anchors side mode to attached internal Radius pages', asyn
           id: 'tab:103',
           path: 'browser-tab',
           label: 'Chat',
-          url: 'sol://chat/',
+          url: 'radius://chat/',
           tabId: 'tab:103',
           source: 'implicit-current-page',
         },
@@ -219,10 +219,10 @@ test('preparePiPrompt anchors side mode to attached internal Radius pages', asyn
   assert.match(text, /Treat attached pages as the primary referent/)
   assert.match(text, /Do not choose another open tab/)
   assert.match(text, /\[Attached Page Context\]/)
-  assert.match(text, /Chat - sol:\/\/chat\//)
+  assert.match(text, /Chat - radius:\/\/chat\//)
   assert.match(text, /Internal Radius chat page; message transcript appears in \[Attached Chat Page Messages\]/)
   assert.match(text, /Focused visible tab:/)
-  assert.match(text, /Chat \(sol:\/\/chat\/\)/)
+  assert.match(text, /Chat \(radius:\/\/chat\/\)/)
   assert.match(text, /\[Other Browser Tabs Available\]/)
   assert.match(text, /example on X \(https:\/\/x\.com\/example\)/)
 })
@@ -233,9 +233,9 @@ test('preparePiPrompt emits attached Radius chat page messages when present', as
     context: {
       ...BASE_REQUEST.context,
       surfaceMode: 'side',
-      currentBrowserTab: { tabId: 'tab:7', title: 'Green Send Button', url: 'sol://chat/?id=chat%3Atarget' },
+      currentBrowserTab: { tabId: 'tab:7', title: 'Green Send Button', url: 'radius://chat/?id=chat%3Atarget' },
       visibleBrowserTabs: [
-        { tabId: 'tab:7', title: 'Green Send Button', url: 'sol://chat/?id=chat%3Atarget' },
+        { tabId: 'tab:7', title: 'Green Send Button', url: 'radius://chat/?id=chat%3Atarget' },
       ],
     },
     request: {
@@ -246,7 +246,7 @@ test('preparePiPrompt emits attached Radius chat page messages when present', as
           id: 'tab:7',
           path: 'browser-tab',
           label: 'Green Send Button',
-          url: 'sol://chat/?id=chat%3Atarget',
+          url: 'radius://chat/?id=chat%3Atarget',
           tabId: 'tab:7',
           source: 'implicit-current-page',
         },
@@ -257,7 +257,7 @@ test('preparePiPrompt emits attached Radius chat page messages when present', as
           conversationId: 'chat:target',
           scopeId: 'scope:default',
           label: 'Green Send Button',
-          url: 'sol://chat/?id=chat%3Atarget',
+          url: 'radius://chat/?id=chat%3Atarget',
           tabId: 'tab:7',
           messageCount: 2,
           messages: [
@@ -288,7 +288,7 @@ test('preparePiPrompt emits attached Radius chat page messages when present', as
   assert.ok(prepared)
   const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
   assert.match(text, /\[Attached Chat Page Messages\]/)
-  assert.match(text, /Green Send Button - sol:\/\/chat\/\?id=chat%3Atarget/)
+  assert.match(text, /Green Send Button - radius:\/\/chat\/\?id=chat%3Atarget/)
   assert.match(text, /\[conversationId: chat:target\]/)
   assert.match(text, /User:\nexplain what is on the page/)
   assert.match(text, /Assistant:\nYou asked about the page contents\./)

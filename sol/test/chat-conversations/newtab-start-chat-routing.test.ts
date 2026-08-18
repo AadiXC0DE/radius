@@ -35,7 +35,7 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   assert.match(
     runtimeSource,
     /currentUrl: isChatRouteTransition \? toUserFacingInternalPageUrl\(wc\.url\) : displayTarget/,
-    'Radius Core chat route transitions should keep the user-facing address at sol://chat/',
+    'Radius Core chat route transitions should keep the user-facing address at radius://chat/',
   )
   assert.match(
     runtimeSource,
@@ -214,7 +214,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(
     chatCommandBridgeSource,
     /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE,[\s\S]*startContext\)[\s\S]*return[\s\S]*\}/,
-    'a restored bare sol://chat/ page should re-run ready after tab metadata hydrates so Send is enabled',
+    'a restored bare radius://chat/ page should re-run ready after tab metadata hydrates so Send is enabled',
   )
   assert.match(chatCommandBridgeSource, /function buildGitSnapshot/)
   assert.match(chatCommandBridgeSource, /surface: \{[\s\S]*project,[\s\S]*git,/)
@@ -306,7 +306,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(inputFrameHeightSource, /const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX/)
   assert.match(inputFrameHeightSource, /restingInputBottom/)
   assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*325ms/)
-  assert.match(urlSource, /export const NEWTAB_URL = 'sol:\/\/chat\/'/)
+  assert.match(urlSource, /export const NEWTAB_URL = 'radius:\/\/chat\/'/)
   assert.match(urlSource, /return url\.hostname === 'chat' && !url\.searchParams\.has\('id'\)/)
   assert.match(urlSource, /const solCoreChatUrl = buildSolCoreSurfaceUrl\('chat'/)
   assert.doesNotMatch(urlSource, /const solCoreNewtabUrl = buildSolCoreSurfaceUrl\('newtab'/)
@@ -484,7 +484,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(
     bridgeSource,
     /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab\(activeTab, getBrowserTabExtras\)[\s\S]*sendChatSnapshot\(effectiveChatId, Boolean\(selected\), selected\?\.conversation\.label, selected, context, seed\)/,
-    'bare sol://chat/ should resolve the conversation without reloading the extension page',
+    'bare radius://chat/ should resolve the conversation without reloading the extension page',
   )
 })
 

@@ -490,14 +490,14 @@ test('sidechat treats every non-empty tab URL as attachable page context', async
 
   assert.match(pageAttachmentSource, /function isPageAttachmentEligibleUrl/)
   assert.match(pageAttachmentSource, /return Boolean\(url\)/)
-  assert.equal(pageAttachmentSource.includes('^sol:\\/\\/'), false)
+  assert.equal(pageAttachmentSource.includes('^radius:\\/\\/'), false)
   assert.equal(pageAttachmentSource.includes('browser-shell:\\/\\/'), false)
   assert.equal(pageAttachmentSource.includes('chrome:'), false)
   assert.equal(pageAttachmentSource.includes('devtools:'), false)
 
   assert.match(chatSurfaceSource, /function isMentionableBrowserTabUrl/)
   assert.match(chatSurfaceSource, /return Boolean\(url\)/)
-  assert.equal(chatSurfaceSource.includes('sol:\\/\\/newtab'), false)
+  assert.equal(chatSurfaceSource.includes('radius:\\/\\/newtab'), false)
   assert.equal(chatSurfaceSource.includes('browser-shell:\\/\\/'), false)
   assert.equal(chatSurfaceSource.includes('chrome:'), false)
   assert.equal(chatSurfaceSource.includes('devtools:'), false)

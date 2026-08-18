@@ -119,8 +119,8 @@ test('horizontal project tab inputs include only open project chat tabs', () => 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
       [
-        { tabId: 1, url: 'sol://chat/?id=chat%3Aproject' },
-        { tabId: 2, url: 'sol://chat/?id=chat%3Ascratch' },
+        { tabId: 1, url: 'radius://chat/?id=chat%3Aproject' },
+        { tabId: 2, url: 'radius://chat/?id=chat%3Ascratch' },
       ],
       state,
     ),
@@ -168,7 +168,7 @@ test('project tab inputs derive concrete chat tabs from the conversation before 
 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
-      [{ tabId: 1, url: 'sol://chat/?id=chat%3Amain' }],
+      [{ tabId: 1, url: 'radius://chat/?id=chat%3Amain' }],
       state,
     ),
     [{ name: 'Main repo', projectId: mainProject.id, tabIds: [1] }],
@@ -196,7 +196,7 @@ test('project tab inputs ignore stale tab extras for blank chat tabs', () => {
 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
-      [{ tabId: 1, url: 'sol://chat/' }],
+      [{ tabId: 1, url: 'radius://chat/' }],
       state,
     ),
     [],
@@ -224,7 +224,7 @@ test('project tab inputs use tab extras for explicitly attached newtab project t
 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
-      [{ tabId: 1, url: 'sol://chat/?projectAttached=1&projectLabel=Worktree+2' }],
+      [{ tabId: 1, url: 'radius://chat/?projectAttached=1&projectLabel=Worktree+2' }],
       state,
     ),
     [{ name: 'Worktree 2', projectId: worktree.id, tabIds: [1], workspaceKind: 'worktree' }],
@@ -253,7 +253,7 @@ test('project tab inputs do not group unknown concrete chat tabs from stale extr
 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
-      [{ tabId: 1, url: 'sol://chat/?id=chat%3Amissing' }],
+      [{ tabId: 1, url: 'radius://chat/?id=chat%3Amissing' }],
       state,
     ),
     [],

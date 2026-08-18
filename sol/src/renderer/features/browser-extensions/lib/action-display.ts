@@ -16,7 +16,7 @@ export function extensionTooltipLabel(action: BrowserShellExtensionActionMetadat
 }
 
 export function extensionManagementUrl(action: BrowserShellExtensionActionMetadata): string {
-  return `sol://extensions/?id=${encodeURIComponent(action.extensionId)}`
+  return `radius://extensions/?id=${encodeURIComponent(action.extensionId)}`
 }
 
 export function rememberExtensionActionIcons(

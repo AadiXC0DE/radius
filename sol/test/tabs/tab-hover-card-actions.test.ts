@@ -360,12 +360,12 @@ test('chat action opens docked chat for any tab surface', async () => {
     ['openDocked', undefined, 1],
   ])
 
-  assert.equal(canChatWithTab({ tabId: 2, url: 'sol://newtab/' }), true)
-  assert.equal(canChatWithTab({ tabId: 3, url: 'sol://chat/?id=chat-1' }), true)
+  assert.equal(canChatWithTab({ tabId: 2, url: 'radius://newtab/' }), true)
+  assert.equal(canChatWithTab({ tabId: 3, url: 'radius://chat/?id=chat-1' }), true)
 
   const internal = createDispatcher([
-    { tabId: 2, url: 'sol://newtab/' },
-    { tabId: 3, url: 'sol://chat/?id=chat-1' },
+    { tabId: 2, url: 'radius://newtab/' },
+    { tabId: 3, url: 'radius://chat/?id=chat-1' },
   ])
   await dispatchTabHoverCardAction(
     { action: 'click', buttonId: 'comment', tabId: 2 },

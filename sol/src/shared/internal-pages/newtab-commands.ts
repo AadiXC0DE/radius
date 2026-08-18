@@ -11,15 +11,15 @@ import type {
   BrowserShellWorkspaceKind,
 } from '../worktrees/contracts'
 
-export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
-export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
+export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'radius://chat'
+export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'radius://newtab'
 
 function isNewtabCommandUrl(url: URL): boolean {
   const surfaceName = parseSolCoreSurfaceUrl(url.toString())?.surfaceName
   if (surfaceName === 'newtab' || surfaceName === 'chat') {
     return true
   }
-  return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+  return (url.protocol === 'radius:' || url.protocol === 'browser-shell:') &&
     (url.hostname === 'chat' || url.hostname === 'newtab')
 }
 

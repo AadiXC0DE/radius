@@ -327,7 +327,7 @@ if (process.platform !== 'darwin') {
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForBridge(hostClient)
 
-      const terminalUrl = new URL('sol://terminal/')
+      const terminalUrl = new URL('radius://terminal/')
       terminalUrl.searchParams.set('scopeId', 'terminal-drop-e2e')
       terminalUrl.searchParams.set('conversationId', 'terminal-drop-e2e')
       terminalUrl.searchParams.set('terminalInstanceId', 'terminal-drop-e2e')

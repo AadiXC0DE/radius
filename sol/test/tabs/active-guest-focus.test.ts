@@ -33,22 +33,22 @@ test('active guest focus policy skips chat/newtab input surfaces but focuses ter
   assert.equal(shouldFocusActiveGuest({
     activeTabId: 1,
     targetTabId: 1,
-    targetUrl: 'sol://chat/',
+    targetUrl: 'radius://chat/',
   }), false)
   assert.equal(shouldFocusActiveGuest({
     activeTabId: 1,
     targetTabId: 1,
-    targetUrl: 'sol://chat/?id=chat-123',
+    targetUrl: 'radius://chat/?id=chat-123',
   }), false)
   assert.equal(shouldFocusActiveGuest({
     activeTabId: 1,
     targetTabId: 1,
-    targetUrl: 'sol://newtab/',
+    targetUrl: 'radius://newtab/',
   }), false)
   assert.equal(shouldFocusActiveGuest({
     activeTabId: 1,
     targetTabId: 1,
-    targetUrl: 'sol://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t',
+    targetUrl: 'radius://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t',
   }), true)
 })
 

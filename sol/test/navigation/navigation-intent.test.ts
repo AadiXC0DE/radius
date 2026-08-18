@@ -112,8 +112,8 @@ test('search result urls expose the original search terms for history suggestion
   )
 })
 
-test('sol aliases for unsafe chrome commands are treated as search input', () => {
-  const intent = classifyNavigationInput('sol://crash')
+test('Radius aliases for unsafe Chrome commands are treated as search input', () => {
+  const intent = classifyNavigationInput('radius://crash')
   assert.equal(intent.direct, false)
   assert.equal(intent.reason, 'unsafe-chrome-command')
 })

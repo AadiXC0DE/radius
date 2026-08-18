@@ -88,7 +88,7 @@ test('TabManager queues active closes and uses subscribed native-highlighted han
   assert.match(requestCloseActive, /'closeActiveTab'/)
   assert.match(requestCloseActive, /\(\) => this\.requestCloseNativeActiveTabNow\(options\)/)
   assert.match(source, /export function shouldBypassBeforeUnloadForSolOwnedTabClose/)
-  assert.match(source, /url\.startsWith\('sol:\/\/'\)/)
+  assert.match(source, /url\.startsWith\('radius:\/\/'\)/)
   assert.match(requestCloseTabs, /options\.waitForBeforeUnload \?\? !liveTabs\.every\(shouldBypassBeforeUnloadForSolOwnedTabClose\)/)
   assert.match(requestCloseTabs, /waitForBeforeUnload \? undefined : 'fast-if-no-beforeunload'/)
   assert.match(requestCloseTabs, /const closedTabIds = new Set\(nativeResult\.closedTabIds\)/)

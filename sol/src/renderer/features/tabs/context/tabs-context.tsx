@@ -101,7 +101,7 @@ import {
   isNewtabUrl,
   LEGACY_BROWSER_SHELL_URL_PREFIX,
   NEWTAB_URL,
-  SOL_URL_PREFIX,
+  RADIUS_URL_PREFIX,
 } from '@shared/internal-pages/urls'
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import { isSolCoreSurfaceUrl } from '@shared/sol-core-surfaces'
@@ -175,7 +175,7 @@ function shouldForwardShortcutToWebContents(
 ): boolean {
   const rawUrl = (webContents as { url?: unknown } | null | undefined)?.url
   if (typeof rawUrl !== 'string') return false
-  return rawUrl.startsWith(SOL_URL_PREFIX) ||
+  return rawUrl.startsWith(RADIUS_URL_PREFIX) ||
     rawUrl.startsWith(LEGACY_BROWSER_SHELL_URL_PREFIX) ||
     isSolCoreSurfaceUrl(rawUrl)
 }

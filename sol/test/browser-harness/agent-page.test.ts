@@ -53,7 +53,7 @@ test('goto tolerates a superseded-load abort and waits for the real load', async
   const { wc, cdp, page } = makePage()
   page.markReady()
   wc.loadUrlImpl = async () => {
-    throw loadError(-3, 'ERR_ABORTED', 'sol://chat/')
+    throw loadError(-3, 'ERR_ABORTED', 'radius://chat/')
   }
   let waited: { state?: string; timeoutMs?: number } | null = null
   cdp.waitForLoadStateImpl = async (state, timeoutMs) => {
@@ -88,7 +88,7 @@ test('goto rethrows the settle wait timeout after a tolerated abort', async () =
   const { wc, cdp, page } = makePage()
   page.markReady()
   wc.loadUrlImpl = async () => {
-    throw loadError(-3, 'ERR_ABORTED', 'sol://chat/')
+    throw loadError(-3, 'ERR_ABORTED', 'radius://chat/')
   }
   cdp.waitForLoadStateImpl = async () => {
     throw new Error('waitForLoadState timed out after 250ms.')
@@ -196,7 +196,7 @@ test('promote stays headless when the presenter degrades', async () => {
 
 test('isSupersededNavigationAbort matches only foreign-URL aborts', () => {
   assert.equal(
-    isSupersededNavigationAbort(loadError(-3, 'ERR_ABORTED', 'sol://chat/'), 'https://example.com/'),
+    isSupersededNavigationAbort(loadError(-3, 'ERR_ABORTED', 'radius://chat/'), 'https://example.com/'),
     true,
   )
   assert.equal(

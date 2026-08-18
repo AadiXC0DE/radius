@@ -37,7 +37,7 @@ function createBridge() {
   const bridge: ContentViewPageBridge = {
     info: {
       scheme: 'sol',
-      url: 'sol://chat/',
+      url: 'radius://chat/',
       path: '/chat',
       pattern: '/chat',
       params: {},
@@ -63,7 +63,7 @@ function createBridge() {
 
 test('Radius Core contentview bridge announces readiness after installing window.contentViewPage', () => {
   const dom = new JSDOM('<!doctype html><head></head><body></body>', {
-    url: 'sol://chat/',
+    url: 'radius://chat/',
     runScripts: 'outside-only',
   })
   const meta = dom.window.document.createElement('meta')
@@ -90,13 +90,13 @@ test('Radius Core contentview bridge announces readiness after installing window
   const detail = readyDetail as { allowedPageChannels?: string[] } | null
   assert.ok(dom.window.contentViewPage)
   assert.deepEqual(Array.from(detail?.allowedPageChannels ?? []), ['chat:attach-project', 'newtab:start-chat'])
-  assert.equal(dom.window.contentViewPage.info.url, 'sol://chat/')
+  assert.equal(dom.window.contentViewPage.info.url, 'radius://chat/')
 
   dom.window.close()
 })
 
 test('useContentViewPage adopts a bridge injected after first render', async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'sol://chat/' })
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'radius://chat/' })
   const previousWindow = globalThis.window
   const previousDocument = globalThis.document
   const previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT
@@ -130,7 +130,7 @@ test('useContentViewPage adopts a bridge injected after first render', async () 
     })
 
     assert.equal(readLatestProbeState(latest).bridge, bridge)
-    assert.equal(readLatestProbeState(latest).info?.url, 'sol://chat/')
+    assert.equal(readLatestProbeState(latest).info?.url, 'radius://chat/')
 
     readLatestProbeState(latest).post('chat:attach-project', { requestId: 'after-bridge' })
     assert.deepEqual(posted, [

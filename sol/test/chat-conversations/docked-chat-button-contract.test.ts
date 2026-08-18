@@ -176,7 +176,7 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   assert.match(chatCommandBridgeSource, /markConversationMessageActivity\([\s\S]*session\.context\.identity\.scopeId,[\s\S]*session\.identity\.conversation\.id,[\s\S]*\)[\s\S]*BrowserShellStreamingSessionService\.sendMessage/)
   assert.doesNotMatch(cellTopBarSource, /useBookmarksBarItems\(newtab \? cell\.webContents : null\)/)
   assert.doesNotMatch(cellTopBarSource, /const showNewtabBookmarks = newtab && chatAddressBarDisplay === null/)
-  assert.equal(isNewtabUrl('sol://chat/?id=chat-1'), false)
+  assert.equal(isNewtabUrl('radius://chat/?id=chat-1'), false)
 })
 
 test('terminal popout URLs render through the Radius Core extension contentview', () => {
@@ -229,7 +229,7 @@ test('project diff button lives in the Radius browser top bar', () => {
   assert.match(cellContentSource, /function rendererPreviewDecisionForUrl\(rawUrl: string \| undefined\): \{/)
   assert.match(
     cellContentSource,
-    /url\.protocol === 'sol:' \|\| url\.protocol === 'browser-shell:'/,
+    /url\.protocol === 'radius:' \|\| url\.protocol === 'browser-shell:'/,
     'internal Radius pages should not briefly paint stale cached previews during split remounts',
   )
   assert.match(cellContentSource, /cellUrl=\{cellUrl\}/)
@@ -304,13 +304,13 @@ test('chat URL cells promote route ids into the active conversation surface', ()
 })
 
 test('newtab URL helper still identifies stateful newtab routes', () => {
-  assert.equal(isNewtabUrl('sol://chat/'), true)
-  assert.equal(isNewtabUrl('sol://chat/?projectAttached=1#ready'), true)
-  assert.equal(isNewtabUrl('sol://newtab/'), true)
-  assert.equal(isNewtabUrl('sol://newtab'), true)
-  assert.equal(isNewtabUrl('sol://newtab/?projectAttached=1#ready'), true)
-  assert.equal(isNewtabUrl('sol://newtab/start-chat?prompt=hello'), false)
-  assert.equal(isNewtabUrl('sol://chat/?id=abc'), false)
+  assert.equal(isNewtabUrl('radius://chat/'), true)
+  assert.equal(isNewtabUrl('radius://chat/?projectAttached=1#ready'), true)
+  assert.equal(isNewtabUrl('radius://newtab/'), true)
+  assert.equal(isNewtabUrl('radius://newtab'), true)
+  assert.equal(isNewtabUrl('radius://newtab/?projectAttached=1#ready'), true)
+  assert.equal(isNewtabUrl('radius://newtab/start-chat?prompt=hello'), false)
+  assert.equal(isNewtabUrl('radius://chat/?id=abc'), false)
   assert.equal(isNewtabUrl('https://example.com'), false)
 })
 
@@ -386,7 +386,7 @@ test('sidechat opened from a chat page creates a separate browser-view conversat
   assert.match(chatSurfaceSource, /currentTabPageItems/)
   assert.match(pageAttachmentSource, /pageItems: ChatInputAttachmentItem\[\]/)
   assert.match(pageAttachmentSource, /return Boolean\(url\)/)
-  assert.doesNotMatch(pageAttachmentSource, /\^sol:\\\/\\\//)
+  assert.doesNotMatch(pageAttachmentSource, /\^radius:\\\/\\\//)
   assert.match(pageAttachmentSource, /pageAttachmentIdForConversation\(conversationId, displayedSource\.tabId\)/)
   assert.match(tabsContextSource, /const focusedSlot = focusedCellId/)
   assert.match(tabsContextSource, /const activeSlot = focusedSlot \?\?/)

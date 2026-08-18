@@ -420,7 +420,7 @@ function createThrowingWebContents(id: number): WebContentsHandle {
 test('TabManager snapshot reference is stable until the manager changes', async () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = manager.getSnapshot()
     assert.equal(manager.getSnapshot(), first)
 
@@ -437,7 +437,7 @@ test('TabManager snapshot reference is stable until the manager changes', async 
 test('TabManager skips identical observed-state updates', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = manager.open()
     let emitCount = 0
     const unsubscribe = manager.subscribe(() => {
@@ -457,7 +457,7 @@ test('TabManager skips identical observed-state updates', () => {
 test('TabManager publishes canonical native activation observer updates without timer suppression', async () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = manager.open() as unknown as FakeWebContents
     const second = manager.open() as unknown as FakeWebContents
     await waitForTabManagerSnapshotEmit()
@@ -488,7 +488,7 @@ test('TabManager publishes canonical native activation observer updates without 
 test('TabManager publishes canonical lifecycle snapshot folds', async () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = manager.open()
     await waitForTabManagerSnapshotEmit()
     let emitCount = 0
@@ -523,11 +523,11 @@ test('TabManager publishes canonical lifecycle snapshot folds', async () => {
 test('TabManager seeds initial native navigation state when a tab attaches', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = manager.open()
     const observed = manager.observedState(tab)
 
-    assert.equal(observed?.url, 'sol://chat/')
+    assert.equal(observed?.url, 'radius://chat/')
     assert.equal(observed?.title, '')
     assert.equal(observed?.loading, false)
     assert.equal(observed?.canGoBack, false)
@@ -541,13 +541,13 @@ test('TabManager seeds initial native navigation state when a tab attaches', () 
 test('TabManager caches internal page URLs in user-facing form', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = manager.open('chrome://settings/security') as unknown as FakeWebContents
 
-    assert.equal(manager.observedState(tab)?.url, 'sol://settings/security')
+    assert.equal(manager.observedState(tab)?.url, 'radius://settings/security')
 
     tab.pushObservedState({ url: 'chrome://history/' })
-    assert.equal(manager.observedState(tab)?.url, 'sol://history/')
+    assert.equal(manager.observedState(tab)?.url, 'radius://history/')
   } finally {
     restoreWindow()
   }
@@ -556,7 +556,7 @@ test('TabManager caches internal page URLs in user-facing form', () => {
 test('TabManager preserves observed metadata for restored tabs', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = manager.open()
     const metadata = {
       sol: {
@@ -594,7 +594,7 @@ test('deriveBrowserState exposes cached tab metadata without native fallback', (
     {
       tabs: [tab],
       observedStates: new Map([[tab, {
-        url: 'sol://diffs/',
+        url: 'radius://diffs/',
         title: 'Diffs',
         metadata,
       }]]),
@@ -609,7 +609,7 @@ test('deriveBrowserState exposes cached tab metadata without native fallback', (
 test('TabManager coalesces observed-state callback emits', async () => {
   const { created, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = manager.open()
     const fakeTab = created[0]
     let emitCount = 0
@@ -634,7 +634,7 @@ test('TabManager coalesces observed-state callback emits', async () => {
 test('TabManager caches observed navigation fields from state callbacks', async () => {
   const { created, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = manager.open()
     const fakeTab = created[0]
 
@@ -767,7 +767,7 @@ test('deriveBrowserState does not read inactive native getters when cache is par
 test('TabManager batch coalesces bulk restore emissions', async () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const restoredHandles = Array.from(
       { length: 60 },
       (_, index) => createNativeTab(`https://example-${index + 1}.test`),
@@ -800,7 +800,7 @@ test('TabManager batch coalesces bulk restore emissions', async () => {
 test('TabManager reorder applies a long single-tab drag as one native move', () => {
   const { createNativeTab, moveTransactions, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const handles = Array.from(
       { length: 50 },
       (_, index) => createNativeTab(`https://example-${index + 1}.test`),
@@ -826,7 +826,7 @@ test('TabManager reorder applies a long single-tab drag as one native move', () 
 test('TabManager leaves unknown mutation-snapshot tabs for the native event adoption path', () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = createNativeTab('https://one.example/')
     const second = createNativeTab('https://two.example/')
     manager.batch(() => {
@@ -870,7 +870,7 @@ test('TabManager leaves unknown mutation-snapshot tabs for the native event adop
 test('TabManager folds known native order while unresolved ids remain sparse', () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = createNativeTab('https://one.example/')
     const second = createNativeTab('https://two.example/')
     manager.batch(() => {
@@ -899,7 +899,7 @@ test('TabManager folds known native order while unresolved ids remain sparse', (
 test('TabManager replaces its projection with the exact accepted native order', () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const staleLocal = createNativeTab('https://stale.example/')
     const retained = createNativeTab('https://retained.example/')
     manager.batch(() => {
@@ -920,7 +920,7 @@ test('TabManager replaces its projection with the exact accepted native order', 
 test('TabManager folds acknowledged close membership through normal survivor order', () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = createNativeTab('https://first.example/')
     const second = createNativeTab('https://second.example/')
     const third = createNativeTab('https://third.example/')
@@ -944,7 +944,7 @@ test('TabManager folds acknowledged close membership through normal survivor ord
 test('TabManager authoritative order cancels the destroyed-handle fallback render', async () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = createNativeTab('https://first.example/')
     const second = createNativeTab('https://second.example/')
     const third = createNativeTab('https://third.example/')
@@ -980,7 +980,7 @@ test('TabManager demotes persistent project metadata before an accepted close', 
     setCloseTabsResult,
   } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = createNativeTab('https://project.example/')
     const persistentMetadata = {
       electronPersistentTab: {
@@ -1020,7 +1020,7 @@ test('TabManager demotes persistent project metadata before an accepted close', 
 test('TabManager restores persistent project metadata when close is blocked', async () => {
   const { closeMetadataSnapshots, createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const tab = createNativeTab('https://project.example/')
     const persistentMetadata = {
       electronPersistentTab: {
@@ -1048,7 +1048,7 @@ test('TabManager restores persistent project metadata when close is blocked', as
 test('TabManager atomically replaces a destroyed non-owning wrapper for a live native tab', async () => {
   const { createNativeTab, replaceNativeWrapper, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = createNativeTab('https://first.example/')
     const second = createNativeTab('https://second.example/')
     manager.batch(() => {
@@ -1086,7 +1086,7 @@ test('TabManager atomically replaces a destroyed non-owning wrapper for a live n
 test('TabManager publishes an uncoordinated destroyed handle after the fallback window', async () => {
   const { createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
     const first = createNativeTab('https://first.example/')
     const second = createNativeTab('https://second.example/')
     manager.batch(() => {

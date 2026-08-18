@@ -79,7 +79,7 @@ printf '{"gen":{"out":"TestingSisoLocal","args":["use_siso = true"]}}\n' > .elec
     configure(inspectorSeed)
     writeFileSync(join(inspectorSeed, 'package.json'), '{"private":true}\n')
     writeFileSync(join(inspectorSeed, '.gitignore'), '.worktree-slot\n.setup-complete\n.electron-workspace/\nnode_modules/\n')
-    writeFileSync(join(inspectorSeed, 'Makefile'), 'dev-sol:\n\t@pwd > "$${TEST_LAUNCH_CAPTURE}"\nsetup-conductor:\n\t@mkdir -p node_modules sol/node_modules/.bin\n\t@touch sol/node_modules/.bin/electron-vite .setup-complete\n')
+    writeFileSync(join(inspectorSeed, 'Makefile'), 'dev-radius:\n\t@pwd > "$${TEST_LAUNCH_CAPTURE}"\nsetup-conductor:\n\t@mkdir -p node_modules sol/node_modules/.bin\n\t@touch sol/node_modules/.bin/electron-vite .setup-complete\n')
     mkdirSync(join(inspectorSeed, 'sol'), { recursive: true })
     writeFileSync(join(inspectorSeed, 'sol', 'package.json'), '{"private":true}\n')
     git(inspectorSeed, '-c', 'protocol.file.allow=always', 'submodule', 'add', electronDevOrigin, 'electron-dev')

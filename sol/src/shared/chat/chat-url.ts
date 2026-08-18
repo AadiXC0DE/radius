@@ -3,10 +3,10 @@ import {
   parseSolCoreSurfaceUrl,
 } from '../sol-core-surfaces'
 
-const CHAT_URL_PREFIX = 'sol://chat/'
+const CHAT_URL_PREFIX = 'radius://chat/'
 
 function isChatPageProtocol(url: URL): boolean {
-  return url.protocol === 'sol:' || url.protocol === 'browser-shell:'
+  return url.protocol === 'radius:' || url.protocol === 'browser-shell:'
 }
 
 export function buildChatPageUrl(chatId: string): string {

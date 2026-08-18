@@ -78,7 +78,7 @@ export function shouldBypassBeforeUnloadForSolOwnedTabClose(wc: WebContentsHandl
     url === '' ||
     url === 'about:blank' ||
     url === 'about:srcdoc' ||
-    url.startsWith('sol://') ||
+    url.startsWith('radius://') ||
     url.startsWith('browser-shell://')
   )
 }

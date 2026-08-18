@@ -1469,7 +1469,7 @@ export async function buildNativeSettingsSnapshot(
               buttonLabel: 'Advanced Settings',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://settings/privacy',
+                url: 'radius://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -1521,7 +1521,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'gauge.with.dots.needle.bottom.50percent',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://settings/performance',
+                url: 'radius://settings/performance',
                 profileId: options?.profileId,
               },
             }),
@@ -1529,7 +1529,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'rectangle.stack',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://discards',
+                url: 'radius://discards',
                 profileId: options?.profileId,
               },
             }),
@@ -1551,7 +1551,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'lock.shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://settings/privacy',
+                url: 'radius://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -1559,7 +1559,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://settings/security',
+                url: 'radius://settings/security',
                 profileId: options?.profileId,
               },
             }),
@@ -1567,7 +1567,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'key',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://password-manager/passwords',
+                url: 'radius://password-manager/passwords',
                 profileId: options?.profileId,
               },
             }),
@@ -1575,7 +1575,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'creditcard',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://settings/payments',
+                url: 'radius://settings/payments',
                 profileId: options?.profileId,
               },
             }),
@@ -1583,7 +1583,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'bell.badge',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'sol://settings/content/notifications',
+                url: 'radius://settings/content/notifications',
                 profileId: options?.profileId,
               },
             }),

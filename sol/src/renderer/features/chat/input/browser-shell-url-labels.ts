@@ -1,5 +1,5 @@
 const INTERNAL_URL_SCHEMES = new Set<string>([
-  'sol:',
+  'radius:',
   'browser-shell:',
   'chat:',
   'inspector:',
@@ -30,7 +30,7 @@ function titleCaseSolSurface(surface: string): string {
 }
 
 function solInternalPageLabel(parsed: URL): string | undefined {
-  if (parsed.protocol !== 'sol:') return undefined
+  if (parsed.protocol !== 'radius:') return undefined
   const surface = parsed.hostname || parsed.pathname.split('/').filter(Boolean)[0] || 'page'
   const surfaceLabel = (() => {
     switch (surface) {

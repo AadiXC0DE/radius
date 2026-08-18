@@ -2495,7 +2495,7 @@ function AddressBar({
           onOpenAdvancedSettings?.()
           return
         case 'open-threat-protection-settings':
-          onSubmit('sol://settings/security')
+          onSubmit('radius://settings/security')
           return
         case 'prune-expired-threat-rules': {
           const security = (webContents as SecurityCapableWebContents | null)?.security
@@ -2726,10 +2726,10 @@ function AddressBar({
         return true
       case 'clear-browsing-data':
       case 'clear-browsing-data-incognito':
-        onSubmit('sol://settings/clearBrowserData')
+        onSubmit('radius://settings/clearBrowserData')
         return true
       case 'manage-passwords':
-        onSubmit('sol://password-manager/passwords')
+        onSubmit('radius://password-manager/passwords')
         return true
       default:
         console.warn('[address-bar] unsupported native omnibox action command', command)

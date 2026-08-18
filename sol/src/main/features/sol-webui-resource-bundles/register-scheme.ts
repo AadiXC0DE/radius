@@ -1,7 +1,7 @@
 import { app, protocol } from 'electron'
 
 import { BROWSER_SHELL_FILE_PREVIEW_SCHEME } from '@main/lib/files/file-preview-stream'
-import { SOL_WEBUI_PRIVILEGED_SCHEME } from '@shared/sol-webui-resource-bundles'
+import { RADIUS_WEBUI_PRIVILEGED_SCHEME } from '@shared/sol-webui-resource-bundles'
 
 let registered = false
 
@@ -10,16 +10,16 @@ let registered = false
  *
  * Route handlers and bridge allowlists remain session-scoped and are installed
  * after ready by the resource-bundle loader. Chromium security privileges are
- * process-global and must exist before any profile can navigate to `sol://`
+ * process-global and must exist before any profile can navigate to `radius://`
  * or stream an authenticated local preview.
  */
-export function registerSolWebUiSchemeBeforeReady(): void {
+export function registerRadiusWebUiSchemeBeforeReady(): void {
   if (registered) return
   if (app.isReady()) {
     throw new Error('Radius WebUI scheme registration must run before app is ready')
   }
   protocol.registerSchemesAsPrivileged([
-    SOL_WEBUI_PRIVILEGED_SCHEME,
+    RADIUS_WEBUI_PRIVILEGED_SCHEME,
     {
       scheme: BROWSER_SHELL_FILE_PREVIEW_SCHEME,
       privileges: {

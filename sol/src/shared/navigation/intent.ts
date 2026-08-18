@@ -240,8 +240,8 @@ function hasDottedHost(input: string): boolean {
 
 function isUnsafeChromeCommandUrl(rawUrl: string): boolean {
   const value = rawUrl.trim().toLowerCase()
-  const chromeCommand = value.startsWith('sol://')
-    ? `chrome://${value.slice('sol://'.length)}`
+  const chromeCommand = value.startsWith('radius://')
+    ? `chrome://${value.slice('radius://'.length)}`
     : value
   if (!chromeCommand.startsWith('chrome://')) return false
   return chromeCommand === 'chrome://crash' ||

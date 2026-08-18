@@ -234,7 +234,7 @@ function isRenderedFilePageFaviconDataUri(favicon: string): boolean {
 }
 
 function isDiffsPageProtocol(url: URL): boolean {
-  return url.protocol === 'sol:' || url.protocol === 'browser-shell:'
+  return url.protocol === 'radius:' || url.protocol === 'browser-shell:'
 }
 
 function isDiffsPageUrl(rawUrl: string | undefined): boolean {
@@ -252,7 +252,7 @@ function isBrowserShellInternalPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
   try {
     const protocol = new URL(rawUrl).protocol
-    return protocol === 'sol:' || protocol === 'browser-shell:' || protocol === 'chrome:'
+    return protocol === 'radius:' || protocol === 'browser-shell:' || protocol === 'chrome:'
   } catch {
     return false
   }

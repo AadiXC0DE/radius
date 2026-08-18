@@ -246,7 +246,7 @@ function isImplicitBrowserContextEligibleUrl(rawUrl: string | undefined): boolea
 }
 
 function isChatPageContextUrl(rawUrl: string | undefined): boolean {
-  return /^sol:\/\/chat(?:[/?#]|$)/i.test(rawUrl?.trim() ?? '')
+  return /^radius:\/\/chat(?:[/?#]|$)/i.test(rawUrl?.trim() ?? '')
 }
 
 function chatPageConversationIdFromUrl(rawUrl: string | undefined): string | null {

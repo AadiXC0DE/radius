@@ -1,5 +1,5 @@
 {
-  "scheme": "sol",
+  "scheme": "radius",
   "privileges": {
     "standard": true,
     "secure": true,

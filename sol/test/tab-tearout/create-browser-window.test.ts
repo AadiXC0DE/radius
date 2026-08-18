@@ -47,18 +47,18 @@ test('buildWindowOptions resolves Radius Core aliases before native session rest
     tabs: [
       {
         id: 'tab:chat-one',
-        url: 'sol://chat/?id=chat%3Aone',
+        url: 'radius://chat/?id=chat%3Aone',
         navigationHistory: {
           activeIndex: 1,
           entries: [
             { url: 'https://example.com', title: 'Example' },
-            { url: 'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App' },
+            { url: 'radius://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App' },
           ],
         },
       },
       {
         id: 'tab:terminal-one',
-        url: 'sol://terminal/?scopeId=scope-1&conversationId=chat%3Aone&terminalInstanceId=terminal-1',
+        url: 'radius://terminal/?scopeId=scope-1&conversationId=chat%3Aone&terminalInstanceId=terminal-1',
       },
     ],
     groups: [],

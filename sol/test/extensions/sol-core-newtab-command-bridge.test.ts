@@ -138,7 +138,7 @@ test('newtab default-browser command dedupes bridge replays', () => {
 test('newtab default-browser hash fallback survives missing typed bridge', () => {
   const { handlers, defaultBrowserSetRequests } = createFakeCommandHost()
   const requestId = 'default-browser-fallback'
-  const fallbackUrl = `sol://chat/#set-default-browser-123?requestId=${requestId}`
+  const fallbackUrl = `radius://chat/#set-default-browser-123?requestId=${requestId}`
 
   assert.equal(handlers.observeStateUrl(fallbackUrl), true)
   assert.equal(defaultBrowserSetRequests.length, 1)
@@ -213,13 +213,13 @@ test('newtab open-url can request fullscreen promotion from Radius Core envelope
     channel: 'newtab:open-url',
     args: {
       fullscreen: true,
-      url: 'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+      url: 'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
     },
   }])
 
   assert.equal(handled, true)
   assert.deepEqual(openedUrls, [{
-    url: 'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+    url: 'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
     options: { fullscreen: true },
   }])
 })
@@ -231,13 +231,13 @@ test('newtab split-url accepts Radius Core extension internal-page envelopes', (
     kind: 'message',
     channel: 'newtab:open-url-in-split',
     args: {
-      url: 'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+      url: 'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
     },
   }])
 
   assert.equal(handled, true)
   assert.deepEqual(splitUrls, [
-    'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+    'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
   ])
 })
 
@@ -277,7 +277,7 @@ test('newtab start-chat uses raw Radius Core extension ipc envelopes while typed
   const controller = new AbortController()
   const activeWebContents = {
     id: 42,
-    url: 'sol://chat/',
+    url: 'radius://chat/',
     loadURL: () => {},
     internalPages: {
       refreshInfo: async () => undefined,
@@ -363,7 +363,7 @@ test('newtab ready fires once when raw ipc ready precedes bridge attach', async 
   let bridgeReady = false
   const activeWebContents = {
     id: 84,
-    url: 'sol://chat/',
+    url: 'radius://chat/',
     loadURL: () => {},
     get internalPages() {
       return {
@@ -409,7 +409,7 @@ test('newtab ready fires once when raw ipc ready precedes bridge attach', async 
 test('newtab subscription wait times out and removes raw fallback when bridge never appears', async () => {
   const activeWebContents = {
     id: 85,
-    url: 'sol://chat/',
+    url: 'radius://chat/',
     loadURL: () => {},
     internalPages: {
       refreshInfo: async () => undefined,
@@ -460,7 +460,7 @@ test('newtab start-chat waits for restored background internalPages.onMessage be
   })
   const activeWebContents = {
     id: 84,
-    url: 'sol://chat/',
+    url: 'radius://chat/',
     loadURL: () => {},
     get internalPages() {
       return {

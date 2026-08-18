@@ -31,7 +31,7 @@ const packageJsonSource = readFileSync(
   'utf8',
 )
 
-test('chat internal page exposes a sol://chat render benchmark mode', () => {
+test('chat internal page exposes a radius://chat render benchmark mode', () => {
   assert.match(chatMainSource, /isChatRenderBenchmarkMode/)
   assert.match(chatMainSource, /<ChatRenderBenchmarkPage \/>/)
   assert.match(benchmarkPageSource, /BENCHMARK_SEARCH_PARAM = 'benchmark'/)
@@ -69,7 +69,7 @@ test('chat render benchmark exposes an automation API and Radius runner', () => 
   assert.match(benchmarkPageSource, /document\.visibilityState/)
   assert.match(benchmarkPageSource, /BENCHMARK_BACKGROUND_SEARCH_PARAM = 'benchmarkBackground'/)
   assert.match(benchmarkPageSource, /readBenchmarkStartsHidden/)
-  assert.match(benchmarkRunnerSource, /sol:\/\/chat\//)
+  assert.match(benchmarkRunnerSource, /radius:\/\/chat\//)
   assert.match(benchmarkRunnerSource, /benchmark', 'render'/)
   assert.match(benchmarkRunnerSource, /autostart', '0'/)
   assert.match(benchmarkRunnerSource, /benchmarkTab/)

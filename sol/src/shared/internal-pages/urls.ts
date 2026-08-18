@@ -11,18 +11,18 @@ import {
 import type { ProjectGitDiffMode } from '../project-git/contracts'
 import type { ProjectGitDiffTurnFileMessage } from './contracts/diffs'
 
-export const SOL_INTERNAL_PAGE_SCHEME = 'sol'
+export const RADIUS_INTERNAL_PAGE_SCHEME = 'radius'
 export const LEGACY_BROWSER_SHELL_SCHEME = 'browser-shell'
-export const SOL_URL_PREFIX = `${SOL_INTERNAL_PAGE_SCHEME}://`
+export const RADIUS_URL_PREFIX = `${RADIUS_INTERNAL_PAGE_SCHEME}://`
 export const LEGACY_BROWSER_SHELL_URL_PREFIX = `${LEGACY_BROWSER_SHELL_SCHEME}://`
 export const CHROME_URL_PREFIX = 'chrome://'
 
-export const NEWTAB_URL = 'sol://chat/'
-export const LEGACY_NEWTAB_URL = 'sol://newtab/'
-export const TERMINAL_URL = 'sol://terminal/'
-export const DIFFS_URL = 'sol://diffs/'
-export const FILES_URL = 'sol://files/'
-export const PROJECT_SETTINGS_URL = 'sol://project-settings/'
+export const NEWTAB_URL = 'radius://chat/'
+export const LEGACY_NEWTAB_URL = 'radius://newtab/'
+export const TERMINAL_URL = 'radius://terminal/'
+export const DIFFS_URL = 'radius://diffs/'
+export const FILES_URL = 'radius://files/'
+export const PROJECT_SETTINGS_URL = 'radius://project-settings/'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
@@ -31,7 +31,7 @@ export const CHROME_HISTORY_URL = 'chrome://history'
 export const CHROME_BOOKMARKS_URL = 'chrome://bookmarks'
 export const CHROME_PRINT_URL = 'chrome://print'
 
-const SOL_CORE_ALIAS_HOSTS = new Set([
+const RADIUS_CORE_ALIAS_HOSTS = new Set([
   'chat',
   'diffs',
   'files',
@@ -268,17 +268,17 @@ function isRootPath(url: URL): boolean {
   return url.pathname === '/' || url.pathname === ''
 }
 
-function isSolInternalPageProtocol(url: URL): boolean {
-  return url.protocol === `${SOL_INTERNAL_PAGE_SCHEME}:` ||
+function isRadiusInternalPageProtocol(url: URL): boolean {
+  return url.protocol === `${RADIUS_INTERNAL_PAGE_SCHEME}:` ||
     url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`
 }
 
-function isSolCoreAliasHost(url: URL): boolean {
-  return SOL_CORE_ALIAS_HOSTS.has(url.hostname)
+function isRadiusCoreAliasHost(url: URL): boolean {
+  return RADIUS_CORE_ALIAS_HOSTS.has(url.hostname)
 }
 
-function isSolNewtabRoute(url: URL): boolean {
-  if (!isSolInternalPageProtocol(url) || !isRootPath(url)) return false
+function isRadiusNewtabRoute(url: URL): boolean {
+  if (!isRadiusInternalPageProtocol(url) || !isRootPath(url)) return false
   if (url.hostname === 'newtab' || url.hostname === 'new-tab-page') return true
   return url.hostname === 'chat' && !url.searchParams.has('id')
 }
@@ -298,7 +298,7 @@ export function isNewtabUrl(rawUrl: string | undefined | null): boolean {
 
   try {
     const url = new URL(rawUrl)
-    return isSolNewtabRoute(url) || isChromeNewtabAliasRoute(url)
+    return isRadiusNewtabRoute(url) || isChromeNewtabAliasRoute(url)
   } catch {
     return false
   }
@@ -309,7 +309,7 @@ export function isDownloadsUrl(rawUrl: string | undefined | null): boolean {
 
   try {
     const url = new URL(rawUrl)
-    if (isSolInternalPageProtocol(url)) {
+    if (isRadiusInternalPageProtocol(url)) {
       return isLegacyDownloadsInternalPageUrl(url)
     }
     return isChromeDownloadsRoute(url)
@@ -318,7 +318,7 @@ export function isDownloadsUrl(rawUrl: string | undefined | null): boolean {
   }
 }
 
-export function isLegacySolDownloadsUrl(rawUrl: string | undefined | null): boolean {
+export function isLegacyRadiusDownloadsUrl(rawUrl: string | undefined | null): boolean {
   if (!rawUrl) return false
   try {
     return isLegacyDownloadsInternalPageUrl(new URL(rawUrl))
@@ -332,7 +332,7 @@ export function isPrintPreviewUrl(rawUrl: string | undefined | null): boolean {
 
   try {
     const url = new URL(rawUrl)
-    return (url.protocol === 'chrome:' || url.protocol === `${SOL_INTERNAL_PAGE_SCHEME}:`) &&
+    return (url.protocol === 'chrome:' || url.protocol === `${RADIUS_INTERNAL_PAGE_SCHEME}:`) &&
       url.hostname === 'print' &&
       (url.pathname === '/' || url.pathname === '')
   } catch {
@@ -485,7 +485,7 @@ export function parseTerminalPopoutPageUrl(
       ? solCoreSurface.url
       : new URL(rawUrl)
     if (solCoreSurface?.surfaceName !== 'terminal') {
-      if (!isSolInternalPageProtocol(url) || url.hostname !== 'terminal') return null
+      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'terminal') return null
       if (!isRootPath(url)) return null
     }
 
@@ -528,7 +528,7 @@ export function parseProjectGitDiffPageUrl(
       ? solCoreSurface.url
       : new URL(rawUrl)
     if (solCoreSurface?.surfaceName !== 'diffs') {
-      if (!isSolInternalPageProtocol(url) || url.hostname !== 'diffs') return null
+      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'diffs') return null
       if (!isRootPath(url)) return null
     }
     const projectPath = url.searchParams.get('projectPath')?.trim()
@@ -570,7 +570,7 @@ export function parseFileViewerPageUrl(
       ? solCoreSurface.url
       : new URL(rawUrl)
     if (solCoreSurface?.surfaceName !== 'files') {
-      if (!isSolInternalPageProtocol(url) || url.hostname !== 'files') return null
+      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'files') return null
       if (!isRootPath(url)) return null
     }
     const filePath = normalizedNullableText(url.searchParams.get('path'))
@@ -596,7 +596,7 @@ export function parseProjectSettingsPageUrl(
       ? solCoreSurface.url
       : new URL(rawUrl)
     if (solCoreSurface?.surfaceName !== 'project-settings') {
-      if (!isSolInternalPageProtocol(url) || url.hostname !== 'project-settings') return null
+      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'project-settings') return null
       if (!isRootPath(url)) return null
     }
     const projectPath = url.searchParams.get('projectPath')?.trim()
@@ -615,15 +615,15 @@ function urlSuffix(url: URL): string {
   return `${url.pathname}${url.search}${url.hash}`
 }
 
-function solUrlFor(url: URL): string {
-  return `${SOL_URL_PREFIX}${url.host}${urlSuffix(url)}`
+function radiusUrlFor(url: URL): string {
+  return `${RADIUS_URL_PREFIX}${url.host}${urlSuffix(url)}`
 }
 
 function chromeUrlFor(url: URL): string {
   return `${CHROME_URL_PREFIX}${url.host}${urlSuffix(url)}`
 }
 
-function solAliasUrlForSolCoreSurface(surfaceName: string, url: URL): string | null {
+function radiusUrlForSolCoreSurface(surfaceName: string, url: URL): string | null {
   if (surfaceName === 'chat') return `${NEWTAB_URL}${url.search}${url.hash}`
   if (surfaceName === 'newtab') return `${LEGACY_NEWTAB_URL}${url.search}${url.hash}`
   if (surfaceName === 'terminal') return `${TERMINAL_URL}${url.search}${url.hash}`
@@ -633,8 +633,8 @@ function solAliasUrlForSolCoreSurface(surfaceName: string, url: URL): string | n
   return null
 }
 
-function buildSolCoreSurfaceUrlForSolAlias(url: URL): string | null {
-  if (!isSolInternalPageProtocol(url)) return null
+function buildSolCoreSurfaceUrlForRadius(url: URL): string | null {
+  if (!isRadiusInternalPageProtocol(url)) return null
   if (url.hostname === 'chat') {
     return buildSolCoreSurfaceUrl('chat', {
       query: url.searchParams,
@@ -675,15 +675,15 @@ function buildSolCoreSurfaceUrlForSolAlias(url: URL): string | null {
 }
 
 function isLegacyDownloadsInternalPageUrl(url: URL): boolean {
-  return isSolInternalPageProtocol(url) &&
+  return isRadiusInternalPageProtocol(url) &&
     url.hostname === 'downloads' &&
     (isRootPath(url) || url.pathname === '/index.html')
 }
 
-function canonicalSolInternalPageUrl(url: URL): string | null {
-  if (!isSolInternalPageProtocol(url)) return null
+function canonicalRadiusInternalPageUrl(url: URL): string | null {
+  if (!isRadiusInternalPageProtocol(url)) return null
 
-  if (isSolNewtabRoute(url)) {
+  if (isRadiusNewtabRoute(url)) {
     return `${NEWTAB_URL}${url.search}${url.hash}`
   }
 
@@ -691,8 +691,8 @@ function canonicalSolInternalPageUrl(url: URL): string | null {
     return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
   }
 
-  if (!isSolCoreAliasHost(url)) return null
-  return solUrlFor(url)
+  if (!isRadiusCoreAliasHost(url)) return null
+  return radiusUrlFor(url)
 }
 
 export function resolveInternalPageAlias(rawUrl: string): string {
@@ -704,7 +704,7 @@ export function resolveInternalPageAlias(rawUrl: string): string {
 
   try {
     const url = new URL(input)
-    if (isChromeNewtabAliasRoute(url) || isSolNewtabRoute(url)) {
+    if (isChromeNewtabAliasRoute(url) || isRadiusNewtabRoute(url)) {
       const solCoreChatUrl = buildSolCoreSurfaceUrl('chat', {
         query: url.searchParams,
         hash: url.hash,
@@ -715,15 +715,15 @@ export function resolveInternalPageAlias(rawUrl: string): string {
     if (isChromeDownloadsRoute(url)) {
       return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
     }
-    const solCoreSurfaceUrl = buildSolCoreSurfaceUrlForSolAlias(url)
+    const solCoreSurfaceUrl = buildSolCoreSurfaceUrlForRadius(url)
     if (solCoreSurfaceUrl) return solCoreSurfaceUrl
     const localFileReference = parseLocalFileReferenceUrl(input)
     if (localFileReference) return buildSolCoreFileViewerPageUrl(localFileReference)
     if (url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`) {
-      return canonicalSolInternalPageUrl(url) ?? chromeUrlFor(url)
+      return canonicalRadiusInternalPageUrl(url) ?? chromeUrlFor(url)
     }
-    if (url.protocol === `${SOL_INTERNAL_PAGE_SCHEME}:`) {
-      return canonicalSolInternalPageUrl(url) ?? chromeUrlFor(url)
+    if (url.protocol === `${RADIUS_INTERNAL_PAGE_SCHEME}:`) {
+      return canonicalRadiusInternalPageUrl(url) ?? chromeUrlFor(url)
     }
   } catch {
     // Preserve non-URL values.
@@ -761,7 +761,7 @@ export function toUserFacingInternalPageUrl(rawUrl: string | undefined | null): 
     const url = new URL(input)
     const solCoreSurface = parseSolCoreSurfaceUrl(input)
     if (solCoreSurface) {
-      return solAliasUrlForSolCoreSurface(solCoreSurface.surfaceName, solCoreSurface.url) ?? input
+      return radiusUrlForSolCoreSurface(solCoreSurface.surfaceName, solCoreSurface.url) ?? input
     }
     if (url.protocol === 'chrome:') {
       if (isChromeNewtabAliasRoute(url)) {
@@ -770,10 +770,10 @@ export function toUserFacingInternalPageUrl(rawUrl: string | undefined | null): 
       if (isChromeDownloadsRoute(url)) {
         return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
       }
-      return solUrlFor(url)
+      return radiusUrlFor(url)
     }
-    if (isSolInternalPageProtocol(url)) {
-      return canonicalSolInternalPageUrl(url) ?? solUrlFor(url)
+    if (isRadiusInternalPageProtocol(url)) {
+      return canonicalRadiusInternalPageUrl(url) ?? radiusUrlFor(url)
     }
   } catch {
     // Preserve non-URL values.

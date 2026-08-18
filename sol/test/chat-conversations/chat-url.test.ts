@@ -15,14 +15,17 @@ import {
 test('chat page URLs round-trip durable chat ids', () => {
   const url = buildChatPageUrl('chat:abc 123')
 
-  assert.equal(url, 'sol://chat/?id=chat%3Aabc+123')
+  assert.equal(url, 'radius://chat/?id=chat%3Aabc+123')
   assert.equal(parseChatPageUrl(url), 'chat:abc 123')
 })
 
 test('chat page parser rejects non-chat URLs and missing ids', () => {
+  const retiredUrl = ['sol:', '//chat/?id=chat%3Aabc'].join('')
   assert.equal(parseChatPageUrl('https://example.com'), null)
-  assert.equal(parseChatPageUrl('sol://newtab/'), null)
-  assert.equal(parseChatPageUrl('sol://chat/'), null)
+  assert.equal(parseChatPageUrl(retiredUrl), null)
+  assert.equal(isChatPageUrl(retiredUrl), false)
+  assert.equal(parseChatPageUrl('radius://newtab/'), null)
+  assert.equal(parseChatPageUrl('radius://chat/'), null)
 })
 
 test('chat page parser accepts legacy browser-shell chat URLs', () => {
@@ -32,10 +35,10 @@ test('chat page parser accepts legacy browser-shell chat URLs', () => {
 })
 
 test('chat page detector accepts chat URLs even before they have ids', () => {
-  assert.equal(isChatPageUrl('sol://chat/'), true)
+  assert.equal(isChatPageUrl('radius://chat/'), true)
   assert.equal(isChatPageUrl(buildChatPageUrl('chat:abc')), true)
-  assert.equal(isChatPageUrl('sol://chat/?projectAttached=1'), true)
-  assert.equal(isChatPageUrl('sol://newtab/'), false)
+  assert.equal(isChatPageUrl('radius://chat/?projectAttached=1'), true)
+  assert.equal(isChatPageUrl('radius://newtab/'), false)
   assert.equal(isChatPageUrl('https://example.com'), false)
 })
 
@@ -52,9 +55,9 @@ test('terminal popout URLs round-trip same-session terminal identity', () => {
 
   assert.equal(
     url,
-    'sol://terminal/?scopeId=scope%3Aproject%3Ademo&conversationId=chat%3Aabc+123&terminalInstanceId=terminal-2&projectPath=%2FUsers%2Fexample%2Fdemo&projectLabel=Demo&allowHomeDirectory=1&transferTerminalTabs=1',
+    'radius://terminal/?scopeId=scope%3Aproject%3Ademo&conversationId=chat%3Aabc+123&terminalInstanceId=terminal-2&projectPath=%2FUsers%2Fexample%2Fdemo&projectLabel=Demo&allowHomeDirectory=1&transferTerminalTabs=1',
   )
-  assert.equal(TERMINAL_URL, 'sol://terminal/')
+  assert.equal(TERMINAL_URL, 'radius://terminal/')
   assert.equal(isChatPageUrl(url), false)
   assert.equal(parseChatPageUrl(url), null)
   assert.deepEqual(parseTerminalPopoutPageUrl(url), {

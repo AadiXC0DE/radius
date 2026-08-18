@@ -104,7 +104,7 @@ function parseSolCoreWebUiSurfaceUrl(rawUrl: string | undefined | null): ParsedS
 
   try {
     const url = new URL(rawUrl)
-    if (url.protocol !== 'sol:' && url.protocol !== 'browser-shell:') return null
+    if (url.protocol !== 'radius:' && url.protocol !== 'browser-shell:') return null
     if (!isSolCoreSurfaceName(url.hostname)) return null
     if (url.pathname !== '/' && url.pathname !== '') return null
     return {
@@ -155,7 +155,7 @@ export function buildSolCoreSurfaceUrl(
   options: BuildSolExtensionSurfaceUrlOptions = {},
 ): string | null {
   if (!isSolCoreSurfaceName(surfaceName)) return null
-  const url = new URL(`sol://${surfaceName}/`)
+  const url = new URL(`radius://${surfaceName}/`)
   applySurfaceUrlOptions(url, options)
   return url.toString()
 }

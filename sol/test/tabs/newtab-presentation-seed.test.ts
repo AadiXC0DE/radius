@@ -50,12 +50,12 @@ test('presentation seeds are deterministic and generation changes with visible i
 
 test('presentation seed rides on the first navigation and is removed from the stable route', () => {
   const seed = makeSeed()
-  const seededUrl = withNewtabPresentationSeed('sol://chat/?id=chat%3Aone', seed)
+  const seededUrl = withNewtabPresentationSeed('radius://chat/?id=chat%3Aone', seed)
 
   assert.deepEqual(readNewtabPresentationSeedFromUrl(seededUrl), seed)
   assert.match(seededUrl, /solColorHex=%237DAFEF/)
   assert.match(seededUrl, /solOffTheRecord=0/)
-  assert.equal(stripNewtabPresentationSeedFromUrl(seededUrl), 'sol://chat/?id=chat%3Aone')
+  assert.equal(stripNewtabPresentationSeedFromUrl(seededUrl), 'radius://chat/?id=chat%3Aone')
 })
 
 test('cached presentation seeds remain profile-partition local and reject tampering', () => {

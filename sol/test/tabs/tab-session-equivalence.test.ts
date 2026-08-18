@@ -109,7 +109,7 @@ test('session equivalence rejects native snapshots that drop chat restore metada
       tabs: snapshot().windows[0].tabs.map((tab, index) => index === 1
         ? {
             ...tab,
-            url: 'sol://chat/?id=chat%3Arestore-regression',
+            url: 'radius://chat/?id=chat%3Arestore-regression',
             metadata: {
               sol: {
                 chat: {

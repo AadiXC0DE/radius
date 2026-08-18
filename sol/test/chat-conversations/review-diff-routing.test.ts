@@ -88,7 +88,7 @@ test('review diff target falls back to an attached diffs tab URL', () => {
         projectLabel: null,
         cwdPath: null,
       },
-      currentBrowserTabUrl: 'sol://diffs/?projectPath=%2FUsers%2Fexample%2Fdemo&projectLabel=Demo',
+      currentBrowserTabUrl: 'radius://diffs/?projectPath=%2FUsers%2Fexample%2Fdemo&projectLabel=Demo',
     }),
     {
       projectPath: '/Users/example/demo',
@@ -107,7 +107,7 @@ test('review diff target prefers explicit project identity and can fall back to 
         cwdPath: '/Users/example/cwd',
         persistenceRootPath: 'browser-shell:scratch:profile:tab-1:conversation',
       },
-      currentBrowserTabUrl: 'sol://diffs/?projectPath=%2FUsers%2Fexample%2Fdiff',
+      currentBrowserTabUrl: 'radius://diffs/?projectPath=%2FUsers%2Fexample%2Fdiff',
     }),
     {
       projectPath: '/Users/example/project',

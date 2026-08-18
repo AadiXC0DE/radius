@@ -7,14 +7,14 @@ import { resolveTabChatRestoreConversationId } from '../../src/renderer/features
 test('chat restore can identify in-place Radius Core chat routes from tab extras', () => {
   assert.equal(
     resolveTabChatRestoreConversationId(
-      { url: 'sol://chat/' },
+      { url: 'radius://chat/' },
       { activeConversationId: 'chat:project' },
     ),
     'chat:project',
   )
   assert.equal(
     resolveTabChatRestoreConversationId(
-      { url: 'sol://chat/?id=chat%3Aurl' },
+      { url: 'radius://chat/?id=chat%3Aurl' },
       { activeConversationId: 'chat:extras' },
     ),
     'chat:url',
@@ -31,11 +31,11 @@ test('chat restore can identify in-place Radius Core chat routes from tab extras
 test('two bare restored chat tabs keep independent persisted bindings', () => {
   const restored = [
     {
-      tab: { url: 'sol://chat/' },
+      tab: { url: 'radius://chat/' },
       extras: { activeConversationId: 'chat:first' },
     },
     {
-      tab: { url: 'sol://chat/' },
+      tab: { url: 'radius://chat/' },
       extras: { activeConversationId: 'chat:second' },
     },
   ]

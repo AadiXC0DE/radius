@@ -170,7 +170,7 @@ test('implicit current tab references skip internal browser pages', () => {
     currentBrowserTab: {
       tabId: 'tab:4',
       title: 'New Tab',
-      url: 'sol://newtab',
+      url: 'radius://newtab',
     },
   })
 

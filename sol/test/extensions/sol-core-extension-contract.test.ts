@@ -290,7 +290,7 @@ test('Radius core extension is built after internal pages and unpacked for packa
   assert.match(builderConfigSource, /out\/sol-core-extension\/\*\*/)
   assert.match(builderConfigSource, /out\/sol-webui-resources\/\*\*/)
   assert.match(webUiResourceBuildScriptSource, /solWebUiSchemeConfig/)
-  assert.match(webUiResourceBuildScriptSource, /SOL_WEBUI_SCHEME = solWebUiSchemeConfig\.scheme/)
+  assert.match(webUiResourceBuildScriptSource, /RADIUS_WEBUI_SCHEME = solWebUiSchemeConfig\.scheme/)
   assert.match(solCoreSurfacesSource, /"name": "newtab"/)
   assert.match(solCoreSurfacesSource, /"patterns": \[\s*"\/chat"\s*\]/)
   assert.match(solCoreSurfacesSource, /"patterns": \[\s*"\/newtab",\s*"\/new-tab-page"\s*\]/)
@@ -422,7 +422,7 @@ test('Radius core surface registry includes first-party tab surfaces', () => {
     buildSolCoreSurfaceUrl('diffs', {
       query: { projectPath: '/repo/app', mode: 'branch' },
     }),
-    'sol://diffs/?projectPath=%2Frepo%2Fapp&mode=branch',
+    'radius://diffs/?projectPath=%2Frepo%2Fapp&mode=branch',
   )
   assert.equal(buildSolCoreExtensionSurfaceUrl('downloads'), null)
   assert.equal(buildSolCoreSurfaceUrl('downloads'), null)
@@ -432,7 +432,7 @@ test('Radius core surface URLs round-trip chat, terminal, diffs, and project set
   const chatUrl = buildSolCoreChatPageUrl('chat:abc')
   assert.equal(
     chatUrl,
-    'sol://chat/?id=chat%3Aabc',
+    'radius://chat/?id=chat%3Aabc',
   )
   assert.equal(parseChatPageUrl(chatUrl), 'chat:abc')
 

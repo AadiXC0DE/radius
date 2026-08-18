@@ -6,7 +6,7 @@ import {
   focusTerminalContentViewWhenReady,
 } from '../../src/renderer/features/tabs/lib/terminal-contentview-focus.ts'
 
-const terminalUrl = 'sol://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t'
+const terminalUrl = 'radius://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t'
 
 test('terminal contentview focus uses native focus and one terminal page message', () => {
   const calls: string[] = []
@@ -41,7 +41,7 @@ test('terminal contentview focus ignores stale or non-terminal targets', () => {
   }
 
   assert.equal(focusTerminalContentView(target, terminalUrl, { expectedWebContentsId: 8 }), false)
-  assert.equal(focusTerminalContentView(target, 'sol://chat/', { expectedWebContentsId: 7 }), false)
+  assert.equal(focusTerminalContentView(target, 'radius://chat/', { expectedWebContentsId: 7 }), false)
   assert.deepEqual(calls, [])
 })
 

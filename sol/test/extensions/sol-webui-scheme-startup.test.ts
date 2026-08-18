@@ -13,7 +13,7 @@ function readSol(path: string): string {
 test('Radius declares its fixed product scheme synchronously before app readiness', () => {
   const main = readSol('src/main/index.ts')
   const startup = readSol('src/main/features/sol-webui-resource-bundles/register-scheme.ts')
-  const callIndex = main.indexOf('registerSolWebUiSchemeBeforeReady()')
+  const callIndex = main.indexOf('registerRadiusWebUiSchemeBeforeReady()')
   const readyIndex = main.indexOf('app.whenReady()')
 
   assert.ok(callIndex >= 0, 'main must register the Radius scheme')
@@ -21,7 +21,7 @@ test('Radius declares its fixed product scheme synchronously before app readines
   assert.match(startup, /if \(app\.isReady\(\)\)/)
   assert.match(
     startup,
-    /protocol\.registerSchemesAsPrivileged\(\[[\s\S]*SOL_WEBUI_PRIVILEGED_SCHEME[\s\S]*BROWSER_SHELL_FILE_PREVIEW_SCHEME/,
+    /protocol\.registerSchemesAsPrivileged\(\[[\s\S]*RADIUS_WEBUI_PRIVILEGED_SCHEME[\s\S]*BROWSER_SHELL_FILE_PREVIEW_SCHEME/,
   )
 })
 
@@ -32,7 +32,7 @@ test('early registration and generated manifests share one scheme definition', (
   const buildScript = readSol('scripts/build-sol-webui-resources.cjs')
   const shared = readSol('src/shared/sol-webui-resource-bundles/scheme.ts')
 
-  assert.equal(config.scheme, 'sol')
+  assert.equal(config.scheme, 'radius')
   assert.deepEqual(config.privileges, {
     standard: true,
     secure: true,

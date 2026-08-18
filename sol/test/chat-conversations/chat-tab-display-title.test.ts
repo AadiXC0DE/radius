@@ -71,7 +71,7 @@ test('diff tabs use the plus-minus indicator instead of the page title', () => {
   )
 
   assert.deepEqual(
-    deriveProjectGitDiffTabDisplayMetadata('sol://diffs/', 7, {
+    deriveProjectGitDiffTabDisplayMetadata('radius://diffs/', 7, {
       diffStatsByTabId: {},
     }),
     {
@@ -151,7 +151,7 @@ test('file viewer tabs display the file name and target line', () => {
 
 test('chat URL without an id displays New Chat while routing canonicalizes it', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/', EMPTY_STATE),
+    deriveChatTabDisplayMetadata('radius://chat/', EMPTY_STATE),
     {
       displayTitle: DEFAULT_CHAT_CHROME_TITLE,
       displayTitleSource: 'chat',
@@ -162,7 +162,7 @@ test('chat URL without an id displays New Chat while routing canonicalizes it', 
 
 test('new chat tab metadata uses the white Radius favicon in dark theme', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/', {
+    deriveChatTabDisplayMetadata('radius://chat/', {
       ...EMPTY_STATE,
       faviconTheme: 'dark',
     }),
@@ -177,7 +177,7 @@ test('new chat tab metadata uses the white Radius favicon in dark theme', () => 
 test('chat address bar display uses attached project metadata for new chat tabs', () => {
   assert.deepEqual(
     deriveChatAddressBarDisplayMetadata(
-      'sol://chat/',
+      'radius://chat/',
       {
         conversationsByScopeId: {},
         conversationHistoryByScopeId: {},
@@ -200,7 +200,7 @@ test('chat address bar display uses attached project metadata for new chat tabs'
 
 test('chat tab title comes from open conversations first', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/?id=chat-1', {
+    deriveChatTabDisplayMetadata('radius://chat/?id=chat-1', {
       conversationsByScopeId: {
         profile: [{ id: 'chat-1', label: 'Refactor PR Review' }],
       },
@@ -218,7 +218,7 @@ test('chat tab title comes from open conversations first', () => {
 
 test('chat tab title can come from history', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+    deriveChatTabDisplayMetadata('radius://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
         project: [{ id: 'chat-2', label: 'Login Flow Cleanup' }],
@@ -234,7 +234,7 @@ test('chat tab title can come from history', () => {
 
 test('chat tab metadata uses the chat favicon after first message activity', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+    deriveChatTabDisplayMetadata('radius://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
         project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
@@ -250,7 +250,7 @@ test('chat tab metadata uses the chat favicon after first message activity', () 
 
 test('chat tab metadata uses the white chat favicon after first message activity in dark theme', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+    deriveChatTabDisplayMetadata('radius://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
         project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
@@ -267,7 +267,7 @@ test('chat tab metadata uses the white chat favicon after first message activity
 
 test('chat tab metadata includes favicon response state for known conversations', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+    deriveChatTabDisplayMetadata('radius://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
         project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
@@ -288,7 +288,7 @@ test('chat tab metadata includes favicon response state for known conversations'
 
 test('chat tab metadata carries dark favicon theme for response state', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+    deriveChatTabDisplayMetadata('radius://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
         project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
@@ -311,7 +311,7 @@ test('chat tab metadata carries dark favicon theme for response state', () => {
 
 test('missing chat ids render a not-found title', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('sol://chat/?id=missing', EMPTY_STATE),
+    deriveChatTabDisplayMetadata('radius://chat/?id=missing', EMPTY_STATE),
     {
       displayTitle: CHAT_NOT_FOUND_CHROME_TITLE,
       displayTitleSource: 'chat',
@@ -322,7 +322,7 @@ test('missing chat ids render a not-found title', () => {
 
 test('chat address bar display combines the chat title and project folder from scope', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-3', {
+    deriveChatAddressBarDisplayMetadata('radius://chat/?id=chat-3', {
       conversationsByScopeId: {
         'scope:project:/Users/dev/inspector-monorepo': [
           { id: 'chat-3', label: 'Address Bar Polish' },
@@ -341,7 +341,7 @@ test('chat address bar display combines the chat title and project folder from s
 test('chat address bar display prefers active tab project label when available', () => {
   assert.deepEqual(
     deriveChatAddressBarDisplayMetadata(
-      'sol://chat/?id=chat-4',
+      'radius://chat/?id=chat-4',
       {
         conversationsByScopeId: {
           'no-project:profile-1:12': [
@@ -369,7 +369,7 @@ test('chat address bar display prefers active tab project label when available',
 
 test('chat address bar project path comes from project workspaces', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-workspace', {
+    deriveChatAddressBarDisplayMetadata('radius://chat/?id=chat-workspace', {
       conversationsByScopeId: {
         'scope:project:/Users/dev/fallback': [
           {
@@ -402,7 +402,7 @@ test('chat address bar project path comes from project workspaces', () => {
 
 test('chat address bar project path can come from project id metadata', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-project-id', {
+    deriveChatAddressBarDisplayMetadata('radius://chat/?id=chat-project-id', {
       conversationsByScopeId: {
         profile: [
           {
@@ -431,7 +431,7 @@ test('chat address bar project path can come from project id metadata', () => {
 
 test('chat address bar project path stays null for scratch workspaces', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-scratch', {
+    deriveChatAddressBarDisplayMetadata('radius://chat/?id=chat-scratch', {
       conversationsByScopeId: {
         'scope:project:/Users/dev/should-not-apply': [
           {
@@ -458,7 +458,7 @@ test('chat address bar project path stays null for scratch workspaces', () => {
 test('chat address bar display keeps missing chat ids as not found without a project suffix', () => {
   assert.deepEqual(
     deriveChatAddressBarDisplayMetadata(
-      'sol://chat/?id=missing',
+      'radius://chat/?id=missing',
       {
         conversationsByScopeId: {},
         conversationHistoryByScopeId: {},

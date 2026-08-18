@@ -19,7 +19,7 @@
  *
  * Origin policy (intentionally conservative so legitimate cross-site browsing
  * keeps working):
- *  - the chat page (`sol://chat`) is never a valid navigation/fetch
+ *  - the chat page (`radius://chat`) is never a valid navigation/fetch
  *    target or action surface;
  *  - `file:` URLs are blocked for navigation and fetch (local file access);
  *  - everything else is allowed.

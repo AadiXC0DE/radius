@@ -178,7 +178,7 @@ const guestPageProbeExpression = String.raw`(() => {
 function isChatTarget(target) {
   return target?.type === 'page'
     && typeof target.url === 'string'
-    && /^sol:\/\/chat(?:\/|\?|$)/u.test(target.url)
+    && /^radius:\/\/chat(?:\/|\?|$)/u.test(target.url)
     && typeof target.webSocketDebuggerUrl === 'string'
 }
 
@@ -228,11 +228,11 @@ async function waitForUsableChatTarget(port, options) {
     }
     await sleep(300)
   }
-  fail(`Timed out waiting for usable packaged sol://chat/ target: ${JSON.stringify(latest)}`, options.getLogs())
+  fail(`Timed out waiting for usable packaged radius://chat/ target: ${JSON.stringify(latest)}`, options.getLogs())
 }
 
 function mountDirectChatExpression(surfaceId) {
-  const url = `sol://chat/?packagedSmoke=${encodeURIComponent(surfaceId)}`
+  const url = `radius://chat/?packagedSmoke=${encodeURIComponent(surfaceId)}`
   return `(() => {
     for (const existing of document.querySelectorAll('[data-packaged-chat-smoke="true"]')) existing.remove();
     const contentview = document.createElement('contentview');

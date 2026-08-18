@@ -29,7 +29,7 @@ test('isSolOwnedWebContents allows Radius Core surfaces and excludes arbitrary g
   const chatSurfaceUrl = buildSolCoreExtensionSurfaceUrl('chat')
   assert.ok(chatSurfaceUrl)
   assert.equal(isSolOwnedWebContents(webContents({ url: chatSurfaceUrl })), true)
-  assert.equal(isSolOwnedWebContents(webContents({ url: 'sol://chat/' })), true)
+  assert.equal(isSolOwnedWebContents(webContents({ url: 'radius://chat/' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://chat/' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://newtab/' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'https://example.com/' })), false)
@@ -38,9 +38,9 @@ test('isSolOwnedWebContents allows Radius Core surfaces and excludes arbitrary g
 })
 
 test('describeWebContentsForSentry safely snapshots type and url', () => {
-  assert.deepEqual(describeWebContentsForSentry(webContents({ type: 'window', url: 'sol://newtab/' })), {
+  assert.deepEqual(describeWebContentsForSentry(webContents({ type: 'window', url: 'radius://newtab/' })), {
     type: 'window',
-    url: 'sol://newtab/',
+    url: 'radius://newtab/',
   })
 
   assert.deepEqual(

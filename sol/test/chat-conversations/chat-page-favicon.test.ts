@@ -17,11 +17,11 @@ import {
   isSolInternalPageFavicon,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
-test('sol internal page URLs use the full Radius logomark favicon', () => {
+test('Radius internal page URLs use the full Radius logomark favicon', () => {
   for (const url of [
-    'sol://chat/',
-    'sol://chat/?id=chat-1',
-    'sol://newtab/',
+    'radius://chat/',
+    'radius://chat/?id=chat-1',
+    'radius://newtab/',
     'browser-shell://chat/',
     'browser-shell://chat/?id=legacy-chat-1',
     'browser-shell://newtab/',
@@ -41,10 +41,10 @@ test('sol internal page URLs use the full Radius logomark favicon', () => {
   assert.match(SOL_INTERNAL_PAGE_FAVICON_DATA_URI, /^data:image\/png;base64,/)
 })
 
-test('sol internal page favicon can be emitted as theme-specific artwork', () => {
+test('Radius internal page favicon can be emitted as theme-specific artwork', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://chat/',
+      'radius://chat/',
       ['data:image/png;base64,generic'],
       null,
       null,
@@ -77,7 +77,7 @@ test('chrome webui URLs use the Radius logomark favicon when Chromium emits no f
 
 test('diffs page URLs use the diffs favicon asset', () => {
   for (const url of [
-    'sol://diffs/',
+    'radius://diffs/',
     'browser-shell://diffs/?projectPath=%2Frepo%2Fapp',
     'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?projectPath=%2Frepo%2Fapp',
   ]) {
@@ -98,7 +98,7 @@ test('diffs page URLs use the diffs favicon asset', () => {
 test('files page URLs use a file-type favicon derived from the selected file', () => {
   const favicon = getFilePageFaviconDataUri('/repo/app/page.tsx')
   for (const url of [
-    'sol://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+    'radius://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
     'browser-shell://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
     'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Frepo%2Fapp%2Fpage.tsx',
     'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/repo/app/page.tsx:12',
@@ -121,7 +121,7 @@ test('files page URLs keep the page-emitted file favicon when it changes in-page
   const emittedFavicon = getFilePageFaviconDataUri('/repo/app/SKILL.md')
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+      'radius://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
       [emittedFavicon],
       null,
     ),
@@ -135,7 +135,7 @@ test('files page URLs prefer the page-rendered Seti favicon over the generated b
 
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+      'radius://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
       [generatedFavicon, renderedSetiFavicon],
       null,
     ),
@@ -146,7 +146,7 @@ test('files page URLs prefer the page-rendered Seti favicon over the generated b
 test('chat streaming status swaps the tab favicon to the active agent indicator', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://chat/?id=chat-1',
+      'radius://chat/?id=chat-1',
       ['data:image/png;base64,generic'],
       null,
       'streaming',
@@ -170,7 +170,7 @@ test('chat conversation favicon uses the Lucide chat bubble without an unread do
 test('chat done status swaps the tab favicon to a chat bubble with a blue dot', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://chat/?id=chat-1',
+      'radius://chat/?id=chat-1',
       ['data:image/png;base64,generic'],
       null,
       'done',
@@ -187,7 +187,7 @@ test('chat done status swaps the tab favicon to a chat bubble with a blue dot', 
 test('chat dark theme favicons use white artwork while preserving the blue done dot', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://chat/?id=chat-1',
+      'radius://chat/?id=chat-1',
       ['data:image/png;base64,generic'],
       null,
       'streaming',
@@ -199,7 +199,7 @@ test('chat dark theme favicons use white artwork while preserving the blue done 
   )
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://chat/?id=chat-1',
+      'radius://chat/?id=chat-1',
       ['data:image/png;base64,generic'],
       null,
       'done',
@@ -219,7 +219,7 @@ test('chat dark theme favicons use white artwork while preserving the blue done 
   assert.match(done, /fill="#2F80ED"/)
 })
 
-test('sol internal page favicon can be identified for chrome theming', () => {
+test('Radius internal page favicon can be identified for Chrome theming', () => {
   assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_FAVICON_DATA_URI), true)
   assert.equal(isSolInternalPageFavicon(` ${SOL_INTERNAL_PAGE_FAVICON_DATA_URI} `), true)
   assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI), false)
@@ -236,7 +236,7 @@ test('sol internal page favicon can be identified for chrome theming', () => {
 test('terminal page metadata can override the internal-page favicon with the terminal icon', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'sol://terminal/',
+      'radius://terminal/',
       ['data:image/png;base64,generic'],
       null,
       null,

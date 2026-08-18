@@ -24,10 +24,10 @@ import {
   registerFilePreviewProtocolForProfile,
   registerFilePreviewProtocolForProfiles,
 } from '@main/features/files/file-preview-protocol'
-import { registerSolWebUiSchemeBeforeReady } from '@main/features/sol-webui-resource-bundles/register-scheme'
+import { registerRadiusWebUiSchemeBeforeReady } from '@main/features/sol-webui-resource-bundles/register-scheme'
 import { startSolAutomationServer, stopSolAutomationServer } from '@main/features/automation/automation-server'
 
-registerSolWebUiSchemeBeforeReady()
+registerRadiusWebUiSchemeBeforeReady()
 
 const execFileAsync = promisify(execFile)
 

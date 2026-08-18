@@ -75,7 +75,7 @@ function parseProjectGitDiffTabDisplayUrl(rawUrl: string | undefined | null): Pr
     if (solCoreSurface?.surfaceName === 'diffs') return {}
 
     const url = new URL(rawUrl)
-    const isDiffsPage = (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+    const isDiffsPage = (url.protocol === 'radius:' || url.protocol === 'browser-shell:') &&
       url.hostname === 'diffs' &&
       isRootPathname(url)
     return isDiffsPage ? {} : null

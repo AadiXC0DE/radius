@@ -245,7 +245,7 @@ test('attached page cards resolve fetchable web pages and skip internal pages fo
         id: 'tab:11',
         path: 'browser-tab',
         label: 'Chat',
-        url: 'sol://chat/',
+        url: 'radius://chat/',
         tabId: 'tab:11',
         source: 'implicit-current-page',
       },

@@ -1,7 +1,7 @@
 import {
   CHROME_URL_PREFIX,
   LEGACY_BROWSER_SHELL_URL_PREFIX,
-  SOL_URL_PREFIX,
+  RADIUS_URL_PREFIX,
 } from '@shared/internal-pages/urls'
 
 // Address-bar-side helpers for the bookmark feature.
@@ -14,7 +14,7 @@ import {
 
 const REJECTED_PREFIXES = [
   CHROME_URL_PREFIX,
-  SOL_URL_PREFIX,
+  RADIUS_URL_PREFIX,
   LEGACY_BROWSER_SHELL_URL_PREFIX,
   'devtools://',
   'view-source:',

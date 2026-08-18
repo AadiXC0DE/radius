@@ -94,8 +94,8 @@ describe('assistant markdown shell blocks', () => {
   it('renders local file links with a leading file icon and line label', () => {
     const components = createAssistantMarkdownComponents({
       normalizeHref: (href) => href.includes('DEVELOPMENT.md')
-        ? 'sol://files/?path=%2Frepo%2Fapp%2FDEVELOPMENT.md'
-        : 'sol://files/?path=%2Frepo%2Fapp%2Fpackage.json&line=7',
+        ? 'radius://files/?path=%2Frepo%2Fapp%2FDEVELOPMENT.md'
+        : 'radius://files/?path=%2Frepo%2Fapp%2Fpackage.json&line=7',
       fileLinkFromHref: (href) => href.includes('DEVELOPMENT.md')
         ? { filePath: '/repo/app/DEVELOPMENT.md' }
         : {
@@ -117,7 +117,7 @@ describe('assistant markdown shell blocks', () => {
 
     expect(rendered).toContain('data-chat-file-link=""')
     expect(rendered).toContain('data-chat-file-link-icon=""')
-    expect(rendered).toContain('href="sol://files/?path=%2Frepo%2Fapp%2Fpackage.json&amp;line=7"')
+    expect(rendered).toContain('href="radius://files/?path=%2Frepo%2Fapp%2Fpackage.json&amp;line=7"')
     expect(rendered).toContain('package.json (line 7)')
     expect(rendered).toContain('no-underline')
     expect(rendered).toContain('text-[#339CFF]')
@@ -142,7 +142,7 @@ describe('assistant markdown shell blocks', () => {
   it('routes local file clicks through the host instead of native window.open', async () => {
     const openFileHref = vi.fn(() => true)
     const components = createAssistantMarkdownComponents({
-      normalizeHref: () => 'sol://files/?path=%2Frepo%2Fsample.png',
+      normalizeHref: () => 'radius://files/?path=%2Frepo%2Fsample.png',
       fileLinkFromHref: () => ({ filePath: '/repo/sample.png' }),
       openFileHref,
     })
@@ -158,7 +158,7 @@ describe('assistant markdown shell blocks', () => {
     const click = new MouseEvent('click', { bubbles: true, cancelable: true })
     await act(async () => link?.dispatchEvent(click))
 
-    expect(openFileHref).toHaveBeenCalledWith('sol://files/?path=%2Frepo%2Fsample.png')
+    expect(openFileHref).toHaveBeenCalledWith('radius://files/?path=%2Frepo%2Fsample.png')
     expect(click.defaultPrevented).toBe(true)
     await act(async () => root.unmount())
   })

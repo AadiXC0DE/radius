@@ -56,7 +56,7 @@ function rendererPreviewDecisionForUrl(rawUrl: string | undefined): {
 
   try {
     const url = new URL(rawUrl)
-    if (url.protocol === 'sol:' || url.protocol === 'browser-shell:') {
+    if (url.protocol === 'radius:' || url.protocol === 'browser-shell:') {
       return { use: false, reason: `internal-protocol:${url.protocol}` }
     }
   } catch {

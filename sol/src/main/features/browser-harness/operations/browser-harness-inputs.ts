@@ -153,15 +153,15 @@ export function parseBrowserNavigateInput(input: unknown): { url: string; timeou
   const url = candidate.url.trim()
   try {
     const parsed = new URL(url)
-    if (!['http:', 'https:', 'sol:', 'browser-shell:'].includes(parsed.protocol)) {
+    if (!['http:', 'https:', 'radius:', 'browser-shell:'].includes(parsed.protocol)) {
       throw new Error(`Unsupported navigation protocol: ${parsed.protocol}`)
     }
     const isAllowedStartPage =
       (parsed.hostname === 'chat' || parsed.hostname === 'newtab') &&
       (parsed.pathname === '/' || parsed.pathname === '') &&
       !parsed.searchParams.has('id')
-    if ((parsed.protocol === 'sol:' || parsed.protocol === 'browser-shell:') && !isAllowedStartPage) {
-      throw new Error('browser_navigate only allows sol://chat/ internal navigation.')
+    if ((parsed.protocol === 'radius:' || parsed.protocol === 'browser-shell:') && !isAllowedStartPage) {
+      throw new Error('browser_navigate only allows radius://chat/ internal navigation.')
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Unsupported navigation protocol')) {

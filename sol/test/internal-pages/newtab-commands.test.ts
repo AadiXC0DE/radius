@@ -107,14 +107,14 @@ function newtabPageInfo(allowedPageChannels: string[]) {
     pattern: '/',
     query: {},
     scheme: 'sol',
-    url: 'sol://newtab/',
+    url: 'radius://newtab/',
   }
 }
 
 test('newtab start-chat parser extracts the prompt from routed and legacy command URLs', () => {
-  const routedUrl = 'sol://chat/?startChat=1&prompt=hello%20browser%20shell'
-  const legacyNewtabUrl = 'sol://newtab/?startChat=1&prompt=hello%20browser%20shell'
-  const legacyUrl = 'sol://newtab/start-chat?prompt=hello%20browser%20shell'
+  const routedUrl = 'radius://chat/?startChat=1&prompt=hello%20browser%20shell'
+  const legacyNewtabUrl = 'radius://newtab/?startChat=1&prompt=hello%20browser%20shell'
+  const legacyUrl = 'radius://newtab/start-chat?prompt=hello%20browser%20shell'
   const extensionUrl = buildSolCoreExtensionSurfaceUrl('chat', {
     query: { startChat: '1', prompt: 'hello browser shell' },
   })
@@ -131,18 +131,18 @@ test('newtab start-chat parser extracts the prompt from routed and legacy comman
 test('newtab start-chat command URL builder escapes the prompt', () => {
   assert.equal(
     buildStartChatCommandUrl('hello browser shell'),
-    'sol://chat/?startChat=1&prompt=hello+browser+shell',
+    'radius://chat/?startChat=1&prompt=hello+browser+shell',
   )
 })
 
 test('newtab start-chat parser ignores unrelated URLs', () => {
-  assert.equal(parseNewtabStartChatCommandUrl('sol://chat/other?prompt=x'), null)
-  assert.equal(parseNewtabStartChatCommandUrl('sol://newtab/other?prompt=x'), null)
+  assert.equal(parseNewtabStartChatCommandUrl('radius://chat/other?prompt=x'), null)
+  assert.equal(parseNewtabStartChatCommandUrl('radius://newtab/other?prompt=x'), null)
   assert.equal(parseNewtabStartChatCommandUrl('https://example.com'), null)
 })
 
 test('newtab start-chat hash parser extracts the prompt from same-page fallback URLs', () => {
-  const url = 'sol://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
+  const url = 'radius://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
   const extensionUrl = buildSolCoreExtensionSurfaceUrl('chat', {
     hash: 'start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E',
   })
@@ -150,9 +150,9 @@ test('newtab start-chat hash parser extracts the prompt from same-page fallback 
   assert.equal(parseNewtabStartChatHashCommandUrl(extensionUrl ?? undefined), 'hello fallback')
   assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(url), '<p>hello fallback</p>')
   assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(extensionUrl ?? undefined), '<p>hello fallback</p>')
-  assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#start-chat-123?prompt=legacy'), 'legacy')
+  assert.equal(parseNewtabStartChatHashCommandUrl('radius://newtab/#start-chat-123?prompt=legacy'), 'legacy')
   assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#start-chat-123?prompt=old'), 'old')
-  assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#attach-project-123'), null)
+  assert.equal(parseNewtabStartChatHashCommandUrl('radius://newtab/#attach-project-123'), null)
   assert.equal(parseNewtabStartChatHashCommandUrl('https://example.com/#start-chat-123?prompt=x'), null)
 })
 
@@ -184,10 +184,10 @@ test('newtab attach-project carries one request id through bridge and fallback',
   assert.match(payload.requestId ?? '', /^\d+-[a-z0-9]+$/)
   assert.match(hash, /^attach-project-\d+\?requestId=\d+-[a-z0-9]+$/)
   assert.deepEqual(
-    parseNewtabAttachProjectCommandUrl(`sol://chat/#${hash}`),
+    parseNewtabAttachProjectCommandUrl(`radius://chat/#${hash}`),
     { requestId: payload.requestId },
   )
-  assert.deepEqual(parseNewtabAttachProjectCommandUrl('sol://chat/#attach-project-123'), {})
+  assert.deepEqual(parseNewtabAttachProjectCommandUrl('radius://chat/#attach-project-123'), {})
 })
 
 test('newtab attach-project fallback shares duplicate suppression with the typed bridge', async () => {
@@ -220,8 +220,8 @@ test('newtab open-url commands skip hash fallback when the typed bridge channel 
   })
 
   try {
-    sendNewtabOpenUrl((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
-    sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
+    sendNewtabOpenUrl((channel, payload) => posted.push({ channel, payload }), 'radius://terminal/')
+    sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), 'radius://terminal/')
   } finally {
     restoreTestWindow(previousWindow)
   }
@@ -229,11 +229,11 @@ test('newtab open-url commands skip hash fallback when the typed bridge channel 
   assert.deepEqual(posted, [
     {
       channel: 'newtab:open-url',
-      payload: { url: 'sol://terminal/', fullscreen: true },
+      payload: { url: 'radius://terminal/', fullscreen: true },
     },
     {
       channel: 'newtab:open-url-in-split',
-      payload: { url: 'sol://terminal/' },
+      payload: { url: 'radius://terminal/' },
     },
   ])
   assert.equal(hash, '')
@@ -243,7 +243,7 @@ test('newtab split open-url keeps hash fallback when the typed bridge channel is
   const posted: Array<{ channel: string; payload: unknown }> = []
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
-  const url = 'sol://terminal/?scopeId=scope-1&terminalInstanceId=term-1'
+  const url = 'radius://terminal/?scopeId=scope-1&terminalInstanceId=term-1'
 
   setTestWindow({
     contentViewPage: {
@@ -272,12 +272,12 @@ test('newtab split open-url keeps hash fallback when the typed bridge channel is
     },
   ])
   assert.match(hash, /^open-url-in-split-\d+\?url=/)
-  assert.equal(parseNewtabOpenUrlInSplitHashCommandUrl(`sol://chat/#${hash}`), url)
+  assert.equal(parseNewtabOpenUrlInSplitHashCommandUrl(`radius://chat/#${hash}`), url)
 })
 
 test('newtab start-chat hash parser carries runtime settings', () => {
   const url = [
-    'sol://chat/#start-chat-123?prompt=hello',
+    'radius://chat/#start-chat-123?prompt=hello',
     'provider=pi',
     'model=openai-codex%2Fgpt-5.5',
     'intelligenceLevel=xhigh',
@@ -607,7 +607,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
     'host should consume the hash fallback when the typed bridge is unavailable',
   )
   assert.equal(
-    parseNewtabSetDefaultBrowserCommandUrl(`sol://chat/#set-default-browser-1?requestId=${requestId}`)?.requestId,
+    parseNewtabSetDefaultBrowserCommandUrl(`radius://chat/#set-default-browser-1?requestId=${requestId}`)?.requestId,
     requestId,
   )
 })
@@ -814,7 +814,7 @@ test('internal-page commands subscribe per tab and split from the emitting tab',
   )
 })
 
-test('newtab open-url commands resolve sol chrome-webui aliases before navigation', async () => {
+test('newtab open-url commands resolve Radius Chrome-WebUI aliases before navigation', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
   const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
@@ -823,22 +823,22 @@ test('newtab open-url commands resolve sol chrome-webui aliases before navigatio
   assert.match(
     commandHandlerSource,
     /onOpenUrl\(resolveInternalPageAlias\(url\), \{\s*fullscreen: payload\?\.fullscreen === true,\s*\}\)/,
-    'typed newtab open-url messages should resolve sol:// chrome-webui aliases before loading',
+    'typed newtab open-url messages should resolve radius:// chrome-webui aliases before loading',
   )
   assert.match(
     commandHandlerSource,
     /onOpenUrl\(resolveInternalPageAlias\(openUrl\)\)/,
-    'hash fallback open-url commands should resolve sol:// chrome-webui aliases before loading',
+    'hash fallback open-url commands should resolve radius:// chrome-webui aliases before loading',
   )
   assert.match(
     runtimeSource,
     /onOpenUrl: \(url, options\) => openUrlInActiveTab\(activeWebContents, url, options\)/,
-    'runtime newtab open-url callback should not load user-facing sol:// chrome-webui aliases directly',
+    'runtime newtab open-url callback should not load user-facing radius:// chrome-webui aliases directly',
   )
   assert.match(
     hostBridgeSource,
     /const loadTarget = resolveInternalPageAlias\(targetUrl\)/,
-    'history/replace navigation helpers should resolve user-facing sol:// aliases before replacing location',
+    'history/replace navigation helpers should resolve user-facing radius:// aliases before replacing location',
   )
   assert.match(
     contentViewControlsSource,

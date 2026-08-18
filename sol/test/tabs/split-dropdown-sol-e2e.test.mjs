@@ -1324,8 +1324,8 @@ test('Radius split tab first click opens an inactive pane internal project dropd
 
     const openResult = await hostClient.evaluate(
       `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
-        activeUrl: 'sol://chat/?pane=left',
-        backgroundUrls: ['sol://chat/?pane=right'],
+        activeUrl: 'radius://chat/?pane=left',
+        backgroundUrls: ['radius://chat/?pane=right'],
         timeoutMs: 60_000,
       })})`,
       { awaitPromise: true },
@@ -2212,8 +2212,8 @@ test('Radius split tab native clicks keep internal editors focused across panes'
 
     const openResult = await hostClient.evaluate(
       `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
-        activeUrl: 'sol://chat/?pane=left&editorFocus=1',
-        backgroundUrls: ['sol://chat/?pane=right&editorFocus=1'],
+        activeUrl: 'radius://chat/?pane=left&editorFocus=1',
+        backgroundUrls: ['radius://chat/?pane=right&editorFocus=1'],
         timeoutMs: 60_000,
       })})`,
       { awaitPromise: true },
@@ -2316,8 +2316,8 @@ test('Radius split tab native clicks keep internal project search inputs focused
 
     const openResult = await hostClient.evaluate(
       `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
-        activeUrl: 'sol://chat/?pane=left&projectSearch=1',
-        backgroundUrls: ['sol://chat/?pane=right&projectSearch=1'],
+        activeUrl: 'radius://chat/?pane=left&projectSearch=1',
+        backgroundUrls: ['radius://chat/?pane=right&projectSearch=1'],
         timeoutMs: 60_000,
       })})`,
       { awaitPromise: true },

@@ -49,7 +49,7 @@ function makeFakeWebContents(options: {
 
   const wc: NewtabHostWebContents = {
     id: 1,
-    url: 'sol://newtab/',
+    url: 'radius://newtab/',
     loadURL: () => {},
     internalPages,
     sendToInternalPage: hasLegacySend

@@ -8,7 +8,7 @@ import {
 } from '../../src/renderer/features/chat/input/browser-shell-url-labels.ts'
 
 test('isInternalTabUrl flags the documented internal schemes', () => {
-  assert.equal(isInternalTabUrl('sol://newtab/'), true)
+  assert.equal(isInternalTabUrl('radius://newtab/'), true)
   assert.equal(isInternalTabUrl('chat://session/abc'), true)
   assert.equal(isInternalTabUrl('inspector://settings'), true)
   assert.equal(isInternalTabUrl('about:blank'), true)
@@ -37,13 +37,13 @@ test('hostnameOrUrl returns the hostname for valid URLs', () => {
 })
 
 test('hostnameOrUrl returns descriptive labels for Radius internal pages', () => {
-  assert.equal(hostnameOrUrl('sol://chat/?id=chat%3Aabc'), 'Radius Chat conversation')
+  assert.equal(hostnameOrUrl('radius://chat/?id=chat%3Aabc'), 'Radius Chat conversation')
   assert.equal(
-    hostnameOrUrl('sol://terminal/?projectLabel=inspector-monorepo&terminalInstanceId=default'),
+    hostnameOrUrl('radius://terminal/?projectLabel=inspector-monorepo&terminalInstanceId=default'),
     'Radius Terminal · inspector-monorepo',
   )
   assert.equal(
-    hostnameOrUrl('sol://diffs/?projectLabel=inspector-monorepo_2&mode=unstaged'),
+    hostnameOrUrl('radius://diffs/?projectLabel=inspector-monorepo_2&mode=unstaged'),
     'Radius Diffs · inspector-monorepo_2',
   )
 })
@@ -64,7 +64,7 @@ test('hostOrUrl preserves the port (host = hostname:port)', () => {
 })
 
 test('hostOrUrl returns descriptive labels for Radius internal pages', () => {
-  assert.equal(hostOrUrl('sol://chat/?id=chat%3Aabc'), 'Radius Chat conversation')
+  assert.equal(hostOrUrl('radius://chat/?id=chat%3Aabc'), 'Radius Chat conversation')
 })
 
 test('hostOrUrl falls back to the original string on parse failure', () => {

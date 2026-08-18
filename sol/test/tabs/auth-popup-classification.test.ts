@@ -50,7 +50,7 @@ test('standalone auth popup windows get concise provider titles', () => {
     pagePopupTitleForUrl('https://login.microsoftonline.com/common/oauth2/v2.0/authorize'),
     'Sign in to Microsoft',
   )
-  assert.equal(pagePopupTitleForUrl('sol://settings'), 'Sign in')
+  assert.equal(pagePopupTitleForUrl('radius://settings'), 'Sign in')
   assert.equal(pagePopupTitleForUrl('not a url'), 'Sign in')
 })
 

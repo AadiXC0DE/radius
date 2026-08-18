@@ -265,7 +265,7 @@ function isPromptEligibleBrowserTab(tab: BrowserTabContext | undefined): tab is 
   // browser-shell implementation URLs that do not represent a user-facing page.
   if (/^browser-shell:\/\//i.test(url)) return false
   if (/^(about:(blank|newtab)|data:|chrome:|devtools:)/i.test(url)) return false
-  if (/^sol:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
+  if (/^radius:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
   return true
 }
 
@@ -354,7 +354,7 @@ function inspectabilityForAttachedPage(page: BrowserPageAttachmentDescriptor): s
     if (protocol === 'http:' || protocol === 'https:') {
       return 'Inspectable web page; extracted content appears in [Tab Context] when available.'
     }
-    if (protocol === 'sol:') {
+    if (protocol === 'radius:') {
       try {
         const parsed = new URL(url)
         if (parsed.hostname === 'chat') {

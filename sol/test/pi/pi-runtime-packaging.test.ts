@@ -54,7 +54,7 @@ test('Radius packages runtime dependencies used by production main-process agent
   const builder = await readFile(join(repoRoot, 'sol/electron-builder.yml'), 'utf8')
   const lockfile = await readFile(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
   const piCli = await readFile(join(repoRoot, 'sol/src/main/lib/pi/pi-cli.ts'), 'utf8')
-  const solImporter = lockfile.match(/^ {2}sol:\n([\s\S]*?)(?=^ {2}\S|\npackages:)/m)?.[1] ?? ''
+  const solImporter = lockfile.match(/^ {2}radius:\n([\s\S]*?)(?=^ {2}\S|\npackages:)/m)?.[1] ?? ''
   const piCodingAgentVersion = packageJson.dependencies?.['@earendil-works/pi-coding-agent']
   const piCodingAgentConstant = piCli.match(/export const PI_CODING_AGENT_VERSION = '([^']+)'/)?.[1]
 

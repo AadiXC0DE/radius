@@ -26,7 +26,7 @@ export function isTerminalPageUrl(rawUrl: string | undefined | null): boolean {
   try {
     const url = new URL(rawUrl)
     return (
-      (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+      (url.protocol === 'radius:' || url.protocol === 'browser-shell:') &&
       url.hostname === 'terminal'
     )
   } catch {

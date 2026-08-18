@@ -21,7 +21,13 @@ import {
 } from '../../src/shared/sol-core-surfaces'
 
 test('default browser tab URL opens the Radius chat start page', () => {
-  assert.equal(NEWTAB_URL, 'sol://chat/')
+  assert.equal(NEWTAB_URL, 'radius://chat/')
+})
+
+test('the retired Sol scheme is not treated as an internal-page alias', () => {
+  const retiredUrl = ['sol:', '//settings'].join('')
+  assert.equal(resolveInternalPageAlias(retiredUrl), retiredUrl)
+  assert.equal(toUserFacingInternalPageUrl(retiredUrl), retiredUrl)
 })
 
 test('newtab aliases execute as the Radius Core chat start surface', () => {
@@ -29,7 +35,7 @@ test('newtab aliases execute as the Radius Core chat start surface', () => {
   assert.equal(resolveInternalPageAlias('chrome://newtab'), solCoreChatUrl)
   assert.equal(resolveInternalPageAlias('chrome://new-tab-page/'), solCoreChatUrl)
   assert.equal(
-    resolveInternalPageAlias('sol://newtab/?projectAttached=1#ready'),
+    resolveInternalPageAlias('radius://newtab/?projectAttached=1#ready'),
     buildSolCoreSurfaceUrl('chat', {
       query: { projectAttached: '1' },
       hash: 'ready',
@@ -42,56 +48,56 @@ test('newtab aliases execute as the Radius Core chat start surface', () => {
       hash: 'ready',
     }),
   )
-  assert.equal(toUserFacingInternalPageUrl(solCoreChatUrl), 'sol://chat/')
-  assert.equal(toUserFacingInternalPageUrl(buildSolCoreSurfaceUrl('newtab')), 'sol://newtab/')
+  assert.equal(toUserFacingInternalPageUrl(solCoreChatUrl), 'radius://chat/')
+  assert.equal(toUserFacingInternalPageUrl(buildSolCoreSurfaceUrl('newtab')), 'radius://newtab/')
 })
 
 test('newtab command URLs execute on the Radius Core surface that owns their route', () => {
   assert.equal(
-    resolveInternalPageAlias('sol://newtab/?startChat=1&prompt=hello'),
+    resolveInternalPageAlias('radius://newtab/?startChat=1&prompt=hello'),
     buildSolCoreSurfaceUrl('chat', {
       query: { startChat: '1', prompt: 'hello' },
     }),
   )
   assert.equal(
-    resolveInternalPageAlias('sol://chat/?startChat=1&prompt=hello'),
+    resolveInternalPageAlias('radius://chat/?startChat=1&prompt=hello'),
     buildSolCoreSurfaceUrl('chat', {
       query: { startChat: '1', prompt: 'hello' },
     }),
   )
   assert.equal(
-    resolveInternalPageAlias('sol://chat/#start-chat-123?prompt=hello'),
+    resolveInternalPageAlias('radius://chat/#start-chat-123?prompt=hello'),
     buildSolCoreSurfaceUrl('chat', {
       hash: 'start-chat-123?prompt=hello',
     }),
   )
 })
 
-test('chrome webui routes display as sol aliases while loading chrome internals', () => {
-  assert.equal(resolveInternalPageAlias('sol://settings'), 'chrome://settings')
-  assert.equal(resolveInternalPageAlias('sol://settings/security'), 'chrome://settings/security')
-  assert.equal(resolveInternalPageAlias('sol://password-manager'), 'chrome://password-manager')
-  assert.equal(resolveInternalPageAlias('sol://password-manager/'), 'chrome://password-manager/')
-  assert.equal(resolveInternalPageAlias('sol://password-manager/passwords'), 'chrome://password-manager/passwords')
-  assert.equal(resolveInternalPageAlias('sol://discards'), 'chrome://discards')
-  assert.equal(resolveInternalPageAlias('sol://extensions/?id=abc'), 'chrome://extensions/?id=abc')
-  assert.equal(toUserFacingInternalPageUrl('chrome://settings/security'), 'sol://settings/security')
-  assert.equal(toUserFacingInternalPageUrl('chrome://password-manager'), 'sol://password-manager')
-  assert.equal(toUserFacingInternalPageUrl('chrome://password-manager/passwords'), 'sol://password-manager/passwords')
-  assert.equal(toUserFacingInternalPageUrl('chrome://discards'), 'sol://discards')
-  assert.equal(toUserFacingInternalPageUrl('chrome://extensions/?id=abc'), 'sol://extensions/?id=abc')
-  assert.equal(toUserFacingInternalPageUrl('chrome://history/'), 'sol://history/')
+test('Chrome WebUI routes display as Radius URLs while loading Chrome internals', () => {
+  assert.equal(resolveInternalPageAlias('radius://settings'), 'chrome://settings')
+  assert.equal(resolveInternalPageAlias('radius://settings/security'), 'chrome://settings/security')
+  assert.equal(resolveInternalPageAlias('radius://password-manager'), 'chrome://password-manager')
+  assert.equal(resolveInternalPageAlias('radius://password-manager/'), 'chrome://password-manager/')
+  assert.equal(resolveInternalPageAlias('radius://password-manager/passwords'), 'chrome://password-manager/passwords')
+  assert.equal(resolveInternalPageAlias('radius://discards'), 'chrome://discards')
+  assert.equal(resolveInternalPageAlias('radius://extensions/?id=abc'), 'chrome://extensions/?id=abc')
+  assert.equal(toUserFacingInternalPageUrl('chrome://settings/security'), 'radius://settings/security')
+  assert.equal(toUserFacingInternalPageUrl('chrome://password-manager'), 'radius://password-manager')
+  assert.equal(toUserFacingInternalPageUrl('chrome://password-manager/passwords'), 'radius://password-manager/passwords')
+  assert.equal(toUserFacingInternalPageUrl('chrome://discards'), 'radius://discards')
+  assert.equal(toUserFacingInternalPageUrl('chrome://extensions/?id=abc'), 'radius://extensions/?id=abc')
+  assert.equal(toUserFacingInternalPageUrl('chrome://history/'), 'radius://history/')
 })
 
 test('removed direct Radius pages fall back to Chrome-owned routes', () => {
-  assert.equal(resolveInternalPageAlias('sol://editing-events'), 'chrome://editing-events')
+  assert.equal(resolveInternalPageAlias('radius://editing-events'), 'chrome://editing-events')
   assert.equal(resolveInternalPageAlias('browser-shell://editing-events'), 'chrome://editing-events')
-  assert.equal(resolveInternalPageAlias('sol://tab-tearout-debug'), 'chrome://tab-tearout-debug')
+  assert.equal(resolveInternalPageAlias('radius://tab-tearout-debug'), 'chrome://tab-tearout-debug')
   assert.equal(resolveInternalPageAlias('browser-shell://tab-tearout-debug'), 'chrome://tab-tearout-debug')
-  assert.equal(toUserFacingInternalPageUrl('browser-shell://chat/?id=abc'), 'sol://chat/?id=abc')
+  assert.equal(toUserFacingInternalPageUrl('browser-shell://chat/?id=abc'), 'radius://chat/?id=abc')
 })
 
-test('Radius Core surface aliases execute as WebUI resource pages and display as sol routes', () => {
+test('Radius Core surface aliases execute as WebUI resource pages and display as Radius routes', () => {
   const chatUrl = buildSolCoreChatPageUrl('chat:abc')
   const terminalUrl = buildSolCoreTerminalPopoutPageUrl({
     scopeId: 'scope-1',
@@ -113,29 +119,29 @@ test('Radius Core surface aliases execute as WebUI resource pages and display as
     projectLabel: 'App',
   })
 
-  assert.equal(resolveInternalPageAlias('sol://chat/?id=chat%3Aabc'), chatUrl)
+  assert.equal(resolveInternalPageAlias('radius://chat/?id=chat%3Aabc'), chatUrl)
   assert.equal(resolveInternalPageAlias('browser-shell://chat/?id=chat%3Aabc'), chatUrl)
-  assert.equal(toUserFacingInternalPageUrl(chatUrl), 'sol://chat/?id=chat%3Aabc')
+  assert.equal(toUserFacingInternalPageUrl(chatUrl), 'radius://chat/?id=chat%3Aabc')
 
   assert.equal(
-    resolveInternalPageAlias('sol://terminal/?scopeId=scope-1&conversationId=chat%3Aabc&terminalInstanceId=terminal-1'),
+    resolveInternalPageAlias('radius://terminal/?scopeId=scope-1&conversationId=chat%3Aabc&terminalInstanceId=terminal-1'),
     terminalUrl,
   )
   assert.equal(
     toUserFacingInternalPageUrl(terminalUrl),
-    'sol://terminal/?scopeId=scope-1&conversationId=chat%3Aabc&terminalInstanceId=terminal-1',
+    'radius://terminal/?scopeId=scope-1&conversationId=chat%3Aabc&terminalInstanceId=terminal-1',
   )
 
   assert.equal(
-    resolveInternalPageAlias('sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
-    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App',
+    resolveInternalPageAlias('radius://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
+    'radius://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App',
   )
   assert.equal(
     toUserFacingInternalPageUrl(diffsUrl),
-    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch&baseBranch=release%2Fnext',
+    'radius://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch&baseBranch=release%2Fnext',
   )
   assert.equal(
-    resolveInternalPageAlias('sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7'),
+    resolveInternalPageAlias('radius://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7'),
     filesUrl,
   )
   assert.equal(
@@ -144,15 +150,15 @@ test('Radius Core surface aliases execute as WebUI resource pages and display as
   )
   assert.equal(
     toUserFacingInternalPageUrl(filesUrl),
-    'sol://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7',
+    'radius://files/?path=%2Frepo%2Fapp%2Fpage.jsx&line=7',
   )
   assert.equal(
-    resolveInternalPageAlias('sol://project-settings/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
+    resolveInternalPageAlias('radius://project-settings/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
     projectSettingsUrl,
   )
   assert.equal(
     toUserFacingInternalPageUrl(projectSettingsUrl),
-    'sol://project-settings/?projectPath=%2Frepo%2Fapp&projectLabel=App',
+    'radius://project-settings/?projectPath=%2Frepo%2Fapp&projectLabel=App',
   )
 })
 
@@ -189,7 +195,7 @@ test('encoded absolute file paths decode once before file viewer routing', () =>
 test('Radius Core internal page metadata is stamped from user-facing aliases', () => {
   const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(
     undefined,
-    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch',
+    'radius://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch',
   )
   const instance = readSolCoreSurfaceInstanceFromMetadata(metadata)
 
@@ -206,7 +212,7 @@ test('downloads stay on the Chrome-owned WebUI route', () => {
   assert.equal(DOWNLOADS_URL, CHROME_DOWNLOADS_URL)
   assert.equal(resolveInternalPageAlias('chrome://downloads'), 'chrome://downloads')
   assert.equal(resolveInternalPageAlias('browser-shell://downloads/index.html'), 'chrome://downloads')
-  assert.equal(resolveInternalPageAlias('sol://downloads'), 'chrome://downloads')
+  assert.equal(resolveInternalPageAlias('radius://downloads'), 'chrome://downloads')
   assert.equal(toUserFacingInternalPageUrl('chrome://downloads'), 'chrome://downloads')
   assert.equal(toUserFacingInternalPageUrl('browser-shell://downloads/index.html'), 'chrome://downloads')
 })

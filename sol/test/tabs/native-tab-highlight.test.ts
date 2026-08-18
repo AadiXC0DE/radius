@@ -9,7 +9,7 @@ import type {
 
 class FakeWebContents extends EventTarget implements WebContentsHandle {
   readonly id: number
-  url = 'sol://newtab/'
+  url = 'radius://newtab/'
   title = 'New Tab'
   loading = false
   canGoBack = false

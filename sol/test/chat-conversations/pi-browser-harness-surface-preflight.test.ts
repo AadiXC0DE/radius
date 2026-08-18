@@ -21,7 +21,7 @@ test('Pi browser harness detects chat-page targets without preparing navigation 
       currentBrowserTab: {
         tabId: '7',
         title: 'Chat',
-        url: 'sol://chat/?id=chat%3Aabc',
+        url: 'radius://chat/?id=chat%3Aabc',
       },
     }),
     true,
@@ -32,7 +32,7 @@ test('Pi browser harness detects chat-page targets without preparing navigation 
       currentBrowserTab: {
         tabId: '7',
         title: 'Chat',
-        url: 'sol://chat/?id=chat%3Aabc',
+        url: 'radius://chat/?id=chat%3Aabc',
       },
     }),
     true,
@@ -43,7 +43,7 @@ test('Pi browser harness detects chat-page targets without preparing navigation 
       currentBrowserTab: {
         tabId: '7',
         title: 'Chat',
-        url: 'sol://chat/?id=chat%3Aabc',
+        url: 'radius://chat/?id=chat%3Aabc',
       },
     }),
     false,

@@ -11,7 +11,7 @@ test('isDirectNavigationInput accepts inputs with explicit URL schemes', () => {
   assert.equal(isDirectNavigationInput('http://example.com'), true)
   assert.equal(isDirectNavigationInput('mailto:foo@example.com'), true)
   assert.equal(isDirectNavigationInput('chrome://settings'), true)
-  assert.equal(isDirectNavigationInput('sol://settings'), true)
+  assert.equal(isDirectNavigationInput('radius://settings'), true)
   assert.equal(isDirectNavigationInput('file:///etc/hosts'), true)
 })
 
@@ -39,7 +39,7 @@ test('isDirectNavigationInput rejects single-segment hostnames and very short TL
 test('buildNavigationUrl passes through inputs that already have a scheme', () => {
   assert.equal(buildNavigationUrl('https://example.com'), 'https://example.com')
   assert.equal(buildNavigationUrl('chrome://settings'), 'chrome://settings')
-  assert.equal(buildNavigationUrl('sol://settings'), 'sol://settings')
+  assert.equal(buildNavigationUrl('radius://settings'), 'radius://settings')
 })
 
 test('buildNavigationUrl prepends https:// to bare hostnames', () => {

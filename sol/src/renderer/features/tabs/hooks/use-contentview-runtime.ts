@@ -1544,7 +1544,7 @@ export type MoveTabToSidebarSlotResult = {
  */
 const TEAR_OUT_IN_FLIGHT_CLEAR_MS = 15_000
 
-const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
+const SITE_DETAILS_SETTINGS_URL = 'radius://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
 const ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
 

@@ -84,7 +84,7 @@ test('buildTabHoverCardPreviewItems omits diff tabs without loaded stats', () =>
 test('normalizeTabHoverCardPreviewItemsForNative preserves diff stats without title fallback', () => {
   assert.deepEqual(normalizeTabHoverCardPreviewItemsForNative([{
     title: '',
-    url: 'sol://project-git/diff',
+    url: 'radius://project-git/diff',
     host: '',
     diffStats: {
       additions: 8,
@@ -96,7 +96,7 @@ test('normalizeTabHoverCardPreviewItemsForNative preserves diff stats without ti
     host: 'example.com',
   }), [{
     title: '',
-    url: 'sol://project-git/diff',
+    url: 'radius://project-git/diff',
     host: '',
     diffStats: {
       additions: 8,
@@ -124,7 +124,7 @@ test('buildTabHoverCardPreviewItems uses file paths for file tab metadata', () =
     displayTitleSource: 'file' as const,
     hoverPreviewText: 'packages/chat-ui/src/agent-items/setiFileIcon.tsx',
     title: 'files',
-    url: 'sol://files/?path=%2FUsers%2Fdev%2Fwork%2Finspector%2Fpackages%2Fchat-ui%2Fsrc%2Fagent-items%2FsetiFileIcon.tsx',
+    url: 'radius://files/?path=%2FUsers%2Fdev%2Fwork%2Finspector%2Fpackages%2Fchat-ui%2Fsrc%2Fagent-items%2FsetiFileIcon.tsx',
   }
 
   assert.equal(

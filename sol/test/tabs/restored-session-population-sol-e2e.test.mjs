@@ -249,7 +249,7 @@ async function seedNativeFrozenBlankChatSession(userDataDir) {
       id: 'window-native-frozen-chat',
       updatedAt: Date.now(),
       tabs: [{
-        url: 'sol://chat/',
+        url: 'radius://chat/',
         title: 'Chat',
         frozen: true,
       }],
@@ -763,7 +763,7 @@ function probeChatSurfacesScript(options) {
     const initial = []
     for (const handle of initialSnapshot.handles) {
       const state = initialSnapshot.states.find((candidate) => candidate.id === handle.id)
-      if (String(state?.url ?? handle.url ?? '').startsWith('sol://chat/')) {
+      if (String(state?.url ?? handle.url ?? '').startsWith('radius://chat/')) {
         initial.push(await probeHandle(handle))
       }
     }
@@ -773,7 +773,7 @@ function probeChatSurfacesScript(options) {
       operations: [{
         type: 'createTab',
         ref: 'fresh-chat',
-        options: { url: 'sol://chat/', active: true, reusePrewarmed: false },
+        options: { url: 'radius://chat/', active: true, reusePrewarmed: false },
       }],
     })
     const freshId = created?.createdTabIds?.['fresh-chat'] ?? created?.snapshot?.activeTabId
@@ -1236,7 +1236,7 @@ const SCENARIOS = [
   {
     name: 'realistic-mixed',
     targetCount: TARGET_TAB_COUNT,
-    urls: ['sol://chat/', 'about:blank?restore-probe-{index}', 'sol://chat/'],
+    urls: ['radius://chat/', 'about:blank?restore-probe-{index}', 'radius://chat/'],
     pinCount: 2,
     groupCount: 0,
     activateMiddle: true,
@@ -1245,7 +1245,7 @@ const SCENARIOS = [
   {
     name: 'chat-surface-recovery',
     targetCount: 2,
-    urls: ['sol://chat/?id=chat%3Ae2e-restored'],
+    urls: ['radius://chat/?id=chat%3Ae2e-restored'],
     pinCount: 0,
     groupCount: 0,
     activateMiddle: true,
@@ -1260,7 +1260,7 @@ const SCENARIOS = [
   {
     name: 'native-frozen-blank-chat',
     targetCount: 1,
-    urls: ['sol://chat/'],
+    urls: ['radius://chat/'],
     pinCount: 0,
     groupCount: 0,
     activateMiddle: false,
