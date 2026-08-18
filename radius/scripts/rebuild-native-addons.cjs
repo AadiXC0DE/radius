@@ -178,9 +178,6 @@ function isUpToDate(addonDir, fingerprint) {
 function runOne(addonDir, relativeAddonDir) {
   return new Promise((resolve) => {
     const start = Date.now()
-    const headerArgs = electronHeadersTarball
-      ? [`--tarball=${electronHeadersTarball}`]
-      : [`--dist-url=${electronHeadersDistUrl}`]
     const child = spawn(
       nodeGypBin,
       [
@@ -188,7 +185,7 @@ function runOne(addonDir, relativeAddonDir) {
         '--directory',
         addonDir,
         `--target=${electronHeadersVersion}`,
-        ...headerArgs,
+        ...getElectronHeadersArgs(),
       ],
       { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
@@ -212,6 +209,44 @@ function runOne(addonDir, relativeAddonDir) {
         durationMs: Date.now() - start,
         output: Buffer.concat(chunks).toString('utf8'),
       })
+    })
+  })
+}
+
+function getElectronHeadersArgs() {
+  return electronHeadersTarball
+    ? [`--tarball=${electronHeadersTarball}`]
+    : [`--dist-url=${electronHeadersDistUrl}`]
+}
+
+function ensureNodeGypHeadersInstalled() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      nodeGypBin,
+      [
+        'install',
+        `--target=${electronHeadersVersion}`,
+        '--ensure',
+        ...getElectronHeadersArgs(),
+      ],
+      { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+    const chunks = []
+    child.stdout.on('data', (chunk) => chunks.push(chunk))
+    child.stderr.on('data', (chunk) => chunks.push(chunk))
+    child.on('error', reject)
+    child.on('close', (code) => {
+      const output = Buffer.concat(chunks).toString('utf8')
+      if (code === 0) {
+        resolve()
+        return
+      }
+      reject(
+        new Error(
+          `[native] failed to install Electron ${electronHeadersVersion} headers before parallel rebuilds` +
+            (output ? `\n${output}` : ''),
+        ),
+      )
     })
   })
 }
@@ -343,6 +378,13 @@ async function main() {
         `(headers ${electronHeadersVersion})`,
     )
   }
+  // Every `node-gyp rebuild` implicitly ensures the target headers are
+  // installed. Starting all rebuilds together can therefore make multiple
+  // processes extract into the same node-gyp cache at once, exposing a
+  // partially written common.gypi to another process. Install the verified
+  // headers once before compilation so the parallel rebuilds only read them.
+  console.log(`[native] ensuring Electron ${electronHeadersVersion} headers are installed...`)
+  await ensureNodeGypHeadersInstalled()
   console.log(`[native] running ${toBuild.length} rebuild(s) in parallel...`)
 
   const results = await Promise.all(

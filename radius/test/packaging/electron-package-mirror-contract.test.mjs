@@ -35,4 +35,8 @@ test('Electron downloads use package metadata instead of a repository mirror', (
   assert.match(nativeRebuild, /electronHeadersArtifactVersion[\s\S]*electronPackageVersion/)
   assert.match(nativeRebuild, /node-v\$\{electronHeadersArtifactVersion\}-headers\.tar\.gz/)
   assert.match(nativeRebuild, /--target=\$\{electronHeadersVersion\}/)
+  assert.match(
+    nativeRebuild,
+    /await ensureNodeGypHeadersInstalled\(\)[\s\S]*Promise\.all\(/,
+  )
 })
