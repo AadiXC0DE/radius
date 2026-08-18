@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "pnpm -C ../../sol exec tsc -p ../packages/contracts/tsconfig.json",
-    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/contracts/tsconfig.json && pnpm -C ../../sol exec tsc --noEmit -p ../packages/contracts/tsconfig.type-tests.json"
+    "build": "pnpm -C ../../radius exec tsc -p ../packages/contracts/tsconfig.json",
+    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/contracts/tsconfig.json && pnpm -C ../../radius exec tsc --noEmit -p ../packages/contracts/tsconfig.type-tests.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",

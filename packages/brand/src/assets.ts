@@ -1,8 +1,8 @@
-export const SOL_BRAND_ASSET_PACKAGE_ROOT = "@inspector/brand/assets";
+export const RADIUS_BRAND_ASSET_PACKAGE_ROOT = "@inspector/brand/assets";
 
-export type SolBrandAssetFormat = "svg" | "png" | "directory";
-export type SolBrandAssetIntent = "production" | "reference" | "library-home";
-export type SolBrandAssetCategory =
+export type RadiusBrandAssetFormat = "svg" | "png" | "directory";
+export type RadiusBrandAssetIntent = "production" | "reference" | "library-home";
+export type RadiusBrandAssetCategory =
   | "app-icon"
   | "logo"
   | "brand-reference"
@@ -12,12 +12,12 @@ export type SolBrandAssetCategory =
   | "material"
   | "ornament";
 
-export interface SolBrandAsset {
+export interface RadiusBrandAsset {
   id: string;
   title: string;
-  category: SolBrandAssetCategory;
-  intent: SolBrandAssetIntent;
-  format: SolBrandAssetFormat;
+  category: RadiusBrandAssetCategory;
+  intent: RadiusBrandAssetIntent;
+  format: RadiusBrandAssetFormat;
   packagePath: string;
   sourcePath: string;
   description: string;
@@ -27,14 +27,14 @@ export interface SolBrandAsset {
   figmaNodeId?: string;
 }
 
-export const solBrandIconAssets = {
+export const radiusBrandIconAssets = {
   appIconPng: {
     id: "icon.app.png",
     title: "Radius App Icon PNG",
     category: "app-icon",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/icons/app-icon.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/icons/app-icon.png`,
     sourcePath: "packages/brand/src/assets/icons/app-icon.png",
     description:
       "1024px production source PNG for the Radius Browser desktop app icon, using the logomark on a Sky-to-Dark gradient field.",
@@ -49,16 +49,16 @@ export const solBrandIconAssets = {
     avoid: ["Do not use as a logo replacement, page ornament, button icon, loading state, or general marketing lockup."],
     tags: ["app-icon", "desktop", "launcher", "dock", "taskbar", "production"],
   },
-} as const satisfies Record<string, SolBrandAsset>;
+} as const satisfies Record<string, RadiusBrandAsset>;
 
-export const solBrandLogoAssets = {
+export const radiusBrandLogoAssets = {
   logomarkSvg: {
     id: "logo.logomark.svg",
     title: "Logomark SVG",
     category: "logo",
     intent: "production",
     format: "svg",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark.svg`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark.svg`,
     sourcePath: "packages/brand/src/assets/logos/logomark.svg",
     figmaNodeId: "2:4082",
     description: "Code-friendly vector logomark. Uses currentColor so product code can color it with CSS.",
@@ -72,7 +72,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark.png`,
     sourcePath: "packages/brand/src/assets/logos/logomark.png",
     figmaNodeId: "2:4082",
     description: "Exact Figma PNG export of the primary Radius logomark for preview and non-vector contexts.",
@@ -86,7 +86,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark-on-white.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/logomark-on-white.png`,
     sourcePath: "packages/brand/src/assets/logos/logomark-on-white.png",
     description: "White Radius logomark raster export prepared for white-backed or masked brand compositions.",
     use: ["raster-only placements", "white-backed brand compositions", "docs", "visual references"],
@@ -99,7 +99,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/secondary-logo.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/secondary-logo.png`,
     sourcePath: "packages/brand/src/assets/logos/secondary-logo.png",
     figmaNodeId: "2:1845",
     description: "Circular alternate logo expression for square, seal, sticker, and social-style placements.",
@@ -113,7 +113,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/round-logo-on-white.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/round-logo-on-white.png`,
     sourcePath: "packages/brand/src/assets/logos/round-logo-on-white.png",
     description: "White circular Radius Browser logo raster export prepared for white-backed square placements.",
     use: ["social avatars", "press kit previews", "badges", "round or square raster-only placements"],
@@ -126,7 +126,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "svg",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/secondary-logo-dot.svg`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/secondary-logo-dot.svg`,
     sourcePath: "packages/brand/src/assets/logos/secondary-logo-dot.svg",
     figmaNodeId: "2:3184",
     description:
@@ -141,7 +141,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/secondary-logo-dot.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/secondary-logo-dot.png`,
     sourcePath: "packages/brand/src/assets/logos/secondary-logo-dot.png",
     figmaNodeId: "2:3184",
     description: "Exact Figma PNG preview of the dotted alternate secondary logo.",
@@ -155,7 +155,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "svg",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark.svg`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark.svg`,
     sourcePath: "packages/brand/src/assets/logos/wordmark.svg",
     figmaNodeId: "2:1818",
     description:
@@ -170,7 +170,7 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark.png`,
     sourcePath: "packages/brand/src/assets/logos/wordmark.png",
     figmaNodeId: "2:1818",
     description: "Exact Figma PNG preview of the Radius Browser wordmark.",
@@ -184,23 +184,23 @@ export const solBrandLogoAssets = {
     category: "logo",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark-darkmode.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/logos/wordmark-darkmode.png`,
     sourcePath: "packages/brand/src/assets/logos/wordmark-darkmode.png",
     description: "White Radius Browser wordmark raster export for dark-mode and reversed logo placements.",
     use: ["dark-mode headers", "press kit previews", "partner pages", "raster-only reversed lockups"],
     avoid: ["Prefer the SVG when scale, crispness, or color control matter."],
     tags: ["logo", "wordmark", "png", "dark-mode", "reversed", "white", "production"],
   },
-} as const satisfies Record<string, SolBrandAsset>;
+} as const satisfies Record<string, RadiusBrandAsset>;
 
-export const solBrandImageryReferenceAssets = {
+export const radiusBrandImageryReferenceAssets = {
   intro: {
     id: "reference.imagery.intro",
     title: "Imagery Mood Reference",
     category: "imagery-reference",
     intent: "reference",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/references/imagery/intro.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/references/imagery/intro.png`,
     sourcePath: "packages/brand/src/assets/references/imagery/intro.png",
     description: "Brandbook slide showing the open, warm, nostalgic landscape imagery direction.",
     use: ["agent context", "image generation taste calibration", "creative review", "mood reference"],
@@ -213,23 +213,23 @@ export const solBrandImageryReferenceAssets = {
     category: "imagery-reference",
     intent: "reference",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/references/imagery/generation.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/references/imagery/generation.png`,
     sourcePath: "packages/brand/src/assets/references/imagery/generation.png",
     description: "Brandbook slide with image-generation prompt structure and example composition.",
     use: ["image generation prompts", "agent context", "creative review", "prompt calibration"],
     avoid: ["Do not generate cold-start imagery when an approved visual reference can anchor the same direction."],
     tags: ["imagery", "reference", "generation", "prompt", "brandbook"],
   },
-} as const satisfies Record<string, SolBrandAsset>;
+} as const satisfies Record<string, RadiusBrandAsset>;
 
-export const solBrandInActionReferenceAssets = {
+export const radiusBrandInActionReferenceAssets = {
   poster: {
     id: "reference.brandInAction.poster",
     title: "Brand In Action Poster Reference",
     category: "brand-in-action-reference",
     intent: "reference",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/references/brand-in-action/poster.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/references/brand-in-action/poster.png`,
     sourcePath: "packages/brand/src/assets/references/brand-in-action/poster.png",
     description: "Poster and website-scale composition reference with image-led layout and restrained type.",
     use: ["website hero direction", "poster-style brand moments", "agent context", "layout taste calibration"],
@@ -242,23 +242,23 @@ export const solBrandInActionReferenceAssets = {
     category: "brand-in-action-reference",
     intent: "reference",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/references/brand-in-action/social.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/references/brand-in-action/social.png`,
     sourcePath: "packages/brand/src/assets/references/brand-in-action/social.png",
     description: "Social and profile-style composition reference with mark, short line, and negative space.",
     use: ["social profile direction", "campaign cards", "agent context", "brand lockup calibration"],
     avoid: ["Do not use the circular logo so small that the ring text becomes decorative noise."],
     tags: ["brand-in-action", "social", "profile", "reference", "brandbook"],
   },
-} as const satisfies Record<string, SolBrandAsset>;
+} as const satisfies Record<string, RadiusBrandAsset>;
 
-export const solBrandOrnamentAssets = {
+export const radiusBrandOrnamentAssets = {
   waxStamp: {
     id: "ornament.waxStamp",
     title: "Radius Wax Stamp",
     category: "ornament",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/ornaments/wax-stamp.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/ornaments/wax-stamp.png`,
     sourcePath: "packages/brand/src/assets/ornaments/wax-stamp.png",
     description:
       "Tactile wax-stamp ornament with the Radius secondary mark, used for premium physical-feeling brand moments.",
@@ -272,7 +272,7 @@ export const solBrandOrnamentAssets = {
     category: "ornament",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/ornaments/postcard-front.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/ornaments/postcard-front.png`,
     sourcePath: "packages/brand/src/assets/ornaments/postcard-front.png",
     description:
       "Postcard front ornament using the logomark as an image-bearing graphic field on warm paper.",
@@ -286,7 +286,7 @@ export const solBrandOrnamentAssets = {
     category: "ornament",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/ornaments/postcard-back.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/ornaments/postcard-back.png`,
     sourcePath: "packages/brand/src/assets/ornaments/postcard-back.png",
     description:
       "Postcard back ornament with warm paper, divided postcard structure, and subtle Radius atmosphere.",
@@ -300,7 +300,7 @@ export const solBrandOrnamentAssets = {
     category: "ornament",
     intent: "production",
     format: "png",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/ornaments/vintage-letter.png`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/ornaments/vintage-letter.png`,
     sourcePath: "packages/brand/src/assets/ornaments/vintage-letter.png",
     description:
       "Vintage letter/envelope ornament for quiet, archival, tactile brand compositions.",
@@ -308,16 +308,16 @@ export const solBrandOrnamentAssets = {
     avoid: ["Do not use behind browser chrome, controls, dense copy, or interactive content that requires crisp readability."],
     tags: ["ornament", "letter", "envelope", "paper", "archive", "tactile"],
   },
-} as const satisfies Record<string, SolBrandAsset>;
+} as const satisfies Record<string, RadiusBrandAsset>;
 
-export const solBrandLibraryHomes = {
+export const radiusBrandLibraryHomes = {
   approvedImagery: {
     id: "library.imagery.approved",
     title: "Approved Production Imagery",
     category: "imagery",
     intent: "library-home",
     format: "directory",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/imagery`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/imagery`,
     sourcePath: "packages/brand/src/assets/imagery",
     description: "Home for approved, production-ready brand imagery once selected or generated.",
     use: ["website imagery", "onboarding visuals", "brand-owned editorial product moments"],
@@ -330,65 +330,65 @@ export const solBrandLibraryHomes = {
     category: "material",
     intent: "library-home",
     format: "directory",
-    packagePath: `${SOL_BRAND_ASSET_PACKAGE_ROOT}/materials`,
+    packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/materials`,
     sourcePath: "packages/brand/src/assets/materials",
     description: "Home for reusable material assets such as texture maps, masks, and cardboard/frosted-glass references.",
     use: ["brand-owned editorial surfaces", "website treatments", "approved texture assets"],
     avoid: ["Do not use material assets behind dense browser chrome or user-theme-owned surfaces."],
     tags: ["materials", "textures", "production", "library-home"],
   },
-} as const satisfies Record<string, SolBrandAsset>;
+} as const satisfies Record<string, RadiusBrandAsset>;
 
-export const solBrandAssetCollections = [
+export const radiusBrandAssetCollections = [
   {
     id: "app-icons",
     title: "App Icons",
     description: "Production app icon source assets for OS, installer, and release surfaces.",
-    assets: Object.values(solBrandIconAssets),
+    assets: Object.values(radiusBrandIconAssets),
   },
   {
     id: "logos",
     title: "Logo Suite",
     description: "Production logo assets for code, docs, marketing, and low-context brand placements.",
-    assets: Object.values(solBrandLogoAssets),
+    assets: Object.values(radiusBrandLogoAssets),
   },
   {
     id: "imagery-references",
     title: "Imagery References",
     description: "Brandbook exports for the Radius imagery mood, generation prompts, and visual taste calibration.",
-    assets: Object.values(solBrandImageryReferenceAssets),
+    assets: Object.values(radiusBrandImageryReferenceAssets),
   },
   {
     id: "brand-in-action-references",
     title: "Brand In Action References",
     description: "Brandbook exports that show how the logo, imagery, type, and palette combine in real compositions.",
-    assets: Object.values(solBrandInActionReferenceAssets),
+    assets: Object.values(radiusBrandInActionReferenceAssets),
   },
   {
     id: "ornaments",
     title: "Brand Ornaments",
     description: "Production ephemera and tactile decorative assets for brand-owned editorial surfaces.",
-    assets: Object.values(solBrandOrnamentAssets),
+    assets: Object.values(radiusBrandOrnamentAssets),
   },
   {
     id: "library-homes",
     title: "Future Production Asset Homes",
     description: "Stable homes for approved imagery and material assets as the brand system grows.",
-    assets: Object.values(solBrandLibraryHomes),
+    assets: Object.values(radiusBrandLibraryHomes),
   },
 ] as const;
 
-export const solBrandAssetLibrary = {
-  packageRoot: SOL_BRAND_ASSET_PACKAGE_ROOT,
-  icons: solBrandIconAssets,
-  logos: solBrandLogoAssets,
-  ornaments: solBrandOrnamentAssets,
+export const radiusBrandAssetLibrary = {
+  packageRoot: RADIUS_BRAND_ASSET_PACKAGE_ROOT,
+  icons: radiusBrandIconAssets,
+  logos: radiusBrandLogoAssets,
+  ornaments: radiusBrandOrnamentAssets,
   references: {
-    imagery: solBrandImageryReferenceAssets,
-    brandInAction: solBrandInActionReferenceAssets,
+    imagery: radiusBrandImageryReferenceAssets,
+    brandInAction: radiusBrandInActionReferenceAssets,
   },
-  homes: solBrandLibraryHomes,
-  collections: solBrandAssetCollections,
+  homes: radiusBrandLibraryHomes,
+  collections: radiusBrandAssetCollections,
 } as const;
 
-export type SolBrandAssetLibrary = typeof solBrandAssetLibrary;
+export type RadiusBrandAssetLibrary = typeof radiusBrandAssetLibrary;

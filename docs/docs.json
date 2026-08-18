@@ -138,7 +138,7 @@
       "destination": "/advanced/multiple-instances"
     },
     {
-      "source": "/sol-project-settings",
+      "source": "/radius-project-settings",
       "destination": "/project-settings/overview"
     }
   ]

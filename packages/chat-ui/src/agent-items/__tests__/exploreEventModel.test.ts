@@ -595,7 +595,7 @@ describe('explore event model', () => {
   })
 
   it('keeps sed reads in the command detail lane', () => {
-    const command = "sed -n '1,120p' sol/src/renderer/features/tabs/components/tabs-bar.tsx"
+    const command = "sed -n '1,120p' radius/src/renderer/features/tabs/components/tabs-bar.tsx"
     const model = __sharedInterleavedExploreViewTest.buildWorkModel([
       tool({
         callId: 'sed-read',

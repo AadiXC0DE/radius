@@ -10,7 +10,7 @@ const BRAND_MARKS = {
     claude: Claude,
     cursor: Cursor,
     openai: OpenAI,
-    sol: Radius,
+    radius: Radius,
     zlm: ZLM,
 };
 export function brandMarkFor(brand) {

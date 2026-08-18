@@ -1,0 +1,658 @@
+import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ChevronDown,
+  Eye,
+  EyeOff,
+  FileCode2,
+  Plus,
+  Trash2,
+} from 'lucide-react'
+
+import {
+  PROJECT_SETTINGS_SECTION_IDS,
+  parseProjectSettingsPageUrl,
+  type ProjectSettingsSectionId,
+} from '@shared/internal-pages/urls'
+import {
+  applyInternalPagePrivateState,
+  applyInternalPageTheme,
+  registerInternalPageThemeBootstrap,
+} from '@renderer/lib/internal-pages/theme'
+import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
+import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
+import { useProjectGitPreferredEditor } from '@renderer/features/project-git/diff/hooks/use-project-git-preferred-editor'
+import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
+import '@renderer/shared/styles/browser-shell.css'
+import './styles.css'
+import {
+  EMPTY_PROJECT_SETTINGS,
+  type ProjectSettingsState,
+} from './project-settings-state'
+import type { ProjectSettingsSnapshot } from '@shared/project-settings/contracts'
+import { OpenSharedSettingsButton } from './open-shared-settings-button'
+
+initSentryRenderer()
+registerInternalPageThemeBootstrap()
+installRadiusCoreSurfaceBrowserShellShim()
+
+type SettingsUpdater = (previous: ProjectSettingsState) => ProjectSettingsState
+
+const NAV_ITEMS: Array<{
+  id: ProjectSettingsSectionId
+  label: string
+}> = [
+  { id: 'environment', label: 'Environment' },
+  { id: 'git', label: 'Git' },
+  { id: 'scripts', label: 'Scripts' },
+]
+
+function createId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function readProjectSettingsPagePayload() {
+  const parsed = parseProjectSettingsPageUrl(window.location.href)
+  if (parsed || !import.meta.env.DEV) return parsed
+  const url = new URL(window.location.href)
+  const projectPath = url.searchParams.get('projectPath')?.trim()
+  if (!projectPath) return null
+  const requestedSection = url.searchParams.get('section')
+  const section = PROJECT_SETTINGS_SECTION_IDS.find((candidate) => candidate === requestedSection) ?? null
+  return {
+    projectPath,
+    projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
+    section,
+  }
+}
+
+function useInternalPageAppearanceBridge() {
+  React.useEffect(() => {
+    const bridge = window.contentViewPage
+    if (!bridge) return undefined
+    const offTheme = bridge.onMessage('theme:changed', (rawPayload) => {
+      const payload = rawPayload as { theme?: unknown }
+      if (payload.theme === 'light' || payload.theme === 'dark') {
+        applyInternalPageTheme(payload.theme)
+      }
+    })
+    const offProfiles = bridge.onMessage('profiles:updated', (rawPayload) => {
+      const payload = rawPayload as { offTheRecord?: unknown }
+      applyInternalPagePrivateState(payload.offTheRecord === true)
+    })
+    return () => {
+      offTheme()
+      offProfiles()
+    }
+  }, [])
+}
+
+function SettingsSectionHeader({
+  action,
+  description,
+}: {
+  action?: React.ReactNode
+  description: string
+}) {
+  return (
+    <div className="project-settings__section-header">
+      <p>{description}</p>
+      {action}
+    </div>
+  )
+}
+
+function EmptyState({ children, title }: { children: React.ReactNode; title: string }) {
+  return (
+    <div className="project-settings__empty-state">
+      <strong>{title}</strong>
+      <span>{children}</span>
+    </div>
+  )
+}
+
+function Switch({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean
+  label: string
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <label className="project-settings__switch">
+      <input
+        aria-label={label}
+        checked={checked}
+        type="checkbox"
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span aria-hidden="true" />
+    </label>
+  )
+}
+
+function SettingRow({
+  control,
+  description,
+  title,
+}: {
+  control: React.ReactNode
+  description: string
+  title: string
+}) {
+  return (
+    <div className="project-settings__setting-row">
+      <div className="project-settings__setting-copy">
+        <strong>{title}</strong>
+        <span>{description}</span>
+      </div>
+      <div className="project-settings__setting-control">{control}</div>
+    </div>
+  )
+}
+
+function EnvironmentSection({
+  settings,
+  updateSettings,
+}: {
+  settings: ProjectSettingsState
+  updateSettings: (updater: SettingsUpdater) => void
+}) {
+  const [addingVariable, setAddingVariable] = React.useState(false)
+  const [addingEnvFile, setAddingEnvFile] = React.useState(false)
+  const [name, setName] = React.useState('')
+  const [value, setValue] = React.useState('')
+  const [secret, setSecret] = React.useState(true)
+  const [envFilePath, setEnvFilePath] = React.useState('')
+  const [revealedIds, setRevealedIds] = React.useState<ReadonlySet<string>>(new Set())
+
+  const addVariable = () => {
+    const normalizedName = name.trim()
+    if (!normalizedName) return
+    updateSettings((previous) => ({
+      ...previous,
+      environmentVariables: [
+        ...previous.environmentVariables,
+        { id: createId('env'), name: normalizedName, secret, value },
+      ],
+    }))
+    setName('')
+    setValue('')
+    setSecret(true)
+    setAddingVariable(false)
+  }
+
+  const addEnvFile = () => {
+    const path = envFilePath.trim()
+    if (!path) return
+    updateSettings((previous) => ({
+      ...previous,
+      filesToCopy: [...previous.filesToCopy, path],
+    }))
+    setEnvFilePath('')
+    setAddingEnvFile(false)
+  }
+
+  return (
+    <>
+      <SettingsSectionHeader
+        description="Configure project-specific environment variables and files copied into new worktrees."
+        action={(
+          <button className="project-settings__button project-settings__button--primary" type="button" onClick={() => setAddingVariable(true)}>
+            <Plus size={16} />
+            Add environment variable
+          </button>
+        )}
+      />
+
+      {addingVariable && (
+        <div className="project-settings__card project-settings__editor-card">
+          <label>
+            <span>Name</span>
+            <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="API_KEY" />
+          </label>
+          <label>
+            <span>Value</span>
+            <input value={value} onChange={(event) => setValue(event.target.value)} type={secret ? 'password' : 'text'} placeholder="Value" />
+          </label>
+          <label className="project-settings__checkbox">
+            <input checked={secret} onChange={(event) => setSecret(event.target.checked)} type="checkbox" />
+            Hide value by default
+          </label>
+          <div className="project-settings__form-actions">
+            <button className="project-settings__button" type="button" onClick={() => setAddingVariable(false)}>Cancel</button>
+            <button className="project-settings__button project-settings__button--primary" disabled={!name.trim()} type="button" onClick={addVariable}>Add variable</button>
+          </div>
+        </div>
+      )}
+
+      {settings.environmentVariables.length === 0 ? (
+        <EmptyState title="No variables set">Add a variable to make it available in this project.</EmptyState>
+      ) : (
+        <div className="project-settings__card project-settings__list" aria-label="Environment variables">
+          {settings.environmentVariables.map((variable) => {
+            const revealed = revealedIds.has(variable.id)
+            return (
+              <div className="project-settings__list-row" key={variable.id}>
+                <div className="project-settings__list-main">
+                  <strong>{variable.name}</strong>
+                  <code>{variable.secret && !revealed
+                    ? '••••••••'
+                    : variable.redacted
+                      ? 'Stored secret'
+                      : variable.value || 'Empty value'}</code>
+                </div>
+                {variable.secret && !variable.redacted && (
+                  <button
+                    aria-label={revealed ? `Hide ${variable.name}` : `Show ${variable.name}`}
+                    className="project-settings__icon-button"
+                    type="button"
+                    onClick={() => setRevealedIds((current) => {
+                      const next = new Set(current)
+                      if (revealed) next.delete(variable.id)
+                      else next.add(variable.id)
+                      return next
+                    })}
+                  >
+                    {revealed ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                )}
+                <button
+                  aria-label={`Delete ${variable.name}`}
+                  className="project-settings__icon-button project-settings__icon-button--danger"
+                  type="button"
+                  onClick={() => updateSettings((previous) => ({
+                    ...previous,
+                    environmentVariables: previous.environmentVariables.filter((item) => item.id !== variable.id),
+                  }))}
+                >
+                  <Trash2 size={17} />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <section className="project-settings__subsection">
+        <div className="project-settings__subsection-heading">
+          <div>
+            <h3>Files to copy</h3>
+            <p>Copy selected gitignored files from the source checkout into each new worktree.</p>
+          </div>
+          {!addingEnvFile && (
+            <button className="project-settings__button" type="button" onClick={() => setAddingEnvFile(true)}>
+              <Plus size={16} />
+              Add file
+            </button>
+          )}
+        </div>
+        {addingEnvFile && (
+          <div className="project-settings__card project-settings__inline-form">
+            <input autoFocus value={envFilePath} onChange={(event) => setEnvFilePath(event.target.value)} placeholder=".env.local" />
+            <button className="project-settings__button" type="button" onClick={() => setAddingEnvFile(false)}>Cancel</button>
+            <button className="project-settings__button project-settings__button--primary" disabled={!envFilePath.trim()} type="button" onClick={addEnvFile}>Add</button>
+          </div>
+        )}
+        {settings.filesToCopy.length > 0 && (
+          <div className="project-settings__card project-settings__list">
+            {settings.filesToCopy.map((filePath) => (
+              <div className="project-settings__list-row" key={filePath}>
+                <FileCode2 size={18} />
+                <code className="project-settings__path-value">{filePath}</code>
+                <button
+                  aria-label={`Remove ${filePath}`}
+                  className="project-settings__icon-button project-settings__icon-button--danger"
+                  type="button"
+                  onClick={() => updateSettings((previous) => ({
+                    ...previous,
+                    filesToCopy: previous.filesToCopy.filter((item) => item !== filePath),
+                  }))}
+                >
+                  <Trash2 size={17} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  )
+}
+
+function GitSection({
+  baseRefOptions,
+  settings,
+  updateSettings,
+}: {
+  baseRefOptions: readonly string[]
+  settings: ProjectSettingsState
+  updateSettings: (updater: SettingsUpdater) => void
+}) {
+  const updateGit = (patch: Partial<ProjectSettingsState['git']>) => {
+    updateSettings((previous) => ({ ...previous, git: { ...previous.git, ...patch } }))
+  }
+  const selectableBaseRefs = Array.from(new Set([
+    settings.git.baseRef,
+    ...baseRefOptions,
+  ].filter(Boolean)))
+
+  return (
+    <>
+      <SettingsSectionHeader description="Configure how Radius creates and manages project worktrees." />
+      <div className="project-settings__card project-settings__settings-card">
+        <SettingRow
+          title="Branch new worktrees from"
+          description="Each worktree starts as an isolated copy of this branch."
+          control={(
+            <div className="project-settings__select-wrap">
+              <select
+                aria-label="Branch new worktrees from"
+                className="project-settings__control-input project-settings__control-select"
+                value={settings.git.baseRef}
+                onChange={(event) => updateGit({ baseRef: event.target.value })}
+              >
+                <option value="">Auto-detect from origin/HEAD</option>
+                {selectableBaseRefs.map((baseRef) => (
+                  <option key={baseRef} value={baseRef}>{baseRef}</option>
+                ))}
+              </select>
+              <ChevronDown aria-hidden="true" size={14} />
+            </div>
+          )}
+        />
+        <SettingRow
+          title="Git remote"
+          description="The remote used to push, pull, and create pull requests."
+          control={(
+            <input
+              aria-label="Git remote"
+              className="project-settings__control-input project-settings__control-input--compact"
+              value={settings.git.remote}
+              onChange={(event) => updateGit({ remote: event.target.value })}
+              placeholder="origin"
+            />
+          )}
+        />
+        <SettingRow
+          title="Delete branch on archive"
+          description="Delete the local branch when its worktree is archived."
+          control={<Switch checked={settings.git.deleteBranchOnArchive} label="Delete branch on archive" onChange={(checked) => updateGit({ deleteBranchOnArchive: checked })} />}
+        />
+        <SettingRow
+          title="Set upstream on plain git push"
+          description="Configure new worktrees so a plain git push sets the branch upstream."
+          control={<Switch checked={settings.git.pushAutoSetupRemote} label="Set upstream on plain git push" onChange={(checked) => updateGit({ pushAutoSetupRemote: checked })} />}
+        />
+      </div>
+    </>
+  )
+}
+
+function CodeEditor({
+  label,
+  onChange,
+  placeholder,
+  value,
+}: {
+  label: string
+  onChange: (value: string) => void
+  placeholder: string
+  value: string
+}) {
+  return (
+    <div className="project-settings__code-editor">
+      <span aria-hidden="true">1</span>
+      <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
+    </div>
+  )
+}
+
+function ScriptsSection({ settings, updateSettings }: { settings: ProjectSettingsState; updateSettings: (updater: SettingsUpdater) => void }) {
+  const [adding, setAdding] = React.useState(false)
+  const [name, setName] = React.useState('')
+  const [command, setCommand] = React.useState('')
+  const updateScripts = (patch: Partial<ProjectSettingsState['scripts']>) => {
+    updateSettings((previous) => ({ ...previous, scripts: { ...previous.scripts, ...patch } }))
+  }
+  const addRunScript = () => {
+    if (!name.trim() || !command.trim()) return
+    updateScripts({
+      runScripts: [
+        ...settings.scripts.runScripts,
+        { id: createId('run-script'), name: name.trim(), command: command.trim() },
+      ],
+    })
+    setName('')
+    setCommand('')
+    setAdding(false)
+  }
+
+  return (
+    <>
+      <SettingsSectionHeader description="Commands that run when worktrees are set up, used, or archived." />
+      <div className="project-settings__card project-settings__scripts-card">
+        <div className="project-settings__script-setting">
+          <div><strong>Setup script</strong><span>Runs when a new worktree is created.</span></div>
+          <CodeEditor label="Setup script" value={settings.scripts.setup} onChange={(setup) => updateScripts({ setup })} placeholder="pnpm install" />
+        </div>
+        <div className="project-settings__script-setting">
+          <div><strong>Archive script</strong><span>Runs before a worktree is archived.</span></div>
+          <CodeEditor label="Archive script" value={settings.scripts.archive} onChange={(archive) => updateScripts({ archive })} placeholder="Add cleanup commands…" />
+        </div>
+      </div>
+
+      <section className="project-settings__subsection project-settings__run-scripts">
+        <div className="project-settings__subsection-heading">
+          <div>
+            <h3>Run scripts</h3>
+            <p>Shortcuts for quick actions such as starting a dev server or test suite.</p>
+          </div>
+          {!adding && (
+            <button className="project-settings__button" type="button" onClick={() => setAdding(true)}>
+              <Plus size={16} />
+              Add
+            </button>
+          )}
+        </div>
+        {adding && (
+          <div className="project-settings__card project-settings__editor-card project-settings__run-script-editor">
+            <label><span>Name</span><input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Run tests" /></label>
+            <label><span>Command</span><input value={command} onChange={(event) => setCommand(event.target.value)} placeholder="pnpm test" /></label>
+            <div className="project-settings__form-actions">
+              <button className="project-settings__button" type="button" onClick={() => setAdding(false)}>Cancel</button>
+              <button className="project-settings__button project-settings__button--primary" disabled={!name.trim() || !command.trim()} type="button" onClick={addRunScript}>Add script</button>
+            </div>
+          </div>
+        )}
+        {settings.scripts.runScripts.length === 0 && !adding ? (
+          <EmptyState title="No run scripts yet">Add a shortcut to get started.</EmptyState>
+        ) : settings.scripts.runScripts.length > 0 ? (
+          <div className="project-settings__card project-settings__list">
+            {settings.scripts.runScripts.map((script) => (
+              <div className="project-settings__list-row" key={script.id}>
+                <div className="project-settings__list-main"><strong>{script.name}</strong><code>{script.command}</code></div>
+                <button
+                  aria-label={`Delete ${script.name}`}
+                  className="project-settings__icon-button project-settings__icon-button--danger"
+                  type="button"
+                  onClick={() => updateScripts({ runScripts: settings.scripts.runScripts.filter((item) => item.id !== script.id) })}
+                ><Trash2 size={17} /></button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </>
+  )
+}
+
+function ProjectSettingsPage() {
+  useInternalPageAppearanceBridge()
+  const preferredEditor = useProjectGitPreferredEditor()
+  const payload = React.useMemo(readProjectSettingsPagePayload, [])
+  const initialSection = payload?.section && PROJECT_SETTINGS_SECTION_IDS.includes(payload.section)
+    ? payload.section
+    : 'environment'
+  const [activeSection, setActiveSection] = React.useState<ProjectSettingsSectionId>(initialSection)
+  const [settings, setSettings] = React.useState<ProjectSettingsState>(() => structuredClone(EMPTY_PROJECT_SETTINGS))
+  const [snapshot, setSnapshot] = React.useState<ProjectSettingsSnapshot | null>(null)
+  const [baseRefOptions, setBaseRefOptions] = React.useState<string[]>([])
+  const [error, setError] = React.useState<string | null>(null)
+  const projectName = payload?.projectLabel || payload?.projectPath.split('/').filter(Boolean).pop() || 'Project'
+  const sharedFilename = snapshot?.shared.path.split(/[\\/]/).filter(Boolean).pop() || 'settings.toml'
+
+  const loadSnapshot = React.useCallback(async () => {
+    if (!payload) return
+    const response = await window.browserShell.projectSettings.get({ projectPath: payload.projectPath })
+    if (!response.success) {
+      setError(response.error)
+      return
+    }
+    setSnapshot(response.snapshot)
+    setSettings(response.snapshot.effective)
+    setError(response.snapshot.diagnostics.map((diagnostic) => diagnostic.message).join('\n') || null)
+  }, [payload])
+
+  React.useEffect(() => {
+    void loadSnapshot()
+    if (!payload) return undefined
+    return window.browserShell.projectSettings.onChanged((event) => {
+      if (event.projectPath !== payload.projectPath && event.projectPath !== snapshot?.projectPath) return
+      void loadSnapshot()
+    })
+  }, [loadSnapshot, payload, snapshot?.projectPath])
+
+  React.useEffect(() => {
+    if (!payload) return undefined
+    let cancelled = false
+    void window.browserShell.projectGit.status({ projectPath: payload.projectPath }).then((response) => {
+      if (!cancelled && response.success) {
+        setBaseRefOptions(response.branches.map((branch) => branch.name))
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [payload])
+
+  React.useEffect(() => {
+    document.title = 'Project Settings'
+    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]')
+    if (description) description.content = projectName
+  }, [projectName])
+
+  if (!payload) {
+    return <main className="project-settings__invalid">No project was provided for this settings page.</main>
+  }
+
+  const updateSettings = (updater: SettingsUpdater) => {
+    setSettings((previous) => {
+      const next = updater(previous)
+      void window.browserShell.projectSettings.updateLocal({
+        projectPath: payload.projectPath,
+        settings: next,
+      }).then((response) => {
+        if (!response.success) {
+          setError(response.error)
+          void loadSnapshot()
+          return
+        }
+        setSnapshot(response.snapshot)
+        setSettings(response.snapshot.effective)
+        setError(response.snapshot.diagnostics.map((diagnostic) => diagnostic.message).join('\n') || null)
+      })
+      return next
+    })
+  }
+  const openSharedSettings = async (app: ProjectGitOpenFileExternalApp) => {
+    const response = await window.browserShell.projectSettings.openFile({
+      app,
+      layer: 'shared',
+      projectPath: payload.projectPath,
+    })
+    if (!response.success) setError(response.error)
+  }
+  return (
+    <main className="project-settings">
+      <section className="project-settings__content">
+        <div className="project-settings__content-inner">
+          <header className="project-settings__page-header" title={payload.projectPath}>
+            <div className="project-settings__title-row">
+              <div>
+                <h1>{projectName} settings</h1>
+                <p>Editing local overrides. Shared repository values are inherited from <code>.radius/settings.toml</code>.</p>
+              </div>
+              <div className="project-settings__header-actions">
+                <OpenSharedSettingsButton
+                  availableApps={snapshot?.availableOpenFileApps ?? ['system']}
+                  filename={sharedFilename}
+                  onOpen={openSharedSettings}
+                  preferredEditor={preferredEditor}
+                />
+                {snapshot?.local.exists ? (
+                  <button
+                    className="project-settings__button"
+                    type="button"
+                    onClick={() => void window.browserShell.projectSettings.resetLocal({
+                      expectedRevision: snapshot.revision,
+                      projectPath: payload.projectPath,
+                    }).then((response) => {
+                      if (response.success) {
+                        setSnapshot(response.snapshot)
+                        setSettings(response.snapshot.effective)
+                      } else {
+                        setError(response.error)
+                      }
+                    })}
+                  >
+                    Reset local overrides
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <nav aria-label="Project settings">
+              {NAV_ITEMS.map((item) => (
+                <button
+                  aria-current={activeSection === item.id ? 'page' : undefined}
+                  id={`project-settings-tab-${item.id}`}
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          </header>
+          {error ? <div className="project-settings__error" role="alert">{error}</div> : null}
+          <section
+            aria-labelledby={`project-settings-tab-${activeSection}`}
+            className="project-settings__panel"
+          >
+            {activeSection === 'environment' && <EnvironmentSection settings={settings} updateSettings={updateSettings} />}
+            {activeSection === 'git' && (
+              <GitSection
+                baseRefOptions={baseRefOptions}
+                settings={settings}
+                updateSettings={updateSettings}
+              />
+            )}
+            {activeSection === 'scripts' && <ScriptsSection settings={settings} updateSettings={updateSettings} />}
+          </section>
+        </div>
+      </section>
+    </main>
+  )
+}
+
+const rootElement = document.getElementById('app')
+if (!rootElement) throw new Error('Missing project settings app root')
+createRoot(rootElement).render(
+  <SentryErrorBoundary boundaryName="project-settings-internal-page">
+    <ProjectSettingsPage />
+  </SentryErrorBoundary>,
+)

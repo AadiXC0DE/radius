@@ -20,7 +20,7 @@ export {
   switchDiaProfilesForLiveRefresh,
 } from './profile-extractor.js'
 export {
-  toSolDiscoverBrowserImportsResult,
-  toSolDiscoveredBrowserImportProfile,
-  toSolImportBrowserProfileInput,
-} from './sol-compat.js'
+  toRadiusDiscoverBrowserImportsResult,
+  toRadiusDiscoveredBrowserImportProfile,
+  toRadiusImportBrowserProfileInput,
+} from './radius-compat.js'

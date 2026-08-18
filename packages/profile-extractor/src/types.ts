@@ -19,7 +19,7 @@ export type ProfileExtractorSurface =
   | 'diaPinnedTabs'
   | 'extensions'
 
-export type SolBrowserImportSurface =
+export type RadiusBrowserImportSurface =
   | 'tabs'
   | 'tabGroups'
   | 'bookmarks'
@@ -34,7 +34,7 @@ export type SolBrowserImportSurface =
   | 'downloadHistory'
   | 'extensions'
 
-export type SolBrowserProfileImportStores = {
+export type RadiusBrowserProfileImportStores = {
   tabs?: boolean
   tabGroups?: boolean
   history?: boolean
@@ -104,14 +104,14 @@ export type BrowserDiscoveryResult = {
   warnings: ProfileExtractorWarning[]
 }
 
-export type SolImportAvailability = {
-  surface: SolBrowserImportSurface
+export type RadiusImportAvailability = {
+  surface: RadiusBrowserImportSurface
   available: boolean
   requiresUserConsent?: boolean
   warning?: string
 }
 
-export type SolDiscoveredBrowserImportProfile = {
+export type RadiusDiscoveredBrowserImportProfile = {
   id: string
   browser: ExtractableBrowser
   browserName: string
@@ -123,17 +123,17 @@ export type SolDiscoveredBrowserImportProfile = {
   workspaceName?: string
   isWorkspaceProfile?: boolean
   pendingImportedTabsSnapshot?: ExtractedTabsSnapshot
-  supportedSurfaces: SolBrowserImportSurface[]
-  availability: SolImportAvailability[]
+  supportedSurfaces: RadiusBrowserImportSurface[]
+  availability: RadiusImportAvailability[]
   warnings: string[]
 }
 
-export type SolDiscoverBrowserImportsResult = {
-  profiles: SolDiscoveredBrowserImportProfile[]
+export type RadiusDiscoverBrowserImportsResult = {
+  profiles: RadiusDiscoveredBrowserImportProfile[]
   warnings: string[]
 }
 
-export type SolImportBrowserProfileInput = {
+export type RadiusImportBrowserProfileInput = {
   name?: string
   avatar?: string
   sourceBrowser: ExtractableBrowser
@@ -142,7 +142,7 @@ export type SolImportBrowserProfileInput = {
   sourceProfileName?: string
   sourceWorkspaceId?: string
   sourceWorkspaceName?: string
-  importOptions?: SolBrowserProfileImportStores
+  importOptions?: RadiusBrowserProfileImportStores
   pendingImportedTabsSnapshot?: ExtractedTabsSnapshot
 }
 

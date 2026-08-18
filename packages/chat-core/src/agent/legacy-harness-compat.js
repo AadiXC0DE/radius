@@ -6,7 +6,7 @@
  * tool NAMES each harness happened to use. Journaled transcripts written in
  * that era carry no kind, so the names can't be deleted — but they live only
  * here, applied at the hydration chokepoint
- * (`projectCanonicalSolEventToAgentEvents`) and as the trailing fallback in
+ * (`projectCanonicalRadiusEventToAgentEvents`) and as the trailing fallback in
  * kind-first helpers. Live normalizers declare kinds directly; nothing new
  * may be added to these tables.
  *

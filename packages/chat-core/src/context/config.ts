@@ -39,8 +39,8 @@ export const DEFAULT_TOKEN_LIMITS: Record<string, number> = {
   'zai-glm-4.7': 128_000,
   'cerebras-glm-4.7': 128_000,
   // ChatGPT Codex models via Pi
-  'gpt-5.6-sol': 272_000,
-  'openai-codex/gpt-5.6-sol': 272_000,
+  'gpt-5.6-radius': 272_000,
+  'openai-codex/gpt-5.6-radius': 272_000,
   'gpt-5.6-luna': 272_000,
   'openai-codex/gpt-5.6-luna': 272_000,
   'gpt-5.6-terra': 272_000,

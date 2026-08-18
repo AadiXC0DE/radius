@@ -7,9 +7,9 @@
     "profile-extractor": "./dist/cli.js"
   },
   "scripts": {
-    "build": "pnpm -C ../../sol exec tsc -p ../packages/profile-extractor/tsconfig.json",
-    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/profile-extractor/tsconfig.json",
-    "test": "pnpm -C ../../sol exec tsx --test ../packages/profile-extractor/test/*.test.ts",
+    "build": "pnpm -C ../../radius exec tsc -p ../packages/profile-extractor/tsconfig.json",
+    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/profile-extractor/tsconfig.json",
+    "test": "pnpm -C ../../radius exec tsx --test ../packages/profile-extractor/test/*.test.ts",
     "extract": "pnpm run build && node ./dist/cli.js extract",
     "discover": "pnpm run build && node ./dist/cli.js discover"
   },

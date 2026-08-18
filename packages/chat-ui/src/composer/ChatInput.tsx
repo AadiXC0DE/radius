@@ -97,8 +97,6 @@ function getProviderIcon(provider: string) {
       return <OpenAI className="size-3.5" />
     case 'Radius Agent':
     case 'Radius':
-    case 'Sol Agent':
-    case 'Sol':
       return <Radius className="size-4" />
     case 'Z.AI':
       return <ZLM className="size-3.5" />

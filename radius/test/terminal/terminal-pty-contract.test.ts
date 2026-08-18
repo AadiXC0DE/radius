@@ -1,0 +1,317 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import {
+  TerminalCommandOscTracker,
+  TerminalCwdOscTracker,
+  TerminalProjectScriptOscTracker,
+  TerminalTitleOscTracker,
+} from '../../src/main/lib/terminal/terminal-cwd-integration.ts'
+
+const servicePath = join(
+  import.meta.dirname,
+  '../../src/main/lib/terminal/terminal-service.ts',
+)
+const sessionPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/terminal/terminal-session.ts',
+)
+const ipcPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/terminal/terminal-ipc.ts',
+)
+const preloadPath = join(
+  import.meta.dirname,
+  '../../src/preload/lib/browser-shell.ts',
+)
+const cwdIntegrationPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/terminal/terminal-cwd-integration.ts',
+)
+const contractsPath = join(
+  import.meta.dirname,
+  '../../src/shared/terminal/contracts.ts',
+)
+const shortcutsPath = join(
+  import.meta.dirname,
+  '../../src/shared/shortcuts/contracts.ts',
+)
+
+test('terminal service uses node-pty instead of child_process pipes', async () => {
+  const source = await readFile(servicePath, 'utf8')
+  const sessionSource = await readFile(sessionPath, 'utf8')
+
+  assert.match(
+    sessionSource,
+    /from 'node-pty'/,
+    'terminal session should spawn a real pseudo-terminal',
+  )
+  assert.match(
+    sessionSource,
+    /spawnPty\(/,
+    'terminal session should create sessions with node-pty spawn',
+  )
+  assert.match(
+    source,
+    /new BrowserShellTerminalSession/,
+    'terminal service should route session creation through the session abstraction',
+  )
+  assert.doesNotMatch(
+    `${source}\n${sessionSource}`,
+    /node:child_process|ChildProcess|stdio: \['pipe', 'pipe', 'pipe'\]/,
+    'terminal implementation must not use piped child_process output',
+  )
+})
+
+test('terminal service list tolerates null IPC payloads', async () => {
+  const source = await readFile(servicePath, 'utf8')
+  const listMethod = source.match(
+    /list\(request: BrowserShellTerminalListRequest \| null = \{\}\): BrowserShellTerminalSnapshot\[\] \{[\s\S]*?\n\s{2}\}/,
+  )?.[0] ?? ''
+
+  assert.match(
+    listMethod,
+    /list\(request: BrowserShellTerminalListRequest \| null = \{\}\)/,
+    'terminal list should accept null because Electron IPC can deliver missing optional args as null',
+  )
+  assert.match(
+    listMethod,
+    /const filters = request \?\? \{\}/,
+    'terminal list should normalize null payloads before reading filter fields',
+  )
+  assert.doesNotMatch(
+    listMethod,
+    /request\.conversationId/,
+    'terminal list must not read optional filters directly from a possibly-null request',
+  )
+})
+
+test('terminal contracts expose raw data and replay state', async () => {
+  const source = await readFile(contractsPath, 'utf8')
+  const sessionSource = await readFile(sessionPath, 'utf8')
+  const ipcSource = await readFile(ipcPath, 'utf8')
+  const preloadSource = await readFile(preloadPath, 'utf8')
+
+  assert.match(
+    source,
+    /terminalDataChannel/,
+    'terminal output channel should be raw PTY data',
+  )
+  assert.match(
+    sessionSource,
+    /webContents\.getAllWebContents\(\)[\s\S]*target\.send\(channel, payload\)/,
+    'terminal output must broadcast to contentview webContents, not only BrowserWindow renderers, so fullscreen terminal pages receive live PTY data',
+  )
+  assert.match(
+    sessionSource,
+    /terminalEventSubscribers[\s\S]*for \(const target of subscribers\) targets\.add\(target\)[\s\S]*target\.send\(channel, payload\)/,
+    'terminal output should include explicit contentview subscribers when native guest webContents are not reachable through window broadcasts',
+  )
+  assert.match(
+    sessionSource,
+    /export function subscribeTerminalEvent\(channel: string, target: WebContents\): void/,
+    'terminal sessions should expose explicit subscription registration for contentview terminal renderers',
+  )
+  assert.match(
+    source,
+    /TERMINAL_EVENT_SUBSCRIBE_CHANNEL[\s\S]*TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL/,
+    'terminal contracts should expose renderer event subscription channels',
+  )
+  assert.match(
+    ipcSource,
+    /TERMINAL_EVENT_SUBSCRIBE_CHANNEL[\s\S]*subscribeTerminalEvent\(request\.channel, event\.sender\)/,
+    'terminal IPC should register the subscribing renderer webContents as a direct event target',
+  )
+  assert.match(
+    preloadSource,
+    /retainTerminalEventSubscription[\s\S]*ipcRenderer\.send\(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, \{ channel \}\)[\s\S]*onData:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
+    'preload terminal onData should retain a direct main-process event subscription while listeners are attached',
+  )
+  assert.match(
+    preloadSource,
+    /onState:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
+    'preload terminal onState should retain a direct main-process event subscription while listeners are attached',
+  )
+  assert.match(
+    source,
+    /BrowserShellTerminalDataEvent[\s\S]*data: string/,
+    'terminal data events should carry raw data chunks',
+  )
+  assert.match(
+    source,
+    /interface BrowserShellTerminalApi[\s\S]*start:[\s\S]*write:[\s\S]*resize:[\s\S]*stop:[\s\S]*list:[\s\S]*onData:[\s\S]*onState:/,
+    'shared contracts should expose one preload terminal API interface',
+  )
+  assert.match(
+    source,
+    /success: true; snapshot: BrowserShellTerminalSnapshot; replayData: string/,
+    'start should return replayData for reattaching to an existing PTY',
+  )
+  assert.match(
+    source,
+    /terminalInstanceId\?: string/,
+    'start should accept an optional terminal instance id for multiple PTYs in one project',
+  )
+  assert.match(
+    source,
+    /terminalInstanceId: string/,
+    'snapshots should report the terminal instance id they belong to',
+  )
+  assert.match(
+    source,
+    /commandRunning: boolean/,
+    'snapshots should report whether the foreground shell command is active',
+  )
+  assert.doesNotMatch(
+    source,
+    /BrowserShellTerminalOutputEntry|outputTail|echo\?:/,
+    'terminal contracts should not expose the old React log or echo semantics',
+  )
+})
+
+test('terminal session tracks shell cwd from OSC 7 state reports', async () => {
+  const source = await readFile(sessionPath, 'utf8')
+  const cwdIntegrationSource = await readFile(cwdIntegrationPath, 'utf8')
+
+  assert.match(
+    source,
+    /createCwdIntegrationCommand/,
+    'terminal session should install shell integration for cwd reporting',
+  )
+  assert.match(
+    cwdIntegrationSource,
+    /CWD_OSC_PATTERN/,
+    'terminal session should parse OSC 7 cwd reports from PTY data',
+  )
+  assert.match(
+    cwdIntegrationSource,
+    /radius-command:start[\s\S]*radius-command:end/,
+    'terminal shell integration should emit command start/end markers',
+  )
+  const cwdReports: string[] = []
+  const tracker = new TerminalCwdOscTracker()
+  tracker.consume('\x1b]7;file://localhost/Users/example/project\x07', (cwd) => cwdReports.push(cwd))
+  tracker.consume('\x1b]7;file://localhost/Users/example/split', (cwd) => cwdReports.push(cwd))
+  tracker.consume('/nested\x07', (cwd) => cwdReports.push(cwd))
+  assert.deepEqual(cwdReports, [
+    '/Users/example/project',
+    '/Users/example/split/nested',
+  ])
+  assert.match(
+    source,
+    /this\.snapshot\.cwd = cwd[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
+    'cwd changes should update the snapshot and broadcast terminal state',
+  )
+  assert.match(
+    cwdIntegrationSource,
+    /TerminalStartupIntegrationOutputFilter/,
+    'cwd shell integration setup should be hidden from visible terminal output',
+  )
+  assert.match(
+    source,
+    /removeSetupOutput\(dataWithoutProjectScriptOsc\)/,
+    'startup integration output should be filtered before replay and broadcast',
+  )
+})
+
+test('terminal session tracks active foreground commands from shell integration markers', async () => {
+  const source = await readFile(sessionPath, 'utf8')
+  const cwdIntegrationSource = await readFile(cwdIntegrationPath, 'utf8')
+
+  assert.match(
+    cwdIntegrationSource,
+    /TerminalCommandOscTracker/,
+    'terminal shell integration should expose a command marker tracker',
+  )
+  assert.match(
+    source,
+    /commandOscTracker\.consume\(data[\s\S]*setCommandRunning\(running, commandName\)/,
+    'terminal session should update commandRunning from shell integration data',
+  )
+  assert.match(
+    source,
+    /private setCommandRunning\(commandRunning: boolean, commandName: string \| null[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
+    'commandRunning changes should broadcast terminal state snapshots',
+  )
+
+  const commandStates: boolean[] = []
+  const tracker = new TerminalCommandOscTracker()
+  assert.equal(
+    tracker.consume('before \x1b]777;radius-command:start\x07after', (running) => commandStates.push(running)),
+    'before after',
+  )
+  assert.equal(
+    tracker.consume(' split \x1b]777;radius-command:e', (running) => commandStates.push(running)),
+    ' split ',
+  )
+  assert.equal(
+    tracker.consume('nd\x07 done', (running) => commandStates.push(running)),
+    ' done',
+  )
+  assert.deepEqual(commandStates, [true, false])
+})
+
+test('terminal session tracks the foreground command name and OSC title', async () => {
+  const source = await readFile(sessionPath, 'utf8')
+
+  assert.match(
+    source,
+    /titleOscTracker\.consume\(dataWithoutProjectScriptOsc[\s\S]*updateTitle\(title\)/,
+    'terminal session should track OSC 0/2 titles from PTY data',
+  )
+  assert.match(
+    source,
+    /this\.snapshot\.title = title[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
+    'title changes should update the snapshot and broadcast terminal state',
+  )
+
+  const commands: Array<[boolean, string | null]> = []
+  const commandTracker = new TerminalCommandOscTracker()
+  assert.equal(
+    commandTracker.consume(
+      '\x1b]777;radius-command:start;claude\x07run',
+      (running, commandName) => commands.push([running, commandName]),
+    ),
+    'run',
+  )
+  assert.equal(
+    commandTracker.consume(
+      '\x1b]777;radius-command:end\x07',
+      (running, commandName) => commands.push([running, commandName]),
+    ),
+    '',
+  )
+  assert.deepEqual(commands, [[true, 'claude'], [false, null]])
+
+  const titles: string[] = []
+  const titleTracker = new TerminalTitleOscTracker()
+  titleTracker.consume('\x1b]0;✳ Fix logout issue\x07', (title) => titles.push(title))
+  titleTracker.consume('\x1b]2;split ti', (title) => titles.push(title))
+  titleTracker.consume('tle\x1b\\', (title) => titles.push(title))
+  assert.deepEqual(titles, ['✳ Fix logout issue', 'split title'])
+})
+
+test('terminal toggle shortcut is registered', async () => {
+  const source = await readFile(shortcutsPath, 'utf8')
+
+  assert.match(source, /'terminal\.toggle'/)
+  assert.match(source, /accelerator: 'Control\+`'/)
+})
+
+test('project script completion markers are stripped and survive split chunks', () => {
+  const completions: Array<[string, number]> = []
+  const tracker = new TerminalProjectScriptOscTracker()
+  assert.equal(
+    tracker.consume('setup output\n\x1b]777;radius-project-script:run-123:', (id, code) => {
+      completions.push([id, code])
+    }),
+    'setup output\n',
+  )
+  assert.equal(
+    tracker.consume('17\x07prompt', (id, code) => completions.push([id, code])),
+    'prompt',
+  )
+  assert.deepEqual(completions, [['run-123', 17]])
+})

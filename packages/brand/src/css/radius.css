@@ -1,0 +1,14 @@
+:root,
+[data-brand="radius"] {
+  --radius-font-sans: system-ui;
+  --radius-browser-brand-accent: var(--radius-color-sky);
+  --radius-browser-brand-accent-soft: var(--radius-accent-soft);
+  --radius-browser-brand-accent-contrast: var(--radius-color-white);
+}
+
+:root.dark,
+.dark [data-brand="radius"] {
+  --radius-browser-brand-accent: color-mix(in srgb, var(--radius-color-sky) 82%, var(--radius-color-white));
+  --radius-browser-brand-accent-soft: rgb(var(--radius-color-sky-rgb) / 0.18);
+  --radius-browser-brand-accent-contrast: var(--radius-color-white);
+}

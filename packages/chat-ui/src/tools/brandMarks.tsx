@@ -24,7 +24,7 @@ const BRAND_MARKS: Record<string, BrandMarkComponent> = {
   claude: Claude,
   cursor: Cursor,
   openai: OpenAI,
-  sol: Radius,
+  radius: Radius,
   zlm: ZLM,
 }
 

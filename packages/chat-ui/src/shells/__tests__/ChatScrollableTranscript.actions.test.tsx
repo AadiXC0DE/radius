@@ -180,7 +180,7 @@ function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRun
 }
 
 function assistantRunWithFailedWrite(key: string, turnIndex: number): AgentRunEntry {
-  const filePath = '/Users/test/.sol/worktrees/example/inspector-monorepo/test.md'
+  const filePath = '/Users/test/.radius/worktrees/example/inspector-monorepo/test.md'
   return {
     key,
     turnIndex,
@@ -296,7 +296,7 @@ function assistantRunWithPiEditFileList(key: string, turnIndex: number, fileCoun
 }
 
 function assistantRunWithTrailingWorktreeDiff(key: string, turnIndex: number): AgentRunEntry {
-  const projectPath = '/Users/test/.sol/worktrees/example/inspector-monorepo'
+  const projectPath = '/Users/test/.radius/worktrees/example/inspector-monorepo'
   const absoluteFilePath = `${projectPath}/test.md`
   return {
     key,

@@ -13,16 +13,16 @@ overrides:
 
 patchedDependencies:
   '@earendil-works/pi-ai@0.79.1':
-    hash: d289f5da24bf6d1af9d3a3ce07e45f8c6a42bf24ca4486d3098c72bb3bd8f20f
+    hash: f811d4b0f1e34413abf389dd35df62873e456c84a3de2f8ccc08f2c7e3b85536
     path: patches/@earendil-works__pi-ai@0.79.1.patch
   '@earendil-works/pi-coding-agent@0.79.1':
-    hash: 7bd83d126417acce3a30ac0cd9d020a9f20afc0825984884afeaeca9f6df8644
+    hash: 9cb58a8f18a95cd73359f6237fe4c81c3d622330ac153e2256d117c9c0309bc2
     path: patches/@earendil-works__pi-coding-agent@0.79.1.patch
   signal-exit@3.0.7:
-    hash: 4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44
+    hash: 1ba35f78cc4e9964cd6d9170247b25bf6535c71f4146182fa816a53911498267
     path: patches/signal-exit@3.0.7.patch
   signal-exit@4.1.0:
-    hash: b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345
+    hash: c40a238085fc53bcebc9a727e87051e0f07d807ded20f9b6c357725c2b8ce463
     path: patches/signal-exit@4.1.0.patch
 
 importers:
@@ -173,6 +173,21 @@ importers:
         specifier: ^22.15.0
         version: 22.19.13
 
+  packages/radius-cli:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.19.13
+      esbuild:
+        specifier: ^0.27.7
+        version: 0.27.7
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
   packages/shell-ui:
     dependencies:
       react:
@@ -188,21 +203,6 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
-
-  packages/sol-cli:
-    devDependencies:
-      '@types/node':
-        specifier: ^22.15.0
-        version: 22.19.13
-      esbuild:
-        specifier: ^0.27.7
-        version: 0.27.7
-      tsx:
-        specifier: ^4.21.0
-        version: 4.21.0
-      typescript:
-        specifier: ^6.0.2
-        version: 6.0.3
 
   packages/ui:
     dependencies:
@@ -455,123 +455,7 @@ importers:
         specifier: ^4.0.18
         version: 4.0.18(@opentelemetry/api@1.9.0)(@types/node@25.6.0)(jiti@2.7.0)(jsdom@29.1.1)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0)
 
-  release-kit:
-    dependencies:
-      '@inspector/logger':
-        specifier: workspace:*
-        version: link:../packages/logger
-      '@sandbox-technologies/release-kit':
-        specifier: workspace:*
-        version: link:packages/cli
-      '@types/mdx':
-        specifier: ^2.0.13
-        version: 2.0.13
-      '@upstash/redis':
-        specifier: ^1.35.8
-        version: 1.36.2
-      '@workos-inc/authkit-nextjs':
-        specifier: ^2.15.0
-        version: 2.15.0(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
-      '@workos-inc/node':
-        specifier: ^8.6.0
-        version: 8.6.0
-      drizzle-orm:
-        specifier: ^0.45.2
-        version: 0.45.2(@cloudflare/workers-types@4.20260304.0)(@electric-sql/pglite@0.4.5)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@upstash/redis@1.36.2)(better-sqlite3@12.9.0)(postgres@3.4.9)
-      fumadocs-core:
-        specifier: ^16.8.12
-        version: 16.8.12(@mdx-js/mdx@3.1.1)(@tanstack/react-router@1.163.3(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.15)(flexsearch@0.8.212)(lucide-react@0.568.0(react@19.2.6))(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76)
-      fumadocs-mdx:
-        specifier: ^15.0.7
-        version: 15.0.7(@types/mdast@4.0.4)(@types/mdx@2.0.13)(@types/react@19.2.15)(fumadocs-core@16.8.12(@mdx-js/mdx@3.1.1)(@tanstack/react-router@1.163.3(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.15)(flexsearch@0.8.212)(lucide-react@0.568.0(react@19.2.6))(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76))(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react@19.2.6)(vite@7.3.2(@types/node@20.19.33)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.4))
-      libnpmpublish:
-        specifier: ^11.2.0
-        version: 11.2.0
-      lucide-react:
-        specifier: ^0.568.0
-        version: 0.568.0(react@19.2.6)
-      next:
-        specifier: 16.3.0
-        version: 16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
-      postgres:
-        specifier: ^3.4.9
-        version: 3.4.9
-      react:
-        specifier: 19.2.6
-        version: 19.2.6
-      react-dom:
-        specifier: 19.2.6
-        version: 19.2.6(react@19.2.6)
-      recharts:
-        specifier: ^3.7.0
-        version: 3.7.0(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react-is@18.3.1)(react@19.2.6)(redux@5.0.1)
-      ssri:
-        specifier: ^13.0.1
-        version: 13.0.1
-      stripe:
-        specifier: ^19.3.1
-        version: 19.3.1(@types/node@20.19.33)
-      tar:
-        specifier: ^7.5.9
-        version: 7.5.9
-      yaml:
-        specifier: ^2.8.4
-        version: 2.8.4
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: ^0.4.5
-        version: 0.4.5
-      '@types/node':
-        specifier: ^20
-        version: 20.19.33
-      '@types/react':
-        specifier: ^19
-        version: 19.2.15
-      '@types/react-dom':
-        specifier: ^19
-        version: 19.2.3(@types/react@19.2.15)
-      drizzle-kit:
-        specifier: ^0.31.10
-        version: 0.31.10
-      eslint:
-        specifier: 9.39.4
-        version: 9.39.4(jiti@2.7.0)
-      eslint-config-next:
-        specifier: 16.3.0
-        version: 16.3.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)
-      tsx:
-        specifier: ^4.21.0
-        version: 4.21.0
-      typescript:
-        specifier: ^5
-        version: 5.9.3
-
-  release-kit/packages/cli:
-    dependencies:
-      '@inquirer/core':
-        specifier: ^10.3.2
-        version: 10.3.2(@types/node@22.19.13)
-      '@inquirer/prompts':
-        specifier: ^7.10.1
-        version: 7.10.1(@types/node@22.19.13)
-      app-builder-bin:
-        specifier: 5.0.0-alpha.12
-        version: 5.0.0-alpha.12
-      yaml:
-        specifier: ^2.8.4
-        version: 2.9.0
-    devDependencies:
-      '@types/node':
-        specifier: ^22.15.0
-        version: 22.19.13
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: ^4.0.18
-        version: 4.0.18(@opentelemetry/api@1.9.0)(@types/node@22.19.13)(jiti@2.7.0)(jsdom@29.1.1)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0)
-
-  sol:
+  radius:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.219
@@ -596,10 +480,10 @@ importers:
         version: 0.0.3
       '@earendil-works/pi-ai':
         specifier: 0.79.1
-        version: 0.79.1(patch_hash=d289f5da24bf6d1af9d3a3ce07e45f8c6a42bf24ca4486d3098c72bb3bd8f20f)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
+        version: 0.79.1(patch_hash=f811d4b0f1e34413abf389dd35df62873e456c84a3de2f8ccc08f2c7e3b85536)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
       '@earendil-works/pi-coding-agent':
         specifier: 0.79.1
-        version: 0.79.1(patch_hash=7bd83d126417acce3a30ac0cd9d020a9f20afc0825984884afeaeca9f6df8644)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
+        version: 0.79.1(patch_hash=9cb58a8f18a95cd73359f6237fe4c81c3d622330ac153e2256d117c9c0309bc2)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
       '@inspector/brand':
         specifier: workspace:*
         version: link:../packages/brand
@@ -790,9 +674,9 @@ importers:
       '@sandbox-technologies/electron':
         specifier: 43.0.0-sandbox.1.0.4
         version: 43.0.0-sandbox.1.0.4
-      '@sandbox-technologies/sol-cli':
+      '@sandbox-technologies/radius-cli':
         specifier: workspace:0.1.62
-        version: link:../packages/sol-cli
+        version: link:../packages/radius-cli
       '@sentry/cli':
         specifier: 2.58.5
         version: 2.58.5(encoding@0.1.13)
@@ -875,6 +759,122 @@ importers:
       '@img/sharp-libvips-darwin-x64':
         specifier: 1.2.4
         version: 1.2.4
+
+  release-kit:
+    dependencies:
+      '@inspector/logger':
+        specifier: workspace:*
+        version: link:../packages/logger
+      '@sandbox-technologies/release-kit':
+        specifier: workspace:*
+        version: link:packages/cli
+      '@types/mdx':
+        specifier: ^2.0.13
+        version: 2.0.13
+      '@upstash/redis':
+        specifier: ^1.35.8
+        version: 1.36.2
+      '@workos-inc/authkit-nextjs':
+        specifier: ^2.15.0
+        version: 2.15.0(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      '@workos-inc/node':
+        specifier: ^8.6.0
+        version: 8.6.0
+      drizzle-orm:
+        specifier: ^0.45.2
+        version: 0.45.2(@cloudflare/workers-types@4.20260304.0)(@electric-sql/pglite@0.4.5)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@upstash/redis@1.36.2)(better-sqlite3@12.9.0)(postgres@3.4.9)
+      fumadocs-core:
+        specifier: ^16.8.12
+        version: 16.8.12(@mdx-js/mdx@3.1.1)(@tanstack/react-router@1.163.3(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.15)(flexsearch@0.8.212)(lucide-react@0.568.0(react@19.2.6))(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76)
+      fumadocs-mdx:
+        specifier: ^15.0.7
+        version: 15.0.7(@types/mdast@4.0.4)(@types/mdx@2.0.13)(@types/react@19.2.15)(fumadocs-core@16.8.12(@mdx-js/mdx@3.1.1)(@tanstack/react-router@1.163.3(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.15)(flexsearch@0.8.212)(lucide-react@0.568.0(react@19.2.6))(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76))(next@16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react@19.2.6)(vite@7.3.2(@types/node@20.19.33)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.4))
+      libnpmpublish:
+        specifier: ^11.2.0
+        version: 11.2.0
+      lucide-react:
+        specifier: ^0.568.0
+        version: 0.568.0(react@19.2.6)
+      next:
+        specifier: 16.3.0
+        version: 16.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.58.2)(@types/node@20.19.33)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      postgres:
+        specifier: ^3.4.9
+        version: 3.4.9
+      react:
+        specifier: 19.2.6
+        version: 19.2.6
+      react-dom:
+        specifier: 19.2.6
+        version: 19.2.6(react@19.2.6)
+      recharts:
+        specifier: ^3.7.0
+        version: 3.7.0(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react-is@18.3.1)(react@19.2.6)(redux@5.0.1)
+      ssri:
+        specifier: ^13.0.1
+        version: 13.0.1
+      stripe:
+        specifier: ^19.3.1
+        version: 19.3.1(@types/node@20.19.33)
+      tar:
+        specifier: ^7.5.9
+        version: 7.5.9
+      yaml:
+        specifier: ^2.8.4
+        version: 2.8.4
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.4.5
+        version: 0.4.5
+      '@types/node':
+        specifier: ^20
+        version: 20.19.33
+      '@types/react':
+        specifier: ^19
+        version: 19.2.15
+      '@types/react-dom':
+        specifier: ^19
+        version: 19.2.3(@types/react@19.2.15)
+      drizzle-kit:
+        specifier: ^0.31.10
+        version: 0.31.10
+      eslint:
+        specifier: 9.39.4
+        version: 9.39.4(jiti@2.7.0)
+      eslint-config-next:
+        specifier: 16.3.0
+        version: 16.3.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
+  release-kit/packages/cli:
+    dependencies:
+      '@inquirer/core':
+        specifier: ^10.3.2
+        version: 10.3.2(@types/node@22.19.13)
+      '@inquirer/prompts':
+        specifier: ^7.10.1
+        version: 7.10.1(@types/node@22.19.13)
+      app-builder-bin:
+        specifier: 5.0.0-alpha.12
+        version: 5.0.0-alpha.12
+      yaml:
+        specifier: ^2.8.4
+        version: 2.9.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.19.13
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.18
+        version: 4.0.18(@opentelemetry/api@1.9.0)(@types/node@22.19.13)(jiti@2.7.0)(jsdom@29.1.1)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0)
 
   tools/agent-harness:
     dependencies:
@@ -1184,7 +1184,7 @@ packages:
     os: [win32]
 
   '@anthropic-ai/claude-agent-sdk@0.3.219':
-    resolution: {integrity: sha512-dJjzKxoyCQSEEEo9a0g3wBQprRMCpsqjmsNOZaGOWw+W+JHZsolDBhoYfoZ9BA8EdwgaJmbQUvhkAZjROUsBnQ==}
+    resolution: {integrity: sha512-dJjzKxoyCQSEEEo9a0g3wBQprRMCpsqjmsNOZaGOWw+W+JHZradiusDBhoYfoZ9BA8EdwgaJmbQUvhkAZjROUsBnQ==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
@@ -13499,7 +13499,7 @@ snapshots:
 
   '@earendil-works/pi-agent-core@0.79.1(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)':
     dependencies:
-      '@earendil-works/pi-ai': 0.79.1(patch_hash=d289f5da24bf6d1af9d3a3ce07e45f8c6a42bf24ca4486d3098c72bb3bd8f20f)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
+      '@earendil-works/pi-ai': 0.79.1(patch_hash=f811d4b0f1e34413abf389dd35df62873e456c84a3de2f8ccc08f2c7e3b85536)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
       ignore: 7.0.5
       typebox: 1.1.38
       yaml: 2.9.0
@@ -13511,7 +13511,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@0.79.1(patch_hash=d289f5da24bf6d1af9d3a3ce07e45f8c6a42bf24ca4486d3098c72bb3bd8f20f)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)':
+  '@earendil-works/pi-ai@0.79.1(patch_hash=f811d4b0f1e34413abf389dd35df62873e456c84a3de2f8ccc08f2c7e3b85536)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.91.1(zod@4.3.6)
       '@aws-sdk/client-bedrock-runtime': 3.1048.0
@@ -13531,10 +13531,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-coding-agent@0.79.1(patch_hash=7bd83d126417acce3a30ac0cd9d020a9f20afc0825984884afeaeca9f6df8644)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)':
+  '@earendil-works/pi-coding-agent@0.79.1(patch_hash=9cb58a8f18a95cd73359f6237fe4c81c3d622330ac153e2256d117c9c0309bc2)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)':
     dependencies:
       '@earendil-works/pi-agent-core': 0.79.1(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
-      '@earendil-works/pi-ai': 0.79.1(patch_hash=d289f5da24bf6d1af9d3a3ce07e45f8c6a42bf24ca4486d3098c72bb3bd8f20f)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
+      '@earendil-works/pi-ai': 0.79.1(patch_hash=f811d4b0f1e34413abf389dd35df62873e456c84a3de2f8ccc08f2c7e3b85536)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
       '@earendil-works/pi-tui': 0.79.1
       '@silvia-odwyer/photon-node': 0.3.4
       chalk: 5.6.2
@@ -14604,7 +14604,7 @@ snapshots:
       '@inquirer/type': 3.0.10(@types/node@22.19.13)
       cli-width: 4.1.0
       mute-stream: 2.0.0
-      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
+      signal-exit: 4.1.0(patch_hash=c40a238085fc53bcebc9a727e87051e0f07d807ded20f9b6c357725c2b8ce463)
       wrap-ansi: 6.2.0
       yoctocolors-cjs: 2.1.3
     optionalDependencies:
@@ -14617,7 +14617,7 @@ snapshots:
       '@inquirer/type': 3.0.10(@types/node@25.6.0)
       cli-width: 4.1.0
       mute-stream: 2.0.0
-      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
+      signal-exit: 4.1.0(patch_hash=c40a238085fc53bcebc9a727e87051e0f07d807ded20f9b6c357725c2b8ce463)
       wrap-ansi: 6.2.0
       yoctocolors-cjs: 2.1.3
     optionalDependencies:
@@ -20451,7 +20451,7 @@ snapshots:
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
       eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
-      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react: 7.37.5(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react-hooks: 7.0.1(eslint@9.39.4(jiti@2.7.0))
@@ -20471,7 +20471,7 @@ snapshots:
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
       eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
-      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react: 7.37.5(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react-hooks: 7.0.1(eslint@9.39.4(jiti@2.7.0))
@@ -20504,7 +20504,7 @@ snapshots:
       tinyglobby: 0.2.16
       unrs-resolver: 1.11.1
     optionalDependencies:
-      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
@@ -20518,7 +20518,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-plugin-import@2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0)):
+  eslint-plugin-import@2.32.0(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)):
     dependencies:
       '@rtsao/scc': 1.1.0
       array-includes: 3.1.9
@@ -20735,7 +20735,7 @@ snapshots:
       merge-stream: 2.0.0
       npm-run-path: 5.3.0
       onetime: 6.0.0
-      signal-exit: 3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44)
+      signal-exit: 3.0.7(patch_hash=1ba35f78cc4e9964cd6d9170247b25bf6535c71f4146182fa816a53911498267)
       strip-final-newline: 3.0.0
 
   execa@9.6.1:
@@ -20749,7 +20749,7 @@ snapshots:
       is-stream: 4.0.1
       npm-run-path: 6.0.0
       pretty-ms: 9.3.0
-      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
+      signal-exit: 4.1.0(patch_hash=c40a238085fc53bcebc9a727e87051e0f07d807ded20f9b6c357725c2b8ce463)
       strip-final-newline: 4.0.0
       yoctocolors: 2.1.2
 
@@ -20962,7 +20962,7 @@ snapshots:
   foreground-child@3.3.1:
     dependencies:
       cross-spawn: 7.0.6
-      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
+      signal-exit: 4.1.0(patch_hash=c40a238085fc53bcebc9a727e87051e0f07d807ded20f9b6c357725c2b8ce463)
 
   form-data@4.0.5:
     dependencies:
@@ -23871,7 +23871,7 @@ snapshots:
     dependencies:
       graceful-fs: 4.2.11
       retry: 0.12.0
-      signal-exit: 3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44)
+      signal-exit: 3.0.7(patch_hash=1ba35f78cc4e9964cd6d9170247b25bf6535c71f4146182fa816a53911498267)
 
   property-information@7.1.0: {}
 
@@ -24765,12 +24765,12 @@ snapshots:
   restore-cursor@3.1.0:
     dependencies:
       onetime: 5.1.2
-      signal-exit: 3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44)
+      signal-exit: 3.0.7(patch_hash=1ba35f78cc4e9964cd6d9170247b25bf6535c71f4146182fa816a53911498267)
 
   restore-cursor@5.1.0:
     dependencies:
       onetime: 7.0.0
-      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
+      signal-exit: 4.1.0(patch_hash=c40a238085fc53bcebc9a727e87051e0f07d807ded20f9b6c357725c2b8ce463)
 
   retry@0.12.0: {}
 
@@ -25126,9 +25126,9 @@ snapshots:
 
   siginfo@2.0.0: {}
 
-  signal-exit@3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44): {}
+  signal-exit@3.0.7(patch_hash=1ba35f78cc4e9964cd6d9170247b25bf6535c71f4146182fa816a53911498267): {}
 
-  signal-exit@4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345): {}
+  signal-exit@4.1.0(patch_hash=c40a238085fc53bcebc9a727e87051e0f07d807ded20f9b6c357725c2b8ce463): {}
 
   sigstore@4.1.1:
     dependencies:

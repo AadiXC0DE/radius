@@ -1,18 +1,18 @@
 import {
-  solBrandAssetLibrary,
-  solBrandIconAssets,
-  solBrandImageryReferenceAssets,
-  solBrandInActionReferenceAssets,
-  solBrandLogoAssets,
-  solBrandOrnamentAssets,
+  radiusBrandAssetLibrary,
+  radiusBrandIconAssets,
+  radiusBrandImageryReferenceAssets,
+  radiusBrandInActionReferenceAssets,
+  radiusBrandLogoAssets,
+  radiusBrandOrnamentAssets,
 } from "./assets";
 
-export const SOL_BRAND_FIGMA_URL =
+export const RADIUS_BRAND_FIGMA_URL =
   "https://www.figma.com/design/EXAMPLE_FIGMA_KEY_1/Sol-Browser?node-id=0-1&p=f&t=example";
 
-export const SOL_BRAND_SOURCE_DATE = "2026-05-21";
+export const RADIUS_BRAND_SOURCE_DATE = "2026-05-21";
 
-export const solBrandColors = {
+export const radiusBrandColors = {
   white: {
     name: "White",
     hex: "#FFFFFF",
@@ -71,9 +71,9 @@ export const solBrandColors = {
   },
 } as const;
 
-export type SolBrandColorName = keyof typeof solBrandColors;
+export type RadiusBrandColorName = keyof typeof radiusBrandColors;
 
-export const solBrandColorCombinations = [
+export const radiusBrandColorCombinations = [
   {
     name: "Cream / Deep Night",
     background: "cream",
@@ -128,7 +128,7 @@ export const solBrandColorCombinations = [
   },
 ] as const;
 
-export const solBrandTypography = {
+export const radiusBrandTypography = {
   families: {
     display: "Atelia",
     sans: "DM Sans",
@@ -185,11 +185,11 @@ export const solBrandTypography = {
   },
 } as const;
 
-export const solBrandLogos = {
+export const radiusBrandLogos = {
   logomark: {
     nodeId: "2:4082",
-    asset: solBrandLogoAssets.logomarkSvg.packagePath,
-    preview: solBrandLogoAssets.logomarkPng.packagePath,
+    asset: radiusBrandLogoAssets.logomarkSvg.packagePath,
+    preview: radiusBrandLogoAssets.logomarkPng.packagePath,
     minSizePx: 32,
     clearspace: "1x on all sides, where x is 50% of the logo width and height.",
     description:
@@ -197,7 +197,7 @@ export const solBrandLogos = {
   },
   secondaryLogo: {
     nodeId: "2:1845",
-    preview: solBrandLogoAssets.secondaryLogoPng.packagePath,
+    preview: radiusBrandLogoAssets.secondaryLogoPng.packagePath,
     minSizePx: 150,
     clearspace: "1x on all sides, where x is 50% of the center logomark size.",
     description:
@@ -205,8 +205,8 @@ export const solBrandLogos = {
   },
   secondaryDotLogo: {
     nodeId: "2:3184",
-    asset: solBrandLogoAssets.secondaryLogoDotSvg.packagePath,
-    preview: solBrandLogoAssets.secondaryLogoDotPng.packagePath,
+    asset: radiusBrandLogoAssets.secondaryLogoDotSvg.packagePath,
+    preview: radiusBrandLogoAssets.secondaryLogoDotPng.packagePath,
     minSizePx: 180,
     clearspace: "1x on all sides, where x is 50% of the center logomark size.",
     description:
@@ -214,8 +214,8 @@ export const solBrandLogos = {
   },
   wordmark: {
     nodeId: "2:1818",
-    asset: solBrandLogoAssets.wordmarkSvg.packagePath,
-    preview: solBrandLogoAssets.wordmarkPng.packagePath,
+    asset: radiusBrandLogoAssets.wordmarkSvg.packagePath,
+    preview: radiusBrandLogoAssets.wordmarkPng.packagePath,
     minSizePx: 24,
     clearspace: "1x on all sides, where x is 50% of the logomark inside the wordmark.",
     typography:
@@ -225,7 +225,7 @@ export const solBrandLogos = {
   },
 } as const;
 
-export const solBrandLogoColorways = [
+export const radiusBrandLogoColorways = [
   {
     name: "Primary dark on light",
     mark: "charcoal",
@@ -271,7 +271,7 @@ export const solBrandLogoColorways = [
   },
 ] as const;
 
-export const solBrandLogoLayouts = [
+export const radiusBrandLogoLayouts = [
   {
     name: "Logomark",
     asset: "logomark",
@@ -298,10 +298,10 @@ export const solBrandLogoLayouts = [
   },
 ] as const;
 
-export const solBrandLogoGuidance = {
+export const radiusBrandLogoGuidance = {
   preferredColor: "Use the primary dark mark on light surfaces. Use white on dark or earth-toned surfaces.",
-  colorways: solBrandLogoColorways,
-  layouts: solBrandLogoLayouts,
+  colorways: radiusBrandLogoColorways,
+  layouts: radiusBrandLogoLayouts,
   usageMatrix: [
     {
       asset: "logomark",
@@ -346,14 +346,14 @@ export const solBrandLogoGuidance = {
   ],
 } as const;
 
-export const solBrand = {
+export const radiusBrand = {
   name: "Radius Browser",
   source: {
-    url: SOL_BRAND_FIGMA_URL,
-    extractedAt: SOL_BRAND_SOURCE_DATE,
+    url: RADIUS_BRAND_FIGMA_URL,
+    extractedAt: RADIUS_BRAND_SOURCE_DATE,
     page: "Brand Book",
   },
-  colors: solBrandColors,
+  colors: radiusBrandColors,
   colorGuidance: {
     primaryAccent: "sky",
     defaultTextOnLight: "deepNight",
@@ -361,18 +361,18 @@ export const solBrand = {
     accessibility: "Text over brand colors must meet WCAG AAA contrast where practical.",
     summary:
       "Sky is the primary accent and should draw attention without overwhelming the layout. The palette moves from deep earth tones through sand and cream for flexible warm surfaces.",
-    combinations: solBrandColorCombinations,
+    combinations: radiusBrandColorCombinations,
   },
-  typography: solBrandTypography,
+  typography: radiusBrandTypography,
   icons: {
     appIcon: {
-      asset: solBrandIconAssets.appIconPng.packagePath,
+      asset: radiusBrandIconAssets.appIconPng.packagePath,
       sourceSizePx: 1024,
       generatedAppResources: [
-        "sol/resources/build/icons/sol-prod.icns",
-        "sol/resources/build/icons/sol-prod.png",
-        "sol/src/renderer/assets/brand/app-icon.png",
-        "sol/src/renderer/assets/brand/contentview-browser-logo.png",
+        "radius/resources/build/icons/radius-prod.icns",
+        "radius/resources/build/icons/radius-prod.png",
+        "radius/src/renderer/assets/brand/app-icon.png",
+        "radius/src/renderer/assets/brand/contentview-browser-logo.png",
       ],
       use:
         "Use for operating-system surfaces, installers, app stores, release notes, Dock/taskbar contexts, high-level product identity, and the ContentView browserLogo passed into Chromium-owned pages.",
@@ -380,8 +380,8 @@ export const solBrand = {
         "Do not use as a normal in-product logo replacement, page ornament, button icon, loading state, or general marketing lockup. For Radius-owned internal page favicons, use the logomark instead.",
     },
   },
-  logos: solBrandLogos,
-  logoGuidance: solBrandLogoGuidance,
+  logos: radiusBrandLogos,
+  logoGuidance: radiusBrandLogoGuidance,
   imagery: {
     mood:
       "Open landscapes, sun-drenched fields, and skies that make the product feel like home. The mood is warm and familiar, with tones ranging from dawn to dusk; Radius should feel like an open, warm place to be.",
@@ -444,8 +444,8 @@ export const solBrand = {
     promptTemplate:
       "A [shot type] of [subject/scene] at [time of day], [specific details - what's in the frame], [light behaviour]. Shot on 35mm film, Kodak Portra 400, fine grain, warm muted tones, soft natural light, gentle haze, slightly lifted shadows, subtle halation. Editorial composition, painterly atmosphere, nostalgic and tender mood, evoking the warmth of a remembered childhood summer.",
     referenceAssets: [
-      solBrandImageryReferenceAssets.intro.packagePath,
-      solBrandImageryReferenceAssets.generation.packagePath,
+      radiusBrandImageryReferenceAssets.intro.packagePath,
+      radiusBrandImageryReferenceAssets.generation.packagePath,
     ],
     generationNotes: [
       "Use an existing approved image as a visual reference whenever generating new images.",
@@ -491,10 +491,10 @@ export const solBrand = {
     purpose:
       "Brand ornaments are tactile ephemera for brand-owned storytelling. They add warmth, memory, and physicality without becoming product chrome.",
     referenceAssets: [
-      solBrandOrnamentAssets.waxStamp.packagePath,
-      solBrandOrnamentAssets.postcardFront.packagePath,
-      solBrandOrnamentAssets.postcardBack.packagePath,
-      solBrandOrnamentAssets.vintageLetter.packagePath,
+      radiusBrandOrnamentAssets.waxStamp.packagePath,
+      radiusBrandOrnamentAssets.postcardFront.packagePath,
+      radiusBrandOrnamentAssets.postcardBack.packagePath,
+      radiusBrandOrnamentAssets.vintageLetter.packagePath,
     ],
     usage: [
       "Use the wax stamp for premium, celebratory, or packaging-like moments where a tactile seal makes sense.",
@@ -512,8 +512,8 @@ export const solBrand = {
   },
   brandInAction: {
     referenceAssets: [
-      solBrandInActionReferenceAssets.poster.packagePath,
-      solBrandInActionReferenceAssets.social.packagePath,
+      radiusBrandInActionReferenceAssets.poster.packagePath,
+      radiusBrandInActionReferenceAssets.social.packagePath,
     ],
     patterns: [
       "Poster-like hero compositions with a large image field, restrained type, and the logo as a quiet anchor.",
@@ -534,7 +534,7 @@ export const solBrand = {
     voice:
       "Plain, warm, and confident. Short lines should feel like product truth rather than campaign noise. The emotional register is nostalgic and tender without becoming sentimental.",
   },
-  assets: solBrandAssetLibrary,
+  assets: radiusBrandAssetLibrary,
   agentRules: [
     "Use @inspector/brand as the source of truth before inventing colors, typography, logo spacing, or imagery direction.",
     "Keep Sky as an accent. Do not make the interface a blue product.",
@@ -549,4 +549,4 @@ export const solBrand = {
   ],
 } as const;
 
-export type SolBrand = typeof solBrand;
+export type RadiusBrand = typeof radiusBrand;

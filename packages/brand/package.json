@@ -3,8 +3,8 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "pnpm -C ../../sol exec tsc -p ../packages/brand/tsconfig.json",
-    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/brand/tsconfig.json"
+    "build": "pnpm -C ../../radius exec tsc -p ../packages/brand/tsconfig.json",
+    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/brand/tsconfig.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -15,7 +15,7 @@
     "./tokens": "./src/tokens.ts",
     "./css/base.css": "./src/css/base.css",
     "./css/fonts.css": "./src/css/fonts.css",
-    "./css/sol.css": "./src/css/sol.css",
+    "./css/radius.css": "./src/css/radius.css",
     "./css/website.css": "./src/css/website.css",
     "./assets/*": "./src/assets/*"
   },

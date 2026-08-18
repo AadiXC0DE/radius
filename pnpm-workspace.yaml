@@ -3,7 +3,7 @@ packages:
   - "website"
   - "release-kit"
   - "release-kit/packages/*"
-  - "sol"
+  - "radius"
   - "tools/agent-harness"
   - "tools/artifacts"
   - "tools/templates/*"

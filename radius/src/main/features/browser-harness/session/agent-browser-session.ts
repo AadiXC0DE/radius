@@ -1,0 +1,388 @@
+import type { WebContents } from 'electron'
+
+import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+
+import type { AgentPage, AgentPagePresentation } from './agent-page.ts'
+import { isChatSurfaceUrl } from './chat-surface-url.ts'
+
+export type AgentBrowserSessionDisposeReason =
+  | 'conversation-closed'
+  | 'conversation-deleted'
+  | 'idle'
+  | 'quit'
+
+export type CreateOwnedPageOptions = {
+  url?: string
+  groupTitle?: string
+  presentation?: AgentPagePresentation
+}
+
+/**
+ * Production wiring lives in `session/index.ts`; tests inject fakes. The
+ * session itself stays free of Electron value imports so it can be driven
+ * behaviorally under `tsx --test`.
+ */
+export type AgentBrowserSessionDeps = {
+  /**
+   * Main-owned page creation (page factory). Receives the triggering call's
+   * context so the factory can use the live turn's renderer transport.
+   */
+  createOwnedPage(
+    options: CreateOwnedPageOptions,
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+  ): Promise<AgentPage>
+  /** Wrap an existing (user) WebContents as a borrowed page. */
+  wrapBorrowedPage(wc: WebContents): AgentPage
+  /** Live, non-destroyed WebContents lookup by id. */
+  findWebContentsById(id: number): WebContents | null
+  /**
+   * Fork-native lookup: browser tab id → live WebContents. Context tab ids
+   * (`currentBrowserTab.tabId`, `identity.browserTabId`) are browser tab ids,
+   * NOT WebContents ids — the chat host sends `String(identity.browserTabId)`
+   * — so seeding must resolve through this before falling back to a raw
+   * WebContents-id lookup.
+   */
+  findWebContentsByBrowserTabId(id: number): WebContents | null
+  /**
+   * Record the renderer shell behind the current leased call. Disposal runs
+   * after the turn's lease is gone, so the wiring needs a shell noted on
+   * EVERY session entry point (seed, bind, create) — not just owned-page
+   * creation — or claim-only sessions can never release their tab UI.
+   */
+  noteShell(context: RadiusAgentHostBrowserHarnessContext | undefined): void
+  /**
+   * Release a renderer-managed page: clear borrowed claimed-tab chrome, or
+   * close/hand-over an owned tab. Must tolerate already-destroyed pages and a
+   * missing context (session disposal runs after the turn's lease is gone).
+   */
+  releaseRendererPage(
+    page: AgentPage,
+    options: { closeOwned: boolean },
+    context?: RadiusAgentHostBrowserHarnessContext,
+  ): Promise<void>
+}
+
+function parseWebContentsId(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+/**
+ * One conversation's browser working set. `activePage` is THE target identity
+ * for every browser tool call — there is no per-call resolution, no cache, and
+ * renderer-managed pages are released at turn end so their claimed-tab chrome
+ * cannot linger. Borrowed user tabs are unbound; owned agent-created tabs are
+ * handed to the user without closing, while their live page stays selectable
+ * for this session until identity changes or the page is destroyed.
+ */
+export class AgentBrowserSession {
+  readonly key: string
+  activePage: AgentPage | null = null
+  // Set when the active target dies underneath the session (tab closed,
+  // renderer crashed) rather than being deliberately released. While set, a
+  // bare ensure (browser_run with no navigation intent) refuses to invent a
+  // replacement tab: the old fallback silently adopted the newtab page — a
+  // chat-shaped surface that assertions then graded against. Cleared by any
+  // explicit target acquisition (claim, open, navigate, create).
+  lostActivePage: { targetId: string; url: string; title: string } | null = null
+  readonly pages = new Map<number, AgentPage>()
+  // Domains whose saved skill has already been surfaced to the agent in this
+  // session, so mid-run navigation disclosures fire once per domain.
+  readonly disclosedSkillDomains = new Set<string>()
+  lastUsedAt: number
+
+  private readonly deps: AgentBrowserSessionDeps
+  private disposed = false
+
+  constructor(key: string, deps: AgentBrowserSessionDeps) {
+    this.key = key
+    this.deps = deps
+    this.lastUsedAt = Date.now()
+  }
+
+  isDisposed(): boolean {
+    return this.disposed
+  }
+
+  touch(): void {
+    this.lastUsedAt = Date.now()
+  }
+
+  /**
+   * Resolve-or-seed the active page:
+   * 1. A live `activePage` wins — identity is durable.
+   * 2. Side chat: the context's hosting tab is a real, non-chat page — bind it
+   *    as `borrowed`.
+   * 3. Full-screen chat (hosting tab is the chat surface) or no usable host:
+   *    create a main-owned page.
+   */
+  async ensureActivePage(
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+    options: CreateOwnedPageOptions = {},
+  ): Promise<AgentPage> {
+    const { page } = await this.ensureActivePageWithInfo(context, options)
+    return page
+  }
+
+  async ensureActivePageWithInfo(
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+    options: CreateOwnedPageOptions & { allowCreateOnLostTarget?: boolean } = {},
+  ): Promise<{ page: AgentPage; created: boolean }> {
+    const { allowCreateOnLostTarget, ...createOptions } = options
+    if (this.disposed) {
+      throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
+    }
+    this.touch()
+    this.deps.noteShell(context)
+    if (this.activePage?.isLive()) {
+      return { page: this.activePage, created: false }
+    }
+    if (this.activePage) {
+      // The target died underneath the session (closed tab / crashed renderer),
+      // as opposed to a deliberate release which nulls activePage first.
+      this.lostActivePage = {
+        targetId: this.activePage.targetId,
+        url: this.activePage.url,
+        title: this.activePage.title,
+      }
+    }
+    this.activePage = null
+
+    const seeded = this.seedFromContext(context)
+    if (seeded) {
+      this.lostActivePage = null
+      return { page: seeded, created: false }
+    }
+
+    if (this.lostActivePage && !allowCreateOnLostTarget) {
+      const lost = this.lostActivePage
+      throw new Error(
+        `The browser target this session was driving (${lost.targetId}${lost.url ? `, ${lost.url}` : ''}) is gone — the tab was closed or its renderer crashed. No replacement tab was created. Re-acquire a target explicitly: browser.tabs.claim({...}) to take over an existing tab, browser.tabs.open({ url, background: true, groupTitle }) or browser_navigate for a new one.`,
+      )
+    }
+
+    const created = await this.deps.createOwnedPage(createOptions, context)
+    if (this.disposed) {
+      await this.discardPageAfterDisposal(created, context)
+      throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')
+    }
+    this.lostActivePage = null
+    this.adoptPage(created)
+    this.bind(created)
+    return { page: created, created: true }
+  }
+
+  /** Create an agent-owned page and make it the active target. */
+  async createPage(
+    options: CreateOwnedPageOptions = {},
+    context?: RadiusAgentHostBrowserHarnessContext,
+  ): Promise<AgentPage> {
+    if (this.disposed) {
+      throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
+    }
+    this.touch()
+    this.deps.noteShell(context)
+    const page = await this.deps.createOwnedPage(options, context)
+    if (this.disposed) {
+      await this.discardPageAfterDisposal(page, context)
+      throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')
+    }
+    this.lostActivePage = null
+    this.adoptPage(page)
+    this.bind(page)
+    return page
+  }
+
+  /** Wrap an existing user tab as a borrowed page and make it the active target. */
+  bindWebContents(
+    wc: WebContents,
+    options: { rendererManaged?: boolean; context?: RadiusAgentHostBrowserHarnessContext } = {},
+  ): AgentPage {
+    this.touch()
+    this.deps.noteShell(options.context)
+    const existing = this.pages.get(wc.id)
+    if (existing?.isLive()) {
+      if (options.rendererManaged) existing.rendererManaged = true
+      this.lostActivePage = null
+      this.bind(existing)
+      return existing
+    }
+    const page = this.deps.wrapBorrowedPage(wc)
+    if (options.rendererManaged) page.rendererManaged = true
+    this.lostActivePage = null
+    this.adoptPage(page)
+    this.bind(page)
+    return page
+  }
+
+  bind(page: AgentPage): void {
+    this.activePage = page
+  }
+
+  listPages(): AgentPage[] {
+    return [...this.pages.values()].filter((page) => page.isLive())
+  }
+
+  findPageByWebContentsId(id: number): AgentPage | null {
+    const page = this.pages.get(id)
+    return page?.isLive() ? page : null
+  }
+
+  /**
+   * Release one page from the session. Renderer-managed pages get their tab
+   * UI released (claimed chrome clear / close-owned); the page is unbound
+   * either way. A released active page leaves `activePage` null so the next
+   * tool call re-seeds.
+   */
+  async releasePage(
+    page: AgentPage,
+    options: { closeOwned?: boolean } = {},
+    context?: RadiusAgentHostBrowserHarnessContext,
+  ): Promise<void> {
+    this.pages.delete(page.wc.id)
+    if (this.activePage === page) this.activePage = null
+    if (page.rendererManaged) {
+      await this.deps.releaseRendererPage(page, {
+        closeOwned: options.closeOwned === true && page.kind === 'owned',
+      }, context)
+    }
+  }
+
+  async releaseAgentControlledTabsAtTurnEnd(context?: RadiusAgentHostBrowserHarnessContext): Promise<number> {
+    const pages = this.listPages().filter((page) => (
+      page.rendererManaged
+    ))
+    for (const page of pages) {
+      if (page.kind === 'borrowed') {
+        await this.releasePage(page, { closeOwned: false }, context)
+        continue
+      }
+      await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
+      page.rendererManaged = false
+    }
+    return pages.length
+  }
+
+  /**
+   * Dispose the whole session.
+   * - `conversation-deleted`: owned pages close (their conversation is gone).
+   * - `conversation-closed` / `idle`: owned projected tabs are HANDED TO THE
+   *   USER (ownership released, tab survives) — a tab the user may be reading
+   *   must not vanish because a conversation went quiet.
+   * - `quit`: detach CDP only; Electron tears the rest down.
+   */
+  async dispose(reason: AgentBrowserSessionDisposeReason): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    const pages = [...this.pages.values()]
+    this.pages.clear()
+    this.activePage = null
+
+    for (const page of pages) {
+      if (reason === 'quit') {
+        await page.detachCdp()
+        continue
+      }
+      if (page.rendererManaged) {
+        await this.deps
+          .releaseRendererPage(page, {
+            closeOwned: reason === 'conversation-deleted' && page.kind === 'owned',
+          })
+          .catch(() => undefined)
+      }
+      await page.detachCdp()
+    }
+  }
+
+  private adoptPage(page: AgentPage): void {
+    this.pages.set(page.wc.id, page)
+    page.onDestroyed(() => {
+      this.pages.delete(page.wc.id)
+      if (this.activePage === page) {
+        // Destroyed while still the active target: the tab died underneath the
+        // session (user closed it, renderer crashed). Deliberate releases unbind
+        // before any destruction, so they never take this branch.
+        this.lostActivePage = { targetId: page.targetId, url: page.url, title: page.title }
+        this.activePage = null
+      }
+    })
+  }
+
+  /**
+   * A page that finished creating after dispose() already ran would leak: the
+   * dispose pass cleared `pages` before this page existed. Close it instead
+   * of adopting it into a dead session.
+   */
+  private async discardPageAfterDisposal(
+    page: AgentPage,
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+  ): Promise<void> {
+    if (page.rendererManaged) {
+      await this.deps
+        .releaseRendererPage(page, { closeOwned: true }, context)
+        .catch(() => undefined)
+    }
+    await page.detachCdp()
+  }
+
+  private seedFromContext(context: RadiusAgentHostBrowserHarnessContext | undefined): AgentPage | null {
+    const expectedUrl = context?.currentBrowserTab?.url?.trim() ?? ''
+    const candidates = [
+      parseWebContentsId(context?.currentBrowserTab?.tabId),
+      parseWebContentsId(context?.identity?.browserTabId),
+    ]
+    for (const id of candidates) {
+      if (id === null) continue
+      // Context tab ids are fork-native browser tab ids, so that lookup is
+      // authoritative; the WebContents-id lookup stays as a fallback for
+      // harness-driven contexts that address WebContents directly.
+      const resolved = [
+        this.deps.findWebContentsByBrowserTabId(id),
+        this.deps.findWebContentsById(id),
+      ]
+      for (const wc of resolved) {
+        if (!wc) continue
+        const liveUrl = safeUrl(wc)
+        if (isChatSurfaceUrl(liveUrl)) continue
+        // Either lookup can go stale and point at a different page than the
+        // context describes. Seeding is the one place identity is inferred
+        // from the context rather than bound by an explicit claim, so when
+        // the context names a URL the live page must corroborate it; on
+        // mismatch, fall through to an owned page instead of durably binding
+        // the wrong tab.
+        if (expectedUrl && !urlsMatch(liveUrl, expectedUrl)) continue
+        return this.bindWebContents(wc, { context })
+      }
+    }
+    return null
+  }
+}
+
+function safeUrl(wc: WebContents): string {
+  try {
+    return wc.getURL()
+  } catch {
+    return ''
+  }
+}
+
+function normalizeUrlForMatch(raw: string): string {
+  try {
+    const url = new URL(raw)
+    url.hash = ''
+    return `${url.origin}${url.pathname}${url.search}`
+  } catch {
+    return raw
+  }
+}
+
+function urlsMatch(left: string, right: string): boolean {
+  if (!left || !right) return false
+  return left === right || normalizeUrlForMatch(left) === normalizeUrlForMatch(right)
+}

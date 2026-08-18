@@ -1,0 +1,555 @@
+import type {
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode as ContractBrowserShellSurfaceMode,
+  BrowserTabContext,
+  ChatAttachment,
+  ChatMessage,
+  ChatRequest,
+} from '@inspector/contracts'
+import type {
+  AgentPermissionDecisionId,
+  AgentPlanProposalState,
+  CanonicalRadiusAgentEvent,
+} from '@inspector/chat-core'
+import type {
+  PiCodexIntelligenceLevel,
+  PiCodexSpeed,
+} from '@shared/pi/codex-runtime-settings'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+
+export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
+export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
+export const CHAT_PICK_FILES_CHANNEL = 'browser-shell:agent-chat:pick-files'
+export const CHAT_PERMISSION_REPLY_CHANNEL = 'browser-shell:agent-chat:permission-reply'
+export const CHAT_PLAN_REPLY_CHANNEL = 'browser-shell:agent-chat:plan-reply'
+export const CHAT_AUTH_FALLBACK_EVENT = 'browser-shell:agent-chat:auth-fallback'
+export const BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL = 'browser-shell:clipboard:write-text'
+export const BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL = 'browser-shell:file:save-text'
+
+export const CHAT_TURN_START_CHANNEL = 'browser-shell:chat.turn.start'
+export const CHAT_TURN_CONTINUE_CHANNEL = 'browser-shell:chat.turn.continue'
+export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
+export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
+export const CHAT_BLOB_GET_CHANNEL = 'browser-shell:chat.blob.get'
+export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
+export const CHAT_CONVERSATION_CANCEL_CHANNEL = 'browser-shell:chat.conversation.cancel'
+export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
+export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
+export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
+export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
+export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
+export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
+export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
+export const CHAT_BACKGROUND_TASKS_GET_CHANNEL = 'browser-shell:chat.background-tasks.get'
+export const CHAT_BACKGROUND_TASKS_CHANGED_EVENT = 'browser-shell:chat.background-tasks.changed'
+export const CHAT_BACKGROUND_TASK_STOP_CHANNEL = 'browser-shell:chat.background-task.stop'
+
+export const chatTurnEventsChannel = (turnId: string): string =>
+  `browser-shell:chat.turn.events:${turnId}`
+export const chatTurnEndChannel = (turnId: string): string =>
+  `browser-shell:chat.turn.end:${turnId}`
+/**
+ * Push channel for turns the renderer did not start — today only agent-initiated
+ * turns (a Claude Code background task finished and its follow-up is streaming).
+ * Broadcast to every window; surfaces filter by conversation id and attach via
+ * the normal subscribe path.
+ */
+export const chatConversationTurnStartedChannel = (conversationId: string): string =>
+  `browser-shell:chat.conversation.turn-started:${conversationId}`
+
+export interface BrowserShellChatTurnStartedPayload {
+  conversationId: string
+  sessionId: string
+  turnId: string
+  requestId: string
+  activeTurnIndex: number
+  source: string
+  /** Why the turn exists without a user message. */
+  reason: 'task-notification' | 'auto-continuation'
+}
+
+export type BrowserShellChatConversationTitleSource =
+  | 'harness-native'
+  | 'harness-generated'
+  | 'harness-preview'
+  | (string & {})
+
+export type BrowserShellChatConversationTitleReplacePolicy =
+  | 'if-generic'
+  | 'if-not-user'
+  | 'always'
+
+export interface BrowserShellChatConversationTitleUpdatedPayload {
+  conversationId: string
+  title: string
+  source: BrowserShellChatConversationTitleSource
+  replacePolicy: BrowserShellChatConversationTitleReplacePolicy
+  provider: BrowserShellRuntimeProvider
+  harnessId: string
+  requestId: string
+}
+
+export const PI_RUNTIME_PROVIDER_ID = 'pi' as const
+export const CODEX_BRIDGE_RUNTIME_PROVIDER_ID = 'codex-bridge' as const
+export const CLAUDE_CODE_RUNTIME_PROVIDER_ID = 'claude-code' as const
+export const CURSOR_RUNTIME_PROVIDER_ID = 'cursor' as const
+
+export type BrowserShellRuntimeProvider =
+  | typeof PI_RUNTIME_PROVIDER_ID
+  | typeof CODEX_BRIDGE_RUNTIME_PROVIDER_ID
+  | typeof CLAUDE_CODE_RUNTIME_PROVIDER_ID
+  | typeof CURSOR_RUNTIME_PROVIDER_ID
+  | (string & {})
+export type BrowserShellChatMode = 'agent' | 'plan'
+
+export interface BrowserShellChatQuoteAttachment {
+  id: string
+  text: string
+}
+export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
+
+/**
+ * Coarse permission policy chosen by the user for the conversation.
+ *
+ * - `auto-approve`: every tool runs without asking.
+ * - `ask`: every write/exec tool that the underlying agent gates is
+ *   surfaced to the renderer and waits for an explicit allow/deny.
+ * - `default`: the Pi harness chooses its default permission behavior.
+ * - `bypass`: stronger than `auto-approve` — the harness's own permission
+ *   layer is disabled too (Claude Code `bypassPermissions`, Codex
+ *   `approvalPolicy: never` + `sandbox: danger-full-access`).
+ */
+export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default' | 'bypass'
+
+/**
+ * User reply to a single permission prompt. Provider-agnostic.
+ *
+ * Aliased to `AgentPermissionDecisionId` so the renderer's tool card
+ * (which already uses the chat-core type) and the IPC payload share a
+ * single source of truth. The router asserts the equivalence at
+ * `permission-router.ts`.
+ */
+export type BrowserShellPermissionDecision = AgentPermissionDecisionId
+
+export interface BrowserShellPermissionReplyPayload {
+  /** Original chat-start request id; lets main route to the right runner. */
+  requestId: string
+  /** Provider-supplied permission identifier from the prompt event. */
+  permissionId: string
+  decision: BrowserShellPermissionDecision
+  /** Optional user guidance for deny flows, when the provider supports it. */
+  guidance?: string
+  /**
+   * Question-card replies (`AgentPermissionRequest.kind === 'question'`):
+   * exact question text → chosen answer. Multi-select answers are joined
+   * with `', '`, matching the Claude Code SDK's answers contract.
+   */
+  answers?: Record<string, string>
+}
+
+/** Acknowledges that a permission/question reply reached its owning harness. */
+export type BrowserShellPermissionReplyResponse =
+  | { ok: true }
+  | { ok: false; error: string }
+
+/** Provider-neutral plan reply relayed to the proposal's originating harness. */
+export interface BrowserShellPlanReplyPayload {
+  proposalId: string
+  requestId: string
+  conversationId: string
+  provider: BrowserShellRuntimeProvider
+  actionId: string
+  markdown: string
+  guidance?: string
+  editedMarkdown?: string
+}
+
+export type BrowserShellPlanReplyContinuation =
+  | {
+      kind: 'current-turn'
+      chatMode: BrowserShellChatMode
+    }
+  | {
+      kind: 'next-turn'
+      chatMode: BrowserShellChatMode
+      message: string
+    }
+  | { kind: 'none' }
+
+export type BrowserShellPlanReplyResponse =
+  | {
+      ok: true
+      resolution: Exclude<AgentPlanProposalState, 'awaiting-response' | 'cancelled'>
+      continuation: BrowserShellPlanReplyContinuation
+    }
+  | { ok: false; error: string }
+
+export interface BrowserShellSaveTextFileRequest {
+  defaultPath?: string
+  content: string
+}
+
+export type BrowserShellSaveTextFileResponse =
+  | { success: true; path: string }
+  | { success: false; canceled?: boolean; error?: string }
+
+export interface BrowserShellRuntimeSelection {
+  provider: BrowserShellRuntimeProvider
+  model: string
+  /**
+   * Optional auth/config lane used by full harnesses. Codex currently uses its
+   * native config lane (`codex-config`) while the runtime provider remains
+   * `codex-bridge`.
+   */
+  credentialSource?: string
+  intelligenceLevel: PiCodexIntelligenceLevel
+  speed: PiCodexSpeed
+  agentExecutionMode: 'project' | 'no-project-browsing'
+  /**
+   * Radius chat surface mode. Defaults to `'agent'`; `'plan'` is honored by
+   * the Pi runtime.
+   */
+  chatMode?: BrowserShellChatMode
+  /**
+   * Optional. Defaults to `'auto-approve'` for backwards compatibility
+   * with conversations created before the dropdown shipped.
+   */
+  permissionMode?: BrowserShellPermissionMode
+  /**
+   * The chat's remembered permission picks, keyed by runtime provider.
+   * Written when the user changes the permission dropdown mid-chat; read
+   * when the chat switches providers so each provider keeps its own mode.
+   * Providers without an entry re-seed from the declared settings default.
+   */
+  permissionModeByProvider?: Record<string, BrowserShellPermissionMode>
+  /**
+   * Monotonic conversation-local version for runtime selection changes.
+   * Host surfaces use this to distinguish a real selection refresh from
+   * unrelated context snapshots.
+   */
+  revision?: number
+}
+
+export interface BrowserShellChatIdentity {
+  browserTabId: number
+  conversationId: string
+  sessionId: string
+  scopeId: string
+  profileId?: string | null
+  projectPath?: string | null
+  projectLabel?: string | null
+  workspaceKind?: BrowserShellWorkspaceKind | null
+  workspaceId?: string | null
+  sourceProjectPath?: string | null
+  browsingSessionId?: string | null
+  workspaceRootPath?: string | null
+  persistenceRootPath: string
+  cwdPath?: string
+}
+
+export interface BrowserShellBrowserViewContext {
+  /** Stable id for the current browser view. Currently derived from the active TabSlot. */
+  id: string
+  /** Renderer TabSlot id that owns the visible browser view. */
+  slotId: string
+  /** Focused/primary tab within this browser view. */
+  focusedBrowserTabId?: number | null
+  /** All browser tabs currently visible in this browser view, e.g. every split pane. */
+  visibleBrowserTabIds: number[]
+}
+
+export interface BrowserShellChatContextPayload {
+  identity: BrowserShellChatIdentity
+  runtime: BrowserShellRuntimeSelection
+  surfaceMode?: BrowserShellSurfaceMode
+  currentBrowserTab?: BrowserTabContext
+  /** Browser tabs currently visible to the user in the active browser view/split. */
+  visibleBrowserTabs?: BrowserTabContext[]
+  browserViewContext?: BrowserShellBrowserViewContext
+  openBrowserTabs: BrowserTabContext[]
+  attachedPages?: BrowserPageAttachmentDescriptor[]
+  browserUrl?: string
+  capabilities?: {
+    images?: boolean
+    attachments?: boolean
+    pdfs?: boolean
+    mcp?: boolean
+    skills?: boolean
+    checkpoints?: boolean
+  }
+}
+
+export interface BrowserShellChatStartRequest {
+  requestId: string
+  conversationId: string
+  sessionId: string
+  chatTitle?: string
+  context: BrowserShellChatContextPayload
+  request: ChatRequest<ChatMessage>
+}
+
+export type BrowserShellChatTurnStartRequest = BrowserShellChatStartRequest
+
+export interface BrowserShellChatTurnStartResponse {
+  ok: boolean
+  turnId?: string
+  requestId?: string
+  events?: CanonicalRadiusAgentEvent[]
+  error?: string
+}
+
+export interface BrowserShellChatTurnEventsPayload {
+  turnId: string
+  events: CanonicalRadiusAgentEvent[]
+}
+
+export interface BrowserShellChatTurnResumeRequest {
+  turnId: string
+  afterSeq: number
+  /**
+   * The conversation the requesting surface is bound to. Stamped by the host
+   * bridge from the surface's own URL (never trusted from the surface itself).
+   * When present, main refuses to return events for a turn that belongs to a
+   * different conversation, so one surface cannot read another's raw stream.
+   */
+  conversationId?: string
+}
+
+export interface BrowserShellChatTurnResumeResponse {
+  ok: boolean
+  events: CanonicalRadiusAgentEvent[]
+  end?: BrowserShellChatEndPayload
+  error?: string
+}
+
+export interface BrowserShellChatTurnSubscribeRequest {
+  turnId: string
+  /**
+   * The conversation the requesting surface is bound to (host-stamped, see
+   * {@link BrowserShellChatTurnResumeRequest}). When present, main only attaches
+   * the subscriber if the turn belongs to that conversation.
+   */
+  conversationId?: string
+}
+
+export interface BrowserShellChatTurnSubscribeResponse {
+  ok: boolean
+  /** True when the turn is still live in main; false when it already ended (resume from journal to backfill). */
+  active: boolean
+  error?: string
+}
+
+export interface BrowserShellChatTurnActiveForConversationRequest {
+  conversationId: string
+  sessionId?: string
+}
+
+export interface BrowserShellChatTurnActiveForConversationResponse {
+  ok: boolean
+  turnId: string | null
+  requestId?: string | null
+  activeTurnIndex?: number | null
+  error?: string
+}
+
+export interface BrowserShellChatTurnHydrateRequest {
+  conversationId: string
+  /**
+   * When set, only the most-recent N turns are hydrated; earlier turns are
+   * fetched on demand. Omit to hydrate the whole conversation.
+   */
+  recentTurnLimit?: number
+}
+
+export interface BrowserShellChatTurnHydratedTurn {
+  turnId: string
+  requestId: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  model: string
+  activeTurnIndex: number
+  createdAt: number
+  completedAt?: number
+  error?: string
+  events: CanonicalRadiusAgentEvent[]
+  end?: BrowserShellChatEndPayload
+}
+
+export interface BrowserShellChatTurnHydrateResponse {
+  ok: boolean
+  turns: BrowserShellChatTurnHydratedTurn[]
+  /** Total turns that exist on disk (>= turns.length when hydration was capped). */
+  totalTurns?: number
+  error?: string
+}
+
+export interface BrowserShellChatResumeAdviceRequest {
+  conversationId: string
+  /** Runtime provider the send would use (e.g. 'claude-code'). */
+  provider: BrowserShellRuntimeProvider
+}
+
+/** Live Claude Agent SDK task state. This is runtime truth, not transcript history. */
+export interface BrowserShellChatBackgroundTask {
+  taskId: string
+  provider: 'claude-code'
+  description: string
+  kind?: string
+  isSubagent: boolean
+  startedAt: number
+  lastActivity?: string
+}
+
+export interface BrowserShellChatBackgroundTasksGetRequest {
+  conversationId: string
+}
+
+export interface BrowserShellChatBackgroundTasksSnapshot {
+  conversationId: string
+  tasks: BrowserShellChatBackgroundTask[]
+}
+
+export interface BrowserShellChatBackgroundTasksGetResponse extends BrowserShellChatBackgroundTasksSnapshot {
+  ok: boolean
+  error?: string
+}
+
+export interface BrowserShellChatBackgroundTaskStopRequest {
+  conversationId: string
+  /** SDK task id (the row's `backgroundTaskId` arg), not the tool_use id. */
+  taskId: string
+}
+
+/**
+ * Outcome of a per-task stop from the live background-tasks tray.
+ * 'stopped'/'completed'/'failed' are the registry's terminal truth (a task
+ * finishing on its own while the stop was in flight reports what actually
+ * happened); 'unreachable' means no live session tracks the task (restarted
+ * since launch); 'timeout' means the stop was sent but never confirmed.
+ */
+export interface BrowserShellChatBackgroundTaskStopResponse {
+  status: 'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'
+  error?: string
+}
+
+/**
+ * Pre-send advice for resuming a stale conversation. Mirrors the Claude Code
+ * CLI's stale-session warning: `warn` is true when the conversation has been
+ * idle past the harness's staleness threshold, the estimated transcript size
+ * crosses the token threshold, and the harness would bill the resume against
+ * subscription usage limits.
+ */
+export interface BrowserShellChatResumeAdviceResponse {
+  warn: boolean
+  /** Minutes since the conversation's last message; present when `warn`. */
+  idleMinutes?: number
+  /** Rough transcript token estimate; present when `warn`. */
+  estimatedTokens?: number
+  /**
+   * Slash command that compacts the session before resuming (e.g. '/compact').
+   * Absent when the harness has no summarize-first affordance.
+   */
+  summarizeCommand?: string
+  error?: string
+}
+
+export interface BrowserShellChatResumeWarningDismissRequest {
+  provider: BrowserShellRuntimeProvider
+}
+
+export interface BrowserShellChatResumeWarningDismissResponse {
+  ok: boolean
+  error?: string
+}
+
+export interface BrowserShellChatBlobGetRequest {
+  refId: string
+}
+
+export interface BrowserShellChatBlobGetResponse {
+  ok: boolean
+  mimeType?: string
+  /** Base64-encoded image bytes when `ok`. */
+  base64?: string
+  error?: string
+}
+
+export interface BrowserShellChatTurnContinueRequest {
+  turnId: string
+}
+
+export interface BrowserShellChatTurnContinueResponse {
+  ok: boolean
+  error?: string
+}
+
+export interface BrowserShellChatTurnCancelRequest {
+  turnId?: string
+  requestId?: string
+}
+
+/**
+ * Stop everything running in a conversation. The composer's stop button only
+ * knows the chat, and the live turn may be agent-initiated (never started by
+ * the renderer) or replaced since the press — cancel by conversation, not turn.
+ */
+export interface BrowserShellChatConversationCancelRequest {
+  conversationId: string
+}
+
+export interface BrowserShellChatTurnSteerRequest {
+  turnId: string
+  requestId: string
+  message: string
+  /**
+   * Native steer input is text plus images. Files, mentions, and page context
+   * stay in the host queue and are delivered by the next normal turn.
+   */
+  images?: Array<{ type: 'image'; data: string; mimeType: string }>
+}
+
+export interface BrowserShellChatTurnSteerResponse {
+  ok: boolean
+  error?: string
+}
+
+export interface BrowserShellChatPrewarmRequest {
+  conversationId: string
+  sessionId: string
+  chatTitle?: string
+  identity: BrowserShellChatIdentity
+  runtime: BrowserShellRuntimeSelection
+}
+
+export interface BrowserShellChatPrewarmResponse {
+  success: boolean
+  alreadyWarmed: boolean
+  error?: string
+}
+
+export type BrowserShellPickProjectDirectoryResponse =
+  | { success: true; path: string }
+  | { success: false; path: null }
+
+export type BrowserShellPickFilesResponse =
+  | { success: true; paths: string[]; attachments?: ChatAttachment[]; imageAttachments?: ChatAttachment[] }
+  | { success: false; paths: [] }
+
+export interface BrowserShellChatEndPayload {
+  ok: boolean
+  reason?: 'completed' | 'aborted' | 'error' | 'unsupported-runtime'
+  message?: string
+  durationMs?: number
+}
+
+export interface BrowserShellChatAuthFallbackPayload {
+  sourceChatId: string
+  reason:
+    | 'no-stored-tokens'
+    | 'token-store-unreadable'
+    | 'refresh-token-missing'
+    | 'refresh-failed'
+    | 'refresh-expired'
+    | 'token-lookup-failed'
+    | 'anonymous-limit-exhausted'
+  message: string
+}

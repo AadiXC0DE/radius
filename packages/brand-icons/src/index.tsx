@@ -102,9 +102,6 @@ export const Radius = memo<IconProps>(({ size = '1em', className, style, ...rest
 ))
 Radius.displayName = 'Radius'
 
-/** @deprecated Use Radius. Kept for source compatibility during the product rename. */
-export const Sol = Radius
-
 export const ZLM = memo<IconProps>(({ size = '1em', className, style, ...rest }) => (
   <svg
     fill="currentColor"

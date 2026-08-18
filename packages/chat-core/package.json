@@ -3,9 +3,9 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "pnpm -C ../../sol exec tsc -p ../packages/chat-core/tsconfig.json",
-    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/chat-core/tsconfig.json",
-    "build:siblings": "pnpm -C ../../sol exec tsc -p ../packages/chat-core/tsconfig.emit-siblings.json && node ../../tools/scripts/prune-transpiled-siblings.mjs src",
+    "build": "pnpm -C ../../radius exec tsc -p ../packages/chat-core/tsconfig.json",
+    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/chat-core/tsconfig.json",
+    "build:siblings": "pnpm -C ../../radius exec tsc -p ../packages/chat-core/tsconfig.emit-siblings.json && node ../../tools/scripts/prune-transpiled-siblings.mjs src",
     "check:siblings": "pnpm run build:siblings && node ../../tools/scripts/assert-siblings-synced.mjs src"
   },
   "main": "./src/index.ts",
@@ -14,7 +14,7 @@
     ".": "./src/index.ts",
     "./agent/browser-harness": "./src/agent/browser-harness.ts",
     "./agent/canonical-event-grammar": "./src/agent/canonical-event-grammar.ts",
-    "./agent/canonical-sol-events": "./src/agent/canonical-sol-events.ts",
+    "./agent/canonical-radius-events": "./src/agent/canonical-radius-events.ts",
     "./agent/mcp": "./src/agent/mcp.ts",
     "./agent/shell-command-summary": "./src/agent/shell-command-summary.ts"
   },

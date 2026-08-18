@@ -25,8 +25,8 @@ describe('assistant markdown shell blocks', () => {
   })
 
   it('formats unprompted shell snippets with prompts', () => {
-    expect(formatShellCommandSnippet('cd sol && pnpm build\ncd sol && pnpm test\n')).toBe(
-      '$ cd sol && pnpm build\n$ cd sol && pnpm test',
+    expect(formatShellCommandSnippet('cd radius && pnpm build\ncd radius && pnpm test\n')).toBe(
+      '$ cd radius && pnpm build\n$ cd radius && pnpm test',
     )
   })
 
@@ -35,8 +35,8 @@ describe('assistant markdown shell blocks', () => {
   })
 
   it('copies shell snippets without prompt characters', () => {
-    expect(formatShellCommandCopyText('cd sol && pnpm build\ncd sol && pnpm test\n')).toBe(
-      'cd sol && pnpm build\ncd sol && pnpm test',
+    expect(formatShellCommandCopyText('cd radius && pnpm build\ncd radius && pnpm test\n')).toBe(
+      'cd radius && pnpm build\ncd radius && pnpm test',
     )
     expect(formatShellCommandCopyText('$ pnpm test\n> node -v\noutput')).toBe(
       'pnpm test\nnode -v\noutput',
@@ -53,7 +53,7 @@ describe('assistant markdown shell blocks', () => {
         {Pre?.({
           children: (
             <code className="language-bash">
-              {'cd sol && pnpm build\ncd sol && pnpm test\n'}
+              {'cd radius && pnpm build\ncd radius && pnpm test\n'}
             </code>
           ),
         })}
@@ -61,8 +61,8 @@ describe('assistant markdown shell blocks', () => {
     )
 
     expect(rendered).toContain('Shell')
-    expect(rendered).toContain('$ cd sol &amp;&amp; pnpm build')
-    expect(rendered).toContain('$ cd sol &amp;&amp; pnpm test')
+    expect(rendered).toContain('$ cd radius &amp;&amp; pnpm build')
+    expect(rendered).toContain('$ cd radius &amp;&amp; pnpm test')
     expect(rendered).not.toContain('data-language')
   })
 

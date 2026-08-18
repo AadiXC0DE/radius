@@ -6,11 +6,11 @@
  */
 export { DEFAULT_TOOL_LABELS } from './types';
 export { basenameFromPath, fileFromShellReadCommand, meaningfulToolLabel, isShellSedCommand, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripShellWrapper, stripToolLabelPrefix, summarizeShellCommand, unquoteShellToken, } from './shell-command-summary';
-export { SOL_AGENT_EVENT_PROTOCOL, SOL_AGENT_EVENT_VERSION, createSolAgentEventBase, projectSolAgentEventToAgentEvents, projectSolAgentEventsToAgentEvents, } from './sol-events';
-export { agentEventToCanonicalSolEvents, createCanonicalSolAgentEvent, createPatchFromDisplayDiff, filePatchFromPayload, filePatchesFromToolCompletion, isCanonicalSolAgentEvent, projectCanonicalSolEventToAgentEvents, projectCanonicalSolEventsToAgentEvents, } from './canonical-sol-events';
-export { SolAgentEventReducer, createSolAgentEventReducerState, } from './sol-event-reducer';
-export { SolAgentEventObserverRegistry, solAgentEventObserverRegistry, } from './sol-event-observer';
-export { SOL_PERMISSION_IMPLICATIONS, SOL_EXTENSION_API_VERSION, SOL_EXTENSION_PROTOCOL, assertSolExtensionPermission, assertSolExtensionManifest, defineSolExtensionManifest, getSolExtensionDeclaredPermissions, getSolExtensionEffectivePermissions, hasSolExtensionPermission, hasSolPiExtension, } from './sol-extension';
+export { RADIUS_AGENT_EVENT_PROTOCOL, RADIUS_AGENT_EVENT_VERSION, createRadiusAgentEventBase, projectRadiusAgentEventToAgentEvents, projectRadiusAgentEventsToAgentEvents, } from './radius-events';
+export { agentEventToCanonicalRadiusEvents, createCanonicalRadiusAgentEvent, createPatchFromDisplayDiff, filePatchFromPayload, filePatchesFromToolCompletion, isCanonicalRadiusAgentEvent, projectCanonicalRadiusEventToAgentEvents, projectCanonicalRadiusEventsToAgentEvents, } from './canonical-radius-events';
+export { RadiusAgentEventReducer, createRadiusAgentEventReducerState, } from './radius-event-reducer';
+export { RadiusAgentEventObserverRegistry, radiusAgentEventObserverRegistry, } from './radius-event-observer';
+export { RADIUS_PERMISSION_IMPLICATIONS, RADIUS_EXTENSION_API_VERSION, RADIUS_EXTENSION_PROTOCOL, assertRadiusExtensionPermission, assertRadiusExtensionManifest, defineRadiusExtensionManifest, getRadiusExtensionDeclaredPermissions, getRadiusExtensionEffectivePermissions, hasRadiusExtensionPermission, hasRadiusPiExtension, } from './radius-extension';
 export { BaseAgentAdapter } from './adapter';
 // Registry
 export { AgentAdapterRegistry } from './registry';

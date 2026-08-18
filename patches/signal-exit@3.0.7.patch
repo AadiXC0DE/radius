@@ -6,7 +6,7 @@ index 3bd67a8a554e30dddb9854997ab9485ac01e90dc..8791256f5f0c917028d55181b53e2d11
  // artificially, inherently leave the process in a
  // state from which it is not safe to try and enter JS
  // listeners.
-+// SOL PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS are removed. A JS listener
++// RADIUS PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS are removed. A JS listener
 +// for a synchronous fatal signal cannot skip the faulting instruction, so a
 +// native trap (Chromium IMMEDIATE_CRASH / libuv abort compiles to BRK on
 +// arm64) re-executes forever — an infinite handler livelock that pegs a core

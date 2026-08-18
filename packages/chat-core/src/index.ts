@@ -190,15 +190,15 @@ export * from './agent'
 // runner's ESM loader only surfaces `export *`-chained *types*, not runtime
 // values, so modules that import the reducer value from this barrel (e.g. the
 // surface chat turn runtime) fail to load under the test runner without it.
-export { SolAgentEventReducer } from './agent/sol-event-reducer'
+export { RadiusAgentEventReducer } from './agent/radius-event-reducer'
 export { collectAgentEvents } from './agent/collect-events'
 export { reconcileText } from './agent/reconcile-text'
 export {
   createPatchFromDisplayDiff,
   filePatchFromPayload,
   filePatchesFromToolCompletion,
-} from './agent/canonical-sol-events'
-export type { FilePatchToolCompletionInput, NormalizedFilePatch } from './agent/canonical-sol-events'
+} from './agent/canonical-radius-events'
+export type { FilePatchToolCompletionInput, NormalizedFilePatch } from './agent/canonical-radius-events'
 export {
   TOOL_TYPE_PATTERNS,
   BASH_EXPLORE_PATTERNS,

@@ -7,7 +7,7 @@ import {
   redactBrowserHarnessArgs,
   redactBrowserHarnessValue,
 } from '@inspector/chat-core/agent/browser-harness'
-import type { SolRendererRegistry } from '../sol'
+import type { RadiusRendererRegistry } from '../radius'
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage'
 import { BoundedStreamView } from '../components/BoundedStreamView'
 import { CodeBlock } from '../markdown/CodeBlock'
@@ -44,7 +44,7 @@ import { useToolHostContext } from '../tools/ToolHostContext'
 export interface SharedAgentItemRendererProps {
   item: AgentEventItem
   isStreaming?: boolean
-  solRendererRegistry?: SolRendererRegistry
+  radiusRendererRegistry?: RadiusRendererRegistry
   nestedInSharedHeading?: boolean
 }
 
@@ -53,7 +53,7 @@ const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents()
 function SharedAgentItemRendererImpl({
   item,
   isStreaming = false,
-  solRendererRegistry,
+  radiusRendererRegistry,
   nestedInSharedHeading = false,
 }: SharedAgentItemRendererProps) {
   const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext()
@@ -122,7 +122,7 @@ function SharedAgentItemRendererImpl({
                   }
                 : child}
               isStreaming={isStreaming && index === item.items.length - 1}
-              solRendererRegistry={solRendererRegistry}
+              radiusRendererRegistry={radiusRendererRegistry}
               nestedInSharedHeading={child.kind === 'tool' ? true : nestedInSharedHeading}
             />
           ))}
@@ -138,7 +138,7 @@ function SharedAgentItemRendererImpl({
     }
   }
 
-  const extensionRendered = solRendererRegistry?.render(item, {
+  const extensionRendered = radiusRendererRegistry?.render(item, {
     isStreaming,
     renderDefault,
   })
@@ -152,7 +152,7 @@ export const SharedAgentItemRenderer = React.memo(
   (prev, next) =>
     prev.item === next.item &&
     prev.isStreaming === next.isStreaming &&
-    prev.solRendererRegistry === next.solRendererRegistry &&
+    prev.radiusRendererRegistry === next.radiusRendererRegistry &&
     prev.nestedInSharedHeading === next.nestedInSharedHeading,
 )
 

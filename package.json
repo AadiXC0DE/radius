@@ -5,13 +5,13 @@
   "packageManager": "pnpm@10.24.0",
   "scripts": {
     "build": "turbo run build",
-    "dev": "turbo run dev --filter=./sol --filter=./website",
+    "dev": "turbo run dev --filter=./radius --filter=./website",
     "dev:low-mem": "node tools/scripts/dev-low-memory.js",
-    "dev:sol:low-mem": "pnpm --filter ./sol run dev",
+    "dev:radius:low-mem": "pnpm --filter ./radius run dev",
     "dev:release-kit": "pnpm --filter @inspector/release-kit-web dev",
     "dev:website:low-mem": "pnpm --filter ./website run dev:low-mem",
     "lint": "turbo run lint",
-    "sol:publish": "node scripts/sol-updates.mjs publish",
+    "radius:publish": "node scripts/radius-updates.mjs publish",
     "stamps:colorize": "node scripts/colorize-stamps.mjs",
     "stamps:backgrounds:remove": "python3 scripts/remove-stamp-backgrounds.py",
     "stamps:figma:prepare": "node scripts/prepare-stamp-figma-upload.mjs",
@@ -24,7 +24,7 @@
     "test": "turbo run test",
     "test:mind2web": "pnpm --filter @inspector/agent-harness regression:online-mind2web",
     "test:mind2web:openai": "pnpm --filter @inspector/agent-harness regression:online-mind2web:openai",
-    "test:sol-updates": "node --test test/sol-updates-cli.test.mjs",
+    "test:radius-updates": "node --test test/radius-updates-cli.test.mjs",
     "typecheck": "turbo run typecheck"
   },
   "devDependencies": {

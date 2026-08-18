@@ -1,0 +1,357 @@
+import type { WebContents } from 'electron'
+
+import {
+  parseCdpResult,
+  valueRecord,
+  type CdpResult,
+  type ElectronDebuggerLike,
+} from './cdp-utils.ts'
+
+export const CDP_PROTOCOL_VERSION = '1.3'
+
+export type LifecycleState = 'domcontentloaded' | 'load'
+
+type LifecycleWaiter = {
+  state: LifecycleState
+  resolve: () => void
+}
+
+type DebuggerEventSource = {
+  on?: (event: string, listener: (...args: unknown[]) => void) => void
+  off?: (event: string, listener: (...args: unknown[]) => void) => void
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => void
+}
+
+function debuggerEventSource(debuggerLike: ElectronDebuggerLike): DebuggerEventSource {
+  return debuggerLike as DebuggerEventSource
+}
+
+export type CdpTransportHooks = {
+  /**
+   * Called when the top-level frame navigates. Consumers should drop any
+   * cached frame ids or execution-context ids tied to the previous document.
+   */
+  onMainFrameReset?: () => void
+  /**
+   * Called when Runtime reports that an execution context was destroyed in
+   * the top-level page. Consumers should clear any cached context ids.
+   */
+  onMainExecutionContextDestroyed?: () => void
+  /**
+   * Called when the debugger detaches (programmatically or because the
+   * target closed). Consumers should drop all per-session caches.
+   */
+  onDetach?: () => void
+  /**
+   * Called when a new OOPIF target is auto-attached. Each subordinate session
+   * gets its own helper install so iframe locators still resolve.
+   */
+  onAttachedTarget?: (sessionId: string) => Promise<void>
+}
+
+/**
+ * Owns the raw Chrome DevTools Protocol connection for a single WebContents:
+ * attach/detach lifecycle, domain enablement, message routing, lifecycle
+ * event tracking, and OOPIF session bookkeeping. It exposes `send`/`sendJson`
+ * for callers and emits hooks so the helper-world bridge can invalidate
+ * caches on navigation.
+ */
+export class CdpTransport {
+  private domainsEnabled = false
+  private listenersInstalled = false
+  // Tracks attached out-of-process iframe sessions (targetId -> sessionId).
+  // The map is populated on Target.attachedToTarget and cleared on
+  // Target.detachedFromTarget so the lifecycle stays consistent, but no
+  // consumer enumerates it today. Keep it because we already pay the
+  // bookkeeping cost in `initializeAttachedTarget` and a future iframe-aware
+  // observer can read it without extra plumbing.
+  private readonly oopifSessions = new Map<string, string>()
+  // Maps an OOPIF content frameId to the CDP sessionId that owns it, so the
+  // locator engine can route resolution + coordinate translation into the
+  // out-of-process iframe. Populated from each attached session's frame tree.
+  private readonly frameSessions = new Map<string, string>()
+  private readonly lifecycleEvents = new Set<LifecycleState>()
+  private readonly lifecycleWaiters = new Set<LifecycleWaiter>()
+  private readonly debugger: ElectronDebuggerLike
+  private readonly wc: WebContents
+  private readonly hooks: CdpTransportHooks
+  private mainFrameId: string | null = null
+
+  private readonly onDebuggerMessage = (
+    _event: unknown,
+    method: string,
+    params: Record<string, unknown> = {},
+    sessionId?: string,
+  ) => {
+    this.handleDebuggerMessage(method, valueRecord(params), sessionId)
+  }
+  private readonly onDebuggerDetach = () => {
+    this.resetTransportState()
+    this.hooks.onDetach?.()
+  }
+
+  constructor(wc: WebContents, hooks: CdpTransportHooks = {}) {
+    this.wc = wc
+    this.hooks = hooks
+    this.debugger = wc.debugger as ElectronDebuggerLike
+  }
+
+  isAttached(): boolean {
+    return this.debugger.isAttached()
+  }
+
+  async attach(): Promise<void> {
+    if (this.wc.isDestroyed()) throw new Error('BrowserPageSession target is destroyed.')
+    if (!this.debugger.isAttached()) {
+      this.debugger.attach(CDP_PROTOCOL_VERSION)
+    }
+    this.installDebuggerListeners()
+    if (!this.domainsEnabled) {
+      await this.enableDomains()
+    }
+  }
+
+  async detach(): Promise<void> {
+    if (!this.debugger.isAttached()) return
+    try {
+      this.debugger.detach()
+    } finally {
+      this.removeDebuggerListeners()
+      this.resetTransportState()
+      this.hooks.onDetach?.()
+    }
+  }
+
+  async send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> {
+    await this.attach()
+    return this.debugger.sendCommand(method, params, sessionId)
+  }
+
+  async sendJson(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpResult> {
+    return parseCdpResult(await this.send(method, params, sessionId))
+  }
+
+  async sendBestEffort(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpResult> {
+    try {
+      return parseCdpResult(await this.debugger.sendCommand(method, params, sessionId))
+    } catch {
+      return {}
+    }
+  }
+
+  async getMainFrameId(): Promise<string> {
+    if (this.mainFrameId) return this.mainFrameId
+    const frameTreeResult = await this.sendJson('Page.getFrameTree')
+    const frameTree = valueRecord(frameTreeResult.frameTree)
+    const frame = valueRecord(frameTree.frame)
+    const frameId = typeof frame.id === 'string' ? frame.id : null
+    if (!frameId) throw new Error('BrowserPageSession could not resolve the main frame id.')
+    this.mainFrameId = frameId
+    return frameId
+  }
+
+  invalidateMainFrameId(): void {
+    this.mainFrameId = null
+  }
+
+  /** CDP sessionId that owns the given OOPIF content frame, if attached. */
+  getSessionForFrame(frameId: string): string | undefined {
+    return this.frameSessions.get(frameId)
+  }
+
+  /** All currently-attached OOPIF content frame ids. */
+  attachedFrameIds(): string[] {
+    return Array.from(this.frameSessions.keys())
+  }
+
+  hasLifecycleState(state: LifecycleState): boolean {
+    return this.lifecycleEvents.has(state) || (state === 'domcontentloaded' && this.lifecycleEvents.has('load'))
+  }
+
+  async waitForLifecycleOrDelay(state: LifecycleState, timeoutMs: number): Promise<void> {
+    if (this.hasLifecycleState(state) || timeoutMs <= 0) return
+    await new Promise<void>((resolve) => {
+      const waiter: LifecycleWaiter = {
+        state,
+        resolve: () => {
+          clearTimeout(timer)
+          resolve()
+        },
+      }
+      const timer = setTimeout(() => {
+        this.lifecycleWaiters.delete(waiter)
+        resolve()
+      }, timeoutMs)
+      this.lifecycleWaiters.add(waiter)
+    })
+  }
+
+  private installDebuggerListeners(): void {
+    if (this.listenersInstalled) return
+    const eventSource = debuggerEventSource(this.debugger)
+    if (typeof eventSource.on !== 'function') return
+    eventSource.on('message', this.onDebuggerMessage as (...args: unknown[]) => void)
+    eventSource.on('detach', this.onDebuggerDetach)
+    this.listenersInstalled = true
+  }
+
+  private removeDebuggerListeners(): void {
+    if (!this.listenersInstalled) return
+    const eventSource = debuggerEventSource(this.debugger)
+    if (typeof eventSource.off === 'function') {
+      eventSource.off('message', this.onDebuggerMessage as (...args: unknown[]) => void)
+      eventSource.off('detach', this.onDebuggerDetach)
+    } else if (typeof eventSource.removeListener === 'function') {
+      eventSource.removeListener('message', this.onDebuggerMessage as (...args: unknown[]) => void)
+      eventSource.removeListener('detach', this.onDebuggerDetach)
+    }
+    this.listenersInstalled = false
+  }
+
+  private resetTransportState(): void {
+    this.domainsEnabled = false
+    this.mainFrameId = null
+    this.oopifSessions.clear()
+    this.frameSessions.clear()
+    this.lifecycleEvents.clear()
+    this.resolveLifecycleWaiters()
+  }
+
+  private resetPageContext(): void {
+    this.mainFrameId = null
+    this.lifecycleEvents.clear()
+    this.hooks.onMainFrameReset?.()
+  }
+
+  private handleDebuggerMessage(method: string, params: Record<string, unknown>, sessionId?: string): void {
+    if (method === 'Target.attachedToTarget') {
+      const attachedSessionId = typeof params.sessionId === 'string' ? params.sessionId : null
+      const targetInfo = valueRecord(params.targetInfo)
+      const targetId = typeof targetInfo.targetId === 'string' ? targetInfo.targetId : null
+      if (attachedSessionId && targetId) {
+        this.oopifSessions.set(targetId, attachedSessionId)
+        void this.initializeAttachedTarget(attachedSessionId).catch(() => undefined)
+      }
+      return
+    }
+
+    if (method === 'Target.detachedFromTarget') {
+      const detachedSessionId = typeof params.sessionId === 'string' ? params.sessionId : null
+      for (const [targetId, mappedSessionId] of this.oopifSessions) {
+        if (mappedSessionId === detachedSessionId) this.oopifSessions.delete(targetId)
+      }
+      for (const [frameId, mappedSessionId] of this.frameSessions) {
+        if (mappedSessionId === detachedSessionId) this.frameSessions.delete(frameId)
+      }
+      return
+    }
+
+    if (method === 'Page.frameStartedLoading' || method === 'Page.frameNavigated') {
+      const frame = valueRecord(params.frame)
+      const frameId = typeof params.frameId === 'string'
+        ? params.frameId
+        : typeof frame.id === 'string'
+          ? frame.id
+          : null
+      const isMainFrame = sessionId === undefined && (
+        method === 'Page.frameStartedLoading'
+          ? (this.mainFrameId === null || frameId === this.mainFrameId)
+          : (!frame.parentId || (this.mainFrameId !== null && frameId === this.mainFrameId))
+      )
+      if (isMainFrame) this.resetPageContext()
+      return
+    }
+
+    if (method === 'Runtime.executionContextDestroyed' || method === 'Runtime.executionContextsCleared') {
+      if (sessionId === undefined) this.hooks.onMainExecutionContextDestroyed?.()
+      return
+    }
+
+    if (method === 'Page.domContentEventFired') {
+      this.markLifecycleEvent('domcontentloaded')
+      return
+    }
+
+    if (method === 'Page.loadEventFired') {
+      this.markLifecycleEvent('load')
+      return
+    }
+
+    if (method === 'Page.lifecycleEvent') {
+      const name = String(params.name || '').toLowerCase()
+      if (name === 'domcontentloaded') this.markLifecycleEvent('domcontentloaded')
+      if (name === 'load') this.markLifecycleEvent('load')
+    }
+  }
+
+  private markLifecycleEvent(state: LifecycleState): void {
+    this.lifecycleEvents.add(state)
+    if (state === 'load') this.lifecycleEvents.add('domcontentloaded')
+    this.resolveLifecycleWaiters()
+  }
+
+  private resolveLifecycleWaiters(): void {
+    for (const waiter of Array.from(this.lifecycleWaiters)) {
+      if (!this.hasLifecycleState(waiter.state)) continue
+      this.lifecycleWaiters.delete(waiter)
+      waiter.resolve()
+    }
+  }
+
+  private async enableDomains(): Promise<void> {
+    for (const method of [
+      'Page.enable',
+      'Runtime.enable',
+      'DOM.enable',
+      'Network.enable',
+    ]) {
+      await this.sendBestEffort(method)
+    }
+    await this.sendBestEffort('Target.setAutoAttach', {
+      autoAttach: true,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+    })
+    await this.sendBestEffort('Page.setLifecycleEventsEnabled', { enabled: true })
+    this.domainsEnabled = true
+  }
+
+  /**
+   * Initializes a newly-attached subordinate session (typically an OOPIF) so
+   * it emits the same Page/Runtime/DOM/Network events as the top-level
+   * session, then defers to the consumer hook for any additional install
+   * (e.g. the RadiusBrowserHarness helper).
+   */
+  private async initializeAttachedTarget(sessionId: string): Promise<void> {
+    for (const method of [
+      'Page.enable',
+      'Runtime.enable',
+      'DOM.enable',
+      'Network.enable',
+    ]) {
+      await this.sendBestEffort(method, {}, sessionId)
+    }
+    await this.sendBestEffort('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId)
+    await this.recordSessionFrames(sessionId)
+    if (this.hooks.onAttachedTarget) {
+      await this.hooks.onAttachedTarget(sessionId).catch(() => undefined)
+    }
+  }
+
+  /**
+   * Records the frameId(s) owned by a subordinate session so
+   * `getSessionForFrame` can route into an OOPIF. The session's frame tree root
+   * is the OOPIF content frame; same-process descendants share the session.
+   */
+  private async recordSessionFrames(sessionId: string): Promise<void> {
+    const result = await this.sendBestEffort('Page.getFrameTree', {}, sessionId)
+    const collect = (node: Record<string, unknown>): void => {
+      const frame = valueRecord(node.frame)
+      const frameId = typeof frame.id === 'string' ? frame.id : null
+      if (frameId) this.frameSessions.set(frameId, sessionId)
+      const children = Array.isArray(node.childFrames) ? node.childFrames : []
+      for (const child of children) collect(valueRecord(child))
+    }
+    collect(valueRecord(result.frameTree))
+  }
+}

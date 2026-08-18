@@ -27,8 +27,6 @@ export const Radius = memo(({ size = '1em', className, style, ...rest }) => (<>
     </svg>
   </>));
 Radius.displayName = 'Radius';
-/** @deprecated Use Radius. Kept for source compatibility during the product rename. */
-export const Sol = Radius;
 export const ZLM = memo(({ size = '1em', className, style, ...rest }) => (<svg fill="currentColor" fillRule="evenodd" height={size} width={size} viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" className={className} style={{ flex: 'none', lineHeight: 1, ...style }} {...rest}>
     <title>Z.AI</title>
     <path d="M12.105 2L9.927 4.953H.653L2.83 2h9.276z"/>

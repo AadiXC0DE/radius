@@ -11,8 +11,8 @@ const plainTextStyles = {
     fontSize: '0.75rem',
     lineHeight: 1.5,
 };
-const SOL_DIFF_THEME = { dark: 'github-dark', light: 'github-light' };
-const SOL_DIFF_HEADER_CSS = /* css */ `
+const RADIUS_DIFF_THEME = { dark: 'github-dark', light: 'github-light' };
+const RADIUS_DIFF_HEADER_CSS = /* css */ `
 [data-diffs-header] {
   display: none;
 }
@@ -29,7 +29,7 @@ const SOL_DIFF_HEADER_CSS = /* css */ `
   height: 0;
 }
 `;
-const SOL_DIFF_STYLE = {
+const RADIUS_DIFF_STYLE = {
     '--diffs-font-family': "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
     '--diffs-font-size': '12px',
     '--diffs-line-height': '22px',
@@ -65,7 +65,7 @@ const SOL_DIFF_STYLE = {
     fontWeight: 400,
     fontSynthesisWeight: 'none',
 };
-const SOL_DIFF_OPTIONS = {
+const RADIUS_DIFF_OPTIONS = {
     diffStyle: 'unified',
     diffIndicators: 'bars',
     hunkSeparators: 'simple',
@@ -74,12 +74,12 @@ const SOL_DIFF_OPTIONS = {
     lineDiffType: 'word-alt',
     overflow: 'scroll',
     disableBackground: false,
-    theme: SOL_DIFF_THEME,
-    unsafeCSS: SOL_DIFF_HEADER_CSS,
+    theme: RADIUS_DIFF_THEME,
+    unsafeCSS: RADIUS_DIFF_HEADER_CSS,
 };
-function useSolDiffOptions(themeType) {
+function useRadiusDiffOptions(themeType) {
     return React.useMemo(() => ({
-        ...SOL_DIFF_OPTIONS,
+        ...RADIUS_DIFF_OPTIONS,
         themeType,
     }), [themeType]);
 }
@@ -412,14 +412,14 @@ function createContentPreviewMetadata(fileName, oldContent, newContent) {
         return undefined;
     }
 }
-function SolDiffPreview({ patch, metadata, themeType, }) {
-    const options = useSolDiffOptions(themeType);
+function RadiusDiffPreview({ patch, metadata, themeType, }) {
+    const options = useRadiusDiffOptions(themeType);
     if (metadata) {
-        return (<PierreFileDiff fileDiff={metadata} options={options} style={SOL_DIFF_STYLE} disableWorkerPool/>);
+        return (<PierreFileDiff fileDiff={metadata} options={options} style={RADIUS_DIFF_STYLE} disableWorkerPool/>);
     }
     if (!patch)
         return null;
-    return (<PatchDiff patch={patch} options={options} style={SOL_DIFF_STYLE} disableWorkerPool/>);
+    return (<PatchDiff patch={patch} options={options} style={RADIUS_DIFF_STYLE} disableWorkerPool/>);
 }
 export function EditToolPresentation({ active, wasCancelled, hasError, fileName, newFile = false, diffContent: rawDiffContent = '', oldContent: rawOldContent = '', newContent: rawNewContent = '', streamingOutput: rawStreamingOutput = '', linesAdded, linesRemoved, replacements, shimmerStyle, actionSlot, fileNameSlot, debugFilePath, embeddedInDisclosure = false, }) {
     const [contentVisible, setContentVisible] = React.useState(true);
@@ -568,7 +568,7 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
         </header>
 
         <div className="max-h-[420px] min-w-0 max-w-full overflow-auto border-t border-(--chat-surface-border) bg-(--chat-canvas) scrollbar-hide">
-          {previewPatch || previewMetadata ? (<SolDiffPreview patch={previewPatch || undefined} metadata={previewMetadata} themeType={isDarkMode ? 'dark' : 'light'}/>) : (<div className="px-1 py-1">
+          {previewPatch || previewMetadata ? (<RadiusDiffPreview patch={previewPatch || undefined} metadata={previewMetadata} themeType={isDarkMode ? 'dark' : 'light'}/>) : (<div className="px-1 py-1">
               <p className="text-[11px] text-(--browser-chrome-icon)">Diff data was provided in a non-patch format.</p>
             </div>)}
         </div>

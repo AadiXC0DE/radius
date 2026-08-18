@@ -1,5 +1,5 @@
-<svg width="642" height="171" viewBox="0 0 642 171" fill="none" color="black" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="sol-wordmark-title">
-<title id="sol-wordmark-title">Sol Browser</title>
+<svg width="642" height="171" viewBox="0 0 642 171" fill="none" color="black" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="radius-wordmark-title">
+<title id="radius-wordmark-title">Radius Browser</title>
 <defs>
 <style><![CDATA[
 @font-face {
@@ -10,10 +10,10 @@
 }
 ]]></style>
 </defs>
-<text fill="currentColor" style="white-space: pre" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="0em"><tspan x="226.133" y="76.2674">SOL&#10;</tspan><tspan x="226.133" y="154.179">BR</tspan><tspan x="388.935" y="154.179">W</tspan><tspan x="541.112" y="154.179">R</tspan></text>
+<text fill="currentColor" style="white-space: pre" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="0em"><tspan x="226.133" y="76.2674">RADIUS&#10;</tspan><tspan x="226.133" y="154.179">BR</tspan><tspan x="388.935" y="154.179">W</tspan><tspan x="541.112" y="154.179">R</tspan></text>
 <text fill="currentColor" style="white-space: pre" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="-0.04em"><tspan x="442.021" y="154.179">SE</tspan></text>
 <text fill="currentColor" style="white-space: pre" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="0.04em"><tspan x="332.306" y="154.179">O</tspan></text>
-<text stroke="currentColor" style="white-space: pre" stroke-width="0.5" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="0em"><tspan x="226.133" y="76.2674">SOL&#10;</tspan><tspan x="226.133" y="154.179">BR</tspan><tspan x="388.935" y="154.179">W</tspan><tspan x="541.112" y="154.179">R</tspan></text>
+<text stroke="currentColor" style="white-space: pre" stroke-width="0.5" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="0em"><tspan x="226.133" y="76.2674">RADIUS&#10;</tspan><tspan x="226.133" y="154.179">BR</tspan><tspan x="388.935" y="154.179">W</tspan><tspan x="541.112" y="154.179">R</tspan></text>
 <text stroke="currentColor" style="white-space: pre" stroke-width="0.5" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="-0.04em"><tspan x="442.021" y="154.179">SE</tspan></text>
 <text stroke="currentColor" style="white-space: pre" stroke-width="0.5" xml:space="preserve" font-family="DM Mono" font-size="88.5356" font-weight="500" letter-spacing="0.04em"><tspan x="332.306" y="154.179">O</tspan></text>
 <path d="M91.476 13.2718C57.3649 13.2662 29.6224 16.6504 29.5169 19.7264C29.4142 22.8302 57.1595 24.632 91.476 24.6542C125.795 24.6347 153.541 22.833 153.435 19.7264C153.33 16.6476 125.584 13.2662 91.476 13.2718Z" fill="currentColor"/>

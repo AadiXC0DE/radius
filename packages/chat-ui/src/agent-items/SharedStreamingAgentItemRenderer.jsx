@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { SharedInterleavedExploreView } from './SharedInterleavedExploreView';
 import { SharedThinkingView } from './SharedThinkingView';
-export function SharedStreamingAgentItemRenderer({ item, isStreaming, isLastItem, renderTool, renderExplore, renderFallback, solRendererRegistry, }) {
+export function SharedStreamingAgentItemRenderer({ item, isStreaming, isLastItem, renderTool, renderExplore, renderFallback, radiusRendererRegistry, }) {
     const renderDefault = () => {
         if (item.kind === 'thinking') {
             const isActive = !item.isComplete && isStreaming;
@@ -12,7 +12,7 @@ export function SharedStreamingAgentItemRenderer({ item, isStreaming, isLastItem
         }
         return renderFallback ? <>{renderFallback(item, isStreaming)}</> : null;
     };
-    const extensionRendered = solRendererRegistry?.render(item, {
+    const extensionRendered = radiusRendererRegistry?.render(item, {
         isStreaming,
         isLastItem,
         renderDefault,

@@ -192,7 +192,7 @@ export class IncrementalAgentProcessor {
         this.assistantSequenceByRunId.clear();
         // Append-only item lists (declared next to their apply methods below).
         // A reset that misses one duplicates its items on every out-of-order
-        // rebuild re-feed (SolAgentEventReducer resets + replays all events).
+        // rebuild re-feed (RadiusAgentEventReducer resets + replays all events).
         this.systemItems = [];
         this.errorItems = [];
         this.logItems = [];

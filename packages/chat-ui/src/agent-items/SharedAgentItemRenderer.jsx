@@ -23,7 +23,7 @@ import { normalizeLanguage } from '../helpers/diffUtils';
 import { getSetiIconData } from './setiFileIcon';
 import { useToolHostContext } from '../tools/ToolHostContext';
 const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
-function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
+function SharedAgentItemRendererImpl({ item, isStreaming = false, radiusRendererRegistry, nestedInSharedHeading = false, }) {
     const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext();
     const assistantMarkdownComponents = React.useMemo(() => normalizeMarkdownHref || fileLinkFromMarkdownHref || openMarkdownFileHref
         ? createAssistantMarkdownComponents({
@@ -63,7 +63,7 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererReg
                                 text: child.text,
                                 isComplete: true,
                             }
-                            : child} isStreaming={isStreaming && index === item.items.length - 1} solRendererRegistry={solRendererRegistry} nestedInSharedHeading={child.kind === 'tool' ? true : nestedInSharedHeading}/>))}
+                            : child} isStreaming={isStreaming && index === item.items.length - 1} radiusRendererRegistry={radiusRendererRegistry} nestedInSharedHeading={child.kind === 'tool' ? true : nestedInSharedHeading}/>))}
         </div>);
             default: {
                 // Exhaustive over AgentEventItem: a new item kind is a compile error here
@@ -74,7 +74,7 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererReg
             }
         }
     };
-    const extensionRendered = solRendererRegistry?.render(item, {
+    const extensionRendered = radiusRendererRegistry?.render(item, {
         isStreaming,
         renderDefault,
     });
@@ -84,7 +84,7 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererReg
 }
 export const SharedAgentItemRenderer = React.memo(SharedAgentItemRendererImpl, (prev, next) => prev.item === next.item &&
     prev.isStreaming === next.isStreaming &&
-    prev.solRendererRegistry === next.solRendererRegistry &&
+    prev.radiusRendererRegistry === next.radiusRendererRegistry &&
     prev.nestedInSharedHeading === next.nestedInSharedHeading);
 function SharedErrorNoticeView({ item }) {
     const [open, setOpen] = React.useState(false);
