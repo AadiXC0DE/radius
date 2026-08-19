@@ -265,7 +265,13 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
   field.selectable = YES;
   field.focusRingType = NSFocusRingTypeNone;
   field.autoresizingMask = NSViewWidthSizable;
-  field.font = RadiusNuxSansFont(17.0, NSFontWeightRegular);
+  // AppKit's live secure field editor masks text with glyphs that the bundled
+  // FK Grotesk trial font does not contain. Keep the canonical secure field on
+  // the system font so pasted and typed passwords remain visibly masked while
+  // focused; the revealed plain-text twin still uses the branded font.
+  field.font = secure
+                 ? RadiusNuxSecureTextFont(17.0)
+                 : RadiusNuxSansFont(17.0, NSFontWeightRegular);
   field.textColor = HexColor(0x202020);
   field.delegate = self;
   field.placeholderString = @"";

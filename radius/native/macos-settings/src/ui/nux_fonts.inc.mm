@@ -147,6 +147,13 @@ static NSFont* RadiusNuxDisplayFont(CGFloat size, NSFontWeight weight) {
   return RadiusNuxSansFont(size, weight);
 }
 
+static NSFont* RadiusNuxSecureTextFont(CGFloat size) {
+  // NSSecureTextField's live editor masks input with glyphs that the bundled
+  // FK Grotesk trial font does not contain. A system font keeps the masked
+  // value visible while focused without changing any user-visible copy.
+  return [NSFont systemFontOfSize:size weight:NSFontWeightRegular];
+}
+
 static NSFont* RadiusNuxAccentFont(CGFloat size) {
   NSArray<NSString*>* preferredNames = @[
     @"FKRasterRomanCompact-Blended",

@@ -338,6 +338,10 @@ test('WorkOS password auth handles required email verification as a code step', 
   assert.match(nativeNuxAuthControlsSource, /BOOL selectAllText = event\.clickCount >= 2;/)
   assert.match(nativeNuxAuthControlsSource, /NSUInteger inputLength = active\.stringValue\.length;/)
   assert.match(nativeNuxAuthControlsSource, /selectAllText \? NSMakeRange\(0, inputLength\) : NSMakeRange\(inputLength, 0\)/)
+  assert.match(
+    nativeNuxAuthControlsSource,
+    /field\.font = secure\s+\? RadiusNuxSecureTextFont\(17\.0\)\s+: RadiusNuxSansFont\(17\.0, NSFontWeightRegular\);/,
+  )
 })
 
 test('WorkOS sign-out clears local state without opening an external logout error page', () => {
