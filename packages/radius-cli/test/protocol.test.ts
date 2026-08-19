@@ -8,6 +8,7 @@ import {
   encodeGroupId,
   encodeTabId,
   encodeWindowId,
+  RADIUS_AUTOMATION_CAPABILITIES,
 } from '../src/protocol.js'
 
 test('public IDs encode canonical identities without a parallel registry', () => {
@@ -16,4 +17,9 @@ test('public IDs encode canonical identities without a parallel registry', () =>
   assert.equal(decodeGroupId(encodeGroupId('group/worktree one')), 'group/worktree one')
   assert.equal(decodeTabId('tab_0'), null)
   assert.equal(decodeWindowId('window_nope'), null)
+})
+
+test('public capabilities include reusable group creation and tab opening', () => {
+  assert.equal(RADIUS_AUTOMATION_CAPABILITIES['groups.create'], 1)
+  assert.equal(RADIUS_AUTOMATION_CAPABILITIES['tabs.open'], 1)
 })

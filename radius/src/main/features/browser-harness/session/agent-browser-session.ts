@@ -120,21 +120,27 @@ export class AgentBrowserSession {
    * 2. Side chat: the context's hosting tab is a real, non-chat page — bind it
    *    as `borrowed`.
    * 3. Full-screen chat (hosting tab is the chat surface) or no usable host:
-   *    create a main-owned page.
+   *    fail closed until the caller explicitly opens and claims a tab.
    */
   async ensureActivePage(
     context: RadiusAgentHostBrowserHarnessContext | undefined,
     options: CreateOwnedPageOptions = {},
   ): Promise<AgentPage> {
-    const { page } = await this.ensureActivePageWithInfo(context, options)
+    const { page } = await this.ensureActivePageWithInfo(context, {
+      ...options,
+      allowCreate: false,
+    })
     return page
   }
 
   async ensureActivePageWithInfo(
     context: RadiusAgentHostBrowserHarnessContext | undefined,
-    options: CreateOwnedPageOptions & { allowCreateOnLostTarget?: boolean } = {},
+    options: CreateOwnedPageOptions & {
+      allowCreate?: boolean
+      allowCreateOnLostTarget?: boolean
+    } = {},
   ): Promise<{ page: AgentPage; created: boolean }> {
-    const { allowCreateOnLostTarget, ...createOptions } = options
+    const { allowCreate = true, allowCreateOnLostTarget, ...createOptions } = options
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
     }
@@ -163,7 +169,13 @@ export class AgentBrowserSession {
     if (this.lostActivePage && !allowCreateOnLostTarget) {
       const lost = this.lostActivePage
       throw new Error(
-        `The browser target this session was driving (${lost.targetId}${lost.url ? `, ${lost.url}` : ''}) is gone — the tab was closed or its renderer crashed. No replacement tab was created. Re-acquire a target explicitly: browser.tabs.claim({...}) to take over an existing tab, browser.tabs.open({ url, background: true, groupTitle }) or browser_navigate for a new one.`,
+        `The browser target this session was driving (${lost.targetId}${lost.url ? `, ${lost.url}` : ''}) is gone — the tab was closed or its renderer crashed. No replacement tab was created. Re-acquire a target explicitly: use the Radius CLI tab-opening policy for a new tab, then browser_claim_tab, or claim an existing user tab.`,
+      )
+    }
+
+    if (!allowCreate) {
+      throw new Error(
+        'No browser target is selected. From a full-screen chat, open a background tab with the Radius CLI policy, then call browser_claim_tab with the returned tab_... id before using browser_navigate or browser_run.',
       )
     }
 

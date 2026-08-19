@@ -24,9 +24,10 @@ export async function navigate(
   const { url, timeoutMs, groupTitle } = parseBrowserNavigateInput(input)
   const session = browserSessions.for(context)
   const { page, created } = await session.ensureActivePageWithInfo(context, {
-    // Navigation carries explicit intent for a destination, so replacing a lost
-    // target with a fresh tab here is correct (unlike a bare browser_run ensure).
-    allowCreateOnLostTarget: true,
+    // Full-screen chat must use the Radius CLI tab-placement policy, then
+    // explicitly claim that tab. Browser navigation never invents a parallel
+    // Agent Task group or changes the visible chat tab as a fallback.
+    allowCreate: false,
     ...(groupTitle ? { groupTitle } : {}),
   })
   await page.goto(url, { timeoutMs, label: 'browser_navigate' })

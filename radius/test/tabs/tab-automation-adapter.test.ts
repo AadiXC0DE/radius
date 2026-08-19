@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { TabAutomationAdapter } from '../../src/renderer/features/tabs/automation/tab-automation-adapter.ts'
+import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
+import type { TabManager } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+import {
+  EMPTY_WORKSPACE_SNAPSHOT,
+  type TabWorkspaceModel,
+  type WorkspaceSnapshot,
+} from '../../src/renderer/features/tabs/workspace/tab-workspace-model.ts'
+
+function snapshot(input: Partial<WorkspaceSnapshot> = {}): WorkspaceSnapshot {
+  return {
+    ...EMPTY_WORKSPACE_SNAPSHOT,
+    workspaceRevision: 4,
+    nativeRevision: 7,
+    nativeLayoutRevision: 2,
+    orderedTabIds: [12],
+    displayTabIds: [12],
+    activeTabId: 12,
+    ...input,
+  }
+}
+
+function managerStub(): TabManager {
+  return {
+    list: () => [],
+    observedState: () => undefined,
+  } as unknown as TabManager
+}
+
+test('group create seeds a named native group with the requested source tab', async () => {
+  let current = snapshot()
+  let createInput: { tabId: number; name?: string; expectedRevision?: number } | null = null
+  const workspaceModel = {
+    getLatest: () => current,
+    getSnapshot: () => current,
+    createGroup: (tabId: number, options: { name?: string; expectedRevision?: number }) => {
+      createInput = { tabId, ...options }
+      const group = {
+        id: 'research',
+        name: options.name ?? '',
+        tabIds: [tabId],
+        collapsed: false,
+        createdAt: 1,
+        nativeGroupId: 21,
+      } as TabGroup
+      current = snapshot({
+        workspaceRevision: 5,
+        nativeRevision: 8,
+        groups: [group],
+      })
+      return { groupId: group.id, groups: current.groups }
+    },
+  } as unknown as TabWorkspaceModel
+  const adapter = new TabAutomationAdapter({
+    manager: managerStub(),
+    navigate: async () => {},
+    openTab: async () => null,
+    workspaceModel,
+  })
+
+  const result = await adapter.execute({
+    resource: 'group',
+    verb: 'create',
+    subject: 'Research task',
+    options: { tabId: 'tab_12' },
+  }) as Record<string, unknown>
+
+  assert.deepEqual(createInput, {
+    tabId: 12,
+    name: 'Research task',
+    expectedRevision: 7,
+  })
+  assert.equal(result.id, 'group_research')
+  assert.equal(result.workspaceRevision, 5)
+})
+
+test('background tab open preserves the active tab and targets the existing native group', async () => {
+  const group = {
+    id: 'pinned-research',
+    name: 'Research',
+    tabIds: [12],
+    collapsed: true,
+    createdAt: 1,
+    nativeGroupId: 31,
+    pinned: true,
+  } as TabGroup
+  let current = snapshot({ groups: [group] })
+  let openInput: { url: string; active: boolean; expectedRevision?: number; group?: number } | null = null
+  const workspaceModel = {
+    getLatest: () => current,
+    getSnapshot: () => current,
+  } as unknown as TabWorkspaceModel
+  const adapter = new TabAutomationAdapter({
+    manager: managerStub(),
+    navigate: async () => {},
+    openTab: async (url, options) => {
+      openInput = { url, ...options }
+      current = snapshot({
+        workspaceRevision: 5,
+        nativeRevision: 8,
+        orderedTabIds: [12, 42],
+        displayTabIds: [12, 42],
+        activeTabId: 12,
+        groups: [{ ...group, tabIds: [12, 42] }],
+      })
+      return 42
+    },
+    workspaceModel,
+  })
+
+  const result = await adapter.execute({
+    resource: 'tab',
+    verb: 'open',
+    subject: 'https://example.com',
+    options: { groupId: 'group_pinned-research', background: true },
+  }) as Record<string, unknown>
+
+  assert.deepEqual(openInput, {
+    url: 'https://example.com',
+    active: false,
+    expectedRevision: 7,
+    group: 31,
+  })
+  assert.equal(result.id, 'tab_42')
+  assert.equal(current.activeTabId, 12)
+  assert.equal(current.groups[0]?.pinned, true)
+})

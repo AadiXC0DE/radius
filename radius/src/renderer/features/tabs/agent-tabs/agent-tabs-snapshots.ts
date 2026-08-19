@@ -19,7 +19,8 @@ export function parseTabId(value: unknown): number | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   const targetMatch = /^wc:(\d+)$/.exec(trimmed)
-  const raw = targetMatch?.[1] ?? trimmed
+  const publicTabMatch = /^tab_(\d+)$/.exec(trimmed)
+  const raw = targetMatch?.[1] ?? publicTabMatch?.[1] ?? trimmed
   if (!/^\d+$/.test(raw)) return null
   const parsed = Number(raw)
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
@@ -57,7 +58,9 @@ export function snapshotTab(
   groupId: string | null,
   ownership: AgentTabOwnership | null,
 ): AgentTabSnapshot {
-  const rendererWebContentsId = positiveIdentity(tab.webContentsId) ?? tab.tabId
+  const rendererWebContentsId = tab.rendererWebContentsId === undefined
+    ? positiveIdentity(tab.webContentsId)
+    : positiveIdentity(tab.rendererWebContentsId)
   const browserTabId = String(positiveIdentity(tab.browserTabId) ?? tab.tabId)
   const browserWindowId = positiveIdentity(tab.browserWindowId)
   const identity = {
@@ -74,7 +77,7 @@ export function snapshotTab(
     tabId: identity.tabId,
     browserTabId,
     browserWindowId: identity.browserWindowId,
-    webContentsId: rendererWebContentsId,
+    webContentsId: rendererWebContentsId ?? 0,
     targetId: null,
     targetWebContentsId: null,
     title: tab.displayTitle || tab.title || '',

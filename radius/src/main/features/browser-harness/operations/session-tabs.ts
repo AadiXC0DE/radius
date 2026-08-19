@@ -32,7 +32,7 @@ export async function bindSnapshotToSession(
   // released. The post-await disposed check makes the race a clean failure,
   // and bindClaimedSnapshotToSession rolls the renderer claim back.
   const session = browserSessions.for(context)
-  const wc = await resolveSnapshotWebContents(snapshot, { attempts: options.attempts ?? 3 })
+  const wc = await resolveSnapshotWebContents(snapshot, options)
   if (session.isDisposed()) {
     throw new Error('Browser session was disposed while resolving the claim target.')
   }

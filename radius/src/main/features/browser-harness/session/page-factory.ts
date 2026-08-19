@@ -11,17 +11,21 @@ import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
  *   1. the fork's native browser-tab registry (BrowserWindow.getBrowserTab),
  *      keyed by the snapshot's browserTabId;
  *   2. a tracked candidate whose fork identity carries that browserTabId;
- *   3. the renderer-reported WebContents id.
+ *   3. the renderer-reported WebContents id, only when its browser-tab
+ *      identity and live URL corroborate the renderer snapshot.
  *
- * No before/after snapshot diffing and no URL matching — the failure mode of
- * the old open path was precisely that it inferred identity instead of being
- * told it. A short bounded retry covers the native registration race between
- * the renderer's reply and the main process observing the new WebContents.
+ * No before/after snapshot diffing or URL-only target selection — the failure
+ * mode of the old open path was precisely that it inferred identity instead
+ * of being told it. URL agreement is only a corroborating guard against id
+ * namespace collisions. A short bounded retry covers the native registration
+ * race between the renderer's reply and main observing the new WebContents.
  */
 
 export type OwnedPageResolveProviders = {
   /** Fork-native lookup: BrowserWindow.getBrowserTab(browserTabId).webContents. */
   browserTabTarget(browserTabId: number, browserWindowId: number | null): WebContents | null
+  /** Direct Electron lookup for a renderer-reported WebContents id. */
+  rendererTarget(rendererWebContentsId: number): WebContents | null
   /** All live tracked WebContents (session/web-contents-tracker). */
   candidates(): WebContents[]
   sleep(ms: number): Promise<void>
@@ -73,6 +77,41 @@ function live(candidate: WebContents | null | undefined): WebContents | null {
   }
 }
 
+function safeUrl(candidate: WebContents): string {
+  try {
+    return candidate.getURL()
+  } catch {
+    return ''
+  }
+}
+
+function normalizeUrlForMatch(raw: string): string {
+  try {
+    const url = new URL(raw)
+    url.hash = ''
+    return `${url.origin}${url.pathname}${url.search}`
+  } catch {
+    return raw
+  }
+}
+
+function urlsMatch(left: string, right: string): boolean {
+  if (!left || !right) return false
+  return left === right || normalizeUrlForMatch(left) === normalizeUrlForMatch(right)
+}
+
+function corroboratesSnapshot(
+  candidate: WebContents,
+  browserTabId: number | null,
+  expectedUrl: string,
+): boolean {
+  const candidateTabId = candidateBrowserTabId(candidate)
+  if (browserTabId !== null && candidateTabId !== null && candidateTabId !== browserTabId) {
+    return false
+  }
+  return !expectedUrl || urlsMatch(safeUrl(candidate), expectedUrl)
+}
+
 function resolveOnce(
   snapshot: AgentTabSnapshot,
   providers: OwnedPageResolveProviders,
@@ -80,22 +119,41 @@ function resolveOnce(
   const identity = snapshot.identity
   const browserTabId = parsePositiveInteger(identity?.browserTabId) ?? parsePositiveInteger(snapshot.browserTabId)
   const browserWindowId = parsePositiveInteger(identity?.browserWindowId)
+  const expectedUrl = snapshot.url?.trim() ?? ''
 
   if (browserTabId !== null) {
     const native = live(providers.browserTabTarget(browserTabId, browserWindowId))
-    if (native) return native
+    if (native) {
+      // A corroborated native identity remains authoritative across redirects.
+      // Some restored windows can return a numerically colliding WebContents
+      // with no exposed browser identity, so those results must still agree
+      // with the renderer snapshot URL before they are trusted.
+      const nativeBrowserTabId = candidateBrowserTabId(native)
+      if (nativeBrowserTabId === browserTabId) return native
+      if (nativeBrowserTabId === null && corroboratesSnapshot(native, browserTabId, expectedUrl)) return native
+    }
 
     const matches = providers.candidates().filter((candidate) => (
-      live(candidate) && candidateBrowserTabId(candidate) === browserTabId
+      live(candidate) &&
+      candidateBrowserTabId(candidate) === browserTabId &&
+      corroboratesSnapshot(candidate, browserTabId, expectedUrl)
     ))
     if (matches.length === 1) return matches[0]
   }
 
   const rendererId = parsePositiveInteger(identity?.rendererWebContentsId) ?? parsePositiveInteger(snapshot.webContentsId)
   if (rendererId !== null) {
+    // Cold background tabs can be materialized in the renderer before they
+    // appear in BrowserWindow.getBrowserTab() or webContents.getAllWebContents().
+    // webContents.fromId() can still resolve that exact renderer-provided id.
+    // Corroboration is mandatory because native tab ids and WebContents ids
+    // share a numeric namespace and can collide with an unrelated chat page.
+    const direct = live(providers.rendererTarget(rendererId))
+    if (direct && corroboratesSnapshot(direct, browserTabId, expectedUrl)) return direct
+
     const byId = providers.candidates().find((candidate) => candidate.id === rendererId)
     const liveById = live(byId)
-    if (liveById) return liveById
+    if (liveById && corroboratesSnapshot(liveById, browserTabId, expectedUrl)) return liveById
   }
 
   return null

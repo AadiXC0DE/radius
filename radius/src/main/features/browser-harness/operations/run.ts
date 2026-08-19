@@ -51,6 +51,7 @@ export async function runCode(
   const beforeTargets = getTargetSnapshots(context)
   const session = browserSessions.for(context)
   const { page, created } = await session.ensureActivePageWithInfo(context, {
+    allowCreate: false,
     ...(groupTitle ? { groupTitle } : {}),
   })
   const wc = page.wc
