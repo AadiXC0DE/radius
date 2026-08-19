@@ -69,8 +69,9 @@ test('drag ghosts use the same trailing close presentation as hovered tabs', () 
   )
   assert.match(
     styles,
-    /tabs-sidebar__tab\[data-drag-preview='true'\] \.tabs-sidebar__trailing-status::before,[\s\S]*?opacity: 1;[\s\S]*?visibility: visible;/,
+    /tabs-sidebar__tab\[data-drag-preview='true'\] \.tabs-sidebar__title-cluster,[\s\S]*?--tabs-sidebar-title-fade-width-override: 34px;[\s\S]*?--tabs-sidebar-title-fade-tail-width-override: 22px;/,
   )
+  assert.doesNotMatch(styles, /\.tabs-sidebar__trailing-status::before/)
   assert.doesNotMatch(
     styles,
     /\.tabs-sidebar__drag-ghost \.tabs-sidebar__close[\s\S]*?opacity: 0\.7;/,

@@ -4959,7 +4959,6 @@ html, body, #app {
 :root[data-theme='dark'] .tabs-sidebar__tab:not([data-active='true']),
 .window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) .tabs-sidebar__tab:not([data-active='true']) {
   --tabs-sidebar-title-fade-width-override: 58px;
-  --tabs-sidebar-close-fade-width: 0px;
   --tabs-sidebar-close-visible-bg: transparent;
   --tabs-sidebar-close-hover-bg: rgba(255, 255, 255, 0.13);
   --tabs-sidebar-close-color: rgba(255, 255, 255, 0.94);
@@ -5008,7 +5007,6 @@ html, body, #app {
 :root[data-theme='dark'] .tabs-sidebar__tab[data-active='true'],
 .window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) .tabs-sidebar__tab[data-active='true'] {
   --tabs-sidebar-title-fade-width-override: 64px;
-  --tabs-sidebar-close-fade-width: 0px;
   --tabs-sidebar-close-visible-bg: transparent;
   --tabs-sidebar-close-hover-bg: rgba(255, 255, 255, 0.15);
   --tabs-sidebar-close-color: rgba(255, 255, 255, 0.98);
@@ -5175,6 +5173,10 @@ html, body, #app {
 .tabs-sidebar__title-cluster {
   --tab-audio-inline-gap: 5px;
   --tabs-sidebar-title-fade-width: var(--tabs-sidebar-title-fade-width-override, 18px);
+  --tabs-sidebar-title-fade-tail-width: var(
+    --tabs-sidebar-title-fade-tail-width-override,
+    0px
+  );
   display: flex;
   align-items: center;
   gap: 5px;
@@ -5183,12 +5185,12 @@ html, body, #app {
   -webkit-mask-image: linear-gradient(
     to right,
     #000 calc(100% - var(--tabs-sidebar-title-fade-width)),
-    transparent
+    transparent calc(100% - var(--tabs-sidebar-title-fade-tail-width))
   );
   mask-image: linear-gradient(
     to right,
     #000 calc(100% - var(--tabs-sidebar-title-fade-width)),
-    transparent
+    transparent calc(100% - var(--tabs-sidebar-title-fade-tail-width))
   );
 }
 
@@ -5250,26 +5252,6 @@ html, body, #app {
   margin-left: 0;
   pointer-events: none;
   transform: translateY(-50%);
-}
-
-.tabs-sidebar__trailing-status::before {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: var(--tabs-sidebar-close-fade-width, 34px);
-  border-radius: 4px;
-  background: linear-gradient(
-    to right,
-    transparent,
-    var(--tabs-sidebar-close-fade-surface, var(--tabs-sidebar-close-surface))
-      var(--tabs-sidebar-close-fade-stop, 12px)
-  );
-  content: '';
-  opacity: 0;
-  transform: translateX(-2px);
-  transition: opacity 100ms ease, visibility 100ms linear;
-  visibility: hidden;
 }
 
 .tab-audio-indicator-root .tab-audio-indicator__icon {
@@ -5454,6 +5436,20 @@ html, body, #app {
   z-index: 2;
 }
 
+/* Fade the title itself instead of covering it with a sampled surface color.
+ * The tab hover fill is translucent, so any painted cover is composited over
+ * the glass a second time and cannot match every backdrop. These stops mirror
+ * the old 34px cover with its 12px ramp while leaving the real tab surface
+ * completely visible beneath the close affordance. */
+.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__title-cluster,
+.tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__title-cluster,
+.tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__title-cluster,
+.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__title-cluster,
+.tabs-sidebar__tab:focus-within .tabs-sidebar__title-cluster {
+  --tabs-sidebar-title-fade-width-override: 34px;
+  --tabs-sidebar-title-fade-tail-width-override: 22px;
+}
+
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__close,
 .tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__close,
 .tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__close,
@@ -5463,15 +5459,6 @@ html, body, #app {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-}
-
-.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__trailing-status::before,
-.tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__trailing-status::before,
-.tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__trailing-status::before,
-.tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__trailing-status::before,
-.tabs-sidebar__tab:focus-within .tabs-sidebar__trailing-status::before {
-  opacity: 1;
-  visibility: visible;
 }
 
 .tabs-sidebar__tab[data-drag-preview='true'] .tabs-sidebar__close {

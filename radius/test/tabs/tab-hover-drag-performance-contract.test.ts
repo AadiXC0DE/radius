@@ -213,6 +213,16 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
   )
   assert.match(
     css,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\) \.tabs-sidebar__tab:hover \.tabs-sidebar__title-cluster,[\s\S]*?--tabs-sidebar-title-fade-width-override: 34px;[\s\S]*?--tabs-sidebar-title-fade-tail-width-override: 22px;/,
+    'sidebar close reveal should fade title ink without painting over the translucent tab surface',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar__trailing-status::before/,
+    'sidebar close reveal should not guess the composited glass surface color',
+  )
+  assert.match(
+    css,
     /\.tabs-sidebar__audio-indicator \{[\s\S]*?--tab-audio-fade-delay: 3000ms;[\s\S]*?--tab-audio-fade-duration: 180ms;[\s\S]*?width: 0;[\s\S]*?height: var\(--tabs-sidebar-audio-size\);[\s\S]*?opacity: 0;[\s\S]*?pointer-events: none;[\s\S]*?transition:[\s\S]*?opacity var\(--tab-audio-fade-duration\) ease var\(--tab-audio-fade-delay\),/,
     'sidebar audio indicator should stay inline and let CSS own the delayed fade/collapse',
   )
