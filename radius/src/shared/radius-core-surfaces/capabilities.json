@@ -66,6 +66,7 @@
       "newtab:default-browser-status",
       "chat:toggle-terminal",
       "newtab:focus-input",
+      "newtab:omnibar-focus-changed",
       "newtab:toggle-terminal",
       "terminal:focus",
       "terminal:new-tab",

@@ -29,6 +29,7 @@ import { buildRadiusCoreTerminalPopoutPageUrl } from '@shared/internal-pages/url
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
+import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
 import {
   createImageAttachmentMetadata,
   isSupportedAttachmentFile,
@@ -147,6 +148,7 @@ type NewtabAttachedFile = {
 type NewtabEditorHandle = {
   commands: {
     focus: () => unknown
+    blur?: () => unknown
   }
   getHTML: () => string
   getJSON: () => unknown
@@ -322,6 +324,23 @@ export default function NewTab() {
   const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
+  const inputRef = React.useRef<NewtabEditorHandle | null>(null)
+  const pendingInputFocusRef = React.useRef(false)
+  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
+  const focusInput = React.useCallback(() => {
+    if (omnibarFocusLeaseRef.current.isActive()) {
+      pendingInputFocusRef.current = true
+      return
+    }
+    pendingInputFocusRef.current = false
+    window.requestAnimationFrame(() => {
+      if (omnibarFocusLeaseRef.current.isActive()) {
+        pendingInputFocusRef.current = true
+        return
+      }
+      inputRef.current?.commands.focus()
+    })
+  }, [])
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       applyInternalPageTheme(theme)
@@ -330,9 +349,16 @@ export default function NewTab() {
       handleNewtabAccentUpdate({ colorHex, offTheRecord })
     },
     'newtab:focus-input': () => {
-      window.requestAnimationFrame(() => {
-        inputRef.current?.commands.focus()
-      })
+      focusInput()
+    },
+    'newtab:omnibar-focus-changed': (payload) => {
+      const wasActive = omnibarFocusLeaseRef.current.isActive()
+      const active = omnibarFocusLeaseRef.current.update(payload)
+      if (active) {
+        inputRef.current?.commands.blur?.()
+      } else if (wasActive && pendingInputFocusRef.current) {
+        focusInput()
+      }
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminal({ focusIfOpen: payload.focusIfOpen === true })
@@ -511,7 +537,6 @@ export default function NewTab() {
     }
   }, [])
   const logoRef = React.useRef<HTMLHeadingElement | null>(null)
-  const inputRef = React.useRef<NewtabEditorHandle | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
@@ -854,12 +879,6 @@ export default function NewTab() {
     sendNewtabSetDefaultBrowser(post)
   }, [defaultBrowserPromptState, info, post])
 
-  const focusInput = React.useCallback(() => {
-    window.requestAnimationFrame(() => {
-      inputRef.current?.commands.focus()
-    })
-  }, [])
-
   const requestTerminalFocus = React.useCallback(() => {
     const focus = () => terminalDockRef.current?.focusTerminal()
     window.requestAnimationFrame(() => {
@@ -1111,9 +1130,7 @@ export default function NewTab() {
                         onBlur={handleEditorBlur}
                         onEditorReady={(editor) => {
                           inputRef.current = editor as NewtabEditorHandle
-                          window.requestAnimationFrame(() => {
-                            editor.commands.focus()
-                          })
+                          focusInput()
                         }}
                         placeholder={NEWTAB_INPUT_PLACEHOLDER}
                         className="newtab-input newtab-tiptap-editor"

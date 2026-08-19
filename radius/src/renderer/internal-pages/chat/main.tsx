@@ -102,6 +102,7 @@ import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoun
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
+import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
 import {
   ChatComposerCore,
   ChatSurfaceCore,
@@ -773,6 +774,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
+  const pendingChatInputFocusRef = React.useRef(false)
+  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
   const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -839,7 +842,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [activeMenu, portalOwnerId])
 
   const focusChatInput = React.useCallback(() => {
+    if (omnibarFocusLeaseRef.current.isActive()) {
+      pendingChatInputFocusRef.current = true
+      return
+    }
+    pendingChatInputFocusRef.current = false
     const focusInput = () => {
+      if (omnibarFocusLeaseRef.current.isActive()) {
+        pendingChatInputFocusRef.current = true
+        return
+      }
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       editor?.commands?.focus?.('end')
       editor?.view?.focus?.()
@@ -958,6 +970,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     'newtab:focus-input': () => {
       focusComposerFromShortcutRef.current()
+    },
+    'newtab:omnibar-focus-changed': (payload) => {
+      const wasActive = omnibarFocusLeaseRef.current.isActive()
+      const active = omnibarFocusLeaseRef.current.update(payload)
+      if (active) {
+        const editor = editorRef.current as BrowserShellRichEditorHandle | null
+        editor?.commands?.blur?.()
+        window.getSelection()?.removeAllRanges()
+      } else if (wasActive && pendingChatInputFocusRef.current) {
+        focusChatInputRef.current()
+      }
     },
     'terminal:new-tab': () => {
       terminalDockRef.current?.newTerminal()
