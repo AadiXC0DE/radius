@@ -167,3 +167,15 @@ test('Dev menu exposes a one-click NUX Unboxing replay', () => {
   assert.match(main, /function unboxNuxFromDevMenu\(\): void \{[\s\S]*?bridge\.closeNuxWindow\(\)[\s\S]*?replayNuxFromDevMenu\('splash'\)/)
   assert.match(main, /unboxNux: unboxNuxFromDevMenu/)
 })
+
+test('Dev menu immediately populates new-user education tabs in the focused window', () => {
+  const applicationMenu = readWorkspaceSource('radius/src/main/lib/application-menu.ts')
+  const main = readWorkspaceSource('radius/src/main/index.ts')
+
+  assert.match(applicationMenu, /populateNewUserEducationTabs: \(\) => void/)
+  assert.match(applicationMenu, /label: 'Populate New User Education Tabs'[\s\S]*?click: \(\) => \{[\s\S]*?populateNewUserEducationTabs\(\)/)
+  assert.doesNotMatch(applicationMenu, /label: 'Populate New User Education Tabs'[\s\S]*?type: 'checkbox'/)
+  assert.match(main, /function populateNativeGettingStartedTabGroup\(window: BrowserWindow\): boolean \{[\s\S]*?GETTING_STARTED_TAB_URLS\.map\(\(url\) => \{[\s\S]*?createBrowserTab\?\.\(\{[\s\S]*?url,[\s\S]*?groupBrowserTabs\(createdTabIds\)[\s\S]*?title: GETTING_STARTED_TAB_GROUP_NAME[\s\S]*?setBrowserTabHighlighted\(createdTabIds\[0\], true\)/)
+  assert.match(main, /function populateNewUserEducationTabsFromDevMenu\(\): void \{[\s\S]*?focusedBrowserShellWindowForShortcut\(\{\}\)[\s\S]*?populateNativeGettingStartedTabGroup\(window\)/)
+  assert.match(main, /populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu/)
+})

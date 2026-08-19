@@ -44,6 +44,7 @@ type ApplicationMenuDeps = {
     showUpdateProgressWindowPreview?: () => void
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
+    populateNewUserEducationTabs: () => void
     unboxNux?: () => void
     replayNux?: (section: DevNuxReplaySection) => void
   }
@@ -348,6 +349,12 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
               },
             ]
           : []),
+        {
+          label: 'Populate New User Education Tabs',
+          click: () => {
+            deps.dev?.populateNewUserEducationTabs()
+          },
+        },
         ...(deps.dev?.unboxNux
           ? [
               { type: 'separator' as const },

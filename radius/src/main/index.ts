@@ -518,6 +518,11 @@ import {
   type BrowserShellProfileWindowSession,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
+import {
+  GETTING_STARTED_TAB_GROUP_NAME,
+  GETTING_STARTED_TAB_URLS,
+  withGettingStartedTabGroup,
+} from '@shared/tabs/getting-started-tabs'
 import type {
   BrowserShellRecentlyClosedTabRecordRequest,
   BrowserShellRecentlyClosedWindowEntry,
@@ -1051,8 +1056,24 @@ type BrowserWindowNativeTabSnapshot = {
 }
 
 type BrowserWindowWithNativeTabs = BrowserWindow & {
-  createBrowserTab?: (options: BrowserWindowNativeCreateTabOptions) => unknown
-  createBrowserTabs?: (options: BrowserWindowNativeCreateTabOptions) => unknown[]
+  createBrowserTab?: (
+    options: BrowserWindowNativeCreateTabOptions,
+  ) => BrowserWindowNativeTabSnapshot | null
+  createBrowserTabs?: (
+    options: BrowserWindowNativeCreateTabOptions,
+  ) => Array<BrowserWindowNativeTabSnapshot | number>
+  groupBrowserTabs?: (
+    tabIds: number[],
+    options?: { groupId?: number },
+  ) => { id?: number } | null
+  setBrowserTabHighlighted?: (
+    tabId: number,
+    highlighted: boolean,
+  ) => BrowserWindowNativeTabSnapshot | null
+  updateBrowserTabGroup?: (
+    groupId: number,
+    options: { title?: string; collapsed?: boolean; color?: string },
+  ) => { id?: number } | null
   promoteDetachedWebContents?: (
     webContentsId: number,
     options: {
@@ -1374,6 +1395,8 @@ type NativeNuxStartupState = {
   version?: number
   startedAtMs?: number
   completedAtMs?: number
+  gettingStartedTabsPending?: boolean
+  gettingStartedTabsSeededAtMs?: number
 }
 
 initSentryMain()
@@ -1459,6 +1482,27 @@ function markNativeNuxStartupCompleted(): void {
     ...(state ?? {}),
     startedAtMs: nativeNuxStartupTimestamp(state?.startedAtMs) ?? Date.now(),
     completedAtMs: Date.now(),
+    gettingStartedTabsPending: true,
+  })
+}
+
+function shouldSeedNativeNuxGettingStartedTabs(
+  state = readNativeNuxStartupState(),
+): boolean {
+  return (
+    hasCompletedNativeNuxStartup(state) &&
+    state?.gettingStartedTabsPending === true &&
+    nativeNuxStartupTimestamp(state.gettingStartedTabsSeededAtMs) === null
+  )
+}
+
+function markNativeNuxGettingStartedTabsSeeded(): void {
+  const state = readNativeNuxStartupState()
+  if (!state) return
+  writeNativeNuxStartupState({
+    ...state,
+    gettingStartedTabsPending: false,
+    gettingStartedTabsSeededAtMs: Date.now(),
   })
 }
 
@@ -1753,6 +1797,63 @@ function createNativeBlankBrowserTabs(
     ? created.filter((id): id is number => Number.isInteger(id) && id > 0)
     : []
   return createdTabIds
+}
+
+function populateNativeGettingStartedTabGroup(window: BrowserWindow): boolean {
+  if (window.isDestroyed()) return false
+  const profile = resolveBrowserShellProfileForWindow(window)
+  if (!profile) return false
+
+  const nativeWindow = window as BrowserWindowWithNativeTabs
+  if (
+    typeof nativeWindow.createBrowserTab !== 'function' ||
+    typeof nativeWindow.groupBrowserTabs !== 'function' ||
+    typeof nativeWindow.updateBrowserTabGroup !== 'function' ||
+    typeof nativeWindow.setBrowserTabHighlighted !== 'function'
+  ) {
+    throw new Error('This Electron build does not expose the native tab-group APIs.')
+  }
+
+  const cause = newTabShortcutCause(
+    'main.dev.populate-new-user-education-tabs',
+    GETTING_STARTED_TAB_URLS.length,
+  )
+  const createdTabIds = GETTING_STARTED_TAB_URLS.map((url) => {
+    const created = nativeWindow.createBrowserTab?.({
+      active: false,
+      allowChromeHistory: profile.allowChromeHistory !== false,
+      allowChromeSettings: profile.allowChromeSettings !== false,
+      allowChromeWebUI: profile.allowChromeWebUI !== false,
+      allowPopups: true,
+      autoDiscardable: true,
+      cause,
+      currentWindowCauseJson: newTabShortcutCauseJson(cause),
+      highlighted: false,
+      partition: profile.partition,
+      preloadPath: getContentViewKeybindingsPreloadPath(),
+      url,
+      webPreferences: radiusContentWebPreferencesForNewTab(),
+    })
+    const tabId = Number(created?.id)
+    if (!Number.isInteger(tabId) || tabId <= 0) {
+      throw new Error(`Failed to create the New User Education tab for ${url}`)
+    }
+    return tabId
+  })
+
+  const group = nativeWindow.groupBrowserTabs(createdTabIds)
+  const groupId = Number(group?.id)
+  if (!Number.isInteger(groupId) || groupId <= 0) {
+    throw new Error('Failed to create the New User Education tab group.')
+  }
+  const updatedGroup = nativeWindow.updateBrowserTabGroup(groupId, {
+    collapsed: false,
+    title: GETTING_STARTED_TAB_GROUP_NAME,
+  })
+  if (!updatedGroup) {
+    throw new Error('Failed to title the New User Education tab group.')
+  }
+  return Boolean(nativeWindow.setBrowserTabHighlighted(createdTabIds[0], true))
 }
 
 let nativeNewTabShortcutFallbackLogged = false
@@ -2997,6 +3098,19 @@ function unboxNuxFromDevMenu(): void {
   replayNuxFromDevMenu('splash')
 }
 
+function populateNewUserEducationTabsFromDevMenu(): void {
+  const window = focusedBrowserShellWindowForShortcut({})
+  if (!window) {
+    console.warn('[browser-shell:nux] no focused browser window for New User Education tabs')
+    return
+  }
+  try {
+    populateNativeGettingStartedTabGroup(window)
+  } catch (error) {
+    console.warn('[browser-shell:nux] failed to populate New User Education tabs', error)
+  }
+}
+
 async function playStartupNativeNux(): Promise<boolean> {
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
@@ -3062,7 +3176,13 @@ async function restoreStartupNuxOrInitialBrowserWindows(
     })
   }
 
-  await restoreInitialBrowserWindows()
+  const shouldSeedGettingStartedTabs = shouldSeedNativeNuxGettingStartedTabs()
+  const seededGettingStartedTabs = await restoreInitialBrowserWindows({
+    seedGettingStartedTabs: shouldSeedGettingStartedTabs,
+  })
+  if (seededGettingStartedTabs) {
+    markNativeNuxGettingStartedTabsSeeded()
+  }
 }
 
 function refreshApplicationMenu(): void {
@@ -3121,6 +3241,7 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu,
       unboxNux: unboxNuxFromDevMenu,
       replayNux: replayNuxFromDevMenu,
     },
@@ -4072,11 +4193,13 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
   return restoredCount > 0
 }
 
-async function restoreInitialBrowserWindows(): Promise<void> {
+async function restoreInitialBrowserWindows(
+  options: { seedGettingStartedTabs?: boolean } = {},
+): Promise<boolean> {
   startupDebug('main:restore-initial-windows:start')
   if (await restoreUpdateRestartBrowserWindows()) {
     startupDebug('main:restore-initial-windows:used-update-restart')
-    return
+    return false
   }
 
   const profileId = resolveProfileId()
@@ -4089,19 +4212,50 @@ async function restoreInitialBrowserWindows(): Promise<void> {
   if (restoredWindows.length === 0) {
     startupDebug('main:restore-initial-windows:create-default-window', {
       profileId,
+      seedGettingStartedTabs: options.seedGettingStartedTabs === true,
     })
-    createAndRegisterManagedWindow({ profileId })
+    createAndRegisterManagedWindow({
+      profileId,
+      ...(options.seedGettingStartedTabs
+        ? { browserTabSessionWindow: withGettingStartedTabGroup() }
+        : {}),
+    })
     startupDebug('main:restore-initial-windows:end-default-window', {
       profileId,
     })
-    return
+    return options.seedGettingStartedTabs === true
   }
 
-  await restoreProfileBrowserWindows(profileId, restoredWindows)
+  const gettingStartedWindowIndex = options.seedGettingStartedTabs
+    ? restoredWindows.length - 1
+    : -1
+  await restoreProfileBrowserWindows(
+    profileId,
+    restoredWindows.map((window, index) => {
+      if (index !== gettingStartedWindowIndex) return window
+      const snapshot = withGettingStartedTabGroup({
+        version: 3,
+        tabs: window.tabs,
+        groups: window.groups,
+        activeTabId: window.activeTabId,
+        ...(window.layout ? { layout: window.layout } : {}),
+        ...(window.window ? { window: window.window } : {}),
+      })
+      return {
+        ...window,
+        tabs: snapshot.tabs,
+        groups: snapshot.groups,
+        activeTabId: snapshot.activeTabId,
+        ...(snapshot.layout ? { layout: snapshot.layout } : {}),
+      }
+    }),
+  )
   startupDebug('main:restore-initial-windows:end-restored-windows', {
     profileId,
     restoredWindowCount: restoredWindows.length,
+    seededGettingStartedTabs: options.seedGettingStartedTabs === true,
   })
+  return options.seedGettingStartedTabs === true
 }
 
 async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean> {
