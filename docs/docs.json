@@ -75,6 +75,12 @@
           "project-settings/scripts-and-automation",
           "project-settings/file-reference"
         ]
+      },
+      {
+        "group": "Changelog",
+        "pages": [
+          "changelog"
+        ]
       }
     ]
   },
