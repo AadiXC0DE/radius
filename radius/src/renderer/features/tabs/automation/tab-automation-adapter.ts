@@ -13,6 +13,10 @@ import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-work
 type AutomationAdapterOptions = {
   manager: TabManager
   navigate: (tab: WebContentsHandle, url: string) => Promise<void>
+  openTab: (
+    url: string,
+    options: { active: boolean; expectedRevision?: number; group?: number },
+  ) => Promise<number | null>
   workspaceModel: TabWorkspaceModel
 }
 
@@ -202,11 +206,13 @@ async function waitForTab(
 export class TabAutomationAdapter {
   private readonly manager: TabManager
   private readonly navigate: AutomationAdapterOptions['navigate']
+  private readonly openTab: AutomationAdapterOptions['openTab']
   private readonly workspaceModel: TabWorkspaceModel
 
   constructor(options: AutomationAdapterOptions) {
     this.manager = options.manager
     this.navigate = options.navigate
+    this.openTab = options.openTab
     this.workspaceModel = options.workspaceModel
   }
 
@@ -224,6 +230,18 @@ export class TabAutomationAdapter {
   private executeGroup(command: RadiusAutomationCommand, snapshot: WorkspaceSnapshot): unknown {
     if (command.verb === 'list') {
       return { ...revisionResult(snapshot), groups: snapshot.groups.map((group) => serializeGroup(group, snapshot)) }
+    }
+    if (command.verb === 'create') {
+      const title = command.subject?.trim()
+      if (!title) throw failure('INVALID_REQUEST', 'group create requires a title')
+      const tabId = requireLiveTab(snapshot, optionString(command, 'tabId'))
+      const expectedRevision = mutationCursor(command, snapshot)
+      const outcome = this.workspaceModel.createGroup(tabId, {
+        name: title,
+        expectedRevision,
+      })
+      if (!outcome) throw failure('COMMAND_CONFLICT', `Could not create a group with ${encodeTabId(tabId)}`)
+      return { id: encodeGroupId(outcome.groupId), ...revisionResult(this.workspaceModel.getLatest()) }
     }
     const group = requireGroup(snapshot, command.subject ?? optionString(command, 'groupId'))
     if (command.verb === 'get') return serializeGroup(group, snapshot)
@@ -283,6 +301,15 @@ export class TabAutomationAdapter {
       const group = groupValue ? requireGroup(snapshot, groupValue) : null
       if (group && (!group.nativeGroupId || group.nativeGroupId <= 0)) {
         throw failure('COMMAND_CONFLICT', `Group ${encodeGroupId(group.id)} is not bound to a live native group`)
+      }
+      if (optionBoolean(command, 'background')) {
+        const tabId = await this.openTab(url, {
+          active: false,
+          expectedRevision,
+          ...(group?.nativeGroupId ? { group: group.nativeGroupId } : {}),
+        })
+        if (tabId === null) throw failure('COMMAND_CONFLICT', 'The background tab could not be created')
+        return { id: encodeTabId(tabId), tabId: encodeTabId(tabId), ...revisionResult(this.workspaceModel.getLatest()) }
       }
       const outcome = await this.workspaceModel.createActiveTab(url, {
         expectedRevision,

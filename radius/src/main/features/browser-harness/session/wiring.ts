@@ -1,4 +1,4 @@
-import { BrowserWindow, type WebContents } from 'electron'
+import { BrowserWindow, webContents, type WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
@@ -60,6 +60,7 @@ function forkBrowserTabTarget(browserTabId: number, browserWindowId: number | nu
 
 const resolveProviders: OwnedPageResolveProviders = {
   browserTabTarget: forkBrowserTabTarget,
+  rendererTarget: (rendererWebContentsId) => webContents.fromId(rendererWebContentsId) ?? null,
   candidates: getAllTrackedWebContents,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }

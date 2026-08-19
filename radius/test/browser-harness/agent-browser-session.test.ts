@@ -145,6 +145,21 @@ test('fullscreen chat refuses the chat surface and creates an owned page', async
   assert.equal(harness.session.activePage, page)
 })
 
+test('fullscreen chat can require an explicit CLI-opened and claimed target', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({
+    browserTabId: 5,
+    currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
+  })
+
+  await assert.rejects(
+    harness.session.ensureActivePageWithInfo(context, { allowCreate: false }),
+    /Radius CLI policy.*browser_claim_tab/,
+  )
+  assert.equal(harness.createdPages.length, 0)
+  assert.equal(harness.session.activePage, null)
+})
+
 test('created owned pages carry the requested agent task group title', async () => {
   const harness = makeHarness()
 
@@ -162,7 +177,8 @@ test('created owned pages carry the requested agent task group title', async () 
 
 test('owned active page identity survives turn end and context drift', async () => {
   const harness = makeHarness()
-  const first = await harness.session.ensureActivePage(
+  const first = await harness.session.createPage(
+    {},
     makeHarnessContext({
       browserTabId: 5,
       currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
@@ -188,7 +204,7 @@ test('destroyed active page refuses a silent replacement and demands explicit re
     browserTabId: 5,
     currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
   })
-  const first = await harness.session.ensureActivePage(context)
+  const first = await harness.session.createPage({}, context)
   const firstWc = harness.tracked.get(first.wc.id)
   assert.ok(firstWc)
   firstWc.destroy()
@@ -202,8 +218,12 @@ test('destroyed active page refuses a silent replacement and demands explicit re
   // Still refused on retry: the loss persists until an explicit acquisition.
   await assert.rejects(harness.session.ensureActivePage(context), /No replacement tab was created/)
 
-  // Navigation-style ensure carries explicit destination intent and may create.
-  const second = await harness.session.ensureActivePage(context, { allowCreateOnLostTarget: true })
+  // The internal explicit-create path may replace a lost target; ordinary
+  // browser operations all go through ensureActivePage and remain fail-closed.
+  const { page: second } = await harness.session.ensureActivePageWithInfo(context, {
+    allowCreate: true,
+    allowCreateOnLostTarget: true,
+  })
   assert.notEqual(second, first)
   assert.equal(second.isLive(), true)
   assert.equal(harness.session.lostActivePage, null)
@@ -216,7 +236,7 @@ test('explicit claim after a lost target clears the loss and binds the new tab',
     browserTabId: 5,
     currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
   })
-  const first = await harness.session.ensureActivePage(context)
+  const first = await harness.session.createPage({}, context)
   harness.tracked.get(first.wc.id)?.destroy()
   await assert.rejects(harness.session.ensureActivePage(context))
 
@@ -227,20 +247,21 @@ test('explicit claim after a lost target clears the loss and binds the new tab',
   assert.equal(harness.session.activePage, bound)
 })
 
-test('deliberate release does not mark the target as lost', async () => {
+test('deliberate release does not mark the target as lost or trigger implicit recreation', async () => {
   const harness = makeHarness()
   const context = makeHarnessContext({
     browserTabId: 5,
     currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
   })
-  const first = await harness.session.ensureActivePage(context)
+  const first = await harness.session.createPage({}, context)
   await harness.session.releasePage(first, { closeOwned: false }, context)
   assert.equal(harness.session.lostActivePage, null)
 
-  // After a deliberate release, the lazy-create fallback is legitimate again.
-  const second = await harness.session.ensureActivePage(context)
-  assert.equal(second.isLive(), true)
-  assert.notEqual(second, first)
+  await assert.rejects(
+    harness.session.ensureActivePage(context),
+    /Radius CLI policy.*browser_claim_tab/,
+  )
+  assert.equal(harness.createdPages.length, 1)
 })
 
 test('bindWebContents reuses an existing live page for the same WebContents', async () => {
@@ -294,7 +315,8 @@ test('dispose on conversation-deleted closes owned pages; closed hands them to t
     ['idle', false],
   ] as const) {
     const harness = makeHarness()
-    await harness.session.ensureActivePage(
+    await harness.session.createPage(
+      {},
       makeHarnessContext({
         browserTabId: 5,
         currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
@@ -313,7 +335,8 @@ test('dispose on conversation-deleted closes owned pages; closed hands them to t
 
 test('dispose on quit detaches CDP without touching renderer tab UI', async () => {
   const harness = makeHarness()
-  const page = await harness.session.ensureActivePage(
+  const page = await harness.session.createPage(
+    {},
     makeHarnessContext({
       browserTabId: 5,
       currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
@@ -415,7 +438,7 @@ test('a page that finishes creating after disposal is discarded, not adopted', a
   })
   harness.setBeforeCreateReturns(() => harness.session.dispose('conversation-closed'))
 
-  await assert.rejects(harness.session.ensureActivePage(context), /disposed/)
+  await assert.rejects(harness.session.createPage({}, context), /disposed/)
   assert.equal(harness.session.pages.size, 0)
   assert.equal(harness.session.activePage, null)
   // The orphaned owned page's renderer tab is closed rather than leaked.

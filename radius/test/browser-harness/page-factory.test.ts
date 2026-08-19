@@ -25,7 +25,7 @@ function snapshot(overrides: Partial<AgentTabSnapshot> = {}): AgentTabSnapshot {
     webContentsId: 3,
     targetId: null,
     title: 'New Tab',
-    url: 'radius://chat/',
+    url: 'https://linear.app/acme',
     active: false,
     ownership: 'owned',
     groupId: 'agent-group',
@@ -38,6 +38,7 @@ function providers(overrides: Partial<OwnedPageResolveProviders> = {}): OwnedPag
   const slept: number[] = []
   return {
     browserTabTarget: () => null,
+    rendererTarget: () => null,
     candidates: () => [],
     sleep: async (ms: number) => {
       slept.push(ms)
@@ -48,7 +49,7 @@ function providers(overrides: Partial<OwnedPageResolveProviders> = {}): OwnedPag
 }
 
 test('resolves via the fork-native browserTabId lookup first', async () => {
-  const native = new FakeWebContents(99, 'radius://chat/')
+  const native = new FakeWebContents(99, 'https://linear.app/acme')
   const seen: Array<{ browserTabId: number; browserWindowId: number | null }> = []
   const p = providers({
     browserTabTarget: (browserTabId, browserWindowId) => {
@@ -64,8 +65,31 @@ test('resolves via the fork-native browserTabId lookup first', async () => {
   assert.deepEqual(p.slept, [])
 })
 
+test('authoritative native browser-tab lookup tolerates a post-open redirect', async () => {
+  const redirected = new FakeWebContents(99, 'https://linear.app/login') as FakeWebContents & { browserTabId?: number }
+  redirected.browserTabId = 42
+  const resolved = await resolveOwnedPageWebContents(
+    snapshot({ url: 'https://linear.app/' }),
+    providers({ browserTabTarget: () => redirected.asWebContents() }),
+    { attempts: 1 },
+  )
+  assert.equal(resolved.id, 99)
+})
+
+test('rejects an uncorroborated native lookup collision with no browser identity', async () => {
+  const chat = new FakeWebContents(99, 'radius://chat/?id=chat%3Aother')
+  await assert.rejects(
+    resolveOwnedPageWebContents(
+      snapshot(),
+      providers({ browserTabTarget: () => chat.asWebContents() }),
+      { attempts: 1 },
+    ),
+    /no matching WebContents appeared/,
+  )
+})
+
 test('falls back to a unique fork-identity candidate, then the renderer id', async () => {
-  const carrier = new FakeWebContents(7) as FakeWebContents & { browserTabId?: number }
+  const carrier = new FakeWebContents(7, 'https://linear.app/acme') as FakeWebContents & { browserTabId?: number }
   carrier.browserTabId = 42
   const byIdentity = await resolveOwnedPageWebContents(
     snapshot(),
@@ -73,7 +97,7 @@ test('falls back to a unique fork-identity candidate, then the renderer id', asy
   )
   assert.equal(byIdentity.id, 7)
 
-  const rendererMatch = new FakeWebContents(3)
+  const rendererMatch = new FakeWebContents(3, 'https://linear.app/acme')
   const byRendererId = await resolveOwnedPageWebContents(
     snapshot(),
     providers({ candidates: () => [rendererMatch.asWebContents()] }),
@@ -81,8 +105,28 @@ test('falls back to a unique fork-identity candidate, then the renderer id', asy
   assert.equal(byRendererId.id, 3)
 })
 
+test('resolves a cold materialized background tab directly by renderer WebContents id', async () => {
+  const cold = new FakeWebContents(3, 'https://linear.app/acme')
+  const resolved = await resolveOwnedPageWebContents(
+    snapshot(),
+    providers({ rendererTarget: (id) => id === 3 ? cold.asWebContents() : null }),
+    { attempts: 1 },
+  )
+  assert.equal(resolved.id, 3)
+})
+
+test('exact renderer WebContents identity tolerates a redirect before native registration', async () => {
+  const redirected = new FakeWebContents(3, 'https://linear.app/login')
+  const resolved = await resolveOwnedPageWebContents(
+    snapshot({ url: 'https://linear.app/acme' }),
+    providers({ rendererTarget: (id) => id === 3 ? redirected.asWebContents() : null }),
+    { attempts: 1 },
+  )
+  assert.equal(resolved.id, 3)
+})
+
 test('retries the registration race and resolves once the WebContents appears', async () => {
-  const lateArrival = new FakeWebContents(99)
+  const lateArrival = new FakeWebContents(99, 'https://linear.app/acme')
   let calls = 0
   const p = providers({
     browserTabTarget: () => {
@@ -119,14 +163,42 @@ test('never resolves a destroyed WebContents', async () => {
 })
 
 test('ambiguous fork-identity matches are not trusted', async () => {
-  const a = new FakeWebContents(7) as FakeWebContents & { browserTabId?: number }
-  const b = new FakeWebContents(8) as FakeWebContents & { browserTabId?: number }
+  const a = new FakeWebContents(7, 'https://linear.app/acme') as FakeWebContents & { browserTabId?: number }
+  const b = new FakeWebContents(8, 'https://linear.app/acme') as FakeWebContents & { browserTabId?: number }
   a.browserTabId = 42
   b.browserTabId = 42
   await assert.rejects(
     resolveOwnedPageWebContents(
       snapshot({ identity: { ...snapshot().identity, rendererWebContentsId: null }, webContentsId: 0 }),
       providers({ candidates: () => [a.asWebContents(), b.asWebContents()] }),
+      { attempts: 1 },
+    ),
+    /no matching WebContents appeared/,
+  )
+})
+
+test('rejects a renderer-id collision whose live URL belongs to another WebContents', async () => {
+  const extensionPage = new FakeWebContents(3, 'chrome-extension://example/offscreen.html')
+  await assert.rejects(
+    resolveOwnedPageWebContents(
+      snapshot({ identity: { ...snapshot().identity, rendererWebContentsId: null } }),
+      providers({
+        rendererTarget: () => extensionPage.asWebContents(),
+        candidates: () => [extensionPage.asWebContents()],
+      }),
+      { attempts: 1 },
+    ),
+    /no matching WebContents appeared/,
+  )
+})
+
+test('rejects a renderer-id candidate with a contradictory browser-tab identity', async () => {
+  const wrongTab = new FakeWebContents(3, 'https://linear.app/acme') as FakeWebContents & { browserTabId?: number }
+  wrongTab.browserTabId = 99
+  await assert.rejects(
+    resolveOwnedPageWebContents(
+      snapshot(),
+      providers({ candidates: () => [wrongTab.asWebContents()] }),
       { attempts: 1 },
     ),
     /no matching WebContents appeared/,

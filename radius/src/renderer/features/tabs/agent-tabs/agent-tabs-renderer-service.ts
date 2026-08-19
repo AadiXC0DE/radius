@@ -25,6 +25,7 @@ export type AgentTabsRuntime = {
   closeTab: (tabId: number) => Promise<void>
   switchTab: (tabId: number) => Promise<void>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
+  materializeTab: (tabId: number) => Promise<WebContentsHandle | null>
   createGroupWithTab: (
     tabId: number,
     options?: { name?: string; kind?: TabGroup['kind']; managed?: boolean; collapsed?: boolean; pinned?: boolean },
@@ -57,13 +58,24 @@ function fallbackTabFromWebContents(
     browserTabId?: number
     browserWindowId?: number
     openerTabId?: number
+    getBrowserIdentity?: () => { browserTabId?: number; browserWindowId?: number }
   }
-  const browserTabId = typeof typed.browserTabId === 'number' && typed.browserTabId > 0
-    ? typed.browserTabId
-    : wc.id
-  const browserWindowId = typeof typed.browserWindowId === 'number' && typed.browserWindowId > 0
-    ? typed.browserWindowId
-    : -1
+  let refreshedIdentity: { browserTabId?: number; browserWindowId?: number } | null = null
+  try {
+    refreshedIdentity = typed.getBrowserIdentity?.() ?? null
+  } catch {
+    refreshedIdentity = null
+  }
+  const browserTabId = typeof refreshedIdentity?.browserTabId === 'number' && refreshedIdentity.browserTabId > 0
+    ? refreshedIdentity.browserTabId
+    : typeof typed.browserTabId === 'number' && typed.browserTabId > 0
+      ? typed.browserTabId
+      : wc.id
+  const browserWindowId = typeof refreshedIdentity?.browserWindowId === 'number' && refreshedIdentity.browserWindowId > 0
+    ? refreshedIdentity.browserWindowId
+    : typeof typed.browserWindowId === 'number' && typed.browserWindowId > 0
+      ? typed.browserWindowId
+      : -1
   const openerTabId = typeof typed.openerTabId === 'number' ? typed.openerTabId : -1
   return {
     tabId: wc.id,
@@ -91,6 +103,25 @@ function fallbackTabFromWebContents(
     canGoForward: Boolean(wc.canGoForward),
     devToolsOpened: false,
     favicons: [],
+  }
+}
+
+function materializedTabFromWebContents(
+  tab: BrowserTab,
+  wc: WebContentsHandle,
+  current: AgentTabsRuntime,
+): BrowserTab {
+  const live = fallbackTabFromWebContents(wc, current, { active: tab.active })
+  return {
+    ...tab,
+    webContentsId: wc.id,
+    rendererWebContentsId: wc.id,
+    browserTabId: live.browserTabId,
+    browserWindowId: live.browserWindowId,
+    url: live.url || tab.url,
+    title: live.title || tab.title,
+    materialized: true,
+    discarded: false,
   }
 }
 
@@ -238,11 +269,20 @@ export class AgentTabsRendererService {
       case 'commitClaim': {
         const tab = this.tabForCommand(command)
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not find a matching tab to claim.' }
+        const wc = await current.materializeTab(tab.tabId)
+        if (!wc) {
+          return {
+            ok: false,
+            requestId,
+            error: 'Agent Tabs could not materialize the requested background tab without focusing it.',
+          }
+        }
+        const materializedTab = materializedTabFromWebContents(tab, wc, current)
         const existing = this.ownership.get(tab.tabId)
         if (!existing) {
           this.ownership.set(tab.tabId, { ownership: 'borrowed' })
         }
-        return this.responseForTab(requestId, tab)
+        return this.responseForTab(requestId, materializedTab)
       }
       case 'release': {
         const tab = this.tabForCommand(command)

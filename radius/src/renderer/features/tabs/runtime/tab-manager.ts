@@ -350,6 +350,7 @@ type TabAttachOptions = {
   deferredLoadUrl?: string
   deferredLoadDelayMs?: number
   deferredLoadOnlyIfHighlighted?: boolean
+  expectedRevision?: number
 }
 
 type ContiguousTabBlockMove = {
@@ -1280,6 +1281,7 @@ export class TabManager {
       createOptions.deferredLoadOnlyIfHighlighted = options.deferredLoadOnlyIfHighlighted
     }
     const result = this.applyNativeTabTransaction({
+      ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
       label: 'tab-manager.open',
       operations: [{ type: 'createTab', options: createOptions, ref: 'tab' }],
     })

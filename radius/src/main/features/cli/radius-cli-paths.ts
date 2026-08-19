@@ -17,9 +17,13 @@ export function resolveBundledRadiusCliLauncherPath(): string {
   return join(resolveBundledRadiusCliDirectory(), 'radius')
 }
 
-export function radiusCliTerminalEnvironment(): Record<string, string> {
+export function radiusCliEnvironment(basePath = process.env.PATH ?? ''): Record<string, string> {
   return {
-    PATH: prependExecutableDirectory(resolveBundledRadiusCliDirectory(), process.env.PATH ?? ''),
+    PATH: prependExecutableDirectory(resolveBundledRadiusCliDirectory(), basePath),
     RADIUS_CLI_DISTRIBUTION: 'app',
   }
+}
+
+export function radiusCliTerminalEnvironment(): Record<string, string> {
+  return radiusCliEnvironment()
 }

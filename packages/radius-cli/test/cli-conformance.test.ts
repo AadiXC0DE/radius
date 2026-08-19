@@ -8,7 +8,11 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 
-import type { RadiusAutomationRequest, RadiusAutomationResponse } from '../src/protocol.js'
+import type {
+  RadiusAutomationCommand,
+  RadiusAutomationRequest,
+  RadiusAutomationResponse,
+} from '../src/protocol.js'
 
 const execFileAsync = promisify(execFile)
 const cli = resolve(import.meta.dirname, '../dist/radius')
@@ -72,6 +76,62 @@ test('tab open prints one capture-safe ID after a compatible handshake', async (
     const result = await execFileAsync(cli, ['tab', 'open', 'https://example.com'], { env })
     assert.equal(result.stdout, 'tab_42\n')
     assert.equal(result.stderr, '')
+  })
+})
+
+test('tab open forwards background group placement and prints the created tab id', async () => {
+  let command: RadiusAutomationCommand | undefined
+  await withFakeRadius((request) => request.method === 'handshake'
+    ? {
+        id: request.id,
+        ok: true,
+        value: {
+          appVersion: 'test',
+          capabilities: { 'tabs.open': 1 },
+          channel: 'development',
+          instanceId: 'fake',
+          protocol: 1,
+        },
+      }
+    : (() => {
+        command = request.params?.command as RadiusAutomationCommand
+        return { id: request.id, ok: true, value: { id: 'tab_43', workspaceRevision: 3 } }
+      })(), async (env) => {
+    const result = await execFileAsync(cli, [
+      'tab', 'open', 'https://example.com', '--group', 'group_test', '--background',
+    ], { env })
+    assert.equal(result.stdout, 'tab_43\n')
+    assert.equal(command?.resource, 'tab')
+    assert.equal(command?.verb, 'open')
+    assert.equal(command?.options?.groupId, 'group_test')
+    assert.equal(command?.options?.background, true)
+  })
+})
+
+test('group create forwards its source tab and prints the created group id', async () => {
+  let command: RadiusAutomationCommand | undefined
+  await withFakeRadius((request) => request.method === 'handshake'
+    ? {
+        id: request.id,
+        ok: true,
+        value: {
+          appVersion: 'test',
+          capabilities: { 'groups.create': 1 },
+          channel: 'development',
+          instanceId: 'fake',
+          protocol: 1,
+        },
+      }
+    : (() => {
+        command = request.params?.command as RadiusAutomationCommand
+        return { id: request.id, ok: true, value: { id: 'group_research', workspaceRevision: 3 } }
+      })(), async (env) => {
+    const result = await execFileAsync(cli, ['group', 'create', 'Research task', '--tab', 'tab_12'], { env })
+    assert.equal(result.stdout, 'group_research\n')
+    assert.equal(command?.resource, 'group')
+    assert.equal(command?.verb, 'create')
+    assert.equal(command?.subject, 'Research task')
+    assert.equal(command?.options?.tabId, 'tab_12')
   })
 })
 
