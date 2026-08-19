@@ -182,7 +182,7 @@ function disambiguateDiaProfileNames(
   profiles: readonly DiscoveredBrowserImportProfile[],
 ): DiscoveredBrowserImportProfile[] {
   const occurrenceByName = new Map<string, number>()
-  const displayNameById = new Map<string, string>()
+  const namesById = new Map<string, { displayName: string; sourceProfileName: string }>()
   const diaProfiles = profiles
     .filter((profile) => profile.browser === 'dia')
     .sort((a, b) => compareChromiumProfileDirectoryNames(
@@ -195,13 +195,20 @@ function disambiguateDiaProfileNames(
     const normalizedName = baseName.trim().toLocaleLowerCase()
     const occurrence = (occurrenceByName.get(normalizedName) ?? 0) + 1
     occurrenceByName.set(normalizedName, occurrence)
-    displayNameById.set(profile.id, occurrence === 1 ? baseName : `${baseName} ${occurrence}`)
+    namesById.set(profile.id, {
+      displayName: occurrence === 1 ? baseName : `${baseName} ${occurrence}`,
+      sourceProfileName: baseName,
+    })
   }
 
   return profiles.map((profile) => {
-    const profileName = displayNameById.get(profile.id)
-    return profileName && profileName !== profile.profileName
-      ? { ...profile, profileName }
+    const names = namesById.get(profile.id)
+    return names
+      ? {
+          ...profile,
+          profileName: names.displayName,
+          sourceProfileName: names.sourceProfileName,
+        }
       : profile
   })
 }
@@ -1201,7 +1208,10 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
     }
 
     const { snapshot: livePinnedSnapshot, frontWindowTitle } = await readLiveFallback()
-    const matchingLiveSnapshot = diaProfileTitleMatches(frontWindowTitle, profile.profileName)
+    const matchingLiveSnapshot = diaProfileTitleMatches(
+      frontWindowTitle,
+      profile.sourceProfileName ?? profile.profileName,
+    )
       ? livePinnedSnapshot
       : snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)
       ? livePinnedSnapshot

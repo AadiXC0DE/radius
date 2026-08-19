@@ -621,7 +621,7 @@ export async function runBrowserImportWizard(
     sourceBrowser: profile.browser,
     sourceProfilePath: sourcePathForImportInput(profile, result.safariArchivePath),
     sourceUserDataPath: profile.userDataPath,
-    sourceProfileName: profile.profileName,
+    sourceProfileName: profile.sourceProfileName ?? profile.profileName,
     sourceWorkspaceId: profile.workspaceId,
     sourceWorkspaceName: profile.workspaceName,
     pendingImportedTabsSnapshot: profile.pendingImportedTabsSnapshot,

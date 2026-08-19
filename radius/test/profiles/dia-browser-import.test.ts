@@ -284,7 +284,42 @@ test('Dia import preserves distinct profile labels when Local State repeats name
       'Profile 5': 'tryinspector.com 2',
       'Profile 6': 'example.test 3',
     })
+    assert.equal(
+      diaProfiles.find((profile) => profile.profilePath.endsWith('/Profile 2'))?.sourceProfileName,
+      'Michael',
+    )
   })
+})
+
+test('Dia live pinned-tab fallback matches original labels after duplicate names are disambiguated', async () => {
+  const profile: DiscoveredBrowserImportProfile = {
+    id: 'dia:profile-2',
+    browser: 'dia',
+    browserName: 'Dia',
+    profileName: 'Michael 2',
+    sourceProfileName: 'Michael',
+    profilePath: '/tmp/nonexistent/Profile 2',
+    userDataPath: '/tmp/nonexistent',
+    supportedSurfaces: ['tabs'],
+    availability: [],
+    warnings: [],
+  }
+
+  const result = await refreshDiaPinnedTabsForSelectedProfiles([profile], {
+    prepareSafeStoragePassword: async () => '',
+    readEncryptedPinnedTabsSnapshot: async () => null,
+    readLivePinnedTabsSnapshot: async () => ({
+      version: 1,
+      tabs: [{ url: 'https://live-only.test/', title: 'Live only', pinned: true }],
+      groups: [],
+      activeTabIndex: null,
+    }),
+    readFrontWindowTitle: async () => 'Michael',
+  })
+
+  assert.deepEqual(result.profiles[0]?.pendingImportedTabsSnapshot?.tabs, [
+    { url: 'https://live-only.test/', title: 'Live only', pinned: true },
+  ])
 })
 
 test('Dia encrypted tab access retries after a failed Safe Storage attempt', async () => {

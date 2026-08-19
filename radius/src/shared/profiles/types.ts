@@ -186,6 +186,7 @@ export type DiscoveredBrowserImportProfile = {
   browser: BrowserImportSource
   browserName: string
   profileName: string
+  sourceProfileName?: string
   profileDetail?: string
   profilePath: string
   userDataPath?: string
