@@ -10,6 +10,7 @@ import {
   clearAddressBarFocusIntent,
   requestAddressBarFocus,
 } from '@renderer/features/navigation/lib/address-bar-focus-intent'
+import { acceptNewTabFocusOperation } from '@renderer/features/navigation/lib/new-tab-focus-operation-gate'
 import {
   buildRadiusCoreTerminalPopoutPageUrl,
   isNewtabUrl,
@@ -2551,6 +2552,7 @@ export function useContentViewRuntime(options: {
   terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
   const reportedTerminalShortcutFocusRef = React.useRef<boolean | null>(null)
   const blankNewtabFocusTabIdRef = React.useRef<number | null>(null)
+  const handledNewTabFocusOperationIdsRef = React.useRef(new Set<string>())
   const openUrlInSplitRef = React.useRef<(
     (url: string, options?: { anchorTabId?: number | null }) => Promise<number | null>
   ) | null>(null)
@@ -2968,6 +2970,36 @@ export function useContentViewRuntime(options: {
       traceId: options.traceId,
     })
   }, [clearScheduledBlankTabAddressBarFocus])
+
+  const scheduleAcceptedNewTabAddressBarFocus = React.useCallback((
+    targetTabId: number,
+    operationId: string | null | undefined,
+    traceId: string,
+  ): boolean => {
+    if (
+      !Number.isInteger(targetTabId) ||
+      targetTabId <= 0 ||
+      !acceptNewTabFocusOperation(
+        handledNewTabFocusOperationIdsRef.current,
+        operationId,
+      )
+    ) {
+      return false
+    }
+    blankNewtabFocusTabIdRef.current = targetTabId
+    scheduleBlankTabAddressBarFocus(targetTabId, { traceId })
+    return true
+  }, [scheduleBlankTabAddressBarFocus])
+
+  React.useEffect(() => {
+    return window.browserShell?.onNewTabAddressBarFocusRequested?.((payload) => {
+      scheduleAcceptedNewTabAddressBarFocus(
+        Number(payload?.targetTabId),
+        payload?.operationId,
+        'main-native-tab-create',
+      )
+    })
+  }, [scheduleAcceptedNewTabAddressBarFocus])
 
   const managerConfig = {
     allowChromeHistory,
@@ -3675,8 +3707,11 @@ export function useContentViewRuntime(options: {
       createdCount: createdTabs.length,
     })
     if (activeCreated && !projectionOwnedByWarmAdopt) {
-      blankNewtabFocusTabIdRef.current = activeTabId
-      scheduleBlankTabAddressBarFocus(activeTabId, { traceId: 'native-tab-create-ack' })
+      scheduleAcceptedNewTabAddressBarFocus(
+        activeTabId,
+        ack.cause.operationId,
+        'native-tab-create-ack',
+      )
     }
     recordBenchmarkDuration('nativeTabMutationAck.create.total', startedAtMs, {
       activeTabId,
@@ -3687,7 +3722,7 @@ export function useContentViewRuntime(options: {
       tabCountBefore: acceptedBeforeIds.length,
     })
     return true
-  }, [enabled, webContentsReady, manager, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, workspaceModel, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, scheduleBlankTabAddressBarFocus, flushCompactNativeMutationProjection, scheduleCompactNativeMutationProjection])
+  }, [enabled, webContentsReady, manager, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, workspaceModel, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, scheduleAcceptedNewTabAddressBarFocus, flushCompactNativeMutationProjection, scheduleCompactNativeMutationProjection])
 
   React.useEffect(() => {
     return getWebContentsNamespace().onCurrentWindowTabMutationAck((ack) => {

@@ -1992,6 +1992,9 @@ declare global {
       onNativeActiveTabCloseCommitted?: (
         callback: (payload: NativeActiveTabCloseCommittedPayload) => void,
       ) => () => void
+      onNewTabAddressBarFocusRequested?: (
+        callback: (payload: import('@shared/tabs/new-tab-focus').NewTabAddressBarFocusRequest) => void,
+      ) => () => void
       onRestoreRecentlyClosedEntry: (
         callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void,
       ) => () => void

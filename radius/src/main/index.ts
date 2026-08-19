@@ -528,6 +528,10 @@ import type {
   BrowserShellRecentlyClosedWindowEntry,
 } from '@shared/tabs/recently-closed'
 import {
+  NEW_TAB_ADDRESS_BAR_FOCUS_REQUEST_CHANNEL,
+  type NewTabAddressBarFocusRequest,
+} from '@shared/tabs/new-tab-focus'
+import {
   WARM_NEWTAB_AVAILABILITY_CHANNEL,
   WARM_NEWTAB_BURST_STARTED_CHANNEL,
   WARM_NEWTAB_BURST_SETTLED_CHANNEL,
@@ -1562,12 +1566,33 @@ function newTabShortcutCause(label: string, count = 1): BrowserWindowNativeTabOp
   return {
     source: 'radius',
     label,
-    operationId: `${label}:${Date.now()}:${Math.max(1, Math.floor(count))}`,
+    operationId: `${label}:${Math.max(1, Math.floor(count))}:${randomUUID()}`,
   }
 }
 
 function newTabShortcutCauseJson(cause: BrowserWindowNativeTabOperationCause): string {
   return JSON.stringify(cause)
+}
+
+function requestNewTabAddressBarFocus(
+  window: BrowserWindow,
+  targetTabId: number,
+  cause: BrowserWindowNativeTabOperationCause,
+): void {
+  const operationId = cause.operationId?.trim() ?? ''
+  if (
+    window.isDestroyed() ||
+    window.webContents.isDestroyed() ||
+    !Number.isInteger(targetTabId) ||
+    targetTabId <= 0 ||
+    operationId.length === 0
+  ) {
+    return
+  }
+  window.webContents.send(
+    NEW_TAB_ADDRESS_BAR_FOCUS_REQUEST_CHANNEL,
+    { operationId, targetTabId } satisfies NewTabAddressBarFocusRequest,
+  )
 }
 
 function setBrowserTabShortcutFocusState(
@@ -1716,10 +1741,10 @@ function newtabPresentationSeedForWindow(window: BrowserWindow): NewtabPresentat
 function createNativeBlankBrowserTab(
   window: BrowserWindow,
   options: { active?: boolean } = {},
-): boolean {
-  if (window.isDestroyed()) return false
+): { cause: BrowserWindowNativeTabOperationCause; targetTabId: number } | null {
+  if (window.isDestroyed()) return null
   const profile = resolveBrowserShellProfileForWindow(window)
-  if (!profile) return false
+  if (!profile) return null
 
   const nativeWindow = window as BrowserWindowWithNativeTabs
   if (typeof nativeWindow.createBrowserTab !== 'function') {
@@ -1749,11 +1774,13 @@ function createNativeBlankBrowserTab(
     metadata,
     partition: profile.partition,
     preloadPath: getContentViewKeybindingsPreloadPath(),
+    resultMode: 'details',
     title: DEFAULT_CHAT_CHROME_TITLE,
     url: targetUrl,
     webPreferences: radiusContentWebPreferencesForNewTab(),
   })
-  return created !== null && created !== undefined
+  const targetTabId = nativeTabHandleId(created ?? undefined)
+  return targetTabId > 0 ? { cause, targetTabId } : null
 }
 
 function createNativeBlankBrowserTabs(
@@ -1934,25 +1961,24 @@ function scheduleNativeBlankBrowserTabShortcut(window: BrowserWindow): void {
     )
   }
 
-  // Every keypress is a user-visible native mutation. The leading press is
-  // active immediately. Repeats publish lazy background tab identities now.
-  // This keeps sidebar cardinality immediate without repeatedly loading and
-  // focusing intermediate tabs that exist for less than a frame.
+  // Every keypress is a user-visible native mutation and owns the active-tab
+  // focus handoff. Keeping repeats active prevents input from remaining owned
+  // by an older omnibar while a newer tab is being created.
   const isLeadingPress = !pending.leadingCommitted
   if (isLeadingPress && tryPromoteWarmNewtabSurfaceForShortcut(window)) {
     pending.leadingCommitted = true
   } else {
     try {
+      const cause = newTabShortcutCause('main.shortcut.tabs.new')
       const createdTabIds = createNativeBlankBrowserTabs(window, 1, {
-        active: isLeadingPress,
-        cause: newTabShortcutCause('main.shortcut.tabs.new'),
+        active: true,
+        cause,
       })
       if (createdTabIds.length === 0) {
         throw new Error('Native new-tab create returned no tab.')
       }
-      if (isLeadingPress) {
-        pending.leadingCommitted = true
-      }
+      if (isLeadingPress) pending.leadingCommitted = true
+      requestNewTabAddressBarFocus(window, createdTabIds[0], cause)
     } catch (error) {
       if (isLeadingPress) pending.leadingCommitted = true
       dispatchNewTabShortcutFallback(window, 1, error)
@@ -5739,7 +5765,10 @@ app.whenReady().then(async () => {
           return
         }
         if (options.source === 'menu') {
-          createNativeBlankBrowserTab(window)
+          const created = createNativeBlankBrowserTab(window)
+          if (created) {
+            requestNewTabAddressBarFocus(window, created.targetTabId, created.cause)
+          }
           return
         }
         scheduleNativeBlankBrowserTabShortcut(window)

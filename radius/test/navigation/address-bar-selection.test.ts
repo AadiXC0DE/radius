@@ -524,7 +524,7 @@ test('omnibar shared and bridge contracts preserve native selected-suggestion ev
 test('address bar hides the native omnibar when the active tab changes', () => {
   const source = readAddressBarSource()
 
-  assert.match(source, /previousActiveTabIdRef/)
+  assert.match(source, /nativeOmnibarOwnershipRef\.current\.matchesTarget\(\s*activeTabId,\s*webContents\?\.id \?\? null,/)
   assert.match(source, /hideNativeOmnibar\('active-tab-change'\)/)
   assert.match(source, /hideOmnibarOverlay\(\{ promptId \}\)/)
 })

@@ -70,6 +70,10 @@ import {
   type NativeActiveTabCloseFastRequest,
   type NativeActiveTabCloseFastResult,
 } from '@shared/tabs/native-active-close'
+import {
+  NEW_TAB_ADDRESS_BAR_FOCUS_REQUEST_CHANNEL,
+  type NewTabAddressBarFocusRequest,
+} from '@shared/tabs/new-tab-focus'
 import type {
   TabSwitcherEndRequest,
   TabSwitcherSetIndexRequest,
@@ -1678,6 +1682,17 @@ export const browserShell = {
     ipcRenderer.on(NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT, handler)
     return () => {
       ipcRenderer.removeListener(NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT, handler)
+    }
+  },
+  onNewTabAddressBarFocusRequested: (
+    callback: (payload: NewTabAddressBarFocusRequest) => void,
+  ) => {
+    const handler = (_event: IpcRendererEvent, payload: NewTabAddressBarFocusRequest) => {
+      callback(payload)
+    }
+    ipcRenderer.on(NEW_TAB_ADDRESS_BAR_FOCUS_REQUEST_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(NEW_TAB_ADDRESS_BAR_FOCUS_REQUEST_CHANNEL, handler)
     }
   },
   onRestoreRecentlyClosedEntry: (callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void) => {

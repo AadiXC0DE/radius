@@ -746,134 +746,6 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 }
 @end
 
-@interface BSOmnibarKeycapView : NSView
-@property(nonatomic, assign) BOOL pressed;
-@property(nonatomic, assign) BOOL darkMode;
-@end
-
-@implementation BSOmnibarKeycapView
-- (instancetype)initWithFrame:(NSRect)frame {
-  self = [super initWithFrame:frame];
-  if (!self) return nil;
-  self.wantsLayer = YES;
-  return self;
-}
-
-- (BOOL)isFlipped {
-  return YES;
-}
-
-- (BOOL)isOpaque {
-  return NO;
-}
-
-- (void)setPressed:(BOOL)pressed {
-  _pressed = pressed;
-  self.needsDisplay = YES;
-}
-
-- (void)setDarkMode:(BOOL)darkMode {
-  _darkMode = darkMode;
-  self.needsDisplay = YES;
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-  (void)dirtyRect;
-  NSRect keycapRect = NSInsetRect(self.bounds, 0.5, 0.5);
-  NSBezierPath* keycapPath =
-      [NSBezierPath bezierPathWithRoundedRect:keycapRect xRadius:5 yRadius:5];
-  NSColor* background = self.pressed
-      ? OmnibarAdaptiveColor(self.darkMode, 0.89, 0.89, 0.89, 1.0, 0.29, 0.27, 0.35, 1.0)
-      : OmnibarAdaptiveColor(self.darkMode, 0.94, 0.94, 0.94, 1.0, 0.22, 0.21, 0.28, 1.0);
-  NSColor* border = self.pressed
-      ? OmnibarAdaptiveColor(self.darkMode, 0.72, 0.72, 0.72, 1.0, 0.45, 0.40, 0.56, 1.0)
-      : OmnibarAdaptiveColor(self.darkMode, 0.84, 0.84, 0.84, 1.0, 0.36, 0.32, 0.45, 1.0);
-  [background setFill];
-  [keycapPath fill];
-  [border setStroke];
-  keycapPath.lineWidth = 1;
-  [keycapPath stroke];
-  if (self.pressed) {
-    NSBezierPath* innerRim =
-        [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(keycapRect, 2.0, 2.0)
-                                        xRadius:4
-                                        yRadius:4];
-    [OmnibarAdaptiveColor(self.darkMode, 0, 0, 0, 0.03, 1, 1, 1, 0.04) setStroke];
-    innerRim.lineWidth = 1;
-    [innerRim stroke];
-  }
-
-  NSMutableParagraphStyle* paragraph = [[NSMutableParagraphStyle alloc] init];
-  paragraph.alignment = NSTextAlignmentCenter;
-  NSDictionary* attributes = @{
-    NSFontAttributeName: [NSFont systemFontOfSize:(self.pressed ? 10.0 : 11.0)
-                                          weight:NSFontWeightMedium],
-    NSForegroundColorAttributeName: OmnibarAdaptiveColor(
-        self.darkMode, 0.42, 0.42, 0.42, 1.0, 0.78, 0.74, 0.86, 1.0),
-    NSParagraphStyleAttributeName: paragraph,
-  };
-  NSAttributedString* title = [[NSAttributedString alloc] initWithString:@"Tab"
-                                                              attributes:attributes];
-  NSSize titleSize = title.size;
-  CGFloat titleOffsetY = self.pressed ? 1.0 : 0.0;
-  NSRect titleRect = NSMakeRect(0,
-                                floor((self.bounds.size.height - titleSize.height) / 2.0) +
-                                    titleOffsetY,
-                                self.bounds.size.width,
-                                ceil(titleSize.height));
-  [title drawInRect:titleRect];
-}
-@end
-
-@interface BSOmnibarChatButton : NSControl
-@property(nonatomic, copy) void (^onClick)(void);
-- (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode;
-- (void)setTabPressed:(BOOL)pressed;
-@end
-
-@implementation BSOmnibarChatButton {
-  NSTextField* _label;
-  BSOmnibarKeycapView* _keycap;
-}
-
-- (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode {
-  self = [super initWithFrame:frame];
-  if (!self) return nil;
-  self.wantsLayer = YES;
-  self.layer.cornerRadius = frame.size.height / 2.0;
-  self.layer.masksToBounds = YES;
-  self.layer.backgroundColor = OmnibarAdaptiveColor(
-      darkMode, 1, 1, 1, 0.94, 0.16, 0.15, 0.20, 0.96).CGColor;
-  self.layer.borderWidth = 1;
-  self.layer.borderColor = OmnibarAdaptiveColor(
-      darkMode, 0.88, 0.88, 0.88, 1.0, 0.34, 0.31, 0.43, 0.72).CGColor;
-
-  _label = [NSTextField labelWithString:@"to chat"];
-  _label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-  _label.textColor = OmnibarAdaptiveColor(
-      darkMode, 0.36, 0.36, 0.36, 1.0, 0.78, 0.74, 0.86, 1.0);
-  _label.frame = NSMakeRect(49, 7, 50, 18);
-  [self addSubview:_label];
-
-  _keycap = [[BSOmnibarKeycapView alloc] initWithFrame:NSMakeRect(15, 7, 30, 18)];
-  _keycap.darkMode = darkMode;
-  [self addSubview:_keycap];
-  return self;
-}
-
-- (BOOL)isFlipped {
-  return YES;
-}
-
-- (void)mouseDown:(NSEvent*)event {
-  if (self.onClick) self.onClick();
-}
-
-- (void)setTabPressed:(BOOL)pressed {
-  _keycap.pressed = pressed;
-}
-@end
-
 @interface BSOmnibarGoogleButton : NSControl
 @property(nonatomic, copy) void (^onClick)(void);
 - (instancetype)initWithFrame:(NSRect)frame
@@ -1585,8 +1457,6 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, strong) NSTextField* scopeLabel;
 @property(nonatomic, strong) NSView* scopeSeparator;
 @property(nonatomic, strong) BSOmnibarGoogleButton* googleButton;
-@property(nonatomic, strong) BSOmnibarChatButton* chatButton;
-@property(nonatomic, strong) id keyMonitor;
 @property(nonatomic, strong) id outsideClickMonitor;
 @property(nonatomic, strong) id parentCloseObserver;
 @property(nonatomic, strong) NSTimer* suggestionShrinkTimer;
@@ -1597,7 +1467,6 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, strong) NSTimer* suggestionShrinkDebounceTimer;
 @property(nonatomic, assign) BOOL finished;
 @property(nonatomic, assign) BOOL hasUserEditedInput;
-@property(nonatomic, assign) BOOL tabShortcutArmed;
 @property(nonatomic, copy) NSString* tabSwitchConfirmationIdentity;
 @property(nonatomic, assign) BOOL preventInlineAutocompleteForNextTextChange;
 @property(nonatomic, assign) NSInteger selectedSuggestionIndex;
@@ -1738,7 +1607,6 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.pendingShrinkSuggestionCount = 0;
   self.hasUserEditedInput = NO;
   self.lastDefaultMatchChanged = YES;
-  self.tabShortcutArmed = NO;
   self.tabSwitchConfirmationIdentity = @"";
   self.activeScopeKeyword = @"";
   self.activeScopeLabel = @"";
@@ -2043,22 +1911,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   [content addSubview:googleButton];
   self.googleButton = googleButton;
 
-  BSOmnibarChatButton* chatButton = [[BSOmnibarChatButton alloc]
-      initWithFrame:NSMakeRect(cardX + 16, screenRect.size.height - 45, 116, 32)
-           darkMode:self.darkMode];
-  chatButton.alphaValue = 0;
-  chatButton.onClick = ^{
-    [weakSelf chatInstead];
-  };
-  [content addSubview:chatButton];
-  self.chatButton = chatButton;
-
   [self syncActionButtonsForValue:initialValue];
-  self.revealViews =
-      [initialValue stringByTrimmingCharactersInSet:
-          NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0
-          ? @[ googleButton ]
-          : @[ googleButton, chatButton ];
+  self.revealViews = @[ googleButton ];
   // First open is the compact address-bar state; rows appear after the user types.
   [self updateSuggestions:@[]];
 
@@ -2068,9 +1922,6 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)dealloc {
   if (self.outsideClickMonitor) {
     [NSEvent removeMonitor:self.outsideClickMonitor];
-  }
-  if (self.keyMonitor) {
-    [NSEvent removeMonitor:self.keyMonitor];
   }
   if (self.parentCloseObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:self.parentCloseObserver];
@@ -2093,12 +1944,10 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (void)syncActionButtonsWithCardFrame {
-  if (!self.cardView || !self.googleButton || !self.chatButton) return;
+  if (!self.cardView || !self.googleButton) return;
   CGFloat actionY = NSMaxY(self.cardView.frame) - 45;
   self.googleButton.frame = NSMakeRect(NSMaxX(self.cardView.frame) - 116,
                                        actionY, 100, 32);
-  self.chatButton.frame = NSMakeRect(self.cardView.frame.origin.x + 16,
-                                     actionY, 116, 32);
 }
 
 - (void)show {
@@ -2172,22 +2021,6 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       return event;
     }];
   });
-
-  self.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp
-                                                          handler:^NSEvent*(NSEvent* event) {
-    BSOmnibarOverlay* strongSelf = weakSelf;
-    if (!strongSelf) return event;
-    if (event.keyCode == 48) {
-      BOOL shouldChat = strongSelf.tabShortcutArmed;
-      strongSelf.tabShortcutArmed = NO;
-      [strongSelf.chatButton setTabPressed:NO];
-      if (shouldChat) {
-        [strongSelf chatInstead];
-        return nil;
-      }
-    }
-    return event;
-  }];
 
 }
 
@@ -2864,19 +2697,13 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
                    index:(NSInteger)selectedSuggestionIndex {
   if (self.finished) return;
   self.finished = YES;
-  self.tabShortcutArmed = NO;
   self.tabSwitchConfirmationIdentity = @"";
-  [self.chatButton setTabPressed:NO];
   [self syncActionButtonsForValue:[self currentRawValue]];
   void (^resolveBlock)(NSString*, NSString*, NSDictionary*, NSInteger) = self.resolve;
   self.resolve = nil;
   if (self.outsideClickMonitor) {
     [NSEvent removeMonitor:self.outsideClickMonitor];
     self.outsideClickMonitor = nil;
-  }
-  if (self.keyMonitor) {
-    [NSEvent removeMonitor:self.keyMonitor];
-    self.keyMonitor = nil;
   }
   if (self.parentCloseObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:self.parentCloseObserver];
@@ -3184,13 +3011,6 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   [self syncActionButtonsWithCardFrame];
 }
 
-- (void)chatInstead {
-  [self finishWithAction:@"chat"
-                   value:@"radius://chat"
-      selectedSuggestion:nil
-                   index:-1];
-}
-
 - (void)dismiss {
   [self finishWithAction:@"dismiss"
                    value:nil
@@ -3483,12 +3303,6 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       NSCharacterSet.whitespaceAndNewlineCharacterSet];
   BOOL hasQuery = trimmed.length > 0;
   [self.googleButton setHasQuery:hasQuery];
-  [self.chatButton setTabPressed:NO];
-  self.chatButton.hidden = hasQuery || [self hasActiveScope];
-  self.chatButton.alphaValue = hasQuery ? 0 : 1;
-  if (hasQuery) {
-    self.tabShortcutArmed = NO;
-  }
 }
 
 - (void)controlTextDidChange:(NSNotification*)notification {
@@ -3551,11 +3365,6 @@ doCommandBySelector:(SEL)commandSelector {
     if ([self activateKeywordHintIfAvailable]) {
       return YES;
     }
-    if (value.length > 0) {
-      return YES;
-    }
-    self.tabShortcutArmed = YES;
-    [self.chatButton setTabPressed:YES];
     return YES;
   }
   if (commandSelector == @selector(deleteBackward:) ||

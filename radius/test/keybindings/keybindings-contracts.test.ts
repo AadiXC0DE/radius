@@ -140,7 +140,7 @@ test('new tab shortcut is neutral while command-n is group-only', async () => {
   assert.doesNotMatch(groupedNewTabHandler[1] ?? '', /openNewWindow|createAndRegisterManagedWindow/)
 })
 
-test('automatic blank newtab focus reuses an already-open native omnibar', async () => {
+test('automatic blank newtab focus replaces an old-tab native omnibar owner', async () => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
   const repoRoot = resolve(import.meta.dirname, '../..')
@@ -153,26 +153,17 @@ test('automatic blank newtab focus reuses an already-open native omnibar', async
     'utf8',
   )
 
-  assert.match(
-    runtimeSource,
-    /BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS = \[0, 50, 150\] as const/,
-  )
-  assert.match(runtimeSource, /activeTabIdRef\.current !== targetTabId/)
-  assert.match(runtimeSource, /new CustomEvent\('browser-shell:focus-active-address-bar', \{/)
-  assert.match(runtimeSource, /detail: \{ targetTabId \}/)
-  assert.match(
-    runtimeSource,
-    /if \(activate && isBlankTabCreation\) \{\s*scheduleBlankTabAddressBarFocus\(wc\.id\)/,
-  )
-  assert.match(runtimeSource, /if \(activate && !isBlankTabCreation\) \{/)
-  assert.match(
-    addressBarSource,
-    /const targetTabId = \(event as CustomEvent<\{ targetTabId\?: number \}>\)\.detail\s*\?\.targetTabId/,
-  )
-  assert.match(addressBarSource, /typeof targetTabId === 'number' && currentActiveTabId !== targetTabId/)
+  assert.match(runtimeSource, /requestAddressBarFocus\(targetTabId\)/)
+  assert.match(runtimeSource, /scheduleAcceptedNewTabAddressBarFocus/)
+  assert.doesNotMatch(runtimeSource, /BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS/)
+  assert.match(addressBarSource, /subscribeAddressBarFocusIntent/)
+  assert.match(addressBarSource, /peekAddressBarFocusIntent\(\)/)
+  assert.match(addressBarSource, /consumeAddressBarFocusIntent/)
   assert.doesNotMatch(runtimeSource, /pendingNewtabInputFocusIdsRef|newtab\.focus-input-requested/)
-  assert.match(addressBarSource, /retargetOpenBlankNewtabOmnibar\('active-tab-change'\)/)
-  assert.match(addressBarSource, /latestOmnibarInputRef\.current\.trim\(\)\.length !== 0/)
+  assert.match(addressBarSource, /new NativeOmnibarOwnership<WebContentsHandle>\(\)/)
+  assert.match(addressBarSource, /hideNativeOmnibar\('owner-changed'\)/)
+  assert.match(addressBarSource, /isCurrentPrompt\(promptId\)/)
+  assert.match(addressBarSource, /release\(promptId\)/)
 })
 
 test('accelerators normalize consistently for comparison and Electron', () => {

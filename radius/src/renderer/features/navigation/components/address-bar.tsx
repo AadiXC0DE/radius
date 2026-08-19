@@ -57,6 +57,7 @@ import {
   getCachedFaviconDataUri,
 } from '@renderer/shared/lib/favicon-cache'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
+import { useUnmountCallback } from '@renderer/shared/hooks/use-unmount-callback'
 import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
 import {
   recordBenchmarkDuration,
@@ -70,6 +71,7 @@ import {
   peekAddressBarFocusIntent,
   subscribeAddressBarFocusIntent,
 } from '@renderer/features/navigation/lib/address-bar-focus-intent'
+import { NativeOmnibarOwnership } from '@renderer/features/navigation/lib/native-omnibar-ownership'
 
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const FOCUS_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:focus-active-address-bar'
@@ -1317,6 +1319,7 @@ function AddressBar({
   const addressBarRootRef = useRef<HTMLDivElement>(null)
   const nativeOmnibarOpenRef = useRef(false)
   const nativeOmnibarPromptRef = useRef<string | null>(null)
+  const nativeOmnibarOwnershipRef = useRef(new NativeOmnibarOwnership<WebContentsHandle>())
   const nativeOmnibarInputUnsubscribeRef = useRef<(() => void) | null>(null)
   const nativeOmnibarResultUnsubscribeRef = useRef<(() => void) | null>(null)
   const nativeOmniboxSessionIdRef = useRef<string | null>(null)
@@ -1407,7 +1410,6 @@ function AddressBar({
   // `OmniboxCapableWebContents` above for why this workaround is needed.
   const latestQueryRef = useRef<string>('')
   const omniboxBatchGateRef = useRef(createOmniboxBatchGate())
-  const previousActiveTabIdRef = useRef(activeTabId)
   const readTabs = useCallback(
     () => getTabs?.() ?? tabs,
     [getTabs, tabs],
@@ -1640,7 +1642,9 @@ function AddressBar({
     lastSearchDescriptionRef.current = `${searchProvider.name} Search`
   }, [searchProvider.name])
 
-  const clearNativeSuggestState = useCallback(() => {
+  const clearNativeSuggestState = useCallback((
+    ownerWebContents: WebContentsHandle | null | undefined = webContents,
+  ) => {
     omniboxBatchGateRef.current.reset()
     if (suggestDebounceRef.current !== null) {
       window.clearTimeout(suggestDebounceRef.current)
@@ -1649,7 +1653,7 @@ function AddressBar({
     nativeOmnibarResultUnsubscribeRef.current?.()
     nativeOmnibarResultUnsubscribeRef.current = null
     nativeOmniboxSessionStartingPromptRef.current = null
-    const omnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
+    const omnibox = (ownerWebContents as OmniboxCapableWebContents | null)?.omnibox
     const sessionId = nativeOmniboxSessionIdRef.current
     if (sessionId) {
       nativeOmniboxSessionIdRef.current = null
@@ -1696,7 +1700,8 @@ function AddressBar({
 
   const hideNativeOmnibar = useCallback((reason: string) => {
     const promptId = nativeOmnibarPromptRef.current
-    clearNativeSuggestState()
+    const owner = nativeOmnibarOwnershipRef.current.current()
+    clearNativeSuggestState(owner?.webContents)
     nativeOmnibarInputUnsubscribeRef.current?.()
     nativeOmnibarInputUnsubscribeRef.current = null
 
@@ -1706,6 +1711,7 @@ function AddressBar({
 
     nativeOmnibarOpenRef.current = false
     nativeOmnibarPromptRef.current = null
+    nativeOmnibarOwnershipRef.current.clear()
     storeNativeSuggestions([])
     latestQueryRef.current = ''
     latestOmnibarInputRef.current = ''
@@ -1721,11 +1727,9 @@ function AddressBar({
     })
   }, [clearNativeSuggestState, storeNativeSuggestions])
 
-  useEffect(() => {
-    return () => {
-      hideNativeOmnibar('unmount')
-    }
-  }, [hideNativeOmnibar])
+  useUnmountCallback(() => {
+    hideNativeOmnibar('unmount')
+  })
 
   useEffect(() => {
     const handleCancelActiveAddressBar = (event: Event) => {
@@ -1744,16 +1748,14 @@ function AddressBar({
   }, [hideNativeOmnibar])
 
   useEffect(() => {
-    if (previousActiveTabIdRef.current === activeTabId) {
-      return
-    }
-
-    previousActiveTabIdRef.current = activeTabId
-    if (retargetOpenBlankNewtabOmnibar('active-tab-change')) {
-      return
-    }
+    const owner = nativeOmnibarOwnershipRef.current.current()
+    if (!owner) return
+    if (nativeOmnibarOwnershipRef.current.matchesTarget(
+      activeTabId,
+      webContents?.id ?? null,
+    )) return
     hideNativeOmnibar('active-tab-change')
-  }, [activeTabId, hideNativeOmnibar, retargetOpenBlankNewtabOmnibar])
+  }, [activeTabId, hideNativeOmnibar, webContents?.id])
 
   useEffect(() => {
     const omnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
@@ -2762,12 +2764,19 @@ function AddressBar({
       return false
     }
     if (nativeOmnibarOpenRef.current) {
+      const sameOwner = nativeOmnibarOwnershipRef.current.matchesTarget(
+        activeTabId,
+        webContents?.id ?? null,
+      )
       recordBenchmarkDuration('addressBar.nativeOmnibar.retargetExisting', omnibarStartedAtMs, {
         activeTabId,
-        reason: 'already-open',
+        reason: sameOwner ? 'already-open-same-owner' : 'owner-changed',
       })
-      retargetOpenBlankNewtabOmnibar('focus-existing')
-      return true
+      if (sameOwner) {
+        retargetOpenBlankNewtabOmnibar('focus-existing')
+        return true
+      }
+      hideNativeOmnibar('owner-changed')
     }
     if (typeof window.browserShell?.isOmnibarOverlayAvailable === 'function') {
       const availabilityStartedAtMs = window.performance.now()
@@ -2825,6 +2834,12 @@ function AddressBar({
 
     nativeOmnibarOpenRef.current = true
     nativeOmnibarPromptRef.current = promptId
+    nativeOmnibarOwnershipRef.current.claim({
+      promptId,
+      tabId: activeTabId,
+      webContents: webContents ?? null,
+      webContentsId: webContents?.id ?? null,
+    })
     latestQueryRef.current = initialValue.trim()
     latestOmnibarInputRef.current = initialValue
     nativeKeywordModeRef.current = null
@@ -3136,6 +3151,10 @@ function AddressBar({
       }
       const response = await overlayResponse
 
+      if (!nativeOmnibarOwnershipRef.current.isCurrentPrompt(promptId)) {
+        return true
+      }
+
       const responseAction = response.action as string
       recordBenchmarkDuration('addressBar.nativeOmnibar.overlayResponse', overlayShowStartedAtMs, {
         action: responseAction,
@@ -3398,8 +3417,9 @@ function AddressBar({
       if (nativeOmnibarInputUnsubscribeRef.current === unsubscribeInput) {
         nativeOmnibarInputUnsubscribeRef.current = null
       }
-      clearNativeSuggestState()
-      if (nativeOmnibarPromptRef.current === promptId) {
+      const releasedOwner = nativeOmnibarOwnershipRef.current.release(promptId)
+      if (releasedOwner) {
+        clearNativeSuggestState(releasedOwner.webContents)
         nativeOmnibarOpenRef.current = false
         nativeOmnibarPromptRef.current = null
         nativeKeywordModeRef.current = null
@@ -3417,6 +3437,7 @@ function AddressBar({
     displayTitle,
     handleNativeOmniboxActionCommand,
     clearNativeSuggestState,
+    hideNativeOmnibar,
     loadNativeSuggestions,
     isPagePopupChrome,
     openPageSearch,

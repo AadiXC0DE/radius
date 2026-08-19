@@ -27,3 +27,4 @@ export {
   type NativeBoundsCompensation,
 } from './use-native-bounds-compensation'
 export { useTimedFlag, type TimedFlag } from './use-timed-flag'
+export { useUnmountCallback } from './use-unmount-callback'
