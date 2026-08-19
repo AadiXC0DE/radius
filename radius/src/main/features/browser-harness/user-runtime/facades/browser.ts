@@ -3,7 +3,6 @@ import type { WebContents } from 'electron'
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type {
   AgentTabsClaimCommand,
-  AgentTabsFocusCommand,
   AgentTabsOpenCommand,
   AgentTabsReleaseCommand,
   AgentTabsResponse,
@@ -15,7 +14,6 @@ export type AgentTabsBridge = {
   open: (input: Omit<AgentTabsOpenCommand, 'kind'>) => Promise<AgentTabsResponse>
   claim: (input: Omit<AgentTabsClaimCommand, 'kind'>) => Promise<AgentTabsResponse>
   release: (input: Omit<AgentTabsReleaseCommand, 'kind'>) => Promise<AgentTabsResponse>
-  focus: (input: Omit<AgentTabsFocusCommand, 'kind'>) => Promise<AgentTabsResponse>
   list: () => Promise<AgentTabsResponse>
 }
 
@@ -86,10 +84,6 @@ export function createBrowserMetaFacade(options: BrowserMetaFacadeOptions): {
       claim: async (input: Omit<AgentTabsClaimCommand, 'kind'> = {}) => {
         if (!agentTabs) throw new Error('Agent Tabs are not available in this browser_run context.')
         return agentTabs.claim(input)
-      },
-      focus: async (input: Omit<AgentTabsFocusCommand, 'kind'> = {}) => {
-        if (!agentTabs) throw new Error('Agent Tabs are not available in this browser_run context.')
-        return agentTabs.focus(input)
       },
       release: async (input: Omit<AgentTabsReleaseCommand, 'kind'> = {}) => {
         if (!agentTabs) throw new Error('Agent Tabs are not available in this browser_run context.')

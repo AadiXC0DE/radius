@@ -244,12 +244,6 @@ export class AgentTabsRendererService {
         }
         return this.responseForTab(requestId, tab)
       }
-      case 'focus': {
-        const tab = this.tabForCommand(command)
-        if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not find a matching tab to focus.' }
-        await current.switchTab(tab.tabId)
-        return this.responseForTab(requestId, { ...tab, active: true })
-      }
       case 'release': {
         const tab = this.tabForCommand(command)
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not find a matching tab to release.' }

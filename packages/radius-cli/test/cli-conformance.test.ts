@@ -75,6 +75,38 @@ test('tab open prints one capture-safe ID after a compatible handshake', async (
   })
 })
 
+test('an agent-scoped handshake cannot execute tab focus', async () => {
+  let commandRequested = false
+  await withFakeRadius((request) => {
+    if (request.method === 'handshake') {
+      return {
+        id: request.id,
+        ok: true,
+        value: {
+          appVersion: 'test',
+          capabilities: { 'tabs.open': 1 },
+          channel: 'development',
+          instanceId: 'fake',
+          protocol: 1,
+        },
+      }
+    }
+    commandRequested = true
+    return { id: request.id, ok: true, value: {} }
+  }, async (env) => {
+    await assert.rejects(
+      execFileAsync(cli, ['tab', 'focus', 'tab_42'], {
+        env: { ...env, RADIUS_AUTOMATION_ACCESS: 'agent' },
+      }),
+      (error: Error & { stderr?: string }) => {
+        assert.match(error.stderr ?? '', /CAPABILITY_UNAVAILABLE: The connected Radius app does not support tabs\.focus/)
+        return true
+      },
+    )
+    assert.equal(commandRequested, false)
+  })
+})
+
 test('typed conflicts use exit status 4 and remain machine-readable', async () => {
   await withFakeRadius((request) => request.method === 'handshake'
     ? {

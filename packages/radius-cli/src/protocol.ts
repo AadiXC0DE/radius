@@ -21,6 +21,7 @@ export type RadiusAutomationErrorCode =
   | 'INVALID_SPLIT'
   | 'COMMAND_CONFLICT'
   | 'COMMAND_TIMEOUT'
+  | 'FOREGROUND_FOCUS_NOT_ALLOWED'
   | 'INVALID_REQUEST'
   | 'INTERNAL_ERROR'
 

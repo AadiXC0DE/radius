@@ -265,17 +265,6 @@ export function createSessionAgentTabsBridge(context: RadiusAgentHostBrowserHarn
       }
       return response
     },
-    focus: async (input: { tabId?: string; browserTabId?: string; targetId?: string }) => {
-      const response = await agentTabsController.focus(context, input)
-      if (response.ok && response.tab && !isChatSurfaceUrl(response.tab.url)) {
-        try {
-          await bindSnapshotToSession(context, response.tab)
-        } catch {
-          // Focus succeeded in the UI; target binding stays as-is.
-        }
-      }
-      return response
-    },
     list: async () => {
       const response = await agentTabsController.list(context)
       if (!response.ok || !Array.isArray(response.tabs)) return response
