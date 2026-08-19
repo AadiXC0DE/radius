@@ -89,13 +89,6 @@ export type AgentTabsReleaseCommand = {
   closeOwned?: boolean
 }
 
-export type AgentTabsFocusCommand = {
-  kind: 'focus'
-  tabId?: string
-  browserTabId?: string
-  targetId?: string
-}
-
 export type AgentTabsListCommand = {
   kind: 'list'
 }
@@ -106,7 +99,6 @@ export type AgentTabsCommandPayload =
   | AgentTabsResolveCommand
   | AgentTabsCommitClaimCommand
   | AgentTabsReleaseCommand
-  | AgentTabsFocusCommand
   | AgentTabsListCommand
 
 export type AgentTabsCommand = AgentTabsCommandPayload & {

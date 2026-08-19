@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 
 import { getBrowserShellGitEnv, getEnhancedPath } from '@main/lib/process-env'
+import { radiusCliEnvironment } from '@main/features/cli/radius-cli-paths'
 import { radiusPiSessionsRoot } from '../persistence/radius-browser-state.ts'
 import {
   getPiAgentDir,
@@ -236,7 +237,7 @@ export function getPiRuntimeEnv(extraEnv: NodeJS.ProcessEnv = {}): NodeJS.Proces
   return withPiNodeOptions({
     ...process.env,
     ...getBrowserShellGitEnv(),
-    PATH: getEnhancedPath(),
+    ...radiusCliEnvironment(getEnhancedPath()),
     FORCE_COLOR: '0',
     NO_COLOR: '1',
     PI_CODING_AGENT_DIR: piAgentDir,

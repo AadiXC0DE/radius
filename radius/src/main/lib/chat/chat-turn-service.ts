@@ -66,6 +66,8 @@ import {
   releaseBrowserHarnessControlLease,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
 import { browserHarnessRpcServer } from '@main/features/browser-harness/rpc/browser-harness-rpc-server.ts'
+import { radiusAutomationEnvironment } from '@main/features/automation/automation-server.ts'
+import { decodeTabId, encodeTabId, encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 import {
   hideBrowserHarnessCursorForLease,
   registerBrowserHarnessCursorTurn,
@@ -1271,7 +1273,7 @@ export class ChatTurnService {
       requestId: request.requestId,
       chatId: request.sessionId,
       cwd,
-      environment: this.projectExecutionEnvironment(cwd),
+      environment: this.projectExecutionEnvironment(cwd, request, active),
       request,
       runId: active.runId,
       sink: {
@@ -1342,7 +1344,7 @@ export class ChatTurnService {
       requestId: request.requestId,
       chatId: request.sessionId,
       cwd,
-      environment: this.projectExecutionEnvironment(cwd),
+      environment: this.projectExecutionEnvironment(cwd, request, active),
       request,
       runId: active.runId,
       sink: this.buildRuntimeExtensionSink(active, extension.id),
@@ -1358,11 +1360,27 @@ export class ChatTurnService {
     })
   }
 
-  private projectExecutionEnvironment(cwd: string): Record<string, string> {
+  private projectExecutionEnvironment(
+    cwd: string,
+    request: BrowserShellChatTurnStartRequest,
+    active: ActiveTurn,
+  ): Record<string, string> {
     const sourceProjectPath = resolveSourceProjectPathForWorkspace(cwd)
     const settings = getProjectSettingsSnapshot(sourceProjectPath).effective
+    const surfaceMode = request.request.surfaceMode ?? request.context.surfaceMode
+    const rawTabId = surfaceMode === 'chat-page'
+      ? String(request.context.identity.browserTabId)
+      : request.request.currentBrowserTab?.tabId
+        ?? request.context.currentBrowserTab?.tabId
+        ?? String(request.context.identity.browserTabId)
+    const nativeTabId = decodeTabId(rawTabId)
+    const window = active.webContents ? BrowserWindow.fromWebContents(active.webContents) : null
     return {
       ...getProjectSettingsEnvironment(sourceProjectPath),
+      ...radiusAutomationEnvironment({
+        ...(nativeTabId !== null ? { tabId: encodeTabId(nativeTabId) } : {}),
+        ...(window ? { windowId: encodeWindowId(window.id) } : {}),
+      }, { access: 'agent' }),
       RADIUS_DEFAULT_BRANCH: settings.git.baseRef,
       RADIUS_PROJECT_ROOT: sourceProjectPath,
       RADIUS_WORKSPACE_NAME: path.basename(cwd),

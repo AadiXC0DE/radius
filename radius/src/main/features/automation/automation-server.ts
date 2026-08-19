@@ -25,6 +25,13 @@ import {
 } from '@sandbox-technologies/radius-cli/protocol'
 import { findHostBrowserShellWindow, isBrowserShellWindow } from '@main/lib/browser-shell-windows'
 
+import {
+  AGENT_FOREGROUND_FOCUS_ERROR,
+  automationCapabilitiesForAccess,
+  isAgentForegroundCommand,
+  type RadiusAutomationAccess,
+} from './automation-access-policy'
+
 type Subscriber = {
   filters: Record<string, unknown>
   socket: Socket
@@ -42,6 +49,7 @@ const pendingRendererRequests = new Map<string, PendingRendererRequest>()
 let server: Server | null = null
 let endpoint = ''
 let token = ''
+let agentToken = ''
 let instanceId = ''
 let registryFile = ''
 
@@ -113,12 +121,12 @@ function routeToRenderer(window: BrowserWindow, command: RadiusAutomationCommand
   })
 }
 
-async function executeCommand(command: RadiusAutomationCommand): Promise<unknown> {
+async function executeCommand(command: RadiusAutomationCommand, access: RadiusAutomationAccess): Promise<unknown> {
   if (command.resource === 'app') {
     if (command.verb === 'version' || command.verb === 'status' || command.verb === 'doctor') {
       return {
         appVersion: app.getVersion(),
-        capabilities: RADIUS_AUTOMATION_CAPABILITIES,
+        capabilities: automationCapabilitiesForAccess(RADIUS_AUTOMATION_CAPABILITIES, access),
         channel: appChannel(),
         instanceId,
         pid: process.pid,
@@ -171,7 +179,12 @@ export function publishRadiusAutomationEvent(event: RadiusAutomationEvent): void
 }
 
 async function handleRequest(socket: Socket, request: RadiusAutomationRequest): Promise<void> {
-  if (!token || request.token !== token) {
+  const access: RadiusAutomationAccess | null = request.token === token
+    ? 'user'
+    : request.token === agentToken
+      ? 'agent'
+      : null
+  if (!token || !agentToken || !access) {
     writeResponse(socket, { id: request.id, ok: false, error: automationError('AUTHENTICATION_FAILED', 'Invalid automation token') })
     return
   }
@@ -196,7 +209,7 @@ async function handleRequest(socket: Socket, request: RadiusAutomationRequest): 
       ok: true,
       value: {
         appVersion: app.getVersion(),
-        capabilities: RADIUS_AUTOMATION_CAPABILITIES,
+        capabilities: automationCapabilitiesForAccess(RADIUS_AUTOMATION_CAPABILITIES, access),
         channel: appChannel(),
         instanceId,
         protocol: negotiatedProtocol,
@@ -214,10 +227,18 @@ async function handleRequest(socket: Socket, request: RadiusAutomationRequest): 
     writeResponse(socket, { id: request.id, ok: false, error: automationError('INVALID_REQUEST', 'Missing automation command') })
     return
   }
+  if (access === 'agent' && isAgentForegroundCommand(command)) {
+    writeResponse(socket, {
+      id: request.id,
+      ok: false,
+      error: automationError('FOREGROUND_FOCUS_NOT_ALLOWED', AGENT_FOREGROUND_FOCUS_ERROR),
+    })
+    return
+  }
   const startedAt = new Date().toISOString()
   publishRadiusAutomationEvent({ event: 'command.started', payload: { command, requestId: request.id }, timestamp: startedAt })
   try {
-    const value = await executeCommand(command)
+    const value = await executeCommand(command, access)
     writeResponse(socket, { id: request.id, ok: true, value })
     publishRadiusAutomationEvent({ event: 'command.finished', payload: { command, requestId: request.id, value }, timestamp: new Date().toISOString() })
   } catch (error) {
@@ -257,6 +278,7 @@ function acceptConnection(socket: Socket): void {
 export async function startRadiusAutomationServer(): Promise<RadiusAutomationInstanceDescriptor> {
   if (server) throw new Error('Radius automation server is already running')
   token = randomBytes(32).toString('base64url')
+  agentToken = randomBytes(32).toString('base64url')
   instanceId = randomUUID()
   endpoint = socketEndpoint()
   if (process.platform !== 'win32' && existsSync(endpoint)) rmSync(endpoint, { force: true })
@@ -313,18 +335,23 @@ export function stopRadiusAutomationServer(): void {
   registryFile = ''
   endpoint = ''
   token = ''
+  agentToken = ''
 }
 
 export function radiusAutomationEnvironment(context: {
   groupId?: string
   tabId?: string
   windowId?: string
+} = {}, options: {
+  access?: RadiusAutomationAccess
 } = {}): Record<string, string> {
+  const access = options.access ?? 'user'
   return {
     RADIUS_APP_PID: String(process.pid),
     RADIUS_APP_VERSION: app.getVersion(),
     RADIUS_AUTOMATION_ENDPOINT: endpoint,
-    RADIUS_AUTOMATION_TOKEN: token,
+    RADIUS_AUTOMATION_ACCESS: access,
+    RADIUS_AUTOMATION_TOKEN: access === 'agent' ? agentToken : token,
     RADIUS_CHANNEL: appChannel(),
     RADIUS_INSTANCE_ID: instanceId,
     ...(context.groupId ? { RADIUS_GROUP_ID: context.groupId } : {}),

@@ -40,7 +40,7 @@ function unresolvedResponse(
 
 /**
  * Transport between the main-process harness and the renderer tab strip.
- * This is a UI service: it opens/claims/focuses/releases/lists renderer tabs
+ * This is a UI service: it opens/claims/releases/lists renderer tabs
  * and reports their identity. It does NOT own target identity — that lives on
  * the conversation's AgentBrowserSession; the session page factory resolves
  * the WebContents from the identities this transport reports.
@@ -199,13 +199,6 @@ export class AgentTabsController {
     input: Omit<Extract<AgentTabsCommandPayload, { kind: 'claim' }>, 'kind'>,
   ): Promise<AgentTabsResponse> {
     return this.command(context, { kind: 'claim', ...input })
-  }
-
-  focus(
-    context: RadiusAgentHostBrowserHarnessContext | undefined,
-    input: Omit<Extract<AgentTabsCommandPayload, { kind: 'focus' }>, 'kind'>,
-  ): Promise<AgentTabsResponse> {
-    return this.command(context, { kind: 'focus', ...input })
   }
 
   release(

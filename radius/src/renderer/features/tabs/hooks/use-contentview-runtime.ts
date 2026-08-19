@@ -1297,6 +1297,8 @@ export type BrowserTab = {
   tabId: number
   openerTabId: number
   webContentsId: number
+  /** Actual Electron WebContents id when the renderer can resolve it. */
+  rendererWebContentsId?: number | null
   browserTabId: number
   browserOpenerTabId: number
   browserWindowId: number
@@ -1395,6 +1397,7 @@ function browserTabsEqual(left: readonly BrowserTab[], right: readonly BrowserTa
       return tab.tabId === other.tabId &&
         tab.openerTabId === other.openerTabId &&
         tab.webContentsId === other.webContentsId &&
+        tab.rendererWebContentsId === other.rendererWebContentsId &&
         tab.browserTabId === other.browserTabId &&
         tab.browserOpenerTabId === other.browserOpenerTabId &&
         tab.browserWindowId === other.browserWindowId &&
@@ -2232,6 +2235,7 @@ function tabFromWebContents(
     tabId: webContents.id,
     openerTabId,
     webContentsId: webContents.id,
+    rendererWebContentsId: webContents.id,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
@@ -2337,6 +2341,7 @@ function tabFromNativeSnapshotState(
     tabId,
     openerTabId,
     webContentsId: tabId,
+    rendererWebContentsId: null,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
@@ -3031,6 +3036,17 @@ export function useContentViewRuntime(options: {
     },
     [manager],
   )
+
+  const materializeTab = React.useCallback(async (tabId: number): Promise<WebContentsHandle | null> => {
+    try {
+      const result = getWebContentsNamespace().materializeTab(tabId)
+      if (!result.success || !result.handle || result.handle.isDestroyed) return null
+      return result.handle
+    } catch (error) {
+      console.warn('[browser-shell] failed to materialize background agent tab', { tabId, error })
+      return null
+    }
+  }, [])
 
   React.useEffect(() => {
     const handleTerminalInterruptCommand = (event: Event) => {
@@ -6793,6 +6809,7 @@ export function useContentViewRuntime(options: {
         placement?: BrowserShellElectronWebContentsPlacement
         group?: BrowserShellElectronWebContentsCreateTabGroup
         pinned?: boolean
+        expectedRevision?: number
       } = {},
     ) => {
       if (!webContentsReady) return null
@@ -6831,6 +6848,7 @@ export function useContentViewRuntime(options: {
         placement: options.placement,
         group: options.group,
         pinned: options.pinned,
+        ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
         ...(newtabMetadata !== undefined ? { metadata: newtabMetadata } : {}),
         ...(newtabInitialObservedState ? { initialObservedState: newtabInitialObservedState } : {}),
       })
@@ -9197,6 +9215,10 @@ export function useContentViewRuntime(options: {
     const adapter = new TabAutomationAdapter({
       manager,
       workspaceModel,
+      openTab: async (url, options) => createTab(url, options.active, {
+        ...(options.group !== undefined ? { group: options.group } : {}),
+        ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+      }),
       navigate: async (tab, url) => {
         openUrlInActiveTab(tab, url)
       },
@@ -9241,7 +9263,7 @@ export function useContentViewRuntime(options: {
       unsubscribeRequests()
       unsubscribeWorkspace()
     }
-  }, [manager, openUrlInActiveTab, workspaceModel])
+  }, [createTab, manager, openUrlInActiveTab, workspaceModel])
 
   const setSplitSizes = React.useCallback(
     (splitId: string, sizes: readonly number[]) => {
@@ -10696,6 +10718,7 @@ export function useContentViewRuntime(options: {
     tabSlots: tabSlotViewList,
     getActiveTabId,
     getWebContentsById,
+    materializeTab,
     isTabClosing,
     bindContentView,
     getContentViewElement,
@@ -10816,6 +10839,7 @@ export function useContentViewRuntime(options: {
     getContentViewElement,
     getRecentlyClosedEntryType,
     getWebContentsById,
+    materializeTab,
     isTabClosing,
     goBack,
     goForward,

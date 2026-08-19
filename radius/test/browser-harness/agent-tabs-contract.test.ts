@@ -12,6 +12,10 @@ import { parseBrowserClaimTabInput } from '../../src/main/features/browser-harne
 import { prepareBrowserClaimTabArguments } from '../../src/main/lib/browser-use/prepare-arguments.ts'
 import { AgentTabsRendererService } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-renderer-service.ts'
 import { AgentTabsOwnershipStore } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-ownership-store.ts'
+import {
+  parseTabId,
+  snapshotTab,
+} from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-snapshots.ts'
 import type { BrowserTab } from '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
@@ -38,6 +42,30 @@ test('agent tabs use a typed main-to-renderer command and reply contract', () =>
     agentTabsReplyChannel('request-1'),
     'browser-shell:agent-tabs:reply:request-1',
   )
+})
+
+test('agent tab ids accept the public Radius CLI tab format', () => {
+  assert.equal(parseTabId('tab_42'), 42)
+  assert.equal(parseTabId('wc:42'), 42)
+  assert.equal(parseTabId('42'), 42)
+})
+
+test('cold native tabs do not report the browser tab id as a renderer WebContents id', () => {
+  const tab = {
+    tabId: 9,
+    browserTabId: 9,
+    browserWindowId: 1,
+    webContentsId: 9,
+    rendererWebContentsId: null,
+    title: 'Linear',
+    url: 'https://linear.app/acme',
+    active: false,
+  } as BrowserTab
+
+  const snapshot = snapshotTab(tab, 'pinned-project', null)
+  assert.equal(snapshot.identity.rendererWebContentsId, null)
+  assert.equal(snapshot.webContentsId, 0)
+  assert.equal(snapshot.identity.browserTabId, '9')
 })
 
 test('agent tabs unavailable detection prefers the typed error sentinel', async () => {
@@ -88,6 +116,8 @@ test('agent tabs controller routes through the browser harness turn registry', a
   assert.match(controller, /agentTabsReplyChannel\(requestId\)/)
   assert.match(controller, /kind: 'resolve'/)
   assert.match(controller, /kind: 'commitClaim'/)
+  assert.doesNotMatch(controller, /kind: 'focus'/)
+  assert.doesNotMatch(runtime, /focus:\s*async/)
   // The controller is a UI transport only — target identity lives on the
   // session, and the WebContents is resolved from authoritative fork identity
   // in the session page factory, never inferred via registry diffing.
@@ -149,6 +179,7 @@ test('renderer agent tabs service resolves before marking borrowed tabs claimed'
   assert.match(service, /case 'resolve'/)
   assert.match(service, /case 'claim'/)
   assert.match(service, /case 'commitClaim'/)
+  assert.match(service, /current\.materializeTab\(tab\.tabId\)/)
   assert.match(service, /claim must be resolved and committed by the main-process Agent Tabs service/)
   assert.doesNotMatch(service, /case 'commitClaim':\s*case 'claim':/)
   assert.match(service, /rawBrowserTabId/)
@@ -161,7 +192,7 @@ test('renderer agent tabs service resolves before marking borrowed tabs claimed'
   assert.match(store, /claimedTabIds\(\): Set<number>/)
   assert.match(service, /ownership: 'owned'/)
   assert.match(service, /ownership: 'borrowed'/)
-  assert.doesNotMatch(service, /case 'commitClaim'[\s\S]*?ensureAgentTaskGroup\(tab[\s\S]*?case 'focus'/)
+  assert.doesNotMatch(service, /case 'focus'/)
   assert.match(service, /case 'open'[\s\S]*?ensureAgentTaskGroup\(tab, command\.groupTitle\)/)
   assert.doesNotMatch(service, /setTabGroupPinned/)
   assert.doesNotMatch(service, /pinned: true/)
@@ -211,6 +242,16 @@ test('renderer agent tabs service keeps renderer tabId separate from native brow
     closeTab: async () => {},
     switchTab: async () => {},
     getWebContentsById: () => null,
+    materializeTab: async (tabId: number) => ({
+      id: tabId,
+      url: tabs.find((tab) => tab.tabId === tabId)?.url ?? '',
+      title: tabs.find((tab) => tab.tabId === tabId)?.title ?? '',
+      browserTabId: tabs.find((tab) => tab.tabId === tabId)?.browserTabId ?? tabId,
+      browserWindowId: 1,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+    }),
     createGroupWithTab: (tabId: number) => {
       groupedTabIds.push(tabId)
       return 'native-1'
@@ -252,6 +293,70 @@ test('renderer agent tabs service keeps renderer tabId separate from native brow
   assert.equal(committed.ok ? committed.tab?.title : null, 'Trending topics on Tumblr')
   assert.equal(committed.ok ? committed.tab?.ownership : null, 'borrowed')
   assert.deepEqual(groupedTabIds, [])
+})
+
+test('renderer claim materializes a cold background tab without focusing it', async () => {
+  const tabs = [
+    fakeBrowserTab({
+      tabId: 11,
+      webContentsId: 11,
+      rendererWebContentsId: null,
+      browserTabId: 11,
+      title: 'Linear',
+      url: 'https://linear.app/',
+      active: false,
+      materialized: false,
+      discarded: true,
+    }),
+  ]
+  const materializedIds: number[] = []
+  const focusedIds: number[] = []
+  const runtime = {
+    browser: { tabs },
+    tabGroups: [],
+    createTab: async () => null,
+    closeTab: async () => {},
+    switchTab: async (tabId: number) => { focusedIds.push(tabId) },
+    getWebContentsById: () => null,
+    materializeTab: async (tabId: number) => {
+      materializedIds.push(tabId)
+      return {
+        id: 44,
+        url: 'https://linear.app/',
+        title: 'Linear',
+        // Restored handles can expose stale properties until the fork-native
+        // identity getter refreshes them.
+        browserTabId: 44,
+        browserWindowId: 9,
+        getBrowserIdentity: () => ({ browserTabId: 11, browserWindowId: 1 }),
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+      }
+    },
+    createGroupWithTab: () => null,
+    addTabToGroup: () => {},
+    setTabPinned: () => {},
+    subscribePopupOpened: () => () => {},
+  }
+  const service = new AgentTabsRendererService(
+    () => runtime as never,
+    new AgentTabsOwnershipStore(),
+  )
+
+  const committed = await service.handleCommand({
+    kind: 'commitClaim',
+    requestId: 'commit-cold-background',
+    tabId: '11',
+  } as never)
+
+  assert.equal(committed.ok, true)
+  assert.equal(committed.ok ? committed.tab?.identity.rendererWebContentsId : null, 44)
+  assert.equal(committed.ok ? committed.tab?.identity.browserTabId : null, '11')
+  assert.equal(committed.ok ? committed.tab?.identity.browserWindowId : null, '1')
+  assert.equal(committed.ok ? committed.tab?.active : null, false)
+  assert.deepEqual(materializedIds, [11])
+  assert.deepEqual(focusedIds, [])
 })
 
 test('renderer agent tabs open resolves createTab ids only in the renderer namespace', async () => {
@@ -532,6 +637,20 @@ function makeGroupTrackingRuntime(tabs: BrowserTab[], initialGroups: Array<{
     closeTab: async () => {},
     switchTab: async () => {},
     getWebContentsById: () => null,
+    materializeTab: async (tabId: number) => {
+      const tab = tabs.find((candidate) => candidate.tabId === tabId)
+      if (!tab) return null
+      return {
+        id: tab.webContentsId,
+        url: tab.url,
+        title: tab.title,
+        browserTabId: tab.browserTabId,
+        browserWindowId: tab.browserWindowId,
+        loading: tab.loading,
+        canGoBack: tab.canGoBack,
+        canGoForward: tab.canGoForward,
+      }
+    },
     createGroupWithTab: (tabId: number, options?: {
       name?: string
       kind?: 'user' | 'project-chat' | 'agent'

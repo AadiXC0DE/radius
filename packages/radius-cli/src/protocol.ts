@@ -21,6 +21,7 @@ export type RadiusAutomationErrorCode =
   | 'INVALID_SPLIT'
   | 'COMMAND_CONFLICT'
   | 'COMMAND_TIMEOUT'
+  | 'FOREGROUND_FOCUS_NOT_ALLOWED'
   | 'INVALID_REQUEST'
   | 'INTERNAL_ERROR'
 
@@ -88,6 +89,7 @@ export type RadiusAutomationInstanceDescriptor = {
 }
 
 export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
+  'groups.create': 1,
   'groups.get': 1,
   'groups.list': 1,
   'groups.rename': 1,

@@ -55,6 +55,7 @@ type NodeRuntimeCommand = {
 }
 
 type RadiusHarnessHostEnv = {
+  cliEnvironment?: NodeJS.ProcessEnv
   userDataPath?: string
 }
 
@@ -162,6 +163,7 @@ function resolveExternalProcessCommand(
         ...process.env,
         ...runtime.env,
         ...baseEnv,
+        ...hostEnv.cliEnvironment,
         ...(hostEnv.userDataPath ? { RADIUS_USER_DATA_PATH: hostEnv.userDataPath } : {}),
       },
     }
@@ -310,12 +312,19 @@ export class ExternalAgentHarnessProcessManager {
     let runtime: NodeRuntimeCommand | undefined
     let hostEnv: RadiusHarnessHostEnv = {}
     if (rawCommand === 'radius-agent-harness-worker') {
-      runtime = (await import('@main/lib/pi/pi-cli')).getPiNodeRuntimeCommand()
+      const [{ getPiNodeRuntimeCommand }, { radiusCliEnvironment }] = await Promise.all([
+        import('@main/lib/pi/pi-cli'),
+        import('@main/features/cli/radius-cli-paths'),
+      ])
+      runtime = getPiNodeRuntimeCommand()
       const electron = await import('electron')
       const app = electron.app
+      hostEnv = {
+        cliEnvironment: radiusCliEnvironment(process.env.PATH ?? ''),
+      }
       if (app) {
         if (!app.isReady()) await app.whenReady()
-        hostEnv = { userDataPath: app.getPath('userData') }
+        hostEnv.userDataPath = app.getPath('userData')
       }
     }
     const command = resolveExternalProcessCommand(this.descriptor, activation, runtime, hostEnv)

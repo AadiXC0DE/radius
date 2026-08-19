@@ -1832,6 +1832,7 @@ export class TabWorkspaceModel {
     pinnedGroupIndex?: number
     projectId?: string
     workspaceKind?: TabGroup['workspaceKind']
+    expectedRevision?: number
   }): { groupId: string; groups: readonly TabGroup[] } | null {
     if (!this.native) return null
     const createdGroupId = createTabGroupId()
@@ -1883,6 +1884,7 @@ export class TabWorkspaceModel {
     let nativeGroupId: number
     try {
       const result = this.native.applyTransaction({
+        ...(options?.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
         label: 'workspace.create-group-with-tab',
         operations: [{
           type: 'groupTabs',

@@ -35,7 +35,9 @@ function usage(): string {
 
 Resources: app, window, group, tab, events
 Examples:
+  radius group create "Research" --tab "$RADIUS_TAB_ID"
   radius group rename "$RADIUS_GROUP_ID" Inspector
+  radius tab open https://example.com --group "$RADIUS_GROUP_ID" --background
   radius tab open http://localhost:5180 --right-of "$RADIUS_TAB_ID"
   radius tab focus tab_123
   radius events --follow --jsonl`
@@ -100,6 +102,8 @@ function parse(argv: string[]): Parsed {
       case '--timeout-ms': timeoutMs = Number(next()); break
       case '--window': options.windowId = next(); break
       case '--group': options.groupId = next(); break
+      case '--tab': options.tabId = next(); break
+      case '--background': options.background = true; break
       case '--if-workspace-revision': options.ifWorkspaceRevision = Number(next()); break
       case '--left-of': options.direction = 'left'; options.anchorTabId = next(); break
       case '--right-of': options.direction = 'right'; options.anchorTabId = next(); break
@@ -161,7 +165,7 @@ function capabilityFor(command: RadiusAutomationCommand): string | null {
 }
 
 function mutation(command: RadiusAutomationCommand): boolean {
-  return command.resource === 'group' ? command.verb === 'rename'
+  return command.resource === 'group' ? ['create', 'rename'].includes(command.verb)
     : command.resource === 'tab' && ['open', 'navigate', 'focus', 'close', 'split', 'separate'].includes(command.verb)
 }
 
@@ -236,6 +240,11 @@ async function main(): Promise<void> {
     return
   }
   if (parsed.command.resource === 'tab' && parsed.command.verb === 'open' && value && typeof value === 'object') {
+    const id = (value as Record<string, unknown>).id
+    if (typeof id === 'string') process.stdout.write(`${id}\n`)
+    return
+  }
+  if (parsed.command.resource === 'group' && parsed.command.verb === 'create' && value && typeof value === 'object') {
     const id = (value as Record<string, unknown>).id
     if (typeof id === 'string') process.stdout.write(`${id}\n`)
     return

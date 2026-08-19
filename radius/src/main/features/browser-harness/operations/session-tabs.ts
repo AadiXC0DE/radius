@@ -32,7 +32,7 @@ export async function bindSnapshotToSession(
   // released. The post-await disposed check makes the race a clean failure,
   // and bindClaimedSnapshotToSession rolls the renderer claim back.
   const session = browserSessions.for(context)
-  const wc = await resolveSnapshotWebContents(snapshot, { attempts: options.attempts ?? 3 })
+  const wc = await resolveSnapshotWebContents(snapshot, options)
   if (session.isDisposed()) {
     throw new Error('Browser session was disposed while resolving the claim target.')
   }
@@ -262,17 +262,6 @@ export function createSessionAgentTabsBridge(context: RadiusAgentHostBrowserHarn
       const response = await agentTabsController.release(context, input)
       if (response.ok) {
         await unbindReleasedPages(context, input)
-      }
-      return response
-    },
-    focus: async (input: { tabId?: string; browserTabId?: string; targetId?: string }) => {
-      const response = await agentTabsController.focus(context, input)
-      if (response.ok && response.tab && !isChatSurfaceUrl(response.tab.url)) {
-        try {
-          await bindSnapshotToSession(context, response.tab)
-        } catch {
-          // Focus succeeded in the UI; target binding stays as-is.
-        }
       }
       return response
     },
