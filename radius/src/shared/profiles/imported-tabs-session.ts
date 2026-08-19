@@ -7,6 +7,8 @@ import {
   type BrowserShellTabSessionSnapshot,
 } from '../tabs/tab-session'
 
+export const IMPORTED_STARTUP_WINDOW_ID = 'imported-startup-window'
+
 function importedTabId(index: number): string {
   return `imported-tab-${index}`
 }

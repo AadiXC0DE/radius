@@ -14,7 +14,10 @@ import type {
   ImportBrowserProfileInput,
   ImportChromeProfileInput,
 } from '@shared/profiles/contracts'
-import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
+import {
+  IMPORTED_STARTUP_WINDOW_ID,
+  importedTabsSnapshotToTabSessionSnapshot,
+} from '@shared/profiles/imported-tabs-session'
 import { planImportedTabsForStartup } from '@shared/profiles/imported-tabs-startup'
 import { DEFAULT_PROFILE_COLOR_ID, isProfileColorId } from '@shared/profiles/palette'
 import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation/intent'
@@ -28,6 +31,7 @@ import { loadRadiusCoreExtensionForProfile } from '@main/features/radius-core-su
 import { registerRadiusWebUiResourceBundlesForProfile } from '@main/features/radius-webui-resource-bundles/loader'
 import { writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
 import { writeImportedTabsArchive } from './imported-tabs-archive-store'
+import { sanitizeImportedChromiumPreferences } from './sanitize-imported-chromium-preferences'
 
 type BrowserProfileMetadata = {
   name?: string
@@ -84,7 +88,6 @@ type BrowserProfileSession = Session & {
 }
 
 const pendingStartupTabsImports = new Map<string, Promise<void>>()
-const IMPORTED_STARTUP_WINDOW_ID = 'imported-startup-window'
 const BROWSER_IMPORT_SOURCE_LABELS: Record<BrowserImportSource, string> = {
   arc: 'Arc',
   dia: 'Dia',
@@ -395,6 +398,16 @@ function createOrImportProfileInternal(
     importOptions,
     searchProvider,
   })
+  if (importPath) {
+    const importedStoragePath = browserSession.getBrowserProfile?.().storagePath
+    if (importedStoragePath) {
+      try {
+        sanitizeImportedChromiumPreferences(importedStoragePath)
+      } catch {
+        console.warn('[browser-shell:profiles] failed to sanitize imported Chromium preferences')
+      }
+    }
+  }
   applyDefaultSearchProvider(browserSession, searchProvider)
 
   const metadata = enableChromeInternalPages(browserSession, partition)

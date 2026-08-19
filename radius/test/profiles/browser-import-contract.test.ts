@@ -163,6 +163,8 @@ test('browser import preloads imported startup tabs before the wizard closes', (
   const orchestrator = readBrowserShellSource('src/main/features/profiles/import/browser-import-orchestrator.ts')
   const createOrImportProfile = readBrowserShellSource('src/main/features/profiles/import/create-or-import-profile.ts')
   const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
+  const main = readBrowserShellSource('src/main/index.ts')
+  const windowRestore = readBrowserShellSource('src/main/features/profiles/import/browser-import-window-restore.ts')
 
   assert.match(createOrImportProfile, /pendingStartupTabsImports/)
   assert.match(createOrImportProfile, /preloadStartupTabsForProfile/)
@@ -175,6 +177,10 @@ test('browser import preloads imported startup tabs before the wizard closes', (
   assert.match(createOrImportProfile, /pendingImportedTabsSnapshot: startupImportedTabsSnapshot/)
   assert.match(createOrImportProfile, /writeImportedTabsArchive\(persistedProfile\.id, importedTabsPlan\.archiveSnapshot\)/)
   assert.match(createOrImportProfile, /seedImportedTabSessionForProfile\(persistedProfile\.id, startupImportedTabsSnapshot\)/)
+  assert.match(windowRestore, /window\.id === IMPORTED_STARTUP_WINDOW_ID/)
+  assert.match(windowRestore, /browserTabSessionWindow:/)
+  assert.match(main, /browserImportWindowRestore\([\s\S]*?readTabSessionWindows\(nextProfileId\)/)
+  assert.match(main, /createAndRegisterManagedWindow\(\{[\s\S]*?\.\.\.\(importedRestore \?\? \{\}\)/)
   assert.match(createOrImportProfile, /tabs: false/)
   assert.match(createOrImportProfile, /tabGroups: false/)
   assert.match(createOrImportProfile, /export async function waitForImportedStartupTabs/)
@@ -206,7 +212,7 @@ test('Dia encrypted tabs metadata is read only after the user selects Dia', () =
   const discoverStart = source.indexOf('function discoverChromiumProfiles')
   const discoverEnd = source.indexOf('function discoverFirefoxProfiles')
   const discoverBody = source.slice(discoverStart, discoverEnd)
-  const refreshStart = source.indexOf('export function refreshDiaPinnedTabsForSelectedProfiles')
+  const refreshStart = source.indexOf('export async function refreshDiaPinnedTabsForSelectedProfiles')
   const refreshEnd = source.indexOf('function mergePinnedTabsByUrl')
   const refreshBody = source.slice(refreshStart, refreshEnd)
 
@@ -216,7 +222,9 @@ test('Dia encrypted tabs metadata is read only after the user selects Dia', () =
   assert.ok(refreshEnd > refreshStart)
   assert.doesNotMatch(discoverBody, /readDiaEncryptedPinnedTabsSnapshot/)
   assert.doesNotMatch(discoverBody, /diaLivePinnedTabsSnapshot/)
-  assert.match(refreshBody, /readDiaEncryptedPinnedTabsSnapshot/)
+  assert.match(refreshBody, /await dependencies\.prepareSafeStoragePassword\(\)/)
+  assert.match(source, /readEncryptedPinnedTabsSnapshot: readDiaEncryptedPinnedTabsSnapshot/)
+  assert.match(refreshBody, /dependencies\.readEncryptedPinnedTabsSnapshot/)
   assert.doesNotMatch(source, /tell application "Dia" to activate/)
   assert.doesNotMatch(source, /keystroke "\$\{shortcut\}" using control down/)
   assert.doesNotMatch(source, /DIA_PROFILE_SHORTCUTS/)
@@ -231,13 +239,45 @@ test('Dia encrypted tabs metadata and secret import share one Safe Storage cache
   assert.match(safeStorage, /chromiumSafeStoragePasswordCache/)
   assert.match(safeStorage, /export function getChromiumSafeStoragePasswordSync/)
   assert.match(safeStorage, /export async function getChromiumSafeStoragePassword/)
-  assert.match(dia, /getChromiumSafeStoragePasswordSync\('dia'\)/)
+  assert.match(dia, /await getChromiumSafeStoragePassword\('dia'\)/)
+  assert.doesNotMatch(dia, /execFileSync/)
+  assert.match(dia, /spawn\(pythonPath/)
+  assert.doesNotMatch(dia, /diaDatabaseRootKeyCache/)
+  assert.match(dia, /if \(lastError instanceof Error\) throw lastError/)
   assert.match(dia, /DIA_GROUP_TABS_SQL/)
   assert.match(dia, /FROM tab_groups/)
   assert.match(dia, /window_node\.deleted_at IS NULL/)
   assert.match(secrets, /getChromiumSafeStoragePassword\(source\)/)
   assert.doesNotMatch(dia, /find-generic-password/)
   assert.doesNotMatch(secrets, /find-generic-password/)
+})
+
+test('Dia encrypted tab failures warn without aborting the remaining browser import', () => {
+  const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
+  const discovery = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
+
+  assert.match(dialog, /const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles\(selectedProfiles\)/)
+  assert.match(dialog, /selectedProfiles = diaTabsRefresh\.profiles/)
+  assert.match(dialog, /message: 'Some Dia tabs could not be read'/)
+  assert.match(dialog, /diaTabsRefresh\.warnings\.slice\(0, 4\)\.join\('\\n'\)/)
+  assert.match(discovery, /Other selected data can still be imported/)
+  assert.match(discovery, /catch \{[\s\S]*?warnings\.push\(diaEncryptedTabsWarning\(profile\)\)/)
+})
+
+test('protected-data permission failures skip secrets without cancelling the browser import', () => {
+  const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
+  const warningStart = dialog.indexOf("message: 'Some passwords and cookies could not be read'")
+  const availableSourcesAssignment = dialog.indexOf(
+    'secretImportAvailableSources = new Set(secretAccess.availableSources)',
+    warningStart,
+  )
+  const warningBody = dialog.slice(warningStart, availableSourcesAssignment)
+
+  assert.ok(warningStart >= 0)
+  assert.ok(availableSourcesAssignment > warningStart)
+  assert.match(warningBody, /Other selected browser data will still be imported/)
+  assert.doesNotMatch(warningBody, /return \[\]/)
+  assert.doesNotMatch(warningBody, /closeBrowserImportDialog/)
 })
 
 test('Radius exposes multi-browser import IPC while keeping Chrome compatibility', () => {
