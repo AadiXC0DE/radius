@@ -55,6 +55,8 @@ test('normal Radius development no longer injects the production scheme contract
 
 test('Radius performance harnesses use application-owned scheme registration', () => {
   const multitabBenchmark = readRadius('scripts/radius-multitab-benchmark.mjs')
+  const restoredSessionE2e = readRadius('test/tabs/restored-session-population-radius-e2e.test.mjs')
 
   assert.doesNotMatch(multitabBenchmark, /ELECTRON_EARLY_REGISTER_SCHEMES/)
+  assert.doesNotMatch(restoredSessionE2e, /ELECTRON_EARLY_REGISTER_SCHEMES/)
 })

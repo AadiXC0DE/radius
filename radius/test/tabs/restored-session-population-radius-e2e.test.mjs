@@ -278,26 +278,6 @@ function discoverPnpmCommand() {
 }
 
 function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
-  const earlySchemes = [
-    {
-      scheme: 'radius',
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-      },
-    },
-    {
-      scheme: 'radius',
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-      },
-    },
-  ]
   const env = {
     ...process.env,
     BROWSER_SHELL_USER_DATA_DIR: userDataDir,
@@ -310,7 +290,6 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
       `--remote-debugging-port=${cdpPort}`,
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
-    ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify(earlySchemes),
     ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
@@ -497,7 +476,15 @@ function snapshotSummaryScript() {
       revision: snapshot.revision,
       urls: snapshot.states.map((state) => state.url ?? null),
       metadata: snapshot.states.map((state) => state.metadata ?? null),
+      favicons: snapshot.states.map((state) => Array.isArray(state.favicons) ? [...state.favicons] : []),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
+      pinnedFaviconCount: snapshot.states.filter((state) => (
+        state.pinned === true && Array.isArray(state.favicons) && state.favicons.length > 0
+      )).length,
+      renderedPinnedFaviconCount: globalThis.document.querySelectorAll(
+        '.tabs-sidebar__pinned-tab .tabs-sidebar__favicon[data-has-image="true"] img, '
+        + '.horizontal-pinned-tab .horizontal-pinned-tab__favicon img',
+      ).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
       groupShapes: snapshot.groups.map((group) => {
         const groupId = Number(group.groupId ?? group.id)
@@ -587,7 +574,13 @@ function seedSessionScript(scenario) {
       const snapshot = ns.getCurrentWindowSnapshot()
       if (snapshot.ids.length >= options.targetCount) break
       const index = created.length
-      const url = options.urls[index % options.urls.length].replace('{index}', String(index))
+      const url = options.faviconFixture === true
+        ? (() => {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="hsl(${index * 37 % 360} 72% 48%)"/><text x="16" y="21" text-anchor="middle" font-family="sans-serif" font-size="16" fill="white">${index + 1}</text></svg>`
+            const favicon = `data:image/svg+xml,${encodeURIComponent(svg)}`
+            return `data:text/html,${encodeURIComponent(`<title>pinned-favicon-${index + 1}</title><link rel="icon" href="${favicon}"><main>pinned favicon ${index + 1}</main>`)}`
+          })()
+        : options.urls[index % options.urls.length].replace('{index}', String(index))
       const opener = options.openerChain === true ? snapshot.ids[0] : undefined
       const result = ns.applyTabTransaction({
         label: 'restored-session-population-e2e.create-probe',
@@ -603,8 +596,11 @@ function seedSessionScript(scenario) {
     if (options.pinCount > 0 || options.groupCount > 0 || options.activateMiddle) {
       const ids = [...snapshot.ids]
       const operations = []
-      for (let index = 0; index < options.pinCount && index < ids.length; index += 1) {
-        operations.push({ type: 'setPinned', tab: ids[index], pinned: true })
+      const pinIds = options.pinFromEnd === true
+        ? ids.slice(Math.max(0, ids.length - options.pinCount))
+        : ids.slice(0, options.pinCount)
+      for (const tabId of pinIds) {
+        operations.push({ type: 'setPinned', tab: tabId, pinned: true })
       }
       if (options.groupCount > 0) {
         const groupStart = Math.max(options.pinCount, ids.length - options.groupCount - 1)
@@ -647,6 +643,17 @@ function seedSessionScript(scenario) {
       })
       await sleep(200)
       snapshot = ns.getCurrentWindowSnapshot()
+    }
+    if (options.verifyPinnedFavicons === true) {
+      for (let poll = 0; poll < 200; poll += 1) {
+        snapshot = ns.getCurrentWindowSnapshot()
+        const pinned = snapshot.states.filter((state) => state.pinned === true)
+        if (
+          pinned.length >= options.pinCount &&
+          pinned.every((state) => Array.isArray(state.favicons) && state.favicons.length > 0)
+        ) break
+        await sleep(50)
+      }
     }
     if (options.historyDepth > 1 && snapshot.handles.length > 0) {
       const historyHandle = snapshot.handles[Math.min(1, snapshot.handles.length - 1)]
@@ -707,7 +714,15 @@ function seedSessionScript(scenario) {
       ids: [...snapshot.ids],
       urls: snapshot.states.map((state) => state.url ?? null),
       metadata: snapshot.states.map((state) => state.metadata ?? null),
+      favicons: snapshot.states.map((state) => Array.isArray(state.favicons) ? [...state.favicons] : []),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
+      pinnedFaviconCount: snapshot.states.filter((state) => (
+        state.pinned === true && Array.isArray(state.favicons) && state.favicons.length > 0
+      )).length,
+      renderedPinnedFaviconCount: globalThis.document.querySelectorAll(
+        '.tabs-sidebar__pinned-tab .tabs-sidebar__favicon[data-has-image="true"] img, '
+        + '.horizontal-pinned-tab .horizontal-pinned-tab__favicon img',
+      ).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
       groupShapes: snapshot.groups.map((group) => {
         const groupId = Number(group.groupId ?? group.id)
@@ -997,6 +1012,13 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] seed run should pin ${scenario.pinCount} tabs, got ${seeded.pinnedCount}`,
       )
     }
+    if (scenario.verifyPinnedFavicons === true) {
+      assert.equal(
+        seeded.pinnedFaviconCount,
+        scenario.pinCount,
+        `[${scenario.name}] seed run should observe a favicon for every pinned tab: ${JSON.stringify(seeded)}`,
+      )
+    }
     if (scenario.groupCount > 0) {
       assert.ok(
         seeded.groupedCount >= scenario.groupCount,
@@ -1059,7 +1081,12 @@ async function runRestoreScenario(scenario) {
       const restoreDeadline = Date.now() + 30_000
       while (Date.now() < restoreDeadline) {
         restored = await hostClient.evaluate(snapshotSummaryScript())
-        if (restored.ids.length >= persistedTabCount) break
+        const restoredAllTabs = restored.ids.length >= persistedTabCount
+        const restoredPinnedFavicons = scenario.verifyPinnedFavicons !== true || (
+          restored.pinnedFaviconCount >= seededPinnedCount &&
+          restored.renderedPinnedFaviconCount >= seededPinnedCount
+        )
+        if (restoredAllTabs && restoredPinnedFavicons) break
         await sleep(1000)
       }
 
@@ -1082,6 +1109,18 @@ async function runRestoreScenario(scenario) {
         seededPinnedCount,
         context(`restored pinned partition must match seed (expected ${seededPinnedCount}, actual ${restored.pinnedCount})`),
       )
+      if (scenario.verifyPinnedFavicons === true) {
+        assert.equal(
+          restored.pinnedFaviconCount,
+          seededPinnedCount,
+          context(`restored native pinned tabs must retain every favicon (expected ${seededPinnedCount}, actual ${restored.pinnedFaviconCount})`),
+        )
+        assert.equal(
+          restored.renderedPinnedFaviconCount,
+          seededPinnedCount,
+          context(`restored pinned-tab UI must render every favicon (expected ${seededPinnedCount}, actual ${restored.renderedPinnedFaviconCount})`),
+        )
+      }
       assert.equal(
         restored.groupedCount,
         seededGroupedCount,
@@ -1241,6 +1280,18 @@ const SCENARIOS = [
     groupCount: 0,
     activateMiddle: true,
     cycles: 1,
+  },
+  {
+    name: 'nine-pinned-favicons',
+    targetCount: 10,
+    urls: ['about:blank'],
+    pinCount: 9,
+    pinFromEnd: true,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 1,
+    faviconFixture: true,
+    verifyPinnedFavicons: true,
   },
   {
     name: 'chat-surface-recovery',
