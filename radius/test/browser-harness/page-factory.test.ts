@@ -115,6 +115,16 @@ test('resolves a cold materialized background tab directly by renderer WebConten
   assert.equal(resolved.id, 3)
 })
 
+test('exact renderer WebContents identity tolerates a redirect before native registration', async () => {
+  const redirected = new FakeWebContents(3, 'https://linear.app/login')
+  const resolved = await resolveOwnedPageWebContents(
+    snapshot({ url: 'https://linear.app/acme' }),
+    providers({ rendererTarget: (id) => id === 3 ? redirected.asWebContents() : null }),
+    { attempts: 1 },
+  )
+  assert.equal(resolved.id, 3)
+})
+
 test('retries the registration race and resolves once the WebContents appears', async () => {
   const lateArrival = new FakeWebContents(99, 'https://linear.app/acme')
   let calls = 0
@@ -171,7 +181,7 @@ test('rejects a renderer-id collision whose live URL belongs to another WebConte
   const extensionPage = new FakeWebContents(3, 'chrome-extension://example/offscreen.html')
   await assert.rejects(
     resolveOwnedPageWebContents(
-      snapshot(),
+      snapshot({ identity: { ...snapshot().identity, rendererWebContentsId: null } }),
       providers({
         rendererTarget: () => extensionPage.asWebContents(),
         candidates: () => [extensionPage.asWebContents()],

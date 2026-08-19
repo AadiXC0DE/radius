@@ -112,6 +112,14 @@ function corroboratesSnapshot(
   return !expectedUrl || urlsMatch(safeUrl(candidate), expectedUrl)
 }
 
+function corroboratesExactRendererIdentity(
+  candidate: WebContents,
+  browserTabId: number | null,
+): boolean {
+  const candidateTabId = candidateBrowserTabId(candidate)
+  return browserTabId === null || candidateTabId === null || candidateTabId === browserTabId
+}
+
 function resolveOnce(
   snapshot: AgentTabSnapshot,
   providers: OwnedPageResolveProviders,
@@ -141,19 +149,25 @@ function resolveOnce(
     if (matches.length === 1) return matches[0]
   }
 
-  const rendererId = parsePositiveInteger(identity?.rendererWebContentsId) ?? parsePositiveInteger(snapshot.webContentsId)
+  const exactRendererId = parsePositiveInteger(identity?.rendererWebContentsId)
+  const rendererId = exactRendererId ?? parsePositiveInteger(snapshot.webContentsId)
   if (rendererId !== null) {
     // Cold background tabs can be materialized in the renderer before they
     // appear in BrowserWindow.getBrowserTab() or webContents.getAllWebContents().
     // webContents.fromId() can still resolve that exact renderer-provided id.
-    // Corroboration is mandatory because native tab ids and WebContents ids
-    // share a numeric namespace and can collide with an unrelated chat page.
+    // An explicit rendererWebContentsId is process-global and remains stable
+    // across redirects, so only a contradictory browser-tab identity rejects
+    // it. Legacy flat webContentsId values still need URL corroboration because
+    // older snapshots can carry a native tab id in that field.
+    const corroboratesRenderer = (candidate: WebContents) => exactRendererId !== null
+      ? corroboratesExactRendererIdentity(candidate, browserTabId)
+      : corroboratesSnapshot(candidate, browserTabId, expectedUrl)
     const direct = live(providers.rendererTarget(rendererId))
-    if (direct && corroboratesSnapshot(direct, browserTabId, expectedUrl)) return direct
+    if (direct && corroboratesRenderer(direct)) return direct
 
     const byId = providers.candidates().find((candidate) => candidate.id === rendererId)
     const liveById = live(byId)
-    if (liveById && corroboratesSnapshot(liveById, browserTabId, expectedUrl)) return liveById
+    if (liveById && corroboratesRenderer(liveById)) return liveById
   }
 
   return null
