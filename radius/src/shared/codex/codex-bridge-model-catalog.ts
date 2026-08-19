@@ -17,7 +17,7 @@ export const CODEX_BRIDGE_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls
 
 export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
   {
-    id: codexBridgeRuntimeModelId('gpt-5.6-radius'),
+    id: codexBridgeRuntimeModelId('gpt-5.6-sol'),
     label: 'GPT-5.6 Sol',
     description: 'Use GPT-5.6 Sol through the Codex app-server with Codex-native auth and config.',
     thinking: true,

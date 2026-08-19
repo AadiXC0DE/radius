@@ -50,6 +50,10 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.deepEqual(catalog?.composerControls, { intelligence: true, speed: true })
   assert.ok(catalog?.models.some((model) => model.id === CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID))
   assert.ok(catalog?.models.some((model) => model.id === 'codex-bridge/gpt-5.5'))
+  assert.ok(catalog?.models.some((model) => (
+    model.id === 'codex-bridge/gpt-5.6-sol' && model.label === 'GPT-5.6 Sol'
+  )))
+  assert.equal(catalog?.models.some((model) => model.id === 'codex-bridge/gpt-5.6-radius'), false)
   assert.ok(catalog?.models.some((model) => model.label === 'GPT-5.5' && model.rank === 'Default'))
   assert.ok(catalog?.models.some((model) => model.label === 'GPT-5.4' && model.rank === 'Featured'))
   assert.equal(catalog?.models.some((model) => model.label === 'Codex config'), false)

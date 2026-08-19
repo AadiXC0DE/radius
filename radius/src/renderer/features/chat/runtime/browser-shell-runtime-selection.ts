@@ -81,7 +81,9 @@ export function resolveInitialRuntimeSelection(
 ): BrowserShellRuntimeSelection {
   const declaredProvider = enabledProviderForModel(declared?.model)
   const provider = declaredProvider ?? DEFAULT_AGENT_RUNTIME_PROVIDER
-  const model = declaredProvider && declared?.model ? declared.model : defaultModelForProvider(provider)
+  const model = declaredProvider && declared?.model
+    ? runtimeModelForProvider(declaredProvider, declared.model)
+    : defaultModelForProvider(provider)
   const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
     ? undefined
     : credentialSourceForRuntimeModel(provider, model) ?? declared?.credentialSource

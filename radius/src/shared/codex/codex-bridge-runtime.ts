@@ -22,6 +22,8 @@ export const CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE = CODEX_BRIDGE_CONFIG_CREDEN
 
 const CODEX_BRIDGE_RUNTIME_MODEL_PREFIX = `${CODEX_BRIDGE_PROVIDER_ID}/`
 const CODEX_BRIDGE_LEGACY_CONFIG_MODEL_ID = 'default'
+const CODEX_BRIDGE_LEGACY_SOL_MODEL_ID = 'gpt-5.6-radius'
+const CODEX_BRIDGE_SOL_MODEL_ID = 'gpt-5.6-sol'
 const CODEX_BRIDGE_LEGACY_CREDENTIAL_SEGMENTS = new Set([
   'openai',
   'openai-codex',
@@ -47,13 +49,23 @@ export interface ParsedCodexBridgeRuntimeModel {
   runtimeModelId: string
 }
 
-function normalizeCodexBridgeModelId(value?: string | null): string | undefined {
+export function normalizeCodexBridgeRuntimeModelAlias(value?: string | null): string | undefined {
   const trimmed = value?.trim()
   if (!trimmed) return undefined
+  if (trimmed === CODEX_BRIDGE_LEGACY_SOL_MODEL_ID) return CODEX_BRIDGE_SOL_MODEL_ID
+  if (trimmed === `${CODEX_BRIDGE_RUNTIME_MODEL_PREFIX}${CODEX_BRIDGE_LEGACY_SOL_MODEL_ID}`) {
+    return `${CODEX_BRIDGE_RUNTIME_MODEL_PREFIX}${CODEX_BRIDGE_SOL_MODEL_ID}`
+  }
+  return trimmed
+}
 
-  const rawModelId = trimmed.startsWith(CODEX_BRIDGE_RUNTIME_MODEL_PREFIX)
-    ? trimmed.slice(CODEX_BRIDGE_RUNTIME_MODEL_PREFIX.length).trim()
-    : trimmed
+function normalizeCodexBridgeModelId(value?: string | null): string | undefined {
+  const normalizedAlias = normalizeCodexBridgeRuntimeModelAlias(value)
+  if (!normalizedAlias) return undefined
+
+  const rawModelId = normalizedAlias.startsWith(CODEX_BRIDGE_RUNTIME_MODEL_PREFIX)
+    ? normalizedAlias.slice(CODEX_BRIDGE_RUNTIME_MODEL_PREFIX.length).trim()
+    : normalizedAlias
   if (!rawModelId) return undefined
   if (rawModelId === CODEX_BRIDGE_LEGACY_CONFIG_MODEL_ID) return CODEX_BRIDGE_DEFAULT_MODEL_ID
 

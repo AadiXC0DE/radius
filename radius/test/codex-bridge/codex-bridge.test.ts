@@ -1462,6 +1462,8 @@ test('codex bridge runtime model defaults to a visible harness model and preserv
   assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-5.5')
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
+  assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.6-radius'), 'gpt-5.6-sol')
+  assert.equal(codexModelFromRuntimeModel('gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/default'), {
     credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.5',
@@ -1471,6 +1473,11 @@ test('codex bridge runtime model defaults to a visible harness model and preserv
     credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.5',
     runtimeModelId: 'codex-bridge/gpt-5.5',
+  })
+  assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/gpt-5.6-radius'), {
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    modelId: 'gpt-5.6-sol',
+    runtimeModelId: 'codex-bridge/gpt-5.6-sol',
   })
 })
 

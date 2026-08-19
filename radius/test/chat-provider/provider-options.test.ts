@@ -64,6 +64,21 @@ test('initial runtime selection honors a valid declared model and clamps its set
   assert.equal(selection.speed, 'standard')
 })
 
+test('legacy Codex Sol selections migrate before renderer catalog validation', () => {
+  const declared = resolveInitialRuntimeSelection({
+    model: 'codex-bridge/gpt-5.6-radius',
+  })
+  assert.equal(declared.provider, 'codex-bridge')
+  assert.equal(declared.model, 'codex-bridge/gpt-5.6-sol')
+
+  const persisted = resolveRuntimeSelectionForConversation({
+    provider: 'codex-bridge',
+    model: 'codex-bridge/gpt-5.6-radius',
+  })
+  assert.equal(persisted.provider, 'codex-bridge')
+  assert.equal(persisted.model, 'codex-bridge/gpt-5.6-sol')
+})
+
 test('initial runtime selection preserves Opus 5 max effort without leaking it to other models', () => {
   const opus5 = resolveInitialRuntimeSelection({
     model: 'claude-code/opus-5',
@@ -386,6 +401,8 @@ test('browser-shell Codex harness exposes models through its extension catalog',
   assert.match(catalogSource, /createCodexBridgeModelCatalog/)
   assert.doesNotMatch(catalogSource, /label: 'Codex config'/)
   assert.match(catalogSource, /CODEX_BRIDGE_HARNESS_MODELS/)
+  assert.match(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.6-sol'\)/)
+  assert.doesNotMatch(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.6-radius'\)/)
   assert.match(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.5'\)/)
   assert.match(catalogSource, /rank: 'Default'/)
   assert.match(catalogSource, /rank: 'Featured'/)
