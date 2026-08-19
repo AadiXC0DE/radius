@@ -335,6 +335,7 @@ test('cursor model catalog uses fallback models and accepts cached settings cata
   const expectedCached = {
     provider: CURSOR_AGENT_PROVIDER_ID,
     harnessId: 'cursor',
+    brand: 'cursor',
     label: 'Cursor',
     shortLabel: 'Cursor',
     defaultModel: cursorAgentRuntimeModelId('fast'),

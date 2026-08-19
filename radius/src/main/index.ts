@@ -696,6 +696,11 @@ import {
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service'
 import {
+  onAgentRuntimeProvisioningChanged,
+  scheduleAgentRuntimeProvisioning,
+} from '@main/lib/agent-runtime/runtime-provisioner.ts'
+import { captureAgentRuntimeProvisioningFailure } from '@main/lib/agent-runtime/runtime-provisioning-sentry.ts'
+import {
   parseAgentHarnessSettingsConfigSources,
   type AgentHarnessSettingsConfig,
 } from '@shared/agent-runtime/harness-settings-catalog.ts'
@@ -1385,6 +1390,7 @@ let appQuitCleanupStarted = false
 let appQuitCleanupCompleted = false
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
+let startupAgentRuntimeProvisioningScheduled = false
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
@@ -1503,6 +1509,17 @@ function markNativeNuxGettingStartedTabsSeeded(): void {
     ...state,
     gettingStartedTabsPending: false,
     gettingStartedTabsSeededAtMs: Date.now(),
+  })
+}
+
+function scheduleStartupAgentRuntimeProvisioning(
+  trigger: 'nux-initial-animation-complete' | 'initial-window-restore-complete',
+): void {
+  if (startupAgentRuntimeProvisioningScheduled) return
+  startupAgentRuntimeProvisioningScheduled = true
+  startupDebug('main:agent-runtime-provisioning:scheduled', { trigger })
+  void scheduleAgentRuntimeProvisioning().catch((error) => {
+    console.warn('[agent-runtime] startup provisioning failed', error)
   })
 }
 
@@ -2945,6 +2962,13 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
 
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'startup-animation-complete') {
+    if (startupNativeNuxInProgress) {
+      scheduleStartupAgentRuntimeProvisioning('nux-initial-animation-complete')
+    }
+    return
+  }
+
   if (action.type === 'start-auth') {
     nativeNuxPendingEmailVerification = null
     scheduleNativeNuxBrowserImportDiscoveryPrewarm()
@@ -5080,6 +5104,16 @@ app.whenReady().then(async () => {
   startupDebug('main:startup-extensions-loaded')
 
   void syncSentryUser()
+  onAgentRuntimeProvisioningChanged((status) => {
+    if (status.phase === 'error') captureAgentRuntimeProvisioningFailure(status)
+    if (status.phase !== 'ready' && status.phase !== 'evicted' && status.phase !== 'error') return
+    emitAgentAuthChanged()
+    scheduleHarnessModelCatalogRefresh()
+    broadcastSettingsPreferencesUpdated()
+    refreshSettingsWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+  })
   emitAgentAuthChanged()
   scheduleHarnessModelCatalogRefresh()
   setupBrowserShellAutoUpdater({
@@ -5748,6 +5782,7 @@ app.whenReady().then(async () => {
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
+    scheduleStartupAgentRuntimeProvisioning('initial-window-restore-complete')
   }
   scheduleRadiusCommandInstallPrompt()
 

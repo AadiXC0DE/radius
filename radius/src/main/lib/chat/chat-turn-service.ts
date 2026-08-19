@@ -83,6 +83,7 @@ import {
   getAgentHarnessTranscriptCapabilitiesForProvider,
   getRuntimeManagedAgentExtensionForProvider,
 } from '@main/lib/agent-runtime/extensions/service.ts'
+import { ensureAgentRuntimeReadyForProvider } from '@main/lib/agent-runtime/runtime-provisioner.ts'
 import type { AgentHarnessTranscriptCapabilities } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type {
@@ -1333,6 +1334,7 @@ export class ChatTurnService {
       modelId: active.modelId,
       latestUserTextLength: latestUserTextFromRequest(request).length,
     })
+    await ensureAgentRuntimeReadyForProvider(extension.provider)
     // External-process harnesses (codex, cursor) execute browser tools over the RPC
     // server; the in-process browser-harness service is unreachable from the worker.
     const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()

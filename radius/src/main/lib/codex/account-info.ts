@@ -6,6 +6,7 @@ import {
   CodexAppServerClient,
   type CodexAppServerClientOptions,
 } from './app-server-client.ts'
+import { resolveAvailableCodexAppServerCommand } from './binary.ts'
 import { resolveCodexAppServerEnv } from './user-config.ts'
 
 export interface CodexAppServerAccountInfo {
@@ -24,6 +25,7 @@ export interface RefreshCodexAppServerAccountInfoOptions {
   model?: string
   timeoutMs?: number
   clientFactory?: (options: CodexAppServerClientOptions) => CodexMetadataClient
+  commandResolver?: () => Promise<string | null>
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -80,7 +82,16 @@ export async function refreshCodexAppServerAccountInfo(
 ): Promise<CodexAppServerAccountInfo> {
   const cwd = options.cwd ?? homedir()
   const env = await resolveCodexAppServerEnv({ cwd, env: options.env })
-  const client = options.clientFactory?.({ cwd, env }) ?? new CodexAppServerClient({ cwd, env })
+  let client: CodexMetadataClient
+  if (options.clientFactory) {
+    client = options.clientFactory({ cwd, env })
+  } else {
+    const command = await (options.commandResolver?.() ?? resolveAvailableCodexAppServerCommand())
+    if (!command) {
+      throw new Error('Codex app-server is not installed yet.')
+    }
+    client = new CodexAppServerClient({ cwd, env, command })
+  }
 
   const probe = async (): Promise<CodexAppServerAccountInfo> => {
     await client.initialize()

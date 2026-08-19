@@ -129,3 +129,20 @@ test('Codex app-server account probe falls back to account info when provider pr
     accountType: 'apiKey',
   })
 })
+
+test('Codex account status probes do not install a missing runtime', async () => {
+  let resolutionAttempts = 0
+
+  await assert.rejects(
+    () => refreshCodexAppServerAccountInfo({
+      cwd: '/tmp/project',
+      env: { BROWSER_SHELL_USER_CODEX_HOME: '/tmp/codex-home' },
+      commandResolver: async () => {
+        resolutionAttempts += 1
+        return null
+      },
+    }),
+    /not installed yet/,
+  )
+  assert.equal(resolutionAttempts, 1)
+})

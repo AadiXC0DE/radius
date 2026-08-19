@@ -3,12 +3,19 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import {
+  ensureAgentRuntimeExecutable,
+  resolveInstalledAgentRuntimeExecutable,
+} from '@main/lib/agent-runtime/binary-installer.ts'
+
 export interface ClaudeCodeBinaryResolutionRuntime {
   resourcesPath?: string
   cwd?: string
   moduleUrl?: string
   platform?: NodeJS.Platform
   arch?: string
+  manifestPath?: string
+  runtimeRoot?: string
   existsSync?: (filePath: string) => boolean
 }
 
@@ -121,12 +128,51 @@ export function resolveBundledClaudeCodePath(
   return null
 }
 
+export async function resolveAvailableClaudeCodePath(
+  runtime: ClaudeCodeBinaryResolutionRuntime = {},
+): Promise<string | null> {
+  const bundled = resolveBundledClaudeCodePath(runtime)
+  if (bundled) return bundled
+  const platform = runtime.platform ?? process.platform
+  const arch = runtime.arch ?? process.arch
+  try {
+    return await resolveInstalledAgentRuntimeExecutable({
+      agentId: 'claude-code',
+      platform,
+      arch,
+      cwd: runtime.cwd,
+      resourcesPath: runtime.resourcesPath,
+      manifestPath: runtime.manifestPath,
+      runtimeRoot: runtime.runtimeRoot,
+      existsSync: runtime.existsSync,
+    })
+  } catch {
+    return null
+  }
+}
+
 export function requireClaudeCodeExecutable(
   runtime: ClaudeCodeBinaryResolutionRuntime = {},
 ): string {
   const command = resolveBundledClaudeCodePath(runtime)
   if (command) return command
   throw new Error(
-    'Bundled Claude Code CLI binary was not found. Expected Radius to stage or ship it under resources/claude-code. In dev, run `pnpm stage:claude-code-runtime` from radius/, or reinstall dependencies.',
+    'Claude Code is not installed. Radius installs the pinned runtime on first use; in dev, run `pnpm stage:claude-code-runtime` from radius/.',
   )
+}
+
+export async function ensureClaudeCodeExecutable(
+  runtime: ClaudeCodeBinaryResolutionRuntime = {},
+): Promise<string> {
+  const existing = await resolveAvailableClaudeCodePath(runtime)
+  if (existing) return existing
+  return await ensureAgentRuntimeExecutable({
+    agentId: 'claude-code',
+    platform: runtime.platform,
+    arch: runtime.arch,
+    cwd: runtime.cwd,
+    resourcesPath: runtime.resourcesPath,
+    manifestPath: runtime.manifestPath,
+    runtimeRoot: runtime.runtimeRoot,
+  })
 }

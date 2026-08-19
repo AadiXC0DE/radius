@@ -135,12 +135,9 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     await saveUserClaudeCodeApiKey(apiKey)
   },
   runLogin: async () => {
-    const { resolveBundledClaudeCodePath } = await import('../../../lib/claude-code/binary.ts')
+    const { ensureClaudeCodeExecutable } = await import('../../../lib/claude-code/binary.ts')
     const { getUserClaudeCodeHome } = await import('../../../lib/claude-code/user-config.ts')
-    const claudePath = resolveBundledClaudeCodePath()
-    if (!claudePath) {
-      throw new Error('Bundled Claude Code was not found. In dev, run `pnpm stage:claude-code-runtime` from radius/.')
-    }
+    const claudePath = await ensureClaudeCodeExecutable()
 
     await runHiddenCliLogin({
       command: claudePath,

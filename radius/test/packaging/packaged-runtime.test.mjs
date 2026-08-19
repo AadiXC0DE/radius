@@ -10,7 +10,7 @@ const testDir = path.dirname(fileURLToPath(import.meta.url))
 const radiusRoot = path.resolve(testDir, '../..')
 const scriptPath = path.join(radiusRoot, 'scripts', 'verify-packaged-runtime.mjs')
 
-test('packaged runtime verifier accepts an app with unpacked sharp native runtime, Radius Core extension, and bundled Codex', () => {
+test('packaged runtime verifier accepts an app with native dependencies and an on-demand agent manifest', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
 
@@ -119,7 +119,7 @@ test('packaged runtime verifier rejects a Radius WebUI page with a missing refer
   assert.match(result.stderr, /Radius WebUI chat page referenced asset.*index\.js.*missing/)
 })
 
-test('packaged runtime verifier rejects an app missing bundled Codex', () => {
+test('packaged runtime verifier rejects an app missing the on-demand agent manifest', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
   rmSync(
@@ -127,7 +127,7 @@ test('packaged runtime verifier rejects an app missing bundled Codex', () => {
       appPath,
       'Contents',
       'Resources',
-      'codex',
+      'agent-runtimes',
     ),
     { recursive: true, force: true },
   )
@@ -143,7 +143,37 @@ test('packaged runtime verifier rejects an app missing bundled Codex', () => {
   })
 
   assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /bundled Codex app-server binary.*missing/)
+  assert.match(result.stderr, /agent runtime manifest.*missing/)
+})
+
+test('packaged runtime verifier rejects an agent manifest without executable file integrities', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+  const appPath = createFixture(fixtureRoot, 'arm64')
+  const manifestPath = path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'agent-runtimes',
+    'manifest.yaml',
+  )
+  const manifest = readFileSync(manifestPath, 'utf8').replace(
+    /\n {10}fileIntegrities:\n(?: {12}.+\n)+/gu,
+    '\n',
+  )
+  writeFileSync(manifestPath, manifest)
+
+  const result = spawnSync(process.execPath, [
+    scriptPath,
+    appPath,
+    '--arch',
+    'arm64',
+    '--skip-execute',
+  ], {
+    encoding: 'utf8',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /missing pinned codex executable file integrities/)
 })
 
 test('packaged runtime verifier rejects an app missing bundled Radius CLI', () => {

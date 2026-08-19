@@ -56,6 +56,7 @@ import {
   createClaudeCodeBrowserMcpServer,
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
+import { ensureClaudeCodeExecutable } from './binary.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
 
 interface StartTurnOptions {
@@ -1042,9 +1043,13 @@ export class ClaudeCodeSessionManager {
 
     const createClient = this.hooks.createClient
       ?? ((options: ClaudeCodeSdkClientOptions) => new ClaudeCodeSdkClient(options))
+    const executablePath = this.hooks.createClient
+      ? undefined
+      : await ensureClaudeCodeExecutable()
     const client = createClient({
       cwd: args.cwd,
       env: args.env,
+      executablePath,
       sdkOptions: {
         ...args.options,
         model: args.modelId,

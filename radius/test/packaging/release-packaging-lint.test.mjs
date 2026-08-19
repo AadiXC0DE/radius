@@ -28,7 +28,7 @@ test('release packaging lint accepts production icons and packaged runtime depen
     builderConfig: [
       'files:',
       '  - out/**',
-      '  - node_modules/**',
+      "  - '!out/internal-pages/**'",
       'asarUnpack:',
       "  - 'node_modules/@earendil-works/pi-coding-agent/**'",
       "  - 'node_modules/@img/sharp-darwin-arm64/**'",
@@ -73,7 +73,7 @@ test('release packaging lint rejects dev icons, unpacked SDKs, excluded runtime 
     builderConfig: [
       'files:',
       '  - out/**',
-      '  - node_modules/**',
+      "  - '!out/internal-pages/**'",
       "  - '!node_modules/@earendil-works/pi-coding-agent/**'",
       'asarUnpack:',
       "  - 'node_modules/node-pty/**'",
@@ -110,7 +110,7 @@ test('release packaging lint rejects runtime packages that expose raw TypeScript
     builderConfig: [
       'files:',
       '  - out/**',
-      '  - node_modules/**',
+      "  - '!out/internal-pages/**'",
       'mac:',
       '  icon: resources/build/icons/radius-prod.icns',
       'dmg:',
@@ -151,7 +151,7 @@ test('release packaging lint allows source-only export conditions with JavaScrip
     builderConfig: [
       'files:',
       '  - out/**',
-      '  - node_modules/**',
+      "  - '!out/internal-pages/**'",
       'mac:',
       '  icon: resources/build/icons/radius-prod.icns',
       'dmg:',
@@ -195,7 +195,7 @@ test('release packaging lint rejects sharp without macOS runtime packages and un
     builderConfig: [
       'files:',
       '  - out/**',
-      '  - node_modules/**',
+      "  - '!out/internal-pages/**'",
       'asarUnpack:',
       'mac:',
       '  icon: resources/build/icons/radius-prod.icns',
@@ -216,6 +216,39 @@ test('release packaging lint rejects sharp without macOS runtime packages and un
   assert.match(message, /asarUnpack must include node_modules\/@img\/sharp-libvips-darwin-arm64/)
 })
 
+test('release packaging lint rejects broad dependency copies, staging pages, and build-only production dependencies', () => {
+  const fixture = createFixture({
+    packageJson: {
+      name: 'fixture-app',
+      version: '1.0.0',
+      type: 'module',
+      dependencies: {
+        '@inspector/brand': '0.0.1',
+        '@sandbox-technologies/release-kit': '1.0.0',
+      },
+      devDependencies: {},
+    },
+    builderConfig: [
+      'files:',
+      '  - out/**',
+      '  - node_modules/**',
+      'mac:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      'dmg:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      '',
+    ].join('\n'),
+    mainSource: '',
+    iconName: 'radius-prod.icns',
+  })
+
+  const message = validateReleasePackaging(fixture).errors.join('\n')
+  assert.match(message, /must not copy the entire dependency tree/)
+  assert.match(message, /must exclude staging-only out\/internal-pages/)
+  assert.match(message, /Build-only package @inspector\/brand must be in devDependencies/)
+  assert.match(message, /Build-only package @sandbox-technologies\/release-kit must be in devDependencies/)
+})
+
 test('release packaging lint rejects Retina DMG backgrounds that open at double size', () => {
   const fixture = createFixture({
     packageJson: {
@@ -228,6 +261,7 @@ test('release packaging lint rejects Retina DMG backgrounds that open at double 
     builderConfig: [
       'files:',
       '  - out/**',
+      "  - '!out/internal-pages/**'",
       'mac:',
       '  icon: resources/build/icons/radius-prod.icns',
       'dmg:',
@@ -261,6 +295,7 @@ test('release packaging lint accepts a 1x DMG background matching its window', (
     builderConfig: [
       'files:',
       '  - out/**',
+      "  - '!out/internal-pages/**'",
       'mac:',
       '  icon: resources/build/icons/radius-prod.icns',
       'dmg:',

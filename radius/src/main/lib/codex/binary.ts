@@ -2,12 +2,19 @@ import { existsSync as nodeExistsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import {
+  ensureAgentRuntimeExecutable,
+  resolveInstalledAgentRuntimeExecutable,
+} from '@main/lib/agent-runtime/binary-installer.ts'
+
 export interface CodexBinaryResolutionRuntime {
   resourcesPath?: string
   cwd?: string
   moduleUrl?: string
   platform?: NodeJS.Platform
   arch?: string
+  manifestPath?: string
+  runtimeRoot?: string
   existsSync?: (filePath: string) => boolean
 }
 
@@ -91,6 +98,27 @@ export function resolveBundledCodexPath(
   return getBundledCodexCandidatePaths(runtime).find((candidate) => existsSync(candidate)) ?? null
 }
 
+export async function resolveAvailableCodexAppServerCommand(
+  runtime: CodexBinaryResolutionRuntime = {},
+): Promise<string | null> {
+  const bundled = resolveCodexAppServerCommand(runtime)
+  if (bundled) return bundled
+  try {
+    return await resolveInstalledAgentRuntimeExecutable({
+      agentId: 'codex',
+      platform: runtime.platform,
+      arch: runtime.arch,
+      cwd: runtime.cwd,
+      resourcesPath: runtime.resourcesPath,
+      manifestPath: runtime.manifestPath,
+      runtimeRoot: runtime.runtimeRoot,
+      existsSync: runtime.existsSync,
+    })
+  } catch {
+    return null
+  }
+}
+
 export function resolveCodexAppServerCommand(
   runtime: CodexBinaryResolutionRuntime = {},
 ): string | null {
@@ -103,6 +131,22 @@ export function requireCodexAppServerCommand(
   const command = resolveCodexAppServerCommand(runtime)
   if (command) return command
   throw new Error(
-    'Bundled Codex app-server binary was not found. Expected Radius to stage or ship Codex under resources/codex. In dev, run `pnpm stage:codex-runtime` from radius/.',
+    'Codex app-server is not installed. Radius installs the pinned runtime on first use; in dev, run `pnpm stage:codex-runtime` from radius/.',
   )
+}
+
+export async function ensureCodexAppServerCommand(
+  runtime: CodexBinaryResolutionRuntime = {},
+): Promise<string> {
+  const existing = await resolveAvailableCodexAppServerCommand(runtime)
+  if (existing) return existing
+  return await ensureAgentRuntimeExecutable({
+    agentId: 'codex',
+    platform: runtime.platform,
+    arch: runtime.arch,
+    cwd: runtime.cwd,
+    resourcesPath: runtime.resourcesPath,
+    manifestPath: runtime.manifestPath,
+    runtimeRoot: runtime.runtimeRoot,
+  })
 }

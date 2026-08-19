@@ -40,8 +40,10 @@ const packageVersion = readPackageVersion(packageMetadata)
 const enableSourceMaps = readSentrySourceMapsEnabled()
 const rendererSentryDefines = buildRendererSentryDefines(packageMetadata)
 const bundledMainDeps = [
-  '@sandbox-technologies/release-kit/desktop',
-  '@sandbox-technologies/release-kit/electron',
+  // electron-vite externalizes dependencies by their root package name. Excluding
+  // only the SDK subpaths leaves the entire ReleaseKit CLI (and app-builder-bin)
+  // as a production runtime dependency, so exclude the package root here.
+  '@sandbox-technologies/release-kit',
   '@inspector/chat-core',
   '@inspector/contracts',
   '@inspector/logger',
@@ -50,7 +52,7 @@ const bundledMainDeps = [
   'yaml',
 ]
 const bundledPreloadDeps = [
-  '@sandbox-technologies/release-kit/desktop',
+  '@sandbox-technologies/release-kit',
   '@inspector/chat-core',
   '@inspector/contracts',
   '@inspector/logger',

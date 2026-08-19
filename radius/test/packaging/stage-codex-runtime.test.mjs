@@ -32,6 +32,7 @@ test('agent binary manifest pins Codex consistently with package and lock files'
   assert.equal(codex.version, codexVersion)
   assert.equal(packageJson.devDependencies[codex.package], codex.version)
   assert.match(packageJson.scripts.predev, /pnpm stage:codex-runtime/)
+  assert.doesNotMatch(packageJson.scripts.build, /pnpm stage:codex-runtime/)
   assert.equal(lockfile.importers.radius.devDependencies[codex.package].specifier, codex.version)
   assert.ok(lockfile.packages[`${codex.package}@${codex.version}`])
 
@@ -41,6 +42,11 @@ test('agent binary manifest pins Codex consistently with package and lock files'
       lockfile.snapshots[`${codex.package}@${codex.version}`].optionalDependencies[platform.package],
       `${codex.package}@${codex.version}-${target}`,
     )
+    if (target.startsWith('darwin-')) {
+      assert.match(platform.download.url, /^https:\/\/registry\.npmjs\.org\//)
+      assert.match(platform.download.integrity, /^sha512-/)
+      assert.equal(platform.download.teamIdentifier, '2DC432GLL2')
+    }
   }
 })
 

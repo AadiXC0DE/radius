@@ -197,7 +197,7 @@ test('codex app-server command resolves staged package and dev resources, never 
     assert.equal(resolveCodexAppServerCommand({ existsSync: () => false }), null)
     assert.throws(
       () => requireCodexAppServerCommand({ existsSync: () => false }),
-      /Bundled Codex app-server binary was not found/,
+      /Codex app-server is not installed/,
     )
   } finally {
     if (originalRadiusCodexPath === undefined) delete process.env.RADIUS_CODEX_PATH

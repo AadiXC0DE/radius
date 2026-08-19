@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 
 const {
-  cpSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -13,7 +11,6 @@ const path = require('node:path')
 const { chromeExtensionVersion } = require('./lib/chrome-extension-version.cjs')
 
 const appRoot = path.join(__dirname, '..')
-const internalPagesOut = path.join(appRoot, 'out', 'internal-pages')
 const extensionOut = path.join(appRoot, 'out', 'radius-core-extension')
 const packageJson = JSON.parse(readFileSync(path.join(appRoot, 'package.json'), 'utf8'))
 const radiusCoreSurfacesConfigPath = path.join(
@@ -41,6 +38,7 @@ const SURFACE_CAPABILITIES = radiusCoreCapabilitiesConfig.surfaces
 
 const CONTENT_VIEW_INTERNAL_PAGE_META_NAME = 'electron-contentview-page-config'
 const THEME_BOOTSTRAP_SCRIPT_NAME = 'radius-core-theme-bootstrap.js'
+const SURFACE_REDIRECT_SCRIPT_NAME = 'radius-core-surface-redirect.js'
 
 const radiusCoreBridgeSourceDir = path.join(appRoot, 'src', 'shared', 'radius-core-surfaces', 'bridge')
 const RADIUS_CORE_THEME_BOOTSTRAP_SCRIPT = readFileSync(
@@ -162,22 +160,7 @@ function injectRadiusCoreBridge(surface) {
   writeFileSync(indexPath, html)
 }
 
-function copySurface(surface) {
-  const sourceDir = path.join(internalPagesOut, surface.sourcePage)
-  const targetDir = surfaceOutputDir(surface)
-  if (!existsSync(path.join(sourceDir, 'index.html'))) {
-    throw new Error(
-      `Missing built internal page for ${surface.sourcePage}; run \`pnpm build:internal-pages\` first.`,
-    )
-  }
-  mkdirSync(path.dirname(targetDir), { recursive: true })
-  cpSync(sourceDir, targetDir, {
-    recursive: true,
-    filter: (source) => path.basename(source) !== '.radius-stamp.json',
-  })
-}
-
-function writeBootstrapSurface(surface) {
+function writeRedirectSurface(surface) {
   const targetDir = surfaceOutputDir(surface)
   mkdirSync(targetDir, { recursive: true })
   writeFileSync(
@@ -190,18 +173,19 @@ function writeBootstrapSurface(surface) {
     <meta name="radius-surface" content="${surface.name}" />
     <title>Radius ${surface.title}</title>
   </head>
-  <body data-radius-surface="${surface.name}"></body>
+  <body data-radius-surface="${surface.name}">
+    <script src="${surfaceRelativeAssetPath(surface, SURFACE_REDIRECT_SCRIPT_NAME)}"></script>
+  </body>
 </html>
 `,
   )
 }
 
 function buildSurface(surface) {
-  if (surface.sourcePage) {
-    copySurface(surface)
-  } else {
-    writeBootstrapSurface(surface)
-  }
+  // Native radius:// WebUI resources own the implementation bundle. Keep the
+  // stable extension URLs as lightweight compatibility aliases so restored
+  // sessions do not package a second copy of every generated page.
+  writeRedirectSurface(surface)
   injectRadiusCoreBridge(surface)
 }
 
@@ -228,6 +212,18 @@ function main() {
     `${RADIUS_CORE_PRELOAD_BRIDGE_SCRIPT}\n`,
   )
 
+  writeFileSync(
+    path.join(extensionOut, SURFACE_REDIRECT_SCRIPT_NAME),
+    `(() => {
+  const surface = document.documentElement.dataset.radiusSurface;
+  if (!surface || !/^[a-z0-9-]+$/u.test(surface)) return;
+  const target = new URL(\`radius://\${surface}/\`);
+  target.search = window.location.search;
+  target.hash = window.location.hash;
+  window.location.replace(target.toString());
+})();\n`,
+  )
+
   writeJson(path.join(extensionOut, 'manifest.json'), {
     manifest_version: 3,
     name: RADIUS_CORE_EXTENSION_NAME,
@@ -240,6 +236,7 @@ function main() {
       resources: [
         'radius-core-theme-bootstrap.js',
         'radius-core-contentview-bridge.js',
+        'radius-core-surface-redirect.js',
         'pages/*/assets/*',
       ],
       matches: ['<all_urls>'],

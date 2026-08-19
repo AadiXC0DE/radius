@@ -92,6 +92,7 @@ export function claudeCodeUserMessage(
 export interface ClaudeCodeSdkClientOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  executablePath?: string
   /** Options mapped from Radius runtime state (model, permissionMode, mcpServers, canUseTool, ...). */
   sdkOptions: Options
 }
@@ -110,7 +111,7 @@ export class ClaudeCodeSdkClient {
   /** Start the query and return the async iterator of SDK messages. */
   start(): AsyncGenerator<SDKMessage, void> {
     if (this.query) return this.query
-    const executablePath = resolveBundledClaudeCodePath()
+    const executablePath = this.options.executablePath ?? resolveBundledClaudeCodePath()
     const sdkOptions: Options = {
       ...this.options.sdkOptions,
       ...(this.options.cwd ? { cwd: this.options.cwd } : {}),

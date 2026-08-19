@@ -165,6 +165,13 @@ function prunePlatformBundles(unpackedPath, targetArch) {
     removed,
   );
 
+  const sharpPackageRoot = pathFromRelative(unpackedPath, "node_modules/@img");
+  for (const name of readDirectory(sharpPackageRoot)) {
+    const match = /^(sharp(?:-libvips)?-darwin)-(arm64|x64)$/.exec(name);
+    if (!match || !targetArch || match[2] === targetArch) continue;
+    removePath(unpackedPath, `node_modules/@img/${name}`, removed);
+  }
+
   return removed;
 }
 

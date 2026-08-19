@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import readline from 'node:readline'
 
 import {
-  requireCodexAppServerCommand,
+  ensureCodexAppServerCommand,
 } from './binary.ts'
 
 export type JsonRpcId = string | number
@@ -23,6 +23,7 @@ export interface CodexJsonRpcMessage {
 export interface CodexAppServerClientOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  command?: string
 }
 
 export interface CodexAppServerClientEvents {
@@ -50,6 +51,7 @@ function errorFromRpc(message: string, error?: CodexJsonRpcMessage['error']): Er
 
 export {
   codexVendorTriple,
+  ensureCodexAppServerCommand,
   requireCodexAppServerCommand,
   resolveBundledCodexPath,
   resolveCodexAppServerCommand,
@@ -71,7 +73,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   async start(): Promise<void> {
     if (this.child) return
     const env = this.options.env ?? process.env
-    const command = requireCodexAppServerCommand()
+    const command = this.options.command ?? await ensureCodexAppServerCommand()
     // Radius does not yet surface Codex's hosted image-generation item. Leaving the
     // stable-by-default tool enabled also makes Azure OpenAI reject every turn
     // unless an image deployment is supplied through its provider-specific

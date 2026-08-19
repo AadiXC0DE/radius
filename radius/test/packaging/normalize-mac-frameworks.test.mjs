@@ -26,6 +26,10 @@ test('macOS afterPack hook removes quarantined executable hazards before signing
   writeMachO(unpacked, 'node_modules/koffi/build/koffi/darwin_arm64/koffi.node')
   writeMachO(unpacked, 'node_modules/koffi/build/koffi/darwin_x64/koffi.node')
   writeMachO(unpacked, 'node_modules/koffi/build/koffi/linux_x64/koffi.node')
+  writeMachO(unpacked, 'node_modules/@img/sharp-darwin-arm64/lib/sharp-darwin-arm64.node')
+  writeMachO(unpacked, 'node_modules/@img/sharp-darwin-x64/lib/sharp-darwin-x64.node')
+  writeMachO(unpacked, 'node_modules/@img/sharp-libvips-darwin-arm64/lib/libvips.dylib')
+  writeMachO(unpacked, 'node_modules/@img/sharp-libvips-darwin-x64/lib/libvips.dylib')
 
   await normalizeMacFrameworks({
     electronPlatformName: 'darwin',
@@ -40,6 +44,10 @@ test('macOS afterPack hook removes quarantined executable hazards before signing
   assert.equal(existsSync(path.join(unpacked, 'node_modules/koffi/build/koffi/darwin_arm64/koffi.node')), true)
   assert.equal(existsSync(path.join(unpacked, 'node_modules/koffi/build/koffi/darwin_x64')), false)
   assert.equal(existsSync(path.join(unpacked, 'node_modules/koffi/build/koffi/linux_x64')), false)
+  assert.equal(existsSync(path.join(unpacked, 'node_modules/@img/sharp-darwin-arm64')), true)
+  assert.equal(existsSync(path.join(unpacked, 'node_modules/@img/sharp-darwin-x64')), false)
+  assert.equal(existsSync(path.join(unpacked, 'node_modules/@img/sharp-libvips-darwin-arm64')), true)
+  assert.equal(existsSync(path.join(unpacked, 'node_modules/@img/sharp-libvips-darwin-x64')), false)
   assert.equal(existsSync(path.join(unpacked, 'node_modules/@earendil-works/pi-coding-agent/node_modules/.bin')), false)
 
   assert.equal(isExecutable(path.join(unpacked, 'node_modules/@anthropic-ai/sdk/bin/cli')), false)

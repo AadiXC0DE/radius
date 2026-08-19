@@ -23,6 +23,7 @@ static const CGFloat RadiusNuxCardCornerRadius = 12.0;
 static const CGFloat RadiusNuxRowCardCornerRadius = 8.0;
 static const CGFloat RadiusNuxAuthFormWidth = 344.0;
 static const NSTimeInterval RadiusNuxIntroBeatDuration = 1.55;
+static const NSTimeInterval RadiusNuxInitialAnimationCompletionDelay = 1.10;
 static const CFTimeInterval RadiusNuxIntroPixelateOutDuration = 0.22;
 static const CFTimeInterval RadiusNuxIntroPixelateInDuration = 0.30;
 static const CGFloat RadiusNuxIntroPixelatePeakScale = 10.0;
@@ -1596,6 +1597,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, copy) NSString* authStep;
 @property(nonatomic, copy) NSString* authVerificationEmail;
 @property(nonatomic, assign) NSUInteger sceneTransitionGeneration;
+@property(nonatomic, assign) BOOL startupAnimationCompletionEmitted;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSImage*>* assetImageCache;
 @property(nonatomic, strong) NSImage* navigationArrowImage;
 @property(nonatomic, weak) RadiusNuxNavigationArrowButton* navigationBackButton;
@@ -2151,6 +2153,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
   requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
   self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"privacy"] || [requestedPhase isEqualToString:@"default-browser"] || [requestedPhase isEqualToString:@"stamp"];
+  self.startupAnimationCompletionEmitted = NO;
   self.selectedPrivacyChoice = @"";
   self.selectedDefaultBrowserChoice = @"";
   self.privacyNextButton = nil;
@@ -4024,6 +4027,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self setAuthBusy:busy];
   if (shouldAnimate && !busy) {
     [self.panel makeFirstResponder:nil];
+  }
+  if (!nextVerificationStep && !self.startupAnimationCompletionEmitted) {
+    self.startupAnimationCompletionEmitted = YES;
+    NSTimeInterval completionDelay = shouldAnimate ? RadiusNuxInitialAnimationCompletionDelay : 0.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(completionDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      EmitNuxActionPayload(@{ @"type" : @"startup-animation-complete" });
+    });
   }
 }
 

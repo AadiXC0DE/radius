@@ -2,7 +2,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -15,6 +15,11 @@ const IDLE_SETTLE_MS = 8_000
 const CPU_SAMPLE_COUNT = 3
 const CPU_SAMPLE_INTERVAL_MS = 1_000
 const SUSTAINED_RENDERER_CPU_LIMIT = 80
+const radiusCoreSurfaces = JSON.parse(readFileSync(
+  new URL('../src/shared/radius-core-surfaces/surfaces.json', import.meta.url),
+  'utf8',
+))
+const RADIUS_CORE_EXTENSION_ID = radiusCoreSurfaces.extension.id
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -231,8 +236,7 @@ async function waitForUsableChatTarget(port, options) {
   fail(`Timed out waiting for usable packaged radius://chat/ target: ${JSON.stringify(latest)}`, options.getLogs())
 }
 
-function mountDirectChatExpression(surfaceId) {
-  const url = `radius://chat/?packagedSmoke=${encodeURIComponent(surfaceId)}`
+function mountDirectUrlExpression(url) {
   return `(() => {
     for (const existing of document.querySelectorAll('[data-packaged-chat-smoke="true"]')) existing.remove();
     const contentview = document.createElement('contentview');
@@ -324,7 +328,7 @@ async function seedUserData(userDataDir) {
   return true
 }
 
-async function runScenario({ appPath, disableWarm }) {
+async function runScenario({ appPath, disableWarm, verifyLegacyAlias }) {
   const mode = disableWarm ? 'cold' : 'warm'
   const executable = executableForApp(appPath)
   const userDataDir = await mkdtemp(path.join(tmpdir(), `radius-packaged-chat-${disableWarm ? 'cold' : 'warm'}-`))
@@ -375,16 +379,37 @@ async function runScenario({ appPath, disableWarm }) {
       second = await waitForUsableChatTarget(port, { excludeTargetIds: existingTargetIds, getLogs })
     } else {
       console.error(`[packaged-chat-smoke] ${mode}: mounting first packaged chat surface`)
-      await client.evaluate(mountDirectChatExpression(`${mode}-first`))
+      await client.evaluate(mountDirectUrlExpression(
+        `radius://chat/?packagedSmoke=${encodeURIComponent(`${mode}-first`)}`,
+      ))
       first = await waitForUsableChatTarget(port, { urlIncludes: `packagedSmoke=${mode}-first`, getLogs })
       const existingTargetIds = new Set((await listChatTargets(port)).map((target) => target.id))
       console.error(`[packaged-chat-smoke] ${mode}: mounting second packaged chat surface`)
-      await client.evaluate(mountDirectChatExpression(`${mode}-second`))
+      await client.evaluate(mountDirectUrlExpression(
+        `radius://chat/?packagedSmoke=${encodeURIComponent(`${mode}-second`)}`,
+      ))
       second = await waitForUsableChatTarget(port, {
         excludeTargetIds: existingTargetIds,
         urlIncludes: `packagedSmoke=${mode}-second`,
         getLogs,
       })
+    }
+
+    let legacyAlias = null
+    if (verifyLegacyAlias) {
+      const existingTargetIds = new Set((await listChatTargets(port)).map((target) => target.id))
+      const legacyMarker = `${mode}-legacy-extension-alias`
+      const legacyUrl = `chrome-extension://${RADIUS_CORE_EXTENSION_ID}/pages/chat/index.html?packagedSmoke=${encodeURIComponent(legacyMarker)}#redirected`
+      console.error(`[packaged-chat-smoke] ${mode}: mounting legacy Radius Core extension alias`)
+      await client.evaluate(mountDirectUrlExpression(legacyUrl))
+      legacyAlias = await waitForUsableChatTarget(port, {
+        excludeTargetIds: existingTargetIds,
+        urlIncludes: `packagedSmoke=${legacyMarker}`,
+        getLogs,
+      })
+      if (!legacyAlias.page.href.endsWith('#redirected')) {
+        fail(`Legacy Radius Core extension alias dropped its URL hash: ${legacyAlias.page.href}`, output)
+      }
     }
 
     await sleep(IDLE_SETTLE_MS)
@@ -398,6 +423,7 @@ async function runScenario({ appPath, disableWarm }) {
       authenticatedMode,
       initialPage: first.page,
       newTabPage: second.page,
+      legacyAliasPage: legacyAlias?.page ?? null,
       cpuSamples: cpu.samples.map((sample) => sample.map(({ pid, cpu, command }) => ({ pid, cpu, command }))),
     }
   } finally {
@@ -407,14 +433,17 @@ async function runScenario({ appPath, disableWarm }) {
   }
 }
 
-const appPath = process.argv[2] ? path.resolve(process.argv[2]) : ''
+const cliArgs = process.argv.slice(2)
+const verifyLegacyAlias = !cliArgs.includes('--skip-legacy-alias')
+const appArgument = cliArgs.find((argument) => !argument.startsWith('--'))
+const appPath = appArgument ? path.resolve(appArgument) : ''
 if (!appPath || !existsSync(appPath)) {
-  console.error('Usage: node scripts/verify-packaged-chat-newtab.mjs /path/to/Radius.app')
+  console.error('Usage: node scripts/verify-packaged-chat-newtab.mjs /path/to/Radius.app [--skip-legacy-alias]')
   process.exit(2)
 }
 
 const results = []
 for (const disableWarm of [false, true]) {
-  results.push(await runScenario({ appPath, disableWarm }))
+  results.push(await runScenario({ appPath, disableWarm, verifyLegacyAlias }))
 }
 console.log(JSON.stringify({ ok: true, appPath, results }, null, 2))

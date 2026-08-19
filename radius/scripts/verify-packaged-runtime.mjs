@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import YAML from 'yaml'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -29,6 +30,12 @@ const sharpRuntimeByArch = {
     libvipsPackage: '@img/sharp-libvips-darwin-x64',
     libvipsPath: path.join('node_modules', '@img', 'sharp-libvips-darwin-x64', 'lib', 'libvips-cpp.8.17.3.dylib'),
   },
+}
+
+const packagingSizeBudgets = {
+  app: 1050 * 1024 * 1024,
+  asar: 500 * 1024 * 1024,
+  unpacked: 115 * 1024 * 1024,
 }
 
 function fail(message) {
@@ -64,6 +71,34 @@ function assertDirectory(directoryPath, label) {
   }
 
   return stat
+}
+
+function assertMissing(targetPath, label) {
+  if (existsSync(targetPath)) {
+    fail(`${label} must not be packaged at ${targetPath}`)
+  }
+}
+
+function logicalSize(targetPath) {
+  const stat = statSync(targetPath)
+  if (stat.isSymbolicLink()) return 0
+  if (stat.isFile()) return stat.size
+  if (!stat.isDirectory()) return 0
+  return readdirSync(targetPath).reduce(
+    (total, entry) => total + logicalSize(path.join(targetPath, entry)),
+    0,
+  )
+}
+
+function assertSizeAtMost(targetPath, label, maxBytes) {
+  const bytes = logicalSize(targetPath)
+  if (bytes > maxBytes) {
+    fail(
+      `${label} exceeds package budget: ${(bytes / 1024 / 1024).toFixed(1)} MiB > ` +
+        `${(maxBytes / 1024 / 1024).toFixed(1)} MiB`,
+    )
+  }
+  return bytes
 }
 
 function findAppBundles(root, depth = 2) {
@@ -226,6 +261,17 @@ function assertPackagedSharpRuntime(resourcesPath, arch) {
     `${runtime.libvipsPackage} libvips dylib`,
     1024,
   )
+
+  const otherArch = arch === 'arm64' ? 'x64' : 'arm64'
+  const otherRuntime = sharpRuntimeByArch[otherArch]
+  assertMissing(
+    path.join(unpackedPath, otherRuntime.bindingPath),
+    `${otherArch} Sharp binding in ${arch} package`,
+  )
+  assertMissing(
+    path.join(unpackedPath, otherRuntime.libvipsPath),
+    `${otherArch} libvips runtime in ${arch} package`,
+  )
 }
 
 function assertPackagedRadiusCoreExtension(resourcesPath) {
@@ -237,12 +283,31 @@ function assertPackagedRadiusCoreExtension(resourcesPath) {
     ['radius.json', 'Radius Core surface manifest'],
     ['radius-core-contentview-bridge.js', 'Radius Core contentview bridge'],
     ['radius-core-contentview-preload.js', 'Radius Core contentview preload bridge'],
+    ['radius-core-surface-redirect.js', 'Radius Core legacy surface redirect'],
     [path.join('pages', 'chat', 'index.html'), 'Radius Core chat page'],
     [path.join('pages', 'terminal', 'index.html'), 'Radius Core terminal page'],
     [path.join('pages', 'diffs', 'index.html'), 'Radius Core diffs page'],
     [path.join('pages', 'files', 'index.html'), 'Radius Core files page'],
   ]) {
     assertFile(path.join(extensionPath, relativePath), label)
+  }
+
+  const extensionBytes = logicalSize(extensionPath)
+  if (extensionBytes > 2 * 1024 * 1024) {
+    fail(
+      `Radius Core compatibility extension contains duplicated page bundles: ` +
+        `${(extensionBytes / 1024 / 1024).toFixed(1)} MiB > 2.0 MiB`,
+    )
+  }
+
+  for (const page of ['chat', 'newtab', 'terminal', 'diffs', 'files', 'project-settings']) {
+    const html = readFileSync(path.join(extensionPath, 'pages', page, 'index.html'), 'utf8')
+    if (!html.includes('radius-core-surface-redirect.js')) {
+      fail(`Radius Core ${page} compatibility page does not load the shared radius:// redirect`)
+    }
+    if (/\bassets\//u.test(html)) {
+      fail(`Radius Core ${page} compatibility page still references a duplicated implementation bundle`)
+    }
   }
 }
 
@@ -291,18 +356,45 @@ function assertPackagedRadiusWebUiResources(resourcesPath) {
   }
 }
 
-function assertPackagedCodexBridgeRuntime(resourcesPath, arch) {
-  const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
-  const codexPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'bin', 'codex')
-  const stat = assertFile(codexPath, 'bundled Codex app-server binary', 1024)
-  if ((stat.mode & 0o111) === 0) {
-    fail(`bundled Codex app-server binary is not executable at ${codexPath}`)
+function assertPackagedAgentRuntimeManifest(resourcesPath, arch) {
+  const manifestPath = path.join(resourcesPath, 'agent-runtimes', 'manifest.yaml')
+  assertFile(manifestPath, 'agent runtime manifest', 100)
+  const manifest = YAML.parse(readFileSync(manifestPath, 'utf8'))
+  const expectedTeams = {
+    codex: '2DC432GLL2',
+    'claude-code': 'Q6L2SF6YDW',
   }
-  assertFile(
-    path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'codex-path', 'rg'),
-    'bundled Codex ripgrep helper',
-    1024,
-  )
+  for (const [agentId, expectedTeam] of Object.entries(expectedTeams)) {
+    const agent = manifest?.agents?.[agentId]
+    const download = agent?.platforms?.[`darwin-${arch}`]?.download
+    if (!agent?.version || !download) fail(`agent runtime manifest is missing ${agentId} darwin-${arch}`)
+    if (!/^https:\/\/registry\.npmjs\.org\//u.test(download.url ?? '')) {
+      fail(`agent runtime manifest has an untrusted ${agentId} download URL`)
+    }
+    if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(download.integrity ?? '')) {
+      fail(`agent runtime manifest is missing pinned ${agentId} SHA-512 integrity`)
+    }
+    const fileIntegrities = download.fileIntegrities
+    if (!fileIntegrities || typeof fileIntegrities !== 'object' || Array.isArray(fileIntegrities)) {
+      fail(`agent runtime manifest is missing pinned ${agentId} executable file integrities`)
+    }
+    if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(fileIntegrities[download.executablePath] ?? '')) {
+      fail(`agent runtime manifest is missing pinned ${agentId} executable SHA-512 integrity`)
+    }
+    for (const [filePath, integrity] of Object.entries(fileIntegrities)) {
+      if (path.isAbsolute(filePath) || filePath.split(/[\\/]/u).includes('..')) {
+        fail(`agent runtime manifest has an unsafe ${agentId} executable file path`)
+      }
+      if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(integrity ?? '')) {
+        fail(`agent runtime manifest has an invalid ${agentId} executable file integrity`)
+      }
+    }
+    if (download.teamIdentifier !== expectedTeam) {
+      fail(`agent runtime manifest has an unexpected ${agentId} Team Identifier`)
+    }
+  }
+  assertMissing(path.join(resourcesPath, 'codex'), 'bundled Codex runtime')
+  assertMissing(path.join(resourcesPath, 'claude-code'), 'bundled Claude Code runtime')
 }
 
 function pinnedRadiusCliVersion() {
@@ -417,6 +509,40 @@ function readAsarFile(asarPath, headerInfo, relativePath) {
   } finally {
     closeSync(fd)
   }
+}
+
+function assertPackagingHygiene(resourcesPath) {
+  const asarPath = path.join(resourcesPath, 'app.asar')
+  const headerInfo = readAsarHeader(asarPath)
+  for (const [relativePath, label] of [
+    ['node_modules/app-builder-bin', 'build-only app-builder-bin package'],
+    ['node_modules/@inspector/brand', 'raw @inspector/brand workspace package'],
+    ['out/internal-pages', 'staging-only internal page output'],
+  ]) {
+    if (getAsarEntry(headerInfo.header, relativePath)) {
+      fail(`${label} must not be present in app.asar (${relativePath})`)
+    }
+    assertMissing(path.join(`${asarPath}.unpacked`, relativePath), label)
+  }
+}
+
+function assertPackagingSizeBudgets(appPath, resourcesPath) {
+  const appBytes = assertSizeAtMost(appPath, 'Radius.app', packagingSizeBudgets.app)
+  const asarBytes = assertSizeAtMost(
+    path.join(resourcesPath, 'app.asar'),
+    'app.asar',
+    packagingSizeBudgets.asar,
+  )
+  const unpackedBytes = assertSizeAtMost(
+    path.join(resourcesPath, 'app.asar.unpacked'),
+    'app.asar.unpacked',
+    packagingSizeBudgets.unpacked,
+  )
+  console.log(
+    `Verified package size budgets: app=${(appBytes / 1024 / 1024).toFixed(1)} MiB ` +
+      `asar=${(asarBytes / 1024 / 1024).toFixed(1)} MiB ` +
+      `unpacked=${(unpackedBytes / 1024 / 1024).toFixed(1)} MiB`,
+  )
 }
 
 function assertPackagedTccBuildEnv(resourcesPath) {
@@ -536,7 +662,9 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagedSharpRuntime(resourcesPath, arch)
   assertPackagedRadiusCoreExtension(resourcesPath)
   assertPackagedRadiusWebUiResources(resourcesPath)
-  assertPackagedCodexBridgeRuntime(resourcesPath, arch)
+  assertPackagedAgentRuntimeManifest(resourcesPath, arch)
+  assertPackagingHygiene(resourcesPath)
+  assertPackagingSizeBudgets(appPath, resourcesPath)
   assertPackagedRadiusAuthConfig(resourcesPath)
   assertPackagedTccBuildEnv(resourcesPath)
   runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })
@@ -619,6 +747,7 @@ function makeFixture(root, arch) {
     path.join('out', 'radius-core-extension', 'radius.json'),
     path.join('out', 'radius-core-extension', 'radius-core-contentview-bridge.js'),
     path.join('out', 'radius-core-extension', 'radius-core-contentview-preload.js'),
+    path.join('out', 'radius-core-extension', 'radius-core-surface-redirect.js'),
     path.join('out', 'radius-core-extension', 'pages', 'chat', 'index.html'),
     path.join('out', 'radius-core-extension', 'pages', 'terminal', 'index.html'),
     path.join('out', 'radius-core-extension', 'pages', 'diffs', 'index.html'),
@@ -634,7 +763,17 @@ function makeFixture(root, arch) {
   }
 
 
-  for (const resourceRoot of ['radius-core-extension', 'radius-webui-resources']) {
+  const extensionRoot = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'radius-core-extension')
+  for (const page of ['chat', 'newtab', 'terminal', 'diffs', 'files', 'project-settings']) {
+    const pageDirectory = path.join(extensionRoot, 'pages', page)
+    mkdirSync(pageDirectory, { recursive: true })
+    writeFileSync(
+      path.join(pageDirectory, 'index.html'),
+      '<!doctype html><script src="../../radius-core-surface-redirect.js"></script>',
+    )
+  }
+
+  for (const resourceRoot of ['radius-webui-resources']) {
     for (const page of ['chat', 'terminal', 'diffs']) {
       const pageDirectory = path.join(
         resourcesPath,
@@ -655,13 +794,12 @@ function makeFixture(root, arch) {
     }
   }
 
-  const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
-  const codexPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'bin', 'codex')
-  mkdirSync(path.dirname(codexPath), { recursive: true })
-  writeFileSync(codexPath, '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
-  const codexRipgrepPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'codex-path', 'rg')
-  mkdirSync(path.dirname(codexRipgrepPath), { recursive: true })
-  writeFileSync(codexRipgrepPath, '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
+  const runtimeManifestPath = path.join(resourcesPath, 'agent-runtimes', 'manifest.yaml')
+  mkdirSync(path.dirname(runtimeManifestPath), { recursive: true })
+  writeFileSync(
+    runtimeManifestPath,
+    readFileSync(path.join(projectRoot, 'resources', 'agent-binaries.yaml'), 'utf8'),
+  )
 
   const cliRoot = path.join(resourcesPath, 'cli')
   mkdirSync(cliRoot, { recursive: true })

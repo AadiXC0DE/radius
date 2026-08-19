@@ -115,6 +115,7 @@ export type NativeNuxApiKeyProvider =
 
 export type NativeNuxAction =
   | { type: 'start-auth' }
+  | { type: 'startup-animation-complete' }
   | { type: 'auth-password'; mode: 'signup' | 'signin'; email: string; password: string }
   | { type: 'auth-verify-email'; code: string }
   | { type: 'auth-verification-back' }
@@ -382,6 +383,7 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
     const parsed = JSON.parse(actionJson) as Partial<NativeNuxAction>
     if (
       parsed.type === 'start-auth'
+      || parsed.type === 'startup-animation-complete'
       || parsed.type === 'auth-verification-back'
       || parsed.type === 'start-import'
       || parsed.type === 'set-default-browser'

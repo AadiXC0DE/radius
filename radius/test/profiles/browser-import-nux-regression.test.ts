@@ -677,6 +677,8 @@ test('NUX auth success keeps the login-to-card scene continuous', () => {
 
 test('startup NUX is the first fresh-user surface before browser windows restore', () => {
   const main = readBrowserShellSource('src/main/index.ts')
+  const nativeNux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const nativeSettingsBridge = readBrowserShellSource('src/main/features/settings/native-settings-bridge.ts')
 
   assert.match(main, /const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state\.json'/)
   assert.match(main, /function shouldPlayNativeNuxOnStartup\(hasStoredProfilesBeforeBootstrap: boolean\): boolean \{[\s\S]*?if \(hasCompletedNativeNuxStartup\(state\)\) return false[\s\S]*?if \(hasStartedNativeNuxStartup\(state\)\) return true[\s\S]*?return !hasStoredProfilesBeforeBootstrap/)
@@ -686,5 +688,16 @@ test('startup NUX is the first fresh-user surface before browser windows restore
   assert.match(main, /function markNativeNuxGettingStartedTabsSeeded\(\): void \{[\s\S]*?gettingStartedTabsPending: false[\s\S]*?gettingStartedTabsSeededAtMs: Date\.now\(\)/)
   assert.match(main, /const hasStoredProfilesBeforeBootstrap = profileRegistry\.listProfiles\(\)\.length > 0[\s\S]*?ensureDefaultProfile\(profileRegistry\)/)
   assert.match(main, /await restoreStartupNuxOrInitialBrowserWindows\(hasStoredProfilesBeforeBootstrap\)/)
+  assert.match(nativeSettingsBridge, /\| \{ type: 'startup-animation-complete' \}/)
+  assert.match(nativeSettingsBridge, /parsed\.type === 'startup-animation-complete'/)
+  assert.match(nativeNux, /static const NSTimeInterval RadiusNuxInitialAnimationCompletionDelay = 1\.10/)
+  assert.match(nativeNux, /if \(!nextVerificationStep && !self\.startupAnimationCompletionEmitted\) \{[\s\S]*?completionDelay = shouldAnimate \? RadiusNuxInitialAnimationCompletionDelay : 0\.0;[\s\S]*?EmitNuxActionPayload\(@\{ @"type" : @"startup-animation-complete" \}\)/)
+  assert.match(main, /if \(action\.type === 'startup-animation-complete'\) \{[\s\S]*?if \(startupNativeNuxInProgress\) \{[\s\S]*?scheduleStartupAgentRuntimeProvisioning\('nux-initial-animation-complete'\)/)
+  assert.match(main, /function scheduleStartupAgentRuntimeProvisioning\([\s\S]*?if \(startupAgentRuntimeProvisioningScheduled\) return[\s\S]*?void scheduleAgentRuntimeProvisioning\(\)/)
+  assert.equal(main.match(/scheduleAgentRuntimeProvisioning\(\)/g)?.length, 1)
+  assertOrdered(main, [
+    /await restoreStartupNuxOrInitialBrowserWindows\(hasStoredProfilesBeforeBootstrap\)/,
+    /scheduleStartupAgentRuntimeProvisioning\('initial-window-restore-complete'\)/,
+  ], 'returning users start provisioning after initial browser windows restore')
   assert.match(main, /if \(startupNativeNuxInProgress\) \{[\s\S]*?createMacNativeSettingsBridge\(\)\.focusNuxWindow\(\)[\s\S]*?return[\s\S]*?\}/)
 })

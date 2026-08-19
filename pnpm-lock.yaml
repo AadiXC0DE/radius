@@ -484,9 +484,6 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: 0.79.1
         version: 0.79.1(patch_hash=9cb58a8f18a95cd73359f6237fe4c81c3d622330ac153e2256d117c9c0309bc2)(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(ws@8.20.0)(zod@4.3.6)
-      '@inspector/brand':
-        specifier: workspace:*
-        version: link:../packages/brand
       '@inspector/chat-core':
         specifier: workspace:*
         version: link:../packages/chat-core
@@ -502,9 +499,6 @@ importers:
       '@pierre/diffs':
         specifier: ^1.1.16
         version: 1.1.16(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@sandbox-technologies/release-kit':
-        specifier: workspace:*
-        version: link:../release-kit/packages/cli
       '@sentry/electron':
         specifier: ^7.10.0
         version: 7.10.0
@@ -668,9 +662,15 @@ importers:
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
+      '@inspector/brand':
+        specifier: workspace:*
+        version: link:../packages/brand
       '@openai/codex':
         specifier: 0.144.0
         version: 0.144.0
+      '@sandbox-technologies/release-kit':
+        specifier: workspace:*
+        version: link:../release-kit/packages/cli
       '@sandbox-technologies/electron':
         specifier: 43.0.0-sandbox.1.0.5
         version: 43.0.0-sandbox.1.0.5

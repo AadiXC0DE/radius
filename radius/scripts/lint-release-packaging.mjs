@@ -46,6 +46,11 @@ const sharpDarwinRuntimePackages = new Map([
   ['@img/sharp-libvips-darwin-x64', 'provides sharp libvips runtime libraries for Intel macOS builds'],
 ])
 
+const buildOnlyPackages = new Map([
+  ['@inspector/brand', 'is bundled at build time and ships only filtered assets through extraResources'],
+  ['@sandbox-technologies/release-kit', 'must be bundled from its desktop SDK sources instead of shipping the ReleaseKit CLI'],
+])
+
 export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
   const errors = []
   const warnings = []
@@ -68,6 +73,7 @@ export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
   }
 
   validateAppIcons({ projectRoot, builderConfig, errors })
+  validatePackagingScope({ dependencies, files, errors })
   validateDmgBackground({ projectRoot, builderConfig, errors })
   validateRuntimeDependencies({ runtimePackages: runtimeScan.packages, dependencies, devDependencies, errors })
   validateRuntimeExcludes({ runtimePackages: runtimeScan.packages, files, errors })
@@ -80,6 +86,33 @@ export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
     warnings,
     runtimePackages: [...runtimeScan.packages].sort(),
     usedBuildOutput: runtimeScan.usedBuildOutput,
+  }
+}
+
+function validatePackagingScope({ dependencies, files, errors }) {
+  const normalizedFiles = files.map(normalizePackagePattern)
+  const broadNodeModulesPattern = normalizedFiles.find((pattern) => (
+    !pattern.startsWith('!') && /^(?:\*\*\/)?node_modules\/\*\*\/?\*?$/u.test(pattern)
+  ))
+  if (broadNodeModulesPattern) {
+    errors.push(
+      `electron-builder files must not copy the entire dependency tree: ${broadNodeModulesPattern}. ` +
+        'Let electron-builder collect production runtime dependencies instead.',
+    )
+  }
+
+  const includesAllOut = normalizedFiles.some((pattern) => !pattern.startsWith('!') && pattern === 'out/**')
+  const excludesInternalPages = normalizedFiles.some((pattern) => (
+    pattern.startsWith('!') && pattern.slice(1).startsWith('out/internal-pages/')
+  ))
+  if (includesAllOut && !excludesInternalPages) {
+    errors.push('electron-builder files must exclude staging-only out/internal-pages/** output.')
+  }
+
+  for (const [packageName, reason] of buildOnlyPackages) {
+    if (dependencies[packageName]) {
+      errors.push(`Build-only package ${packageName} must be in devDependencies because it ${reason}.`)
+    }
   }
 }
 

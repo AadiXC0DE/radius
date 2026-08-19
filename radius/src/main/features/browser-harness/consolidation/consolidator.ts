@@ -3,7 +3,10 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { resolveBundledClaudeCodePath } from '../../../lib/claude-code/binary.ts'
+import {
+  ensureClaudeCodeExecutable,
+  resolveAvailableClaudeCodePath,
+} from '../../../lib/claude-code/binary.ts'
 import { getUserClaudeCodeHome } from '../../../lib/claude-code/user-config.ts'
 import { writeUtf8File } from '../../../lib/encoding/safe-utf8.ts'
 import { getSkill, stripSkillFrontmatter } from '../../../lib/skills/skills-service.ts'
@@ -37,8 +40,7 @@ export type ConsolidationResult = {
 const execFileAsync = promisify(execFile)
 
 async function defaultExecutor(prompt: string, cwd: string): Promise<{ exitCode: number | null; output: string }> {
-  const claudePath = resolveBundledClaudeCodePath()
-  if (!claudePath) throw new Error('Claude Code CLI is not available for consolidation.')
+  const claudePath = await ensureClaudeCodeExecutable()
   try {
     const { stdout, stderr } = await execFileAsync(claudePath, [
       '-p', prompt,
@@ -259,7 +261,7 @@ export function scheduleBrowserSkillConsolidation(profileRoot: string): void {
     void (async () => {
       try {
         if (Date.now() - (await readLastRunAt(profileRoot)) < CONSOLIDATION_COOLDOWN_MS) return
-        if (!resolveBundledClaudeCodePath()) return
+        if (!await resolveAvailableClaudeCodePath()) return
         const result = await runBrowserSkillConsolidation(profileRoot)
         if (result.status !== 'skipped') {
           console.info('[browser-harness:consolidation]', result.status, {

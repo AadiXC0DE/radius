@@ -52,6 +52,7 @@ import {
   createExternalProcessRuntimeExtension,
   type ExternalProcessRuntimeManagedAgentExtension,
 } from './external-process-adapter.ts'
+import { ensureAgentRuntimeReadyForProvider } from '../runtime-provisioner.ts'
 
 type AgentHarnessRegistryServiceEvents = {
   refresh: [snapshot: AgentHarnessRegistrySnapshot]
@@ -476,6 +477,7 @@ export async function submitRuntimeManagedAgentSettings(
     })
     throw new Error(`Harness ${provider} is not registered.`)
   }
+  await ensureAgentRuntimeReadyForProvider(provider)
   if (extension.settings?.submit) {
     const result = await extension.settings.submit(input)
     if (typeof apiKey === 'string' || input.setupLaneId.toLowerCase().includes('api')) {
@@ -537,6 +539,9 @@ export async function executeRuntimeManagedAgentSettingsAction(
   }
   if (!extension.settings?.execute) {
     throw new Error(`Harness ${provider} does not support settings actions.`)
+  }
+  if (input.actionId === 'codex.login' || input.actionId === 'claude.login') {
+    await ensureAgentRuntimeReadyForProvider(provider)
   }
   return await extension.settings.execute(input)
 }

@@ -222,6 +222,11 @@ function getCachedDefaultCodexAuthStatus(): Promise<RuntimeAgentAuthStatus> {
     expiresAt: now + CODEX_AUTH_STATUS_CACHE_MS,
     promise,
   }
+  void promise.then((status) => {
+    if (!status.connected && cachedCodexAuthStatus?.promise === promise) {
+      cachedCodexAuthStatus = null
+    }
+  })
   return promise
 }
 

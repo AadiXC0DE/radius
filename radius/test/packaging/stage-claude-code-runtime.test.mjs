@@ -43,7 +43,7 @@ test('agent binary manifest pins Claude Code consistently with package.json', ()
     `^${claudeCodeVersion}`,
   )
   assert.match(packageJson.scripts.predev, /pnpm stage:claude-code-runtime/)
-  assert.match(packageJson.scripts.build, /pnpm stage:claude-code-runtime/)
+  assert.doesNotMatch(packageJson.scripts.build, /pnpm stage:claude-code-runtime/)
 
   for (const [target, platform] of Object.entries(claudeCode.platforms)) {
     assert.equal(platform.package, `@anthropic-ai/claude-agent-sdk-${target}`)
@@ -52,10 +52,11 @@ test('agent binary manifest pins Claude Code consistently with package.json', ()
   }
 })
 
-test('electron-builder bundles the staged claude-code resources', () => {
+test('electron-builder ships the signed on-demand runtime manifest instead of Claude Code', () => {
   const builder = readFileSync(path.join(radiusRoot, 'electron-builder.yml'), 'utf8')
-  assert.match(builder, /from:\s*resources\/claude-code/)
-  assert.match(builder, /to:\s*claude-code/)
+  assert.match(builder, /from:\s*resources\/agent-binaries\.yaml/)
+  assert.match(builder, /to:\s*agent-runtimes\/manifest\.yaml/)
+  assert.doesNotMatch(builder, /from:\s*resources\/claude-code/)
 })
 
 test('stages the pinned native Claude Code binary for the host architecture', {

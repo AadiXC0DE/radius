@@ -9,7 +9,7 @@ import type {
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
 
-import { resolveBundledClaudeCodePath } from './binary.ts'
+import { resolveAvailableClaudeCodePath } from './binary.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -147,7 +147,7 @@ async function readClaudeCliAuthStatus(env: NodeJS.ProcessEnv): Promise<ClaudeCl
   if (env.RADIUS_CLAUDE_SKIP_CLI_AUTH === '1') {
     return null
   }
-  const binary = resolveBundledClaudeCodePath()
+  const binary = await resolveAvailableClaudeCodePath()
   if (!binary) {
     return null
   }

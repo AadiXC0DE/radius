@@ -30,7 +30,9 @@ afterPack: scripts/normalize-mac-frameworks.cjs
 files:
   - out/**
   - package.json
-  - node_modules/**
+  # Production dependencies imported by the built main/worker entrypoints are
+  # collected by electron-builder. Do not copy the workspace's entire install.
+  - '!out/internal-pages/**'
   - '!**/.vscode/*'
   - '!src/**'
   - '!test/**'
@@ -96,14 +98,8 @@ extraResources:
     filter:
       - 'read/templates/**'
       - 'write/templates/**'
-  - from: resources/codex
-    to: codex
-    filter:
-      - '**/*'
-  - from: resources/claude-code
-    to: claude-code
-    filter:
-      - '**/*'
+  - from: resources/agent-binaries.yaml
+    to: agent-runtimes/manifest.yaml
 asarUnpack:
   - 'node_modules/@cursor/sdk/**'
   - 'node_modules/@cursor/sdk-*/**'
