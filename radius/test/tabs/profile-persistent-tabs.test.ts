@@ -53,7 +53,15 @@ test('normal windows configure the persistent restore partition without an initi
   ) as Record<string, unknown>
 
   assert.equal(popupOptions['profilePersistentTabs'], undefined)
-  assert.equal(popupOptions['browserTabSessionOptions'], undefined)
+  assert.deepEqual(popupOptions['browserTabSessionOptions'], {
+    allowPopups: true,
+    allowChromeHistory: true,
+    allowChromeSettings: true,
+    allowChromeWebUI: true,
+    webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
+    maxTabs: 1,
+    partition: 'persist:radius-content',
+  })
 })
 
 test('Radius projects project identity and tab extras through native WebContents metadata', () => {

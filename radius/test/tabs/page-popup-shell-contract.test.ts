@@ -102,6 +102,8 @@ test('page-popup renderer shell uses compact browser chrome without using sideba
   assert.doesNotMatch(appSource, /window-titlebar--page-popup/)
   assert.match(windowOptionsSource, /chromeStyle: BrowserWindowChromeStyle = 'browser'/)
   assert.match(windowOptionsSource, /isPagePopup[\s\S]*\? \{ frame: true \}/)
+  assert.match(windowOptionsSource, /options\.browserTabSessionOptions = \{/)
+  assert.match(windowOptionsSource, /maxTabs: isPagePopup[\s\S]*?\? 1/)
   assert.match(windowOptionsSource, /candidate\.setWindowButtonPosition\(null\)/)
   assert.match(windowOptionsSource, /applyTrafficLightPositionForPagePopup/)
   assert.match(

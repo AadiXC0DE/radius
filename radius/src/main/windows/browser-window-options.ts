@@ -278,16 +278,16 @@ export function buildBrowserWindowOptions(
       webviewTag: false,
     } as WebPreferences,
   }
-  if (!isPagePopup) {
-    options.browserTabSessionOptions = {
-      allowPopups: true,
-      allowChromeHistory: true,
-      allowChromeSettings: true,
-      allowChromeWebUI: true,
-      webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
-      maxTabs: Math.max(resolvedBrowserTabSessionWindow?.tabs.length ?? 0, 1),
-      ...(contentPartition ? { partition: contentPartition } : {}),
-    }
+  options.browserTabSessionOptions = {
+    allowPopups: true,
+    allowChromeHistory: true,
+    allowChromeSettings: true,
+    allowChromeWebUI: true,
+    webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
+    maxTabs: isPagePopup
+      ? 1
+      : Math.max(resolvedBrowserTabSessionWindow?.tabs.length ?? 0, 1),
+    ...(contentPartition ? { partition: contentPartition } : {}),
   }
   if (resolvedBrowserTabSessionWindow?.tabs.length) {
     options.browserTabSessionWindow = browserShellTabSessionSnapshotForNativeRestore(
