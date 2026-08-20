@@ -48,18 +48,6 @@ function isColorHex(value: string): boolean {
   return /^#[\da-f]{6}$/iu.test(value)
 }
 
-function stablePermissionModes(value: unknown): Record<string, BrowserShellPermissionMode> | undefined {
-  if (!isRecord(value)) return undefined
-  const entries = Object.entries(value)
-    .flatMap(([provider, mode]) => {
-      const normalizedProvider = provider.trim()
-      if (!normalizedProvider || !isPermissionMode(mode)) return []
-      return [[normalizedProvider, mode] as const]
-    })
-    .sort(([left], [right]) => left.localeCompare(right))
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined
-}
-
 function isPermissionMode(value: unknown): value is BrowserShellPermissionMode {
   return value === 'auto-approve' || value === 'ask' || value === 'default' || value === 'bypass'
 }
@@ -85,7 +73,6 @@ function normalizeRuntimeSelection(value: unknown): BrowserShellRuntimeSelection
   const chatMode: BrowserShellChatMode | undefined =
     value.chatMode === 'agent' || value.chatMode === 'plan' ? value.chatMode : undefined
   const permissionMode = isPermissionMode(value.permissionMode) ? value.permissionMode : undefined
-  const permissionModeByProvider = stablePermissionModes(value.permissionModeByProvider)
 
   return {
     provider: provider as BrowserShellRuntimeProvider,
@@ -96,7 +83,6 @@ function normalizeRuntimeSelection(value: unknown): BrowserShellRuntimeSelection
     agentExecutionMode,
     ...(chatMode ? { chatMode } : {}),
     ...(permissionMode ? { permissionMode } : {}),
-    ...(permissionModeByProvider ? { permissionModeByProvider } : {}),
   }
 }
 

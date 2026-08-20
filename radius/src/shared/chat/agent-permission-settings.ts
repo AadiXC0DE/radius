@@ -1,8 +1,8 @@
 import type { BrowserShellPermissionMode } from './contracts'
 
 /**
- * User-facing permission setting persisted per provider in
- * `~/.radius/settings.toml` (`[agents.<provider>] permissions = "..."`).
+ * User-facing permission setting shared by every runtime provider and
+ * persisted in `~/.radius/settings.toml` (`[chat] permissions = "..."`).
  * Maps bijectively onto `BrowserShellPermissionMode`; the two vocabularies
  * are kept separate so the hand-edited TOML reads as policy ("manual") while
  * the runtime keeps its historical mode ids ("ask").

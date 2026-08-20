@@ -66,8 +66,8 @@ export type DeclaredRuntimeDefaults = {
   credentialSource?: string
   intelligenceLevel?: string
   speed?: string
-  /** Per-provider permission policy (`[agents.<provider>] permissions`). */
-  agentPermissions?: Record<string, string>
+  /** Shared permission policy (`[chat] permissions`). */
+  permissions?: string
 }
 
 /**
@@ -97,7 +97,7 @@ export function resolveInitialRuntimeSelection(
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
     permissionMode: clampPermissionModeForRuntimeProvider(
       provider,
-      permissionModeFromAgentPermissionSetting(declared?.agentPermissions?.[provider])
+      permissionModeFromAgentPermissionSetting(declared?.permissions)
         ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     ),
     chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
@@ -108,7 +108,7 @@ export function resolveInitialRuntimeSelection(
  * Resolve a conversation's runtime selection from its stored patch plus the
  * declared settings defaults. Until the chat explicitly picks a harness/model
  * (no provider and no model in the patch), its identity is the declared
- * default — model, effort, speed, and per-provider permissions — matching the
+ * default — model, effort, speed, and shared permissions — matching the
  * new-tab and fullscreen chat surfaces; a partial patch (say, a
  * permission-mode tweak) still wins field-wise. Once a harness/model pick is
  * stored, the patch resolves alone and declared defaults stop applying.
@@ -154,48 +154,31 @@ export function resolveBrowserShellRuntimeSelection({
       runtimePatch.chatMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
       provider,
     ),
-    ...(runtimePatch.permissionModeByProvider
-      ? { permissionModeByProvider: runtimePatch.permissionModeByProvider }
-      : {}),
     ...(typeof runtimePatch.revision === 'number' ? { revision: runtimePatch.revision } : {}),
   }
 }
 
 /**
- * Permission mode a chat should use after switching to `nextProvider`: the
- * chat's own remembered pick for that provider when it has one, else the
- * provider's declared default (`[agents.<provider>] permissions`), else the
- * hardcoded default. Same-provider switches keep the current mode.
+ * Permission mode a chat should use after switching to `nextProvider`: keep
+ * the chat's one shared mode and only clamp it when the destination runtime
+ * explicitly cannot honor that mode.
  */
 export function permissionModeForProviderSwitch(
   nextProvider: BrowserShellRuntimeProvider,
-  // Only the permission-relevant slice, so callbacks can depend on these
-  // scalar fields instead of the whole (revision-churning) runtime object.
-  runtime: Pick<BrowserShellRuntimeSelection, 'provider' | 'permissionMode' | 'permissionModeByProvider'>,
-  declaredAgentPermissions?: Record<string, string>,
+  runtime: Pick<BrowserShellRuntimeSelection, 'permissionMode'>,
 ): BrowserShellPermissionMode {
-  if (nextProvider === runtime.provider) {
-    return clampPermissionModeForRuntimeProvider(
-      nextProvider,
-      runtime.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode ?? 'default',
-    )
-  }
   return clampPermissionModeForRuntimeProvider(
     nextProvider,
-    runtime.permissionModeByProvider?.[nextProvider]
-      ?? permissionModeFromAgentPermissionSetting(declaredAgentPermissions?.[nextProvider])
-      ?? 'default',
+    runtime.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode ?? 'default',
   )
 }
 
 export function resolveBrowserShellRuntimeSelectionForModelSelection({
   runtime,
   selection,
-  declaredAgentPermissions,
 }: {
   runtime: BrowserShellRuntimeSelection
   selection?: ChatInputModelSelection | null
-  declaredAgentPermissions?: Record<string, string>
 }): BrowserShellRuntimeSelection {
   if (!selection?.model) return runtime
 
@@ -220,7 +203,6 @@ export function resolveBrowserShellRuntimeSelectionForModelSelection({
       permissionMode: permissionModeForProviderSwitch(
         nextProvider,
         runtime,
-        declaredAgentPermissions,
       ),
     },
   })

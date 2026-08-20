@@ -53,7 +53,7 @@ export type AgentHarnessSettingsConfig = {
   overview?: string
   runtimeProvider?: BrowserShellRuntimeProvider
   runtimeLabel?: string
-  /** Whether Settings offers a per-provider permission-policy dropdown. */
+  /** Whether this provider row exposes the shared permission-policy dropdown. */
   permissionsConfigurable?: boolean
   defaultSetupLane?: string
   setupLanes: readonly AgentHarnessSettingsSetupLane[]

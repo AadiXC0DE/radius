@@ -58,18 +58,8 @@ export function permissionLabelForMode(
   return PERMISSION_OPTIONS[0]
 }
 
-/**
- * The permission label a provider's new chat starts with: the declared
- * `[agents.<provider>] permissions` setting from ~/.radius/settings.toml when
- * present, otherwise the default option.
- */
-export function declaredPermissionLabelForProvider(
-  agentPermissions: Record<string, string> | undefined,
-  provider: BrowserShellRuntimeProvider,
-): PermissionOption {
-  return permissionLabelForMode(
-    permissionModeFromAgentPermissionSetting(agentPermissions?.[provider]) ?? 'default',
-  )
+export function permissionLabelForSetting(setting?: string | null): PermissionOption {
+  return permissionLabelForMode(permissionModeFromAgentPermissionSetting(setting))
 }
 
 const MODE_OPTION_TO_CHAT_MODE: Record<ModeOption, BrowserShellChatMode> = {

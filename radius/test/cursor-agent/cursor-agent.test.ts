@@ -837,11 +837,9 @@ test('runtime selection clamps declared-unsupported permission modes to default'
   assert.equal(claudeSelection.permissionMode, 'ask', 'claude keeps ask — no declaration')
 
   const switched = permissionModeForProviderSwitch(CURSOR_AGENT_PROVIDER_ID, {
-    provider: 'claude-code',
     permissionMode: 'ask',
-    permissionModeByProvider: { [CURSOR_AGENT_PROVIDER_ID]: 'ask' },
   })
-  assert.equal(switched, 'default', 'remembered cursor ask clamps on provider switch')
+  assert.equal(switched, 'default', 'shared ask mode clamps on provider switch')
 })
 
 test('cursor chat surfaces consume catalog-owned composer controls', async () => {

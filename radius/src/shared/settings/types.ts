@@ -158,7 +158,7 @@ export type NativeSettingsChatAgentSnapshot = {
   setupLanes?: NativeSettingsChatSetupLaneSnapshot[]
   activeSetupLaneId?: string
   advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
-  /** Per-provider default permission policy popup (absent → no control). */
+  /** Shared default permission policy popup (absent → no control). */
   permissionsControl?: NativeSettingsChatPermissionsControlSnapshot
   setupItems?: string[]
   authKind?: PiInferenceProviderAuthKind
@@ -374,11 +374,10 @@ export type NativeSettingsAction =
       effort: string
     }
   | {
-      // Per-provider default permission policy; persisted to ~/.radius/settings.toml
-      // under [agents.<provider>]. Seeds new chats only; the composer dropdown
-      // still overrides per conversation.
-      type: 'set-agent-permissions'
-      provider: BrowserShellRuntimeProvider
+      // Shared default permission policy; persisted to ~/.radius/settings.toml
+      // under [chat]. Seeds new chats only; the composer dropdown still
+      // overrides per conversation.
+      type: 'set-default-agent-permissions'
       permissions: AgentPermissionSetting
     }
   | {
