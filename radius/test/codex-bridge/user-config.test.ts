@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -207,6 +207,44 @@ test('Codex app-server env injects the saved active-provider API key', async () 
   assert.equal(env.CODEX_WORKING_DIR, '/tmp/project')
   assert.equal(env.AZURE_OPENAI_API_KEY, 'saved-azure-key')
   assert.equal(env.CODEX_ACCESS_TOKEN, undefined)
+})
+
+test('isolated ChatGPT home ignores a conflicting global Azure Codex config', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-codex-isolated-home-'))
+  const globalHome = join(root, 'global-codex')
+  const radiusCodexRoot = join(root, 'radius-codex')
+  await mkdir(globalHome, { recursive: true })
+  const globalConfig = [
+    'model = "gpt-5.6-sol"',
+    'model_provider = "azure-openai"',
+    '',
+    '[model_providers.azure-openai]',
+    'name = "Azure OpenAI"',
+    'base_url = "https://example.openai.azure.com/openai/v1"',
+    'wire_api = "responses"',
+    '',
+  ].join('\n')
+  await writeFile(join(globalHome, 'config.toml'), globalConfig)
+
+  const env = await resolveCodexAppServerEnv({
+    cwd: '/tmp/project',
+    homeMode: 'radius-chatgpt',
+    env: {
+      CODEX_HOME: globalHome,
+      BROWSER_SHELL_RADIUS_CODEX_HOME: radiusCodexRoot,
+      AZURE_OPENAI_API_KEY: 'ambient-azure-key',
+      OPENAI_BASE_URL: 'https://ambient-proxy.example.test/v1',
+    },
+  })
+
+  const isolatedHome = join(radiusCodexRoot, 'chatgpt')
+  const isolatedConfig = await readFile(join(isolatedHome, 'config.toml'), 'utf8')
+  assert.equal(env.CODEX_HOME, isolatedHome)
+  assert.equal(env.BROWSER_SHELL_USER_CODEX_HOME, isolatedHome)
+  assert.equal(env.AZURE_OPENAI_API_KEY, undefined)
+  assert.equal(env.OPENAI_BASE_URL, undefined)
+  assert.doesNotMatch(isolatedConfig, /model_provider\s*=\s*"azure-openai"/)
+  assert.equal(await readFile(join(globalHome, 'config.toml'), 'utf8'), globalConfig)
 })
 
 test('Codex API key setup rejects empty keys', async () => {

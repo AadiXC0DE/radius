@@ -7,14 +7,14 @@ description = "Bundled Claude Code (Claude Agent SDK) harness"
 runtimeProvider = "claude-code"
 runtimeLabel = "Bundled Claude Agent SDK"
 permissionsConfigurable = true
-overview = "Radius launches the bundled Claude Code agent with your Claude auth and ~/.claude config."
+overview = "Radius launches Claude Code with isolated OAuth and API-key profiles, or your explicit Claude Code CLI config."
 defaultSetupLane = "claude-oauth"
-advancedSetupLabel = "Claude settings"
+advancedSetupLabel = "Claude Code CLI settings"
 advancedSetupFile = "settings.json"
 advancedSetupActionId = "claude.openSettings"
 advancedSetupActionLabel = "Open settings.json"
 models = ["Opus 4.8", "Fable 5", "Sonnet 5", "Haiku 4.5"]
-settings = ["Claude settings.json", "Claude credentials", "Plan / Agent mode"]
+settings = ["Isolated Radius Claude profiles", "Optional Claude Code CLI settings", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Claude input"]
 
 [[setupLanes]]
@@ -22,9 +22,11 @@ id = "claude-oauth"
 label = "Claude account"
 logo = "claude"
 description = "Use your Claude subscription login (claude login)"
-credentialType = "ambient"
+credentialType = "oauth"
 primaryActionId = "claude.login"
 primaryActionLabel = "Run claude login"
+secondaryActionId = "claude.openIsolatedSettings"
+secondaryActionLabel = "Open isolated settings"
 default = true
 
 [[setupLanes]]
@@ -37,3 +39,16 @@ fields = ["apiKey"]
 fieldApiKeyType = "secret"
 fieldApiKeyPlaceholder = "Anthropic API key"
 fieldApiKeySaveButtonLabel = "Save"
+secondaryActionId = "claude.openIsolatedSettings"
+secondaryActionLabel = "Open isolated settings"
+
+[[setupLanes]]
+id = "claude-native-config"
+label = "Claude Code CLI"
+logo = "claude"
+description = "Use auth and settings from ~/.claude"
+credentialType = "ambient"
+primaryActionId = "claude.login"
+primaryActionLabel = "Run claude login"
+secondaryActionId = "claude.openSettings"
+secondaryActionLabel = "Open settings.json"

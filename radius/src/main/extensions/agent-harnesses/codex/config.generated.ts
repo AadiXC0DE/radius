@@ -8,24 +8,26 @@ description = "Bundled Codex app-server harness"
 runtimeProvider = "codex-bridge"
 runtimeLabel = "Bundled Codex app-server"
 permissionsConfigurable = true
-overview = "Radius launches the bundled Codex app-server with your Codex config and auth."
+overview = "Radius launches Codex with isolated OAuth and API-key profiles."
 defaultSetupLane = "codex-cli"
-advancedSetupLabel = "Codex config"
+advancedSetupLabel = "Codex CLI config"
 advancedSetupFile = "config.toml"
 advancedSetupActionId = "codex.openConfig"
 advancedSetupActionLabel = "Open config.toml"
 models = ["GPT-5.6 Sol", "GPT-5.6 Luna", "GPT-5.6 Terra", "GPT-5.5", "GPT-5.4", "GPT-5.4 mini"]
-settings = ["Codex config.toml", "Codex auth.json", "Plan / Agent mode"]
+settings = ["Isolated Radius Codex profiles", "Optional Codex CLI config", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Codex input items"]
 
 [[setupLanes]]
 id = "codex-cli"
-label = "CLI"
+label = "Codex OAuth"
 logo = "codex"
-description = "Use Codex CLI login and config.toml"
-credentialType = "ambient"
+description = "Sign in to Codex with OAuth in an isolated Radius profile"
+credentialType = "oauth"
 primaryActionId = "codex.login"
-primaryActionLabel = "Run codex login"
+primaryActionLabel = "Sign in with OAuth"
+secondaryActionId = "codex.openIsolatedConfig"
+secondaryActionLabel = "Open isolated config"
 default = true
 
 [[setupLanes]]
@@ -38,5 +40,7 @@ fields = ["apiKey"]
 fieldApiKeyType = "secret"
 fieldApiKeyPlaceholder = "API key"
 fieldApiKeySaveButtonLabel = "Save"
+secondaryActionId = "codex.openIsolatedConfig"
+secondaryActionLabel = "Open isolated config"
 `
 export const agentHarnessSettingsConfigSourceLabel = "src/main/extensions/agent-harnesses/codex/config.toml"

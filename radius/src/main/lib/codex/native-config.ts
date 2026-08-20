@@ -1,13 +1,19 @@
 import {
+  CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
+  codexCredentialSourceFromRuntimeModel,
   type CodexBridgeCredentialSource,
 } from '@shared/codex/codex-bridge-runtime'
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 
 import type { CodexAppServerClient } from './app-server-client.ts'
-import { resolveCodexAppServerEnv } from './user-config.ts'
+import {
+  resolveCodexAppServerEnv,
+  type CodexHomeMode,
+} from './user-config.ts'
 
-export type CodexBridgeNativeConfigMode = 'codex-config'
+export type CodexBridgeNativeConfigMode = CodexHomeMode
 
 export interface CodexBridgeResolvedNativeConfig {
   credentialSource: CodexBridgeCredentialSource
@@ -15,15 +21,31 @@ export interface CodexBridgeResolvedNativeConfig {
   env: NodeJS.ProcessEnv
 }
 
+export function codexHomeModeForCredentialSource(
+  credentialSource: CodexBridgeCredentialSource,
+): CodexHomeMode {
+  if (credentialSource === CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE) return 'radius-chatgpt'
+  if (credentialSource === CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE) return 'radius-api-key'
+  return 'user'
+}
+
 export async function resolveCodexBridgeNativeConfigForRequest(
   request: BrowserShellChatStartRequest,
-  options: { cwd?: string } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<CodexBridgeResolvedNativeConfig> {
-  void request
+  const credentialSource = codexCredentialSourceFromRuntimeModel(
+    request.context.runtime.model,
+    request.context.runtime.credentialSource,
+  )
+  const configMode = codexHomeModeForCredentialSource(credentialSource)
   return {
-    credentialSource: CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
-    configMode: 'codex-config',
-    env: await resolveCodexAppServerEnv({ cwd: options.cwd }),
+    credentialSource: credentialSource ?? CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
+    configMode,
+    env: await resolveCodexAppServerEnv({
+      cwd: options.cwd,
+      env: options.env,
+      homeMode: configMode,
+    }),
   }
 }
 

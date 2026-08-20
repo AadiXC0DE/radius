@@ -110,19 +110,19 @@ function cursorAuthDescription(source: BrowserShellAgentCredentialSource): strin
 export async function resolveCursorApiKey(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CursorApiKeyResolution | null> {
-  const envApiKey = nonEmptyEnv('CURSOR_API_KEY', env)
-  if (envApiKey) {
+  const stored = await readCursorAuthRecord(env)
+  const storedApiKey = stored?.apiKey.trim()
+  if (storedApiKey) {
     return {
-      apiKey: envApiKey,
-      credentialSource: 'environment',
+      apiKey: storedApiKey,
+      credentialSource: 'auth-file',
     }
   }
-  const stored = await readCursorAuthRecord(env)
-  const apiKey = stored?.apiKey.trim()
-  return apiKey
+  const envApiKey = nonEmptyEnv('CURSOR_API_KEY', env)
+  return envApiKey
     ? {
-      apiKey,
-      credentialSource: 'auth-file',
+      apiKey: envApiKey,
+      credentialSource: 'environment',
     }
     : null
 }

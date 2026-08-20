@@ -23,21 +23,30 @@ import type {
 import { runHiddenCliLogin } from '@main/lib/agent-runtime/hidden-cli-login.ts'
 import { openPathInDefaultApp } from '@main/lib/agent-runtime/open-path.ts'
 import { radiusBrowserUseSkillInstruction } from '@main/lib/browser-use/skill-reference.ts'
-import type { ClaudeCodeUserConfigStatus } from '../../../lib/claude-code/user-config.ts'
+import type {
+  ClaudeCodeHomeMode,
+  ClaudeCodeUserConfigStatus,
+} from '../../../lib/claude-code/user-config.ts'
 
 export interface ClaudeCodeRuntimeExtensionDependencies {
   startTurn(input: RuntimeAgentTurnStartInput): Promise<void>
   abortTurn(requestId: string): Promise<void> | void
   steerTurn(input: RuntimeAgentTurnSteerInput): Promise<void> | void
-  getAuthStatus(): Promise<ClaudeCodeUserConfigStatus>
-  saveApiKey(apiKey: string): Promise<void>
-  runLogin(signal?: AbortSignal): Promise<void>
-  openConfig(target: 'settings-file' | 'auth-file' | 'home'): Promise<void>
+  getAuthStatus(setupLaneId?: string): Promise<ClaudeCodeUserConfigStatus>
+  saveApiKey(apiKey: string, setupLaneId?: string): Promise<void>
+  runLogin(setupLaneId?: string, signal?: AbortSignal): Promise<void>
+  openConfig(target: 'settings-file' | 'auth-file' | 'home', setupLaneId?: string): Promise<void>
   resumeBillsAgainstUsageLimits(): Promise<boolean>
 }
 
 export interface ClaudeCodeRuntimeConfiguration {
   options: Options
+}
+
+function claudeCodeHomeModeForSetupLane(setupLaneId?: string): ClaudeCodeHomeMode {
+  if (setupLaneId === 'claude-api-key') return 'radius-api-key'
+  if (setupLaneId === 'claude-native-config') return 'user'
+  return 'radius-oauth'
 }
 
 function radiusClaudeCodeDeveloperInstructions(): string {
@@ -126,37 +135,62 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     const { steerClaudeCodeRun } = await import('@main/lib/claude-code/session-manager.ts')
     steerClaudeCodeRun(input.requestId, input.message, input.images)
   },
-  getAuthStatus: async () => {
-    const { getUserClaudeCodeConfigStatus } = await import('../../../lib/claude-code/user-config.ts')
-    return getUserClaudeCodeConfigStatus()
+  getAuthStatus: async (setupLaneId) => {
+    const {
+      getUserClaudeCodeConfigStatus,
+      scopeClaudeCodeEnvToHome,
+    } = await import('../../../lib/claude-code/user-config.ts')
+    const homeMode = claudeCodeHomeModeForSetupLane(setupLaneId)
+    return getUserClaudeCodeConfigStatus(
+      scopeClaudeCodeEnvToHome(homeMode),
+      homeMode === 'radius-api-key'
+        ? { allowOauth: false }
+        : homeMode === 'radius-oauth'
+          ? { allowApiKey: false }
+          : {},
+    )
   },
-  saveApiKey: async (apiKey) => {
-    const { saveUserClaudeCodeApiKey } = await import('../../../lib/claude-code/user-config.ts')
-    await saveUserClaudeCodeApiKey(apiKey)
+  saveApiKey: async (apiKey, setupLaneId) => {
+    const {
+      saveUserClaudeCodeApiKey,
+      scopeClaudeCodeEnvToHome,
+    } = await import('../../../lib/claude-code/user-config.ts')
+    const homeMode = claudeCodeHomeModeForSetupLane(setupLaneId)
+    await saveUserClaudeCodeApiKey(apiKey, scopeClaudeCodeEnvToHome(homeMode))
   },
-  runLogin: async (signal) => {
+  runLogin: async (setupLaneId, signal) => {
     const { ensureClaudeCodeExecutable } = await import('../../../lib/claude-code/binary.ts')
-    const { getUserClaudeCodeHome } = await import('../../../lib/claude-code/user-config.ts')
+    const {
+      clearClaudeCliAuthStatusCache,
+      scopeClaudeCodeEnvToHome,
+    } = await import('../../../lib/claude-code/user-config.ts')
     const claudePath = await ensureClaudeCodeExecutable()
+    const homeMode = claudeCodeHomeModeForSetupLane(setupLaneId)
+    const env = scopeClaudeCodeEnvToHome(homeMode)
 
-    await runHiddenCliLogin({
-      command: claudePath,
-      args: ['auth', 'login'],
-      label: 'Claude',
-      env: {
-        CLAUDE_CONFIG_DIR: getUserClaudeCodeHome(),
-      },
-      signal,
-    })
+    clearClaudeCliAuthStatusCache()
+    try {
+      await runHiddenCliLogin({
+        command: claudePath,
+        args: ['auth', 'login'],
+        label: 'Claude',
+        env,
+        signal,
+      })
+    } finally {
+      clearClaudeCliAuthStatusCache()
+    }
   },
-  openConfig: async (target) => {
+  openConfig: async (target, setupLaneId) => {
     const {
       ensureUserClaudeCodeHome,
       ensureUserClaudeCodeSettingsFile,
+      scopeClaudeCodeEnvToHome,
     } = await import('../../../lib/claude-code/user-config.ts')
+    const env = scopeClaudeCodeEnvToHome(claudeCodeHomeModeForSetupLane(setupLaneId))
     const targetPath = target === 'settings-file'
-      ? await ensureUserClaudeCodeSettingsFile()
-      : await ensureUserClaudeCodeHome()
+      ? await ensureUserClaudeCodeSettingsFile(env)
+      : await ensureUserClaudeCodeHome(env)
     await openPathInDefaultApp(targetPath)
   },
   resumeBillsAgainstUsageLimits: async () => {
@@ -202,11 +236,11 @@ function claudeCodeAuthStatusForSetupLane(
   status: ClaudeCodeUserConfigStatus,
   setupLaneId: string | undefined,
 ): RuntimeAgentAuthStatus {
-  if (setupLaneId === 'claude-oauth' && status.credentialType === 'api-key') {
+  if (setupLaneId === 'claude-oauth' && status.credentialType !== 'oauth') {
     return {
       connected: false,
       credentialSource: 'none',
-      credentialType: 'ambient',
+      credentialType: 'oauth',
       description: 'Run claude login to use your Claude subscription login.',
       providerLabel: 'Claude',
       authLabel: 'Needs login',
@@ -239,7 +273,7 @@ export function createClaudeCodeRuntimeExtension(
 ): RuntimeManagedAgentExtension {
   const settings: RuntimeAgentSettingsController = {
     status: async (input) => {
-      const status = await dependencies.getAuthStatus()
+      const status = await dependencies.getAuthStatus(input?.setupLaneId)
       return claudeCodeAuthStatusForSetupLane(status, input?.setupLaneId)
     },
     submit: async (input) => {
@@ -250,18 +284,21 @@ export function createClaudeCodeRuntimeExtension(
       if (typeof apiKey !== 'string') {
         throw new Error('Claude Code API key submission requires values.apiKey.')
       }
-      await dependencies.saveApiKey(apiKey.trim())
+      await dependencies.saveApiKey(apiKey.trim(), input.setupLaneId)
     },
     execute: async (input) => {
       switch (input.actionId) {
         case 'claude.login':
-          await dependencies.runLogin(input.signal)
+          await dependencies.runLogin(input.setupLaneId, input.signal)
           return
         case 'claude.openSettings':
-          await dependencies.openConfig('settings-file')
+          await dependencies.openConfig('settings-file', 'claude-native-config')
+          return
+        case 'claude.openIsolatedSettings':
+          await dependencies.openConfig('settings-file', input.setupLaneId)
           return
         case 'claude.openHome':
-          await dependencies.openConfig('home')
+          await dependencies.openConfig('home', input.setupLaneId)
           return
         default:
           throw new Error(`Unsupported Claude Code settings action: ${input.actionId}`)
@@ -291,7 +328,7 @@ export function createClaudeCodeRuntimeExtension(
     },
     settings,
     auth: {
-      status: async (input) => settings.status?.(input) ?? claudeCodeAuthStatusForSetupLane(await dependencies.getAuthStatus(), input?.setupLaneId),
+      status: async (input) => settings.status?.(input) ?? claudeCodeAuthStatusForSetupLane(await dependencies.getAuthStatus(input?.setupLaneId), input?.setupLaneId),
       saveApiKey: async (input) => {
         return await settings.submit?.({
           setupLaneId: input.setupLaneId,

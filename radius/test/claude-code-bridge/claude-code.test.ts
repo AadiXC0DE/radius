@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -27,6 +27,7 @@ import {
   buildClaudeCodeEnv,
   getUserClaudeCodeConfigStatus,
   saveUserClaudeCodeApiKey,
+  scopeClaudeCodeEnvToHome,
 } from '../../src/main/lib/claude-code/user-config.ts'
 import { zodRawShapeFromJsonSchema } from '../../src/main/lib/claude-code/dynamic-tools.ts'
 import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
@@ -220,8 +221,11 @@ test('Opus 5 model identifiers declare the one-million-token context window', as
 })
 
 test('API key setup writes a Radius-owned credentials file and reports connected', async () => {
-  const claudeHome = await mkdtemp(join(tmpdir(), 'radius-claude-user-config-'))
-  const env = { BROWSER_SHELL_USER_CLAUDE_HOME: claudeHome } as NodeJS.ProcessEnv
+  const radiusRoot = await mkdtemp(join(tmpdir(), 'radius-claude-user-config-'))
+  const env = scopeClaudeCodeEnvToHome('radius-api-key', {
+    BROWSER_SHELL_RADIUS_CLAUDE_HOME: radiusRoot,
+  })
+  const claudeHome = join(radiusRoot, 'api-key')
   const savedPath = await saveUserClaudeCodeApiKey('  sk-ant-test-key  ', env)
   const auth = JSON.parse(await readFile(join(claudeHome, '.radius-credentials.json'), 'utf8')) as Record<string, unknown>
   const status = await getUserClaudeCodeConfigStatus(env)
@@ -234,26 +238,38 @@ test('API key setup writes a Radius-owned credentials file and reports connected
 })
 
 test('Claude Code env only injects Radius-saved API keys for the API key lane', async () => {
-  const claudeHome = await mkdtemp(join(tmpdir(), 'radius-claude-env-'))
-  const env = { BROWSER_SHELL_USER_CLAUDE_HOME: claudeHome } as NodeJS.ProcessEnv
-  await saveUserClaudeCodeApiKey('  sk-ant-lane-key  ', env)
+  const radiusRoot = await mkdtemp(join(tmpdir(), 'radius-claude-env-'))
+  const env = { BROWSER_SHELL_RADIUS_CLAUDE_HOME: radiusRoot } as NodeJS.ProcessEnv
+  await saveUserClaudeCodeApiKey(
+    '  sk-ant-lane-key  ',
+    scopeClaudeCodeEnvToHome('radius-api-key', env),
+  )
 
   const apiKeyLaneEnv = await buildClaudeCodeEnv({ env, activeSetupLaneId: 'claude-api-key' })
   const oauthLaneEnv = await buildClaudeCodeEnv({
-    env: { ...env, ANTHROPIC_API_KEY: 'sk-ant-env-key' },
+    env: {
+      ...env,
+      ANTHROPIC_API_KEY: 'sk-ant-env-key',
+      ANTHROPIC_BASE_URL: 'https://ambient-proxy.example.test',
+    },
     activeSetupLaneId: 'claude-oauth',
   })
 
   assert.equal(apiKeyLaneEnv.ANTHROPIC_API_KEY, 'sk-ant-lane-key')
+  assert.equal(apiKeyLaneEnv.CLAUDE_CONFIG_DIR, join(radiusRoot, 'api-key'))
   assert.equal(oauthLaneEnv.ANTHROPIC_API_KEY, undefined)
+  assert.equal(oauthLaneEnv.ANTHROPIC_BASE_URL, undefined)
+  assert.equal(oauthLaneEnv.CLAUDE_CONFIG_DIR, join(radiusRoot, 'oauth'))
 })
 
 test('native OAuth credentials are classified as a Claude account connection', async () => {
-  const claudeHome = await mkdtemp(join(tmpdir(), 'radius-claude-oauth-'))
-  const env = {
-    BROWSER_SHELL_USER_CLAUDE_HOME: claudeHome,
+  const radiusRoot = await mkdtemp(join(tmpdir(), 'radius-claude-oauth-'))
+  const env = scopeClaudeCodeEnvToHome('radius-oauth', {
+    BROWSER_SHELL_RADIUS_CLAUDE_HOME: radiusRoot,
     RADIUS_CLAUDE_SKIP_CLI_AUTH: '1',
-  } as NodeJS.ProcessEnv
+  })
+  const claudeHome = join(radiusRoot, 'oauth')
+  await mkdir(claudeHome, { recursive: true })
   await writeFile(
     join(claudeHome, '.credentials.json'),
     JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-token', refreshToken: 'r' } }),
@@ -264,11 +280,11 @@ test('native OAuth credentials are classified as a Claude account connection', a
 })
 
 test('missing auth reports disconnected', async () => {
-  const claudeHome = await mkdtemp(join(tmpdir(), 'radius-claude-empty-'))
-  const env = {
-    BROWSER_SHELL_USER_CLAUDE_HOME: claudeHome,
+  const radiusRoot = await mkdtemp(join(tmpdir(), 'radius-claude-empty-'))
+  const env = scopeClaudeCodeEnvToHome('radius-oauth', {
+    BROWSER_SHELL_RADIUS_CLAUDE_HOME: radiusRoot,
     RADIUS_CLAUDE_SKIP_CLI_AUTH: '1',
-  } as NodeJS.ProcessEnv
+  })
   const status = await getUserClaudeCodeConfigStatus(env)
   assert.equal(status.connected, false)
   assert.equal(status.credentialType, 'none')
@@ -293,7 +309,7 @@ test('JSON Schema converts to a Zod raw shape with required/optional fields', ()
   assert.equal(shape.format.safeParse('png').success, true)
 })
 
-test('bundled config.toml parses with both native setup lanes', () => {
+test('bundled config.toml parses with isolated and explicit CLI setup lanes', () => {
   const config = parseAgentHarnessSettingsConfig(agentHarnessSettingsConfigToml, 'claude-code/config.toml')
   assert.equal(config.id, 'claude-code')
   assert.equal(config.runtimeProvider, 'claude-code')
@@ -304,6 +320,7 @@ test('bundled config.toml parses with both native setup lanes', () => {
   assert.equal(apiKeyLane?.credentialType, 'api-key')
   assert.deepEqual(apiKeyLane?.fields?.map((field) => field.id), ['apiKey'])
   assert.equal(apiKeyLane?.fields?.[0]?.placeholder, 'Anthropic API key')
+  assert.equal(config.setupLanes.find((lane) => lane.id === 'claude-native-config')?.label, 'Claude Code CLI')
   assert.equal(config.advancedSetup?.actionId, 'claude.openSettings')
   assert.deepEqual(config.models, ['Opus 4.8', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
 })
@@ -327,15 +344,15 @@ test('extension owns settings status, API key submit, and native actions', async
       settingsPath: '/tmp/.claude/settings.json',
       authPath: '/tmp/.claude/.credentials.json',
     }),
-    saveApiKey: async (apiKey) => {
-      savedApiKeys.push(apiKey)
+    saveApiKey: async (apiKey, setupLaneId) => {
+      savedApiKeys.push(`${setupLaneId}:${apiKey}`)
     },
-    runLogin: async (signal) => {
-      executedActions.push('login')
+    runLogin: async (setupLaneId, signal) => {
+      executedActions.push(`login:${setupLaneId}`)
       loginSignals.push(signal)
     },
-    openConfig: async (target) => {
-      executedActions.push(`open:${target}`)
+    openConfig: async (target, setupLaneId) => {
+      executedActions.push(`open:${target}:${setupLaneId}`)
     },
   })
   const settings = extension.settings
@@ -356,7 +373,7 @@ test('extension owns settings status, API key submit, and native actions', async
     setupLaneId: 'claude-api-key',
     values: { apiKey: '  sk-ant-settings  ' },
   })
-  assert.deepEqual(savedApiKeys, ['sk-ant-settings'])
+  assert.deepEqual(savedApiKeys, ['claude-api-key:sk-ant-settings'])
 
   const loginController = new AbortController()
   await settings.execute!({
@@ -365,7 +382,12 @@ test('extension owns settings status, API key submit, and native actions', async
     signal: loginController.signal,
   })
   await settings.execute!({ actionId: 'claude.openSettings' })
-  assert.deepEqual(executedActions, ['login', 'open:settings-file'])
+  await settings.execute!({ actionId: 'claude.openIsolatedSettings', setupLaneId: 'claude-api-key' })
+  assert.deepEqual(executedActions, [
+    'login:claude-oauth',
+    'open:settings-file:claude-native-config',
+    'open:settings-file:claude-api-key',
+  ])
   assert.deepEqual(loginSignals, [loginController.signal])
 })
 
@@ -375,7 +397,11 @@ test('Claude login runs hidden without opening a Terminal command file', async (
   assert.match(source, /runHiddenCliLogin/)
   assert.match(source, /command: claudePath/)
   assert.match(source, /args: \['auth', 'login'\]/)
-  assert.match(source, /CLAUDE_CONFIG_DIR: getUserClaudeCodeHome\(\)/)
+  assert.match(source, /scopeClaudeCodeEnvToHome\(homeMode\)/)
+  assert.match(
+    source,
+    /clearClaudeCliAuthStatusCache\(\)[\s\S]*try \{[\s\S]*await runHiddenCliLogin\([\s\S]*\} finally \{[\s\S]*clearClaudeCliAuthStatusCache\(\)/,
+  )
   assert.match(source, /signal,/)
   assert.doesNotMatch(source, /Run Claude Login\.command/)
   assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)
@@ -406,7 +432,7 @@ test('Claude account lane is not configured by API key auth status', async () =>
   assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'claude-oauth' }), {
     connected: false,
     credentialSource: 'none',
-    credentialType: 'ambient',
+    credentialType: 'oauth',
     description: 'Run claude login to use your Claude subscription login.',
     providerLabel: 'Claude',
     authLabel: 'Needs login',
@@ -419,6 +445,37 @@ test('Claude account lane is not configured by API key auth status', async () =>
     providerLabel: 'Anthropic',
     authLabel: 'API key',
   })
+})
+
+test('Claude OAuth and API-key lanes stay connected independently and switch by lane', async () => {
+  const requestedLanes: Array<string | undefined> = []
+  const extension = createClaudeCodeRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async (setupLaneId) => {
+      requestedLanes.push(setupLaneId)
+      const apiKey = setupLaneId === 'claude-api-key'
+      return {
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: apiKey ? 'api-key' : 'oauth',
+        description: apiKey ? 'API key profile' : 'OAuth profile',
+        providerLabel: apiKey ? 'Anthropic' : 'Claude',
+        authLabel: apiKey ? 'API key' : 'Claude account',
+        homePath: apiKey ? '/tmp/radius/claude/api-key' : '/tmp/radius/claude/oauth',
+        settingsPath: apiKey ? '/tmp/radius/claude/api-key/settings.json' : '/tmp/radius/claude/oauth/settings.json',
+        authPath: apiKey ? '/tmp/radius/claude/api-key/.credentials.json' : '/tmp/radius/claude/oauth/.credentials.json',
+      }
+    },
+    saveApiKey: async () => {},
+    runLogin: async () => {},
+    openConfig: async () => {},
+  })
+
+  assert.equal((await extension.settings?.status?.({ setupLaneId: 'claude-oauth' }))?.credentialType, 'oauth')
+  assert.equal((await extension.settings?.status?.({ setupLaneId: 'claude-api-key' }))?.credentialType, 'api-key')
+  assert.deepEqual(requestedLanes, ['claude-oauth', 'claude-api-key'])
 })
 
 test('claude code steer throws when no live session can accept the message', async () => {

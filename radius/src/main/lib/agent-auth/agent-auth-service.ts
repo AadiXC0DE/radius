@@ -105,7 +105,9 @@ export function emitAgentAuthChanged(): void {
   })
 }
 
-export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatuses> {
+export async function getAgentAuthStatuses(
+  options: { includeRuntimeManagedExtensions?: boolean } = {},
+): Promise<BrowserShellAgentAuthStatuses> {
   const statuses = {} as BrowserShellAgentAuthStatuses
   let firstConnectedProvider: PiInferenceProviderId | null = null
   let firstError: string | undefined
@@ -148,24 +150,26 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
     error: firstConnectedProvider ? undefined : firstError,
   }
 
-  for (const extension of listRuntimeManagedAgentExtensions()) {
-    const statusController = extension.settings?.status ?? extension.auth?.status
-    if (!statusController) continue
-    try {
-      const authStatus = await statusController()
-      statuses[extension.provider] = {
-        connected: authStatus.connected,
-        source: authStatus.connected ? extension.provider : 'none',
-        credentialSource: authStatus.credentialSource,
-        credentialType: authStatus.credentialType,
-      }
-    } catch (error) {
-      statuses[extension.provider] = {
-        connected: false,
-        source: 'none',
-        credentialSource: 'none',
-        credentialType: 'none',
-        error: error instanceof Error ? error.message : String(error),
+  if (options.includeRuntimeManagedExtensions !== false) {
+    for (const extension of listRuntimeManagedAgentExtensions()) {
+      const statusController = extension.settings?.status ?? extension.auth?.status
+      if (!statusController) continue
+      try {
+        const authStatus = await statusController()
+        statuses[extension.provider] = {
+          connected: authStatus.connected,
+          source: authStatus.connected ? extension.provider : 'none',
+          credentialSource: authStatus.credentialSource,
+          credentialType: authStatus.credentialType,
+        }
+      } catch (error) {
+        statuses[extension.provider] = {
+          connected: false,
+          source: 'none',
+          credentialSource: 'none',
+          credentialType: 'none',
+          error: error instanceof Error ? error.message : String(error),
+        }
       }
     }
   }

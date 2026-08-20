@@ -282,7 +282,7 @@ test('cursor plan responses keep continuation semantics inside the harness exten
   assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /Handle rollback\./)
 })
 
-test('cursor user config resolves environment keys before harness auth file keys', async () => {
+test('cursor user config keeps the Radius auth file authoritative over ambient keys', async () => {
   const root = await mkdtemp(join(tmpdir(), 'radius-cursor-auth-file-'))
   const authFile = join(root, 'cursor-agent-auth.json')
 
@@ -298,8 +298,8 @@ test('cursor user config resolves environment keys before harness auth file keys
       CURSOR_API_KEY: 'env-cursor-key',
       RADIUS_CURSOR_AGENT_AUTH_FILE: authFile,
     }), {
-      apiKey: 'env-cursor-key',
-      credentialSource: 'environment',
+      apiKey: 'file-cursor-key',
+      credentialSource: 'auth-file',
     })
   } finally {
     await rm(root, { recursive: true, force: true })
