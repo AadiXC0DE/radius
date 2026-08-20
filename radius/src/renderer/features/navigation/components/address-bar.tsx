@@ -92,6 +92,22 @@ const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
 const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
 const NATIVE_OMNIBAR_TOP_OVERLAP_PX = 14
 
+type OmnibarFocusHostWebContents = WebContentsHandle & {
+  internalPages?: { send?: (channel: string, payload?: unknown) => void }
+}
+
+function notifyPageOfNativeOmnibarFocus(
+  webContents: WebContentsHandle | null | undefined,
+  promptId: string,
+  active: boolean,
+): void {
+  const target = webContents as OmnibarFocusHostWebContents | null | undefined
+  target?.internalPages?.send?.('newtab:omnibar-focus-changed', {
+    promptId,
+    active,
+  })
+}
+
 function buildSplitMenuCommands(
   sourceTabId: number | null,
   visibleTabIds: readonly number[] | undefined,
@@ -1709,6 +1725,7 @@ function AddressBar({
       return
     }
 
+    notifyPageOfNativeOmnibarFocus(owner?.webContents, promptId, false)
     nativeOmnibarOpenRef.current = false
     nativeOmnibarPromptRef.current = null
     nativeOmnibarOwnershipRef.current.clear()
@@ -2840,6 +2857,7 @@ function AddressBar({
       webContents: webContents ?? null,
       webContentsId: webContents?.id ?? null,
     })
+    notifyPageOfNativeOmnibarFocus(webContents, promptId, true)
     latestQueryRef.current = initialValue.trim()
     latestOmnibarInputRef.current = initialValue
     nativeKeywordModeRef.current = null
@@ -3419,6 +3437,7 @@ function AddressBar({
       }
       const releasedOwner = nativeOmnibarOwnershipRef.current.release(promptId)
       if (releasedOwner) {
+        notifyPageOfNativeOmnibarFocus(releasedOwner.webContents, promptId, false)
         clearNativeSuggestState(releasedOwner.webContents)
         nativeOmnibarOpenRef.current = false
         nativeOmnibarPromptRef.current = null

@@ -103,8 +103,9 @@ test('native omnibar input font matches collapsed address bar text size', () => 
 test('native omnibar reasserts text field focus after show', () => {
   const nativeOmnibarOverlay = readNativeOverlaySource()
 
-  assert.match(nativeOmnibarOverlay, /- \(void\)focusTextFieldAfterShow \{[\s\S]*\[self\.panel makeKeyAndOrderFront:nil\];[\s\S]*\[self\.panel makeFirstResponder:self\.textField\];[\s\S]*\[self selectInitialEditorText\];[\s\S]*\[self placeCaretAtInitialSelection\];/)
+  assert.match(nativeOmnibarOverlay, /- \(void\)focusTextFieldAfterShow \{[\s\S]*\[self\.panel makeKeyAndOrderFront:nil\];[\s\S]*if \(!\[self\.panel makeFirstResponder:self\.textField\]\) \{[\s\S]*\[self selectInitialEditorText\];[\s\S]*\[self placeCaretAtInitialSelection\];/)
   assert.match(nativeOmnibarOverlay, /\[self focusTextFieldAfterShow\];\s*dispatch_async\(dispatch_get_main_queue\(\), \^\{\s*BSOmnibarOverlay\* strongSelf = weakSelf;[\s\S]*\[strongSelf focusTextFieldAfterShow\];\s*\}\);/)
+  assert.match(nativeOmnibarOverlay, /- \(void\)windowDidResignKey:\(NSNotification\*\)notification \{[\s\S]*NSApp\.keyWindow == strongSelf\.parentWindow[\s\S]*\[strongSelf focusTextFieldAfterShow\];/)
 })
 
 test('native omnibar recommendations use the same regular 13pt typography', () => {

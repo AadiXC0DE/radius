@@ -1458,6 +1458,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, strong) NSView* scopeSeparator;
 @property(nonatomic, strong) BSOmnibarGoogleButton* googleButton;
 @property(nonatomic, strong) id outsideClickMonitor;
+@property(nonatomic, strong) id editCommandMonitor;
 @property(nonatomic, strong) id parentCloseObserver;
 @property(nonatomic, strong) NSTimer* suggestionShrinkTimer;
 @property(nonatomic, weak) NSWindow* parentWindow;
@@ -1923,6 +1924,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   if (self.outsideClickMonitor) {
     [NSEvent removeMonitor:self.outsideClickMonitor];
   }
+  if (self.editCommandMonitor) {
+    [NSEvent removeMonitor:self.editCommandMonitor];
+  }
   if (self.parentCloseObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:self.parentCloseObserver];
   }
@@ -2021,6 +2025,45 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       return event;
     }];
   });
+
+  if (!self.finished && !self.editCommandMonitor) {
+    self.editCommandMonitor =
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                              handler:^NSEvent*(NSEvent* event) {
+      BSOmnibarOverlay* monitorSelf = weakSelf;
+      if (!monitorSelf || event.window != monitorSelf.panel ||
+          !monitorSelf.panel.isKeyWindow) {
+        return event;
+      }
+
+      NSEventModifierFlags flags =
+          event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+      if ((flags & NSEventModifierFlagCommand) == 0 ||
+          (flags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0) {
+        return event;
+      }
+
+      NSString* key = event.charactersIgnoringModifiers.lowercaseString ?: @"";
+      const BOOL shifted = (flags & NSEventModifierFlagShift) != 0;
+      SEL action = nil;
+      if (!shifted && [key isEqualToString:@"a"]) {
+        action = @selector(selectAll:);
+      } else if (!shifted && [key isEqualToString:@"c"]) {
+        action = @selector(copy:);
+      } else if (!shifted && [key isEqualToString:@"v"]) {
+        action = @selector(paste:);
+      } else if (!shifted && [key isEqualToString:@"x"]) {
+        action = @selector(cut:);
+      } else if ([key isEqualToString:@"z"]) {
+        action = shifted ? @selector(redo:) : @selector(undo:);
+      }
+
+      NSText* editor = monitorSelf.textField.currentEditor;
+      if (!action || !editor || ![editor respondsToSelector:action]) return event;
+      [NSApp sendAction:action to:editor from:monitorSelf];
+      return nil;
+    }];
+  }
 
 }
 
@@ -2454,12 +2497,34 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     return;
   }
   [self.panel makeKeyAndOrderFront:nil];
-  [self.panel makeFirstResponder:self.textField];
+  if (![self.panel makeFirstResponder:self.textField]) {
+    return;
+  }
   if (self.selectInitialTextOnShow) {
     [self selectInitialEditorText];
   } else {
     [self placeCaretAtInitialSelection];
   }
+}
+
+- (void)windowDidResignKey:(NSNotification*)notification {
+  if (self.finished || notification.object != self.panel) return;
+  if (!NSApp.isActive) {
+    [self dismiss];
+    return;
+  }
+
+  __weak BSOmnibarOverlay* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    BSOmnibarOverlay* strongSelf = weakSelf;
+    if (!strongSelf || strongSelf.finished || !strongSelf.panel.isVisible) return;
+    // An outside click dismisses the overlay in the local event monitor before
+    // this task runs. Reclaim only when focus drifted back to the parent window,
+    // not when another native panel intentionally became key.
+    if (NSApp.keyWindow == strongSelf.parentWindow) {
+      [strongSelf focusTextFieldAfterShow];
+    }
+  });
 }
 
 - (void)layoutInputAffordance {
@@ -2704,6 +2769,10 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   if (self.outsideClickMonitor) {
     [NSEvent removeMonitor:self.outsideClickMonitor];
     self.outsideClickMonitor = nil;
+  }
+  if (self.editCommandMonitor) {
+    [NSEvent removeMonitor:self.editCommandMonitor];
+    self.editCommandMonitor = nil;
   }
   if (self.parentCloseObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:self.parentCloseObserver];

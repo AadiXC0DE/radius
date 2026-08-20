@@ -395,6 +395,10 @@ export const CHAT_PAGE = defineInternalPage({
     }>(),
     'chat:toggle-terminal': channel<TerminalTogglePayload>(),
     'newtab:focus-input': channel<Record<string, never>>(),
+    'newtab:omnibar-focus-changed': channel<{
+      promptId: string
+      active: boolean
+    }>(),
     'newtab:toggle-terminal': channel<TerminalTogglePayload>(),
     'terminal:focus': channel<Record<string, never>>(),
     'terminal:new-tab': channel<Record<string, never>>(),
