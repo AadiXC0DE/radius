@@ -47,9 +47,11 @@ export type AgentAuthConnectOptions = {
 
 const listeners = new Set<() => void>()
 let registered = false
+const UNOWNED_AGENT_AUTH_SUBSCRIBER = Symbol('unowned-agent-auth-subscriber')
+type AgentAuthSubscriberKey = AgentAuthFlowOwner | typeof UNOWNED_AGENT_AUTH_SUBSCRIBER
 const connectInFlightByProvider = new Map<PiInferenceProviderId, {
   controller: AbortController
-  owners: Set<AgentAuthFlowOwner>
+  subscribers: Map<AgentAuthSubscriberKey, AgentAuthConnectOptions>
   promise: Promise<AgentAuthResult>
 }>()
 let radiusDialogIcon: NativeImage | null | undefined
@@ -189,7 +191,7 @@ function isAgentAuthCancellationError(error: unknown): boolean {
 async function connectAgentAuthOnce(
   providerId: PiInferenceProviderId,
   signal: AbortSignal,
-  options: AgentAuthConnectOptions = {},
+  getSubscribers: () => readonly AgentAuthConnectOptions[],
 ): Promise<AgentAuthResult> {
   const provider = getPiInferenceProviderDefinition(providerId)
   if (provider.authKind !== 'oauth') {
@@ -204,8 +206,8 @@ async function connectAgentAuthOnce(
       signal,
       openExternal: (url) => shell.openExternal(url),
       onAuth: (info) => {
-        if (options.suppressInstructionDialog) return
         if (!info.instructions) return
+        if (!getSubscribers().some((subscriber) => !subscriber.suppressInstructionDialog)) return
         const focusedWindow = BrowserWindow.getFocusedWindow()
         void dialog.showMessageBox(focusedWindow ?? undefined, {
           type: 'info',
@@ -214,8 +216,18 @@ async function connectAgentAuthOnce(
           detail: info.instructions,
         }).catch(() => {})
       },
-      onDeviceCode: options.onDeviceCode,
-      openDeviceCodeInBrowser: options.openDeviceCodeInBrowser,
+      onDeviceCode: (info) => {
+        for (const subscriber of getSubscribers()) {
+          try {
+            subscriber.onDeviceCode?.(info)
+          } catch (error) {
+            console.warn(`[browser-shell:pi-auth:${providerId}] device code subscriber failed:`, error)
+          }
+        }
+      },
+      shouldOpenDeviceCodeInBrowser: () => (
+        getSubscribers().some((subscriber) => subscriber.openDeviceCodeInBrowser !== false)
+      ),
       onProgress: (message) => {
         console.info(`[browser-shell:pi-auth:${providerId}]`, message)
       },
@@ -248,6 +260,10 @@ async function connectAgentAuthOnce(
   }
 }
 
+function agentAuthSubscriberKey(options: AgentAuthConnectOptions): AgentAuthSubscriberKey {
+  return options.owner ?? UNOWNED_AGENT_AUTH_SUBSCRIBER
+}
+
 export function connectAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
   options: AgentAuthConnectOptions = {},
@@ -255,21 +271,26 @@ export function connectAgentAuth(
   const providerId = parsePiInferenceProviderId(provider)
   const existing = connectInFlightByProvider.get(providerId)
   if (existing && !existing.controller.signal.aborted) {
-    if (options.owner) existing.owners.add(options.owner)
+    existing.subscribers.set(agentAuthSubscriberKey(options), options)
     return existing.promise
   }
 
   const controller = new AbortController()
-  const owners = new Set<AgentAuthFlowOwner>()
-  if (options.owner) owners.add(options.owner)
-  const promise = connectAgentAuthOnce(providerId, controller.signal, options).finally(() => {
+  const subscribers = new Map<AgentAuthSubscriberKey, AgentAuthConnectOptions>([
+    [agentAuthSubscriberKey(options), options],
+  ])
+  const promise = connectAgentAuthOnce(
+    providerId,
+    controller.signal,
+    () => [...subscribers.values()],
+  ).finally(() => {
     if (connectInFlightByProvider.get(providerId)?.promise === promise) {
       connectInFlightByProvider.delete(providerId)
     }
   })
   connectInFlightByProvider.set(providerId, {
     controller,
-    owners,
+    subscribers,
     promise,
   })
   return promise
@@ -284,8 +305,8 @@ export function cancelAgentAuth(
   if (!inFlight) return false
 
   if (owner) {
-    if (!inFlight.owners.delete(owner)) return false
-    if (inFlight.owners.size > 0) return true
+    if (!inFlight.subscribers.delete(owner)) return false
+    if (inFlight.subscribers.size > 0) return true
   }
 
   inFlight.controller.abort()

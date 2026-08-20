@@ -213,6 +213,7 @@ export interface PiOAuthProviderLoginOptions {
   onAuth?: (info: OAuthAuthInfo) => void
   onDeviceCode?: (info: { userCode: string; verificationUri: string }) => void
   openDeviceCodeInBrowser?: boolean
+  shouldOpenDeviceCodeInBrowser?: () => boolean
   onProgress?: (message: string) => void
   onPrompt?: (prompt: OAuthPrompt) => Promise<string>
 }
@@ -2605,7 +2606,9 @@ export async function loginToPiOAuthProvider(
         userCode: info.userCode,
         verificationUri: info.verificationUri,
       })
-      if (options.openDeviceCodeInBrowser !== false) {
+      const shouldOpenInBrowser = options.shouldOpenDeviceCodeInBrowser?.()
+        ?? options.openDeviceCodeInBrowser !== false
+      if (shouldOpenInBrowser) {
         handleAuthInfo({
           url: info.verificationUri,
           instructions: `Enter code: ${info.userCode}`,

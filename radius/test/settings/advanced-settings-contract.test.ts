@@ -1288,7 +1288,7 @@ test('closing native settings cancels every settings-owned OAuth flow', () => {
   )
   assert.match(
     AGENT_AUTH_SOURCE,
-    /type AgentAuthFlowOwner = 'nux' \| 'settings'[\s\S]*owners: Set<AgentAuthFlowOwner>[\s\S]*existing\.owners\.add\(options\.owner\)[\s\S]*cancelAgentAuthForOwner/,
+    /type AgentAuthFlowOwner = 'nux' \| 'settings'[\s\S]*subscribers: Map<AgentAuthSubscriberKey, AgentAuthConnectOptions>[\s\S]*existing\.subscribers\.set\(agentAuthSubscriberKey\(options\), options\)[\s\S]*inFlight\.subscribers\.delete\(owner\)[\s\S]*cancelAgentAuthForOwner/,
   )
   assert.match(
     MAIN_SOURCE,
@@ -1317,6 +1317,25 @@ test('closing native settings cancels every settings-owned OAuth flow', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /export function closeSettingsWindow\(\)[\s\S]*cancelSettingsOAuthSignInFlows\(\)[\s\S]*getMacPresenter\(\)\.close\(\)/,
+  )
+})
+
+test('shared provider OAuth keeps the NUX device-code subscriber after Settings closes', () => {
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /existing\.subscribers\.set\(agentAuthSubscriberKey\(options\), options\)[\s\S]*return existing\.promise/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /onDeviceCode: \(info\) => \{[\s\S]*for \(const subscriber of getSubscribers\(\)\)[\s\S]*subscriber\.onDeviceCode\?\.\(info\)[\s\S]*shouldOpenDeviceCodeInBrowser: \(\) => \([\s\S]*subscriber\.openDeviceCodeInBrowser !== false/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /inFlight\.subscribers\.delete\(owner\)[\s\S]*inFlight\.subscribers\.size > 0[\s\S]*inFlight\.controller\.abort\(\)/,
+  )
+  assert.match(
+    PI_AUTH_SOURCE,
+    /shouldOpenDeviceCodeInBrowser\?: \(\) => boolean[\s\S]*options\.shouldOpenDeviceCodeInBrowser\?\.\(\)[\s\S]*\?\? options\.openDeviceCodeInBrowser !== false/,
   )
 })
 
