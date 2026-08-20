@@ -441,10 +441,65 @@
   });
 }
 
+- (void)applyThemePreferenceImmediatelyFromPayload:(NSDictionary*)payload {
+  NSString* actionType = NativeString(DictionaryValue(payload, @"type"), @"");
+  NSString* key = NativeString(DictionaryValue(payload, @"key"), @"");
+  NSString* preference = NativeString(DictionaryValue(payload, @"value"), @"");
+  if (![actionType isEqualToString:@"update-preference"] ||
+      ![key isEqualToString:@"themePreference"] ||
+      (![preference isEqualToString:@"system"] &&
+       ![preference isEqualToString:@"light"] &&
+       ![preference isEqualToString:@"dark"])) {
+    return;
+  }
+
+  NSMutableDictionary* nextSnapshot = [self.snapshot mutableCopy];
+  if (!nextSnapshot) return;
+  nextSnapshot[@"appearance"] = preference;
+
+  NSMutableDictionary* panes = [NativeDictionary(DictionaryValue(nextSnapshot, @"panes")) mutableCopy];
+  NSMutableDictionary* accountPane = [NativeDictionary(DictionaryValue(panes, @"account")) mutableCopy];
+  NSArray* rows = NativeArray(DictionaryValue(accountPane, @"rows"));
+  if (panes && accountPane && rows) {
+    NSMutableArray* nextRows = [NSMutableArray arrayWithCapacity:rows.count];
+    for (NSDictionary* row in rows) {
+      if (![NativeString(DictionaryValue(row, @"id"), @"") isEqualToString:@"theme-preference"]) {
+        [nextRows addObject:row];
+        continue;
+      }
+
+      NSMutableDictionary* nextRow = [row mutableCopy];
+      nextRow[@"value"] = [preference isEqualToString:@"dark"]
+        ? @"Dark"
+        : [preference isEqualToString:@"light"] ? @"Light" : @"System";
+      NSArray* menuOptions = NativeArray(DictionaryValue(row, @"menuOptions"));
+      if (menuOptions) {
+        NSMutableArray* nextMenuOptions = [NSMutableArray arrayWithCapacity:menuOptions.count];
+        for (NSDictionary* option in menuOptions) {
+          NSMutableDictionary* nextOption = [option mutableCopy];
+          NSString* optionId = NativeString(DictionaryValue(option, @"id"), @"");
+          nextOption[@"selected"] = @([optionId isEqualToString:preference]);
+          [nextMenuOptions addObject:nextOption];
+        }
+        nextRow[@"menuOptions"] = nextMenuOptions;
+      }
+      [nextRows addObject:nextRow];
+    }
+    accountPane[@"rows"] = nextRows;
+    panes[@"account"] = accountPane;
+    nextSnapshot[@"panes"] = panes;
+  }
+
+  self.snapshot = nextSnapshot;
+  [self applyAppearanceFromSnapshot];
+  [self rebuildPaneContent];
+}
+
 - (void)settingsPopupSelectionChanged:(NSPopUpButton*)sender {
   NSMenuItem* item = sender.selectedItem;
   id payload = objc_getAssociatedObject(item, kActionPayloadKey);
   if ([payload isKindOfClass:[NSDictionary class]]) {
+    [self applyThemePreferenceImmediatelyFromPayload:(NSDictionary*)payload];
     EmitActionPayload((NSDictionary*)payload);
   }
 }

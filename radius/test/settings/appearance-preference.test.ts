@@ -82,6 +82,7 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
   const snapshot = source('src/main/features/settings/settings-snapshot-builder.ts')
   const router = source('src/main/features/settings/settings-router.ts')
   const account = source('native/macos-settings/src/controllers/render_account.inc.mm')
+  const actions = source('native/macos-settings/src/controllers/actions.inc.mm')
   const types = source('src/shared/settings/types.ts')
 
   assert.match(registry, /\{ id: 'account', label: 'Account', icon: 'account' \}/)
@@ -94,6 +95,14 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
   assert.match(account, /settingsMenuIconImageForOption:option label:optionLabel/)
   assert.match(snapshot, /key: 'themePreference' as const/)
   assert.match(snapshot, /systemSymbol: 'circle\.lefthalf\.filled'/)
+  assert.match(
+    actions,
+    /applyThemePreferenceImmediatelyFromPayload:[\s\S]*nextSnapshot\[@"appearance"\] = preference;[\s\S]*\[self applyAppearanceFromSnapshot\];[\s\S]*\[self rebuildPaneContent\];/,
+  )
+  assert.match(
+    actions,
+    /settingsPopupSelectionChanged:[\s\S]*applyThemePreferenceImmediatelyFromPayload:[\s\S]*EmitActionPayload/,
+  )
   assert.match(
     router,
     /action\.key === 'themePreference'[\s\S]*nativeTheme\.themeSource[\s\S]*action\.key === 'themePreference'[\s\S]*scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)/,
