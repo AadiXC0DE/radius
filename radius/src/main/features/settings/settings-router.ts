@@ -784,7 +784,16 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       }
       profileSettingsHandlers?.onPreferencesChanged?.({ [action.key]: action.value })
       broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      if (action.key === 'themePreference') {
+        // nativeTheme updates the browser windows immediately. Keep the
+        // native Settings window in lockstep by rebuilding from cached harness
+        // auth instead of blocking its appearance change on slow Codex and
+        // Claude auth probes. The presenter follows this cached snapshot with
+        // a fresh background probe.
+        scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      } else {
+        scheduleMacPresenterRefresh()
+      }
       return
     case 'connect-agent': {
       void connectNativeSettingsAgent(action.agent)

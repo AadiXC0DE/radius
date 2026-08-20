@@ -80,6 +80,7 @@ test('renderer appearance wiring uses persisted settings and private root state'
 test('native settings expose an Account Appearance menu backed by themePreference without a General tab', () => {
   const registry = source('src/shared/settings/registry.ts')
   const snapshot = source('src/main/features/settings/settings-snapshot-builder.ts')
+  const router = source('src/main/features/settings/settings-router.ts')
   const account = source('native/macos-settings/src/controllers/render_account.inc.mm')
   const types = source('src/shared/settings/types.ts')
 
@@ -93,6 +94,10 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
   assert.match(account, /settingsMenuIconImageForOption:option label:optionLabel/)
   assert.match(snapshot, /key: 'themePreference' as const/)
   assert.match(snapshot, /systemSymbol: 'circle\.lefthalf\.filled'/)
+  assert.match(
+    router,
+    /action\.key === 'themePreference'[\s\S]*nativeTheme\.themeSource[\s\S]*action\.key === 'themePreference'[\s\S]*scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)/,
+  )
   assert.doesNotMatch(types, /\| 'general'/)
   assert.match(types, /export type ThemePreference = 'light' \| 'dark' \| 'system'/)
 })
