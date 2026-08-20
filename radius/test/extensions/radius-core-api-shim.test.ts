@@ -136,6 +136,7 @@ test('Corona shim exposes chrome.corona and does not install chrome.radius', asy
       'permissions',
       'state',
       'views',
+      'clipboard',
       'tabs',
       'credentials',
       'windows',
@@ -739,6 +740,30 @@ test('Corona shim acknowledges permission replies through the host API', async (
       type: 'open-settings',
       section: 'chat',
     })
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona shim routes clipboard writes through the host API', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const shell = installedShimWindow().browserShell as unknown as {
+      writeClipboardText: (text: string) => Promise<boolean>
+    }
+
+    const copyPromise = shell.writeClipboardText('copied from chat')
+    const request = await findApiRequest(page, 'clipboard.writeText')
+    assert.deepEqual(request.args, [{ text: 'copied from chat' }])
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, {
+      requestId: request.requestId,
+      success: true,
+      result: true,
+    })
+
+    assert.equal(await copyPromise, true)
   } finally {
     restoreWindow()
   }

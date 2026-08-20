@@ -4,6 +4,7 @@ import { Copy, Check } from 'lucide-react'
 import type { AgentRunEntry } from '@inspector/chat-core'
 
 import type { ChatTranscriptUserEntry } from '../contexts/ChatTranscriptUserEntry'
+import { copyTextToClipboard } from '../helpers/copyTextToClipboard'
 import { buildChatHistoryString } from './copyChatHistory'
 
 interface CopyChatHistoryButtonProps {
@@ -19,17 +20,9 @@ export const CopyChatHistoryButton: React.FC<CopyChatHistoryButtonProps> = ({
   const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const handleCopy = React.useCallback(async () => {
-    const chatHistoryString = buildChatHistoryString(userMessageEntries, agentRunEntries)
-    if (!chatHistoryString) {
-      return
-    }
-
-    if (typeof navigator === 'undefined' || !navigator.clipboard) {
-      return
-    }
-
     try {
-      await navigator.clipboard.writeText(chatHistoryString)
+      const chatHistoryString = buildChatHistoryString(userMessageEntries, agentRunEntries)
+      if (!chatHistoryString || !await copyTextToClipboard(chatHistoryString)) return
       setCopied(true)
 
       if (resetTimerRef.current) {
@@ -41,7 +34,6 @@ export const CopyChatHistoryButton: React.FC<CopyChatHistoryButtonProps> = ({
         resetTimerRef.current = null
       }, 2000)
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.error('[chat] Failed to copy chat history to clipboard', error)
     }
   }, [agentRunEntries, userMessageEntries])

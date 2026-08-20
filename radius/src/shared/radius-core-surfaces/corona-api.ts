@@ -228,6 +228,11 @@ export const CORONA_DOMAIN_REGISTRY = {
       openSettings: 'views.openSettings',
     },
   },
+  clipboard: {
+    actions: {
+      writeText: 'clipboard.writeText',
+    },
+  },
   tabs: {
     state: {
       getSnapshot: 'tabs.getSnapshot',

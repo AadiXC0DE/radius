@@ -115,6 +115,9 @@
       "views": [
         "views.openSettings"
       ],
+      "clipboard": [
+        "clipboard.writeText"
+      ],
       "tabsRead": [
         "tabs.getSnapshot",
         "tabs.list",
@@ -319,6 +322,7 @@
         "capabilities",
         "permissions",
         "views",
+        "clipboard",
         "tabsRead",
         "tabsMutate",
         "credentials",

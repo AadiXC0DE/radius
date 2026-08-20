@@ -642,6 +642,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     })
     container.remove()
     delete (globalThis as unknown as { IntersectionObserver?: unknown }).IntersectionObserver
+    Reflect.deleteProperty(window, 'browserShell')
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
@@ -682,6 +683,36 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(latestTime?.textContent).toMatch(/\d/)
     expect(latestTime?.className).toContain('max-w-0')
     expect(latestTime?.className).toContain('group-hover:max-w-[5rem]')
+  })
+
+  it('copies assistant chat history through the native Radius clipboard bridge', async () => {
+    const writeClipboardText = vi.fn().mockResolvedValue(true)
+    Object.defineProperty(window, 'browserShell', {
+      configurable: true,
+      value: { writeClipboardText },
+    })
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20))]}
+          agentRunEntries={[assistantRun('run-1', 0)]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const copyButton = container.querySelector<HTMLButtonElement>('button[aria-label="Copy chat history"]')
+    expect(copyButton).not.toBeNull()
+    await act(async () => {
+      copyButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(writeClipboardText).toHaveBeenCalledWith('User: Prompt 0\n\nAssistant: Reply 0')
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
   })
 
   it('renders an agent-initiated continuation under its parent user turn', async () => {

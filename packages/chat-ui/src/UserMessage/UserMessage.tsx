@@ -23,6 +23,7 @@ import { ModelSelector } from '../composer/ModelSelector'
 import { PageReferenceCard } from '../components/PageReferenceCard'
 import { ProviderSelector } from '../composer/ProviderSelector'
 import { TipTapEditor } from '../composer/TipTapEditor'
+import { copyTextToClipboard } from '../helpers/copyTextToClipboard'
 
 import { ConfirmResubmitDialog } from './ConfirmResubmitDialog'
 import type { ExistingAttachmentEntry, UserMessageProps } from './UserMessage.types'
@@ -281,27 +282,6 @@ function htmlToPlainText(html: string): string {
   return (container.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 
-async function copyTextToClipboard(text: string): Promise<void> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return
-    } catch {
-      // Fall through to the textarea fallback below.
-    }
-  }
-
-  if (typeof document === 'undefined') return
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.cssText = 'position: fixed; left: -9999px; top: 0;'
-  document.body.appendChild(textarea)
-  textarea.select()
-  document.execCommand('copy')
-  document.body.removeChild(textarea)
-}
-
 export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const {
     text,
@@ -457,7 +437,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
       const providedCopyText = copyText ?? getCopyText?.()
       const nextCopyText = providedCopyText?.trim() || editorRef.current?.getText().trim() || (contentAsHTML ? htmlToPlainText(text) : text)
       if (!nextCopyText) return
-      await copyTextToClipboard(nextCopyText)
+      if (!await copyTextToClipboard(nextCopyText)) return
       setHasCopied(true)
       if (copyFeedbackTimeoutRef.current) {
         clearTimeout(copyFeedbackTimeoutRef.current)

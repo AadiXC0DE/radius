@@ -21,6 +21,7 @@ const runtimeMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('runtim
 const capabilityMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('capabilities'))
 const permissionMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('permissions'))
 const viewMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('views'))
+const clipboardMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('clipboard'))
 const tabsReadMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('tabsRead'))
 const tabsMutateMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('tabsMutate'))
 const credentialsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('credentials'))
@@ -749,6 +750,12 @@ export async function invokeRadiusCoreBrowserShellPath(
   }
   if (viewMethodPaths.has(path)) {
     if (path === 'views.openSettings') return await browserShell.openSettings(firstArg(args))
+  }
+  if (clipboardMethodPaths.has(path)) {
+    const rawRequest = args[0]
+    const text = typeof rawRequest === 'string' ? rawRequest : firstArg(args).text
+    if (typeof text !== 'string') throw new Error('Corona clipboard.writeText requires text')
+    return await browserShell.writeClipboardText(text)
   }
   if (tabsReadMethodPaths.has(path) || tabsMutateMethodPaths.has(path)) return await invokeTabsPath(path, args)
   if (credentialsMethodPaths.has(path)) return await invokeCredentialsPath(path, args)

@@ -96,6 +96,7 @@ type CoronaExtensionWindow = Window & {
   browserShell?: Record<string, unknown> & {
     debugLog?: (payload: BrowserShellDebugLogPayload) => Promise<boolean>
     getPathForFile?: (file: File) => string
+    writeClipboardText?: (text: string) => Promise<boolean>
     readTextFile?: (request: unknown) => Promise<unknown>
     listWorkspaceFiles?: (request: unknown) => Promise<unknown>
   }
@@ -877,6 +878,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     openSettings: (options?: { section?: string }) => requestOne(client, 'views.openSettings', options),
   }
 
+  const clipboard = createRegistryActionDomain(client, 'clipboard', ['writeText'])
   const fs = createRegistryActionDomain(client, 'fs', ['read', 'list', 'stat', 'watch', 'write', 'delete'])
 
   const debugLog = (payload: BrowserShellDebugLogPayload) =>
@@ -896,6 +898,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     permissions,
     state,
     views,
+    clipboard,
     tabs,
     credentials,
     windows,
@@ -935,6 +938,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     chatPlanReply: existingBrowserShell.chatPlanReply ?? ((payload: unknown) =>
       requestOne(client, 'agent.replyToPlan', payload)),
     debugLog: existingBrowserShell.debugLog ?? debugLog,
+    writeClipboardText: existingBrowserShell.writeClipboardText ?? ((text: string) =>
+      requestOne<boolean>(client, 'clipboard.writeText', { text })),
     // The radius-core contentview preload exposes webUtils.getPathForFile so
     // internal pages can resolve dropped Files to absolute paths.
     getPathForFile: existingBrowserShell.getPathForFile ?? root.radiusGetPathForFile,

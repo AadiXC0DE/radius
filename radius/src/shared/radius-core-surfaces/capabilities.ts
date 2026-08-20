@@ -111,6 +111,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'permissions.request',
   'permissions.revoke',
   'views.openSettings',
+  'clipboard.writeText',
   'tabs.getSnapshot',
   'tabs.list',
   'tabs.get',
