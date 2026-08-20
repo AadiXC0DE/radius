@@ -1,5 +1,7 @@
 import * as React from 'react'
 
+import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
+
 export function usePendingOpenUrlQueue({
   ready,
   createTab,
@@ -7,15 +9,15 @@ export function usePendingOpenUrlQueue({
   ready: boolean
   createTab: (url?: string, activate?: boolean) => Promise<number | null>
 }) {
-  const pendingOpenUrlsRef = React.useRef<string[]>([])
+  const pendingOpenUrlsRef = React.useRef<OpenUrlInTabRequest[]>([])
 
   React.useEffect(() => {
     const unsubscribe = window.browserShell.onOpenUrlInTab((request) => {
       if (!request?.url) return
       if (ready) {
-        void createTab(request.url)
+        void createTab(request.url, request.active !== false)
       } else {
-        pendingOpenUrlsRef.current.push(request.url)
+        pendingOpenUrlsRef.current.push(request)
       }
     })
     return unsubscribe
@@ -26,8 +28,8 @@ export function usePendingOpenUrlQueue({
     if (pendingOpenUrlsRef.current.length === 0) return
     const queued = pendingOpenUrlsRef.current
     pendingOpenUrlsRef.current = []
-    for (const url of queued) {
-      void createTab(url)
+    for (const request of queued) {
+      void createTab(request.url, request.active !== false)
     }
   }, [ready, createTab])
 }

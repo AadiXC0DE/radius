@@ -7,5 +7,6 @@
 export const OPEN_URL_IN_TAB_EVENT = 'browser-shell:tabs:open-url'
 
 export type OpenUrlInTabRequest = {
+  active?: boolean
   url: string
 }

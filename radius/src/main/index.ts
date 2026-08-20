@@ -502,6 +502,7 @@ startupDebug('main:module-loaded', {
 })
 
 import type {
+  BrowserShellProfileRecord,
   DiscoverBrowserImportsResult,
   OpenProfileWindowResult,
 } from '@shared/profiles/contracts'
@@ -904,6 +905,7 @@ import {
   showWindowRespectingActivationMode,
   windowActivationSuppressed,
 } from '@main/windows/agent-window-mode'
+import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell-window-open-policy'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import {
   applyTrafficLightPositionForPagePopup,
@@ -3298,6 +3300,31 @@ function refreshApplicationMenu(): void {
   })
 }
 
+function installBrowserShellWindowOpenRouting(window: BrowserWindow, profileId: string): void {
+  window.webContents.setWindowOpenHandler(createBrowserShellWindowOpenHandler({
+    openTab: (url, active) => {
+      sendOpenUrlInTab(window, { url, active })
+    },
+    openWindow: (url) => {
+      const privateProfile = getPrivateBrowsingProfile(profileId)
+      if (privateProfile) {
+        createPrivateBrowsingWindowForProfile(privateProfile, { url })
+        return
+      }
+      const targetWindow = createAndRegisterManagedWindow({ profileId })
+      sendOpenUrlInTab(targetWindow, { url })
+    },
+    onDenied: (details, reason) => {
+      console.warn('[browser-shell] blocked unmanaged shell window open', {
+        disposition: details.disposition,
+        profileId,
+        reason,
+        windowId: window.id,
+      })
+    },
+  }))
+}
+
 function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const profile = profileRegistry.getProfile(profileId)
@@ -3318,7 +3345,10 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     profileId,
     show: options.show,
     tabSessionWindowId: options.tabSessionWindowId,
-    beforeLoad: options.beforeLoad,
+    beforeLoad: (createdWindow) => {
+      installBrowserShellWindowOpenRouting(createdWindow, profileId)
+      options.beforeLoad?.(createdWindow)
+    },
     onClosed: (windowId, details) => {
       const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
       if (!appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
@@ -4037,6 +4067,44 @@ function openUrlInProfile(profileId: string, url: string): void {
   sendOpenUrlInTab(window, { url })
 }
 
+function createPrivateBrowsingWindowForProfile(
+  profile: BrowserShellProfileRecord,
+  request: BrowserShellOpenPrivateWindowRequest = {},
+): BrowserWindow {
+  let registered = false
+  const window = createBrowserWindow({
+    partition: profile.partition,
+    profileId: profile.id,
+    show: request.show !== false,
+    beforeLoad: (createdWindow) => {
+      installBrowserShellWindowOpenRouting(createdWindow, profile.id)
+      profileWindowManager.registerWindow(profile.id, createdWindow)
+      registerPrivateBrowsingWindow(createdWindow, profile)
+      registered = true
+    },
+    onClosed: (windowId) => {
+      unregisterPrivateBrowsingWindow(windowId)
+      cleanupTabTearOutState(windowId)
+      cleanupTabSwitcherSessionsForWindow(windowId)
+      closeNativeBrowserSurfaceForWindow(windowId, 'window-cleanup')
+      profileWindowManager.unregisterWindow(windowId)
+      refreshApplicationMenu()
+    },
+  })
+  if (!registered) {
+    profileWindowManager.registerWindow(profile.id, window)
+    registerPrivateBrowsingWindow(window, profile)
+  }
+  const targetUrl = typeof request.url === 'string' && request.url.trim()
+    ? request.url.trim()
+    : ''
+  if (targetUrl) {
+    sendOpenUrlInTab(window, { url: targetUrl })
+  }
+  refreshApplicationMenu()
+  return window
+}
+
 async function openPrivateBrowsingWindow(
   request: BrowserShellOpenPrivateWindowRequest = {},
 ): Promise<BrowserShellOpenPrivateWindowResponse> {
@@ -4054,36 +4122,7 @@ async function openPrivateBrowsingWindow(
       profile,
       incognitoOptInExtensionIdsForPrivateLoad(incognitoOptInExtensionIds),
     )
-    let registered = false
-    const window = createBrowserWindow({
-      partition: profile.partition,
-      profileId: profile.id,
-      show: request.show !== false,
-      beforeLoad: (createdWindow) => {
-        profileWindowManager.registerWindow(profile.id, createdWindow)
-        registerPrivateBrowsingWindow(createdWindow, profile)
-        registered = true
-      },
-      onClosed: (windowId) => {
-        unregisterPrivateBrowsingWindow(windowId)
-        cleanupTabTearOutState(windowId)
-        cleanupTabSwitcherSessionsForWindow(windowId)
-        closeNativeBrowserSurfaceForWindow(windowId, 'window-cleanup')
-        profileWindowManager.unregisterWindow(windowId)
-        refreshApplicationMenu()
-      },
-    })
-    if (!registered) {
-      profileWindowManager.registerWindow(profile.id, window)
-      registerPrivateBrowsingWindow(window, profile)
-    }
-    const targetUrl = typeof request.url === 'string' && request.url.trim()
-      ? request.url.trim()
-      : ''
-    if (targetUrl) {
-      sendOpenUrlInTab(window, { url: targetUrl })
-    }
-    refreshApplicationMenu()
+    const window = createPrivateBrowsingWindowForProfile(profile, request)
     return {
       opened: true,
       windowId: window.id,
