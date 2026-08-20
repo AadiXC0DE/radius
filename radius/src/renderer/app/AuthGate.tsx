@@ -388,33 +388,93 @@ export function AuthForm({
   }, [emailVerification])
 
   const startGoogleAuth = React.useCallback(async () => {
+    const debugRequestId = `oauth-google-${crypto.randomUUID()}`
+    const startedAt = performance.now()
+    startupDebug('auth-gate:oauth:start', {
+      debugRequestId,
+      provider: 'GoogleOAuth',
+      hasLoginHint: Boolean(email.trim()),
+    })
     setPending('google')
     setError(null)
     try {
       const result = await window.browserShell.auth.signIn({
+        debugRequestId,
         provider: 'GoogleOAuth',
         loginHint: email.trim() || undefined,
       })
+      startupDebug('auth-gate:oauth:resolved', {
+        debugRequestId,
+        provider: 'GoogleOAuth',
+        elapsedMs: Math.round(performance.now() - startedAt),
+        success: result.success,
+        authenticated: result.success ? result.session?.authenticated === true : false,
+        pendingExternalBrowser: result.success ? result.pendingExternalBrowser === true : false,
+        error: result.success ? undefined : result.error,
+      })
       if (!result.success) setError(result.error)
     } catch (caught) {
+      startupDebug('auth-gate:oauth:rejected', {
+        debugRequestId,
+        provider: 'GoogleOAuth',
+        elapsedMs: Math.round(performance.now() - startedAt),
+        error: caught instanceof Error
+          ? { name: caught.name, message: caught.message, stack: caught.stack }
+          : { message: String(caught) },
+      })
       setError(caught instanceof Error ? caught.message : 'Radius could not open Google sign in.')
     } finally {
+      startupDebug('auth-gate:oauth:finally', {
+        debugRequestId,
+        provider: 'GoogleOAuth',
+        elapsedMs: Math.round(performance.now() - startedAt),
+      })
       setPending(null)
     }
   }, [email])
 
   const startGitHubAuth = React.useCallback(async () => {
+    const debugRequestId = `oauth-github-${crypto.randomUUID()}`
+    const startedAt = performance.now()
+    startupDebug('auth-gate:oauth:start', {
+      debugRequestId,
+      provider: 'GitHubOAuth',
+      hasLoginHint: Boolean(email.trim()),
+    })
     setPending('github')
     setError(null)
     try {
       const result = await window.browserShell.auth.signIn({
+        debugRequestId,
         provider: 'GitHubOAuth',
         loginHint: email.trim() || undefined,
       })
+      startupDebug('auth-gate:oauth:resolved', {
+        debugRequestId,
+        provider: 'GitHubOAuth',
+        elapsedMs: Math.round(performance.now() - startedAt),
+        success: result.success,
+        authenticated: result.success ? result.session?.authenticated === true : false,
+        pendingExternalBrowser: result.success ? result.pendingExternalBrowser === true : false,
+        error: result.success ? undefined : result.error,
+      })
       if (!result.success) setError(result.error)
     } catch (caught) {
+      startupDebug('auth-gate:oauth:rejected', {
+        debugRequestId,
+        provider: 'GitHubOAuth',
+        elapsedMs: Math.round(performance.now() - startedAt),
+        error: caught instanceof Error
+          ? { name: caught.name, message: caught.message, stack: caught.stack }
+          : { message: String(caught) },
+      })
       setError(caught instanceof Error ? caught.message : 'Radius could not open GitHub sign in.')
     } finally {
+      startupDebug('auth-gate:oauth:finally', {
+        debugRequestId,
+        provider: 'GitHubOAuth',
+        elapsedMs: Math.round(performance.now() - startedAt),
+      })
       setPending(null)
     }
   }, [email])

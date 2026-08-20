@@ -112,6 +112,125 @@ function startupDebug(event: string, detail: Record<string, unknown> = {}): void
   }
 }
 
+function startupWindowLifecycleUrlSummary(rawUrl: string): Record<string, unknown> {
+  try {
+    const parsed = new URL(rawUrl)
+    return {
+      protocol: parsed.protocol,
+      origin: parsed.origin === 'null' ? null : parsed.origin,
+      host: parsed.host,
+      pathname: parsed.pathname,
+      queryKeys: Array.from(parsed.searchParams.keys()),
+    }
+  } catch {
+    return { invalidUrl: true, rawUrlLength: rawUrl.length }
+  }
+}
+
+function startupWindowLifecycleSummary(window: BrowserWindow): Record<string, unknown> {
+  const destroyed = window.isDestroyed()
+  const webContentsDestroyed = destroyed || window.webContents.isDestroyed()
+  const title = destroyed ? '' : window.getTitle()
+  return {
+    windowId: window.id,
+    webContentsId: webContentsDestroyed ? null : window.webContents.id,
+    destroyed,
+    webContentsDestroyed,
+    visible: destroyed ? null : window.isVisible(),
+    focused: destroyed ? null : window.isFocused(),
+    minimized: destroyed ? null : window.isMinimized(),
+    titleLength: destroyed ? null : title.length,
+    url: webContentsDestroyed
+      ? null
+      : startupWindowLifecycleUrlSummary(window.webContents.getURL()),
+  }
+}
+
+function startupWindowLifecycleSnapshot(): Record<string, unknown>[] {
+  return BrowserWindow.getAllWindows().map(startupWindowLifecycleSummary)
+}
+
+app.on('browser-window-created', (_event, window) => {
+  const createdAt = Date.now()
+  const windowId = window.id
+  const webContentsId = window.webContents.id
+  startupDebug('global-window:created', {
+    window: startupWindowLifecycleSummary(window),
+    appQuitRequested,
+    windows: startupWindowLifecycleSnapshot(),
+  })
+  window.on('close', (event) => {
+    startupDebug('global-window:close', {
+      windowId,
+      webContentsId,
+      defaultPrevented: event.defaultPrevented,
+      appQuitRequested,
+      elapsedMs: Date.now() - createdAt,
+      window: startupWindowLifecycleSummary(window),
+      windows: startupWindowLifecycleSnapshot(),
+    })
+    queueMicrotask(() => {
+      startupDebug('global-window:close-after-dispatch', {
+        windowId,
+        webContentsId,
+        defaultPrevented: event.defaultPrevented,
+        appQuitRequested,
+        destroyed: window.isDestroyed(),
+        windows: startupWindowLifecycleSnapshot(),
+      })
+    })
+  })
+  window.on('hide', () => {
+    startupDebug('global-window:hide', {
+      windowId,
+      webContentsId,
+      appQuitRequested,
+      window: startupWindowLifecycleSummary(window),
+      windows: startupWindowLifecycleSnapshot(),
+    })
+  })
+  window.on('show', () => {
+    startupDebug('global-window:show', {
+      windowId,
+      webContentsId,
+      window: startupWindowLifecycleSummary(window),
+    })
+  })
+  window.on('focus', () => {
+    startupDebug('global-window:focus', {
+      windowId,
+      webContentsId,
+      window: startupWindowLifecycleSummary(window),
+    })
+  })
+  window.on('blur', () => {
+    startupDebug('global-window:blur', {
+      windowId,
+      webContentsId,
+      window: startupWindowLifecycleSummary(window),
+    })
+  })
+  window.webContents.once('destroyed', () => {
+    startupDebug('global-window:webcontents-destroyed', {
+      windowId,
+      webContentsId,
+      appQuitRequested,
+      elapsedMs: Date.now() - createdAt,
+      windowDestroyed: window.isDestroyed(),
+      windows: startupWindowLifecycleSnapshot(),
+    })
+  })
+  window.once('closed', () => {
+    startupDebug('global-window:closed', {
+      windowId,
+      webContentsId,
+      appQuitRequested,
+      elapsedMs: Date.now() - createdAt,
+      windows: startupWindowLifecycleSnapshot(),
+    })
+  })
+})
+
 function normalizeReadTextFileMaxBytes(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES
@@ -718,8 +837,14 @@ import {
   registerWorkOSAuthProtocol,
   shouldHandleWorkOSAuthOpenUrlCallback,
   signInToWorkOSAuth,
+  type WorkOSAuthWindowOptions,
+  type WorkOSAuthWindowResult,
   verifyWorkOSAuthEmail,
 } from '@main/lib/workos-auth'
+import {
+  workOSAuthDebug,
+  type WorkOSAuthDebugContext,
+} from '@main/lib/workos-auth/debug'
 import type {
   BrowserShellWorkOSAuthPasswordResult,
   BrowserShellWorkOSAuthSession,
@@ -2826,8 +2951,19 @@ function handleNativeNuxEmailVerificationBack(): void {
 async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type: 'auth-oauth' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (nativeNuxAuthInFlight) return
+  const debugRequestId = `oauth-nux-${randomUUID()}`
+  const startedAt = Date.now()
   nativeNuxAuthInFlight = true
   nativeNuxPendingEmailVerification = null
+  workOSAuthDebug('nux:start', {
+    mode: action.mode,
+    hasLoginHint: Boolean(action.email?.trim()),
+    windows: workOSAuthPopupWindowSnapshot(),
+  }, {
+    attemptId: debugRequestId,
+    provider: action.provider,
+    surface: 'nux',
+  })
   bridge.updateNuxWindow({
     phase: 'auth',
     authMode: action.mode,
@@ -2840,14 +2976,28 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
   try {
     const result = await signInToWorkOSAuth(
       {
+        debugRequestId,
         provider: action.provider,
         loginHint: action.email?.trim() || undefined,
         screenHint: action.mode === 'signin' ? 'sign-in' : 'sign-up',
       },
       {
         focusFirstWindowOnCallback: false,
+        surface: 'nux',
       },
     )
+    workOSAuthDebug('nux:result', {
+      success: result.success,
+      authenticated: result.success ? result.session?.authenticated === true : false,
+      pendingExternalBrowser: result.success ? result.pendingExternalBrowser === true : false,
+      error: result.success ? undefined : result.error,
+      elapsedMs: Date.now() - startedAt,
+      windows: workOSAuthPopupWindowSnapshot(),
+    }, {
+      attemptId: debugRequestId,
+      provider: action.provider,
+      surface: 'nux',
+    })
     if (result.success && result.session) {
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
@@ -2864,6 +3014,17 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
         : result.error,
     })
   } catch (error) {
+    workOSAuthDebug('nux:failed', {
+      elapsedMs: Date.now() - startedAt,
+      error: error instanceof Error
+        ? { name: error.name, message: error.message, stack: error.stack }
+        : { message: String(error) },
+      windows: workOSAuthPopupWindowSnapshot(),
+    }, {
+      attemptId: debugRequestId,
+      provider: action.provider,
+      surface: 'nux',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
@@ -2873,6 +3034,14 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
       error: error instanceof Error ? error.message : 'Radius could not open that sign in.',
     })
   } finally {
+    workOSAuthDebug('nux:finally', {
+      elapsedMs: Date.now() - startedAt,
+      windows: workOSAuthPopupWindowSnapshot(),
+    }, {
+      attemptId: debugRequestId,
+      provider: action.provider,
+      surface: 'nux',
+    })
     nativeNuxAuthInFlight = false
   }
 }
@@ -3603,6 +3772,7 @@ const PAGE_POPUP_MIN_WIDTH = 320
 const PAGE_POPUP_MIN_HEIGHT = 240
 const PAGE_POPUP_SOURCE_OFFSET_X = 80
 const PAGE_POPUP_SOURCE_OFFSET_Y = 72
+const WORKOS_AUTH_POPUP_PARTITION = 'persist:radius-workos-auth'
 
 function pagePopupFeatureNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value)
@@ -3688,6 +3858,489 @@ function focusPagePopupSourceWindow(sourceWindowId: number | null): void {
   if (sourceWindow.isMinimized()) sourceWindow.restore()
   sourceWindow.show()
   sourceWindow.focus()
+}
+
+function workOSAuthPopupUrlSummary(rawUrl: string): Record<string, unknown> {
+  try {
+    const parsed = new URL(rawUrl)
+    return {
+      protocol: parsed.protocol,
+      origin: parsed.origin === 'null' ? null : parsed.origin,
+      host: parsed.host,
+      pathname: parsed.pathname,
+      queryKeys: Array.from(parsed.searchParams.keys()),
+      isCallback: isWorkOSAuthCallbackUrl(rawUrl),
+    }
+  } catch {
+    return { invalidUrl: true, rawUrlLength: rawUrl.length }
+  }
+}
+
+function workOSAuthPopupWindowSummary(window: BrowserWindow | null): Record<string, unknown> | null {
+  if (!window) return null
+  const destroyed = window.isDestroyed()
+  const webContentsDestroyed = destroyed || window.webContents.isDestroyed()
+  return {
+    windowId: window.id,
+    webContentsId: webContentsDestroyed ? null : window.webContents.id,
+    profileId: profileWindowManager.getWindowProfileId(window.id) ?? null,
+    destroyed,
+    webContentsDestroyed,
+    visible: destroyed ? null : window.isVisible(),
+    focused: destroyed ? null : window.isFocused(),
+    minimized: destroyed ? null : window.isMinimized(),
+    bounds: destroyed ? null : window.getBounds(),
+    url: webContentsDestroyed ? null : workOSAuthPopupUrlSummary(window.webContents.getURL()),
+  }
+}
+
+function workOSAuthPopupWindowSnapshot(): Array<Record<string, unknown> | null> {
+  return BrowserWindow.getAllWindows().map(workOSAuthPopupWindowSummary)
+}
+
+function openWorkOSAuthPagePopup(
+  authorizationUrl: string,
+  options: WorkOSAuthWindowOptions = {},
+): Promise<WorkOSAuthWindowResult> {
+  const debugContext: WorkOSAuthDebugContext = {
+    attemptId: options.attemptId,
+    provider: options.provider,
+    surface: options.surface,
+  }
+  const log = (event: string, detail: Record<string, unknown> = {}) => {
+    workOSAuthDebug(`popup:${event}`, detail, debugContext)
+  }
+  log('request', {
+    authorizationUrl: workOSAuthPopupUrlSummary(authorizationUrl),
+    focusSourceWindowOnClose: options.focusSourceWindowOnClose !== false,
+    appQuitRequested,
+    windows: workOSAuthPopupWindowSnapshot(),
+  })
+  let parsedAuthorizationUrl: URL
+  try {
+    parsedAuthorizationUrl = new URL(authorizationUrl)
+  } catch {
+    log('request-rejected', { reason: 'invalid-url' })
+    return Promise.resolve({ type: 'error', error: 'Radius received an invalid sign-in URL.' })
+  }
+  if (parsedAuthorizationUrl.protocol !== 'https:' && parsedAuthorizationUrl.protocol !== 'http:') {
+    log('request-rejected', {
+      reason: 'unsupported-protocol',
+      protocol: parsedAuthorizationUrl.protocol,
+    })
+    return Promise.resolve({ type: 'error', error: 'Radius received an unsupported sign-in URL.' })
+  }
+
+  const sourceWindow = BrowserWindow.getFocusedWindow() ?? findHostBrowserShellWindow()
+  const sourceWindowId = sourceWindow && !sourceWindow.isDestroyed()
+    ? sourceWindow.id
+    : null
+  const popupBounds = getPagePopupWindowBounds(sourceWindow)
+  const popupTitle = pagePopupTitleForUrl(authorizationUrl)
+  log('source-selected', {
+    sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+    popupBounds,
+    windows: workOSAuthPopupWindowSnapshot(),
+  })
+
+  return new Promise((resolveResult) => {
+    const popupWindow = new BrowserWindow({
+      ...popupBounds,
+      show: false,
+      minWidth: PAGE_POPUP_MIN_WIDTH,
+      minHeight: PAGE_POPUP_MIN_HEIGHT,
+      maximizable: false,
+      fullscreenable: false,
+      title: popupTitle,
+      backgroundColor: '#ffffff',
+      webPreferences: {
+        partition: WORKOS_AUTH_POPUP_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+    const popupWindowId = popupWindow.id
+    const popupWebContentsId = popupWindow.webContents.id
+    const createdAt = Date.now()
+    let settled = false
+    const targetEvents: Pick<NodeJS.EventEmitter, 'on' | 'removeListener'> = popupWindow.webContents
+    log('constructed', {
+      popupWindowId,
+      popupWebContentsId,
+      partition: WORKOS_AUTH_POPUP_PARTITION,
+      sourceWindowId,
+      popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      windows: workOSAuthPopupWindowSnapshot(),
+    })
+
+    const onSourceWindowClose = (event: { defaultPrevented?: boolean }) => {
+      log('source-window-close', {
+        sourceWindowId,
+        defaultPrevented: event.defaultPrevented === true,
+        appQuitRequested,
+        sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    }
+    const onSourceWindowClosed = () => {
+      log('source-window-closed', {
+        sourceWindowId,
+        appQuitRequested,
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    }
+    const onSourceWindowFocus = () => {
+      log('source-window-focus', {
+        sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+      })
+    }
+    const onSourceWindowBlur = () => {
+      log('source-window-blur', {
+        sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+      })
+    }
+    if (sourceWindow && !sourceWindow.isDestroyed()) {
+      sourceWindow.on('close', onSourceWindowClose)
+      sourceWindow.once('closed', onSourceWindowClosed)
+      sourceWindow.on('focus', onSourceWindowFocus)
+      sourceWindow.on('blur', onSourceWindowBlur)
+    }
+
+    const cleanup = () => {
+      log('cleanup-listeners:start', {
+        popupWindowId,
+        settled,
+        elapsedMs: Date.now() - createdAt,
+      })
+      targetEvents.removeListener('will-navigate', onWillNavigate)
+      targetEvents.removeListener('will-redirect', onWillNavigate)
+      targetEvents.removeListener('did-start-navigation', onDidStartNavigation)
+      targetEvents.removeListener('did-fail-load', onDidFailLoad)
+      targetEvents.removeListener('page-title-updated', onPageTitleUpdated)
+      if (sourceWindow && !sourceWindow.isDestroyed()) {
+        sourceWindow.removeListener('close', onSourceWindowClose)
+        sourceWindow.removeListener('closed', onSourceWindowClosed)
+        sourceWindow.removeListener('focus', onSourceWindowFocus)
+        sourceWindow.removeListener('blur', onSourceWindowBlur)
+      }
+      log('cleanup-listeners:complete', {
+        popupWindowId,
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    }
+
+    const settle = (result: WorkOSAuthWindowResult) => {
+      log('settle-request', {
+        resultType: result.type,
+        alreadySettled: settled,
+        elapsedMs: Date.now() - createdAt,
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+      if (settled) {
+        log('settle-ignored', { resultType: result.type, reason: 'already-settled' })
+        return
+      }
+      settled = true
+      cleanup()
+
+      const resolveAfterTeardown = () => {
+        log('resolve-after-teardown:start', {
+          resultType: result.type,
+          popupDestroyed: popupWindow.isDestroyed(),
+          sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+          windows: workOSAuthPopupWindowSnapshot(),
+        })
+        if (options.focusSourceWindowOnClose !== false) {
+          focusPagePopupSourceWindow(sourceWindowId)
+        }
+        log('resolve-after-teardown:complete', {
+          resultType: result.type,
+          sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+          windows: workOSAuthPopupWindowSnapshot(),
+        })
+        resolveResult(result)
+      }
+      if (!popupWindow.isDestroyed()) {
+        log('teardown:hide', {
+          popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        })
+        popupWindow.hide()
+        log('teardown:destroy-scheduled', {
+          popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+          windows: workOSAuthPopupWindowSnapshot(),
+        })
+        setTimeout(() => {
+          log('teardown:destroy-timer-fired', {
+            popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+            windows: workOSAuthPopupWindowSnapshot(),
+          })
+          if (!popupWindow.isDestroyed()) {
+            popupWindow.destroy()
+          }
+          log('teardown:destroy-complete', {
+            popupDestroyed: popupWindow.isDestroyed(),
+            windows: workOSAuthPopupWindowSnapshot(),
+          })
+          resolveAfterTeardown()
+        }, 0)
+        return
+      }
+      log('teardown:already-destroyed', { windows: workOSAuthPopupWindowSnapshot() })
+      resolveAfterTeardown()
+    }
+
+    const completeFromUrl = (
+      rawUrl: string,
+      navigationEvent?: { preventDefault?: () => void },
+    ): boolean => {
+      if (!isWorkOSAuthCallbackUrl(rawUrl)) return false
+      log('callback-detected', {
+        navigation: workOSAuthPopupUrlSummary(rawUrl),
+        hasNavigationEvent: Boolean(navigationEvent),
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+      navigationEvent?.preventDefault?.()
+      settle({ type: 'success', callbackUrl: rawUrl })
+      return true
+    }
+
+    function onWillNavigate(...args: unknown[]) {
+      const event = args[0] as { preventDefault?: () => void } | undefined
+      const rawUrl = typeof args[1] === 'string' ? args[1] : ''
+      log('will-navigate', {
+        navigation: workOSAuthPopupUrlSummary(rawUrl),
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+      if (completeFromUrl(rawUrl, event)) return
+      try {
+        const parsed = new URL(rawUrl)
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return
+      } catch {
+        // Block malformed and unsupported navigation targets below.
+      }
+      log('will-navigate-blocked', {
+        navigation: workOSAuthPopupUrlSummary(rawUrl),
+      })
+      event?.preventDefault?.()
+    }
+
+    function onDidStartNavigation(...args: unknown[]) {
+      const rawUrl = typeof args[1] === 'string' ? args[1] : ''
+      const isMainFrame = typeof args[3] === 'boolean' ? args[3] : true
+      if (isMainFrame) {
+        log('did-start-navigation', {
+          navigation: workOSAuthPopupUrlSummary(rawUrl),
+          popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        })
+      }
+      if (isMainFrame) completeFromUrl(rawUrl)
+    }
+
+    function onDidFailLoad(...args: unknown[]) {
+      const errorCode = typeof args[1] === 'number' ? args[1] : 0
+      const errorDescription = typeof args[2] === 'string' ? args[2] : ''
+      const rawUrl = typeof args[3] === 'string' ? args[3] : ''
+      const isMainFrame = typeof args[4] === 'boolean' ? args[4] : true
+      log('did-fail-load', {
+        errorCode,
+        errorDescription,
+        navigation: workOSAuthPopupUrlSummary(rawUrl),
+        isMainFrame,
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+      if (!isMainFrame || completeFromUrl(rawUrl) || errorCode === -3) return
+      settle({
+        type: 'error',
+        error: errorDescription || 'Radius could not load the sign-in page.',
+      })
+    }
+
+    function onPageTitleUpdated(...args: unknown[]) {
+      const title = typeof args[1] === 'string' ? args[1].trim() : ''
+      log('page-title-updated', {
+        titleLength: title.length,
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+      if (!popupWindow.isDestroyed()) popupWindow.setTitle(title || popupTitle)
+    }
+
+    popupWindow.setMenuBarVisibility(false)
+    popupWindow.webContents.setWindowOpenHandler(({ url }) => {
+      log('window-open-request', {
+        navigation: workOSAuthPopupUrlSummary(url),
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+      if (completeFromUrl(url)) {
+        log('window-open-denied', { reason: 'callback-completed' })
+        return { action: 'deny' }
+      }
+      try {
+        const parsed = new URL(url)
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          log('window-open-reroute-scheduled', {
+            navigation: workOSAuthPopupUrlSummary(url),
+          })
+          setTimeout(() => {
+            if (popupWindow.isDestroyed()) {
+              log('window-open-reroute-skipped', { reason: 'popup-destroyed' })
+              return
+            }
+            log('window-open-reroute:start', {
+              navigation: workOSAuthPopupUrlSummary(url),
+            })
+            void popupWindow.loadURL(url).then(
+              () => log('window-open-reroute:complete', {
+                popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+              }),
+              (error) => log('window-open-reroute:failed', {
+                error: error instanceof Error
+                  ? { name: error.name, message: error.message, stack: error.stack }
+                  : { message: String(error) },
+              }),
+            )
+          }, 0)
+        }
+      } catch {
+        // Ignore malformed popup targets.
+        log('window-open-denied', { reason: 'malformed-url' })
+      }
+      return { action: 'deny' }
+    })
+    targetEvents.on('will-navigate', onWillNavigate)
+    targetEvents.on('will-redirect', onWillNavigate)
+    targetEvents.on('did-start-navigation', onDidStartNavigation)
+    targetEvents.on('did-fail-load', onDidFailLoad)
+    targetEvents.on('page-title-updated', onPageTitleUpdated)
+    popupWindow.on('show', () => {
+      log('window-show', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    })
+    popupWindow.on('hide', () => {
+      log('window-hide', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    })
+    popupWindow.on('focus', () => {
+      log('window-focus', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+    })
+    popupWindow.on('blur', () => {
+      log('window-blur', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+    })
+    popupWindow.on('close', (event) => {
+      log('window-close', {
+        defaultPrevented: event.defaultPrevented,
+        settled,
+        appQuitRequested,
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    })
+    popupWindow.on('unresponsive', () => {
+      log('window-unresponsive', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+    })
+    popupWindow.on('responsive', () => {
+      log('window-responsive', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+    })
+    popupWindow.webContents.on('did-navigate', (_event, url, httpResponseCode, httpStatusText) => {
+      log('did-navigate', {
+        navigation: workOSAuthPopupUrlSummary(url),
+        httpResponseCode,
+        httpStatusText,
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+    })
+    popupWindow.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame) return
+      log('did-navigate-in-page', {
+        navigation: workOSAuthPopupUrlSummary(url),
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+    })
+    popupWindow.webContents.on('did-stop-loading', () => {
+      log('did-stop-loading', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      })
+    })
+    popupWindow.webContents.on('render-process-gone', (_event, details) => {
+      log('render-process-gone', {
+        details,
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    })
+    popupWindow.webContents.once('destroyed', () => {
+      log('webcontents-destroyed', {
+        popupWindowId,
+        popupWebContentsId,
+        settled,
+        elapsedMs: Date.now() - createdAt,
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+    })
+    popupWindow.once('ready-to-show', () => {
+      log('ready-to-show', {
+        settled,
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+      if (settled || popupWindow.isDestroyed()) {
+        log('ready-to-show-skipped', {
+          reason: settled ? 'settled' : 'destroyed',
+        })
+        return
+      }
+      popupWindow.show()
+      popupWindow.focus()
+    })
+    popupWindow.once('closed', () => {
+      log('window-closed', {
+        settled,
+        elapsedMs: Date.now() - createdAt,
+        sourceWindow: workOSAuthPopupWindowSummary(sourceWindow),
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
+      settle({ type: 'canceled' })
+    })
+
+    log('load-url:start', {
+      navigation: workOSAuthPopupUrlSummary(authorizationUrl),
+      popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+    })
+    void popupWindow.loadURL(authorizationUrl).then(
+      () => log('load-url:complete', {
+        popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+      }),
+      (error) => {
+        log('load-url:failed', {
+          error: error instanceof Error
+            ? { name: error.name, message: error.message, stack: error.stack }
+            : { message: String(error) },
+          popupWindow: workOSAuthPopupWindowSummary(popupWindow),
+        })
+        settle({
+          type: 'error',
+          error: error instanceof Error ? error.message : 'Radius could not open the sign-in window.',
+        })
+      },
+    )
+  })
 }
 
 function installPagePopupCompletionMonitor({
@@ -5230,10 +5883,19 @@ app.whenReady().then(async () => {
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
+    openAuthWindow: openWorkOSAuthPagePopup,
     onChanged: () => {
+      workOSAuthDebug('main:on-changed:start', {
+        startupNativeNuxInProgress,
+        windows: workOSAuthPopupWindowSnapshot(),
+      })
       void syncSentryUser()
       refreshSettingsWindow({
         profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+      })
+      workOSAuthDebug('main:on-changed:complete', {
+        startupNativeNuxInProgress,
+        windows: workOSAuthPopupWindowSnapshot(),
       })
     },
   })
@@ -5881,7 +6543,25 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  startupDebug('main:window-all-closed')
+  startupDebug('main:window-all-closed', {
+    appQuitRequested,
+    startupNativeNuxInProgress,
+    workOSAuthRoutingReady,
+    windows: startupWindowLifecycleSnapshot(),
+  })
+  if (startupNativeNuxInProgress && !appQuitRequested) {
+    const nativeNuxFocused = createMacNativeSettingsBridge().focusNuxWindow()
+    startupDebug('main:window-all-closed:native-nux-guard', {
+      nativeNuxFocused,
+      appQuitRequested,
+      startupNativeNuxInProgress,
+      windows: startupWindowLifecycleSnapshot(),
+    })
+    if (nativeNuxFocused) return
+  }
+  startupDebug('main:window-all-closed:quit-request', {
+    appQuitRequestedBeforeRequest: appQuitRequested,
+  })
   app.quit()
 })
 
@@ -5919,6 +6599,13 @@ async function runAppQuitCleanup(): Promise<void> {
 }
 
 app.on('before-quit', (event) => {
+  startupDebug('main:before-quit', {
+    appQuitRequestedBeforeEvent: appQuitRequested,
+    appQuitCleanupCompleted,
+    appQuitCleanupStarted,
+    defaultPrevented: event.defaultPrevented,
+    windows: startupWindowLifecycleSnapshot(),
+  })
   appQuitRequested = true
   browserShellTerminalService.stopAll()
   shutdownProjectSettingsWatchers()
@@ -5937,6 +6624,22 @@ app.on('before-quit', (event) => {
       console.error('[browser-shell] quit cleanup timed out; forcing exit', error)
       app.exit(0)
     })
+})
+
+app.on('will-quit', (event) => {
+  startupDebug('main:will-quit', {
+    appQuitRequested,
+    defaultPrevented: event.defaultPrevented,
+    windows: startupWindowLifecycleSnapshot(),
+  })
+})
+
+app.on('quit', (_event, exitCode) => {
+  startupDebug('main:quit', {
+    appQuitRequested,
+    exitCode,
+    windows: startupWindowLifecycleSnapshot(),
+  })
 })
 
 function requestQuitFromSignal(signal: NodeJS.Signals): void {

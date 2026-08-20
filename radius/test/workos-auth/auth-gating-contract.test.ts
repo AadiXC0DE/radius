@@ -30,12 +30,12 @@ const workOSMainSource = readFileSync(
   join(process.cwd(), 'src/main/lib/workos-auth/index.ts'),
   'utf8',
 )
-const workOSNativeAuthBridgeSource = readFileSync(
-  join(process.cwd(), 'native/macos-auth-session/src/auth_session_bridge.mm'),
-  'utf8',
-)
 const workOSAuthSource = readFileSync(
   join(process.cwd(), 'src/main/lib/workos-auth/auth.ts'),
+  'utf8',
+)
+const workOSAuthDebugSource = readFileSync(
+  join(process.cwd(), 'src/main/lib/workos-auth/debug.ts'),
   'utf8',
 )
 const secureJsonStoreSource = readFileSync(
@@ -352,42 +352,53 @@ test('WorkOS sign-out clears local state without opening an external logout erro
   assert.doesNotMatch(workOSMainSource, /shell\.openExternal\(getLogoutUrl\(sessionId\)\)/)
 })
 
-test('WorkOS native sign-in owns callbacks while ASWebAuthenticationSession is active', () => {
-  assert.match(workOSMainSource, /let nativeWorkOSAuthCallbackOwnerActive = false/)
-  assert.match(workOSMainSource, /const nativeOwnedWorkOSAuthCallbackUrls = new Map<string, number>\(\)/)
+test('WorkOS in-app sign-in deduplicates callbacks and preserves NUX focus behavior', () => {
+  assert.match(workOSMainSource, /const handledWorkOSAuthCallbackUrls = new Map<string, number>\(\)/)
   assert.match(workOSMainSource, /export function shouldHandleWorkOSAuthOpenUrlCallback\(url: string\): boolean/)
-  assert.match(workOSMainSource, /callback-url:open-url-owned-by-native-session/)
-  assert.match(workOSMainSource, /callback-url:open-url-ignored-native-owned/)
-  assert.match(workOSMainSource, /beginNativeWorkOSAuthCallbackOwner\(\)[\s\S]*startMacAuthSession/)
-  assert.match(
-    workOSMainSource,
-    /finishNativeWorkOSAuthCallbackOwner\(nativeResult\.callbackUrl\)[\s\S]*handleWorkOSAuthCallbackUrl\(nativeResult\.callbackUrl, \{\s*focusFirstWindowOnSuccess: options\.focusFirstWindowOnCallback,\s*\}\)/,
-  )
+  assert.match(workOSMainSource, /callback-url:open-url-ignored-already-handled/)
+  assert.match(workOSMainSource, /rememberHandledWorkOSAuthCallbackUrl\(rawUrl\)/)
   assert.match(workOSMainSource, /if \(options\.focusFirstWindowOnSuccess !== false\) \{\s*focusFirstWindow\(\)\s*\}/)
   assert.match(mainProcessSource, /shouldHandleWorkOSAuthOpenUrlCallback/)
   assert.match(mainProcessSource, /if \(!shouldHandleWorkOSAuthOpenUrlCallback\(url\)\) return/)
+  assert.match(workOSMainSource, /focusSourceWindowOnClose: options\.focusFirstWindowOnCallback !== false/)
   assert.match(
     mainProcessSource,
-    /signInToWorkOSAuth\(\s*\{[\s\S]*provider: action\.provider[\s\S]*\},\s*\{\s*focusFirstWindowOnCallback: false,\s*\},\s*\)/,
+    /signInToWorkOSAuth\([\s\S]{0,500}provider: action\.provider[\s\S]{0,500}focusFirstWindowOnCallback: false,[\s\S]{0,120}surface: 'nux'/,
   )
   assert.doesNotMatch(workOSAuthSource, /inflightCallbacks/)
   assert.doesNotMatch(workOSAuthSource, /callbackResults/)
 })
 
-test('GitHub OAuth opens the system browser by default so saved Google credentials are available', () => {
+test('WorkOS OAuth opens Google, GitHub, and hosted sign-in in a compact Radius browser window', () => {
   assert.match(builderConfigSource, /protocols:[\s\S]*name: Radius WorkOS Auth[\s\S]*schemes:[\s\S]*- radius-workos-auth/)
   assert.doesNotMatch(packageJsonSource, /ensure-workos-auth-dev-protocol/)
-  assert.match(workOSMainSource, /type WorkOSAuthLaunchStrategy = 'native-auth-session' \| 'external-browser'/)
-  assert.match(workOSMainSource, /provider === 'GitHubOAuth'[\s\S]{0,80}return 'external-browser'/)
-  assert.doesNotMatch(workOSMainSource, /RADIUS_WORKOS_GITHUB_AUTH_IN_APP_WINDOW/)
-  assert.match(workOSMainSource, /if \(launchStrategy === 'external-browser'\)/)
+  assert.match(workOSMainSource, /openAuthWindow\?: \(/)
+  assert.match(workOSMainSource, /sign-in:radius-window:start/)
+  assert.match(workOSMainSource, /await runtime\.openAuthWindow\(url, \{/)
+  assert.doesNotMatch(workOSMainSource, /provider === 'GitHubOAuth'[\s\S]{0,80}external-browser/)
+  assert.doesNotMatch(workOSMainSource, /startMacAuthSession/)
   assert.match(workOSMainSource, /shell\.openExternal\(url\)/)
-  assert.match(workOSMainSource, /sign-in:external-browser:start/)
-  assert.match(workOSMainSource, /sign-in:external-browser:opened/)
-  assert.doesNotMatch(workOSMainSource, /sign-in:external-browser:pending-callback/)
+  assert.match(workOSMainSource, /sign-in:external-browser:fallback-start/)
+  assert.match(mainProcessSource, /function openWorkOSAuthPagePopup\(/)
+  assert.match(mainProcessSource, /const popupWindow = new BrowserWindow\(\{/)
+  assert.match(mainProcessSource, /const WORKOS_AUTH_POPUP_PARTITION = 'persist:radius-workos-auth'/)
+  assert.match(mainProcessSource, /partition: WORKOS_AUTH_POPUP_PARTITION/)
+  assert.ok(
+    mainProcessSource.indexOf('popupWindow.destroy()')
+      < mainProcessSource.indexOf('resolveAfterTeardown()', mainProcessSource.indexOf('popupWindow.destroy()')),
+    'OAuth popup must be destroyed before the callback result resolves',
+  )
+  assert.match(mainProcessSource, /popupWindow\.webContents\.setWindowOpenHandler/)
+  assert.match(mainProcessSource, /targetEvents\.on\('will-navigate', onWillNavigate\)/)
+  assert.match(mainProcessSource, /isWorkOSAuthCallbackUrl\(rawUrl\)/)
+  assert.match(mainProcessSource, /openAuthWindow: openWorkOSAuthPagePopup/)
+  assert.doesNotMatch(
+    mainProcessSource,
+    /function openWorkOSAuthPagePopup\([\s\S]*?createAndRegisterManagedWindow\([\s\S]*?function installPagePopupCompletionMonitor/,
+  )
   assert.match(workOSContractsSource, /pendingExternalBrowser\?: boolean/)
   assert.match(workOSContractsSource, /pendingEmailVerification/)
-  assert.doesNotMatch(authGateSource, /pendingExternalBrowser/)
+  assert.doesNotMatch(authGateSource, /if \([^)]*pendingExternalBrowser/)
   assert.match(authGateSource, /startEmailVerification/)
   assert.match(authGateSource, /Verification code/)
   assert.match(authGateSource, /verifyEmail/)
@@ -417,8 +428,8 @@ test('GitHub OAuth opens the system browser by default so saved Google credentia
   assert.match(workOSAuthSource, /MAX_PROVIDER_MISMATCH_RETRIES/)
   assert.match(workOSAuthSource, /shouldRetryProviderAfterAuthenticationMethodMismatch/)
   assert.match(workOSAuthSource, /getLogoutUrl\(brokerSessionId, retryAuthorizationUrl\)/)
-  assert.match(workOSMainSource, /callback-url:retry-external-browser:start/)
-  assert.match(workOSMainSource, /shell\.openExternal\(result\.retryExternalUrl\)/)
+  assert.match(workOSMainSource, /callback-url:retry-authorization:start/)
+  assert.match(workOSMainSource, /openWorkOSAuthorizationUrl\(result\.retryExternalUrl/)
   assert.match(workOSMainSource, /callbackResult\.retryExternalUrl[\s\S]*pendingExternalBrowser: true/)
   assert.match(workOSExchangeRouteSource, /getEmailVerificationPendingToken/)
   assert.match(workOSExchangeRouteSource, /isTrustedOAuthAuthenticationMethod/)
@@ -426,10 +437,37 @@ test('GitHub OAuth opens the system browser by default so saved Google credentia
   assert.match(workOSExchangeRouteSource, /oauth-email-verification-bypassed/)
   assert.match(workOSExchangeRouteSource, /Email verification is only supported for email\/password sign-in/)
   assert.doesNotMatch(workOSExchangeRouteSource, /needsEmailVerification: true/)
-  assert.doesNotMatch(workOSMainSource, /function startBrowserWindowAuthSession\(/)
-  assert.doesNotMatch(workOSMainSource, /browser-window-auth:/)
-  assert.match(workOSNativeAuthBridgeSource, /prefersEphemeralWebBrowserSession = NO/)
-  assert.doesNotMatch(workOSNativeAuthBridgeSource, /NSLog\(@"\[OAUTH\]/)
+  assert.doesNotMatch(workOSMainSource, /native-auth-session/)
+})
+
+test('WorkOS OAuth logs one redacted attempt across renderer, popup, exchange, and window teardown', () => {
+  assert.match(workOSContractsSource, /debugRequestId\?: string/)
+  assert.match(authGateSource, /debugRequestId = `oauth-google-\$\{crypto\.randomUUID\(\)\}`/)
+  assert.match(workOSMainSource, /attemptId: request\.debugRequestId\?\.trim\(\) \|\| `oauth-\$\{randomUUID\(\)\}`/)
+  assert.match(workOSAuthDebugSource, /new AsyncLocalStorage<WorkOSAuthDebugContext>\(\)/)
+  assert.match(workOSAuthDebugSource, /!app\.isPackaged \|\| process\.env\.RADIUS_WORKOS_AUTH_DEBUG === '1'/)
+  assert.match(workOSAuthDebugSource, /console\.info\(AUTH_LOG_PREFIX, JSON\.stringify\(payload\)\)/)
+  assert.match(mainProcessSource, /log\('constructed'/)
+  assert.match(mainProcessSource, /log\('callback-detected'/)
+  assert.match(mainProcessSource, /log\('teardown:destroy-complete'/)
+  assert.match(mainProcessSource, /global-window:close-after-dispatch/)
+  assert.match(mainProcessSource, /main:window-all-closed:quit-request/)
+  assert.match(workOSAuthSource, /callback:exchange:start/)
+  assert.match(workOSMainSource, /auth-changed:window-send:start/)
+  assert.match(
+    mainProcessSource,
+    /log\('callback-detected', \{\s*navigation: workOSAuthPopupUrlSummary\(rawUrl\)/,
+  )
+})
+
+test('closing the sole OAuth BrowserWindow does not quit while native startup NUX owns the app', () => {
+  assert.match(
+    mainProcessSource,
+    /app\.on\('window-all-closed'[\s\S]{0,500}if \(startupNativeNuxInProgress && !appQuitRequested\) \{[\s\S]{0,300}focusNuxWindow\(\)[\s\S]{0,300}if \(nativeNuxFocused\) return/,
+  )
+  const guardIndex = mainProcessSource.indexOf("main:window-all-closed:native-nux-guard")
+  const quitIndex = mainProcessSource.indexOf("main:window-all-closed:quit-request")
+  assert.ok(guardIndex >= 0 && guardIndex < quitIndex, 'native NUX guard must run before app.quit()')
 })
 
 test('the local auth backend survives detached terminals and stale listeners are restarted', () => {

@@ -30,6 +30,7 @@ export type BrowserShellWorkOSAuthSession = {
 }
 
 export type BrowserShellWorkOSAuthSignInRequest = {
+  debugRequestId?: string
   screenHint?: BrowserShellWorkOSAuthScreenHint
   loginHint?: string
   provider?: BrowserShellWorkOSAuthOAuthProvider

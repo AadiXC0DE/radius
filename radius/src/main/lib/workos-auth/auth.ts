@@ -31,6 +31,7 @@ import type {
   WorkOSAuthSessionTokenResponse,
   WorkOSAuthStoreSchema,
 } from './types'
+import { workOSAuthDebug } from './debug'
 
 export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_REDIRECT_URI }
 export { WORKOS_AUTH_PROTOCOL } from './protocol'
@@ -59,8 +60,6 @@ const BACKEND_BASE_URL = requireConfig(
 const PKCE_TTL_MS = 10 * 60 * 1000
 const TOKEN_REFRESH_BUFFER_MS = 10 * 1000
 const AUTH_HTTP_TIMEOUT_MS = 30_000
-const AUTH_DEBUG_ENABLED = process.env.RADIUS_WORKOS_AUTH_DEBUG === '1'
-const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
 const MAX_PROVIDER_MISMATCH_RETRIES = 1
 
 const workos = createWorkOS({ clientId: CLIENT_ID })
@@ -136,20 +135,60 @@ function isWorkOSAuthStoreSchema(value: unknown): value is WorkOSAuthStoreSchema
 }
 
 async function loadWorkOSAuthStore(): Promise<WorkOSAuthStoreSchema> {
-  return (await workOSAuthStore.load()) ?? emptyWorkOSAuthStore()
+  const startedAt = Date.now()
+  authDebug('store:load:start')
+  try {
+    const store = (await workOSAuthStore.load()) ?? emptyWorkOSAuthStore()
+    authDebug('store:load:complete', {
+      elapsedMs: Date.now() - startedAt,
+      hasSession: Boolean(store.session),
+      hasPkce: Boolean(store.pkce),
+      pkceProvider: store.pkce?.provider,
+      pkceExpiresInMs: store.pkce ? store.pkce.expiresAt - Date.now() : null,
+    })
+    return store
+  } catch (error) {
+    authDebug('store:load:failed', {
+      elapsedMs: Date.now() - startedAt,
+      ...describeAuthError(error),
+    })
+    throw error
+  }
 }
 
 async function updateWorkOSAuthStore(
   updater: (current: WorkOSAuthStoreSchema) => WorkOSAuthStoreSchema,
 ): Promise<WorkOSAuthStoreSchema> {
-  const next = updater(await loadWorkOSAuthStore())
-  await workOSAuthStore.save(next)
-  return next
+  const startedAt = Date.now()
+  authDebug('store:update:start')
+  try {
+    const current = await loadWorkOSAuthStore()
+    const next = updater(current)
+    authDebug('store:update:save-start', {
+      currentHasSession: Boolean(current.session),
+      currentHasPkce: Boolean(current.pkce),
+      nextHasSession: Boolean(next.session),
+      nextHasPkce: Boolean(next.pkce),
+      nextPkceProvider: next.pkce?.provider,
+    })
+    await workOSAuthStore.save(next)
+    authDebug('store:update:complete', {
+      elapsedMs: Date.now() - startedAt,
+      hasSession: Boolean(next.session),
+      hasPkce: Boolean(next.pkce),
+    })
+    return next
+  } catch (error) {
+    authDebug('store:update:failed', {
+      elapsedMs: Date.now() - startedAt,
+      ...describeAuthError(error),
+    })
+    throw error
+  }
 }
 
 function authDebug(event: string, detail: Record<string, unknown> = {}): void {
-  if (!AUTH_DEBUG_ENABLED) return
-  console.info(AUTH_LOG_PREFIX, event, detail)
+  workOSAuthDebug(event, detail)
 }
 
 function redactedTextPreview(text: string): string {
@@ -329,6 +368,11 @@ async function persistTokenResponse(
     throw new Error('Auth response did not include tokens')
   }
 
+  authDebug('session:persist:start', {
+    authenticationMethod: response.authenticationMethod,
+    userId: response.user.id,
+    emailDomain: response.user.email.split('@')[1] || null,
+  })
   const session = createStoredSession(response)
   await updateWorkOSAuthStore((current) => ({
     ...current,
@@ -469,12 +513,18 @@ type WorkOSAuthSignInUrlRequest = BrowserShellWorkOSAuthSignInRequest & {
 }
 
 export async function getSignInUrl(request: WorkOSAuthSignInUrlRequest = {}): Promise<string> {
+  const startedAt = Date.now()
   const { codeVerifier, codeChallenge } = await workos.pkce.generate()
   const state = randomState()
   const provider: BrowserShellWorkOSAuthOAuthProvider = request.provider ?? 'authkit'
   const loginHint = request.loginHint?.trim()
   const screenHint = provider === 'authkit' ? request.screenHint : undefined
 
+  authDebug('authorization-url:pkce-save:start', {
+    provider,
+    hasLoginHint: Boolean(loginHint),
+    providerRetryCount: request.providerRetryCount ?? 0,
+  })
   await updateWorkOSAuthStore((current) => ({
     ...current,
     pkce: {
@@ -486,6 +536,10 @@ export async function getSignInUrl(request: WorkOSAuthSignInUrlRequest = {}): Pr
       providerRetryCount: request.providerRetryCount ?? 0,
     },
   }))
+  authDebug('authorization-url:pkce-save:complete', {
+    provider,
+    elapsedMs: Date.now() - startedAt,
+  })
   authDebug('authorization-url:create', {
     provider,
     clientId: CLIENT_ID,
@@ -530,14 +584,42 @@ function shouldRetryProviderAfterAuthenticationMethodMismatch(
 }
 
 export async function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
+  const startedAt = Date.now()
+  authDebug('callback:start', {
+    hasCode: Boolean(code),
+    codeLength: code.length,
+    hasState: Boolean(state),
+    stateLength: state?.length ?? 0,
+  })
   const { pkce } = await loadWorkOSAuthStore()
-  if (!pkce) throw new Error('No PKCE state found')
+  authDebug('callback:pkce-loaded', {
+    hasPkce: Boolean(pkce),
+    provider: pkce?.provider,
+    expiresInMs: pkce ? pkce.expiresAt - Date.now() : null,
+    providerRetryCount: pkce?.providerRetryCount ?? null,
+  })
+  if (!pkce) {
+    authDebug('callback:rejected', { reason: 'missing-pkce' })
+    throw new Error('No PKCE state found')
+  }
   if (pkce.expiresAt < Date.now()) {
+    authDebug('callback:rejected', {
+      reason: 'expired-pkce',
+      expiredByMs: Date.now() - pkce.expiresAt,
+    })
     await updateWorkOSAuthStore((current) => ({ ...current, pkce: null }))
     throw new Error('PKCE expired')
   }
   const stateValidation = validateWorkOSAuthCallbackState(state, pkce.state)
-  if (!stateValidation.ok) throw new Error(stateValidation.error)
+  if (!stateValidation.ok) {
+    authDebug('callback:rejected', {
+      reason: 'state-mismatch',
+      hasReturnedState: Boolean(state),
+      returnedStateLength: state?.length ?? 0,
+      expectedStateLength: pkce.state.length,
+    })
+    throw new Error(stateValidation.error)
+  }
   authDebug('callback:validated', {
     hasCode: Boolean(code),
     codeLength: code.length,
@@ -546,6 +628,10 @@ export async function handleCallback(code: string, state: string | null): Promis
     pkceExpiresInMs: pkce.expiresAt - Date.now(),
   })
   const expectedAuthenticationMethod = getExpectedAuthenticationMethod(pkce.provider)
+  authDebug('callback:exchange:start', {
+    expectedAuthenticationMethod,
+    elapsedMs: Date.now() - startedAt,
+  })
   const auth = await postAuthJson('exchange', {
     code,
     codeVerifier: pkce.codeVerifier,
@@ -620,10 +706,21 @@ export async function handleCallback(code: string, state: string | null): Promis
       retryExternalUrl,
     )
   }
-  return persistTokenResponse(auth)
+  const session = await persistTokenResponse(auth)
+  authDebug('callback:complete', {
+    elapsedMs: Date.now() - startedAt,
+    authenticated: session.authenticated,
+    hasSessionId: Boolean(session.sessionId),
+  })
+  return session
 }
 
 export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallbackResult> {
+  const startedAt = Date.now()
+  authDebug('callback-url:parse:start', {
+    rawUrlLength: rawUrl.length,
+    isWorkOSCallback: isWorkOSAuthCallbackUrl(rawUrl),
+  })
   const parsed = parseWorkOSAuthCallbackUrl(rawUrl)
   authDebug('callback-url:parsed', {
     ok: parsed.ok,
@@ -631,12 +728,28 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
     hasState: parsed.ok ? Boolean(parsed.state) : false,
     error: parsed.ok ? undefined : parsed.error,
   })
-  if (!parsed.ok) return { success: false, error: parsed.error }
+  if (!parsed.ok) {
+    authDebug('callback-url:complete', {
+      success: false,
+      elapsedMs: Date.now() - startedAt,
+      error: parsed.error,
+    })
+    return { success: false, error: parsed.error }
+  }
 
   try {
-    return { success: true, session: await handleCallback(parsed.code, parsed.state) }
+    const session = await handleCallback(parsed.code, parsed.state)
+    authDebug('callback-url:complete', {
+      success: true,
+      elapsedMs: Date.now() - startedAt,
+      authenticated: session.authenticated,
+    })
+    return { success: true, session }
   } catch (error) {
-    authDebug('callback-url:failed', describeAuthError(error))
+    authDebug('callback-url:failed', {
+      elapsedMs: Date.now() - startedAt,
+      ...describeAuthError(error),
+    })
     if (error instanceof WorkOSAuthProviderMismatchRetryError) {
       return {
         success: false,
