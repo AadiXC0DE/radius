@@ -616,12 +616,11 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /@selector\(selectActiveChatSetupLaneFromSegment:\)[\s\S]*ApplyChatSetupLaneCheckmarks\(selector\)[\s\S]*@"set-harness-active-setup-lane"/,
+    /@selector\(selectActiveChatSetupLaneFromSegment:\)[\s\S]*@"set-harness-active-setup-lane"/,
   )
-  assert.doesNotMatch(NATIVE_CHAT_RENDER_SOURCE, /stringWithFormat:@"%@ ✓"/)
-  assert.match(
+  assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
-    /ApplyChatSetupLaneCheckmarks[\s\S]*checkmarkX = segmentX \+ \(segmentWidth \+ labelWidth\) \/ 2\.0 \+ 4\.0[\s\S]*CAShapeLayer\* checkmarkLayer[\s\S]*addSublayer:checkmarkLayer/,
+    /ApplyChatSetupLaneCheckmarks|kChatSetupLaneCheckmarkLayerKey|stringWithFormat:@"%@ ✓"/,
   )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
