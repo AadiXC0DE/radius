@@ -40,7 +40,10 @@ function descriptorFor(scriptPath: string, provider = 'fake-process'): AgentHarn
 async function writeFakeHarnessScript(
   root: string,
   crash = false,
-  options: { idOnlySettingsExecuteResponse?: boolean } = {},
+  options: {
+    blockSettingsExecuteUntilCanceled?: boolean
+    idOnlySettingsExecuteResponse?: boolean
+  } = {},
 ): Promise<string> {
   await mkdir(root, { recursive: true })
   const scriptPath = join(root, crash ? 'fake-crash-harness.mjs' : 'fake-harness.mjs')
@@ -71,6 +74,10 @@ process.stdin.on('data', (chunk) => {
 function response(id, result) {
   send({ jsonrpc: '2.0', id, result })
 }
+function errorResponse(id, message) {
+  send({ jsonrpc: '2.0', id, error: { code: -32000, message } })
+}
+const pendingSettingsExecute = new Map()
 function handle(message) {
   if (message.method === 'initialize') response(message.id, { ok: true, extensionId: 'fake-process', provider: 'fake-process', protocolVersion: 1 })
   else if (message.method === 'models/list') response(message.id, catalog)
@@ -92,7 +99,21 @@ function handle(message) {
   })
   else if (message.method === 'settings/clear') response(message.id, { ok: true })
   else if (message.method === 'settings/execute') {
-    ${options.idOnlySettingsExecuteResponse ? "send({ jsonrpc: '2.0', id: message.id })" : "response(message.id, { ok: true })"}
+    if (Object.prototype.hasOwnProperty.call(message.params, 'signal')) {
+      errorResponse(message.id, 'settings signal leaked across JSON transport')
+    } else if (!message.params.operationId) {
+      errorResponse(message.id, 'settings operation id missing')
+    } else if (${options.blockSettingsExecuteUntilCanceled === true}) {
+      pendingSettingsExecute.set(message.params.operationId, message.id)
+    } else {
+      ${options.idOnlySettingsExecuteResponse ? "send({ jsonrpc: '2.0', id: message.id })" : "response(message.id, { ok: true })"}
+    }
+  }
+  else if (message.method === 'settings/cancel') {
+    const executeId = pendingSettingsExecute.get(message.params.operationId)
+    pendingSettingsExecute.delete(message.params.operationId)
+    response(message.id, { canceled: executeId !== undefined })
+    if (executeId !== undefined) errorResponse(executeId, 'settings action canceled')
   }
   else if (message.method === 'permission/respond') response(message.id, { handled: true })
   else if (message.method === 'plan/respond') response(message.id, {
@@ -220,6 +241,27 @@ test('external harness settings action resolves id-only responses', async () => 
   const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
 
   await manager.executeSettingsAction({ setupLaneId: 'fake-cli', actionId: 'fake.login' })
+  await manager.shutdown()
+})
+
+test('external harness settings action sends transport-safe cancellation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-harness-process-cancel-'))
+  const scriptPath = await writeFakeHarnessScript(root, false, {
+    blockSettingsExecuteUntilCanceled: true,
+  })
+  const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
+  const controller = new AbortController()
+  const action = manager.executeSettingsAction({
+    setupLaneId: 'fake-cli',
+    actionId: 'fake.login',
+    signal: controller.signal,
+  })
+
+  setTimeout(() => controller.abort(), 25)
+  await assert.rejects(
+    () => action,
+    (error) => error instanceof Error && error.name === 'AbortError',
+  )
   await manager.shutdown()
 })
 

@@ -35,7 +35,7 @@ export interface CodexRuntimeExtensionDependencies {
   getAuthStatus(): Promise<RuntimeAgentAuthStatus>
   getApiKeyAuthStatus?(): Promise<RuntimeAgentAuthStatus | null>
   saveApiKey(apiKey: string): Promise<void>
-  runLogin(): Promise<void>
+  runLogin(signal?: AbortSignal): Promise<void>
   openConfig(target: 'config-file' | 'auth-file' | 'home'): Promise<void>
 }
 
@@ -331,11 +331,11 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
     await saveUserCodexApiKey(apiKey)
     clearCachedDefaultCodexAuthStatus()
   },
-  runLogin: async () => {
+  runLogin: async (signal) => {
     const { runCodexAppServerAccountLogin } = await import('../../../lib/codex/account-login.ts')
     clearCachedDefaultCodexAuthStatus()
     console.info('[codex:settings:login] starting app-server account login')
-    await runCodexAppServerAccountLogin()
+    await runCodexAppServerAccountLogin({ signal })
     clearCachedDefaultCodexAuthStatus()
     console.info('[codex:settings:login] app-server account login completed')
   },
@@ -456,7 +456,7 @@ export function createCodexRuntimeExtension(
     execute: async (input) => {
       switch (input.actionId) {
         case 'codex.login':
-          await dependencies.runLogin()
+          await dependencies.runLogin(input.signal)
           return
         case 'codex.openConfig':
           await dependencies.openConfig('config-file')

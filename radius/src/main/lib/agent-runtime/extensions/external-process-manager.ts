@@ -27,6 +27,7 @@ import type {
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeAgentConversationTitleUpdate,
+  RuntimeAgentSettingsExecuteInput,
   RuntimeAgentTurnSink,
 } from './types.ts'
 import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
@@ -85,6 +86,44 @@ function rpcError(message: string, code = -32000, data?: unknown): Error {
   Reflect.set(error, 'code', code)
   if (data !== undefined) Reflect.set(error, 'data', data)
   return error
+}
+
+function settingsActionAbortError(): Error {
+  const error = new Error('Harness settings action canceled.')
+  error.name = 'AbortError'
+  return error
+}
+
+async function awaitWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  onAbort?: () => void,
+): Promise<T> {
+  if (!signal) return await promise
+  if (signal.aborted) {
+    onAbort?.()
+    throw settingsActionAbortError()
+  }
+
+  return await new Promise<T>((resolve, reject) => {
+    let settled = false
+    const finish = (callback: () => void) => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', handleAbort)
+      callback()
+    }
+    const handleAbort = () => {
+      onAbort?.()
+      finish(() => reject(settingsActionAbortError()))
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+    promise.then(
+      (result) => finish(() => resolve(result)),
+      (error) => finish(() => reject(error)),
+    )
+    if (signal.aborted) handleAbort()
+  })
 }
 
 function logHarnessTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
@@ -189,6 +228,7 @@ export class ExternalAgentHarnessProcessManager {
   private child: ChildProcessWithoutNullStreams | null = null
   private stdoutBuffer = ''
   private nextRpcId = 1
+  private nextSettingsOperationId = 1
   private initializePromise: Promise<void> | null = null
   private restartAfter = 0
   private readonly pendingRpc = new Map<string | number, PendingRpcRequest>()
@@ -235,10 +275,21 @@ export class ExternalAgentHarnessProcessManager {
   }
 
   async executeSettingsAction(
-    input: AgentHarnessProcessRequestParamsByMethod['settings/execute'],
+    input: RuntimeAgentSettingsExecuteInput,
   ): Promise<AgentHarnessProcessSettingsExecuteResult> {
-    await this.initialize()
-    return await this.request<AgentHarnessProcessSettingsExecuteResult>('settings/execute', input)
+    const { signal, actionId, setupLaneId } = input
+    await awaitWithAbort(this.initialize(), signal)
+    if (signal?.aborted) throw settingsActionAbortError()
+
+    const operationId = `settings-${this.nextSettingsOperationId++}`
+    const execute = this.request<AgentHarnessProcessSettingsExecuteResult>('settings/execute', {
+      operationId,
+      actionId,
+      setupLaneId,
+    })
+    return await awaitWithAbort(execute, signal, () => {
+      void this.request('settings/cancel', { operationId }).catch(() => {})
+    })
   }
 
   async startTurn(

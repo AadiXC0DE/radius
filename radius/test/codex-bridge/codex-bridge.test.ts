@@ -476,6 +476,7 @@ test('codex extension relays permission and question replies into its own proces
 test('codex runtime extension owns settings status, actions, and API key submit semantics', async () => {
   const savedApiKeys: string[] = []
   const executedActions: string[] = []
+  const loginSignals: Array<AbortSignal | undefined> = []
   const extension = createCodexRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},
@@ -491,8 +492,9 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     saveApiKey: async (apiKey) => {
       savedApiKeys.push(apiKey)
     },
-    runLogin: async () => {
+    runLogin: async (signal) => {
       executedActions.push('codex.login')
+      loginSignals.push(signal)
     },
     openConfig: async (target) => {
       executedActions.push(`open:${target}`)
@@ -537,7 +539,12 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     },
     /Codex only supports API key submission from the API key setup lane\./,
   )
-  await settings.execute!({ actionId: 'codex.login', setupLaneId: 'codex-cli' })
+  const loginController = new AbortController()
+  await settings.execute!({
+    actionId: 'codex.login',
+    setupLaneId: 'codex-cli',
+    signal: loginController.signal,
+  })
   await settings.execute!({ actionId: 'codex.openConfig' })
   await settings.execute!({ actionId: 'codex.openAuth' })
   await settings.execute!({ actionId: 'codex.openHome' })
@@ -547,6 +554,7 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     'open:auth-file',
     'open:home',
   ])
+  assert.deepEqual(loginSignals, [loginController.signal])
 
   await auth.saveApiKey({
     setupLaneId: 'codex-api-key',
@@ -565,6 +573,7 @@ test('codex login uses app-server browser OAuth without opening a Terminal comma
   assert.match(accountLoginSource, /openUrlInDefaultBrowser/)
   assert.match(accountLoginSource, /account\/login\/completed/)
   assert.match(accountLoginSource, /account\/login\/cancel/)
+  assert.match(accountLoginSource, /signal\?: AbortSignal/)
   assert.doesNotMatch(source, /runHiddenCliLogin/)
   assert.doesNotMatch(source, /Run Codex Login\.command/)
   assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)

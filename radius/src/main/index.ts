@@ -805,6 +805,7 @@ import { installPDFJSBackend } from '@main/lib/content-fetch/pdf/pdfjs-backend'
 import { installTesseractOCRBackend } from '@main/lib/content-fetch/pdf/tesseract-ocr-backend'
 import { installContentFetchCachePersistence } from '@main/lib/content-fetch/cache-bootstrap'
 import {
+  cancelAgentAuth,
   emitAgentAuthChanged,
   getAgentAuthStatuses,
   onAgentAuthChanged,
@@ -856,6 +857,7 @@ import {
   type NativeNuxAction,
   type NativeNuxHarnessAuthOption,
   type NativeNuxHarnessAgentId,
+  type NativeNuxSubscriptionProvider,
   type NativeNuxWindowData,
 } from '@main/features/settings/native-settings-bridge'
 import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
@@ -2784,6 +2786,10 @@ async function showNativeNuxProviderConnectionError(
 let nativeNuxImportInFlight = false
 let nativeNuxAuthInFlight = false
 let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId | null = null
+let nativeNuxPendingHarnessLogin: {
+  providerId: NativeNuxSubscriptionProvider
+  controller: AbortController
+} | null = null
 let nativeNuxPendingEmailVerification: {
   pendingAuthenticationToken: string
   email: string
@@ -3091,10 +3097,19 @@ async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { t
 function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
   const harnessSetup = nativeNuxHarnessSetupForProvider(action.provider)
   if (harnessSetup?.actionId) {
+    nativeNuxPendingHarnessLogin?.controller.abort()
+    const pendingLogin = {
+      providerId: action.provider,
+      controller: new AbortController(),
+    }
+    nativeNuxPendingHarnessLogin = pendingLogin
     void executeRuntimeManagedAgentSettingsAction(harnessSetup.provider, {
       setupLaneId: harnessSetup.setupLaneId,
       actionId: harnessSetup.actionId,
+      signal: pendingLogin.controller.signal,
     }).then((result) => {
+      if (nativeNuxPendingHarnessLogin !== pendingLogin || pendingLogin.controller.signal.aborted) return
+      nativeNuxPendingHarnessLogin = null
       console.info('[browser-shell:nux] harness login launched', {
         nuxProviderId: harnessSetup.nuxProviderId,
         provider: harnessSetup.provider,
@@ -3107,6 +3122,8 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
       cacheNativeNuxHarnessModelCatalog(result?.modelCatalog)
       finishNativeNuxProviderConnection(harnessSetup.nuxProviderId)
     }).catch((error) => {
+      if (nativeNuxPendingHarnessLogin !== pendingLogin || pendingLogin.controller.signal.aborted) return
+      nativeNuxPendingHarnessLogin = null
       void showNativeNuxProviderConnectionError(
         harnessSetup.nuxProviderId,
         error instanceof Error ? error.message : String(error),
@@ -3134,28 +3151,42 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
       if (updated) bridge.focusNuxWindow()
     },
   }).then((result) => {
+    if (nativeNuxPendingSubscriptionProvider !== providerId) return
     if (result.ok) {
-      if (nativeNuxPendingSubscriptionProvider === providerId) {
-        nativeNuxPendingSubscriptionProvider = null
-        finishNativeNuxProviderConnection(providerId)
-      }
+      nativeNuxPendingSubscriptionProvider = null
+      finishNativeNuxProviderConnection(providerId)
       return
     }
-    if (nativeNuxPendingSubscriptionProvider === providerId) {
-      nativeNuxPendingSubscriptionProvider = null
-    }
+    nativeNuxPendingSubscriptionProvider = null
     if (!result.canceled) {
       void showNativeNuxProviderConnectionError(providerId, result.message)
     }
   }).catch((error) => {
-    if (nativeNuxPendingSubscriptionProvider === providerId) {
-      nativeNuxPendingSubscriptionProvider = null
-    }
+    if (nativeNuxPendingSubscriptionProvider !== providerId) return
+    nativeNuxPendingSubscriptionProvider = null
     void showNativeNuxProviderConnectionError(
       providerId,
       error instanceof Error ? error.message : String(error),
     )
   })
+}
+
+function handleNativeNuxSubscriptionCancel(
+  action: Extract<NativeNuxAction, { type: 'cancel-subscription-connect' }>,
+): void {
+  const pendingHarnessLogin = nativeNuxPendingHarnessLogin
+  if (pendingHarnessLogin?.providerId === action.provider) {
+    nativeNuxPendingHarnessLogin = null
+    pendingHarnessLogin.controller.abort()
+    console.info('[browser-shell:nux] canceled harness login', { providerId: action.provider })
+    return
+  }
+
+  const providerId = action.provider as PiInferenceProviderId
+  if (nativeNuxPendingSubscriptionProvider !== providerId) return
+  nativeNuxPendingSubscriptionProvider = null
+  cancelAgentAuth(providerId)
+  console.info('[browser-shell:nux] canceled provider login', { providerId })
 }
 
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
@@ -3237,6 +3268,11 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     return
   }
 
+  if (action.type === 'cancel-subscription-connect') {
+    handleNativeNuxSubscriptionCancel(action)
+    return
+  }
+
   if (action.type === 'connect-api-key') {
     await handleNativeNuxApiKeyConnect(action)
     return
@@ -3281,6 +3317,12 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'close') {
+    nativeNuxPendingHarnessLogin?.controller.abort()
+    nativeNuxPendingHarnessLogin = null
+    if (nativeNuxPendingSubscriptionProvider) {
+      cancelAgentAuth(nativeNuxPendingSubscriptionProvider)
+      nativeNuxPendingSubscriptionProvider = null
+    }
     bridge.closeNuxWindow()
   }
 }

@@ -144,6 +144,7 @@ export interface RuntimeAgentSettingsClearInput {
 export interface RuntimeAgentSettingsExecuteInput {
   actionId: string
   setupLaneId?: string
+  signal?: AbortSignal
 }
 
 export type RuntimeAgentSettingsStatus = RuntimeAgentAuthStatus

@@ -311,6 +311,7 @@ test('bundled config.toml parses with both native setup lanes', () => {
 test('extension owns settings status, API key submit, and native actions', async () => {
   const savedApiKeys: string[] = []
   const executedActions: string[] = []
+  const loginSignals: Array<AbortSignal | undefined> = []
   const extension = createClaudeCodeRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},
@@ -329,8 +330,9 @@ test('extension owns settings status, API key submit, and native actions', async
     saveApiKey: async (apiKey) => {
       savedApiKeys.push(apiKey)
     },
-    runLogin: async () => {
+    runLogin: async (signal) => {
       executedActions.push('login')
+      loginSignals.push(signal)
     },
     openConfig: async (target) => {
       executedActions.push(`open:${target}`)
@@ -356,9 +358,15 @@ test('extension owns settings status, API key submit, and native actions', async
   })
   assert.deepEqual(savedApiKeys, ['sk-ant-settings'])
 
-  await settings.execute!({ actionId: 'claude.login', setupLaneId: 'claude-oauth' })
+  const loginController = new AbortController()
+  await settings.execute!({
+    actionId: 'claude.login',
+    setupLaneId: 'claude-oauth',
+    signal: loginController.signal,
+  })
   await settings.execute!({ actionId: 'claude.openSettings' })
   assert.deepEqual(executedActions, ['login', 'open:settings-file'])
+  assert.deepEqual(loginSignals, [loginController.signal])
 })
 
 test('Claude login runs hidden without opening a Terminal command file', async () => {
@@ -368,6 +376,7 @@ test('Claude login runs hidden without opening a Terminal command file', async (
   assert.match(source, /command: claudePath/)
   assert.match(source, /args: \['auth', 'login'\]/)
   assert.match(source, /CLAUDE_CONFIG_DIR: getUserClaudeCodeHome\(\)/)
+  assert.match(source, /signal,/)
   assert.doesNotMatch(source, /Run Claude Login\.command/)
   assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)
   assert.doesNotMatch(source, /writeFile\(scriptPath/)

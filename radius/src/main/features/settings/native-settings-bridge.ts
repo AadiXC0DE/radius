@@ -122,6 +122,7 @@ export type NativeNuxAction =
   | { type: 'auth-oauth'; mode: 'signup' | 'signin'; provider: 'GoogleOAuth' | 'GitHubOAuth'; email?: string }
   | { type: 'start-import' }
   | { type: 'connect-subscription'; provider: NativeNuxSubscriptionProvider }
+  | { type: 'cancel-subscription-connect'; provider: NativeNuxSubscriptionProvider }
   | { type: 'connect-api-key'; provider: NativeNuxApiKeyProvider; apiKey: string }
   | { type: 'open-device-code-url'; url: string }
   | { type: 'set-content-blocking'; enabled: boolean }
@@ -443,6 +444,15 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
       if (!provider) return { type: 'close' }
       return {
         type: 'connect-subscription',
+        provider,
+      }
+    }
+
+    if (parsed.type === 'cancel-subscription-connect') {
+      const provider = nativeNuxSubscriptionProvider(parsed.provider)
+      if (!provider) return { type: 'close' }
+      return {
+        type: 'cancel-subscription-connect',
         provider,
       }
     }

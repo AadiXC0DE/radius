@@ -20,6 +20,7 @@ export interface RunCodexAppServerAccountLoginOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
   timeoutMs?: number
+  signal?: AbortSignal
   clientFactory?: (options: CodexAppServerClientOptions) => CodexLoginClient
   openExternal?: (url: string) => Promise<void> | void
 }
@@ -27,6 +28,43 @@ export interface RunCodexAppServerAccountLoginOptions {
 interface CodexLoginStartResponse {
   loginId: string
   authUrl: string
+}
+
+function createCodexLoginAbortError(): Error {
+  const error = new Error('Codex login canceled.')
+  error.name = 'AbortError'
+  return error
+}
+
+function throwIfCodexLoginAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw createCodexLoginAbortError()
+}
+
+async function awaitCodexLoginStep<T>(
+  step: () => Promise<T> | T,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  throwIfCodexLoginAborted(signal)
+  if (!signal) return await step()
+
+  return await new Promise<T>((resolve, reject) => {
+    let settled = false
+    const finish = (callback: () => void) => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      callback()
+    }
+    const onAbort = () => {
+      finish(() => reject(createCodexLoginAbortError()))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    Promise.resolve().then(step).then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    )
+    if (signal.aborted) onAbort()
+  })
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -126,7 +164,10 @@ export async function runCodexAppServerAccountLogin(
   options: RunCodexAppServerAccountLoginOptions = {},
 ): Promise<void> {
   const cwd = options.cwd ?? homedir()
-  const env = await resolveCodexAppServerEnv({ cwd, env: options.env })
+  const env = await awaitCodexLoginStep(
+    () => resolveCodexAppServerEnv({ cwd, env: options.env }),
+    options.signal,
+  )
   const client = options.clientFactory?.({ cwd, env }) ?? new CodexAppServerClient({ cwd, env })
   const timeoutMs = options.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS
   let loginId: string | null = null
@@ -134,18 +175,23 @@ export async function runCodexAppServerAccountLogin(
   let completion: LoginCompletionWaiter | null = null
 
   try {
-    await client.initialize()
-    const login = parseLoginStartResponse(await client.request('account/login/start', {
-      type: 'chatgpt',
-    }))
+    await awaitCodexLoginStep(() => client.initialize(), options.signal)
+    const login = parseLoginStartResponse(await awaitCodexLoginStep(
+      () => client.request('account/login/start', { type: 'chatgpt' }),
+      options.signal,
+    ))
     loginId = login.loginId
-    completion = createLoginCompletionWaiter(client, login.loginId, timeoutMs)
+    const completionWaiter = createLoginCompletionWaiter(client, login.loginId, timeoutMs)
+    completion = completionWaiter
     console.info('[codex:settings:login] app-server account login started', {
       loginId: login.loginId,
       authUrlHost: new URL(login.authUrl).host,
     })
-    await (options.openExternal ?? openUrlInDefaultBrowser)(login.authUrl)
-    await completion.promise
+    await awaitCodexLoginStep(
+      () => (options.openExternal ?? openUrlInDefaultBrowser)(login.authUrl),
+      options.signal,
+    )
+    await awaitCodexLoginStep(() => completionWaiter.promise, options.signal)
     completed = true
   } catch (error) {
     completion?.cancel()

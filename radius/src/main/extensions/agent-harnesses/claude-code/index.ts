@@ -31,7 +31,7 @@ export interface ClaudeCodeRuntimeExtensionDependencies {
   steerTurn(input: RuntimeAgentTurnSteerInput): Promise<void> | void
   getAuthStatus(): Promise<ClaudeCodeUserConfigStatus>
   saveApiKey(apiKey: string): Promise<void>
-  runLogin(): Promise<void>
+  runLogin(signal?: AbortSignal): Promise<void>
   openConfig(target: 'settings-file' | 'auth-file' | 'home'): Promise<void>
   resumeBillsAgainstUsageLimits(): Promise<boolean>
 }
@@ -134,7 +134,7 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     const { saveUserClaudeCodeApiKey } = await import('../../../lib/claude-code/user-config.ts')
     await saveUserClaudeCodeApiKey(apiKey)
   },
-  runLogin: async () => {
+  runLogin: async (signal) => {
     const { ensureClaudeCodeExecutable } = await import('../../../lib/claude-code/binary.ts')
     const { getUserClaudeCodeHome } = await import('../../../lib/claude-code/user-config.ts')
     const claudePath = await ensureClaudeCodeExecutable()
@@ -146,6 +146,7 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
       env: {
         CLAUDE_CONFIG_DIR: getUserClaudeCodeHome(),
       },
+      signal,
     })
   },
   openConfig: async (target) => {
@@ -254,7 +255,7 @@ export function createClaudeCodeRuntimeExtension(
     execute: async (input) => {
       switch (input.actionId) {
         case 'claude.login':
-          await dependencies.runLogin()
+          await dependencies.runLogin(input.signal)
           return
         case 'claude.openSettings':
           await dependencies.openConfig('settings-file')

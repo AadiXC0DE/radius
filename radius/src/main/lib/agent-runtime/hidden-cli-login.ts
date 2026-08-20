@@ -13,6 +13,13 @@ type HiddenCliLoginOptions = {
   timeoutMs?: number
   isComplete?: () => boolean | Promise<boolean>
   completionPollIntervalMs?: number
+  signal?: AbortSignal
+}
+
+function createLoginAbortError(label: string): Error {
+  const error = new Error(`${label} login canceled.`)
+  error.name = 'AbortError'
+  return error
 }
 
 function processEnvWithOverrides(
@@ -61,7 +68,9 @@ function errorDetail(outputTail: string): string {
 }
 
 export async function runHiddenCliLogin(options: HiddenCliLoginOptions): Promise<void> {
+  if (options.signal?.aborted) throw createLoginAbortError(options.label)
   const { spawn } = await import('node-pty')
+  if (options.signal?.aborted) throw createLoginAbortError(options.label)
   const timeoutMs = options.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS
   const cwd = options.cwd?.trim() || homedir()
   const env = processEnvWithOverrides(options.env)
@@ -83,12 +92,14 @@ export async function runHiddenCliLogin(options: HiddenCliLoginOptions): Promise
     let completionPoll: NodeJS.Timeout | null = null
     let dataDisposable: { dispose(): void } | null = null
     let exitDisposable: { dispose(): void } | null = null
+    let abortHandler: (() => void) | null = null
 
     const cleanup = () => {
       dataDisposable?.dispose()
       exitDisposable?.dispose()
       if (timeout) clearTimeout(timeout)
       if (completionPoll) clearInterval(completionPoll)
+      if (abortHandler) options.signal?.removeEventListener('abort', abortHandler)
     }
     const finish = (callback: () => void) => {
       if (settled) return
@@ -171,6 +182,17 @@ export async function runHiddenCliLogin(options: HiddenCliLoginOptions): Promise
     if (options.isComplete) {
       completionPoll = setInterval(checkCompletion, options.completionPollIntervalMs ?? 1000)
       checkCompletion()
+    }
+    abortHandler = () => {
+      finish(() => {
+        killChildIfRunning()
+        reject(createLoginAbortError(options.label))
+      })
+    }
+    options.signal?.addEventListener('abort', abortHandler, { once: true })
+    if (options.signal?.aborted) {
+      abortHandler()
+      return
     }
     timeout = setTimeout(() => {
       finish(() => {

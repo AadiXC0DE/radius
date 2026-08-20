@@ -546,12 +546,15 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(authMethodSource, /NSMakeRect\(28\.0, 31\.0, modalWidth - 56\.0, 26\.0\)/)
   assert.match(authMethodSource, /body\.frame = NSMakeRect\(28\.0, 60\.0, modalWidth - 56\.0, 38\.0\)/)
   assert.match(nativeBridge, /- \(void\)showAuthMethodModalForSelectedProvider \{[\s\S]*?self\.selectedApiKeyProvider = apiKeyProvider[\s\S]*?RadiusNuxAgentUsesApiKeyOnly\(agent\)[\s\S]*?\[self showApiKeyModalForSelectedProvider\][\s\S]*?@"Sign in"[\s\S]*?@selector\(chooseSelectedAgentAccountAuth:\)[\s\S]*?authDividerLineWithFrame[\s\S]*?@"OR"[\s\S]*?authTextFieldWithFrame:NSMakeRect\(28\.0, 204\.0, modalWidth - 56\.0, 56\.0\)[\s\S]*?@selector\(submitApiKeyModal:\)/)
-  assert.match(nativeBridge, /- \(void\)setAgentAccountLoginBusy:\(BOOL\)busy \{[\s\S]*?@"Opening browser\.\.\."[\s\S]*?self\.apiKeyField\.enabled = !busy[\s\S]*?self\.apiKeyConnectButton\.enabled = !busy/)
+  assert.match(nativeBridge, /- \(void\)setAgentAccountLoginBusy:\(BOOL\)busy \{[\s\S]*?@"Opening browser\.\.\."[\s\S]*?self\.apiKeyField\.enabled = !busy[\s\S]*?self\.apiKeyCancelButton\.enabled = YES[\s\S]*?self\.apiKeyConnectButton\.enabled = !busy[\s\S]*?self\.apiKeyCancelButton\.alphaValue = 1\.0/)
   const chooseAccountAuthSource = nativeBridge.match(
     /- \(void\)chooseSelectedAgentAccountAuth:\(id\)sender \{[\s\S]*?\n\}/,
   )?.[0] ?? ''
   assert.match(chooseAccountAuthSource, /\[self setAgentAccountLoginBusy:YES\][\s\S]*?@"type" : @"connect-subscription"/)
   assert.doesNotMatch(chooseAccountAuthSource, /hideApiKeyModalAnimated/)
+  assert.match(nativeSettingsBridge, /\| \{ type: 'cancel-subscription-connect'; provider: NativeNuxSubscriptionProvider \}/)
+  assert.match(nativeSettingsBridge, /parsed\.type === 'cancel-subscription-connect'[\s\S]*?nativeNuxSubscriptionProvider\(parsed\.provider\)/)
+  assert.match(nativeBridge, /- \(void\)cancelApiKeyModal:\(id\)sender \{[\s\S]*?self\.agentAccountLoginBusy[\s\S]*?@"type" : @"cancel-subscription-connect"[\s\S]*?hideApiKeyModalAnimated:YES/)
   assert.match(nativeBridge, /NSButton\* cancelButton = \[NSButton buttonWithTitle:@"Cancel" target:self action:@selector\(cancelApiKeyModal:\)\][\s\S]*?RadiusNuxStyleSecondaryFilledActionButton\(cancelButton\)[\s\S]*?authButtonWithTitle:@"Connect ↩"[\s\S]*?connectButton\.keyEquivalent = @"\\r"/)
   assert.doesNotMatch(nativeBridge, /authButtonWithTitle:@"Account"/)
   assert.doesNotMatch(nativeBridge, /authButtonWithTitle:@"API Key ↩"/)
@@ -591,8 +594,10 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(main, /function setNativeNuxHarnessActiveSetupLane\(harnessId: string, setupLaneId: string\): void \{[\s\S]*?agentHarnessActiveSetupLanes:[\s\S]*?\[harnessId\]: setupLaneId/)
   assert.match(main, /function focusNativeNuxWindowAfterProviderConnection\(bridge: MacNativeSettingsBridge\): void \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?\}, 250\)/)
   assert.match(main, /let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId \| null = null/)
+  assert.match(main, /let nativeNuxPendingHarnessLogin:[\s\S]*?controller: AbortController/)
   assert.match(main, /async function finishNativeNuxPendingSubscriptionProviderFromAuthChange\(\): Promise<void> \{[\s\S]*?const statuses = await getAgentAuthStatuses\(\)[\s\S]*?statuses\[providerId\]\?\.connected !== true[\s\S]*?nativeNuxPendingSubscriptionProvider = null[\s\S]*?finishNativeNuxProviderConnection\(providerId\)/)
-  assert.match(main, /function handleNativeNuxSubscriptionConnect\([\s\S]*?executeRuntimeManagedAgentSettingsAction\(harnessSetup\.provider,[\s\S]*?setNativeNuxHarnessActiveSetupLane\(harnessSetup\.harnessId, harnessSetup\.setupLaneId\)[\s\S]*?connectNativeSettingsAgent\(action\.provider,[\s\S]*?finishNativeNuxProviderConnection\(providerId\)/)
+  assert.match(main, /function handleNativeNuxSubscriptionConnect\([\s\S]*?new AbortController\(\)[\s\S]*?signal: pendingLogin\.controller\.signal[\s\S]*?nativeNuxPendingHarnessLogin !== pendingLogin[\s\S]*?setNativeNuxHarnessActiveSetupLane\(harnessSetup\.harnessId, harnessSetup\.setupLaneId\)[\s\S]*?connectNativeSettingsAgent\(action\.provider,[\s\S]*?nativeNuxPendingSubscriptionProvider !== providerId[\s\S]*?finishNativeNuxProviderConnection\(providerId\)/)
+  assert.match(main, /function handleNativeNuxSubscriptionCancel\([\s\S]*?nativeNuxPendingHarnessLogin = null[\s\S]*?pendingHarnessLogin\.controller\.abort\(\)[\s\S]*?cancelAgentAuth\(providerId\)/)
   assert.match(main, /onAgentAuthChanged\(\(\) => \{[\s\S]*?finishNativeNuxPendingSubscriptionProviderFromAuthChange\(\)/)
   assert.match(main, /async function handleNativeNuxApiKeyConnect\([\s\S]*?submitRuntimeManagedAgentSettings\(harnessSetup\.provider,[\s\S]*?setNativeNuxHarnessActiveSetupLane\(harnessSetup\.harnessId, harnessSetup\.setupLaneId\)[\s\S]*?savePiProviderApiKey\(action\.provider, action\.apiKey\)[\s\S]*?finishNativeNuxProviderConnection\(action\.provider\)/)
   assert.match(nativeBridge, /- \(BOOL\)focus \{[\s\S]*?RadiusAgentActivateApp\(\)[\s\S]*?\[self\.panel orderFrontRegardless\][\s\S]*?\[self\.panel makeKeyAndOrderFront:nil\]/)

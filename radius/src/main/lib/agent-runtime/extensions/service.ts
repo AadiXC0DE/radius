@@ -540,8 +540,42 @@ export async function executeRuntimeManagedAgentSettingsAction(
   if (!extension.settings?.execute) {
     throw new Error(`Harness ${provider} does not support settings actions.`)
   }
+  if (input.signal?.aborted) {
+    const error = new Error(`Harness ${provider} settings action canceled.`)
+    error.name = 'AbortError'
+    throw error
+  }
   if (input.actionId === 'codex.login' || input.actionId === 'claude.login') {
-    await ensureAgentRuntimeReadyForProvider(provider)
+    const runtimeReady = ensureAgentRuntimeReadyForProvider(provider)
+    if (input.signal) {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false
+        const finish = (callback: () => void) => {
+          if (settled) return
+          settled = true
+          input.signal?.removeEventListener('abort', onAbort)
+          callback()
+        }
+        const onAbort = () => {
+          const error = new Error(`Harness ${provider} settings action canceled.`)
+          error.name = 'AbortError'
+          finish(() => reject(error))
+        }
+        input.signal.addEventListener('abort', onAbort, { once: true })
+        runtimeReady.then(
+          () => finish(() => resolve()),
+          (error) => finish(() => reject(error)),
+        )
+        if (input.signal.aborted) onAbort()
+      })
+    } else {
+      await runtimeReady
+    }
+  }
+  if (input.signal?.aborted) {
+    const error = new Error(`Harness ${provider} settings action canceled.`)
+    error.name = 'AbortError'
+    throw error
   }
   return await extension.settings.execute(input)
 }

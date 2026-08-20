@@ -1628,6 +1628,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSTextField* apiKeyField;
 @property(nonatomic, strong) NSTextField* apiKeyErrorLabel;
 @property(nonatomic, strong) NSButton* accountLoginButton;
+@property(nonatomic, assign) BOOL agentAccountLoginBusy;
 @property(nonatomic, strong) NSButton* apiKeyCancelButton;
 @property(nonatomic, strong) NSButton* apiKeyConnectButton;
 @property(nonatomic, strong) NSView* authFormPane;
@@ -5805,12 +5806,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)setAgentAccountLoginBusy:(BOOL)busy {
+  _agentAccountLoginBusy = busy;
   self.accountLoginButton.enabled = !busy;
   self.accountLoginButton.title = busy ? @"Opening browser..." : @"Sign in";
   self.apiKeyField.enabled = !busy;
-  self.apiKeyCancelButton.enabled = !busy;
+  self.apiKeyCancelButton.enabled = YES;
   self.apiKeyConnectButton.enabled = !busy;
-  self.apiKeyCancelButton.alphaValue = busy ? 0.42 : 1.0;
+  self.apiKeyCancelButton.alphaValue = 1.0;
   self.apiKeyConnectButton.alphaValue = busy ? 0.42 : 1.0;
 }
 
@@ -5947,6 +5949,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
   self.apiKeyConnectButton = connectButton;
+  [self setAgentAccountLoginBusy:NO];
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
@@ -5968,6 +5971,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (provider.length == 0) return;
   [self.apiKeyOverlay removeFromSuperview];
   self.accountLoginButton = nil;
+  self.agentAccountLoginBusy = NO;
 
   NSView* parentView = self.currentSceneContainer ?: self.sceneView;
   if (!parentView) return;
@@ -6081,6 +6085,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       self.apiKeyField = nil;
       self.apiKeyErrorLabel = nil;
       self.accountLoginButton = nil;
+      self.agentAccountLoginBusy = NO;
       self.apiKeyCancelButton = nil;
       self.apiKeyConnectButton = nil;
     }
@@ -6102,6 +6107,16 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)cancelApiKeyModal:(id)sender {
   (void)sender;
+  if (self.agentAccountLoginBusy) {
+    NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.selectedSubscriptionProvider);
+    [self setAgentAccountLoginBusy:NO];
+    if (accountProvider.length > 0) {
+      EmitNuxActionPayload(@{
+        @"type" : @"cancel-subscription-connect",
+        @"provider" : accountProvider,
+      });
+    }
+  }
   [self hideApiKeyModalAnimated:YES];
 }
 

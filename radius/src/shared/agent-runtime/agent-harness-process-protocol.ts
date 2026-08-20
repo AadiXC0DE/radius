@@ -103,8 +103,17 @@ export type AgentHarnessProcessSettingsClearParams = {
 }
 
 export type AgentHarnessProcessSettingsExecuteParams = {
+  operationId: string
   actionId: string
   setupLaneId?: string
+}
+
+export type AgentHarnessProcessSettingsCancelParams = {
+  operationId: string
+}
+
+export type AgentHarnessProcessSettingsCancelResult = {
+  canceled: boolean
 }
 
 export type AgentHarnessProcessRequestMethod =
@@ -114,6 +123,7 @@ export type AgentHarnessProcessRequestMethod =
   | 'settings/submit'
   | 'settings/clear'
   | 'settings/execute'
+  | 'settings/cancel'
   | 'turn/start'
   | 'turn/steer'
   | 'turn/abort'
@@ -128,6 +138,7 @@ export type AgentHarnessProcessRequestParamsByMethod = {
   'settings/submit': AgentHarnessProcessSettingsSubmitParams
   'settings/clear': AgentHarnessProcessSettingsClearParams
   'settings/execute': AgentHarnessProcessSettingsExecuteParams
+  'settings/cancel': AgentHarnessProcessSettingsCancelParams
   'turn/start': AgentHarnessProcessTurnStartParams
   'turn/steer': AgentHarnessProcessTurnSteerParams
   'turn/abort': AgentHarnessProcessTurnAbortParams

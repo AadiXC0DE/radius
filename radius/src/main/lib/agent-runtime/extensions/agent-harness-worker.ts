@@ -14,6 +14,8 @@ import type {
   AgentHarnessProcessRequestMethod,
   AgentHarnessProcessRequestParamsByMethod,
   AgentHarnessProcessResponse,
+  AgentHarnessProcessSettingsCancelParams,
+  AgentHarnessProcessSettingsCancelResult,
   AgentHarnessProcessSettingsClearParams,
   AgentHarnessProcessSettingsExecuteParams,
   AgentHarnessProcessSettingsStatusParams,
@@ -54,6 +56,7 @@ function parseArgs(argv: readonly string[]): WorkerArgs {
 
 const workerArgs = parseArgs(process.argv.slice(2))
 const extension = createWorkerExtension(workerArgs)
+const settingsActionControllers = new Map<string, AbortController>()
 
 function createWorkerExtension(args: WorkerArgs): RuntimeManagedAgentExtension {
   if (args.provider === 'codex-bridge' || args.extensionId === 'codex') {
@@ -179,7 +182,30 @@ async function handleSettingsExecute(
   if (!extension.settings?.execute) {
     throw new Error(`Harness ${extension.id} does not support settings actions.`)
   }
-  return await extension.settings.execute(params)
+  const previousController = settingsActionControllers.get(params.operationId)
+  previousController?.abort()
+  const controller = new AbortController()
+  settingsActionControllers.set(params.operationId, controller)
+  try {
+    return await extension.settings.execute({
+      actionId: params.actionId,
+      setupLaneId: params.setupLaneId,
+      signal: controller.signal,
+    })
+  } finally {
+    if (settingsActionControllers.get(params.operationId) === controller) {
+      settingsActionControllers.delete(params.operationId)
+    }
+  }
+}
+
+function handleSettingsCancel(
+  params: AgentHarnessProcessSettingsCancelParams,
+): AgentHarnessProcessSettingsCancelResult {
+  const controller = settingsActionControllers.get(params.operationId)
+  if (!controller) return { canceled: false }
+  controller.abort()
+  return { canceled: true }
 }
 
 function startTurn(params: AgentHarnessProcessTurnStartParams): void {
@@ -328,6 +354,9 @@ async function handleRequest(message: AgentHarnessProcessRequest): Promise<void>
       return
     case 'settings/execute':
       sendResponse(message.id, await handleSettingsExecute(message.params as AgentHarnessProcessSettingsExecuteParams))
+      return
+    case 'settings/cancel':
+      sendResponse(message.id, handleSettingsCancel(message.params as AgentHarnessProcessSettingsCancelParams))
       return
     case 'turn/start':
       startTurn(message.params as AgentHarnessProcessTurnStartParams)
