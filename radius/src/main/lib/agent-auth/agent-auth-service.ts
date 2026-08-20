@@ -35,7 +35,10 @@ export type AgentAuthDeviceCodeInfo = {
   verificationUri: string
 }
 
+export type AgentAuthFlowOwner = 'nux' | 'settings'
+
 export type AgentAuthConnectOptions = {
+  owner?: AgentAuthFlowOwner
   onDeviceCode?: (info: AgentAuthDeviceCodeInfo) => void
   openDeviceCodeInBrowser?: boolean
   suppressInstructionDialog?: boolean
@@ -46,6 +49,7 @@ const listeners = new Set<() => void>()
 let registered = false
 const connectInFlightByProvider = new Map<PiInferenceProviderId, {
   controller: AbortController
+  owners: Set<AgentAuthFlowOwner>
   promise: Promise<AgentAuthResult>
 }>()
 let radiusDialogIcon: NativeImage | null | undefined
@@ -251,10 +255,13 @@ export function connectAgentAuth(
   const providerId = parsePiInferenceProviderId(provider)
   const existing = connectInFlightByProvider.get(providerId)
   if (existing && !existing.controller.signal.aborted) {
+    if (options.owner) existing.owners.add(options.owner)
     return existing.promise
   }
 
   const controller = new AbortController()
+  const owners = new Set<AgentAuthFlowOwner>()
+  if (options.owner) owners.add(options.owner)
   const promise = connectAgentAuthOnce(providerId, controller.signal, options).finally(() => {
     if (connectInFlightByProvider.get(providerId)?.promise === promise) {
       connectInFlightByProvider.delete(providerId)
@@ -262,6 +269,7 @@ export function connectAgentAuth(
   })
   connectInFlightByProvider.set(providerId, {
     controller,
+    owners,
     promise,
   })
   return promise
@@ -269,22 +277,30 @@ export function connectAgentAuth(
 
 export function cancelAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  owner?: AgentAuthFlowOwner,
 ): boolean {
   const providerId = parsePiInferenceProviderId(provider)
   const inFlight = connectInFlightByProvider.get(providerId)
   if (!inFlight) return false
+
+  if (owner) {
+    if (!inFlight.owners.delete(owner)) return false
+    if (inFlight.owners.size > 0) return true
+  }
 
   inFlight.controller.abort()
   connectInFlightByProvider.delete(providerId)
   return true
 }
 
-export function cancelAllAgentAuth(): PiInferenceProviderId[] {
-  const canceledProviders = [...connectInFlightByProvider.keys()]
-  for (const providerId of canceledProviders) {
-    cancelAgentAuth(providerId)
+export function cancelAgentAuthForOwner(owner: AgentAuthFlowOwner): PiInferenceProviderId[] {
+  const releasedProviders: PiInferenceProviderId[] = []
+  for (const providerId of connectInFlightByProvider.keys()) {
+    if (cancelAgentAuth(providerId, owner)) {
+      releasedProviders.push(providerId)
+    }
   }
-  return canceledProviders
+  return releasedProviders
 }
 
 export async function disconnectAgentAuth(

@@ -20,12 +20,13 @@ import {
   setNativeHarnessSetupLaneConnectState,
 } from './native-chat-agent-ui-state'
 import {
-  cancelAllAgentAuth,
   cancelAgentAuth,
+  cancelAgentAuthForOwner,
   connectAgentAuth,
   disconnectAgentAuth,
   emitAgentAuthChanged,
   type AgentAuthConnectOptions,
+  type AgentAuthFlowOwner,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
   signInToWorkOSAuth,
@@ -112,21 +113,48 @@ let profileSettingsHandlers: {
 const SETTINGS_UPDATE_MIN_LOADING_MS = 650
 const SETTINGS_UPDATE_CHECKMARK_MS = 1200
 const PI_CONFIG_REFRESH_DEBOUNCE_MS = 150
+const SETTINGS_AGENT_AUTH_OWNER = 'settings' satisfies AgentAuthFlowOwner
 
 let settingsUpdateRunId = 0
 let settingsWorkOSAuthController: AbortController | null = null
+const settingsAgentAuthFlowVersions = new Map<PiInferenceProviderId, number>()
+const settingsHarnessOAuthFlowVersions = new Map<string, number>()
 const settingsHarnessOAuthFlows = new Map<string, {
   controller: AbortController
   harnessId: string
   setupLaneId?: string
+  version: number
 }>()
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function nextSettingsAgentAuthFlowVersion(providerId: PiInferenceProviderId): number {
+  const version = (settingsAgentAuthFlowVersions.get(providerId) ?? 0) + 1
+  settingsAgentAuthFlowVersions.set(providerId, version)
+  return version
+}
+
+function isCurrentSettingsAgentAuthFlow(
+  providerId: PiInferenceProviderId,
+  version: number | null,
+): boolean {
+  return version === null || settingsAgentAuthFlowVersions.get(providerId) === version
+}
+
 function harnessOAuthFlowKey(harnessId: string, setupLaneId?: string): string {
   return `${harnessId}\0${setupLaneId ?? ''}`
+}
+
+function nextHarnessOAuthFlowVersion(flowKey: string): number {
+  const version = (settingsHarnessOAuthFlowVersions.get(flowKey) ?? 0) + 1
+  settingsHarnessOAuthFlowVersions.set(flowKey, version)
+  return version
+}
+
+function isCurrentHarnessOAuthFlow(flowKey: string, version: number | null): boolean {
+  return version === null || settingsHarnessOAuthFlowVersions.get(flowKey) === version
 }
 
 function isOAuthHarnessSettingsAction(action: NativeSettingsAction): action is Extract<
@@ -154,13 +182,18 @@ function cancelSettingsOAuthSignInFlows(): void {
 
   for (const flow of settingsHarnessOAuthFlows.values()) {
     flow.controller.abort()
+    settingsHarnessOAuthFlowVersions.set(
+      harnessOAuthFlowKey(flow.harnessId, flow.setupLaneId),
+      flow.version + 1,
+    )
     if (flow.setupLaneId) {
       setNativeHarnessSetupLaneConnectState(flow.harnessId, flow.setupLaneId, 'idle')
     }
   }
   settingsHarnessOAuthFlows.clear()
 
-  for (const providerId of cancelAllAgentAuth()) {
+  for (const providerId of cancelAgentAuthForOwner(SETTINGS_AGENT_AUTH_OWNER)) {
+    nextSettingsAgentAuthFlowVersion(providerId)
     setNativeChatAgentConnectState(providerId, 'idle')
   }
 }
@@ -514,12 +547,20 @@ export function connectNativeSettingsAgent(
 ): Promise<NativeSettingsAgentConnectionResult> {
   const providerId = parsePiInferenceProviderId(agent)
   const provider = getPiInferenceProviderDefinition(providerId)
-  setNativeChatAgentConnectState(providerId, 'running')
-  scheduleMacPresenterRefresh()
-  const handled = connectAgentAuth(providerId, options)
+  const owner = options.owner ?? SETTINGS_AGENT_AUTH_OWNER
+  const managesSettingsState = owner === SETTINGS_AGENT_AUTH_OWNER
+  const flowVersion = managesSettingsState ? nextSettingsAgentAuthFlowVersion(providerId) : null
+  if (managesSettingsState) {
+    setNativeChatAgentConnectState(providerId, 'running')
+    scheduleMacPresenterRefresh()
+  }
+  const handled = connectAgentAuth(providerId, { ...options, owner })
     .then((result) => {
-      setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
-      scheduleMacPresenterRefresh()
+      if (!isCurrentSettingsAgentAuthFlow(providerId, flowVersion)) return result
+      if (managesSettingsState) {
+        setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
+        scheduleMacPresenterRefresh()
+      }
       if (result.canceled) return result
       if (!options.suppressResultDialog) {
         const focusedWindow = BrowserWindow.getFocusedWindow()
@@ -530,15 +571,27 @@ export function connectNativeSettingsAgent(
           detail: result.message ?? `Complete the ${provider.label} login in your browser.`,
         }).catch(() => {})
       }
-      setTimeout(() => {
-        setNativeChatAgentConnectState(providerId, 'idle')
-        scheduleMacPresenterRefresh()
-      }, 1500)
+      if (managesSettingsState) {
+        setTimeout(() => {
+          if (!isCurrentSettingsAgentAuthFlow(providerId, flowVersion)) return
+          setNativeChatAgentConnectState(providerId, 'idle')
+          scheduleMacPresenterRefresh()
+        }, 1500)
+      }
       return result
     })
     .catch((error) => {
-      setNativeChatAgentConnectState(providerId, 'idle')
-      scheduleMacPresenterRefresh()
+      if (!isCurrentSettingsAgentAuthFlow(providerId, flowVersion)) {
+        return {
+          ok: false,
+          canceled: true,
+          message: `${provider.label} login canceled.`,
+        }
+      }
+      if (managesSettingsState) {
+        setNativeChatAgentConnectState(providerId, 'idle')
+        scheduleMacPresenterRefresh()
+      }
       const message = error instanceof Error ? error.message : String(error)
       if (!options.suppressResultDialog) {
         const focusedWindow = BrowserWindow.getFocusedWindow()
@@ -712,7 +765,8 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     }
     case 'cancel-agent': {
       const providerId = parsePiInferenceProviderId(action.agent)
-      cancelAgentAuth(providerId)
+      nextSettingsAgentAuthFlowVersion(providerId)
+      cancelAgentAuth(providerId, SETTINGS_AGENT_AUTH_OWNER)
       setNativeChatAgentConnectState(providerId, 'idle')
       scheduleMacPresenterRefresh()
       return
@@ -787,12 +841,15 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'execute-harness-settings-action': {
       const flowKey = harnessOAuthFlowKey(action.harnessId, action.setupLaneId)
       const controller = isOAuthHarnessSettingsAction(action) ? new AbortController() : null
+      let flowVersion: number | null = null
       if (controller) {
+        flowVersion = nextHarnessOAuthFlowVersion(flowKey)
         settingsHarnessOAuthFlows.get(flowKey)?.controller.abort()
         settingsHarnessOAuthFlows.set(flowKey, {
           controller,
           harnessId: action.harnessId,
           setupLaneId: action.setupLaneId,
+          version: flowVersion,
         })
       }
       if (action.setupLaneId) {
@@ -805,11 +862,12 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
           actionId: action.actionId,
           signal: controller?.signal,
         })
-        if (controller?.signal.aborted) return
+        if (controller?.signal.aborted || !isCurrentHarnessOAuthFlow(flowKey, flowVersion)) return
         if (action.setupLaneId) {
           setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'success')
           setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
           setTimeout(() => {
+            if (!isCurrentHarnessOAuthFlow(flowKey, flowVersion)) return
             setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'idle')
             scheduleMacPresenterRefresh()
           }, 1500)
@@ -818,7 +876,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         emitAgentAuthChanged()
         scheduleMacPresenterRefresh()
       } catch (error) {
-        if (action.setupLaneId) {
+        if (action.setupLaneId && isCurrentHarnessOAuthFlow(flowKey, flowVersion)) {
           setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'idle')
           scheduleMacPresenterRefresh()
         }

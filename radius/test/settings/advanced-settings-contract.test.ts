@@ -1266,7 +1266,7 @@ test('native chat provider auth can be cancelled while opening', () => {
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /case 'cancel-agent'[\s\S]*cancelAgentAuth\(providerId\)[\s\S]*setNativeChatAgentConnectState\(providerId, 'idle'\)/,
+    /case 'cancel-agent'[\s\S]*nextSettingsAgentAuthFlowVersion\(providerId\)[\s\S]*cancelAgentAuth\(providerId, SETTINGS_AGENT_AUTH_OWNER\)[\s\S]*setNativeChatAgentConnectState\(providerId, 'idle'\)/,
   )
   assert.match(
     AGENT_AUTH_SOURCE,
@@ -1285,7 +1285,15 @@ test('native chat provider auth can be cancelled while opening', () => {
 test('closing native settings cancels every settings-owned OAuth flow', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*settingsWorkOSAuthController\?\.abort\(\)[\s\S]*settingsHarnessOAuthFlows\.values\(\)[\s\S]*flow\.controller\.abort\(\)[\s\S]*cancelAllAgentAuth\(\)/,
+    /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*settingsWorkOSAuthController\?\.abort\(\)[\s\S]*settingsHarnessOAuthFlows\.values\(\)[\s\S]*flow\.controller\.abort\(\)[\s\S]*cancelAgentAuthForOwner\(SETTINGS_AGENT_AUTH_OWNER\)/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /type AgentAuthFlowOwner = 'nux' \| 'settings'[\s\S]*owners: Set<AgentAuthFlowOwner>[\s\S]*existing\.owners\.add\(options\.owner\)[\s\S]*cancelAgentAuthForOwner/,
+  )
+  assert.match(
+    MAIN_SOURCE,
+    /connectNativeSettingsAgent\(action\.provider, \{[\s\S]*owner: 'nux'[\s\S]*cancelAgentAuth\(providerId, 'nux'\)/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -1298,6 +1306,14 @@ test('closing native settings cancels every settings-owned OAuth flow', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /executeRuntimeManagedAgentSettingsAction\(action\.provider, \{[\s\S]*signal: controller\?\.signal/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /nextHarnessOAuthFlowVersion\(flowKey\)[\s\S]*controller\?\.signal\.aborted \|\| !isCurrentHarnessOAuthFlow\(flowKey, flowVersion\)[\s\S]*action\.setupLaneId && isCurrentHarnessOAuthFlow\(flowKey, flowVersion\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /nextSettingsAgentAuthFlowVersion\(providerId\)[\s\S]*connectAgentAuth\(providerId, \{ \.\.\.options, owner \}\)[\s\S]*!isCurrentSettingsAgentAuthFlow\(providerId, flowVersion\)/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,

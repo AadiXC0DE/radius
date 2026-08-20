@@ -3136,6 +3136,7 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
   const providerId = action.provider as PiInferenceProviderId
   nativeNuxPendingSubscriptionProvider = providerId
   void connectNativeSettingsAgent(action.provider, {
+    owner: 'nux',
     suppressInstructionDialog: true,
     suppressResultDialog: true,
     openDeviceCodeInBrowser: false,
@@ -3185,7 +3186,7 @@ function handleNativeNuxSubscriptionCancel(
   const providerId = action.provider as PiInferenceProviderId
   if (nativeNuxPendingSubscriptionProvider !== providerId) return
   nativeNuxPendingSubscriptionProvider = null
-  cancelAgentAuth(providerId)
+  cancelAgentAuth(providerId, 'nux')
   console.info('[browser-shell:nux] canceled provider login', { providerId })
 }
 
@@ -3320,7 +3321,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     nativeNuxPendingHarnessLogin?.controller.abort()
     nativeNuxPendingHarnessLogin = null
     if (nativeNuxPendingSubscriptionProvider) {
-      cancelAgentAuth(nativeNuxPendingSubscriptionProvider)
+      cancelAgentAuth(nativeNuxPendingSubscriptionProvider, 'nux')
       nativeNuxPendingSubscriptionProvider = null
     }
     bridge.closeNuxWindow()
