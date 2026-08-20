@@ -279,6 +279,14 @@ export function cancelAgentAuth(
   return true
 }
 
+export function cancelAllAgentAuth(): PiInferenceProviderId[] {
+  const canceledProviders = [...connectInFlightByProvider.keys()]
+  for (const providerId of canceledProviders) {
+    cancelAgentAuth(providerId)
+  }
+  return canceledProviders
+}
+
 export async function disconnectAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 ): Promise<void> {

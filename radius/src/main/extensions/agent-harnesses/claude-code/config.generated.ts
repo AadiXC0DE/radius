@@ -8,26 +8,26 @@ description = "Bundled Claude Code (Claude Agent SDK) harness"
 runtimeProvider = "claude-code"
 runtimeLabel = "Bundled Claude Agent SDK"
 permissionsConfigurable = true
-overview = "Radius launches Claude Code with isolated OAuth and API-key profiles, or your explicit Claude Code CLI config."
+overview = "Radius launches Claude Code with isolated OAuth and API-key profiles."
 defaultSetupLane = "claude-oauth"
-advancedSetupLabel = "Claude Code CLI settings"
+advancedSetupLabel = "Active Claude Code settings"
 advancedSetupFile = "settings.json"
-advancedSetupActionId = "claude.openSettings"
-advancedSetupActionLabel = "Open settings.json"
+advancedSetupActionId = "claude.openActiveSettings"
+advancedSetupActionLabel = "Open active settings.json"
 models = ["Opus 4.8", "Fable 5", "Sonnet 5", "Haiku 4.5"]
-settings = ["Isolated Radius Claude profiles", "Optional Claude Code CLI settings", "Plan / Agent mode"]
+settings = ["Isolated Radius Claude profiles", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Claude input"]
 
 [[setupLanes]]
 id = "claude-oauth"
-label = "Claude account"
+label = "Claude Code"
 logo = "claude"
-description = "Use your Claude subscription login (claude login)"
+description = "Use your Claude subscription with Claude Code"
 credentialType = "oauth"
 primaryActionId = "claude.login"
 primaryActionLabel = "Run claude login"
 secondaryActionId = "claude.openIsolatedSettings"
-secondaryActionLabel = "Open isolated settings"
+secondaryActionLabel = "Open settings.json"
 default = true
 
 [[setupLanes]]
@@ -41,17 +41,6 @@ fieldApiKeyType = "secret"
 fieldApiKeyPlaceholder = "Anthropic API key"
 fieldApiKeySaveButtonLabel = "Save"
 secondaryActionId = "claude.openIsolatedSettings"
-secondaryActionLabel = "Open isolated settings"
-
-[[setupLanes]]
-id = "claude-native-config"
-label = "Claude Code CLI"
-logo = "claude"
-description = "Use auth and settings from ~/.claude"
-credentialType = "ambient"
-primaryActionId = "claude.login"
-primaryActionLabel = "Run claude login"
-secondaryActionId = "claude.openSettings"
 secondaryActionLabel = "Open settings.json"
 `
 export const agentHarnessSettingsConfigSourceLabel = "src/main/extensions/agent-harnesses/claude-code/config.toml"

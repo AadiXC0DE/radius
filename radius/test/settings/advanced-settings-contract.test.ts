@@ -552,7 +552,7 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const advancedSetup = buildNativeAdvancedSetupSnapshot\(config, config\.advancedSetup\)/,
+    /const advancedSetup = buildNativeAdvancedSetupSnapshot\([\s\S]*config,[\s\S]*config\.advancedSetup,[\s\S]*activeLane\?\.id,[\s\S]*\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -616,7 +616,12 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /active \? \[NSString stringWithFormat:@"%@ ✓"[\s\S]*@selector\(selectActiveChatSetupLaneFromSegment:\)[\s\S]*@"set-harness-active-setup-lane"/,
+    /@selector\(selectActiveChatSetupLaneFromSegment:\)[\s\S]*ApplyChatSetupLaneCheckmarks\(selector\)[\s\S]*@"set-harness-active-setup-lane"/,
+  )
+  assert.doesNotMatch(NATIVE_CHAT_RENDER_SOURCE, /stringWithFormat:@"%@ ✓"/)
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ApplyChatSetupLaneCheckmarks[\s\S]*checkmarkX = segmentX \+ \(segmentWidth \+ labelWidth\) \/ 2\.0 \+ 4\.0[\s\S]*CAShapeLayer\* checkmarkLayer[\s\S]*addSublayer:checkmarkLayer/,
   )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -712,7 +717,11 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /advancedSetupActionId = "codex\.openConfig"/,
+    /advancedSetupActionId = "codex\.openActiveConfig"/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /function buildNativeAdvancedSetupSnapshot\([\s\S]*activeSetupLaneId\?: string[\s\S]*setupLaneId: activeSetupLaneId[\s\S]*buildNativeAdvancedSetupSnapshot\([\s\S]*activeLane\?\.id/,
   )
 })
 
@@ -1152,7 +1161,7 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /advancedSetupActionId = "codex\.openConfig"/,
+    /advancedSetupActionId = "codex\.openActiveConfig"/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -1270,6 +1279,29 @@ test('native chat provider auth can be cancelled while opening', () => {
   assert.match(
     PI_AUTH_SOURCE,
     /signal\?: AbortSignal[\s\S]*createPiOAuthAbortError[\s\S]*server\.cancelWait\(\)/,
+  )
+})
+
+test('closing native settings cancels every settings-owned OAuth flow', () => {
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*settingsWorkOSAuthController\?\.abort\(\)[\s\S]*settingsHarnessOAuthFlows\.values\(\)[\s\S]*flow\.controller\.abort\(\)[\s\S]*cancelAllAgentAuth\(\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /onClose: \(\) => \{[\s\S]*cancelSettingsOAuthSignInFlows\(\)[\s\S]*macPresenter = null/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /signInToWorkOSAuth\([\s\S]*signal: controller\.signal[\s\S]*surface: 'settings'/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /executeRuntimeManagedAgentSettingsAction\(action\.provider, \{[\s\S]*signal: controller\?\.signal/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /export function closeSettingsWindow\(\)[\s\S]*cancelSettingsOAuthSignInFlows\(\)[\s\S]*getMacPresenter\(\)\.close\(\)/,
   )
 })
 

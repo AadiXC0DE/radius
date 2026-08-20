@@ -549,12 +549,14 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     signal: loginController.signal,
   })
   await settings.execute!({ actionId: 'codex.openConfig' })
+  await settings.execute!({ actionId: 'codex.openActiveConfig', setupLaneId: 'codex-cli' })
   await settings.execute!({ actionId: 'codex.openIsolatedConfig', setupLaneId: 'codex-api-key' })
   await settings.execute!({ actionId: 'codex.openAuth', setupLaneId: 'codex-cli' })
   await settings.execute!({ actionId: 'codex.openHome', setupLaneId: 'codex-native-config' })
   assert.deepEqual(executedActions, [
     'codex.login:codex-cli',
     'open:config-file:codex-native-config',
+    'open:config-file:codex-cli',
     'open:config-file:codex-api-key',
     'open:auth-file:codex-cli',
     'open:home:codex-native-config',

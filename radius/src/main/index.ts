@@ -4066,6 +4066,7 @@ function openWorkOSAuthPagePopup(
         sourceWindow.removeListener('focus', onSourceWindowFocus)
         sourceWindow.removeListener('blur', onSourceWindowBlur)
       }
+      options.signal?.removeEventListener('abort', onAbort)
       log('cleanup-listeners:complete', {
         popupWindowId,
         windows: workOSAuthPopupWindowSnapshot(),
@@ -4133,6 +4134,8 @@ function openWorkOSAuthPagePopup(
       log('teardown:already-destroyed', { windows: workOSAuthPopupWindowSnapshot() })
       resolveAfterTeardown()
     }
+
+    const onAbort = () => settle({ type: 'canceled' })
 
     const completeFromUrl = (
       rawUrl: string,
@@ -4211,6 +4214,11 @@ function openWorkOSAuthPagePopup(
     }
 
     popupWindow.setMenuBarVisibility(false)
+    options.signal?.addEventListener('abort', onAbort, { once: true })
+    if (options.signal?.aborted) {
+      onAbort()
+      return
+    }
     popupWindow.webContents.setWindowOpenHandler(({ url }) => {
       log('window-open-request', {
         navigation: workOSAuthPopupUrlSummary(url),

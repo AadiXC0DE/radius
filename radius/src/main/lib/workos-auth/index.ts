@@ -48,6 +48,7 @@ export type WorkOSAuthWindowResult =
 
 export type WorkOSAuthWindowOptions = WorkOSAuthDebugContext & {
   focusSourceWindowOnClose?: boolean
+  signal?: AbortSignal
 }
 
 type WorkOSAuthRuntime = {
@@ -64,6 +65,7 @@ type WorkOSAuthCallbackOptions = {
 
 type WorkOSAuthSignInOptions = {
   focusFirstWindowOnCallback?: boolean
+  signal?: AbortSignal
   surface?: WorkOSAuthDebugContext['surface']
 }
 
@@ -270,6 +272,7 @@ async function openWorkOSAuthorizationUrl(
   url: string,
   options: WorkOSAuthSignInOptions = {},
 ): Promise<WorkOSAuthAuthorizationLaunchResult> {
+  if (options.signal?.aborted) return { type: 'canceled' }
   if (runtime.openAuthWindow) {
     const context = getWorkOSAuthDebugContext()
     authDebug('sign-in:radius-window:start', {
@@ -280,6 +283,7 @@ async function openWorkOSAuthorizationUrl(
     const result = await runtime.openAuthWindow(url, {
       ...context,
       focusSourceWindowOnClose: options.focusFirstWindowOnCallback !== false,
+      signal: options.signal,
     })
     authDebug('sign-in:radius-window:result', {
       type: result.type,
@@ -294,7 +298,9 @@ async function openWorkOSAuthorizationUrl(
   }
 
   authDebug('sign-in:external-browser:fallback-start', authNavigationUrlSummary(url))
+  if (options.signal?.aborted) return { type: 'canceled' }
   await shell.openExternal(url)
+  if (options.signal?.aborted) return { type: 'canceled' }
   authDebug('sign-in:external-browser:fallback-opened')
   return { type: 'external-browser' }
 }

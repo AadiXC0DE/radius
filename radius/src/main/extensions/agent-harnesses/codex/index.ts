@@ -482,6 +482,9 @@ export function createCodexRuntimeExtension(
         case 'codex.openConfig':
           await dependencies.openConfig('config-file', 'codex-native-config')
           return
+        case 'codex.openActiveConfig':
+          await dependencies.openConfig('config-file', input.setupLaneId)
+          return
         case 'codex.openIsolatedConfig':
           await dependencies.openConfig('config-file', input.setupLaneId)
           return

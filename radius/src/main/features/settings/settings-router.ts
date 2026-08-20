@@ -20,6 +20,7 @@ import {
   setNativeHarnessSetupLaneConnectState,
 } from './native-chat-agent-ui-state'
 import {
+  cancelAllAgentAuth,
   cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
@@ -113,9 +114,55 @@ const SETTINGS_UPDATE_CHECKMARK_MS = 1200
 const PI_CONFIG_REFRESH_DEBOUNCE_MS = 150
 
 let settingsUpdateRunId = 0
+let settingsWorkOSAuthController: AbortController | null = null
+const settingsHarnessOAuthFlows = new Map<string, {
+  controller: AbortController
+  harnessId: string
+  setupLaneId?: string
+}>()
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function harnessOAuthFlowKey(harnessId: string, setupLaneId?: string): string {
+  return `${harnessId}\0${setupLaneId ?? ''}`
+}
+
+function isOAuthHarnessSettingsAction(action: NativeSettingsAction): action is Extract<
+  NativeSettingsAction,
+  { type: 'execute-harness-settings-action' }
+> {
+  return action.type === 'execute-harness-settings-action' && action.actionId.endsWith('.login')
+}
+
+function isOAuthCancellationError(error: unknown): boolean {
+  return error instanceof Error && (
+    error.name === 'AbortError'
+    || /aborted|cancelled|canceled|login cancelled|login canceled/i.test(error.message)
+  )
+}
+
+function cancelSettingsOAuthSignInFlows(): void {
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+  macRefreshPreserveFocus = false
+  settingsWorkOSAuthController?.abort()
+  settingsWorkOSAuthController = null
+
+  for (const flow of settingsHarnessOAuthFlows.values()) {
+    flow.controller.abort()
+    if (flow.setupLaneId) {
+      setNativeHarnessSetupLaneConnectState(flow.harnessId, flow.setupLaneId, 'idle')
+    }
+  }
+  settingsHarnessOAuthFlows.clear()
+
+  for (const providerId of cancelAllAgentAuth()) {
+    setNativeChatAgentConnectState(providerId, 'idle')
+  }
 }
 
 function getRadiusDialogIcon(): NativeImage | undefined {
@@ -245,6 +292,7 @@ function getMacPresenter(): SettingsWindowPresenter {
   macPresenter = new MacNativeSettingsPresenter({
     bridge,
     onBridgeUnavailable: () => {
+      cancelSettingsOAuthSignInFlows()
       macPresenter = null
       void stopPiConfigRefreshWatcher()
       notifyNoElectronSettingsWindow()
@@ -255,6 +303,8 @@ function getMacPresenter(): SettingsWindowPresenter {
       })
     },
     onClose: () => {
+      cancelSettingsOAuthSignInFlows()
+      macPresenter = null
       latestMacOptions = undefined
       void stopPiConfigRefreshWatcher()
     },
@@ -545,14 +595,24 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       await shell.openExternal(action.url)
       return
     case 'connect-workos-auth': {
-      const result = await signInToWorkOSAuth(
-        { screenHint: action.screenHint },
-        { surface: 'settings' },
-      )
-      if (!result.success) {
-        throw new Error(result.error ?? 'Unable to start WorkOS sign-in')
+      settingsWorkOSAuthController?.abort()
+      const controller = new AbortController()
+      settingsWorkOSAuthController = controller
+      try {
+        const result = await signInToWorkOSAuth(
+          { screenHint: action.screenHint },
+          { signal: controller.signal, surface: 'settings' },
+        )
+        if (controller.signal.aborted) return
+        if (!result.success) {
+          throw new Error(result.error ?? 'Unable to start WorkOS sign-in')
+        }
+        scheduleMacPresenterRefresh()
+      } finally {
+        if (settingsWorkOSAuthController === controller) {
+          settingsWorkOSAuthController = null
+        }
       }
-      scheduleMacPresenterRefresh()
       return
     }
     case 'disconnect-workos-auth': {
@@ -725,6 +785,16 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'execute-harness-settings-action': {
+      const flowKey = harnessOAuthFlowKey(action.harnessId, action.setupLaneId)
+      const controller = isOAuthHarnessSettingsAction(action) ? new AbortController() : null
+      if (controller) {
+        settingsHarnessOAuthFlows.get(flowKey)?.controller.abort()
+        settingsHarnessOAuthFlows.set(flowKey, {
+          controller,
+          harnessId: action.harnessId,
+          setupLaneId: action.setupLaneId,
+        })
+      }
       if (action.setupLaneId) {
         setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'running')
         scheduleMacPresenterRefresh()
@@ -733,7 +803,9 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         const result = await executeRuntimeManagedAgentSettingsAction(action.provider, {
           setupLaneId: action.setupLaneId,
           actionId: action.actionId,
+          signal: controller?.signal,
         })
+        if (controller?.signal.aborted) return
         if (action.setupLaneId) {
           setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'success')
           setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
@@ -750,7 +822,12 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
           setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'idle')
           scheduleMacPresenterRefresh()
         }
+        if (controller?.signal.aborted || isOAuthCancellationError(error)) return
         throw error
+      } finally {
+        if (controller && settingsHarnessOAuthFlows.get(flowKey)?.controller === controller) {
+          settingsHarnessOAuthFlows.delete(flowKey)
+        }
       }
       return
     }
@@ -982,6 +1059,7 @@ export function closeSettingsWindow(): void {
     return
   }
 
+  cancelSettingsOAuthSignInFlows()
   getMacPresenter().close()
   void stopPiConfigRefreshWatcher()
 }
@@ -993,6 +1071,7 @@ export async function shutdownSettingsRouter(): Promise<void> {
   }
 
   latestMacOptions = undefined
+  cancelSettingsOAuthSignInFlows()
   const presenter = macPresenter
   macPresenter = null
 

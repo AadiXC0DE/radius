@@ -392,6 +392,9 @@ test('WorkOS OAuth opens Google, GitHub, and hosted sign-in in a compact Radius 
   assert.match(mainProcessSource, /targetEvents\.on\('will-navigate', onWillNavigate\)/)
   assert.match(mainProcessSource, /isWorkOSAuthCallbackUrl\(rawUrl\)/)
   assert.match(mainProcessSource, /openAuthWindow: openWorkOSAuthPagePopup/)
+  assert.match(workOSMainSource, /signal\?: AbortSignal/)
+  assert.match(mainProcessSource, /options\.signal\?\.addEventListener\('abort', onAbort/)
+  assert.match(mainProcessSource, /const onAbort = \(\) => settle\(\{ type: 'canceled' \}\)/)
   assert.doesNotMatch(
     mainProcessSource,
     /function openWorkOSAuthPagePopup\([\s\S]*?createAndRegisterManagedWindow\([\s\S]*?function installPagePopupCompletionMonitor/,

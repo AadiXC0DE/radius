@@ -11,8 +11,48 @@ static const void* kChatApiKeyFieldKey = &kChatApiKeyFieldKey;
 static const void* kChatSetupLaneAgentIdKey = &kChatSetupLaneAgentIdKey;
 static const void* kChatSetupLaneRuntimeProviderKey = &kChatSetupLaneRuntimeProviderKey;
 static const void* kChatSetupLaneIdsKey = &kChatSetupLaneIdsKey;
+static const void* kChatSetupLaneCheckmarkLayerKey = &kChatSetupLaneCheckmarkLayerKey;
 static NSString* const kChatProviderTableColumnIdentifier = @"provider";
 static NSString* const kChatProviderCellIdentifier = @"ChatProviderCell";
+
+static void ApplyChatSetupLaneCheckmarks(NSSegmentedControl* selector) {
+  if (!selector) return;
+  CAShapeLayer* previousLayer = objc_getAssociatedObject(selector, kChatSetupLaneCheckmarkLayerKey);
+  [previousLayer removeFromSuperlayer];
+
+  NSInteger selectedSegment = selector.selectedSegment;
+  if (selectedSegment < 0 || selectedSegment >= selector.segmentCount) return;
+
+  CGFloat segmentX = 0.0;
+  for (NSInteger index = 0; index < selectedSegment; index++) {
+    segmentX += [selector widthForSegment:index];
+  }
+  CGFloat segmentWidth = [selector widthForSegment:selectedSegment];
+  NSString* label = [selector labelForSegment:selectedSegment] ?: @"";
+  NSFont* font = selector.font ?: [NSFont systemFontOfSize:13.0];
+  CGFloat labelWidth = ceil([label sizeWithAttributes:@{NSFontAttributeName : font}].width);
+  CGFloat checkmarkX = segmentX + (segmentWidth + labelWidth) / 2.0 + 4.0;
+  CGFloat checkmarkY = floor((selector.bounds.size.height - 10.0) / 2.0);
+
+  CGMutablePathRef path = CGPathCreateMutable();
+  CGPathMoveToPoint(path, nullptr, 1.0, 5.0);
+  CGPathAddLineToPoint(path, nullptr, 4.0, 2.0);
+  CGPathAddLineToPoint(path, nullptr, 9.0, 8.0);
+
+  CAShapeLayer* checkmarkLayer = [CAShapeLayer layer];
+  checkmarkLayer.frame = NSMakeRect(checkmarkX, checkmarkY, 10.0, 10.0);
+  checkmarkLayer.path = path;
+  checkmarkLayer.fillColor = NSColor.clearColor.CGColor;
+  checkmarkLayer.strokeColor = NSColor.alternateSelectedControlTextColor.CGColor;
+  checkmarkLayer.lineWidth = 1.5;
+  checkmarkLayer.lineCap = kCALineCapRound;
+  checkmarkLayer.lineJoin = kCALineJoinRound;
+  CGPathRelease(path);
+
+  selector.wantsLayer = YES;
+  [selector.layer addSublayer:checkmarkLayer];
+  objc_setAssociatedObject(selector, kChatSetupLaneCheckmarkLayerKey, checkmarkLayer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 static NSString* ChatProviderSetupStatus(NSDictionary* agent) {
   NSString* setupStatus = NativeString(DictionaryValue(agent, @"setupStatus"), @"");
@@ -390,9 +430,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     NSString* label = NativeString(DictionaryValue(lane, @"label"), @"");
     NSString* laneId = NativeString(DictionaryValue(lane, @"id"), @"");
     NSString* displayLabel = label.length > 0 ? label : laneId;
-    id activeValue = DictionaryValue(lane, @"active");
-    BOOL active = [activeValue respondsToSelector:@selector(boolValue)] && [activeValue boolValue];
-    [labels addObject:active ? [NSString stringWithFormat:@"%@ ✓", displayLabel] : displayLabel];
+    [labels addObject:displayLabel];
     [laneIds addObject:laneId];
     if ([laneId isEqualToString:selectedLaneId]) selectedSegment = (NSInteger)index;
   }
@@ -410,6 +448,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   for (NSUInteger index = 0; index < setupLanes.count; index++) {
     [selector setWidth:segmentWidth forSegment:(NSInteger)index];
   }
+  ApplyChatSetupLaneCheckmarks(selector);
   objc_setAssociatedObject(selector, kChatSetupLaneAgentIdKey, agentId ?: @"", OBJC_ASSOCIATION_COPY_NONATOMIC);
   objc_setAssociatedObject(selector, kChatSetupLaneRuntimeProviderKey, runtimeProvider ?: @"", OBJC_ASSOCIATION_COPY_NONATOMIC);
   objc_setAssociatedObject(selector, kChatSetupLaneIdsKey, laneIds, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -426,6 +465,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   NSArray* laneIds = [laneAssociated isKindOfClass:[NSArray class]] ? (NSArray*)laneAssociated : nil;
   NSInteger selectedSegment = sender.selectedSegment;
   if (agentId.length == 0 || selectedSegment < 0 || selectedSegment >= (NSInteger)laneIds.count) return;
+  ApplyChatSetupLaneCheckmarks(sender);
   NSString* laneId = NativeString(laneIds[(NSUInteger)selectedSegment], @"");
   if (laneId.length == 0) return;
   self.selectedChatSetupLaneIds[agentId] = laneId;

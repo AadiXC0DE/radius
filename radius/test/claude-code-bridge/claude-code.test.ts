@@ -309,19 +309,21 @@ test('JSON Schema converts to a Zod raw shape with required/optional fields', ()
   assert.equal(shape.format.safeParse('png').success, true)
 })
 
-test('bundled config.toml parses with isolated and explicit CLI setup lanes', () => {
+test('bundled config.toml exposes only Claude Code and API-key setup lanes', () => {
   const config = parseAgentHarnessSettingsConfig(agentHarnessSettingsConfigToml, 'claude-code/config.toml')
   assert.equal(config.id, 'claude-code')
   assert.equal(config.runtimeProvider, 'claude-code')
   assert.equal(config.logo, 'claude')
   assert.equal(config.defaultSetupLane, 'claude-oauth')
-  assert.equal(config.setupLanes.find((lane) => lane.id === 'claude-oauth')?.primaryActionId, 'claude.login')
+  const oauthLane = config.setupLanes.find((lane) => lane.id === 'claude-oauth')
+  assert.equal(oauthLane?.label, 'Claude Code')
+  assert.equal(oauthLane?.primaryActionId, 'claude.login')
   const apiKeyLane = config.setupLanes.find((lane) => lane.id === 'claude-api-key')
   assert.equal(apiKeyLane?.credentialType, 'api-key')
   assert.deepEqual(apiKeyLane?.fields?.map((field) => field.id), ['apiKey'])
   assert.equal(apiKeyLane?.fields?.[0]?.placeholder, 'Anthropic API key')
-  assert.equal(config.setupLanes.find((lane) => lane.id === 'claude-native-config')?.label, 'Claude Code CLI')
-  assert.equal(config.advancedSetup?.actionId, 'claude.openSettings')
+  assert.deepEqual(config.setupLanes.map((lane) => lane.id), ['claude-oauth', 'claude-api-key'])
+  assert.equal(config.advancedSetup?.actionId, 'claude.openActiveSettings')
   assert.deepEqual(config.models, ['Opus 4.8', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
 })
 
@@ -381,11 +383,11 @@ test('extension owns settings status, API key submit, and native actions', async
     setupLaneId: 'claude-oauth',
     signal: loginController.signal,
   })
-  await settings.execute!({ actionId: 'claude.openSettings' })
+  await settings.execute!({ actionId: 'claude.openActiveSettings', setupLaneId: 'claude-oauth' })
   await settings.execute!({ actionId: 'claude.openIsolatedSettings', setupLaneId: 'claude-api-key' })
   assert.deepEqual(executedActions, [
     'login:claude-oauth',
-    'open:settings-file:claude-native-config',
+    'open:settings-file:claude-oauth',
     'open:settings-file:claude-api-key',
   ])
   assert.deepEqual(loginSignals, [loginController.signal])
@@ -408,7 +410,7 @@ test('Claude login runs hidden without opening a Terminal command file', async (
   assert.doesNotMatch(source, /writeFile\(scriptPath/)
 })
 
-test('Claude account lane is not configured by API key auth status', async () => {
+test('Claude Code lane is not configured by API key auth status', async () => {
   const extension = createClaudeCodeRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},

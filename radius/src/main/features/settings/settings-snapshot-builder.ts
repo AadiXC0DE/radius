@@ -1040,6 +1040,7 @@ function buildNativeSetupLaneSnapshot(
 function buildNativeAdvancedSetupSnapshot(
   config: AgentHarnessSettingsConfig,
   setup: AgentHarnessSettingsAdvancedSetup | undefined,
+  activeSetupLaneId?: string,
 ): NativeSettingsChatAdvancedSetupSnapshot | undefined {
   if (!setup) return undefined
   const actionPayload: NativeSettingsAction = setup.actionId && config.runtimeProvider
@@ -1048,6 +1049,7 @@ function buildNativeAdvancedSetupSnapshot(
       provider: config.runtimeProvider,
       harnessId: config.id,
       actionId: setup.actionId,
+      ...(activeSetupLaneId ? { setupLaneId: activeSetupLaneId } : {}),
     }
     : configActionForTarget(setup.configTarget ?? 'agent-directory', setup.piProvider)
   return {
@@ -1141,7 +1143,11 @@ function buildNativeChatPane(options: {
       active: lane.id === activeLane?.id,
     }))
     const status = activeLane?.setupStatus ?? harnessSetupStatus(setupLanes)
-    const advancedSetup = buildNativeAdvancedSetupSnapshot(config, config.advancedSetup)
+    const advancedSetup = buildNativeAdvancedSetupSnapshot(
+      config,
+      config.advancedSetup,
+      activeLane?.id,
+    )
     const permissionsControl = config.permissionsConfigurable && config.runtimeProvider
       ? buildNativePermissionsControl(
           config.runtimeProvider,

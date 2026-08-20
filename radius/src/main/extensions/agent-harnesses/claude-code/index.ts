@@ -294,6 +294,9 @@ export function createClaudeCodeRuntimeExtension(
         case 'claude.openSettings':
           await dependencies.openConfig('settings-file', 'claude-native-config')
           return
+        case 'claude.openActiveSettings':
+          await dependencies.openConfig('settings-file', input.setupLaneId)
+          return
         case 'claude.openIsolatedSettings':
           await dependencies.openConfig('settings-file', input.setupLaneId)
           return
