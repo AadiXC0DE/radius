@@ -538,6 +538,9 @@ async function getProviderCredentialAuthSnapshot(
 
 type HarnessLaneCredentialSetupSnapshots = Record<string, ProviderAuthSnapshot>
 type HarnessExtensionAuthSnapshots = Record<string, ProviderAuthSnapshot>
+type HarnessAuthSnapshotMode = 'cached' | 'refresh'
+
+let cachedHarnessExtensionAuthSnapshots: HarnessExtensionAuthSnapshots = {}
 
 function credentialTypeForSetupLane(
   lane: AgentHarnessSettingsSetupLane,
@@ -617,7 +620,9 @@ function isHarnessExtensionSettingsLane(
 
 async function getHarnessExtensionAuthSnapshots(
   configs: readonly AgentHarnessSettingsConfig[],
+  mode: HarnessAuthSnapshotMode = 'refresh',
 ): Promise<HarnessExtensionAuthSnapshots> {
+  if (mode === 'cached') return { ...cachedHarnessExtensionAuthSnapshots }
   const entries = configs.flatMap((config) =>
     config.setupLanes.flatMap((lane) =>
       isHarnessExtensionSettingsLane(config, lane)
@@ -654,6 +659,7 @@ async function getHarnessExtensionAuthSnapshots(
       }
     }
   }))
+  cachedHarnessExtensionAuthSnapshots = snapshots
   return snapshots
 }
 
@@ -1252,6 +1258,7 @@ function getContentBlockingPrefsForSettings(
 
 export async function buildNativeSettingsSnapshot(
   options?: SettingsWindowShowOptions,
+  buildOptions: { harnessAuthMode?: HarnessAuthSnapshotMode } = {},
 ): Promise<NativeSettingsSnapshot> {
   const selectedPaneId = normalizeSettingsSection(options?.section)
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
@@ -1272,7 +1279,10 @@ export async function buildNativeSettingsSnapshot(
   const updateStatusAccessory: NativeSettingsInfoRowSnapshot['statusAccessory'] =
     updatePhase === 'checking' ? 'loading' : updatePhase === 'checked' ? 'success' : 'none'
 
-  const agentAuthStatuses = await getAgentAuthStatuses()
+  // Harness auth is collected separately per setup lane below. Avoid running
+  // every harness's default auth probe here as well, which used to launch the
+  // Claude CLI and Codex app-server redundantly before Settings could appear.
+  const agentAuthStatuses = await getAgentAuthStatuses({ includeRuntimeManagedExtensions: false })
   const workOSAuthSession = await getWorkOSAuthSession()
   const accountTitle = workOSAuthSession.authenticated && workOSAuthSession.user
     ? getWorkOSAuthUserFirstName(workOSAuthSession.user)
@@ -1288,7 +1298,10 @@ export async function buildNativeSettingsSnapshot(
     listAgentHarnessSettingsConfigSources(),
   )
   const harnessCredentialAuth = await getHarnessSetupLaneCredentialSnapshots(agentHarnessSettingsConfigs)
-  const harnessExtensionAuth = await getHarnessExtensionAuthSnapshots(agentHarnessSettingsConfigs)
+  const harnessExtensionAuth = await getHarnessExtensionAuthSnapshots(
+    agentHarnessSettingsConfigs,
+    buildOptions.harnessAuthMode,
+  )
 
   const nativePanesBySection = new Map(
     NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])

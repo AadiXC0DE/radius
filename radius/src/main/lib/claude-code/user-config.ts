@@ -14,6 +14,7 @@ import { resolveAvailableClaudeCodePath } from './binary.ts'
 const execFileAsync = promisify(execFile)
 
 export type ClaudeCodeUserConfigOpenTarget = 'settings-file' | 'auth-file' | 'home'
+export type ClaudeCodeHomeMode = 'radius-oauth' | 'radius-api-key' | 'user'
 
 export interface ClaudeCodeUserConfigStatus {
   connected: boolean
@@ -39,6 +40,18 @@ const CLAUDE_SETTINGS_TEMPLATE = `${JSON.stringify(
 const RADIUS_CLAUDE_CREDENTIALS_FILE = '.radius-credentials.json'
 /** Native Claude Code OAuth credential file written by `claude login`. */
 const CLAUDE_NATIVE_CREDENTIALS_FILE = '.credentials.json'
+const RADIUS_CLAUDE_HOME_ROOT_ENV_VAR = 'BROWSER_SHELL_RADIUS_CLAUDE_HOME'
+const CLAUDE_CLI_AUTH_STATUS_CACHE_MS = 10_000
+const ISOLATED_CLAUDE_ENV_VARS = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_CUSTOM_HEADERS',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_USE_VERTEX',
+] as const
 
 function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv): boolean {
   return Boolean(env[name]?.trim())
@@ -53,10 +66,35 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-export function getUserClaudeCodeHome(env: NodeJS.ProcessEnv = process.env): string {
+function radiusClaudeCodeHomeRoot(env: NodeJS.ProcessEnv): string {
+  return env[RADIUS_CLAUDE_HOME_ROOT_ENV_VAR]?.trim()
+    || join(homedir(), '.radius', 'agents', 'claude-code')
+}
+
+export function getUserClaudeCodeHome(
+  env: NodeJS.ProcessEnv = process.env,
+  mode: ClaudeCodeHomeMode = 'user',
+): string {
+  if (mode !== 'user') {
+    return join(radiusClaudeCodeHomeRoot(env), mode === 'radius-api-key' ? 'api-key' : 'oauth')
+  }
   return env.BROWSER_SHELL_USER_CLAUDE_HOME?.trim()
     || env.CLAUDE_CONFIG_DIR?.trim()
     || join(homedir(), '.claude')
+}
+
+export function scopeClaudeCodeEnvToHome(
+  mode: ClaudeCodeHomeMode,
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env = { ...sourceEnv }
+  const home = getUserClaudeCodeHome(sourceEnv, mode)
+  env.BROWSER_SHELL_USER_CLAUDE_HOME = home
+  env.CLAUDE_CONFIG_DIR = home
+  if (mode !== 'user') {
+    for (const name of ISOLATED_CLAUDE_ENV_VARS) delete env[name]
+  }
+  return env
 }
 
 export function getUserClaudeCodeSettingsPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -135,6 +173,16 @@ interface ClaudeCliAuthStatus {
   authMethod?: string
 }
 
+const claudeCliAuthStatusCache = new Map<string, {
+  expiresAt: number
+  promise: Promise<ClaudeCliAuthStatus | null>
+}>()
+
+export function clearClaudeCliAuthStatusCache(homePath?: string): void {
+  if (homePath) claudeCliAuthStatusCache.delete(homePath)
+  else claudeCliAuthStatusCache.clear()
+}
+
 /**
  * Ask the native `claude auth status --json` for the authoritative login state.
  * This is the source of truth because Claude Code stores OAuth credentials in the
@@ -147,24 +195,34 @@ async function readClaudeCliAuthStatus(env: NodeJS.ProcessEnv): Promise<ClaudeCl
   if (env.RADIUS_CLAUDE_SKIP_CLI_AUTH === '1') {
     return null
   }
-  const binary = await resolveAvailableClaudeCodePath()
-  if (!binary) {
-    return null
-  }
-  try {
-    const { stdout } = await execFileAsync(binary, ['auth', 'status', '--json'], {
-      env: { ...env, CLAUDE_CONFIG_DIR: getUserClaudeCodeHome(env) },
-      timeout: 8000,
-      maxBuffer: 1024 * 1024,
-    })
-    const parsed = JSON.parse(stdout) as Record<string, unknown>
-    return {
-      loggedIn: parsed.loggedIn === true,
-      ...(typeof parsed.authMethod === 'string' ? { authMethod: parsed.authMethod } : {}),
+  const homePath = getUserClaudeCodeHome(env)
+  const now = Date.now()
+  const cached = claudeCliAuthStatusCache.get(homePath)
+  if (cached && cached.expiresAt > now) return cached.promise
+
+  const promise = (async (): Promise<ClaudeCliAuthStatus | null> => {
+    const binary = await resolveAvailableClaudeCodePath()
+    if (!binary) return null
+    try {
+      const { stdout } = await execFileAsync(binary, ['auth', 'status', '--json'], {
+        env: { ...env, CLAUDE_CONFIG_DIR: homePath },
+        timeout: 8000,
+        maxBuffer: 1024 * 1024,
+      })
+      const parsed = JSON.parse(stdout) as Record<string, unknown>
+      return {
+        loggedIn: parsed.loggedIn === true,
+        ...(typeof parsed.authMethod === 'string' ? { authMethod: parsed.authMethod } : {}),
+      }
+    } catch {
+      return null
     }
-  } catch {
-    return null
-  }
+  })()
+  claudeCliAuthStatusCache.set(homePath, {
+    expiresAt: now + CLAUDE_CLI_AUTH_STATUS_CACHE_MS,
+    promise,
+  })
+  return promise
 }
 
 /** Fallback file check for OAuth tokens (used when the CLI status is unavailable). */
@@ -180,17 +238,18 @@ async function hasNativeOauthCredentialsFile(env: NodeJS.ProcessEnv = process.en
 
 export async function getUserClaudeCodeConfigStatus(
   env: NodeJS.ProcessEnv = process.env,
+  options: { allowApiKey?: boolean; allowOauth?: boolean } = {},
 ): Promise<ClaudeCodeUserConfigStatus> {
   const homePath = getUserClaudeCodeHome(env)
   const settingsPath = getUserClaudeCodeSettingsPath(env)
   const authPath = getUserClaudeCodeAuthPath(env)
 
-  if (nonEmptyEnv('ANTHROPIC_API_KEY', env)) {
+  if (options.allowApiKey !== false && nonEmptyEnv('ANTHROPIC_API_KEY', env)) {
     return {
       connected: true,
       credentialSource: 'environment',
       credentialType: 'api-key',
-      description: 'Claude Code will read the API key from the environment and settings from ~/.claude.',
+      description: 'Claude Code will read the API key from the environment and settings from the selected profile.',
       providerLabel: 'Anthropic',
       authLabel: 'Environment',
       homePath,
@@ -199,12 +258,12 @@ export async function getUserClaudeCodeConfigStatus(
     }
   }
 
-  if (await readRadiusApiKey(env)) {
+  if (options.allowApiKey !== false && await readRadiusApiKey(env)) {
     return {
       connected: true,
       credentialSource: 'auth-file',
       credentialType: 'api-key',
-      description: 'Claude Code will use the saved Anthropic API key and settings from ~/.claude.',
+      description: 'Claude Code will use the saved Anthropic API key and settings from the selected profile.',
       providerLabel: 'Anthropic',
       authLabel: 'API key',
       homePath,
@@ -215,36 +274,38 @@ export async function getUserClaudeCodeConfigStatus(
 
   // Authoritative: the native CLI reports login state from the OS keychain
   // (macOS) or credential file, whichever the platform uses.
-  const cliStatus = await readClaudeCliAuthStatus(env)
-  if (cliStatus?.loggedIn) {
-    const isOauth = cliStatus.authMethod !== 'apiKey' && cliStatus.authMethod !== 'api-key'
-    return {
-      connected: true,
-      credentialSource: 'auth-file',
-      credentialType: isOauth ? 'oauth' : 'api-key',
-      description: isOauth
-        ? 'Claude Code will use your Claude subscription login.'
-        : 'Claude Code will use the Anthropic API key from your Claude Code login.',
-      providerLabel: isOauth ? 'Claude' : 'Anthropic',
-      authLabel: isOauth ? 'Claude account' : 'API key',
-      homePath,
-      settingsPath,
-      authPath,
+  if (options.allowOauth !== false) {
+    const cliStatus = await readClaudeCliAuthStatus(env)
+    if (cliStatus?.loggedIn) {
+      const isOauth = cliStatus.authMethod !== 'apiKey' && cliStatus.authMethod !== 'api-key'
+      return {
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: isOauth ? 'oauth' : 'api-key',
+        description: isOauth
+          ? 'Claude Code will use your Claude subscription login.'
+          : 'Claude Code will use the Anthropic API key from your Claude Code login.',
+        providerLabel: isOauth ? 'Claude' : 'Anthropic',
+        authLabel: isOauth ? 'Claude account' : 'API key',
+        homePath,
+        settingsPath,
+        authPath,
+      }
     }
-  }
 
-  // Fallback: some platforms/builds persist OAuth tokens to the credential file.
-  if (await hasNativeOauthCredentialsFile(env)) {
-    return {
-      connected: true,
-      credentialSource: 'auth-file',
-      credentialType: 'oauth',
-      description: 'Claude Code will use your Claude subscription login from ~/.claude.',
-      providerLabel: 'Claude',
-      authLabel: 'Claude account',
-      homePath,
-      settingsPath,
-      authPath,
+    // Fallback: some platforms/builds persist OAuth tokens to the credential file.
+    if (await hasNativeOauthCredentialsFile(env)) {
+      return {
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: 'oauth',
+        description: 'Claude Code will use your Claude subscription login.',
+        providerLabel: 'Claude',
+        authLabel: 'Claude account',
+        homePath,
+        settingsPath,
+        authPath,
+      }
     }
   }
 
@@ -269,19 +330,26 @@ export async function buildClaudeCodeEnv(args: {
   cwd?: string
   env?: NodeJS.ProcessEnv
   activeSetupLaneId?: string
+  homeMode?: ClaudeCodeHomeMode
 } = {}): Promise<NodeJS.ProcessEnv> {
   const sourceEnv = args.env ?? process.env
+  const homeMode = args.homeMode
+    ?? (args.activeSetupLaneId === 'claude-api-key'
+      ? 'radius-api-key'
+      : args.activeSetupLaneId === 'claude-native-config'
+        ? 'user'
+        : 'radius-oauth')
+  const scopedEnv = scopeClaudeCodeEnvToHome(homeMode, sourceEnv)
   const env: NodeJS.ProcessEnv = {
-    ...sourceEnv,
-    CLAUDE_CONFIG_DIR: getUserClaudeCodeHome(sourceEnv),
+    ...scopedEnv,
     CLAUDE_AGENT_SDK_CLIENT_APP: 'radius-browser',
   }
-  if (args.activeSetupLaneId === 'claude-oauth') {
+  if (homeMode === 'radius-oauth') {
     delete env.ANTHROPIC_API_KEY
     return env
   }
-  if (!nonEmptyEnv('ANTHROPIC_API_KEY', env)) {
-    const apiKey = await readRadiusApiKey(sourceEnv)
+  if (homeMode === 'radius-api-key') {
+    const apiKey = await readRadiusApiKey(scopedEnv)
     if (apiKey) env.ANTHROPIC_API_KEY = apiKey
   }
   return env

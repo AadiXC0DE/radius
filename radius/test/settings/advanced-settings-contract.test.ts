@@ -526,6 +526,25 @@ test('native settings refreshes preserve focus for in-panel actions', () => {
   )
 })
 
+test('native settings opens before slow harness auth probes finish', () => {
+  assert.match(
+    SETTINGS_PRESENTER_SOURCE,
+    /buildSnapshot\(this\.latestOptions, \{ harnessAuthMode: 'cached' \}\)[\s\S]*bridge\.showWindow\(snapshot[\s\S]*refreshHarnessAuthAfterShow/,
+  )
+  assert.match(
+    SETTINGS_PRESENTER_SOURCE,
+    /refreshHarnessAuthAfterShow[\s\S]*harnessAuthMode: 'refresh'[\s\S]*bridge\.updateWindow\(snapshot\)/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /getAgentAuthStatuses\(\{ includeRuntimeManagedExtensions: false \}\)/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /includeRuntimeManagedExtensions\?: boolean[\s\S]*includeRuntimeManagedExtensions !== false/,
+  )
+})
+
 test('native chat harness detail shows connection choices and advanced setup only', () => {
   assert.doesNotMatch(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -867,11 +886,11 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*primaryActionId = "codex\.login"[\s\S]*primaryActionLabel = "Run codex login"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*primaryActionId = "codex\.login"[\s\S]*primaryActionLabel = "Connect ChatGPT"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*label = "CLI"[\s\S]*description = "Use Codex CLI login and config\.toml"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*label = "ChatGPT"[\s\S]*description = "Use a ChatGPT account isolated from ~\/\.codex"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
@@ -904,7 +923,7 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     CODEX_HARNESS_CONFIG_GENERATED_SOURCE,
-    /id = "codex-cli"[\s\S]*label = "CLI"[\s\S]*id = "codex-api-key"[\s\S]*label = "API key"/,
+    /id = "codex-cli"[\s\S]*label = "ChatGPT"[\s\S]*id = "codex-api-key"[\s\S]*label = "API key"[\s\S]*id = "codex-native-config"[\s\S]*label = "Codex CLI"/,
   )
   assert.match(
     BUNDLED_AGENT_HARNESSES_SOURCE,

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { getShellEnhancedProcessEnv } from '@main/lib/process-env'
 
 export type CodexUserConfigOpenTarget = 'config-file' | 'auth-file' | 'home'
+export type CodexHomeMode = 'radius-chatgpt' | 'radius-api-key' | 'user'
 
 export type CodexUserApiKeyProviderConfig = {
   configPath: string
@@ -28,6 +29,15 @@ export type CodexUserApiKeyAuthState = {
 const CODEX_DEFAULT_MODEL_PROVIDER = 'openai'
 const CODEX_OPENAI_API_KEY_ENV_VAR = 'OPENAI_API_KEY'
 const CODEX_AZURE_API_KEY_ENV_VAR = 'AZURE_OPENAI_API_KEY'
+const RADIUS_HOME_ENV_VAR = 'RADIUS_HOME'
+const RADIUS_CODEX_HOME_ROOT_ENV_VAR = 'BROWSER_SHELL_RADIUS_CODEX_HOME'
+const ISOLATED_CODEX_ENV_KEYS = [
+  'AZURE_OPENAI_API_KEY',
+  'AZURE_OPENAI_BASE_URL',
+  'CODEX_API_KEY',
+  'OPENAI_API_KEY',
+  'OPENAI_BASE_URL',
+] as const
 
 const CODEX_CONFIG_TEMPLATE = [
   '# Codex configuration',
@@ -43,6 +53,41 @@ async function pathExists(path: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+function expandHomePath(value: string): string {
+  if (value === '~') return homedir()
+  if (value.startsWith('~/')) return join(homedir(), value.slice(2))
+  return value
+}
+
+function radiusCodexHomeRoot(env: NodeJS.ProcessEnv): string {
+  const explicitRoot = env[RADIUS_CODEX_HOME_ROOT_ENV_VAR]?.trim()
+  if (explicitRoot) return expandHomePath(explicitRoot)
+  const radiusHome = env[RADIUS_HOME_ENV_VAR]?.trim()
+  return join(radiusHome ? expandHomePath(radiusHome) : join(homedir(), '.radius'), 'agents', 'codex')
+}
+
+export function getRadiusCodexHome(
+  mode: Exclude<CodexHomeMode, 'user'>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return join(radiusCodexHomeRoot(env), mode === 'radius-api-key' ? 'api-key' : 'chatgpt')
+}
+
+export function scopeCodexEnvToHome(
+  mode: CodexHomeMode,
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  if (mode === 'user') return { ...env }
+  const codexHome = getRadiusCodexHome(mode, env)
+  const scoped: NodeJS.ProcessEnv = {
+    ...env,
+    BROWSER_SHELL_USER_CODEX_HOME: codexHome,
+    CODEX_HOME: codexHome,
+  }
+  for (const key of ISOLATED_CODEX_ENV_KEYS) delete scoped[key]
+  return scoped
 }
 
 export function getUserCodexHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -323,8 +368,9 @@ async function applySavedCodexApiKeyEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.
 export function buildCodexAppServerEnv(args: {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  homeMode?: CodexHomeMode
 } = {}): NodeJS.ProcessEnv {
-  const sourceEnv = args.env ?? process.env
+  const sourceEnv = scopeCodexEnvToHome(args.homeMode ?? 'user', args.env ?? process.env)
   const env: NodeJS.ProcessEnv = {
     ...sourceEnv,
     CODEX_HOME: getUserCodexHome(sourceEnv),
@@ -337,10 +383,15 @@ export function buildCodexAppServerEnv(args: {
 export async function resolveCodexAppServerEnv(args: {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  homeMode?: CodexHomeMode
 } = {}): Promise<NodeJS.ProcessEnv> {
   const sourceEnv = args.env ?? process.env
-  const env = sourceEnv === process.env
+  const shellEnv = sourceEnv === process.env
     ? await getShellEnhancedProcessEnv(sourceEnv)
     : { ...sourceEnv }
+  const env = scopeCodexEnvToHome(args.homeMode ?? 'user', shellEnv)
+  if (args.homeMode && args.homeMode !== 'user') {
+    await ensureUserCodexConfigFile(env)
+  }
   return applySavedCodexApiKeyEnv(buildCodexAppServerEnv({ cwd: args.cwd, env }))
 }

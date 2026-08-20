@@ -7,7 +7,10 @@ import {
   type CodexAppServerClientOptions,
 } from './app-server-client.ts'
 import { resolveAvailableCodexAppServerCommand } from './binary.ts'
-import { resolveCodexAppServerEnv } from './user-config.ts'
+import {
+  resolveCodexAppServerEnv,
+  type CodexHomeMode,
+} from './user-config.ts'
 
 export interface CodexAppServerAccountInfo {
   accountType?: string
@@ -22,6 +25,7 @@ type CodexMetadataClient = Pick<CodexAppServerClient, 'initialize' | 'request' |
 export interface RefreshCodexAppServerAccountInfoOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  homeMode?: CodexHomeMode
   model?: string
   timeoutMs?: number
   clientFactory?: (options: CodexAppServerClientOptions) => CodexMetadataClient
@@ -81,7 +85,11 @@ export async function refreshCodexAppServerAccountInfo(
   options: RefreshCodexAppServerAccountInfoOptions = {},
 ): Promise<CodexAppServerAccountInfo> {
   const cwd = options.cwd ?? homedir()
-  const env = await resolveCodexAppServerEnv({ cwd, env: options.env })
+  const env = await resolveCodexAppServerEnv({
+    cwd,
+    env: options.env,
+    homeMode: options.homeMode,
+  })
   let client: CodexMetadataClient
   if (options.clientFactory) {
     client = options.clientFactory({ cwd, env })

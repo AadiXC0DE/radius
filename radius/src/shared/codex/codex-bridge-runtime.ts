@@ -14,11 +14,22 @@ export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.5' as const
 export const CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID =
   `${CODEX_BRIDGE_PROVIDER_ID}/${CODEX_BRIDGE_DEFAULT_MODEL_ID}` as const
 export const CODEX_BRIDGE_PRIORITY_SERVICE_TIER = 'priority' as const
+export const CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE = 'codex-chatgpt' as const
+export const CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE = 'codex-api-key' as const
 export const CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE = 'codex-config' as const
 
-export type CodexBridgeCredentialSource = typeof CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE
+export type CodexBridgeCredentialSource =
+  | typeof CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE
+  | typeof CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE
+  | typeof CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE
 
-export const CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE = CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE
+export const CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE = CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE
+
+const CODEX_BRIDGE_CREDENTIAL_SOURCES = new Set<string>([
+  CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+])
 
 const CODEX_BRIDGE_RUNTIME_MODEL_PREFIX = `${CODEX_BRIDGE_PROVIDER_ID}/`
 const CODEX_BRIDGE_LEGACY_CONFIG_MODEL_ID = 'default'
@@ -47,6 +58,10 @@ export interface ParsedCodexBridgeRuntimeModel {
   credentialSource: CodexBridgeCredentialSource
   modelId?: string
   runtimeModelId: string
+}
+
+export function isCodexBridgeCredentialSource(value: unknown): value is CodexBridgeCredentialSource {
+  return typeof value === 'string' && CODEX_BRIDGE_CREDENTIAL_SOURCES.has(value)
 }
 
 export function normalizeCodexBridgeRuntimeModelAlias(value?: string | null): string | undefined {
@@ -100,11 +115,13 @@ export function parseCodexBridgeRuntimeModel(
   model?: string | null,
   credentialSource?: string | null,
 ): ParsedCodexBridgeRuntimeModel {
-  void credentialSource
   const modelId = normalizeCodexBridgeModelId(model)
+  const source = isCodexBridgeCredentialSource(credentialSource)
+    ? credentialSource
+    : CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE
 
   return {
-    credentialSource: CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
+    credentialSource: source,
     ...(modelId ? { modelId } : {}),
     runtimeModelId: codexBridgeRuntimeModelId(modelId),
   }

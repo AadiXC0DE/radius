@@ -7,24 +7,26 @@ description = "Bundled Codex app-server harness"
 runtimeProvider = "codex-bridge"
 runtimeLabel = "Bundled Codex app-server"
 permissionsConfigurable = true
-overview = "Radius launches the bundled Codex app-server with your Codex config and auth."
+overview = "Radius launches Codex with isolated ChatGPT and API-key profiles, or your explicit Codex CLI config."
 defaultSetupLane = "codex-cli"
-advancedSetupLabel = "Codex config"
+advancedSetupLabel = "Codex CLI config"
 advancedSetupFile = "config.toml"
 advancedSetupActionId = "codex.openConfig"
 advancedSetupActionLabel = "Open config.toml"
 models = ["GPT-5.6 Sol", "GPT-5.6 Luna", "GPT-5.6 Terra", "GPT-5.5", "GPT-5.4", "GPT-5.4 mini"]
-settings = ["Codex config.toml", "Codex auth.json", "Plan / Agent mode"]
+settings = ["Isolated Radius Codex profiles", "Optional Codex CLI config", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Codex input items"]
 
 [[setupLanes]]
 id = "codex-cli"
-label = "CLI"
+label = "ChatGPT"
 logo = "codex"
-description = "Use Codex CLI login and config.toml"
-credentialType = "ambient"
+description = "Use a ChatGPT account isolated from ~/.codex"
+credentialType = "oauth"
 primaryActionId = "codex.login"
-primaryActionLabel = "Run codex login"
+primaryActionLabel = "Connect ChatGPT"
+secondaryActionId = "codex.openIsolatedConfig"
+secondaryActionLabel = "Open isolated config"
 default = true
 
 [[setupLanes]]
@@ -37,3 +39,16 @@ fields = ["apiKey"]
 fieldApiKeyType = "secret"
 fieldApiKeyPlaceholder = "API key"
 fieldApiKeySaveButtonLabel = "Save"
+secondaryActionId = "codex.openIsolatedConfig"
+secondaryActionLabel = "Open isolated config"
+
+[[setupLanes]]
+id = "codex-native-config"
+label = "Codex CLI"
+logo = "codex"
+description = "Use auth and provider settings from ~/.codex"
+credentialType = "ambient"
+primaryActionId = "codex.login"
+primaryActionLabel = "Run codex login"
+secondaryActionId = "codex.openConfig"
+secondaryActionLabel = "Open config.toml"

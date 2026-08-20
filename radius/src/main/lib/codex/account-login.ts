@@ -7,7 +7,10 @@ import {
   type CodexAppServerClientOptions,
   type CodexJsonRpcMessage,
 } from './app-server-client.ts'
-import { resolveCodexAppServerEnv } from './user-config.ts'
+import {
+  resolveCodexAppServerEnv,
+  type CodexHomeMode,
+} from './user-config.ts'
 
 const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000
 
@@ -19,6 +22,7 @@ type CodexLoginClient = Pick<CodexAppServerClient, 'initialize' | 'request' | 'c
 export interface RunCodexAppServerAccountLoginOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  homeMode?: CodexHomeMode
   timeoutMs?: number
   signal?: AbortSignal
   clientFactory?: (options: CodexAppServerClientOptions) => CodexLoginClient
@@ -165,7 +169,11 @@ export async function runCodexAppServerAccountLogin(
 ): Promise<void> {
   const cwd = options.cwd ?? homedir()
   const env = await awaitCodexLoginStep(
-    () => resolveCodexAppServerEnv({ cwd, env: options.env }),
+    () => resolveCodexAppServerEnv({
+      cwd,
+      env: options.env,
+      homeMode: options.homeMode,
+    }),
     options.signal,
   )
   const client = options.clientFactory?.({ cwd, env }) ?? new CodexAppServerClient({ cwd, env })

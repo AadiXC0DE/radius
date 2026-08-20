@@ -27,16 +27,17 @@ import { openPathInDefaultApp } from '@main/lib/agent-runtime/open-path.ts'
 import { radiusBrowserUseSkillInstruction } from '@main/lib/browser-use/skill-reference.ts'
 import type { CodexAppServerAccountInfo } from '../../../lib/codex/account-info.ts'
 import type { CodexBridgeResolvedNativeConfig } from '../../../lib/codex/native-config.ts'
+import type { CodexHomeMode } from '../../../lib/codex/user-config.ts'
 
 export interface CodexRuntimeExtensionDependencies {
   startTurn(input: RuntimeAgentTurnStartInput): Promise<void>
   abortTurn(requestId: string): Promise<void> | void
   steerTurn(input: RuntimeAgentTurnSteerInput): Promise<void> | void
-  getAuthStatus(): Promise<RuntimeAgentAuthStatus>
-  getApiKeyAuthStatus?(): Promise<RuntimeAgentAuthStatus | null>
-  saveApiKey(apiKey: string): Promise<void>
-  runLogin(signal?: AbortSignal): Promise<void>
-  openConfig(target: 'config-file' | 'auth-file' | 'home'): Promise<void>
+  getAuthStatus(setupLaneId?: string): Promise<RuntimeAgentAuthStatus>
+  getApiKeyAuthStatus?(setupLaneId?: string): Promise<RuntimeAgentAuthStatus | null>
+  saveApiKey(apiKey: string, setupLaneId?: string): Promise<void>
+  runLogin(setupLaneId?: string, signal?: AbortSignal): Promise<void>
+  openConfig(target: 'config-file' | 'auth-file' | 'home', setupLaneId?: string): Promise<void>
 }
 
 export interface CodexRuntimeConfiguration {
@@ -60,9 +61,16 @@ function radiusCodexDeveloperInstructions(): string {
 
 const CODEX_AUTH_STATUS_CACHE_MS = 10_000
 
-let cachedCodexAuthStatus:
-  | { expiresAt: number; promise: Promise<RuntimeAgentAuthStatus> }
-  | null = null
+const cachedCodexAuthStatuses = new Map<
+  CodexHomeMode,
+  { expiresAt: number; promise: Promise<RuntimeAgentAuthStatus> }
+>()
+
+function codexHomeModeForSetupLane(setupLaneId?: string): CodexHomeMode {
+  if (setupLaneId === 'codex-native-config') return 'user'
+  if (setupLaneId === 'codex-api-key') return 'radius-api-key'
+  return 'radius-chatgpt'
+}
 
 function permissionModeToApprovalPolicy(mode: BrowserShellPermissionMode | undefined): string | undefined {
   if (mode === 'auto-approve' || mode === 'bypass') return 'never'
@@ -203,35 +211,37 @@ function disconnectedCodexAuthStatus(error?: unknown): RuntimeAgentAuthStatus {
   }
 }
 
-async function readDefaultCodexAuthStatus(): Promise<RuntimeAgentAuthStatus> {
+async function readCodexAuthStatus(homeMode: CodexHomeMode): Promise<RuntimeAgentAuthStatus> {
   try {
     const { refreshCodexAppServerAccountInfo } = await import('../../../lib/codex/account-info.ts')
-    return codexAuthStatusFromAccountInfo(await refreshCodexAppServerAccountInfo())
+    return codexAuthStatusFromAccountInfo(await refreshCodexAppServerAccountInfo({ homeMode }))
   } catch (error) {
     return disconnectedCodexAuthStatus(error)
   }
 }
 
-function getCachedDefaultCodexAuthStatus(): Promise<RuntimeAgentAuthStatus> {
+function getCachedCodexAuthStatus(homeMode: CodexHomeMode): Promise<RuntimeAgentAuthStatus> {
   const now = Date.now()
-  if (cachedCodexAuthStatus && cachedCodexAuthStatus.expiresAt > now) {
-    return cachedCodexAuthStatus.promise
+  const cached = cachedCodexAuthStatuses.get(homeMode)
+  if (cached && cached.expiresAt > now) {
+    return cached.promise
   }
-  const promise = readDefaultCodexAuthStatus()
-  cachedCodexAuthStatus = {
+  const promise = readCodexAuthStatus(homeMode)
+  cachedCodexAuthStatuses.set(homeMode, {
     expiresAt: now + CODEX_AUTH_STATUS_CACHE_MS,
     promise,
-  }
+  })
   void promise.then((status) => {
-    if (!status.connected && cachedCodexAuthStatus?.promise === promise) {
-      cachedCodexAuthStatus = null
+    if (!status.connected && cachedCodexAuthStatuses.get(homeMode)?.promise === promise) {
+      cachedCodexAuthStatuses.delete(homeMode)
     }
   })
   return promise
 }
 
-function clearCachedDefaultCodexAuthStatus(): void {
-  cachedCodexAuthStatus = null
+function clearCachedCodexAuthStatus(homeMode?: CodexHomeMode): void {
+  if (homeMode) cachedCodexAuthStatuses.delete(homeMode)
+  else cachedCodexAuthStatuses.clear()
 }
 
 export function createCodexRuntimeConfiguration(args: {
@@ -291,12 +301,16 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
     const { steerCodexBridgeRun } = await import('../../../lib/codex/codex-bridge-runner.ts')
     await steerCodexBridgeRun(input.requestId, input.message, input.images)
   },
-  getAuthStatus: async () => {
-    return getCachedDefaultCodexAuthStatus()
+  getAuthStatus: async (setupLaneId) => {
+    return getCachedCodexAuthStatus(codexHomeModeForSetupLane(setupLaneId))
   },
-  getApiKeyAuthStatus: async () => {
-    const { readUserCodexApiKeyAuthState } = await import('../../../lib/codex/user-config.ts')
-    const state = await readUserCodexApiKeyAuthState()
+  getApiKeyAuthStatus: async (setupLaneId) => {
+    const {
+      readUserCodexApiKeyAuthState,
+      scopeCodexEnvToHome,
+    } = await import('../../../lib/codex/user-config.ts')
+    const homeMode = codexHomeModeForSetupLane(setupLaneId)
+    const state = await readUserCodexApiKeyAuthState(scopeCodexEnvToHome(homeMode))
     console.info('[codex:settings:api-key] auth file status checked', {
       authPath: state.authPath,
       configPath: state.configPath,
@@ -326,30 +340,37 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
       authLabel: 'API key',
     }
   },
-  saveApiKey: async (apiKey) => {
-    const { saveUserCodexApiKey } = await import('../../../lib/codex/user-config.ts')
-    await saveUserCodexApiKey(apiKey)
-    clearCachedDefaultCodexAuthStatus()
+  saveApiKey: async (apiKey, setupLaneId) => {
+    const {
+      saveUserCodexApiKey,
+      scopeCodexEnvToHome,
+    } = await import('../../../lib/codex/user-config.ts')
+    const homeMode = codexHomeModeForSetupLane(setupLaneId)
+    await saveUserCodexApiKey(apiKey, scopeCodexEnvToHome(homeMode))
+    clearCachedCodexAuthStatus(homeMode)
   },
-  runLogin: async (signal) => {
+  runLogin: async (setupLaneId, signal) => {
     const { runCodexAppServerAccountLogin } = await import('../../../lib/codex/account-login.ts')
-    clearCachedDefaultCodexAuthStatus()
+    const homeMode = codexHomeModeForSetupLane(setupLaneId)
+    clearCachedCodexAuthStatus(homeMode)
     console.info('[codex:settings:login] starting app-server account login')
-    await runCodexAppServerAccountLogin({ signal })
-    clearCachedDefaultCodexAuthStatus()
+    await runCodexAppServerAccountLogin({ homeMode, signal })
+    clearCachedCodexAuthStatus(homeMode)
     console.info('[codex:settings:login] app-server account login completed')
   },
-  openConfig: async (target) => {
+  openConfig: async (target, setupLaneId) => {
     const {
       ensureUserCodexAuthFile,
       ensureUserCodexConfigFile,
       ensureUserCodexHome,
+      scopeCodexEnvToHome,
     } = await import('../../../lib/codex/user-config.ts')
+    const env = scopeCodexEnvToHome(codexHomeModeForSetupLane(setupLaneId))
     const targetPath = target === 'config-file'
-      ? await ensureUserCodexConfigFile()
+      ? await ensureUserCodexConfigFile(env)
       : target === 'auth-file'
-        ? await ensureUserCodexAuthFile()
-        : await ensureUserCodexHome()
+        ? await ensureUserCodexAuthFile(env)
+        : await ensureUserCodexHome(env)
     await openPathInDefaultApp(targetPath)
   },
 }
@@ -374,12 +395,12 @@ function codexAuthStatusForSetupLane(
   status: RuntimeAgentAuthStatus,
   setupLaneId: string | undefined,
 ): RuntimeAgentAuthStatus {
-  if (setupLaneId === 'codex-cli' && status.credentialType === 'api-key') {
+  if (setupLaneId === 'codex-cli' && status.credentialType !== 'oauth') {
     return {
       connected: false,
       credentialSource: 'none',
-      credentialType: 'none',
-      description: 'Create config.toml or run codex login to set up your Codex harness.',
+      credentialType: 'oauth',
+      description: 'Connect a ChatGPT account for the isolated Radius Codex profile.',
       providerLabel: status.providerLabel,
       authLabel: 'Needs login',
     }
@@ -412,7 +433,7 @@ export function createCodexRuntimeExtension(
   const settings: RuntimeAgentSettingsController = {
     status: async (input) => {
       if (input?.setupLaneId === 'codex-api-key') {
-        const apiKeyStatus = await dependencies.getApiKeyAuthStatus?.()
+        const apiKeyStatus = await dependencies.getApiKeyAuthStatus?.(input.setupLaneId)
         if (apiKeyStatus) {
           console.info('[codex:settings:api-key] status using auth file state', {
             connected: apiKeyStatus.connected,
@@ -424,7 +445,7 @@ export function createCodexRuntimeExtension(
           return apiKeyStatus
         }
       }
-      const status = await dependencies.getAuthStatus()
+      const status = await dependencies.getAuthStatus(input?.setupLaneId)
       return codexAuthStatusForSetupLane(status, input?.setupLaneId)
     },
     submit: async (input) => {
@@ -448,7 +469,7 @@ export function createCodexRuntimeExtension(
         })
         throw new Error('Codex API key submission requires values.apiKey.')
       }
-      await dependencies.saveApiKey(apiKey.trim())
+      await dependencies.saveApiKey(apiKey.trim(), input.setupLaneId)
       console.info('[codex:settings:api-key] submit saved API key', {
         setupLaneId: input.setupLaneId,
       })
@@ -456,16 +477,19 @@ export function createCodexRuntimeExtension(
     execute: async (input) => {
       switch (input.actionId) {
         case 'codex.login':
-          await dependencies.runLogin(input.signal)
+          await dependencies.runLogin(input.setupLaneId, input.signal)
           return
         case 'codex.openConfig':
-          await dependencies.openConfig('config-file')
+          await dependencies.openConfig('config-file', 'codex-native-config')
+          return
+        case 'codex.openIsolatedConfig':
+          await dependencies.openConfig('config-file', input.setupLaneId)
           return
         case 'codex.openAuth':
-          await dependencies.openConfig('auth-file')
+          await dependencies.openConfig('auth-file', input.setupLaneId)
           return
         case 'codex.openHome':
-          await dependencies.openConfig('home')
+          await dependencies.openConfig('home', input.setupLaneId)
           return
         default:
           throw new Error(`Unsupported Codex settings action: ${input.actionId}`)
@@ -485,7 +509,7 @@ export function createCodexRuntimeExtension(
     },
     settings,
     auth: {
-      status: async (input) => settings.status?.(input) ?? codexAuthStatusForSetupLane(await dependencies.getAuthStatus(), input?.setupLaneId),
+      status: async (input) => settings.status?.(input) ?? codexAuthStatusForSetupLane(await dependencies.getAuthStatus(input?.setupLaneId), input?.setupLaneId),
       saveApiKey: async (input) => {
         return await settings.submit?.({
           setupLaneId: input.setupLaneId,

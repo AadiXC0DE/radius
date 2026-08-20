@@ -39,6 +39,7 @@ import {
   handleCodexDynamicToolCall,
 } from '../../src/main/lib/codex/dynamic-tools.ts'
 import { CodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
+import { resolveCodexBridgeNativeConfigForRequest } from '../../src/main/lib/codex/native-config.ts'
 import {
   createCodexRuntimeConfiguration,
   createCodexRuntimeExtension,
@@ -56,6 +57,8 @@ import {
   steerCodexBridgeRun,
 } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
+  CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PRIORITY_SERVICE_TIER,
@@ -492,12 +495,12 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     saveApiKey: async (apiKey) => {
       savedApiKeys.push(apiKey)
     },
-    runLogin: async (signal) => {
-      executedActions.push('codex.login')
+    runLogin: async (setupLaneId, signal) => {
+      executedActions.push(`codex.login:${setupLaneId ?? ''}`)
       loginSignals.push(signal)
     },
-    openConfig: async (target) => {
-      executedActions.push(`open:${target}`)
+    openConfig: async (target, setupLaneId) => {
+      executedActions.push(`open:${target}:${setupLaneId ?? ''}`)
     },
   })
   const settings = extension.settings
@@ -511,8 +514,8 @@ test('codex runtime extension owns settings status, actions, and API key submit 
   assert.deepEqual(await settings.status?.({ setupLaneId: 'codex-cli' }), {
     connected: false,
     credentialSource: 'none',
-    credentialType: 'none',
-    description: 'Create config.toml or run codex login to set up your Codex harness.',
+    credentialType: 'oauth',
+    description: 'Connect a ChatGPT account for the isolated Radius Codex profile.',
     providerLabel: 'openai',
     authLabel: 'Needs login',
   })
@@ -546,13 +549,15 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     signal: loginController.signal,
   })
   await settings.execute!({ actionId: 'codex.openConfig' })
-  await settings.execute!({ actionId: 'codex.openAuth' })
-  await settings.execute!({ actionId: 'codex.openHome' })
+  await settings.execute!({ actionId: 'codex.openIsolatedConfig', setupLaneId: 'codex-api-key' })
+  await settings.execute!({ actionId: 'codex.openAuth', setupLaneId: 'codex-cli' })
+  await settings.execute!({ actionId: 'codex.openHome', setupLaneId: 'codex-native-config' })
   assert.deepEqual(executedActions, [
-    'codex.login',
-    'open:config-file',
-    'open:auth-file',
-    'open:home',
+    'codex.login:codex-cli',
+    'open:config-file:codex-native-config',
+    'open:config-file:codex-api-key',
+    'open:auth-file:codex-cli',
+    'open:home:codex-native-config',
   ])
   assert.deepEqual(loginSignals, [loginController.signal])
 
@@ -636,7 +641,7 @@ test('codex API key settings status prefers native auth file state for immediate
   assert.equal(defaultAuthStatusReads, 1)
 })
 
-test('codex CLI lane is not configured by API key auth status', async () => {
+test('isolated ChatGPT lane is not configured by API key auth status', async () => {
   const extension = createCodexRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},
@@ -657,8 +662,8 @@ test('codex CLI lane is not configured by API key auth status', async () => {
   assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-cli' }), {
     connected: false,
     credentialSource: 'none',
-    credentialType: 'none',
-    description: 'Create config.toml or run codex login to set up your Codex harness.',
+    credentialType: 'oauth',
+    description: 'Connect a ChatGPT account for the isolated Radius Codex profile.',
     providerLabel: 'openai',
     authLabel: 'Needs login',
   })
@@ -1474,20 +1479,69 @@ test('codex bridge runtime model defaults to a visible harness model and preserv
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.equal(codexModelFromRuntimeModel('gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/default'), {
-    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.5',
     runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
-    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.5',
     runtimeModelId: 'codex-bridge/gpt-5.5',
   })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/gpt-5.6-radius'), {
-    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.6-sol',
     runtimeModelId: 'codex-bridge/gpt-5.6-sol',
   })
+  assert.deepEqual(parseCodexBridgeRuntimeModel(
+    'codex-bridge/gpt-5.5',
+    CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  ), {
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    modelId: 'gpt-5.5',
+    runtimeModelId: 'codex-bridge/gpt-5.5',
+  })
+})
+
+test('codex native config isolates ChatGPT and API-key homes from explicit CLI config', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-codex-native-config-'))
+  const globalHome = join(root, 'global-codex')
+  const radiusCodexRoot = join(root, 'radius-codex')
+  await mkdir(globalHome, { recursive: true })
+  await writeFile(join(globalHome, 'config.toml'), 'model_provider = "azure-openai"\n')
+  const env = {
+    CODEX_HOME: globalHome,
+    BROWSER_SHELL_RADIUS_CODEX_HOME: radiusCodexRoot,
+  }
+  const requestForSource = (credentialSource: string): BrowserShellChatStartRequest => ({
+    context: {
+      runtime: {
+        model: 'codex-bridge/gpt-5.5',
+        credentialSource,
+      },
+    },
+  } as BrowserShellChatStartRequest)
+
+  const chatgpt = await resolveCodexBridgeNativeConfigForRequest(
+    requestForSource(CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE),
+    { cwd: '/tmp/project', env },
+  )
+  assert.equal(chatgpt.configMode, 'radius-chatgpt')
+  assert.equal(chatgpt.env.CODEX_HOME, join(radiusCodexRoot, 'chatgpt'))
+
+  const apiKey = await resolveCodexBridgeNativeConfigForRequest(
+    requestForSource(CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE),
+    { cwd: '/tmp/project', env },
+  )
+  assert.equal(apiKey.configMode, 'radius-api-key')
+  assert.equal(apiKey.env.CODEX_HOME, join(radiusCodexRoot, 'api-key'))
+
+  const cli = await resolveCodexBridgeNativeConfigForRequest(
+    requestForSource(CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE),
+    { cwd: '/tmp/project', env },
+  )
+  assert.equal(cli.configMode, 'user')
+  assert.equal(cli.env.CODEX_HOME, globalHome)
 })
 
 test('codex runtime extension sends model overrides without provider config', () => {
@@ -1931,12 +1985,14 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
   `)
   const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
   const previousCodexHome = process.env.CODEX_HOME
+  const previousRadiusCodexHome = process.env.BROWSER_SHELL_RADIUS_CODEX_HOME
   const previousCodexAccessToken = process.env.CODEX_ACCESS_TOKEN
   const previousOpenAIBaseUrl = process.env.OPENAI_BASE_URL
   const previousCapturePath = process.env.RADIUS_CODEX_TEST_CAPTURE_PATH
 
   try {
-    process.env.CODEX_HOME = codexHome
+    process.env.CODEX_HOME = join(dir, 'global-codex-home')
+    process.env.BROWSER_SHELL_RADIUS_CODEX_HOME = codexHome
     process.env.CODEX_ACCESS_TOKEN = 'ambient-access-token'
     process.env.OPENAI_BASE_URL = 'https://ambient.example.test/v1'
     process.env.RADIUS_CODEX_TEST_CAPTURE_PATH = capturePath
@@ -2014,10 +2070,10 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.ok(turnStart)
     assert.deepEqual(captured.filter((entry) => entry.method === 'account/login/start'), [])
     assert.deepEqual(envCapture, {
-      CODEX_HOME: codexHome,
+      CODEX_HOME: join(codexHome, 'chatgpt'),
       CODEX_WORKING_DIR: dir,
       CODEX_ACCESS_TOKEN: null,
-      OPENAI_BASE_URL: 'https://ambient.example.test/v1',
+      OPENAI_BASE_URL: null,
     })
     assert.match(String(threadStart.developerInstructions), /Radius Browser hosts this Codex app-server session/)
     assert.equal('baseInstructions' in threadStart, false)
@@ -2050,6 +2106,8 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     restoreResourcesPath()
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME
     else process.env.CODEX_HOME = previousCodexHome
+    if (previousRadiusCodexHome === undefined) delete process.env.BROWSER_SHELL_RADIUS_CODEX_HOME
+    else process.env.BROWSER_SHELL_RADIUS_CODEX_HOME = previousRadiusCodexHome
     if (previousCodexAccessToken === undefined) delete process.env.CODEX_ACCESS_TOKEN
     else process.env.CODEX_ACCESS_TOKEN = previousCodexAccessToken
     if (previousOpenAIBaseUrl === undefined) delete process.env.OPENAI_BASE_URL
