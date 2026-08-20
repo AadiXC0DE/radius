@@ -270,7 +270,7 @@ test('project diff button lives in the Radius browser top bar', () => {
   assert.doesNotMatch(chatSurfaceSource, /rightDockOpen:\s*diffDrawer\.open && Boolean\(diffDrawer\.projectPath\)/)
   assert.match(chatSurfaceSource, /const reviewDiffTarget = React\.useMemo\(\(\) => resolveChatReviewDiffTarget/)
   assert.match(chatSurfaceSource, /const diffUrl = buildRadiusCoreProjectGitDiffPageUrl\(\{[\s\S]*initialFilePath: context\.selectedFilePath,[\s\S]*turnId,[\s\S]*turnFiles: context\.files,[\s\S]*\}\)/)
-  assert.match(chatSurfaceSource, /splitTabWithUrl\(diffUrl, 'right'\)/)
+  assert.match(chatSurfaceSource, /handleOpenLink\(\{ kind: 'internal-split', url: diffUrl \}\)/)
   assert.match(chatSidePanelSource, /ProjectGitDiffDockProvider/)
   assert.match(chatSidePanelSource, /ProjectGitDiffDockLayout/)
   assert.match(chatSidePanelSource, /activeConversation\.browserTabId/)

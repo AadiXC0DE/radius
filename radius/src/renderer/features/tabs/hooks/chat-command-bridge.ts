@@ -24,6 +24,10 @@ import {
 } from '@shared/internal-pages/contracts/diffs'
 import type { CommandOutcome } from '@shared/internal-pages/chat-command-handling'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
+import {
+  resolveChatLinkNavigationTarget,
+  type ChatLinkNavigationTarget,
+} from '@shared/chat/link-navigation'
 import { buildRadiusCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
   BrowserShellBrowserViewContext,
@@ -155,6 +159,14 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       initialFilePath: command.initialFilePath ?? null,
       fileCount: command.files.length,
       filePaths: command.files.map((file) => file.path).slice(0, 25),
+    }
+  }
+  if (command.type === 'open-link') {
+    return {
+      parsed: true,
+      type: command.type,
+      targetKind: command.target.kind,
+      url: command.target.url,
     }
   }
   if (command.type === 'set-default-chat-model') {
@@ -469,6 +481,18 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     if (!model) return null
     return { type, model }
   }
+  if (type === 'open-link') {
+    const target = toMessagePayload(message.target)
+    const kind = target.kind
+    const url = typeof target.url === 'string' ? target.url.trim() : ''
+    if ((kind !== 'external-tab' && kind !== 'internal-split') || !url) return null
+    const normalizedTarget = resolveChatLinkNavigationTarget(url)
+    if (!normalizedTarget || normalizedTarget.kind !== kind) return null
+    return {
+      type,
+      target: normalizedTarget satisfies ChatLinkNavigationTarget,
+    }
+  }
   if (type === 'open-review-diff' && typeof message.chatId === 'string') {
     return {
       type,
@@ -686,7 +710,10 @@ export interface ChatCommandBridgeDeps {
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
   openDocked: ChatHost['openDocked']
   activeBrowserViewContext: BrowserShellBrowserViewContext | null
-  openUrlInSplit: (url: string) => Promise<number | null>
+  openChatLink: (request: {
+    sourceTabId: number
+    target: ChatLinkNavigationTarget
+  }) => Promise<number | null>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   focusContentViewGuestForTab: (tabId: number) => boolean
   selectConversationForTab: ChatHost['selectConversationForTab']
@@ -2170,6 +2197,19 @@ export function installChatCommandBridge(
       getDeps().setPopoverPreviewTabId(command.tabId)
       return { handled: true }
     },
+    'open-link': (command) => {
+      const sourceTabId = getTab()?.tabId ?? null
+      if (sourceTabId === null) return { handled: false, reason: 'open-link: no source tab' }
+      void getDeps().openChatLink({ sourceTabId, target: command.target }).catch((error) => {
+        warnChatSendDebug('chat-bridge:open-link-error', {
+          sourceTabId,
+          targetKind: command.target.kind,
+          url: command.target.url,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+      return { handled: true }
+    },
     'permission-reply': (command) => {
       window.browserShell.chatPermissionReply(command.payload)
       return { handled: true }
@@ -2208,7 +2248,11 @@ export function installChatCommandBridge(
         fileCount: command.files.length,
         filePaths: command.files.map((file) => file.path).slice(0, 25),
       })
-      void getDeps().openUrlInSplit(diffUrl).then((tabId) => {
+      const sourceTabId = getTab()?.tabId ?? browserTabId
+      void getDeps().openChatLink({
+        sourceTabId,
+        target: { kind: 'internal-split', url: diffUrl },
+      }).then((tabId) => {
         logChatSendDebug('chat-bridge:review-diff-split-result', {
           chatId: command.chatId,
           browserTabId,

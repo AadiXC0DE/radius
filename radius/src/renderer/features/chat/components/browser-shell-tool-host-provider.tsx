@@ -22,6 +22,10 @@ import {
   parseLocalFileReferenceUrl,
 } from '@shared/internal-pages/urls'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import {
+  resolveChatLinkNavigationTarget,
+  type ChatLinkNavigationTarget,
+} from '@shared/chat/link-navigation'
 import { runtimeCatalogForProvider } from '../runtime/browser-shell-runtime-provider-data'
 import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
 
@@ -42,6 +46,7 @@ interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
   workspacePath?: string
   onPlanReply?: ToolHostContextValue['onPlanReply']
+  onOpenLink?: (target: ChatLinkNavigationTarget) => void | Promise<unknown>
   children: React.ReactNode
 }
 
@@ -49,6 +54,7 @@ export function BrowserShellToolHostProvider({
   isStreaming,
   workspacePath,
   onPlanReply,
+  onOpenLink,
   children,
 }: BrowserShellToolHostProviderProps) {
   const onPermissionReply = React.useCallback<
@@ -61,15 +67,29 @@ export function BrowserShellToolHostProvider({
       })
   }, [])
 
+  const openLinkHref = React.useCallback((href: string): boolean => {
+    const target = resolveChatLinkNavigationTarget(href, { workspacePath })
+    if (!target || !onOpenLink) return false
+    void Promise.resolve(onOpenLink(target)).catch((error) => {
+      console.error('[browser-shell] failed to open chat link', error)
+    })
+    return true
+  }, [onOpenLink, workspacePath])
+
   const openInEditor = React.useCallback<OpenInEditor>((filePath, options) => {
     const projectPath = projectPathForFile(filePath, options?.workspacePath, workspacePath)
+    const fileUrl = buildRadiusCoreFileViewerPageUrl({
+      filePath,
+      workspacePath: projectPath ?? undefined,
+    })
+    if (openLinkHref(fileUrl)) return
     if (!projectPath) return
 
     void window.browserShell?.projectGit?.openFile({
       projectPath,
       filePath,
     })
-  }, [workspacePath])
+  }, [openLinkHref, workspacePath])
 
   const renderOpenInEditor = React.useCallback<RenderOpenInEditor>((filePath, options) => {
     const projectPath = projectPathForFile(filePath, options?.workspacePath, workspacePath)
@@ -84,7 +104,7 @@ export function BrowserShellToolHostProvider({
         : filePath
     )
 
-    if (!projectPath) {
+    if (!projectPath && !onOpenLink) {
       return (
         <span className={className} title={filePath}>
           {label}
@@ -107,7 +127,7 @@ export function BrowserShellToolHostProvider({
         {label}
       </button>
     )
-  }, [openInEditor, workspacePath])
+  }, [onOpenLink, openInEditor, workspacePath])
 
   const normalizeMarkdownHref = React.useCallback((href: string) => {
     const localFileReference = parseLocalFileReferenceUrl(href)
@@ -134,10 +154,8 @@ export function BrowserShellToolHostProvider({
   }, [])
 
   const openMarkdownFileHref = React.useCallback<NonNullable<ToolHostContextValue['openMarkdownFileHref']>>((href) => {
-    if (!window.contentViewPage) return false
-    window.contentViewPage.postMessage('newtab:open-url-in-tab', { url: href })
-    return true
-  }, [])
+    return openLinkHref(href)
+  }, [openLinkHref])
 
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
@@ -152,6 +170,7 @@ export function BrowserShellToolHostProvider({
       normalizeMarkdownHref,
       fileLinkFromMarkdownHref,
       openMarkdownFileHref,
+      openLinkHref,
       onPermissionReply,
       onPlanReply,
       inspector: BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS,
@@ -160,6 +179,7 @@ export function BrowserShellToolHostProvider({
       isStreaming,
       fileLinkFromMarkdownHref,
       openMarkdownFileHref,
+      openLinkHref,
       onPermissionReply,
       normalizeMarkdownHref,
       onPlanReply,

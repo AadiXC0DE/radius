@@ -246,6 +246,7 @@ function AssistantFileLink({
       data-chat-file-link=""
       {...rest}
       onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
         if (!href || !onOpenHref?.(href)) return
         event.preventDefault()
       }}

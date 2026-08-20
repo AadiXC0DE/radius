@@ -32,13 +32,14 @@ const CHAT_TURN_SERVICE_SOURCE = readFileSync(
 
 test('chat file review opens the last-turn diff in a split tab', () => {
   assert.match(CHAT_SURFACE_SOURCE, /buildRadiusCoreProjectGitDiffPageUrl/)
-  assert.match(CHAT_SURFACE_SOURCE, /const \{ splitTabWithUrl \} = useTabs\(\)/)
+  assert.match(CHAT_SURFACE_SOURCE, /const \{ openChatLink \} = useTabsFrameActions\(\)/)
+  assert.match(CHAT_SURFACE_SOURCE, /sourceTabId: activeConversation\.browserTabId/)
   assert.match(CHAT_SURFACE_SOURCE, /const turnId = context\.turnId \?\? context\.run\.turnId \?\? null/)
   assert.match(
     CHAT_SURFACE_SOURCE,
     /const diffUrl = buildRadiusCoreProjectGitDiffPageUrl\(\{[\s\S]*?projectPath: reviewDiffTarget\.projectPath,[\s\S]*?initialFilePath: context\.selectedFilePath,[\s\S]*?conversationId: activeConversation\.conversation\.id,[\s\S]*?turnId,[\s\S]*?\}\)/,
   )
-  assert.match(CHAT_SURFACE_SOURCE, /splitTabWithUrl\(diffUrl, 'right'\)/)
+  assert.match(CHAT_SURFACE_SOURCE, /handleOpenLink\(\{ kind: 'internal-split', url: diffUrl \}\)/)
   assert.match(
     CHAT_SURFACE_SOURCE,
     /onReviewFileChanges=\{canOpenReviewDiff \? handleReviewFileChanges : undefined\}/,

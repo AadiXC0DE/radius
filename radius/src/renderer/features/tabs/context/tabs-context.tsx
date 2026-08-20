@@ -60,6 +60,11 @@ import {
 } from '@renderer/features/tabs/hooks/use-worktree-dialogs'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
+import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
+import {
+  createChatLinkNavigationState,
+  openChatLinkInTabs,
+} from '@renderer/features/tabs/lib/chat-link-navigation'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
@@ -1049,6 +1054,10 @@ interface TabsContextProps {
     options?: { pinned?: boolean },
   ) => void
   addTabToGroupRight: (groupId: string, url?: string) => Promise<number | null>
+  openChatLink: (request: {
+    sourceTabId: number
+    target: ChatLinkNavigationTarget
+  }) => Promise<number | null>
   attachProjectToBrowserTabAndGroup: (
     browserTabId: number,
     projectPath: string,
@@ -1259,6 +1268,7 @@ type TabsFrameActionContextProps = Pick<
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
   | 'openChatSplit'
+  | 'openChatLink'
   | 'loadAddress'
   | 'reload'
   | 'goBack'
@@ -2094,6 +2104,36 @@ export function TabsContextProvider({
     return addTab()
   }, [activeTabGroup, addTab, addTabToGroupRight])
 
+  // Ownership and per-source serialization are session-local because native
+  // tab ids are not stable restoration identities.
+  const chatLinkNavigationStateRef = React.useRef<ReturnType<typeof createChatLinkNavigationState> | null>(null)
+  if (chatLinkNavigationStateRef.current === null) {
+    chatLinkNavigationStateRef.current = createChatLinkNavigationState()
+  }
+  const openChatLink = React.useCallback(async ({
+    sourceTabId,
+    target,
+  }: {
+    sourceTabId: number
+    target: ChatLinkNavigationTarget
+  }): Promise<number | null> => {
+    return openChatLinkInTabs({ sourceTabId, target }, {
+      tabs: runtime.browser.tabs,
+      tabGroups: runtime.tabGroups,
+      splitSlots: runtime.splitLayout.slots,
+      getWebContentsById: runtime.getWebContentsById,
+      addTabToGroupRight,
+      createTabAfter: (url, sourceHandle) => runtime.createTab(url, true, {
+        placement: { after: sourceHandle },
+      }),
+      switchTab: (tabId, options) => runtime.switchTab(tabId, options),
+      splitTabWithUrl: (url, direction, options) => runtime.splitTabWithUrl(url, direction, options),
+      onCompanionNavigationError: (error) => {
+        console.error('[browser-shell] failed to navigate chat companion tab', error)
+      },
+    }, chatLinkNavigationStateRef.current)
+  }, [addTabToGroupRight, runtime])
+
   const hostBrowserTabs = useMemo(
     () => runtime.browser.tabs.map(browserHostTabFromBrowserTab),
     [runtime.browser.tabs],
@@ -2106,7 +2146,7 @@ export function TabsContextProvider({
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
-    openUrlInSplit: (url) => runtime.splitTabWithUrl(url, 'right'),
+    openChatLink,
     getWebContentsById: runtimeGetWebContentsById,
     focusContentViewGuestForTab: (tabId) => focusBoundContentViewGuestForTab(
       runtime.getContentViewElement(),
@@ -2508,6 +2548,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    openChatLink,
     moveSplitTab: runtime.moveSplitTab,
     separateTabFromSplit: runtime.separateTabFromSplit,
     openChatSplit,
@@ -2576,6 +2617,7 @@ export function TabsContextProvider({
     bookmark,
     openChatInCurrentTab,
     openChatInNewTab,
+    openChatLink,
     openChatPanelForActiveTab,
     openChatSplit,
     openOrFocusChatTab,
@@ -2679,6 +2721,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    openChatLink,
     moveSplitTab: runtime.moveSplitTab,
     separateTabFromSplit: runtime.separateTabFromSplit,
     setSplitSizes: runtime.setSplitSizes,
@@ -2719,6 +2762,7 @@ export function TabsContextProvider({
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
       splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
       splitTabWithUrl: (...args) => currentActions().splitTabWithUrl(...args),
+      openChatLink: (...args) => currentActions().openChatLink(...args),
       moveSplitTab: (...args) => currentActions().moveSplitTab(...args),
       separateTabFromSplit: (...args) => currentActions().separateTabFromSplit(...args),
       setSplitSizes: (...args) => currentActions().setSplitSizes(...args),

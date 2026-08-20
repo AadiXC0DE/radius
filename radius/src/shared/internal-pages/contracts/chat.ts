@@ -32,6 +32,7 @@ import {
   type NewtabStartChatPayload,
 } from '../newtab-commands'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 
 export interface NewtabProjectGitRequestMetadata {
   requestId?: number
@@ -281,6 +282,7 @@ export type ChatPageCommand =
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'preview-tab'; tabId: number | null }
+  | { type: 'open-link'; target: ChatLinkNavigationTarget }
   | {
       type: 'focus-chat-action'
       browserTabId: number

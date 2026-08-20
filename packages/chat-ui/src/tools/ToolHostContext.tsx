@@ -126,6 +126,8 @@ export interface ToolHostContextValue {
   fileLinkFromMarkdownHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
   /** Opens a normalized markdown file link through the host's tab router. */
   openMarkdownFileHref?: (href: string) => boolean
+  /** Opens any chat link through the host's origin-aware tab router. */
+  openLinkHref?: (href: string) => boolean
   /** Radius-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */

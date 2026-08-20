@@ -24,6 +24,7 @@ import {
 } from './chat-command-bridge'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
+import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 
 type AppearanceWebContents = (InternalPageThemeWebContents & ProfileStateWebContents) | null
 
@@ -34,7 +35,7 @@ export function useChatInternalPageBridge({
   browserTabs = [],
   openChatInCurrentTab,
   openChatSplit,
-  openUrlInSplit,
+  openChatLink,
   getWebContentsById,
   focusContentViewGuestForTab,
   setPopoverPreviewTabId,
@@ -48,7 +49,10 @@ export function useChatInternalPageBridge({
     options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
   ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
-  openUrlInSplit: (url: string) => Promise<number | null>
+  openChatLink: (request: {
+    sourceTabId: number
+    target: ChatLinkNavigationTarget
+  }) => Promise<number | null>
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   focusContentViewGuestForTab: (tabId: number) => boolean
   setPopoverPreviewTabId: (tabId: number | null) => void
@@ -103,7 +107,7 @@ export function useChatInternalPageBridge({
     openChatSplit,
     openDocked: host.openDocked,
     activeBrowserViewContext: host.activeBrowserViewContext,
-    openUrlInSplit,
+    openChatLink,
     getWebContentsById,
     focusContentViewGuestForTab,
     selectConversationForTab: host.selectConversationForTab,

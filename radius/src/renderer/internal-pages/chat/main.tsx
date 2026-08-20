@@ -31,6 +31,7 @@ import {
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
@@ -1119,6 +1120,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
     post('chat:command', command)
   }, [post])
+
+  const handleOpenLink = React.useCallback((target: ChatLinkNavigationTarget) => {
+    postChatCommand({
+      type: 'open-link',
+      target,
+    })
+  }, [postChatCommand])
 
   const requestChatTitle = useChatTitleRequest({ chatId, snapshot, postChatCommand })
 
@@ -3804,6 +3812,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           isStreaming,
           workspacePath: projectPath ?? context?.identity.cwdPath,
           onPlanReply: handlePlanReply,
+          onOpenLink: handleOpenLink,
         },
       }}
     />

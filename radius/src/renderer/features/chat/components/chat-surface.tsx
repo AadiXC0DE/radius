@@ -157,6 +157,7 @@ import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
+import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
 import { ChatTextSelectionToolbar } from './chat-text-selection-toolbar'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
@@ -174,6 +175,7 @@ import {
 } from './chat-surface.helpers'
 import { usePlanReplyFlow } from './use-plan-reply-flow'
 import { useSyntheticMarkdownStreamDebug } from './synthetic-markdown-stream-debug'
+import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
   state?: Parameters<typeof browserTabMentionPluginKey.getState>[0]
@@ -518,6 +520,7 @@ export function ChatSurfaceCore({
       isStreaming={controller.toolHost.isStreaming}
       workspacePath={controller.toolHost.workspacePath}
       onPlanReply={controller.toolHost.onPlanReply}
+      onOpenLink={controller.toolHost.onOpenLink}
     >
       <ChatSurfaceLayout
         className={controller.className}
@@ -528,7 +531,11 @@ export function ChatSurfaceCore({
         bottomDockResizing={controller.bottomDockResizing}
         bottomDock={controller.bottomDock}
         compactInputGap={controller.compactInputGap}
-        messagesContent={messagesContent}
+        messagesContent={(
+          <ChatLinkNavigationBoundary>
+            {messagesContent}
+          </ChatLinkNavigationBoundary>
+        )}
         permissionBanner={controller.permissionBanner}
         authFallbackBanner={controller.authFallbackBanner}
         errorBanner={controller.errorBanner}
@@ -577,6 +584,7 @@ export interface ChatSurfaceController {
     isStreaming: boolean
     workspacePath?: string
     onPlanReply?: ToolHostContextValue['onPlanReply']
+    onOpenLink?: (target: ChatLinkNavigationTarget) => void | Promise<unknown>
   }
 }
 
@@ -598,7 +606,7 @@ function ShellChatSurfaceControllerHost({
   const activeHostBrowserViewContext = host.activeBrowserViewContext
   const openDockedChat = host.openDocked
   const hostActions = useChatHostActions()
-  const { mode } = useChatPanel()
+  const { mode, close: closeChatPanel } = useChatPanel()
   const pendingSeed = host.pendingSeedByBrowserTabId[activeConversation.browserTabId] ?? null
   const pendingSeedMentionContexts = host.pendingSeedMentionContextsByBrowserTabId[activeConversation.browserTabId] ?? []
   const pendingSeedHtmlContent = host.pendingSeedHtmlContentByBrowserTabId[activeConversation.browserTabId]
@@ -1065,7 +1073,15 @@ function ShellChatSurfaceControllerHost({
     setIsTerminalResizing(false)
     closeTerminal()
   }, [closeTerminal])
-  const { splitTabWithUrl } = useTabsFrameActions()
+  const { openChatLink } = useTabsFrameActions()
+  const handleOpenLink = React.useCallback(async (target: ChatLinkNavigationTarget) => {
+    const tabId = await openChatLink({
+      sourceTabId: activeConversation.browserTabId,
+      target,
+    })
+    if (tabId !== null && mode === 'fullscreen') closeChatPanel()
+    return tabId
+  }, [activeConversation.browserTabId, closeChatPanel, mode, openChatLink])
   const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
     identity: {
       projectPath: chatContext.identity.projectPath,
@@ -1167,7 +1183,7 @@ function ShellChatSurfaceControllerHost({
       targetSource: reviewDiffTarget.source,
       selectedFilePath: context.selectedFilePath ?? null,
     })
-    void splitTabWithUrl(diffUrl, 'right')
+    void handleOpenLink({ kind: 'internal-split', url: diffUrl })
       .then((tabId) => {
         debugChatReviewDiff('review:open-split-result', {
           tabId,
@@ -1195,7 +1211,7 @@ function ShellChatSurfaceControllerHost({
     chatContext.identity.workspaceRootPath,
     reviewDiffTarget,
     activeConversation.conversation.id,
-    splitTabWithUrl,
+    handleOpenLink,
   ])
   const buildTerminalPopoutUrl = React.useCallback((
     terminalInstanceId: string,
@@ -1222,10 +1238,13 @@ function ShellChatSurfaceControllerHost({
     terminalInstanceId: string,
     options?: ProjectTerminalSplitOptions,
   ) => {
-    void splitTabWithUrl(buildTerminalPopoutUrl(terminalInstanceId, options), 'right')
+    void handleOpenLink({
+      kind: 'internal-split',
+      url: buildTerminalPopoutUrl(terminalInstanceId, options),
+    })
   }, [
     buildTerminalPopoutUrl,
-    splitTabWithUrl,
+    handleOpenLink,
   ])
 
   const syntheticMarkdownStream = useSyntheticMarkdownStreamDebug({
@@ -1495,6 +1514,7 @@ function ShellChatSurfaceControllerHost({
           isStreaming,
           workspacePath: chatContext.identity.projectPath || chatContext.identity.cwdPath,
           onPlanReply: handlePlanReply,
+          onOpenLink: handleOpenLink,
         },
       }}
     />

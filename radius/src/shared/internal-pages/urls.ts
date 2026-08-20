@@ -127,13 +127,14 @@ function decodeUrlPathname(pathname: string): string {
 function parsePathLineColumnSuffix(value: string): FileViewerPageUrlPayload | null {
   const normalized = value.trim()
   if (!normalized) return null
-  const suffixMatch = /^(.+):(\d+)(?::(\d+))?$/u.exec(normalized)
-  const filePath = suffixMatch?.[1] ?? normalized
+  const lineColumnMatch = /^(.+):(\d+):(\d+)$/u.exec(normalized)
+  const lineMatch = lineColumnMatch ? null : /^(.+):(\d+)$/u.exec(normalized)
+  const filePath = lineColumnMatch?.[1] ?? lineMatch?.[1] ?? normalized
   if (!filePath.startsWith('/')) return null
   return {
     filePath,
-    line: suffixMatch ? parsePositiveIntegerText(suffixMatch[2]) : null,
-    column: suffixMatch?.[3] ? parsePositiveIntegerText(suffixMatch[3]) : null,
+    line: parsePositiveIntegerText(lineColumnMatch?.[2] ?? lineMatch?.[2]),
+    column: parsePositiveIntegerText(lineColumnMatch?.[3]),
   }
 }
 
