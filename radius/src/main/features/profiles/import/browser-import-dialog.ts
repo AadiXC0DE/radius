@@ -500,7 +500,15 @@ export async function runBrowserImportWizard(
     bridge.closeBrowserImportDialog()
     return []
   }
-  selectedProfiles = refreshDiaPinnedTabsForSelectedProfiles(selectedProfiles)
+  const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles(selectedProfiles)
+  selectedProfiles = diaTabsRefresh.profiles
+  if (diaTabsRefresh.warnings.length > 0) {
+    await dialog.showMessageBox({
+      type: 'warning',
+      message: 'Some Dia tabs could not be read',
+      detail: diaTabsRefresh.warnings.slice(0, 4).join('\n'),
+    })
+  }
   const preferredSelectedProfile = preferredChromeImportProfile(selectedProfiles) ?? selectedProfiles[0] ?? null
 
   const duplicateProfiles = existingProfilesMatchingImportNames(selectedProfiles)
@@ -599,11 +607,12 @@ export async function runBrowserImportWizard(
     if (secretAccessWarnings.length > 0) {
       await dialog.showMessageBox({
         type: 'warning',
-        message: 'Password import needs permission to continue',
-        detail: secretAccessWarnings.slice(0, 4).join('\n'),
+        message: 'Some passwords and cookies could not be read',
+        detail: [
+          ...secretAccessWarnings.slice(0, 3),
+          'Other selected browser data will still be imported.',
+        ].join('\n'),
       })
-      bridge.closeBrowserImportDialog()
-      return []
     }
     secretImportAvailableSources = new Set(secretAccess.availableSources)
   }
@@ -612,7 +621,7 @@ export async function runBrowserImportWizard(
     sourceBrowser: profile.browser,
     sourceProfilePath: sourcePathForImportInput(profile, result.safariArchivePath),
     sourceUserDataPath: profile.userDataPath,
-    sourceProfileName: profile.profileName,
+    sourceProfileName: profile.sourceProfileName ?? profile.profileName,
     sourceWorkspaceId: profile.workspaceId,
     sourceWorkspaceName: profile.workspaceName,
     pendingImportedTabsSnapshot: profile.pendingImportedTabsSnapshot,

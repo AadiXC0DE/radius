@@ -977,6 +977,7 @@ import {
   type BrowserImportLaunchMode,
 } from '@main/features/profiles/import/browser-import-launch'
 import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/browser-import-source-window'
+import { browserImportWindowRestore } from '@main/features/profiles/import/browser-import-window-restore'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -3534,9 +3535,17 @@ function openProfileWindow(profileId: string): OpenProfileWindowResult {
     throw new Error(`Unknown profile: ${profileId}`)
   }
 
-  const { window, created } = profileWindowManager.focusOrCreateProfileWindow(profileId, (nextProfileId) =>
-    createAndRegisterManagedWindow({ profileId: nextProfileId }),
-  )
+  const { window, created } = profileWindowManager.focusOrCreateProfileWindow(profileId, (nextProfileId) => {
+    const nextProfile = profileRegistry.getProfile(nextProfileId) ?? profile
+    const importedRestore = browserImportWindowRestore(
+      nextProfile,
+      readTabSessionWindows(nextProfileId),
+    )
+    return createAndRegisterManagedWindow({
+      profileId: nextProfileId,
+      ...(importedRestore ?? {}),
+    })
+  })
   const openedProfile = profileRegistry.markOpened(profileId) ?? profile
   refreshApplicationMenu()
   return {

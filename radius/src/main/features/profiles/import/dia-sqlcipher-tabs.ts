@@ -1,13 +1,14 @@
-import { execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { BrowserShellImportedTabsSnapshot } from '@shared/profiles/contracts'
 
-import { copySqliteSnapshot } from './browser-sqlite.ts'
 import { deriveChromiumMacSecret } from './chromium-secret-codec.ts'
-import { getChromiumSafeStoragePasswordSync } from './chromium-safe-storage.ts'
+import { getChromiumSafeStoragePassword } from './chromium-safe-storage.ts'
 
 const DIA_DATABASE_SALT_KEY = Buffer.from('iOe1Ue/XtonbieE/5m1nAgewvWQlePHRcKnoU10EyOM=', 'base64')
 const DIA_GRDB_CANDIDATES = [
@@ -156,8 +157,6 @@ const DIA_GROUP_TABS_SQL = `
     web_contents.id
 `
 
-let diaDatabaseRootKeyCache: Buffer | null | undefined
-
 function valueAsString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
@@ -197,29 +196,15 @@ function pythonCandidateExists(candidate: string): boolean {
   return existsSync(candidate)
 }
 
-function readDiaDatabaseRootKey(): Buffer | null {
-  if (diaDatabaseRootKeyCache !== undefined) return diaDatabaseRootKeyCache
+async function readDiaDatabaseRootKey(): Promise<Buffer> {
   if (process.platform !== 'darwin') {
-    diaDatabaseRootKeyCache = null
-    return diaDatabaseRootKeyCache
+    throw new Error('Dia encrypted tab import is only available on macOS.')
   }
 
-  try {
-    const safeStoragePassword = getChromiumSafeStoragePasswordSync('dia')
-    diaDatabaseRootKeyCache = safeStoragePassword
-      ? deriveChromiumMacSecret(safeStoragePassword)
-      : null
-  } catch {
-    diaDatabaseRootKeyCache = null
-  }
-
-  return diaDatabaseRootKeyCache
+  return deriveChromiumMacSecret(await getChromiumSafeStoragePassword('dia'))
 }
 
-function deriveDiaDatabaseKey(databaseIdentifier: string): Buffer | null {
-  const rootKey = readDiaDatabaseRootKey()
-  if (!rootKey) return null
-
+function deriveDiaDatabaseKey(rootKey: Buffer, databaseIdentifier: string): Buffer {
   const identifier = Buffer.from(databaseIdentifier, 'utf8')
   const salt = createHmac('sha256', DIA_DATABASE_SALT_KEY).update(identifier).digest()
   const pseudoRandomKey = createHmac('sha256', salt).update(rootKey).digest()
@@ -229,57 +214,112 @@ function deriveDiaDatabaseKey(databaseIdentifier: string): Buffer | null {
     .subarray(0, 32)
 }
 
-function queryDiaSqlcipherSnapshotRows(
-  dbPath: string,
-  databaseIdentifier: string,
-  sql: string,
-): Array<Record<string, unknown>> {
-  const grdbPath = existingDiaGrdbPath()
-  const databaseKey = deriveDiaDatabaseKey(databaseIdentifier)
-  if (!grdbPath || !databaseKey) return []
-
-  const snapshot = copySqliteSnapshot(dbPath)
-  try {
-    const input = JSON.stringify({
-      dbPath: snapshot.path,
-      keyHex: databaseKey.toString('hex'),
-      libraryPath: grdbPath,
-      sql,
+function runDiaSqlcipherQuery(pythonPath: string, input: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(pythonPath, ['-c', DIA_SQLCIPHER_QUERY_SCRIPT], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: 10_000,
     })
+    const stdoutChunks: Buffer[] = []
+    let stdoutLength = 0
+    let settled = false
 
-    let lastError: unknown = null
-    for (const pythonPath of PYTHON_CANDIDATES) {
-      if (!pythonCandidateExists(pythonPath)) continue
-      try {
-        const output = execFileSync(pythonPath, ['-c', DIA_SQLCIPHER_QUERY_SCRIPT], {
-          input,
-          encoding: 'utf8',
-          maxBuffer: 64 * 1024 * 1024,
-          timeout: 10_000,
-        }).trim()
-        return output ? JSON.parse(output) as Array<Record<string, unknown>> : []
-      } catch (error) {
-        lastError = error
-      }
+    const finish = (error?: Error) => {
+      if (settled) return
+      settled = true
+      if (error) reject(error)
+      else resolve(Buffer.concat(stdoutChunks).toString('utf8').trim())
     }
 
-    if (lastError) return []
-    return []
-  } finally {
-    snapshot.cleanup()
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutLength += chunk.length
+      if (stdoutLength > 64 * 1024 * 1024) {
+        child.kill()
+        finish(new Error('Dia encrypted tab query produced too much output.'))
+        return
+      }
+      stdoutChunks.push(chunk)
+    })
+    child.stderr.resume()
+    child.on('error', (error) => finish(error))
+    child.on('close', (code, signal) => {
+      if (code === 0) finish()
+      else finish(new Error(`Dia encrypted tab query failed (${signal ?? code ?? 'unknown'}).`))
+    })
+    child.stdin.on('error', (error) => finish(error))
+    child.stdin.end(input)
+  })
+}
+
+async function copyDiaSqliteSnapshot(sourcePath: string): Promise<{ path: string; cleanup: () => Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-dia-import-'))
+  const targetPath = join(dir, 'tabs.db')
+  await copyFile(sourcePath, targetPath)
+  for (const suffix of ['-wal', '-shm']) {
+    try {
+      await copyFile(`${sourcePath}${suffix}`, `${targetPath}${suffix}`)
+    } catch {
+      // Sidecars can rotate or be absent while Dia is running.
+    }
+  }
+  return {
+    path: targetPath,
+    cleanup: () => rm(dir, { recursive: true, force: true }),
   }
 }
 
-export function readDiaEncryptedPinnedTabsSnapshot(
+async function queryDiaSqlcipherSnapshotRows(
+  dbPath: string,
+  databaseKey: Buffer,
+  sql: string,
+): Promise<Array<Record<string, unknown>>> {
+  const grdbPath = existingDiaGrdbPath()
+  if (!grdbPath) {
+    throw new Error('Dia SQLCipher support library is unavailable.')
+  }
+
+  const input = JSON.stringify({
+    dbPath,
+    keyHex: databaseKey.toString('hex'),
+    libraryPath: grdbPath,
+    sql,
+  })
+
+  let lastError: unknown = null
+  for (const pythonPath of PYTHON_CANDIDATES) {
+    if (!pythonCandidateExists(pythonPath)) continue
+    try {
+      const output = await runDiaSqlcipherQuery(pythonPath, input)
+      return output ? JSON.parse(output) as Array<Record<string, unknown>> : []
+    } catch (error) {
+      lastError = error
+    }
+  }
+
+  if (lastError instanceof Error) throw lastError
+  if (lastError) throw new Error(String(lastError))
+  throw new Error('No supported Python runtime was found for Dia encrypted tab import.')
+}
+
+export async function readDiaEncryptedPinnedTabsSnapshot(
   userDataPath: string,
   profileDirectoryName: string,
-): BrowserShellImportedTabsSnapshot | null {
+): Promise<BrowserShellImportedTabsSnapshot | null> {
   const tabsDbPath = join(userDataPath, profileDirectoryName, 'tabs.db')
   if (!existsSync(tabsDbPath)) return null
   const databaseIdentifier = `profile/${profileDirectoryName}/tabs`
-
-  const pinnedRows = queryDiaSqlcipherSnapshotRows(tabsDbPath, databaseIdentifier, DIA_PINNED_TABS_SQL)
-  const groupRows = queryDiaSqlcipherSnapshotRows(tabsDbPath, databaseIdentifier, DIA_GROUP_TABS_SQL)
+  const databaseKey = deriveDiaDatabaseKey(await readDiaDatabaseRootKey(), databaseIdentifier)
+  const snapshot = await copyDiaSqliteSnapshot(tabsDbPath)
+  let pinnedRows: Array<Record<string, unknown>>
+  let groupRows: Array<Record<string, unknown>>
+  try {
+    [pinnedRows, groupRows] = await Promise.all([
+      queryDiaSqlcipherSnapshotRows(snapshot.path, databaseKey, DIA_PINNED_TABS_SQL),
+      queryDiaSqlcipherSnapshotRows(snapshot.path, databaseKey, DIA_GROUP_TABS_SQL),
+    ])
+  } finally {
+    await snapshot.cleanup()
+  }
   const seenUrls = new Set<string>()
   const tabs: BrowserShellImportedTabsSnapshot['tabs'] = []
 

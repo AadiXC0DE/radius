@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 
 import type {
   BrowserImportAvailability,
@@ -20,6 +21,7 @@ import { readChromiumLastTabsSnapshot } from './chromium-session-import.ts'
 import { toRadiusDiscoverBrowserImportsResult } from './lib/profile-extractor-radius-adapter.ts'
 
 import { querySqliteSnapshot } from './browser-sqlite.ts'
+import { getChromiumSafeStoragePassword } from './chromium-safe-storage.ts'
 import { readDiaEncryptedPinnedTabsSnapshot } from './dia-sqlcipher-tabs.ts'
 
 type ChromiumBrowserConfig = {
@@ -28,6 +30,8 @@ type ChromiumBrowserConfig = {
   userDataPaths: string[]
   workspaceProfiles?: boolean
 }
+
+const execFileAsync = promisify(execFile)
 
 const DISCOVERY_ORDER: BrowserImportSource[] = ['arc', 'dia', 'chrome', 'brave', 'safari', 'firefox']
 const ARC_SYSTEM_PROFILE_NAME = '__ARC_SYSTEM_PROFILE'
@@ -172,6 +176,41 @@ function chromiumProfileDisplayName(
   }
 
   return metadataName ?? trimmedString(metadata?.gaia_name) ?? directoryName
+}
+
+function disambiguateDiaProfileNames(
+  profiles: readonly DiscoveredBrowserImportProfile[],
+): DiscoveredBrowserImportProfile[] {
+  const occurrenceByName = new Map<string, number>()
+  const namesById = new Map<string, { displayName: string; sourceProfileName: string }>()
+  const diaProfiles = profiles
+    .filter((profile) => profile.browser === 'dia')
+    .sort((a, b) => compareChromiumProfileDirectoryNames(
+      basename(a.profilePath),
+      basename(b.profilePath),
+    ))
+
+  for (const profile of diaProfiles) {
+    const baseName = profile.profileName.trim() || basename(profile.profilePath)
+    const normalizedName = baseName.trim().toLocaleLowerCase()
+    const occurrence = (occurrenceByName.get(normalizedName) ?? 0) + 1
+    occurrenceByName.set(normalizedName, occurrence)
+    namesById.set(profile.id, {
+      displayName: occurrence === 1 ? baseName : `${baseName} ${occurrence}`,
+      sourceProfileName: baseName,
+    })
+  }
+
+  return profiles.map((profile) => {
+    const names = namesById.get(profile.id)
+    return names
+      ? {
+          ...profile,
+          profileName: names.displayName,
+          sourceProfileName: names.sourceProfileName,
+        }
+      : profile
+  })
 }
 
 function chromiumProfileDetail(
@@ -951,9 +990,11 @@ function diaPinnedTabsSnapshot(userDataPath: string, profileDirectoryName: strin
     : null
 }
 
-function diaLivePinnedTabsSnapshot(options: { frontWindowOnly?: boolean } = {}): BrowserShellImportedTabsSnapshot | null {
+async function diaLivePinnedTabsSnapshot(
+  options: { frontWindowOnly?: boolean } = {},
+): Promise<BrowserShellImportedTabsSnapshot | null> {
   try {
-    execFileSync('/usr/bin/pgrep', ['-x', 'Dia'], { stdio: 'ignore', timeout: 1_000 })
+    await execFileAsync('/usr/bin/pgrep', ['-x', 'Dia'], { timeout: 1_000 })
   } catch {
     return null
   }
@@ -978,13 +1019,14 @@ end tell
 return output
 `
 
-  let output = ''
+  let output: string
   try {
-    output = execFileSync('/usr/bin/osascript', ['-e', script], {
+    const result = await execFileAsync('/usr/bin/osascript', ['-e', script], {
       encoding: 'utf8',
       maxBuffer: 1024 * 1024,
       timeout: 3_000,
     })
+    output = result.stdout
   } catch {
     return null
   }
@@ -1032,7 +1074,7 @@ function diaProfileTitleMatches(title: string | null, profileName: string): bool
     normalizedTitle.startsWith(`${normalizedProfileName}:`)
 }
 
-function diaFrontWindowTitle(): string | null {
+async function diaFrontWindowTitle(): Promise<string | null> {
   const script = `
 tell application "System Events"
   if not (exists process "Dia") then return ""
@@ -1043,11 +1085,12 @@ tell application "System Events"
 end tell
 `
   try {
-    const output = execFileSync('/usr/bin/osascript', ['-e', script], {
+    const { stdout } = await execFileAsync('/usr/bin/osascript', ['-e', script], {
       encoding: 'utf8',
       maxBuffer: 16 * 1024,
       timeout: 2_000,
-    }).trim()
+    })
+    const output = stdout.trim()
     return output || null
   } catch {
     return null
@@ -1072,38 +1115,142 @@ function diaPinnedTabsSnapshotForProfile(
   return snapshotHasUrlOverlap(sessionSnapshot, flushedPinnedSnapshot) ? flushedPinnedSnapshot : null
 }
 
-export function refreshDiaPinnedTabsForSelectedProfiles(
+export type DiaPinnedTabsRefreshResult = {
+  profiles: DiscoveredBrowserImportProfile[]
+  warnings: string[]
+}
+
+export type DiaPinnedTabsRefreshDependencies = {
+  prepareSafeStoragePassword: () => Promise<string>
+  readEncryptedPinnedTabsSnapshot: typeof readDiaEncryptedPinnedTabsSnapshot
+  readLivePinnedTabsSnapshot: typeof diaLivePinnedTabsSnapshot
+  readFrontWindowTitle: typeof diaFrontWindowTitle
+}
+
+const defaultDiaPinnedTabsRefreshDependencies: DiaPinnedTabsRefreshDependencies = {
+  prepareSafeStoragePassword: () => getChromiumSafeStoragePassword('dia'),
+  readEncryptedPinnedTabsSnapshot: readDiaEncryptedPinnedTabsSnapshot,
+  readLivePinnedTabsSnapshot: diaLivePinnedTabsSnapshot,
+  readFrontWindowTitle: diaFrontWindowTitle,
+}
+
+function hasDiaEncryptedTabsDatabase(profile: DiscoveredBrowserImportProfile): boolean {
+  return profile.browser === 'dia' && Boolean(
+    profile.userDataPath && existsSync(join(profile.userDataPath, basename(profile.profilePath), 'tabs.db')),
+  )
+}
+
+function diaEncryptedTabsWarning(profile: DiscoveredBrowserImportProfile): string {
+  return `Dia tabs for ${profile.profileName} could not be decrypted. Other selected data can still be imported.`
+}
+
+function diaLiveTabsAmbiguousWarning(): string {
+  return 'Dia live tabs could not be matched to a unique selected profile. Other selected data can still be imported.'
+}
+
+export async function refreshDiaPinnedTabsForSelectedProfiles(
   profiles: readonly DiscoveredBrowserImportProfile[],
-): DiscoveredBrowserImportProfile[] {
-  return profiles.map((profile) => {
-    if (profile.browser !== 'dia') return profile
+  dependencyOverrides: Partial<DiaPinnedTabsRefreshDependencies> = {},
+): Promise<DiaPinnedTabsRefreshResult> {
+  const dependencies = {
+    ...defaultDiaPinnedTabsRefreshDependencies,
+    ...dependencyOverrides,
+  }
+  const encryptedDiaProfiles = profiles.filter(hasDiaEncryptedTabsDatabase)
+  let safeStoragePreparationFailed = false
+  if (encryptedDiaProfiles.length > 0) {
+    try {
+      await dependencies.prepareSafeStoragePassword()
+    } catch {
+      safeStoragePreparationFailed = true
+    }
+  }
+
+  const warnings: string[] = []
+  const refreshedProfiles: DiscoveredBrowserImportProfile[] = []
+  const liveFallbackCandidates: Array<{
+    profileIndex: number
+    profile: DiscoveredBrowserImportProfile
+    sessionSnapshot: BrowserShellImportedTabsSnapshot
+  }> = []
+
+  for (const profile of profiles) {
+    if (profile.browser !== 'dia') {
+      refreshedProfiles.push(profile)
+      continue
+    }
     const sessionSnapshot = profile.pendingImportedTabsSnapshot
       ?? { version: 1, tabs: [], groups: [], activeTabIndex: null }
 
-    const encryptedDiaSnapshot = profile.userDataPath
-      ? readDiaEncryptedPinnedTabsSnapshot(profile.userDataPath, basename(profile.profilePath))
-      : null
-    if (encryptedDiaSnapshot) {
-      return {
-        ...profile,
-        pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, encryptedDiaSnapshot),
+    let encryptedDiaSnapshot: BrowserShellImportedTabsSnapshot | null = null
+    if (hasDiaEncryptedTabsDatabase(profile)) {
+      if (safeStoragePreparationFailed) {
+        warnings.push(diaEncryptedTabsWarning(profile))
+      } else if (profile.userDataPath) {
+        try {
+          encryptedDiaSnapshot = await dependencies.readEncryptedPinnedTabsSnapshot(
+            profile.userDataPath,
+            basename(profile.profilePath),
+          )
+        } catch {
+          warnings.push(diaEncryptedTabsWarning(profile))
+        }
       }
     }
-
-    const livePinnedSnapshot = diaLivePinnedTabsSnapshot({ frontWindowOnly: true })
-    const frontWindowTitle = diaFrontWindowTitle()
-    const matchingLiveSnapshot = diaProfileTitleMatches(frontWindowTitle, profile.profileName)
-      ? livePinnedSnapshot
-      : snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)
-      ? livePinnedSnapshot
-      : null
-    if (!matchingLiveSnapshot) return profile
-
-    return {
-      ...profile,
-      pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, matchingLiveSnapshot),
+    if (encryptedDiaSnapshot) {
+      refreshedProfiles.push({
+        ...profile,
+        pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, encryptedDiaSnapshot),
+      })
+      continue
     }
-  })
+
+    const profileIndex = refreshedProfiles.length
+    refreshedProfiles.push(profile)
+    liveFallbackCandidates.push({ profileIndex, profile, sessionSnapshot })
+  }
+
+  if (liveFallbackCandidates.length > 0) {
+    const [livePinnedSnapshot, frontWindowTitle] = await Promise.all([
+      dependencies.readLivePinnedTabsSnapshot({ frontWindowOnly: true }),
+      dependencies.readFrontWindowTitle(),
+    ])
+    if (livePinnedSnapshot) {
+      const titleMatches = ({ profile }: typeof liveFallbackCandidates[number]) =>
+        diaProfileTitleMatches(
+          frontWindowTitle,
+          profile.sourceProfileName ?? profile.profileName,
+        )
+      const titleCandidates = liveFallbackCandidates.filter(titleMatches)
+      let matchingCandidate: typeof liveFallbackCandidates[number] | undefined
+      if (titleCandidates.length === 1) {
+        matchingCandidate = titleCandidates[0]
+      } else if (titleCandidates.length > 1) {
+        warnings.push(diaLiveTabsAmbiguousWarning())
+      } else if (
+        liveFallbackCandidates.length === 1 &&
+        snapshotHasUrlOverlap(liveFallbackCandidates[0].sessionSnapshot, livePinnedSnapshot)
+      ) {
+        matchingCandidate = liveFallbackCandidates[0]
+      } else if (liveFallbackCandidates.length > 1) {
+        warnings.push(diaLiveTabsAmbiguousWarning())
+      }
+      if (matchingCandidate) {
+        refreshedProfiles[matchingCandidate.profileIndex] = {
+          ...matchingCandidate.profile,
+          pendingImportedTabsSnapshot: mergePinnedTabsByUrl(
+            matchingCandidate.sessionSnapshot,
+            livePinnedSnapshot,
+          ),
+        }
+      }
+    }
+  }
+
+  return {
+    profiles: refreshedProfiles,
+    warnings,
+  }
 }
 
 function mergePinnedTabsByUrl(
@@ -1439,12 +1586,12 @@ export function discoverBrowserImports(): DiscoverBrowserImportsResult {
     },
   ]
 
-  const profiles = [
+  const profiles = disambiguateDiaProfileNames([
     ...packagedDiscovery.profiles,
     ...chromiumConfigs.flatMap(discoverChromiumProfiles),
     ...legacySafariProfiles,
     ...discoverFirefoxProfiles(),
-  ].sort((a, b) => {
+  ]).sort((a, b) => {
     const sourceDelta = DISCOVERY_ORDER.indexOf(a.browser) - DISCOVERY_ORDER.indexOf(b.browser)
     if (sourceDelta !== 0) return sourceDelta
     if (a.browser === 'arc' && b.browser === 'arc' && (a.isWorkspaceProfile || b.isWorkspaceProfile)) {

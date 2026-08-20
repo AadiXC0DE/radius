@@ -58,7 +58,8 @@ test('browser import NUX mode promotes Chrome last-used profile without opening 
   assert.match(dialog, /function prioritizeImportedProfiles/)
 
   assertOrdered(dialog, [
-    /selectedProfiles = refreshDiaPinnedTabsForSelectedProfiles\(selectedProfiles\)/,
+    /const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles\(selectedProfiles\)/,
+    /selectedProfiles = diaTabsRefresh\.profiles/,
     /const preferredSelectedProfile = preferredChromeImportProfile\(selectedProfiles\) \?\? selectedProfiles\[0\] \?\? null/,
     /const importInputProfiles = selectedProfiles\.map/,
     /importResult = await runBrowserImport\(\{ profiles: importInputProfiles \}\)/,
