@@ -945,7 +945,7 @@ function setupLaneApiKeyEditor(
 function authLabelForSetupLane(auth: ProviderAuthSnapshot): string {
   if (auth.authLabel) return auth.authLabel
   if (auth.credentialType === 'api-key') return 'API key'
-  if (auth.credentialType === 'oauth') return 'ChatGPT'
+  if (auth.credentialType === 'oauth') return 'OAuth'
   if (auth.credentialType === 'ambient') return 'Needs login'
   return 'Not configured'
 }

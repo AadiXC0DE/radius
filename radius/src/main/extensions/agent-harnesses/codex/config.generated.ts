@@ -8,7 +8,7 @@ description = "Bundled Codex app-server harness"
 runtimeProvider = "codex-bridge"
 runtimeLabel = "Bundled Codex app-server"
 permissionsConfigurable = true
-overview = "Radius launches Codex with isolated ChatGPT and API-key profiles, or your explicit Codex CLI config."
+overview = "Radius launches Codex with isolated OAuth and API-key profiles."
 defaultSetupLane = "codex-cli"
 advancedSetupLabel = "Codex CLI config"
 advancedSetupFile = "config.toml"
@@ -20,12 +20,12 @@ capabilities = ["Browser tools", "File edits with Radius approvals", "Shell comm
 
 [[setupLanes]]
 id = "codex-cli"
-label = "ChatGPT"
+label = "Codex OAuth"
 logo = "codex"
-description = "Use a ChatGPT account isolated from ~/.codex"
+description = "Sign in to Codex with OAuth in an isolated Radius profile"
 credentialType = "oauth"
 primaryActionId = "codex.login"
-primaryActionLabel = "Connect ChatGPT"
+primaryActionLabel = "Sign in with OAuth"
 secondaryActionId = "codex.openIsolatedConfig"
 secondaryActionLabel = "Open isolated config"
 default = true
@@ -42,16 +42,5 @@ fieldApiKeyPlaceholder = "API key"
 fieldApiKeySaveButtonLabel = "Save"
 secondaryActionId = "codex.openIsolatedConfig"
 secondaryActionLabel = "Open isolated config"
-
-[[setupLanes]]
-id = "codex-native-config"
-label = "Codex CLI"
-logo = "codex"
-description = "Use auth and provider settings from ~/.codex"
-credentialType = "ambient"
-primaryActionId = "codex.login"
-primaryActionLabel = "Run codex login"
-secondaryActionId = "codex.openConfig"
-secondaryActionLabel = "Open config.toml"
 `
 export const agentHarnessSettingsConfigSourceLabel = "src/main/extensions/agent-harnesses/codex/config.toml"

@@ -6,7 +6,6 @@ import type {
 import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
-  CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
   codexBridgeRuntimeModelId,
@@ -21,7 +20,6 @@ function recordFromUnknown(value: unknown): Record<string, unknown> | null {
 function credentialSourceForPreferences(preferences?: Record<string, unknown> | null) {
   const activeSetupLanes = recordFromUnknown(preferences?.agentHarnessActiveSetupLanes)
   const lane = activeSetupLanes?.codex
-  if (lane === 'codex-native-config') return CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE
   if (lane === 'codex-api-key') return CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE
   return CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE
 }

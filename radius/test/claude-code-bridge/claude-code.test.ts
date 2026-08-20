@@ -398,6 +398,10 @@ test('Claude login runs hidden without opening a Terminal command file', async (
   assert.match(source, /command: claudePath/)
   assert.match(source, /args: \['auth', 'login'\]/)
   assert.match(source, /scopeClaudeCodeEnvToHome\(homeMode\)/)
+  assert.match(
+    source,
+    /clearClaudeCliAuthStatusCache\(\)[\s\S]*await runHiddenCliLogin\([\s\S]*clearClaudeCliAuthStatusCache\(\)/,
+  )
   assert.match(source, /signal,/)
   assert.doesNotMatch(source, /Run Claude Login\.command/)
   assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)

@@ -161,9 +161,9 @@ function codexAuthStatusFromAccountInfo(info: CodexAppServerAccountInfo): Runtim
       connected: true,
       credentialSource: 'auth-file',
       credentialType: 'oauth',
-      description: 'Codex app-server reported a ChatGPT account.',
+      description: 'Codex app-server reported an OAuth account.',
       providerLabel,
-      authLabel: info.email ? `ChatGPT (${info.email})` : 'ChatGPT',
+      authLabel: info.email ? `Codex OAuth (${info.email})` : 'Codex OAuth',
     }
   }
 
@@ -400,7 +400,7 @@ function codexAuthStatusForSetupLane(
       connected: false,
       credentialSource: 'none',
       credentialType: 'oauth',
-      description: 'Connect a ChatGPT account for the isolated Radius Codex profile.',
+      description: 'Sign in with Codex OAuth for the isolated Radius Codex profile.',
       providerLabel: status.providerLabel,
       authLabel: 'Needs login',
     }

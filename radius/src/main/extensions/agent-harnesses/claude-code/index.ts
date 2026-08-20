@@ -162,14 +162,13 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     const { ensureClaudeCodeExecutable } = await import('../../../lib/claude-code/binary.ts')
     const {
       clearClaudeCliAuthStatusCache,
-      getUserClaudeCodeHome,
       scopeClaudeCodeEnvToHome,
     } = await import('../../../lib/claude-code/user-config.ts')
     const claudePath = await ensureClaudeCodeExecutable()
     const homeMode = claudeCodeHomeModeForSetupLane(setupLaneId)
     const env = scopeClaudeCodeEnvToHome(homeMode)
 
-    clearClaudeCliAuthStatusCache(getUserClaudeCodeHome(env))
+    clearClaudeCliAuthStatusCache()
     await runHiddenCliLogin({
       command: claudePath,
       args: ['auth', 'login'],
@@ -177,7 +176,7 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
       env,
       signal,
     })
-    clearClaudeCliAuthStatusCache(getUserClaudeCodeHome(env))
+    clearClaudeCliAuthStatusCache()
   },
   openConfig: async (target, setupLaneId) => {
     const {

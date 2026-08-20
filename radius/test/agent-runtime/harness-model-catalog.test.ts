@@ -18,7 +18,6 @@ import {
 import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
-  CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
   clampCodexBridgeIntelligenceLevelForRuntimeModel,
@@ -64,7 +63,7 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.ok(catalog?.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
 })
 
-test('Codex harness model catalog follows the active isolated or CLI setup lane', async () => {
+test('Codex harness model catalog follows the active OAuth or API-key setup lane', async () => {
   const { createCodexBridgeModelCatalog } = await import('../../src/shared/codex/codex-bridge-model-catalog.ts')
   const sourceForLane = (lane: string) => createCodexBridgeModelCatalog({
     agentHarnessActiveSetupLanes: { codex: lane },
@@ -72,7 +71,7 @@ test('Codex harness model catalog follows the active isolated or CLI setup lane'
 
   assert.equal(sourceForLane('codex-cli'), CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE)
   assert.equal(sourceForLane('codex-api-key'), CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE)
-  assert.equal(sourceForLane('codex-native-config'), CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE)
+  assert.equal(sourceForLane('codex-native-config'), CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE)
 })
 
 test('Codex harness reasoning levels treat minimal as thinking off', () => {
@@ -171,7 +170,7 @@ test('runtime extension registry exposes runtime catalogs and derives model cata
   assert.equal(modelCatalogs['acme-harness']?.defaultModel, 'acme-harness/fast')
 })
 
-test('Codex harness settings config exposes native setup lanes', () => {
+test('Codex harness settings config exposes OAuth and API-key setup lanes', () => {
   const configs = parseAgentHarnessSettingsConfigSources(BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS)
   const codex = configs.find((config) => config.id === 'codex')
 
@@ -180,13 +179,13 @@ test('Codex harness settings config exposes native setup lanes', () => {
   assert.equal(codex?.defaultSetupLane, 'codex-cli')
   assert.deepEqual(
     codex?.setupLanes.map((lane) => lane.id),
-    ['codex-cli', 'codex-api-key', 'codex-native-config'],
+    ['codex-cli', 'codex-api-key'],
   )
   assert.equal(codex?.setupLanes[0]?.piProvider, undefined)
-  assert.equal(codex?.setupLanes[0]?.label, 'ChatGPT')
-  assert.equal(codex?.setupLanes[0]?.description, 'Use a ChatGPT account isolated from ~/.codex')
+  assert.equal(codex?.setupLanes[0]?.label, 'Codex OAuth')
+  assert.equal(codex?.setupLanes[0]?.description, 'Sign in to Codex with OAuth in an isolated Radius profile')
   assert.equal(codex?.setupLanes[0]?.primaryActionId, 'codex.login')
-  assert.equal(codex?.setupLanes[0]?.primaryActionLabel, 'Connect ChatGPT')
+  assert.equal(codex?.setupLanes[0]?.primaryActionLabel, 'Sign in with OAuth')
   assert.equal(codex?.setupLanes[1]?.label, 'API key')
   assert.equal(codex?.setupLanes[1]?.credentialType, 'api-key')
   assert.equal(codex?.setupLanes[1]?.configTarget, undefined)
@@ -196,8 +195,6 @@ test('Codex harness settings config exposes native setup lanes', () => {
     placeholder: 'API key',
     saveButtonLabel: 'Save',
   }])
-  assert.equal(codex?.setupLanes[2]?.label, 'Codex CLI')
-  assert.equal(codex?.setupLanes[2]?.description, 'Use auth and provider settings from ~/.codex')
   assert.equal(codex?.advancedSetup?.file, 'config.toml')
   assert.equal(codex?.advancedSetup?.actionId, 'codex.openConfig')
   assert.equal(codex?.advancedSetup?.actionLabel, 'Open config.toml')

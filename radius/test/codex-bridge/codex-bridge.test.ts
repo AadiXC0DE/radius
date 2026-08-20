@@ -365,7 +365,7 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
       credentialType: 'oauth',
       description: 'Codex will read auth.json and config.toml from your Codex home.',
       providerLabel: 'openai',
-      authLabel: 'ChatGPT',
+      authLabel: 'Codex OAuth',
     }),
     saveApiKey: async () => {},
     runLogin: async () => {},
@@ -515,7 +515,7 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     connected: false,
     credentialSource: 'none',
     credentialType: 'oauth',
-    description: 'Connect a ChatGPT account for the isolated Radius Codex profile.',
+    description: 'Sign in with Codex OAuth for the isolated Radius Codex profile.',
     providerLabel: 'openai',
     authLabel: 'Needs login',
   })
@@ -598,9 +598,9 @@ test('codex API key settings status prefers native auth file state for immediate
         connected: true,
         credentialSource: 'auth-file',
         credentialType: 'oauth',
-        description: 'Codex app-server reported a ChatGPT account.',
+        description: 'Codex app-server reported an OAuth account.',
         providerLabel: 'openai',
-        authLabel: 'ChatGPT (user@example.test)',
+        authLabel: 'Codex OAuth (user@example.test)',
       }
     },
     getApiKeyAuthStatus: async () => {
@@ -634,14 +634,14 @@ test('codex API key settings status prefers native auth file state for immediate
     connected: true,
     credentialSource: 'auth-file',
     credentialType: 'oauth',
-    description: 'Codex app-server reported a ChatGPT account.',
+    description: 'Codex app-server reported an OAuth account.',
     providerLabel: 'openai',
-    authLabel: 'ChatGPT (user@example.test)',
+    authLabel: 'Codex OAuth (user@example.test)',
   })
   assert.equal(defaultAuthStatusReads, 1)
 })
 
-test('isolated ChatGPT lane is not configured by API key auth status', async () => {
+test('isolated Codex OAuth lane is not configured by API key auth status', async () => {
   const extension = createCodexRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},
@@ -663,7 +663,7 @@ test('isolated ChatGPT lane is not configured by API key auth status', async () 
     connected: false,
     credentialSource: 'none',
     credentialType: 'oauth',
-    description: 'Connect a ChatGPT account for the isolated Radius Codex profile.',
+    description: 'Sign in with Codex OAuth for the isolated Radius Codex profile.',
     providerLabel: 'openai',
     authLabel: 'Needs login',
   })
@@ -1503,7 +1503,7 @@ test('codex bridge runtime model defaults to a visible harness model and preserv
   })
 })
 
-test('codex native config isolates ChatGPT and API-key homes from explicit CLI config', async () => {
+test('codex native config isolates OAuth and API-key homes from explicit CLI config', async () => {
   const root = await mkdtemp(join(tmpdir(), 'radius-codex-native-config-'))
   const globalHome = join(root, 'global-codex')
   const radiusCodexRoot = join(root, 'radius-codex')
