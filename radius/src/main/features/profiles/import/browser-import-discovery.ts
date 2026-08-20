@@ -1144,6 +1144,10 @@ function diaEncryptedTabsWarning(profile: DiscoveredBrowserImportProfile): strin
   return `Dia tabs for ${profile.profileName} could not be decrypted. Other selected data can still be imported.`
 }
 
+function diaLiveTabsAmbiguousWarning(): string {
+  return 'Dia live tabs could not be matched to a unique selected profile. Other selected data can still be imported.'
+}
+
 export async function refreshDiaPinnedTabsForSelectedProfiles(
   profiles: readonly DiscoveredBrowserImportProfile[],
   dependencyOverrides: Partial<DiaPinnedTabsRefreshDependencies> = {},
@@ -1212,14 +1216,30 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
       dependencies.readFrontWindowTitle(),
     ])
     if (livePinnedSnapshot) {
-      const matchingCandidate = liveFallbackCandidates.find(({ sessionSnapshot }) =>
+      const overlappingCandidates = liveFallbackCandidates.filter(({ sessionSnapshot }) =>
         snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)
-      ) ?? liveFallbackCandidates.find(({ profile }) =>
+      )
+      const titleMatches = ({ profile }: typeof liveFallbackCandidates[number]) =>
         diaProfileTitleMatches(
           frontWindowTitle,
           profile.sourceProfileName ?? profile.profileName,
         )
-      )
+      const titleCandidates = liveFallbackCandidates.filter(titleMatches)
+      let matchingCandidate: typeof liveFallbackCandidates[number] | undefined
+      if (overlappingCandidates.length === 1) {
+        matchingCandidate = overlappingCandidates[0]
+      } else if (overlappingCandidates.length > 1) {
+        const overlappingTitleCandidates = overlappingCandidates.filter(titleMatches)
+        if (overlappingTitleCandidates.length === 1) {
+          matchingCandidate = overlappingTitleCandidates[0]
+        } else {
+          warnings.push(diaLiveTabsAmbiguousWarning())
+        }
+      } else if (titleCandidates.length === 1) {
+        matchingCandidate = titleCandidates[0]
+      } else if (titleCandidates.length > 1) {
+        warnings.push(diaLiveTabsAmbiguousWarning())
+      }
       if (matchingCandidate) {
         refreshedProfiles[matchingCandidate.profileIndex] = {
           ...matchingCandidate.profile,

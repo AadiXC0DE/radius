@@ -322,7 +322,7 @@ test('Dia live pinned-tab fallback matches original labels after duplicate names
   ])
 })
 
-test('Dia live pinned-tab fallback is assigned to only one duplicate-name profile', async () => {
+test('Dia live pinned-tab fallback does not guess between duplicate-name profiles', async () => {
   const profiles: DiscoveredBrowserImportProfile[] = ['Default', 'Profile 2'].map((directoryName, index) => ({
     id: `dia:${directoryName}`,
     browser: 'dia',
@@ -348,8 +348,11 @@ test('Dia live pinned-tab fallback is assigned to only one duplicate-name profil
     readFrontWindowTitle: async () => 'Michael',
   })
 
-  assert.equal(result.profiles[0]?.pendingImportedTabsSnapshot?.tabs.length, 1)
+  assert.equal(result.profiles[0]?.pendingImportedTabsSnapshot, undefined)
   assert.equal(result.profiles[1]?.pendingImportedTabsSnapshot, undefined)
+  assert.deepEqual(result.warnings, [
+    'Dia live tabs could not be matched to a unique selected profile. Other selected data can still be imported.',
+  ])
 })
 
 test('Dia live pinned-tab fallback prefers session overlap over a duplicate title match', async () => {
