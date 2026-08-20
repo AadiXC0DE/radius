@@ -1164,17 +1164,11 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
 
   const warnings: string[] = []
   const refreshedProfiles: DiscoveredBrowserImportProfile[] = []
-  let liveFallbackPromise: Promise<{
-    snapshot: BrowserShellImportedTabsSnapshot | null
-    frontWindowTitle: string | null
-  }> | null = null
-  const readLiveFallback = () => {
-    liveFallbackPromise ??= Promise.all([
-      dependencies.readLivePinnedTabsSnapshot({ frontWindowOnly: true }),
-      dependencies.readFrontWindowTitle(),
-    ]).then(([snapshot, frontWindowTitle]) => ({ snapshot, frontWindowTitle }))
-    return liveFallbackPromise
-  }
+  const liveFallbackCandidates: Array<{
+    profileIndex: number
+    profile: DiscoveredBrowserImportProfile
+    sessionSnapshot: BrowserShellImportedTabsSnapshot
+  }> = []
 
   for (const profile of profiles) {
     if (profile.browser !== 'dia') {
@@ -1207,24 +1201,35 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
       continue
     }
 
-    const { snapshot: livePinnedSnapshot, frontWindowTitle } = await readLiveFallback()
-    const matchingLiveSnapshot = diaProfileTitleMatches(
-      frontWindowTitle,
-      profile.sourceProfileName ?? profile.profileName,
-    )
-      ? livePinnedSnapshot
-      : snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)
-      ? livePinnedSnapshot
-      : null
-    if (!matchingLiveSnapshot) {
-      refreshedProfiles.push(profile)
-      continue
-    }
+    const profileIndex = refreshedProfiles.length
+    refreshedProfiles.push(profile)
+    liveFallbackCandidates.push({ profileIndex, profile, sessionSnapshot })
+  }
 
-    refreshedProfiles.push({
-      ...profile,
-      pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, matchingLiveSnapshot),
-    })
+  if (liveFallbackCandidates.length > 0) {
+    const [livePinnedSnapshot, frontWindowTitle] = await Promise.all([
+      dependencies.readLivePinnedTabsSnapshot({ frontWindowOnly: true }),
+      dependencies.readFrontWindowTitle(),
+    ])
+    if (livePinnedSnapshot) {
+      const matchingCandidate = liveFallbackCandidates.find(({ sessionSnapshot }) =>
+        snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)
+      ) ?? liveFallbackCandidates.find(({ profile }) =>
+        diaProfileTitleMatches(
+          frontWindowTitle,
+          profile.sourceProfileName ?? profile.profileName,
+        )
+      )
+      if (matchingCandidate) {
+        refreshedProfiles[matchingCandidate.profileIndex] = {
+          ...matchingCandidate.profile,
+          pendingImportedTabsSnapshot: mergePinnedTabsByUrl(
+            matchingCandidate.sessionSnapshot,
+            livePinnedSnapshot,
+          ),
+        }
+      }
+    }
   }
 
   return {

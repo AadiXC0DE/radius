@@ -322,6 +322,88 @@ test('Dia live pinned-tab fallback matches original labels after duplicate names
   ])
 })
 
+test('Dia live pinned-tab fallback is assigned to only one duplicate-name profile', async () => {
+  const profiles: DiscoveredBrowserImportProfile[] = ['Default', 'Profile 2'].map((directoryName, index) => ({
+    id: `dia:${directoryName}`,
+    browser: 'dia',
+    browserName: 'Dia',
+    profileName: index === 0 ? 'Michael' : 'Michael 2',
+    sourceProfileName: 'Michael',
+    profilePath: `/tmp/nonexistent/${directoryName}`,
+    userDataPath: '/tmp/nonexistent',
+    supportedSurfaces: ['tabs'],
+    availability: [],
+    warnings: [],
+  }))
+
+  const result = await refreshDiaPinnedTabsForSelectedProfiles(profiles, {
+    prepareSafeStoragePassword: async () => '',
+    readEncryptedPinnedTabsSnapshot: async () => null,
+    readLivePinnedTabsSnapshot: async () => ({
+      version: 1,
+      tabs: [{ url: 'https://live-only.test/', title: 'Live only', pinned: true }],
+      groups: [],
+      activeTabIndex: null,
+    }),
+    readFrontWindowTitle: async () => 'Michael',
+  })
+
+  assert.equal(result.profiles[0]?.pendingImportedTabsSnapshot?.tabs.length, 1)
+  assert.equal(result.profiles[1]?.pendingImportedTabsSnapshot, undefined)
+})
+
+test('Dia live pinned-tab fallback prefers session overlap over a duplicate title match', async () => {
+  const profiles: DiscoveredBrowserImportProfile[] = [
+    {
+      id: 'dia:Default',
+      browser: 'dia',
+      browserName: 'Dia',
+      profileName: 'Michael',
+      sourceProfileName: 'Michael',
+      profilePath: '/tmp/nonexistent/Default',
+      userDataPath: '/tmp/nonexistent',
+      supportedSurfaces: ['tabs'],
+      availability: [],
+      warnings: [],
+    },
+    {
+      id: 'dia:Profile 2',
+      browser: 'dia',
+      browserName: 'Dia',
+      profileName: 'Michael 2',
+      sourceProfileName: 'Michael',
+      profilePath: '/tmp/nonexistent/Profile 2',
+      userDataPath: '/tmp/nonexistent',
+      pendingImportedTabsSnapshot: {
+        version: 1,
+        tabs: [{ url: 'https://matching-session.test/', title: 'Session tab' }],
+        groups: [],
+        activeTabIndex: 0,
+      },
+      supportedSurfaces: ['tabs'],
+      availability: [],
+      warnings: [],
+    },
+  ]
+
+  const result = await refreshDiaPinnedTabsForSelectedProfiles(profiles, {
+    prepareSafeStoragePassword: async () => '',
+    readEncryptedPinnedTabsSnapshot: async () => null,
+    readLivePinnedTabsSnapshot: async () => ({
+      version: 1,
+      tabs: [{ url: 'https://matching-session.test/', title: 'Live pinned tab', pinned: true }],
+      groups: [],
+      activeTabIndex: null,
+    }),
+    readFrontWindowTitle: async () => 'Michael',
+  })
+
+  assert.equal(result.profiles[0]?.pendingImportedTabsSnapshot, undefined)
+  assert.deepEqual(result.profiles[1]?.pendingImportedTabsSnapshot?.tabs, [
+    { url: 'https://matching-session.test/', title: 'Session tab', pinned: true },
+  ])
+})
+
 test('Dia encrypted tab access retries after a failed Safe Storage attempt', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dia-encrypted-tab-retry-'))
   const userDataPath = join(home, 'User Data')
