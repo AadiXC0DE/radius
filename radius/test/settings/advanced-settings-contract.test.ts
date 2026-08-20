@@ -1327,7 +1327,7 @@ test('shared provider OAuth keeps the NUX device-code subscriber after Settings 
   )
   assert.match(
     AGENT_AUTH_SOURCE,
-    /onDeviceCode: \(info\) => \{[\s\S]*for \(const subscriber of getSubscribers\(\)\)[\s\S]*subscriber\.onDeviceCode\?\.\(info\)[\s\S]*shouldOpenDeviceCodeInBrowser: \(\) => \([\s\S]*subscriber\.openDeviceCodeInBrowser !== false/,
+    /onDeviceCode: \(info\) => \{[\s\S]*deviceCodeState\.latest = info[\s\S]*for \(const subscriber of getSubscribers\(\)\)[\s\S]*notifyAgentAuthDeviceCodeSubscriber\(providerId, subscriber, info\)[\s\S]*shouldOpenDeviceCodeInBrowser: \(\) => \([\s\S]*subscriber\.openDeviceCodeInBrowser !== false/,
   )
   assert.match(
     AGENT_AUTH_SOURCE,
@@ -1336,6 +1336,17 @@ test('shared provider OAuth keeps the NUX device-code subscriber after Settings 
   assert.match(
     PI_AUTH_SOURCE,
     /shouldOpenDeviceCodeInBrowser\?: \(\) => boolean[\s\S]*options\.shouldOpenDeviceCodeInBrowser\?\.\(\)[\s\S]*\?\? options\.openDeviceCodeInBrowser !== false/,
+  )
+})
+
+test('shared provider OAuth replays an existing device code to a late NUX subscriber', () => {
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /deviceCodeState: AgentAuthDeviceCodeState[\s\S]*deviceCodeState\.latest = info/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /existing\.subscribers\.set\(agentAuthSubscriberKey\(options\), options\)[\s\S]*if \(existing\.deviceCodeState\.latest\) \{[\s\S]*notifyAgentAuthDeviceCodeSubscriber\(providerId, options, existing\.deviceCodeState\.latest\)[\s\S]*return existing\.promise/,
   )
 })
 

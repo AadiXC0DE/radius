@@ -49,9 +49,13 @@ const listeners = new Set<() => void>()
 let registered = false
 const UNOWNED_AGENT_AUTH_SUBSCRIBER = Symbol('unowned-agent-auth-subscriber')
 type AgentAuthSubscriberKey = AgentAuthFlowOwner | typeof UNOWNED_AGENT_AUTH_SUBSCRIBER
+type AgentAuthDeviceCodeState = {
+  latest?: AgentAuthDeviceCodeInfo
+}
 const connectInFlightByProvider = new Map<PiInferenceProviderId, {
   controller: AbortController
   subscribers: Map<AgentAuthSubscriberKey, AgentAuthConnectOptions>
+  deviceCodeState: AgentAuthDeviceCodeState
   promise: Promise<AgentAuthResult>
 }>()
 let radiusDialogIcon: NativeImage | null | undefined
@@ -188,9 +192,22 @@ function isAgentAuthCancellationError(error: unknown): boolean {
   return error.name === 'AbortError' || /aborted|cancelled|canceled|login cancelled/i.test(error.message)
 }
 
+function notifyAgentAuthDeviceCodeSubscriber(
+  providerId: PiInferenceProviderId,
+  subscriber: AgentAuthConnectOptions,
+  info: AgentAuthDeviceCodeInfo,
+): void {
+  try {
+    subscriber.onDeviceCode?.(info)
+  } catch (error) {
+    console.warn(`[browser-shell:pi-auth:${providerId}] device code subscriber failed:`, error)
+  }
+}
+
 async function connectAgentAuthOnce(
   providerId: PiInferenceProviderId,
   signal: AbortSignal,
+  deviceCodeState: AgentAuthDeviceCodeState,
   getSubscribers: () => readonly AgentAuthConnectOptions[],
 ): Promise<AgentAuthResult> {
   const provider = getPiInferenceProviderDefinition(providerId)
@@ -217,12 +234,9 @@ async function connectAgentAuthOnce(
         }).catch(() => {})
       },
       onDeviceCode: (info) => {
+        deviceCodeState.latest = info
         for (const subscriber of getSubscribers()) {
-          try {
-            subscriber.onDeviceCode?.(info)
-          } catch (error) {
-            console.warn(`[browser-shell:pi-auth:${providerId}] device code subscriber failed:`, error)
-          }
+          notifyAgentAuthDeviceCodeSubscriber(providerId, subscriber, info)
         }
       },
       shouldOpenDeviceCodeInBrowser: () => (
@@ -272,16 +286,21 @@ export function connectAgentAuth(
   const existing = connectInFlightByProvider.get(providerId)
   if (existing && !existing.controller.signal.aborted) {
     existing.subscribers.set(agentAuthSubscriberKey(options), options)
+    if (existing.deviceCodeState.latest) {
+      notifyAgentAuthDeviceCodeSubscriber(providerId, options, existing.deviceCodeState.latest)
+    }
     return existing.promise
   }
 
   const controller = new AbortController()
+  const deviceCodeState: AgentAuthDeviceCodeState = {}
   const subscribers = new Map<AgentAuthSubscriberKey, AgentAuthConnectOptions>([
     [agentAuthSubscriberKey(options), options],
   ])
   const promise = connectAgentAuthOnce(
     providerId,
     controller.signal,
+    deviceCodeState,
     () => [...subscribers.values()],
   ).finally(() => {
     if (connectInFlightByProvider.get(providerId)?.promise === promise) {
@@ -291,6 +310,7 @@ export function connectAgentAuth(
   connectInFlightByProvider.set(providerId, {
     controller,
     subscribers,
+    deviceCodeState,
     promise,
   })
   return promise
