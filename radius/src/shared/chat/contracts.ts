@@ -216,13 +216,6 @@ export interface BrowserShellRuntimeSelection {
    */
   permissionMode?: BrowserShellPermissionMode
   /**
-   * The chat's remembered permission picks, keyed by runtime provider.
-   * Written when the user changes the permission dropdown mid-chat; read
-   * when the chat switches providers so each provider keeps its own mode.
-   * Providers without an entry re-seed from the declared settings default.
-   */
-  permissionModeByProvider?: Record<string, BrowserShellPermissionMode>
-  /**
    * Monotonic conversation-local version for runtime selection changes.
    * Host surfaces use this to distinguish a real selection refresh from
    * unrelated context snapshots.

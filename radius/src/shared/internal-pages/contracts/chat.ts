@@ -50,12 +50,8 @@ export interface NewtabGlobalSnapshot {
    * provider/model when still valid, otherwise the enabled catalog default.
    */
   defaultRuntimeSelection: BrowserShellRuntimeSelection
-  /**
-   * Per-provider declared permission policy (`[agents.<provider>] permissions`
-   * in ~/.radius/settings.toml) so the surface can re-seed its permission control
-   * when the user picks a model from a different provider.
-   */
-  agentPermissions?: Record<string, string>
+  /** Raw shared `[chat] permissions` setting, before provider capability clamps. */
+  permissions?: string
   piRuntimeModelOverrides?: Record<string, unknown>
   agentHarnessRuntimeCatalogs?: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider

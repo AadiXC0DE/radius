@@ -45,13 +45,13 @@ export { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'
 type NewtabRuntimeGlobalSnapshot = Pick<
   NewtabGlobalSnapshot,
   | 'defaultRuntimeSelection'
-  | 'agentPermissions'
+  | 'permissions'
   | 'piRuntimeModelOverrides'
   | 'agentHarnessRuntimeCatalogs'
   | 'agentHarnessModelCatalogs'
 >
 
-function runtimeGlobalSnapshotFromSettings(
+export function runtimeGlobalSnapshotFromSettings(
   settingsPreferences: SettingsPreferencesSnapshot,
 ): NewtabRuntimeGlobalSnapshot {
   const runtimeSnapshot: NewtabRuntimeGlobalSnapshot = {
@@ -62,8 +62,8 @@ function runtimeGlobalSnapshotFromSettings(
     agentHarnessRuntimeCatalogs: settingsPreferences.agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: settingsPreferences.agentHarnessModelCatalogs,
   }
-  if (settingsPreferences.declaredChatDefaults?.agentPermissions) {
-    runtimeSnapshot.agentPermissions = settingsPreferences.declaredChatDefaults.agentPermissions
+  if (settingsPreferences.declaredChatDefaults?.permissions) {
+    runtimeSnapshot.permissions = settingsPreferences.declaredChatDefaults.permissions
   }
   return runtimeSnapshot
 }
@@ -166,7 +166,7 @@ export function useNewtabSnapshot(
         ...prev,
         ...settingsRuntimeSnapshot,
       }
-      if (!settingsRuntimeSnapshot.agentPermissions) delete next.agentPermissions
+      if (!settingsRuntimeSnapshot.permissions) delete next.permissions
       return next
     })
     setSettingsApplied(true)

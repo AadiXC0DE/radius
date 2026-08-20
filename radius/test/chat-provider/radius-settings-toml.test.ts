@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import {
   parseRadiusDeclaredChatDefaults,
   upsertChatSectionKey,
+  writeRadiusChatPermissions,
   writeRadiusDeclaredChatDefaults,
-  writeRadiusAgentPermissions,
   readRadiusDeclaredChatDefaults,
 } from '../../src/main/features/settings/radius-settings-toml.ts'
 
@@ -20,8 +20,14 @@ test('parses declared chat defaults from the [chat] section', () => {
       'default_model = "claude-code/fable-5"',
       'intelligence = "xhigh"  # trailing comment',
       'speed = "fast"',
+      'permissions = "manual"',
     ].join('\n')),
-    { model: 'claude-code/fable-5', intelligenceLevel: 'xhigh', speed: 'fast' },
+    {
+      model: 'claude-code/fable-5',
+      intelligenceLevel: 'xhigh',
+      speed: 'fast',
+      permissions: 'manual',
+    },
   )
 })
 
@@ -107,11 +113,11 @@ test('upsertChatSectionKey preserves other sections and inserts under the header
   assert.match(next, /\[appearance\]\ntheme = "dark"/)
 })
 
-test('parses per-provider permissions from [agents.*] sections', () => {
+test('collapses legacy per-provider permissions into one shared default', () => {
   assert.deepEqual(
     parseRadiusDeclaredChatDefaults([
       '[chat]',
-      'default_model = "claude-code/fable-5"',
+      'default_model = "codex-bridge/gpt-5.5"',
       '',
       '[agents.claude-code]',
       'permissions = "bypass"  # trailing comment',
@@ -120,13 +126,13 @@ test('parses per-provider permissions from [agents.*] sections', () => {
       'permissions = manual',
     ].join('\n')),
     {
-      model: 'claude-code/fable-5',
-      agentPermissions: { 'claude-code': 'bypass', 'codex-bridge': 'manual' },
+      model: 'codex-bridge/gpt-5.5',
+      permissions: 'manual',
     },
   )
 })
 
-test('drops invalid permission values and unknown [agents.*] keys', () => {
+test('drops invalid shared and legacy permission values', () => {
   assert.deepEqual(
     parseRadiusDeclaredChatDefaults([
       '[agents.claude-code]',
@@ -135,39 +141,42 @@ test('drops invalid permission values and unknown [agents.*] keys', () => {
       '[agents.codex-bridge]',
       'permissions = "full"',
     ].join('\n')),
-    { agentPermissions: { 'codex-bridge': 'full' } },
+    { permissions: 'full' },
   )
   assert.equal(
     parseRadiusDeclaredChatDefaults('[agents.claude-code]\npermissions = "yolo"'),
     null,
   )
+  assert.equal(
+    parseRadiusDeclaredChatDefaults('[chat]\npermissions = "yolo"'),
+    null,
+  )
 })
 
-test('writeRadiusAgentPermissions round-trips, upserts in place, and preserves [chat]', () => {
+test('writeRadiusChatPermissions round-trips one shared value and preserves [chat]', () => {
   const previousHome = process.env.RADIUS_HOME
   const home = mkdtempSync(join(tmpdir(), 'radius-settings-toml-'))
   process.env.RADIUS_HOME = home
   try {
     writeRadiusDeclaredChatDefaults({ model: 'claude-code/opus-4-8' })
-    writeRadiusAgentPermissions('claude-code', 'auto')
+    writeRadiusChatPermissions('auto')
     assert.deepEqual(readRadiusDeclaredChatDefaults(), {
       model: 'claude-code/opus-4-8',
-      agentPermissions: { 'claude-code': 'auto' },
+      permissions: 'auto',
     })
 
-    // A second write updates in place; other sections stay intact.
-    writeRadiusAgentPermissions('claude-code', 'bypass')
-    writeRadiusAgentPermissions('codex-bridge', 'manual')
+    // A second write updates the one global key in place.
+    writeRadiusChatPermissions('bypass')
     assert.deepEqual(readRadiusDeclaredChatDefaults(), {
       model: 'claude-code/opus-4-8',
-      agentPermissions: { 'claude-code': 'bypass', 'codex-bridge': 'manual' },
+      permissions: 'bypass',
     })
     const contents = readFileSync(join(home, 'settings.toml'), 'utf8')
-    assert.equal(contents.match(/permissions =/g)?.length, 2)
-    assert.equal(contents.match(/\[agents\.claude-code\]/g)?.length, 1)
+    assert.equal(contents.match(/permissions =/g)?.length, 1)
+    assert.equal(contents.match(/\[chat\]/g)?.length, 1)
 
     // Unchanged write is a no-op (mtime-independent check via content equality).
-    writeRadiusAgentPermissions('claude-code', 'bypass')
+    writeRadiusChatPermissions('bypass')
     assert.equal(readFileSync(join(home, 'settings.toml'), 'utf8'), contents)
   } finally {
     if (previousHome === undefined) delete process.env.RADIUS_HOME

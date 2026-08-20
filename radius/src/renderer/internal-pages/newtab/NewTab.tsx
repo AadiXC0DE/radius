@@ -101,7 +101,7 @@ import {
   newtabProviderForSelection,
   newtabRuntimeModelId,
   otherNewtabModelOptions,
-  declaredPermissionLabelForProvider,
+  permissionLabelForSetting,
   permissionModeForLabel,
   primaryNewtabModelOptions,
   providerForRuntimeModelId,
@@ -415,11 +415,9 @@ export default function NewTab() {
   const defaultRuntimeSelection = global.defaultRuntimeSelection
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
-  // User permission picks, keyed by provider. An untouched provider follows
-  // its declared `[agents.<provider>] permissions` setting (~/.radius/settings.toml),
-  // so switching to another provider's model re-seeds the permission control.
-  const [permissionPickByProvider, setPermissionPickByProvider] =
-    React.useState<Record<string, PermissionOption>>({})
+  // One permission pick applies to every provider. Null keeps following the
+  // shared Settings default until the user overrides this new chat.
+  const [permissionPick, setPermissionPick] = React.useState<PermissionOption | null>(null)
   // Selection state starts null and defers to the host-resolved
   // `defaultRuntimeSelection` seed (last-used model) until the user picks.
   const [selectedRuntimeModelId, setSelectedRuntimeModelId] = React.useState<string | null>(null)
@@ -526,8 +524,8 @@ export default function NewTab() {
     intelligenceLevel ?? defaultRuntimeSelection.intelligenceLevel,
   )
   const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed ?? defaultRuntimeSelection.speed)
-  const effectivePermissionLabel = permissionPickByProvider[newtabProvider]
-    ?? declaredPermissionLabelForProvider(global.agentPermissions, newtabProvider)
+  const effectivePermissionLabel = permissionPick
+    ?? permissionLabelForSetting(global.permissions)
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -1014,10 +1012,8 @@ export default function NewTab() {
   }, [replaceAttachedFiles])
 
   const selectPermission = React.useCallback((next: PermissionOption) => {
-    withMenuClose((value: PermissionOption) => {
-      setPermissionPickByProvider((current) => ({ ...current, [newtabProvider]: value }))
-    }, closeMenu)(next)
-  }, [closeMenu, newtabProvider])
+    withMenuClose(setPermissionPick, closeMenu)(next)
+  }, [closeMenu])
   const selectModel = React.useCallback((next: ModelOption) => {
     setSelectedRuntimeModelId(next.runtimeModelId)
     // Untouched (null) levels stay null so they keep following the host seed.

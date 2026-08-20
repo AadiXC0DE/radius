@@ -191,8 +191,8 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
           defaultRuntimeSelection: resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
             agentExecutionMode: 'project',
           }),
-          ...(settingsPreferences.declaredChatDefaults?.agentPermissions
-            ? { agentPermissions: settingsPreferences.declaredChatDefaults.agentPermissions }
+          ...(settingsPreferences.declaredChatDefaults?.permissions
+            ? { permissions: settingsPreferences.declaredChatDefaults.permissions }
             : {}),
           piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
           agentHarnessRuntimeCatalogs: settingsPreferences.agentHarnessRuntimeCatalogs,

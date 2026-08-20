@@ -21,7 +21,7 @@ export type DeclaredChatDefaults = {
   model?: string
   intelligenceLevel?: string
   speed?: string
-  agentPermissions?: Record<string, AgentPermissionSetting>
+  permissions?: AgentPermissionSetting
 }
 
 export type SettingsPreferencesSnapshot = {
@@ -49,13 +49,7 @@ function declaredChatDefaultsFromPreferences(
     defaults.intelligenceLevel = raw.intelligenceLevel
   }
   if (typeof raw.speed === 'string' && raw.speed) defaults.speed = raw.speed
-  if (isRecord(raw.agentPermissions)) {
-    const agentPermissions: Record<string, AgentPermissionSetting> = {}
-    for (const [provider, setting] of Object.entries(raw.agentPermissions)) {
-      if (isAgentPermissionSetting(setting)) agentPermissions[provider] = setting
-    }
-    if (Object.keys(agentPermissions).length > 0) defaults.agentPermissions = agentPermissions
-  }
+  if (isAgentPermissionSetting(raw.permissions)) defaults.permissions = raw.permissions
   return Object.keys(defaults).length > 0 ? defaults : null
 }
 
