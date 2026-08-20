@@ -355,7 +355,7 @@ test('Dia live pinned-tab fallback does not guess between duplicate-name profile
   ])
 })
 
-test('Dia live pinned-tab fallback prefers session overlap over a duplicate title match', async () => {
+test('Dia live pinned-tab fallback does not use session overlap to guess between duplicate titles', async () => {
   const profiles: DiscoveredBrowserImportProfile[] = [
     {
       id: 'dia:Default',
@@ -403,7 +403,10 @@ test('Dia live pinned-tab fallback prefers session overlap over a duplicate titl
 
   assert.equal(result.profiles[0]?.pendingImportedTabsSnapshot, undefined)
   assert.deepEqual(result.profiles[1]?.pendingImportedTabsSnapshot?.tabs, [
-    { url: 'https://matching-session.test/', title: 'Session tab', pinned: true },
+    { url: 'https://matching-session.test/', title: 'Session tab' },
+  ])
+  assert.deepEqual(result.warnings, [
+    'Dia live tabs could not be matched to a unique selected profile. Other selected data can still be imported.',
   ])
 })
 

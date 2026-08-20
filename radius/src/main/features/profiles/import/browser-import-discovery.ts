@@ -1216,9 +1216,6 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
       dependencies.readFrontWindowTitle(),
     ])
     if (livePinnedSnapshot) {
-      const overlappingCandidates = liveFallbackCandidates.filter(({ sessionSnapshot }) =>
-        snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)
-      )
       const titleMatches = ({ profile }: typeof liveFallbackCandidates[number]) =>
         diaProfileTitleMatches(
           frontWindowTitle,
@@ -1226,18 +1223,16 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
         )
       const titleCandidates = liveFallbackCandidates.filter(titleMatches)
       let matchingCandidate: typeof liveFallbackCandidates[number] | undefined
-      if (overlappingCandidates.length === 1) {
-        matchingCandidate = overlappingCandidates[0]
-      } else if (overlappingCandidates.length > 1) {
-        const overlappingTitleCandidates = overlappingCandidates.filter(titleMatches)
-        if (overlappingTitleCandidates.length === 1) {
-          matchingCandidate = overlappingTitleCandidates[0]
-        } else {
-          warnings.push(diaLiveTabsAmbiguousWarning())
-        }
-      } else if (titleCandidates.length === 1) {
+      if (titleCandidates.length === 1) {
         matchingCandidate = titleCandidates[0]
       } else if (titleCandidates.length > 1) {
+        warnings.push(diaLiveTabsAmbiguousWarning())
+      } else if (
+        liveFallbackCandidates.length === 1 &&
+        snapshotHasUrlOverlap(liveFallbackCandidates[0].sessionSnapshot, livePinnedSnapshot)
+      ) {
+        matchingCandidate = liveFallbackCandidates[0]
+      } else if (liveFallbackCandidates.length > 1) {
         warnings.push(diaLiveTabsAmbiguousWarning())
       }
       if (matchingCandidate) {
