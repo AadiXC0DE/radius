@@ -254,6 +254,7 @@ test('host send and transport preserve explicit selected runtime fields', async 
   assert.match(transportSource, /chat-transport:runtime-from-request/)
   assert.match(transportSource, /const baseContext = getBrowserShellChatContext\(request\.scopeId, sessionId\)/)
   assert.match(transportSource, /const context = contextWithRequestRuntime\(request, baseContext\)/)
+  assert.match(transportSource, /runtimeSelectionForProviderExecution\(\s*effectiveRuntimeForRequest\(request, context\),?\s*\)/)
   assert.match(transportSource, /context,[\s\S]*request: withRuntimeRequestFields\(request, context\)/)
 })
 

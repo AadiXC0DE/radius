@@ -7,17 +7,21 @@ import {
   PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
 } from '../../src/shared/pi/codex-models.ts'
 import {
-  permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
   resolveInitialRuntimeSelection,
   resolveRuntimeSelectionForConversation,
+  runtimeSelectionForProviderExecution,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
   CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
   CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   CLAUDE_CODE_PROVIDER_ID,
 } from '../../src/shared/claude-code/claude-code-runtime.ts'
+import {
+  CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+  CURSOR_AGENT_PROVIDER_ID,
+} from '../../src/shared/cursor/cursor-agent-runtime.ts'
 import {
   defaultNewtabModelOption,
   newtabModelOptions,
@@ -151,12 +155,6 @@ test('permission mode is retained across provider and model switches', () => {
     },
   })
 
-  // Same-provider model switches keep the current mode.
-  assert.equal(permissionModeForProviderSwitch(CLAUDE_CODE_PROVIDER_ID, runtime), 'bypass')
-
-  // Switching providers keeps the same shared mode.
-  assert.equal(permissionModeForProviderSwitch('codex-bridge', runtime), 'bypass')
-
   // Model-selection resolution applies the switch too.
   const switched = resolveBrowserShellRuntimeSelectionForModelSelection({
     runtime,
@@ -164,6 +162,36 @@ test('permission mode is retained across provider and model switches', () => {
   })
   assert.equal(switched.provider, 'codex-bridge')
   assert.equal(switched.permissionMode, 'bypass')
+})
+
+test('unsupported providers clamp only their execution copy of the shared permission mode', () => {
+  const claude = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+      permissionMode: 'ask',
+    },
+  })
+  const cursor = resolveBrowserShellRuntimeSelectionForModelSelection({
+    runtime: claude,
+    selection: {
+      model: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+      provider: CURSOR_AGENT_PROVIDER_ID,
+    },
+  })
+
+  assert.equal(cursor.permissionMode, 'ask', 'conversation keeps the shared choice')
+  assert.equal(
+    runtimeSelectionForProviderExecution(cursor).permissionMode,
+    'default',
+    'Cursor receives its supported fallback',
+  )
+
+  const backToClaude = resolveBrowserShellRuntimeSelectionForModelSelection({
+    runtime: cursor,
+    selection: { model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, provider: CLAUDE_CODE_PROVIDER_ID },
+  })
+  assert.equal(backToClaude.permissionMode, 'ask', 'round trip restores the unchanged shared choice')
 })
 
 test('conversation runtime resolution seeds unpicked chats from declared defaults', () => {

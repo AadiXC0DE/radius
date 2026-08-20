@@ -85,7 +85,6 @@ import {
   useChatBackgroundTasks,
 } from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import {
-  permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
@@ -2897,11 +2896,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       credentialSource: selection?.credentialSource,
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
       speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
-      // One chat-wide permission mode survives model/provider changes.
-      permissionMode: permissionModeForProviderSwitch(
-        nextProvider,
-        { permissionMode: runtime.permissionMode },
-      ),
     }
     debugHarnessSelection('internal-chat:model-selected', {
       chatId: resolvedChatId,
@@ -2926,7 +2920,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     resolvedChatId,
     runtime.intelligenceLevel,
     runtime.model,
-    runtime.permissionMode,
     runtime.provider,
     runtime.speed,
   ])

@@ -1,6 +1,5 @@
 import type {
   BrowserShellChatMode,
-  BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -95,11 +94,8 @@ export function resolveInitialRuntimeSelection(
     speed: clampRuntimeSpeedForRuntimeModel(model, declared?.speed),
     agentExecutionMode: options?.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
-    permissionMode: clampPermissionModeForRuntimeProvider(
-      provider,
-      permissionModeFromAgentPermissionSetting(declared?.permissions)
-        ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
-    ),
+    permissionMode: permissionModeFromAgentPermissionSetting(declared?.permissions)
+      ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
   }
 }
@@ -146,10 +142,8 @@ export function resolveBrowserShellRuntimeSelection({
     speed: clampRuntimeSpeedForRuntimeModel(model, runtimePatch.speed),
     agentExecutionMode: runtimePatch.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
-    permissionMode: clampPermissionModeForRuntimeProvider(
-      provider,
-      runtimePatch.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
-    ),
+    permissionMode: runtimePatch.permissionMode
+      ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     chatMode: normalizeBrowserShellChatMode(
       runtimePatch.chatMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
       provider,
@@ -159,18 +153,21 @@ export function resolveBrowserShellRuntimeSelection({
 }
 
 /**
- * Permission mode a chat should use after switching to `nextProvider`: keep
- * the chat's one shared mode and only clamp it when the destination runtime
- * explicitly cannot honor that mode.
+ * Keep the user's shared permission choice in conversation/UI state, but
+ * clamp the copy sent to a provider that cannot honor it. This must stay at
+ * the execution boundary: persisting the clamped copy would lose the shared
+ * choice after a round trip through a provider such as Cursor.
  */
-export function permissionModeForProviderSwitch(
-  nextProvider: BrowserShellRuntimeProvider,
-  runtime: Pick<BrowserShellRuntimeSelection, 'permissionMode'>,
-): BrowserShellPermissionMode {
-  return clampPermissionModeForRuntimeProvider(
-    nextProvider,
+export function runtimeSelectionForProviderExecution(
+  runtime: BrowserShellRuntimeSelection,
+): BrowserShellRuntimeSelection {
+  const permissionMode = clampPermissionModeForRuntimeProvider(
+    runtime.provider,
     runtime.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode ?? 'default',
   )
+  return permissionMode === runtime.permissionMode
+    ? runtime
+    : { ...runtime, permissionMode }
 }
 
 export function resolveBrowserShellRuntimeSelectionForModelSelection({
@@ -200,10 +197,6 @@ export function resolveBrowserShellRuntimeSelectionForModelSelection({
         runtime.intelligenceLevel,
       ),
       speed: clampRuntimeSpeedForRuntimeModel(selection.model, runtime.speed),
-      permissionMode: permissionModeForProviderSwitch(
-        nextProvider,
-        runtime,
-      ),
     },
   })
 }

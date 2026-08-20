@@ -814,12 +814,11 @@ test('cursor catalog declares ask mode unsupported; selector options grey it wit
   assert.ok(claudeOptions.every((option) => !option.disabled))
 })
 
-test('runtime selection clamps declared-unsupported permission modes to default', async () => {
-  // Greying the selector row is not enough: persisted patches, provider
-  // switches, and settings.toml defaults can all still say 'ask' — the
-  // resolver chokepoint must clamp so the harness never receives a mode it
-  // declared it cannot honor.
-  const { resolveBrowserShellRuntimeSelection, permissionModeForProviderSwitch } = await import(
+test('runtime selection preserves shared permissions and clamps Cursor at execution', async () => {
+  // Persisted state keeps the user's shared choice so switching away from
+  // Cursor can restore it. The execution copy still protects the harness
+  // from modes it cannot honor.
+  const { resolveBrowserShellRuntimeSelection, runtimeSelectionForProviderExecution } = await import(
     '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
   )
   const cursorSelection = resolveBrowserShellRuntimeSelection({
@@ -829,17 +828,17 @@ test('runtime selection clamps declared-unsupported permission modes to default'
       permissionMode: 'ask',
     },
   })
-  assert.equal(cursorSelection.permissionMode, 'default', 'persisted ask clamps to default for cursor')
+  assert.equal(cursorSelection.permissionMode, 'ask', 'persisted state keeps the shared choice')
+  assert.equal(
+    runtimeSelectionForProviderExecution(cursorSelection).permissionMode,
+    'default',
+    'Cursor execution clamps ask to default',
+  )
 
   const claudeSelection = resolveBrowserShellRuntimeSelection({
     patch: { provider: 'claude-code', model: 'claude-code/claude-fable-5', permissionMode: 'ask' },
   })
   assert.equal(claudeSelection.permissionMode, 'ask', 'claude keeps ask — no declaration')
-
-  const switched = permissionModeForProviderSwitch(CURSOR_AGENT_PROVIDER_ID, {
-    permissionMode: 'ask',
-  })
-  assert.equal(switched, 'default', 'shared ask mode clamps on provider switch')
 })
 
 test('cursor chat surfaces consume catalog-owned composer controls', async () => {

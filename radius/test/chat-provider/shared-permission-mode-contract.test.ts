@@ -59,18 +59,14 @@ test('new tab settings snapshot carries the raw shared permission value', () => 
   assert.equal(permissionLabelForSetting(snapshot.permissions), 'Ask every time')
 })
 
-test('full-screen and side-chat model switches retain the current shared permission mode', async () => {
+test('full-screen and side-chat model switches do not rewrite the shared permission mode', async () => {
   const sources = await Promise.all([
     readSource('src/renderer/internal-pages/chat/main.tsx'),
     readSource('src/renderer/features/chat/components/chat-surface.tsx'),
   ])
 
   for (const source of sources) {
-    assert.match(
-      source,
-      /permissionModeForProviderSwitch\(\s*nextProvider,\s*\{ permissionMode: runtime\.permissionMode \},?\s*\)/,
-    )
-    assert.match(source, /permissionMode: nextPermissionMode/)
+    assert.doesNotMatch(source, /permissionModeForProviderSwitch/)
     assert.doesNotMatch(source, /permissionModeByProvider/)
   }
 })

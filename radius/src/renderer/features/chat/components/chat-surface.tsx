@@ -129,7 +129,6 @@ import {
 } from '@shared/pi/codex-models'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import {
-  permissionModeForProviderSwitch,
   resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
@@ -1704,11 +1703,6 @@ function ShellChatComposerControllerHost({
         credentialSource: selection?.credentialSource,
         intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
         speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
-        // One chat-wide permission mode survives model/provider changes.
-        permissionMode: permissionModeForProviderSwitch(
-          nextProvider,
-          { permissionMode: runtime.permissionMode },
-        ),
       })
     },
     [
@@ -1717,7 +1711,6 @@ function ShellChatComposerControllerHost({
       surfaceId,
       runtime.intelligenceLevel,
       runtime.model,
-      runtime.permissionMode,
       runtime.provider,
       runtime.speed,
     ],
