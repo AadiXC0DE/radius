@@ -169,14 +169,17 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     const env = scopeClaudeCodeEnvToHome(homeMode)
 
     clearClaudeCliAuthStatusCache()
-    await runHiddenCliLogin({
-      command: claudePath,
-      args: ['auth', 'login'],
-      label: 'Claude',
-      env,
-      signal,
-    })
-    clearClaudeCliAuthStatusCache()
+    try {
+      await runHiddenCliLogin({
+        command: claudePath,
+        args: ['auth', 'login'],
+        label: 'Claude',
+        env,
+        signal,
+      })
+    } finally {
+      clearClaudeCliAuthStatusCache()
+    }
   },
   openConfig: async (target, setupLaneId) => {
     const {
