@@ -504,11 +504,16 @@ export type NativeSettingsError = {
   message: string
 }
 
+export type SettingsWindowRefreshBehavior = {
+  preserveFocus?: boolean
+  harnessAuthMode?: 'cached' | 'refresh'
+}
+
 export interface SettingsWindowPresenter {
   show(options?: SettingsWindowShowOptions): unknown
   focus(): void
   close(): void
-  refresh(options?: SettingsWindowShowOptions, behavior?: { preserveFocus?: boolean }): unknown
+  refresh(options?: SettingsWindowShowOptions, behavior?: SettingsWindowRefreshBehavior): unknown
 }
 
 export type SettingsGroupDefinition = {

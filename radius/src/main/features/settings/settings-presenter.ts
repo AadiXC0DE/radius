@@ -1,6 +1,7 @@
 import type {
   NativeSettingsAction,
   NativeSettingsSnapshot,
+  SettingsWindowRefreshBehavior,
   SettingsWindowPresenter,
   SettingsWindowShowOptions,
 } from '@shared/settings/contracts'
@@ -38,7 +39,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     this.deps.bridge.closeWindow()
   }
 
-  refresh(options?: SettingsWindowShowOptions, behavior?: { preserveFocus?: boolean }): null {
+  refresh(options?: SettingsWindowShowOptions, behavior?: SettingsWindowRefreshBehavior): null {
     void this.refreshAsync(options, behavior).catch(() => {
       this.deps.onBridgeUnavailable?.()
     })
@@ -57,16 +58,20 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
       this.deps.onBridgeUnavailable?.()
       throw new Error('Native settings bridge was unable to open the macOS settings window')
     }
-    void this.refreshHarnessAuthAfterShow(this.latestOptions, generation)
+    void this.refreshHarnessAuthAfterUpdate(this.latestOptions, generation)
   }
 
   private async refreshAsync(
     options?: SettingsWindowShowOptions,
-    behavior?: { preserveFocus?: boolean },
+    behavior?: SettingsWindowRefreshBehavior,
   ): Promise<void> {
     this.latestOptions = options ? { ...this.latestOptions, ...options } : this.latestOptions
-    ++this.snapshotGeneration
-    const snapshot = await this.buildSnapshot(this.latestOptions)
+    const generation = ++this.snapshotGeneration
+    const snapshot = await this.buildSnapshot(
+      this.latestOptions,
+      behavior?.harnessAuthMode ? { harnessAuthMode: behavior.harnessAuthMode } : undefined,
+    )
+    if (generation !== this.snapshotGeneration) return
     const didUpdateWindow = this.deps.bridge.updateWindow(snapshot)
     if (!didUpdateWindow) {
       this.deps.onBridgeUnavailable?.()
@@ -75,6 +80,9 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     if (behavior?.preserveFocus && !this.deps.bridge.focusWindow()) {
       this.deps.onBridgeUnavailable?.()
       throw new Error('Native settings bridge was unable to refocus the macOS settings window')
+    }
+    if (behavior?.harnessAuthMode === 'cached') {
+      void this.refreshHarnessAuthAfterUpdate(this.latestOptions, generation)
     }
   }
 
@@ -85,7 +93,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     return await buildNativeSettingsSnapshot(options, buildOptions)
   }
 
-  private async refreshHarnessAuthAfterShow(
+  private async refreshHarnessAuthAfterUpdate(
     options: SettingsWindowShowOptions | undefined,
     generation: number,
   ): Promise<void> {

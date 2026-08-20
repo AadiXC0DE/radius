@@ -428,6 +428,35 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   if (laneId.length == 0) return;
   self.selectedChatSetupLaneIds[agentId] = laneId;
 
+  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"chat");
+  NSDictionary* selectedAgent = [self selectedChatAgentForPane:pane];
+  if (selectedAgent) {
+    NSMutableDictionary* localAgent = [selectedAgent mutableCopy];
+    NSMutableArray* localSetupLanes = [NSMutableArray array];
+    NSArray* setupLanes = NativeArray(DictionaryValue(selectedAgent, @"setupLanes")) ?: @[];
+    for (NSDictionary* setupLane in setupLanes) {
+      NSDictionary* setupLaneDictionary = NativeDictionary(setupLane);
+      if (!setupLaneDictionary) continue;
+      NSMutableDictionary* localSetupLane = [setupLaneDictionary mutableCopy];
+      NSString* setupLaneId = NativeString(DictionaryValue(localSetupLane, @"id"), @"");
+      localSetupLane[@"active"] = @([setupLaneId isEqualToString:laneId]);
+      [localSetupLanes addObject:localSetupLane];
+    }
+    localAgent[@"setupLanes"] = localSetupLanes;
+    localAgent[@"activeSetupLaneId"] = laneId;
+
+    NSDictionary* advancedSetup = NativeDictionary(DictionaryValue(selectedAgent, @"advancedSetup"));
+    NSDictionary* advancedAction = ActionPayloadForRow(advancedSetup);
+    if (advancedSetup && advancedAction) {
+      NSMutableDictionary* localAdvancedSetup = [advancedSetup mutableCopy];
+      NSMutableDictionary* localAdvancedAction = [advancedAction mutableCopy];
+      localAdvancedAction[@"setupLaneId"] = laneId;
+      localAdvancedSetup[@"actionPayload"] = localAdvancedAction;
+      localAgent[@"advancedSetup"] = localAdvancedSetup;
+    }
+    [self refreshChatDetailForAgent:localAgent];
+  }
+
   NSMutableDictionary* payload = [@{
     @"type" : @"set-harness-active-setup-lane",
     @"harnessId" : agentId,
