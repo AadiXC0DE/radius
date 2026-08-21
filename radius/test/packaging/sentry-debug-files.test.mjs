@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, '../..')
-const repoRoot = path.resolve(projectRoot, '..')
 const scriptPath = path.join(projectRoot, 'scripts/upload-sentry-debug-files.mjs')
 
 test('Sentry debug file uploader dry-run discovers packaged app and dSYM companions', () => {
@@ -75,6 +74,72 @@ test('Sentry debug file uploader skips non-production Release Kit builds without
   assert.match(result.stderr, /skipping native debug file upload/)
 })
 
+test('Sentry debug file uploader requires Electron debug files for production uploads', () => {
+  const fixture = createFixture()
+  const sentryCli = createExecutable(fixture.root, 'sentry-cli', '#!/bin/sh\nexit 0\n')
+
+  const result = runUploader([fixture.appOutDir, '--arch', 'arm64'], {
+    RELEASE_KIT_LANE: 'production',
+    SENTRY_AUTH_TOKEN: 'test-token',
+    SENTRY_CLI_BIN: sentryCli,
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /matching Electron debug-file directory is required/)
+})
+
+test('Sentry debug file uploader UUID-validates the packaged Framework before upload', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], fixture.env)
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /validated Electron Framework UUID aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/)
+  const sentryCalls = readFileSync(fixture.sentryLog, 'utf8')
+  assert.match(sentryCalls, /debug-files check .*Electron Framework\.dSYM/)
+  assert.match(sentryCalls, /debug-files upload/)
+  assert.match(sentryCalls, /Electron Framework\.dSYM/)
+})
+
+test('Sentry debug file uploader rejects a Framework dSYM UUID mismatch', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: false })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], fixture.env)
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /dSYM UUID .* does not match packaged framework UUID/)
+})
+
+test('Sentry debug file uploader rejects a symbol archive for the wrong architecture', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'x64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], fixture.env)
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /receipt architecture arm64 does not match x64/)
+})
+
+test('Sentry debug file uploader rejects symtab-only debug companions', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true, sentryHasDebug: false })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], fixture.env)
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /does not contain private debug information \(symtab\)/)
+})
+
 test('Release Kit Radius recipe uploads native Sentry debug files after packaging', () => {
   const recipe = readFileSync(path.join(projectRoot, '.release-kit/config.yml'), 'utf8')
   const packageJson = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
@@ -94,6 +159,56 @@ function createFixture() {
   writeFileSync(appExecutable, 'mach-o')
   writeFileSync(dsymPath, 'debug')
   return { appOutDir, appPath, root }
+}
+
+function createNativeDebugFixture({ matchingUuid, sentryHasDebug = true }) {
+  const fixture = createFixture()
+  const frameworkBinary = path.join(fixture.appPath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework')
+  const debugFilesDir = path.join(fixture.root, 'electron-debug-files')
+  const frameworkDwarf = path.join(debugFilesDir, 'Electron Framework.dSYM', 'Contents', 'Resources', 'DWARF', 'Electron Framework')
+  mkdirSync(path.dirname(frameworkBinary), { recursive: true })
+  mkdirSync(path.dirname(frameworkDwarf), { recursive: true })
+  writeFileSync(frameworkBinary, 'framework')
+  writeFileSync(frameworkDwarf, 'framework-debug')
+  writeFileSync(path.join(debugFilesDir, 'electron-debug-files.json'), `${JSON.stringify({
+    schemaVersion: 1,
+    version: '43.0.0-test',
+    arch: 'arm64',
+    artifactName: 'electron-v43.0.0-test-darwin-arm64-dsym.tar.xz',
+  })}\n`)
+
+  const dwarfdump = createExecutable(fixture.root, 'dwarfdump', matchingUuid
+    ? '#!/bin/sh\necho "UUID: AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA (arm64) $2"\n'
+    : '#!/bin/sh\ncase "$2" in *dSYM*) uuid="BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB" ;; *) uuid="AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA" ;; esac\necho "UUID: $uuid (arm64) $2"\n')
+  const sentryLog = path.join(fixture.root, 'sentry-cli.log')
+  const debugInformation = sentryHasDebug ? 'symtab, debug' : 'symtab'
+  const sentryCli = createExecutable(fixture.root, 'sentry-cli', `#!/bin/sh
+printf "%s\\n" "$*" >> "$SENTRY_CLI_LOG"
+if [ "$2" = "check" ]; then
+  printf "Debug Info File Check\\n  Contained debug information:\\n    > ${debugInformation}\\n  Usable: yes\\n"
+fi
+`)
+
+  return {
+    ...fixture,
+    debugFilesDir,
+    sentryLog,
+    env: {
+      DWARFDUMP_BIN: dwarfdump,
+      RADIUS_ELECTRON_VERSION: '43.0.0-test',
+      RELEASE_KIT_LANE: 'production',
+      SENTRY_AUTH_TOKEN: 'test-token',
+      SENTRY_CLI_BIN: sentryCli,
+      SENTRY_CLI_LOG: sentryLog,
+    },
+  }
+}
+
+function createExecutable(root, name, contents) {
+  const executable = path.join(root, name)
+  writeFileSync(executable, contents)
+  chmodSync(executable, 0o755)
+  return executable
 }
 
 function runUploader(args, env) {
