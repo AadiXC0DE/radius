@@ -105,7 +105,7 @@ export function BrowserShellChatErrorBanner({
   const cleanupRef = React.useRef<(() => void) | null>(null)
   const onRetryRef = React.useRef(onRetry)
   const errorRef = React.useRef(error)
-  const actionInFlightRef = React.useRef(false)
+  const actionInFlightErrorRef = React.useRef<Error | null>(null)
   const [betaHeadersActionState, setBetaHeadersActionState] = React.useState<BetaHeadersActionState>({
     error: null,
     pending: false,
@@ -140,7 +140,7 @@ export function BrowserShellChatErrorBanner({
   }, [])
 
   const handlePrimaryAction = React.useCallback(async () => {
-    if (!error || actionInFlightRef.current) return
+    if (!error || actionInFlightErrorRef.current === error) return
 
     resetRetryState()
     if (classified?.category !== 'claude_code_beta_headers') {
@@ -148,7 +148,7 @@ export function BrowserShellChatErrorBanner({
       return
     }
 
-    actionInFlightRef.current = true
+    actionInFlightErrorRef.current = error
     setBetaHeadersActionState({ error, pending: true, failure: null })
     try {
       await window.browserShell.updateSettingsPreferences({
@@ -166,7 +166,9 @@ export function BrowserShellChatErrorBanner({
         })
       }
     } finally {
-      actionInFlightRef.current = false
+      if (actionInFlightErrorRef.current === error) {
+        actionInFlightErrorRef.current = null
+      }
     }
   }, [classified?.category, error, resetRetryState])
 

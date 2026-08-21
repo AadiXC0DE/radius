@@ -80,13 +80,40 @@ test('Claude Code beta-header error action persists compatibility mode before re
     assert.equal(action.disabled, true)
     assert.match(action.textContent ?? '', /Try again/)
 
+    const replacementError = new Error(HIPAA_CONTEXT_MANAGEMENT_ERROR.message)
+    await act(async () => {
+      root.render(React.createElement(BrowserShellChatErrorBanner, {
+        error: replacementError,
+        onRetry: () => events.push('retry'),
+        onDismiss: () => {},
+      }))
+    })
+
+    const replacementAction = Array.from(dom.window.document.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim().startsWith('Try again'),
+    )
+    assert.ok(replacementAction)
+    assert.equal(replacementAction.disabled, false, 'a replacement error is not blocked by the stale action')
+
+    await act(async () => {
+      replacementAction.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    assert.deepEqual(settingsUpdates, [
+      { claudeCodeDisableExperimentalBetas: true },
+      { claudeCodeDisableExperimentalBetas: true },
+    ])
+    assert.deepEqual(events, ['settings:start', 'settings:start'])
+    assert.equal(replacementAction.disabled, true)
+
     await act(async () => {
       resolveSettingsWrite({ claudeCodeDisableExperimentalBetas: true })
       await settingsWrite
       await Promise.resolve()
     })
 
-    assert.deepEqual(events, ['settings:start', 'settings:complete', 'retry'])
+    assert.deepEqual(events, ['settings:start', 'settings:start', 'settings:complete', 'settings:complete', 'retry'])
 
     await act(async () => {
       root.render(React.createElement(BrowserShellChatErrorBanner, {
@@ -111,8 +138,18 @@ test('Claude Code beta-header error action persists compatibility mode before re
       await Promise.resolve()
     })
 
-    assert.deepEqual(settingsUpdates, [{ claudeCodeDisableExperimentalBetas: true }])
-    assert.deepEqual(events, ['settings:start', 'settings:complete', 'retry', 'retry'])
+    assert.deepEqual(settingsUpdates, [
+      { claudeCodeDisableExperimentalBetas: true },
+      { claudeCodeDisableExperimentalBetas: true },
+    ])
+    assert.deepEqual(events, [
+      'settings:start',
+      'settings:start',
+      'settings:complete',
+      'settings:complete',
+      'retry',
+      'retry',
+    ])
   } finally {
     await act(async () => root.unmount())
     for (const [key, descriptor] of globalDescriptors) {
