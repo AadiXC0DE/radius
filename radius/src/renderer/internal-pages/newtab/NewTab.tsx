@@ -17,6 +17,7 @@ import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/componen
 import { PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import { resolveChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { BrowserShellRecentWorkspacesResponse } from '@shared/workspaces/recent-workspaces'
 
 import {
@@ -543,6 +544,19 @@ export default function NewTab() {
   const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
     ? null
     : projectAttachment.projectPath
+  const handleOpenComposerLink = React.useCallback((href: string): boolean => {
+    const target = resolveChatLinkNavigationTarget(href, {
+      workspacePath: projectAttachmentPath ?? undefined,
+    })
+    if (!target) return false
+
+    if (target.kind === 'external-tab') {
+      post('newtab:open-url-in-tab', { url: target.url })
+    } else {
+      sendNewtabOpenUrlInSplit(post, target.url)
+    }
+    return true
+  }, [post, projectAttachmentPath])
   const branchWorkflowProjectPath = projectAttachmentPath
     ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const logProjectTriggerEvent = React.useCallback((
@@ -1124,6 +1138,7 @@ export default function NewTab() {
                         onChange={setQuery}
                         onKeyDown={handleEditorKeyDown}
                         onBlur={handleEditorBlur}
+                        onOpenLink={handleOpenComposerLink}
                         onEditorReady={(editor) => {
                           inputRef.current = editor as NewtabEditorHandle
                           focusInput()

@@ -3,46 +3,16 @@ import * as React from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import Placeholder from '@tiptap/extension-placeholder';
 import StarterKit from '@tiptap/starter-kit';
+import { useToolHostContext } from '../tools/ToolHostContext';
+import { ComposerLinkMenu } from './ComposerLinkMenu';
+import { createComposerLinkDecorations } from './composerLinkDecorations';
+import { parsePastedLinkContent } from './pastedLinks';
 const MAX_HEIGHT_PX = 180;
 const BASE_HEIGHT_PX = 32;
 const READ_ONLY_MAX_HEIGHT_PX = 60;
 // Sub-line slop (paragraph margins, padding) shouldn't surface a show-more toggle
 // that reveals nothing, so only treat content as overflowing past this margin.
 const READ_ONLY_OVERFLOW_TOLERANCE_PX = 8;
-const PASTED_LINK_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/gi;
-const TRAILING_LINK_PUNCTUATION_PATTERN = /[),.;:!?]+$/;
-function normalizePastedLinkHref(value) {
-    const href = /^www\./i.test(value) ? `https://${value}` : value;
-    try {
-        const parsed = new URL(href);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
-    }
-    catch {
-        return null;
-    }
-}
-function trimPastedLinkText(value) {
-    return value.replace(TRAILING_LINK_PUNCTUATION_PATTERN, '');
-}
-function findPastedLinkRanges(text) {
-    const ranges = [];
-    for (const match of text.matchAll(PASTED_LINK_PATTERN)) {
-        const rawValue = match[0] ?? '';
-        const start = match.index ?? 0;
-        const linkText = trimPastedLinkText(rawValue);
-        if (!linkText)
-            continue;
-        const href = normalizePastedLinkHref(linkText);
-        if (!href)
-            continue;
-        ranges.push({
-            from: start,
-            to: start + linkText.length,
-            href,
-        });
-    }
-    return ranges;
-}
 function createDefaultExtensions(placeholder) {
     const defaultExtensions = [
         StarterKit.configure({
@@ -58,6 +28,10 @@ function createDefaultExtensions(placeholder) {
             strike: false,
             code: false,
             hardBreak: {},
+            link: {
+                enableClickSelection: false,
+                openOnClick: false,
+            },
         }),
         Placeholder.configure({
             placeholder,
@@ -70,10 +44,12 @@ function getChatInputEditorStorage(editor) {
     storage.chatInput ??= {};
     return storage.chatInput;
 }
-export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
+export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, onOpenLink, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
     const containerRef = React.useRef(null);
     const onLongTextPasteRef = React.useRef(onLongTextPaste);
     const onEditorReadyRef = React.useRef(onEditorReady);
+    const { openLinkHref: hostOpenLinkHref } = useToolHostContext();
+    const resolvedOpenLink = onOpenLink ?? hostOpenLinkHref;
     React.useEffect(() => {
         onLongTextPasteRef.current = onLongTextPaste;
     }, [onLongTextPaste]);
@@ -96,6 +72,7 @@ export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste
             attributes: {
                 class: className,
             },
+            decorations: createComposerLinkDecorations,
             handlePaste: (view, event) => {
                 if (event.defaultPrevented)
                     return true;
@@ -111,14 +88,14 @@ export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste
                 }
                 event.preventDefault();
                 const linkMark = view.state.schema.marks.link;
-                const linkRanges = linkMark ? findPastedLinkRanges(text) : [];
-                if (!linkMark || linkRanges.length === 0) {
+                const pastedContent = linkMark ? parsePastedLinkContent(text) : { text, ranges: [] };
+                if (!linkMark || pastedContent.ranges.length === 0) {
                     view.dispatch(view.state.tr.insertText(text));
                     return true;
                 }
                 const { from, to } = view.state.selection;
-                let transaction = view.state.tr.insertText(text, from, to);
-                for (const range of linkRanges) {
+                let transaction = view.state.tr.insertText(pastedContent.text, from, to);
+                for (const range of pastedContent.ranges) {
                     transaction = transaction.addMark(from + range.from, from + range.to, linkMark.create({ href: range.href }));
                 }
                 transaction = transaction.removeStoredMark(linkMark);
@@ -270,5 +247,10 @@ export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste
             },
         });
     }, [editor, onKeyDown]);
-    return <div ref={containerRef}>{editor ? <EditorContent editor={editor}/> : null}</div>;
+    return (<div ref={containerRef}>
+      {editor ? (<>
+          <EditorContent editor={editor}/>
+          {!disabled ? <ComposerLinkMenu editor={editor} onOpenLink={resolvedOpenLink}/> : null}
+        </>) : null}
+    </div>);
 }

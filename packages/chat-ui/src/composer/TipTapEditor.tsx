@@ -5,6 +5,11 @@ import { EditorContent, useEditor, type Editor, type UseEditorOptions } from '@t
 import Placeholder from '@tiptap/extension-placeholder'
 import StarterKit from '@tiptap/starter-kit'
 
+import { useToolHostContext } from '../tools/ToolHostContext'
+import { ComposerLinkMenu } from './ComposerLinkMenu'
+import { createComposerLinkDecorations } from './composerLinkDecorations'
+import { parsePastedLinkContent } from './pastedLinks'
+
 type TipTapEditorProps = {
   value: string
   onChange: (value: string) => void
@@ -20,6 +25,7 @@ type TipTapEditorProps = {
   htmlValue?: string
   onFocus?: () => void
   onBlur?: () => void
+  onOpenLink?: (href: string) => boolean
   readOnlyMaxHeight?: number | null
   /**
    * Collapsible read-only mode. When set (and `disabled`), the editor clamps its
@@ -47,51 +53,6 @@ const READ_ONLY_MAX_HEIGHT_PX = 60
 // Sub-line slop (paragraph margins, padding) shouldn't surface a show-more toggle
 // that reveals nothing, so only treat content as overflowing past this margin.
 const READ_ONLY_OVERFLOW_TOLERANCE_PX = 8
-const PASTED_LINK_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/gi
-const TRAILING_LINK_PUNCTUATION_PATTERN = /[),.;:!?]+$/
-
-type PastedLinkRange = {
-  from: number
-  to: number
-  href: string
-}
-
-function normalizePastedLinkHref(value: string): string | null {
-  const href = /^www\./i.test(value) ? `https://${value}` : value
-
-  try {
-    const parsed = new URL(href)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null
-  } catch {
-    return null
-  }
-}
-
-function trimPastedLinkText(value: string): string {
-  return value.replace(TRAILING_LINK_PUNCTUATION_PATTERN, '')
-}
-
-function findPastedLinkRanges(text: string): PastedLinkRange[] {
-  const ranges: PastedLinkRange[] = []
-
-  for (const match of text.matchAll(PASTED_LINK_PATTERN)) {
-    const rawValue = match[0] ?? ''
-    const start = match.index ?? 0
-    const linkText = trimPastedLinkText(rawValue)
-    if (!linkText) continue
-
-    const href = normalizePastedLinkHref(linkText)
-    if (!href) continue
-
-    ranges.push({
-      from: start,
-      to: start + linkText.length,
-      href,
-    })
-  }
-
-  return ranges
-}
 
 function createDefaultExtensions(placeholder: string): UseEditorOptions['extensions'] {
   const defaultExtensions = [
@@ -108,6 +69,10 @@ function createDefaultExtensions(placeholder: string): UseEditorOptions['extensi
       strike: false,
       code: false,
       hardBreak: {},
+      link: {
+        enableClickSelection: false,
+        openOnClick: false,
+      },
     }),
     Placeholder.configure({
       placeholder,
@@ -138,6 +103,7 @@ export function TipTapEditor({
   htmlValue,
   onFocus,
   onBlur,
+  onOpenLink,
   readOnlyMaxHeight,
   readOnlyCollapsedMaxHeight,
   readOnlyExpanded = false,
@@ -148,6 +114,8 @@ export function TipTapEditor({
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const onLongTextPasteRef = React.useRef(onLongTextPaste)
   const onEditorReadyRef = React.useRef(onEditorReady)
+  const { openLinkHref: hostOpenLinkHref } = useToolHostContext()
+  const resolvedOpenLink = onOpenLink ?? hostOpenLinkHref
 
   React.useEffect(() => {
     onLongTextPasteRef.current = onLongTextPaste
@@ -173,6 +141,7 @@ export function TipTapEditor({
       attributes: {
         class: className,
       },
+      decorations: createComposerLinkDecorations,
       handlePaste: (view, event) => {
         if (event.defaultPrevented) return true
 
@@ -190,15 +159,15 @@ export function TipTapEditor({
         event.preventDefault()
 
         const linkMark = view.state.schema.marks.link
-        const linkRanges = linkMark ? findPastedLinkRanges(text) : []
-        if (!linkMark || linkRanges.length === 0) {
+        const pastedContent = linkMark ? parsePastedLinkContent(text) : { text, ranges: [] }
+        if (!linkMark || pastedContent.ranges.length === 0) {
           view.dispatch(view.state.tr.insertText(text))
           return true
         }
 
         const { from, to } = view.state.selection
-        let transaction = view.state.tr.insertText(text, from, to)
-        for (const range of linkRanges) {
+        let transaction = view.state.tr.insertText(pastedContent.text, from, to)
+        for (const range of pastedContent.ranges) {
           transaction = transaction.addMark(
             from + range.from,
             from + range.to,
@@ -361,5 +330,14 @@ export function TipTapEditor({
     })
   }, [editor, onKeyDown])
 
-  return <div ref={containerRef}>{editor ? <EditorContent editor={editor} /> : null}</div>
+  return (
+    <div ref={containerRef}>
+      {editor ? (
+        <>
+          <EditorContent editor={editor} />
+          {!disabled ? <ComposerLinkMenu editor={editor} onOpenLink={resolvedOpenLink} /> : null}
+        </>
+      ) : null}
+    </div>
+  )
 }

@@ -14,4 +14,4 @@ export {
 } from './ChatScrollableTranscript'
 export { ChatPageShell } from './ChatPageShell'
 export { ChatEmptyState } from './ChatEmptyState'
-export { CopyChatHistoryButton } from './CopyChatHistoryButton'
+export { CopyAgentResponseButton } from './CopyAgentResponseButton'

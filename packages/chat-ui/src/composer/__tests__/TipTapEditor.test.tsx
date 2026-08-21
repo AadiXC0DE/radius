@@ -3,8 +3,15 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import type { Editor } from '@tiptap/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  composerFileLinkFromHref,
+  getEditorTextWithMarkdownLinks,
+  parsePastedLinkContent,
+} from '../pastedLinks'
+import { ComposerLinkMenu, positionComposerLinkMenu } from '../ComposerLinkMenu'
 import { TipTapEditor } from '../TipTapEditor'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -47,6 +54,146 @@ describe('TipTapEditor', () => {
     mockEditor.getText.mockClear()
     mockEditor.setEditable.mockClear()
     mockEditor.setOptions.mockClear()
+  })
+
+  it('turns pasted Markdown file links into linked labels', () => {
+    const firstHref = '/Users/example/inspector/radius/src/main/index.ts:6192'
+    const secondHref = '/Users/example/inspector/radius/test/newtab-commands.test.ts:89'
+    const content = parsePastedLinkContent(
+      `Implemented the New Folder button in [index.ts](${firstHref}) and added a contract test in [newtab-commands.test.ts](${secondHref}).`,
+    )
+
+    expect(content.text).toBe(
+      'Implemented the New Folder button in index.ts and added a contract test in newtab-commands.test.ts.',
+    )
+    expect(content.ranges).toEqual([
+      {
+        from: content.text.indexOf('index.ts'),
+        to: content.text.indexOf('index.ts') + 'index.ts'.length,
+        href: firstHref,
+      },
+      {
+        from: content.text.indexOf('newtab-commands.test.ts'),
+        to: content.text.indexOf('newtab-commands.test.ts') + 'newtab-commands.test.ts'.length,
+        href: secondHref,
+      },
+    ])
+  })
+
+  it('preserves raw URL linkification alongside Markdown links', () => {
+    const content = parsePastedLinkContent(
+      'See [the docs](https://example.com/docs) or https://radius.dev.',
+    )
+
+    expect(content.text).toBe('See the docs or https://radius.dev.')
+    expect(content.ranges).toEqual([
+      { from: 4, to: 12, href: 'https://example.com/docs' },
+      { from: 16, to: 34, href: 'https://radius.dev/' },
+    ])
+  })
+
+  it('does not create links for unsafe Markdown destinations', () => {
+    const value = '[run this](javascript:alert(1))'
+
+    expect(parsePastedLinkContent(value)).toEqual({ text: value, ranges: [] })
+  })
+
+  it('derives file icon and line metadata from local deep links', () => {
+    expect(composerFileLinkFromHref('/repo/src/index.ts:6192')).toEqual({
+      filePath: '/repo/src/index.ts',
+      line: 6192,
+    })
+    expect(
+      composerFileLinkFromHref('radius://files/?path=%2Frepo%2Fsrc%2Findex.ts&line=42'),
+    ).toEqual({
+      filePath: '/repo/src/index.ts',
+      line: 42,
+    })
+  })
+
+  it('retains linked destinations in the text sent to the agent', () => {
+    const textSerializerEditor = {
+      getText: ({ textSerializers }: Parameters<Editor['getText']>[0] = {}) => {
+        const serializeText = textSerializers?.text
+        if (!serializeText) return ''
+        return [
+          serializeText({
+            node: {
+              text: 'index.ts',
+              marks: [{ type: { name: 'link' }, attrs: { href: '/repo/src/index.ts:42' } }],
+            },
+          } as never),
+          serializeText({
+            node: {
+              text: 'https://radius.dev',
+              marks: [{ type: { name: 'link' }, attrs: { href: 'https://radius.dev/' } }],
+            },
+          } as never),
+        ].join(' ')
+      },
+    }
+
+    expect(getEditorTextWithMarkdownLinks(textSerializerEditor as unknown as Editor)).toBe(
+      '[index.ts](/repo/src/index.ts:42) https://radius.dev',
+    )
+  })
+
+  it('opens composer links through the chat host navigation handler', async () => {
+    const onOpenLink = vi.fn(() => true)
+    const editorRoot = document.createElement('div')
+    const link = document.createElement('a')
+    link.href = '/repo/src/index.ts:42'
+    link.textContent = 'index.ts'
+    editorRoot.append(link)
+    document.body.append(editorRoot)
+    const linkEditor = {
+      state: {
+        doc: {
+          nodesBetween: (_from: number, _to: number, visit: (node: unknown) => void) => visit({
+            isText: true,
+            marks: [{ type: { name: 'link' }, attrs: { href: '/repo/src/index.ts:42' } }],
+          }),
+        },
+      },
+      view: {
+        dom: editorRoot,
+        posAtDOM: (_node: Node, offset: number) => offset === 0 ? 1 : 9,
+      },
+    } as unknown as Editor
+
+    await act(async () => {
+      root.render(<ComposerLinkMenu editor={linkEditor} onOpenLink={onOpenLink} />)
+    })
+
+    const pointerDown = new MouseEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      cancelable: true,
+    })
+    await act(async () => {
+      link.dispatchEvent(pointerDown)
+    })
+
+    expect(pointerDown.defaultPrevented).toBe(true)
+    const openButton = Array.from(document.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Open link',
+    )
+    expect(openButton).toBeDefined()
+
+    await act(async () => {
+      openButton?.click()
+    })
+
+    expect(onOpenLink).toHaveBeenCalledWith('/repo/src/index.ts:42')
+    editorRoot.remove()
+  })
+
+  it('centers the link menu before it becomes visible', () => {
+    expect(positionComposerLinkMenu(
+      { left: 100, right: 200, top: 100, bottom: 120 },
+      { width: 120, height: 30 },
+      { width: 500, height: 500 },
+    )).toEqual({ left: 90, top: 63 })
   })
 
   afterEach(() => {

@@ -29,7 +29,7 @@ import { RollingDiffStats } from '../components/RollingDiffStats'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { isCompactionTool } from '../tools/helpers'
 import { ChatEmptyState } from './ChatEmptyState'
-import { CopyChatHistoryButton } from './CopyChatHistoryButton'
+import { CopyAgentResponseButton } from './CopyAgentResponseButton'
 import { PlanningTransition } from '../agent-items/PlanningTransition'
 import {
   AgentStreamingContext,
@@ -491,28 +491,30 @@ function resolveRenderWindowTurnCount(renderWindow: ChatScrollableTranscriptProp
 
 const AgentRunCopyButton: React.FC<{
   itemKey: string
+  responseText: string
   dimmedClasses: string
   dimmedStyle?: React.CSSProperties
   visualStyle: 'default' | 'inline-start'
   timeLabel?: string | null
-  suppressCopyHistoryButton?: boolean
+  suppressCopyResponseButton?: boolean
 }> = ({
   itemKey,
+  responseText,
   dimmedClasses,
   dimmedStyle,
   visualStyle,
   timeLabel,
-  suppressCopyHistoryButton = false,
+  suppressCopyResponseButton = false,
 }) => {
-  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, userMessageEntries, agentRunEntries } =
+  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } =
     React.useContext(AgentStreamingContext)
 
   const isPendingPlaceholder = itemKey === 'agent-pending-agent-run'
   const isMostRecentMessage = lastAgentRunKey === itemKey && !isPendingPlaceholder
   const isActiveMostRecentMessage = isMostRecentMessage && (isAwaitingAgentEvent || isCompacting || isStreaming)
-  const showCopyButton = !isPendingPlaceholder && !isActiveMostRecentMessage && userMessageEntries.length > 0
+  const showCopyButton = !isPendingPlaceholder && !isActiveMostRecentMessage && responseText.length > 0
 
-  if (suppressCopyHistoryButton) return null
+  if (suppressCopyResponseButton) return null
 
   return (
     <div
@@ -531,10 +533,7 @@ const AgentRunCopyButton: React.FC<{
       )}
       style={dimmedStyle}
     >
-      <CopyChatHistoryButton
-        userMessageEntries={userMessageEntries}
-        agentRunEntries={agentRunEntries}
-      />
+      <CopyAgentResponseButton text={responseText} />
       {timeLabel ? (
         <span
           data-chat-agent-run-time="true"
@@ -549,6 +548,7 @@ const AgentRunCopyButton: React.FC<{
 
 const AgentRunContent: React.FC<{
   itemKey: string
+  responseText: string
   children: React.ReactNode
   dimmedClasses: string
   dimmedStyle?: React.CSSProperties
@@ -556,10 +556,11 @@ const AgentRunContent: React.FC<{
   timeLabel?: string | null
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
   stickyMask: StickyTranscriptMask | null
-  suppressCopyHistoryButton?: boolean
+  suppressCopyResponseButton?: boolean
   renderTrailingCopyButton?: boolean
 }> = ({
   itemKey,
+  responseText,
   children,
   dimmedClasses,
   dimmedStyle,
@@ -567,7 +568,7 @@ const AgentRunContent: React.FC<{
   timeLabel,
   scrollContainerRef,
   stickyMask,
-  suppressCopyHistoryButton = false,
+  suppressCopyResponseButton = false,
   renderTrailingCopyButton = true,
 }) => {
   const rootRef = React.useRef<HTMLDivElement | null>(null)
@@ -636,11 +637,12 @@ const AgentRunContent: React.FC<{
       {renderTrailingCopyButton ? (
         <AgentRunCopyButton
           itemKey={itemKey}
+          responseText={responseText}
           dimmedClasses={dimmedClasses}
           dimmedStyle={dimmedStyle}
           visualStyle={visualStyle}
           timeLabel={timeLabel}
-          suppressCopyHistoryButton={suppressCopyHistoryButton}
+          suppressCopyResponseButton={suppressCopyResponseButton}
         />
       ) : null}
     </div>
@@ -1775,7 +1777,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   userMessageDimmed,
   userMessageDimOpacity,
   timeLabel,
-  suppressCopyHistoryButton = false,
+  suppressCopyResponseButton = false,
 }: {
   item: { kind: 'agent'; entry: AgentRunEntry }
   dimmedClasses: string
@@ -1793,7 +1795,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   userMessageDimmed: boolean
   userMessageDimOpacity: number
   timeLabel?: string | null
-  suppressCopyHistoryButton?: boolean
+  suppressCopyResponseButton?: boolean
 }) {
   const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext)
 
@@ -1913,7 +1915,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
 
   const workEntries = renderedEntries.filter((entry) => entry.isWorkItem)
   const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem)
-  const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0)
+  const finalAgentResponseParts: string[] = []
+  for (const entry of finalEntries) {
+    if (entry.agentItem.kind !== 'assistant') continue
+    const responsePart = entry.agentItem.text.trim()
+    if (responsePart) finalAgentResponseParts.push(responsePart)
+  }
+  const finalAgentResponseText = finalAgentResponseParts.join('\n\n')
+  const hasFinalText = finalAgentResponseParts.length > 0
   const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error')
   const hasCompactionBoundary = finalEntries.some(
     (entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem),
@@ -2151,13 +2160,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   if (hasIntraTurnUserEntries && lastRenderedContentKind === 'agent') {
     renderedItems.push(
       <AgentRunCopyButton
-        key={`${itemKey}-copy-history`}
+        key={`${itemKey}-copy-response`}
         itemKey={itemKey}
+        responseText={finalAgentResponseText}
         dimmedClasses={dimmedClasses}
         dimmedStyle={dimmedStyle}
         visualStyle={visualStyle}
         timeLabel={timeLabel}
-        suppressCopyHistoryButton={suppressCopyHistoryButton}
+        suppressCopyResponseButton={suppressCopyResponseButton}
       />,
     )
   }
@@ -2167,13 +2177,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   return (
     <AgentRunContent
       itemKey={itemKey}
+      responseText={finalAgentResponseText}
       dimmedClasses={dimmedClasses}
       dimmedStyle={dimmedStyle}
       visualStyle={visualStyle}
       timeLabel={timeLabel}
       scrollContainerRef={scrollContainerRef}
       stickyMask={stickyMask}
-      suppressCopyHistoryButton={suppressCopyHistoryButton}
+      suppressCopyResponseButton={suppressCopyResponseButton}
       renderTrailingCopyButton={!hasIntraTurnUserEntries}
     >
       <PlanningTransition
@@ -2512,7 +2523,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
           userMessageDimmed={isAgentDimmed}
           userMessageDimOpacity={agentDimmedOpacity}
           timeLabel={agentRunTimeLabel}
-          suppressCopyHistoryButton={suppressAgentRunCopyButton}
+          suppressCopyResponseButton={suppressAgentRunCopyButton}
         />
       ) : null}
     </div>

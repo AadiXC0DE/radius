@@ -9018,21 +9018,54 @@ button.tab-audio-indicator {
 
 [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
 .user-message-editor .chat-input-scroll.ProseMirror a {
-  color: #1683ff;
+  color: #339cff;
   text-decoration-line: underline;
+  text-decoration-style: dotted;
   text-underline-offset: 2px;
+}
+
+.chat-composer-file-link-icon {
+  display: inline-flex;
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: 0.375rem;
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
+  font-size: inherit;
+  line-height: 1;
+  pointer-events: none;
+  text-decoration: none;
+  vertical-align: middle;
+}
+
+.chat-composer-file-link-glyph {
+  display: inline-flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  font-family: 'seti';
+  font-size: 1.45em;
+  font-style: normal;
+  line-height: 1;
+}
+
+.chat-composer-file-link-line {
+  color: inherit;
+  pointer-events: none;
 }
 
 [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
 .user-message-editor .chat-input-scroll.ProseMirror[contenteditable='true'] a {
-  cursor: text;
+  cursor: pointer;
 }
 
 :root[data-theme='dark'] [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
 :root[data-theme='dark'] .user-message-editor .chat-input-scroll.ProseMirror a,
 .dark [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
 .dark .user-message-editor .chat-input-scroll.ProseMirror a {
-  color: #4ea1ff;
+  color: #339cff;
 }
 
 .user-message-editor .chat-input-scroll.ProseMirror:not([contenteditable='true']) a {
