@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +12,16 @@ import {
   writeRadiusDeclaredChatDefaults,
   writeRadiusAgentNetworkAccess,
   readRadiusDeclaredChatDefaults,
+  watchRadiusSettingsToml,
 } from '../../src/main/features/settings/radius-settings-toml.ts'
+
+class FakeSettingsWatcher extends EventEmitter {
+  closeCount = 0
+
+  close(): void {
+    this.closeCount += 1
+  }
+}
 
 test('parses declared chat defaults from the [chat] section', () => {
   assert.deepEqual(
@@ -254,4 +264,23 @@ test('writeRadiusDeclaredChatDefaults round-trips through the reader', () => {
     else process.env.RADIUS_HOME = previousHome
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+test('settings watcher treats asynchronous errors as non-fatal', () => {
+  const watcher = new FakeSettingsWatcher()
+  const stopWatching = watchRadiusSettingsToml(
+    () => assert.fail('failed watcher must not emit changes'),
+    () => watcher,
+  )
+
+  assert.equal(watcher.listenerCount('error'), 1)
+  assert.doesNotThrow(() => {
+    watcher.emit('error', Object.assign(new Error('EMFILE: too many open files, watch'), {
+      code: 'EMFILE',
+    }))
+  })
+  assert.equal(watcher.closeCount, 1)
+
+  stopWatching()
+  assert.equal(watcher.closeCount, 1)
 })

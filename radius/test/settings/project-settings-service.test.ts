@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import {
   mkdirSync,
   mkdtempSync,
@@ -13,6 +14,8 @@ import path from 'node:path'
 import test from 'node:test'
 
 import {
+  _getProjectSettingsWatcherCountForTests,
+  _setProjectSettingsWatchFactoryForTests,
   getProjectSettingsSnapshot,
   openProjectSettingsFile,
   resetLocalProjectSettings,
@@ -26,6 +29,20 @@ function makeProject(): string {
   execFileSync('git', ['-C', projectPath, 'init'], { stdio: 'ignore' })
   mkdirSync(path.join(projectPath, '.radius'), { recursive: true })
   return projectPath
+}
+
+class FakeProjectSettingsWatcher extends EventEmitter {
+  closeCount = 0
+  unrefCount = 0
+
+  close(): void {
+    this.closeCount += 1
+  }
+
+  unref(): this {
+    this.unrefCount += 1
+    return this
+  }
 }
 
 test('new project settings files advertise the hosted repository schema', () => {
@@ -246,6 +263,39 @@ test('multiline TOML setup commands are preserved', () => {
     )
   } finally {
     shutdownProjectSettingsWatchers()
+    rmSync(projectPath, { recursive: true, force: true })
+  }
+})
+
+test('project settings watcher closes after an async error and can be recreated', () => {
+  const projectPath = makeProject()
+  const createdWatchers: FakeProjectSettingsWatcher[] = []
+  _setProjectSettingsWatchFactoryForTests(() => {
+    const watcher = new FakeProjectSettingsWatcher()
+    createdWatchers.push(watcher)
+    return watcher
+  })
+
+  try {
+    getProjectSettingsSnapshot(projectPath)
+    assert.equal(createdWatchers.length, 1)
+    assert.equal(createdWatchers[0].unrefCount, 1)
+    assert.equal(_getProjectSettingsWatcherCountForTests(), 1)
+
+    assert.doesNotThrow(() => {
+      createdWatchers[0].emit('error', Object.assign(new Error('EMFILE: too many open files, watch'), {
+        code: 'EMFILE',
+      }))
+    })
+    assert.equal(createdWatchers[0].closeCount, 1)
+    assert.equal(_getProjectSettingsWatcherCountForTests(), 0)
+
+    getProjectSettingsSnapshot(projectPath)
+    assert.equal(createdWatchers.length, 2)
+    assert.equal(_getProjectSettingsWatcherCountForTests(), 1)
+  } finally {
+    shutdownProjectSettingsWatchers()
+    _setProjectSettingsWatchFactoryForTests(null)
     rmSync(projectPath, { recursive: true, force: true })
   }
 })

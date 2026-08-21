@@ -45,6 +45,15 @@ export type RadiusDeclaredChatDefaults = {
 
 const SETTINGS_TOML_FILE = 'settings.toml'
 
+type RadiusSettingsWatcher = Pick<FSWatcher, 'close' | 'on'>
+type RadiusSettingsWatchFactory = (
+  directory: string,
+  listener: (eventType: string, fileName: string | Buffer | null) => void,
+) => RadiusSettingsWatcher
+
+const createRadiusSettingsWatcher: RadiusSettingsWatchFactory = (directory, listener) =>
+  watch(directory, listener)
+
 export function radiusSettingsTomlPath(): string {
   return path.join(radiusBrowserHome(), SETTINGS_TOML_FILE)
 }
@@ -303,21 +312,41 @@ export function readRadiusDeclaredChatDefaults(): RadiusDeclaredChatDefaults | n
  * surfaces without a restart. Watches the directory (the file may not exist
  * yet) and debounces editor write bursts.
  */
-export function watchRadiusSettingsToml(onChange: () => void): () => void {
-  let watcher: FSWatcher | null = null
+export function watchRadiusSettingsToml(
+  onChange: () => void,
+  createWatcher: RadiusSettingsWatchFactory = createRadiusSettingsWatcher,
+): () => void {
+  let watcher: RadiusSettingsWatcher | null = null
   let debounceTimer: NodeJS.Timeout | null = null
+
+  const closeWatcher = (candidate: RadiusSettingsWatcher): void => {
+    if (watcher !== candidate) return
+    watcher = null
+    if (debounceTimer) clearTimeout(debounceTimer)
+    debounceTimer = null
+    try {
+      candidate.close()
+    } catch {
+      // The watcher has already failed; cleanup remains best effort.
+    }
+  }
+
   try {
-    watcher = watch(radiusBrowserHome(), (_eventType, fileName) => {
+    const activeWatcher = createWatcher(radiusBrowserHome(), (_eventType, fileName) => {
       if (fileName !== SETTINGS_TOML_FILE) return
       if (debounceTimer) clearTimeout(debounceTimer)
       debounceTimer = setTimeout(onChange, 150)
+    })
+    watcher = activeWatcher
+    activeWatcher.on('error', (error) => {
+      closeWatcher(activeWatcher)
+      console.warn('[settings] Radius settings watcher failed; live reload disabled', error)
     })
   } catch {
     // Watching is best-effort; the file is still re-read on every payload build.
     return () => {}
   }
   return () => {
-    if (debounceTimer) clearTimeout(debounceTimer)
-    watcher?.close()
+    if (watcher) closeWatcher(watcher)
   }
 }
