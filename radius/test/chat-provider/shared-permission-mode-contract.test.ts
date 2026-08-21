@@ -29,7 +29,8 @@ test('new tab keeps one permission override while switching providers', async ()
 
   assert.match(source, /useState<PermissionOption \| null>\(null\)/)
   assert.match(source, /permissionPick\s*\?\? permissionLabelForSetting\(global\.permissions\)/)
-  assert.match(source, /withMenuClose\(setPermissionPick, closeMenu\)/)
+  assert.match(source, /sendNewtabSetDefaultChatPermissions\(post, permissionModeForLabel\(next\)\)/)
+  assert.match(source, /setPermissionPick\(null\)[\s\S]*\[global\.permissions\]/)
   assert.doesNotMatch(source, /permissionPickByProvider/)
   assert.match(
     hostBridgeSource,
@@ -57,6 +58,26 @@ test('new tab settings snapshot carries the raw shared permission value', () => 
 
   assert.equal(snapshot.permissions, 'manual')
   assert.equal(permissionLabelForSetting(snapshot.permissions), 'Ask every time')
+})
+
+test('new tab permission choices persist through the shared Settings default', async () => {
+  const [newtabSource, hostSource, preloadSource, mainSource] = await Promise.all([
+    readSource('src/renderer/internal-pages/newtab/NewTab.tsx'),
+    readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
+    readSource('src/preload/lib/browser-shell.ts'),
+    readSource('src/main/index.ts'),
+  ])
+
+  assert.match(
+    newtabSource,
+    /sendNewtabSetDefaultChatPermissions\(post, permissionModeForLabel\(next\)\)/,
+  )
+  assert.match(hostSource, /window\.browserShell\.setDefaultChatPermissions\(permissionMode\)/)
+  assert.match(preloadSource, /browser-shell:settings:set-default-chat-permissions/)
+  assert.match(
+    mainSource,
+    /agentPermissionSettingFromPermissionMode\(permissionMode\)[\s\S]*setNativeDefaultChatPermissions\(setting\)/,
+  )
 })
 
 test('full-screen and side-chat model switches do not rewrite the shared permission mode', async () => {

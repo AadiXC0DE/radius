@@ -348,6 +348,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:delete-archived-project': channel<{ path: string }>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
     'newtab:set-default-browser': channel<{ requestId: string }>(),
+    'newtab:set-default-chat-permissions': channel<{ permissionMode: BrowserShellPermissionMode }>(),
     'chat:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
     'chat:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
     'chat:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),

@@ -653,6 +653,13 @@ export function setNativeDefaultChatModel(model: string): void {
   scheduleMacPresenterRefresh()
 }
 
+export function setNativeDefaultChatPermissions(setting: AgentPermissionSetting): void {
+  if (!isAgentPermissionSetting(setting)) return
+  writeRadiusChatPermissions(setting)
+  broadcastSettingsPreferences()
+  scheduleMacPresenterRefresh()
+}
+
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
   const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
   const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
@@ -763,9 +770,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       // Writes the shared ~/.radius/settings.toml [chat] permissions default.
       // Same fan-out contract as set-default-chat-model above.
       if (!isAgentPermissionSetting(action.permissions)) return
-      writeRadiusChatPermissions(action.permissions)
-      broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      setNativeDefaultChatPermissions(action.permissions)
       return
     case 'update-preference':
       if (

@@ -18,6 +18,7 @@ function createFakeCommandHost(options: {
   const terminalCommandRunningEvents: unknown[] = []
   const terminalFocusEvents: unknown[] = []
   const defaultBrowserSetRequests: unknown[] = []
+  const defaultChatPermissionRequests: unknown[] = []
   const archivedProjectActions: unknown[] = []
   const activeWebContents = options.activeWebContents ?? {
     id: 42,
@@ -77,6 +78,9 @@ function createFakeCommandHost(options: {
       defaultBrowserSetRequests.push({})
       return { isDefault: false, canPrompt: true, success: false }
     },
+    onSetDefaultChatPermissions: (permissionMode) => {
+      defaultChatPermissionRequests.push(permissionMode)
+    },
     onReady: options.onReady ?? (() => {}),
   })
 
@@ -89,6 +93,7 @@ function createFakeCommandHost(options: {
     terminalCommandRunningEvents,
     terminalFocusEvents,
     defaultBrowserSetRequests,
+    defaultChatPermissionRequests,
     archivedProjectActions,
     dispatchRaw(payload: unknown) {
       for (const listener of listeners.get('ipc-message') ?? []) {
@@ -100,6 +105,23 @@ function createFakeCommandHost(options: {
     },
   }
 }
+
+test('newtab permission changes route one validated shared mode through the host', () => {
+  const { handlers, defaultChatPermissionRequests } = createFakeCommandHost()
+
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:set-default-chat-permissions',
+    args: { permissionMode: 'auto-approve' },
+  }]), true)
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:set-default-chat-permissions',
+    args: { permissionMode: 'unsupported' },
+  }]), true)
+
+  assert.deepEqual(defaultChatPermissionRequests, ['auto-approve'])
+})
 
 test('newtab archived worktree actions route through the Radius Core bridge', () => {
   const { handlers, archivedProjectActions } = createFakeCommandHost()

@@ -4794,6 +4794,9 @@ export function useContentViewRuntime(options: {
         onSelectRecentProject: dispatchNewtabSelectRecentProject,
         onDefaultBrowserStatusRequest: getCachedDefaultBrowserStatus,
         onSetDefaultBrowser: setDefaultBrowserAndRefreshStatus,
+        onSetDefaultChatPermissions: (permissionMode) => (
+          window.browserShell.setDefaultChatPermissions(permissionMode)
+        ),
         onReady: (request) => {
           readyNewtabIdsRef.current.add(request.browserTabId)
           dispatchNewtabReady(request)

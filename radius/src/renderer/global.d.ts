@@ -240,6 +240,7 @@ import type {
   BrowserShellChatEndPayload,
   BrowserShellChatPrewarmRequest,
   BrowserShellChatPrewarmResponse,
+  BrowserShellPermissionMode,
   BrowserShellPermissionReplyPayload,
   BrowserShellPermissionReplyResponse,
   BrowserShellPlanReplyPayload,
@@ -2066,6 +2067,7 @@ declare global {
       getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setDefaultChatModel: (model: string) => Promise<Record<string, unknown>>
+      setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (

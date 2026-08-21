@@ -57,6 +57,7 @@ import {
   sendNewtabRestoreArchivedProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
+  sendNewtabSetDefaultChatPermissions,
   sendNewtabStartChat,
   type NewtabArchivedProject,
   type NewtabRecentProject,
@@ -532,6 +533,9 @@ export default function NewTab() {
   const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed ?? defaultRuntimeSelection.speed)
   const effectivePermissionLabel = permissionPick
     ?? permissionLabelForSetting(global.permissions)
+  React.useEffect(() => {
+    setPermissionPick(null)
+  }, [global.permissions])
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -1021,8 +1025,10 @@ export default function NewTab() {
   }, [replaceAttachedFiles])
 
   const selectPermission = React.useCallback((next: PermissionOption) => {
-    withMenuClose(setPermissionPick, closeMenu)(next)
-  }, [closeMenu])
+    setPermissionPick(next)
+    closeMenu()
+    sendNewtabSetDefaultChatPermissions(post, permissionModeForLabel(next))
+  }, [closeMenu, post])
   const selectModel = React.useCallback((next: ModelOption) => {
     setSelectedRuntimeModelId(next.runtimeModelId)
     // Untouched (null) levels stay null so they keep following the host seed.

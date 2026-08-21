@@ -121,6 +121,10 @@ type NewtabSetDefaultBrowserPost = (
   channel: 'newtab:set-default-browser',
   payload: { requestId: string }
 ) => void
+type NewtabSetDefaultChatPermissionsPost = (
+  channel: 'newtab:set-default-chat-permissions',
+  payload: { permissionMode: BrowserShellPermissionMode }
+) => void
 type NewtabSelectRecentProjectPost = (
   channel: 'newtab:select-recent-project',
   payload: {
@@ -423,6 +427,13 @@ export function sendNewtabStartChat(
     }
   }
   emitNewtabHashSignal(NEWTAB_START_CHAT_HASH_PREFIX, hashParams)
+}
+
+export function sendNewtabSetDefaultChatPermissions(
+  post: NewtabSetDefaultChatPermissionsPost,
+  permissionMode: BrowserShellPermissionMode,
+): void {
+  post('newtab:set-default-chat-permissions', { permissionMode })
 }
 
 export function sendNewtabAttachFiles(post: NewtabAttachFilesPost): void {
