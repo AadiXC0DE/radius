@@ -232,6 +232,7 @@ test('newtab can toggle a home-directory terminal dock', async () => {
   assert.doesNotMatch(newtabSource, /aria-label="Toggle terminal"/)
   assert.match(newtabSource, /'newtab:toggle-terminal': \(payload\) => \{[\s\S]*toggleTerminal\(\{ focusIfOpen: payload\.focusIfOpen === true \}\)/)
   assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
+  assert.match(newtabSource, /automationGroupId=\{tab\.automationGroupId\}/)
   assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)
   assert.match(newtabSource, /projectLabel=\{terminalProjectLabel\}/)
   assert.match(newtabSource, /projectPath=\{terminalProjectPath\}/)

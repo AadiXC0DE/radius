@@ -27,6 +27,7 @@
 
 import * as React from 'react'
 
+import { encodeGroupId } from '@sandbox-technologies/radius-cli/protocol'
 import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
@@ -172,6 +173,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
+            ...(entry.setupStatus ? { setupStatus: entry.setupStatus } : {}),
             ...(entry.worktreeOrigin ? { worktreeOrigin: entry.worktreeOrigin } : {}),
           })),
           archivedProjects: archivedProjects.map((entry) => ({
@@ -183,6 +185,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
+            ...(entry.setupStatus ? { setupStatus: entry.setupStatus } : {}),
             ...(entry.worktreeOrigin ? { worktreeOrigin: entry.worktreeOrigin } : {}),
           })),
           // Resolved here (not on the page) so every internal page seeds from
@@ -218,6 +221,7 @@ function useTabSnapshot(
   active: boolean,
   activeWebContents: WebContentsHandle | null,
   activeTabExtras: BrowserShellTabExtras | null,
+  workspaceGroupId: string | null,
 ): NewtabTabSnapshot | null {
   const browserTabId = activeWebContents?.id ?? null
   const projectPath = activeTabExtras?.projectPath ?? null
@@ -225,11 +229,13 @@ function useTabSnapshot(
   const workspaceKind = activeTabExtras?.workspaceKind ?? null
   const workspaceId = activeTabExtras?.workspaceId ?? null
   const sourceProjectPath = activeTabExtras?.sourceProjectPath ?? null
+  const automationGroupId = workspaceGroupId ? encodeGroupId(workspaceGroupId) : null
 
   return React.useMemo<NewtabTabSnapshot | null>(
     () => active
       ? {
           browserTabId,
+          automationGroupId,
           projectAttachment: {
             projectPath,
             projectLabel,
@@ -239,17 +245,18 @@ function useTabSnapshot(
           },
         }
       : null,
-    [active, browserTabId, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind],
+    [active, automationGroupId, browserTabId, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind],
   )
 }
 
 export function useNewtabSnapshotBridge(
   activeWebContents: WebContentsHandle | null,
   activeTabExtras: BrowserShellTabExtras | null,
+  workspaceGroupId: string | null,
 ): void {
   const active = activeWebContents !== null
   const globalSnapshot = useGlobalSnapshot(active)
-  const tabSnapshot = useTabSnapshot(active, activeWebContents, activeTabExtras)
+  const tabSnapshot = useTabSnapshot(active, activeWebContents, activeTabExtras, workspaceGroupId)
 
   usePushSnapshotOnChange(activeWebContents, globalSnapshot, postGlobalSnapshotToNewtabPage)
   usePushSnapshotOnChange(activeWebContents, tabSnapshot, postTabSnapshotToNewtabPage)

@@ -2174,7 +2174,7 @@ export function TabsContextProvider({
     runtime.activeWebContents,
     activeTabExtras?.projectPath,
   )
-  useNewtabSnapshotBridge(runtime.activeWebContents, activeTabExtras)
+  useNewtabSnapshotBridge(runtime.activeWebContents, activeTabExtras, activeTabGroup?.id ?? null)
 
   useTabSwitcher({
     tabs: runtime.browser.tabs,

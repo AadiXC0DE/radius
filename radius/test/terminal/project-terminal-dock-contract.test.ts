@@ -435,6 +435,16 @@ test('project terminal restarts attached-project sessions without a component re
   )
 })
 
+test('project terminal setup sessions receive their owning Radius tab and group ids', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+
+  assert.match(dockSource, /automationGroupId\?: string \| null/)
+  assert.match(
+    dockSource,
+    /automationContext: browserTabId !== undefined \|\| automationGroupId[\s\S]*groupId: automationGroupId[\s\S]*tabId: `tab_\$\{browserTabId\}`/,
+  )
+})
+
 test('project terminal tabs own isolated xterm views', async () => {
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
@@ -481,7 +491,7 @@ test('project terminal split transfers the whole dock into the split tab', async
   )
   assert.match(
     runtimeSource,
-    /const splitUrl = buildSplitTabUrl\(rawValue\)[\s\S]*manager\.splitWithNewTab\(anchor, splitUrl[\s\S]*manager\.open\(splitUrl/,
+    /const splitUrl = buildSplitTabUrl\(rawValue\)[\s\S]*workspaceModel\.splitWithNewTab\(anchor\.id, splitUrl[\s\S]*workspaceModel\.createActiveTab\(splitUrl/,
     'all split-url entry points should pass through the fresh-terminal URL normalizer',
   )
   assert.match(

@@ -86,14 +86,6 @@ export class BrowserShellTerminalService {
       const snapshot = session.getSnapshot()
       const sourceProjectPath = resolveSourceProjectPathForWorkspace(snapshot.projectPath)
       const scripts = getProjectSettingsSnapshot(sourceProjectPath).effective.scripts
-      if (request.kind === 'setup') {
-        const command = scripts.setup.trim()
-        if (!command) throw new Error('This project does not configure a setup script.')
-        return {
-          success: true,
-          snapshot: session.runProjectScript(request, { command, label: 'Setup' }),
-        }
-      }
       const configured = scripts.runScripts.find((script) => script.id === request.scriptId)
       if (!configured) throw new Error('The requested project run script was not found.')
       return {

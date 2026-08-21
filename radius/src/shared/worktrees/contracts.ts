@@ -4,6 +4,8 @@ export const WORKTREE_LIST_CHANNEL = 'browser-shell:worktrees:list'
 export const WORKTREE_RENAME_CHANNEL = 'browser-shell:worktrees:rename'
 export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
 export const WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL = 'browser-shell:worktrees:delete-with-confirmation'
+export const WORKTREE_GET_SETUP_CHANNEL = 'browser-shell:worktrees:get-setup'
+export const WORKTREE_RUN_SETUP_CHANNEL = 'browser-shell:worktrees:run-setup'
 
 export type BrowserShellWorkspaceKind = 'project' | 'worktree'
 
@@ -75,6 +77,7 @@ export interface BrowserShellWorkspaceRecord {
       completedAt?: number | null
       exitCode?: number | null
       error?: string | null
+      output?: string
     }
   }
 }
@@ -163,3 +166,26 @@ export type BrowserShellListWorktreesResponse = {
   success: true
   worktrees: BrowserShellWorkspaceRecord[]
 }
+
+export interface BrowserShellWorktreeSetupRequest extends BrowserShellDeleteWorktreeRequest {
+  automationContext?: {
+    groupId?: string
+    tabId?: string
+    windowId?: string
+  }
+}
+
+export interface BrowserShellWorktreeSetupSnapshot {
+  workspaceId: string
+  projectPath: string
+  status: BrowserShellWorktreeSetupStatus
+  startedAt?: number | null
+  completedAt?: number | null
+  exitCode?: number | null
+  error?: string | null
+  output: string
+}
+
+export type BrowserShellWorktreeSetupResponse =
+  | { success: true; snapshot: BrowserShellWorktreeSetupSnapshot }
+  | { success: false; error: string }

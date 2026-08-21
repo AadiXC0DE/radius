@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -54,6 +54,103 @@ async function withFakeRadius(
       RADIUS_WINDOW_ID: 'window_1',
     })
   } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+async function runEventCli(
+  args: string[],
+  capabilities: Record<string, number>,
+  event: Record<string, unknown> = {
+    schemaVersion: 1,
+    event: 'workspace.snapshot',
+    timestamp: '2026-08-21T20:00:00.000Z',
+    scope: { instanceId: 'fake', windowId: 'window_1', groupIds: [], tabIds: [] },
+    windowId: 'window_1',
+    payload: { workspaceRevision: 1 },
+  },
+): Promise<{ requests: RadiusAutomationRequest[]; stderr: string; stdout: string }> {
+  const directory = await mkdtemp(join(tmpdir(), 'radius-cli-events-test-'))
+  const endpoint = join(directory, 'automation.sock')
+  const requests: RadiusAutomationRequest[] = []
+  const sockets = new Set<import('node:net').Socket>()
+  const server = createServer((socket) => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    socket.setEncoding('utf8')
+    let buffer = ''
+    socket.on('data', (chunk) => {
+      buffer += chunk
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) return
+      const request = JSON.parse(buffer.slice(0, newline)) as RadiusAutomationRequest
+      requests.push(request)
+      if (request.method === 'handshake') {
+        socket.end(`${JSON.stringify({
+          id: request.id,
+          ok: true,
+          value: {
+            appVersion: 'test',
+            capabilities,
+            channel: 'development',
+            instanceId: 'fake',
+            protocol: 1,
+          },
+        })}\n`)
+        return
+      }
+      assert.equal(request.method, 'subscribe')
+      socket.write(`${JSON.stringify({ id: request.id, ok: true, value: { subscribed: true } })}\n`)
+      socket.write(`${JSON.stringify(event)}\n`)
+    })
+  })
+  await new Promise<void>((resolveListen, reject) => {
+    server.once('error', reject)
+    server.listen(endpoint, resolveListen)
+  })
+  try {
+    const child = spawn(cli, args, {
+      env: {
+        ...process.env,
+        RADIUS_AUTOMATION_ENDPOINT: endpoint,
+        RADIUS_AUTOMATION_TOKEN: 'test-token',
+        RADIUS_GROUP_ID: 'group_environment',
+        RADIUS_WINDOW_ID: 'window_9',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let interrupted = false
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+      if (!interrupted && stdout.includes('\n')) {
+        interrupted = true
+        child.kill('SIGINT')
+      }
+    })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit, reject) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        reject(new Error('radius events did not exit after SIGINT'))
+      }, 5_000)
+      child.once('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+      child.once('exit', (code, signal) => {
+        clearTimeout(timer)
+        resolveExit({ code, signal })
+      })
+    })
+    assert.deepEqual(result, { code: 0, signal: null })
+    return { requests, stdout, stderr }
+  } finally {
+    for (const socket of sockets) socket.destroy()
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()))
     await rm(directory, { recursive: true, force: true })
   }
@@ -235,4 +332,43 @@ test('doctor reports CLI distribution and negotiated compatibility', async () =>
       compatible: true,
     })
   })
+})
+
+test('events handshakes before subscribing and forwards only explicit filters', async () => {
+  const result = await runEventCli([
+    'events', '--window', 'window_1', '--group', 'group_alpha',
+  ], { 'events.subscribe': 1 })
+  assert.equal(result.stderr, '')
+  assert.deepEqual(result.requests.map((request) => request.method), ['handshake', 'subscribe'])
+  assert.deepEqual(result.requests[1].params, { windowId: 'window_1', groupId: 'group_alpha' })
+  assert.equal(result.stdout.trim().split('\n').length, 1)
+  assert.deepEqual(JSON.parse(result.stdout), {
+    schemaVersion: 1,
+    event: 'workspace.snapshot',
+    timestamp: '2026-08-21T20:00:00.000Z',
+    scope: { instanceId: 'fake', windowId: 'window_1', groupIds: [], tabIds: [] },
+    windowId: 'window_1',
+    payload: { workspaceRevision: 1 },
+  })
+})
+
+test('events supports older apps and accepts legacy format flags as no-ops', async () => {
+  const legacyEvent = {
+    event: 'workspace.changed',
+    timestamp: '2026-08-21T20:00:00.000Z',
+    windowId: 'window_1',
+    payload: { workspaceRevision: 1 },
+  }
+  const result = await runEventCli(['events', '--follow', '--jsonl', '--json'], {}, legacyEvent)
+  assert.equal(result.stderr, '')
+  assert.deepEqual(result.requests.map((request) => request.method), ['handshake', 'subscribe'])
+  assert.deepEqual(result.requests[1].params, {})
+  assert.equal(result.stdout.trim().split('\n').length, 1)
+  assert.deepEqual(JSON.parse(result.stdout), legacyEvent)
+})
+
+test('events help documents only the canonical stream command', async () => {
+  const result = await execFileAsync(cli, ['--help'])
+  assert.match(result.stdout, /radius events --window/)
+  assert.doesNotMatch(result.stdout, /--follow|--jsonl/)
 })

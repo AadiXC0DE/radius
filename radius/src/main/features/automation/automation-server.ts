@@ -18,6 +18,8 @@ import {
   type RadiusAutomationCommand,
   type RadiusAutomationError,
   type RadiusAutomationEvent,
+  type RadiusAutomationEventInput,
+  type RadiusAutomationEventScope,
   type RadiusAutomationInstanceDescriptor,
   type RadiusAutomationRendererResponse,
   type RadiusAutomationRequest,
@@ -31,11 +33,11 @@ import {
   isAgentForegroundCommand,
   type RadiusAutomationAccess,
 } from './automation-access-policy'
-
-type Subscriber = {
-  filters: Record<string, unknown>
-  socket: Socket
-}
+import {
+  RadiusAutomationEventBroker,
+  commandEventScope,
+  scopeWithCommandResult,
+} from './automation-event-broker'
 
 type PendingRendererRequest = {
   reject: (error: Error) => void
@@ -44,9 +46,9 @@ type PendingRendererRequest = {
   windowId: number
 }
 
-const subscribers = new Set<Subscriber>()
 const pendingRendererRequests = new Map<string, PendingRendererRequest>()
 let server: Server | null = null
+let eventBroker: RadiusAutomationEventBroker | null = null
 let endpoint = ''
 let token = ''
 let agentToken = ''
@@ -78,6 +80,11 @@ function automationError(code: RadiusAutomationError['code'], message: string, d
   return { code, message, ...(details ? { details } : {}) }
 }
 
+function automationEventBroker(): RadiusAutomationEventBroker {
+  if (!eventBroker) throw new Error('Radius automation event broker is not ready')
+  return eventBroker
+}
+
 function browserWindows(): BrowserWindow[] {
   return BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed() && isBrowserShellWindow(window.id))
 }
@@ -90,6 +97,39 @@ function requestedWindow(command: RadiusAutomationCommand): BrowserWindow | null
     return window && !window.isDestroyed() && isBrowserShellWindow(window.id) ? window : null
   }
   return findHostBrowserShellWindow() ?? browserWindows()[0] ?? null
+}
+
+type ResolvedCommandTarget = {
+  window: BrowserWindow | null
+  windowId?: string
+}
+
+function canonicalRequestedWindowId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const decoded = decodeWindowId(value)
+  return decoded === null ? undefined : encodeWindowId(decoded)
+}
+
+function resolveCommandTarget(command: RadiusAutomationCommand): ResolvedCommandTarget {
+  if (command.resource === 'app' || (command.resource === 'window' && command.verb === 'list')) {
+    return { window: null }
+  }
+  if (command.resource === 'window') {
+    const requestedId = canonicalRequestedWindowId(command.subject ?? command.options?.windowId)
+    const decodedId = requestedId ? decodeWindowId(requestedId) : null
+    const window = decodedId === null ? requestedWindow(command) : BrowserWindow.fromId(decodedId)
+    const liveWindow = window && !window.isDestroyed() && isBrowserShellWindow(window.id) ? window : null
+    return {
+      window: liveWindow,
+      ...(requestedId ? { windowId: requestedId } : liveWindow ? { windowId: encodeWindowId(liveWindow.id) } : {}),
+    }
+  }
+  const requestedId = canonicalRequestedWindowId(command.options?.windowId)
+  const window = requestedWindow(command)
+  return {
+    window,
+    ...(requestedId ? { windowId: requestedId } : window ? { windowId: encodeWindowId(window.id) } : {}),
+  }
 }
 
 function serializeWindow(window: BrowserWindow): Record<string, unknown> {
@@ -121,7 +161,11 @@ function routeToRenderer(window: BrowserWindow, command: RadiusAutomationCommand
   })
 }
 
-async function executeCommand(command: RadiusAutomationCommand, access: RadiusAutomationAccess): Promise<unknown> {
+async function executeCommand(
+  command: RadiusAutomationCommand,
+  access: RadiusAutomationAccess,
+  target: ResolvedCommandTarget,
+): Promise<unknown> {
   if (command.resource === 'app') {
     if (command.verb === 'version' || command.verb === 'status' || command.verb === 'doctor') {
       return {
@@ -140,8 +184,7 @@ async function executeCommand(command: RadiusAutomationCommand, access: RadiusAu
   if (command.resource === 'window') {
     const windows = browserWindows()
     if (command.verb === 'list') return windows.map(serializeWindow)
-    const windowId = command.subject ? decodeWindowId(command.subject) : null
-    const window = windowId === null ? requestedWindow(command) : BrowserWindow.fromId(windowId)
+    const window = target.window
     if (!window || window.isDestroyed() || !isBrowserShellWindow(window.id)) {
       throw Object.assign(new Error('Window not found'), { code: 'WINDOW_NOT_FOUND' })
     }
@@ -155,27 +198,16 @@ async function executeCommand(command: RadiusAutomationCommand, access: RadiusAu
     throw Object.assign(new Error(`Unsupported window command: ${command.verb}`), { code: 'CAPABILITY_UNAVAILABLE' })
   }
 
-  const window = requestedWindow(command)
+  const window = target.window
   if (!window) throw Object.assign(new Error('No browser window is ready'), { code: 'WINDOW_NOT_READY' })
   return await routeToRenderer(window, command)
 }
 
-function matchesSubscriber(subscriber: Subscriber, event: RadiusAutomationEvent): boolean {
-  const windowId = subscriber.filters.windowId
-  if (typeof windowId === 'string' && event.windowId !== windowId) return false
-  const groupId = subscriber.filters.groupId
-  if (typeof groupId === 'string') {
-    const payload = event.payload as { groupId?: unknown } | null
-    if (!payload || payload.groupId !== groupId) return false
-  }
-  return true
-}
-
-export function publishRadiusAutomationEvent(event: RadiusAutomationEvent): void {
-  for (const subscriber of subscribers) {
-    if (subscriber.socket.destroyed || !matchesSubscriber(subscriber, event)) continue
-    subscriber.socket.write(`${JSON.stringify(event)}\n`)
-  }
+export function publishRadiusAutomationEvent(
+  event: RadiusAutomationEventInput,
+  scope: Partial<RadiusAutomationEventScope> = {},
+): RadiusAutomationEvent | null {
+  return eventBroker?.publish(event, scope) ?? null
 }
 
 async function handleRequest(socket: Socket, request: RadiusAutomationRequest): Promise<void> {
@@ -218,8 +250,19 @@ async function handleRequest(socket: Socket, request: RadiusAutomationRequest): 
     return
   }
   if (request.method === 'subscribe') {
-    subscribers.add({ filters: request.params ?? {}, socket })
+    const broker = automationEventBroker()
+    broker.pruneWindows(new Set(browserWindows().map((window) => encodeWindowId(window.id))))
+    const result = broker.addSubscriber(request.params ?? {}, socket)
+    if (!result.ok) {
+      writeResponse(socket, {
+        id: request.id,
+        ok: false,
+        error: automationError(result.code, result.message),
+      })
+      return
+    }
     writeResponse(socket, { id: request.id, ok: true, value: { subscribed: true } })
+    broker.writeInitialSnapshots(result.subscriber)
     return
   }
   const command = request.params?.command as RadiusAutomationCommand | undefined
@@ -235,17 +278,41 @@ async function handleRequest(socket: Socket, request: RadiusAutomationRequest): 
     })
     return
   }
-  const startedAt = new Date().toISOString()
-  publishRadiusAutomationEvent({ event: 'command.started', payload: { command, requestId: request.id }, timestamp: startedAt })
+  const broker = automationEventBroker()
+  const target = resolveCommandTarget(command)
+  const startedScope = commandEventScope(
+    instanceId,
+    target.windowId,
+    command,
+    broker.snapshotForWindow(target.windowId),
+  )
+  publishRadiusAutomationEvent({
+    event: 'command.started',
+    payload: { command, requestId: request.id },
+    timestamp: new Date().toISOString(),
+  }, startedScope)
   try {
-    const value = await executeCommand(command, access)
+    const value = await executeCommand(command, access, target)
     writeResponse(socket, { id: request.id, ok: true, value })
-    publishRadiusAutomationEvent({ event: 'command.finished', payload: { command, requestId: request.id, value }, timestamp: new Date().toISOString() })
+    publishRadiusAutomationEvent({
+      event: 'command.finished',
+      payload: { command, requestId: request.id, value },
+      timestamp: new Date().toISOString(),
+    }, scopeWithCommandResult(
+      instanceId,
+      startedScope,
+      value,
+      broker.snapshotForWindow(target.windowId),
+    ))
   } catch (error) {
     const candidate = error as { code?: RadiusAutomationError['code']; details?: Record<string, unknown>; message?: string }
     const normalized = automationError(candidate.code ?? 'COMMAND_CONFLICT', candidate.message ?? String(error), candidate.details)
     writeResponse(socket, { id: request.id, ok: false, error: normalized })
-    publishRadiusAutomationEvent({ event: 'command.failed', payload: { command, error: normalized, requestId: request.id }, timestamp: new Date().toISOString() })
+    publishRadiusAutomationEvent({
+      event: 'command.failed',
+      payload: { command, error: normalized, requestId: request.id },
+      timestamp: new Date().toISOString(),
+    }, startedScope)
   }
 }
 
@@ -253,9 +320,7 @@ function acceptConnection(socket: Socket): void {
   socket.setEncoding('utf8')
   let buffer = ''
   socket.on('close', () => {
-    for (const subscriber of subscribers) {
-      if (subscriber.socket === socket) subscribers.delete(subscriber)
-    }
+    eventBroker?.removeWriter(socket)
   })
   socket.on('data', (chunk) => {
     buffer += chunk
@@ -280,6 +345,7 @@ export async function startRadiusAutomationServer(): Promise<RadiusAutomationIns
   token = randomBytes(32).toString('base64url')
   agentToken = randomBytes(32).toString('base64url')
   instanceId = randomUUID()
+  eventBroker = new RadiusAutomationEventBroker(instanceId)
   endpoint = socketEndpoint()
   if (process.platform !== 'win32' && existsSync(endpoint)) rmSync(endpoint, { force: true })
   server = createServer(acceptConnection)
@@ -292,10 +358,10 @@ export async function startRadiusAutomationServer(): Promise<RadiusAutomationIns
     if (response.error) pending.reject(Object.assign(new Error(response.error.message), response.error))
     else pending.resolve(response.value)
   })
-  ipcMain.on(RADIUS_AUTOMATION_RENDERER_EVENT_CHANNEL, (event, automationEvent: RadiusAutomationEvent) => {
+  ipcMain.on(RADIUS_AUTOMATION_RENDERER_EVENT_CHANNEL, (event, automationEvent: RadiusAutomationEventInput) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || !isBrowserShellWindow(window.id)) return
-    publishRadiusAutomationEvent({ ...automationEvent, windowId: encodeWindowId(window.id) })
+    eventBroker?.publishRendererEvent(encodeWindowId(window.id), automationEvent)
   })
 
   await new Promise<void>((resolve, reject) => {
@@ -327,7 +393,8 @@ export function stopRadiusAutomationServer(): void {
     pending.reject(new Error('Radius automation server stopped'))
   }
   pendingRendererRequests.clear()
-  subscribers.clear()
+  eventBroker?.clear()
+  eventBroker = null
   server?.close()
   server = null
   if (registryFile) rmSync(registryFile, { force: true })

@@ -394,14 +394,27 @@ export async function removeRecentWorkspace(
   ).find((record) => record.path === workspacePath)
   if (!active) return response()
 
+  const workspace = matchingWorktree(active, worktrees)
+
   try {
     const { browserShellTerminalService } = await import('@main/lib/terminal/terminal-service')
     await browserShellTerminalService.stopProject(workspacePath)
   } catch {
-    // The archive remains safe if no terminal session resolves for this path.
+    // Tests and non-Electron utilities can exercise this service without the terminal runtime.
+  }
+  if (workspace?.worktree?.setup?.status === 'running') {
+    try {
+      const { browserShellWorktreeSetupService } = await import('@main/features/worktrees/worktree-setup-service')
+      await browserShellWorktreeSetupService.stop(
+        { workspaceId: active.workspaceId, rootPath: workspacePath },
+        'The worktree was archived before setup finished.',
+      )
+    } catch (error) {
+      console.warn('[recent-workspaces] could not stop worktree setup before archive:', error)
+      return response()
+    }
   }
 
-  const workspace = matchingWorktree(active, worktrees)
   let archiveSnapshotId: string | undefined
   let archiveRecord = active
   if (workspace?.kind === 'worktree') {

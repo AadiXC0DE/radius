@@ -99,6 +99,7 @@ export function parseProjectAttachmentFromQuery(
 function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {
   return {
     browserTabId: null,
+    automationGroupId: null,
     projectAttachment: parseProjectAttachmentFromQuery(info),
   }
 }

@@ -11285,6 +11285,193 @@ diffs-container {
   color: #ffffff;
 }
 
+.newtab-worktree-setup-status {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  appearance: none;
+  border: 0;
+  border-radius: 9px;
+  background: var(--newtab-control-hover-bg);
+  color: var(--newtab-fg-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.newtab-worktree-setup-status:hover {
+  color: var(--newtab-fg);
+}
+
+.newtab-worktree-setup-status.is-failed,
+.newtab-worktree-setup-status.is-interrupted {
+  background: color-mix(in srgb, #c7352c 10%, transparent);
+  color: #b42f28;
+}
+
+.newtab-worktree-setup-status .is-spinning,
+.newtab-worktree-setup-modal .is-spinning {
+  animation: newtab-worktree-setup-spin 900ms linear infinite;
+}
+
+@keyframes newtab-worktree-setup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.newtab-worktree-setup-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 145;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.2);
+  pointer-events: auto;
+}
+
+.newtab-worktree-setup-modal {
+  width: min(620px, calc(100vw - 48px));
+  padding: 20px;
+  border: 1px solid color-mix(in srgb, var(--newtab-card-border) 72%, rgba(0, 0, 0, 0.12));
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 22px 58px rgba(15, 23, 42, 0.22);
+}
+
+:root.dark .newtab-worktree-setup-modal,
+:root[data-theme='dark'] .newtab-worktree-setup-modal,
+.dark .newtab-worktree-setup-modal {
+  background: #19191d;
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.44);
+}
+
+.newtab-worktree-setup-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.newtab-worktree-setup-modal-header h2 {
+  margin: 0;
+  color: var(--newtab-fg);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.newtab-worktree-setup-modal-header p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 7px 0 0;
+  color: var(--newtab-fg-muted);
+  font-size: 13px;
+}
+
+.newtab-worktree-setup-modal-header p.is-failed,
+.newtab-worktree-setup-modal-header p.is-interrupted,
+.newtab-worktree-setup-error {
+  color: #b42f28;
+}
+
+.newtab-worktree-setup-modal-header p.is-succeeded {
+  color: #188442;
+}
+
+.newtab-worktree-setup-modal-close {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  appearance: none;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--newtab-fg-muted);
+  cursor: pointer;
+}
+
+.newtab-worktree-setup-modal-close:hover {
+  background: var(--newtab-control-hover-bg);
+  color: var(--newtab-fg);
+}
+
+.newtab-worktree-setup-log {
+  min-height: 180px;
+  max-height: min(440px, 55vh);
+  margin: 0;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--newtab-card-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--newtab-control-hover-bg) 70%, transparent);
+  color: var(--newtab-fg);
+  font-family: var(--radius-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.newtab-worktree-setup-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
+.newtab-worktree-setup-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.newtab-worktree-setup-secondary,
+.newtab-worktree-setup-primary {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.newtab-worktree-setup-secondary {
+  background: var(--newtab-control-hover-bg);
+  color: var(--newtab-fg-muted);
+}
+
+.newtab-worktree-setup-primary {
+  background: #1d1d20;
+  color: #ffffff;
+}
+
+.newtab-worktree-setup-primary:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+:root.dark .newtab-worktree-setup-primary,
+:root[data-theme='dark'] .newtab-worktree-setup-primary,
+.dark .newtab-worktree-setup-primary {
+  background: #f5f5f6;
+  color: #18181b;
+}
+
 .newtab-worktree-archive-modal-secondary {
   background: var(--newtab-control-hover-bg);
   color: var(--newtab-fg-muted);

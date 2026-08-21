@@ -130,14 +130,33 @@ export async function requestInstance(
 export async function subscribeInstance(
   instance: RadiusAutomationInstanceDescriptor,
   params: Record<string, unknown>,
-  onEvent: (event: RadiusAutomationEvent) => void,
-): Promise<never> {
-  return await new Promise((_resolve, reject) => {
+  onEvent: (event: RadiusAutomationEvent | Record<string, unknown>) => void,
+): Promise<void> {
+  return await new Promise((resolve, reject) => {
     const id = `cli-events-${process.pid}-${Date.now()}`
     const socket = createConnection(instance.endpoint)
     let buffer = ''
+    let settled = false
+    const cleanup = () => {
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+    }
+    const finish = (error?: Error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      socket.destroy()
+      if (error) reject(error)
+      else resolve()
+    }
+    const stop = () => finish()
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
     socket.setEncoding('utf8')
-    socket.on('error', (error) => reject(new RadiusCliError('RADIUS_NOT_RUNNING', error.message)))
+    socket.on('error', (error) => finish(new RadiusCliError('RADIUS_NOT_RUNNING', error.message)))
+    socket.on('close', () => {
+      if (!settled) finish(new RadiusCliError('RADIUS_NOT_RUNNING', 'Radius closed the event stream'))
+    })
     socket.on('connect', () => {
       socket.write(`${JSON.stringify({ id, method: 'subscribe', params, token: instance.token })}\n`)
     })
@@ -149,12 +168,19 @@ export async function subscribeInstance(
         const raw = buffer.slice(0, newline)
         buffer = buffer.slice(newline + 1)
         if (!raw) continue
-        const value = JSON.parse(raw) as RadiusAutomationResponse | RadiusAutomationEvent
-        if ('ok' in value) {
-          if (!value.ok) reject(new RadiusCliError(value.error.code, value.error.message, value.error.details))
-          continue
+        try {
+          const value = JSON.parse(raw) as RadiusAutomationResponse | RadiusAutomationEvent | Record<string, unknown>
+          if ('ok' in value) {
+            const response = value as RadiusAutomationResponse
+            if (!response.ok) {
+              finish(new RadiusCliError(response.error.code, response.error.message, response.error.details))
+            }
+            continue
+          }
+          onEvent(value)
+        } catch (error) {
+          finish(error instanceof Error ? error : new Error(String(error)))
         }
-        onEvent(value)
       }
     })
   })

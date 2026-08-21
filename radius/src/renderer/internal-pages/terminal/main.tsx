@@ -96,7 +96,6 @@ function TerminalPage() {
     isOpen: Boolean(payload),
     projectLabel: payload?.projectLabel,
     projectPath: payload?.projectPath,
-    initialCommand: payload?.startupCommand,
     automationContext: payload ? {
       groupId: payload.automationGroupId ?? undefined,
       tabId: payload.ownerBrowserTabId ? `tab_${payload.ownerBrowserTabId}` : undefined,

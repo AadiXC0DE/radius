@@ -1,5 +1,6 @@
 export const RADIUS_AUTOMATION_PROTOCOL_MIN = 1
 export const RADIUS_AUTOMATION_PROTOCOL_MAX = 1
+export const RADIUS_AUTOMATION_EVENT_SCHEMA_VERSION = 1
 
 export const RADIUS_AUTOMATION_RENDERER_REQUEST_CHANNEL = 'radius:automation:renderer-request'
 export const RADIUS_AUTOMATION_RENDERER_RESPONSE_CHANNEL = 'radius:automation:renderer-response'
@@ -58,8 +59,32 @@ export type RadiusAutomationResponse =
   | { id: string; ok: true; value: unknown }
   | { error: RadiusAutomationError; id: string; ok: false }
 
+export type RadiusAutomationEventScope = {
+  groupIds: string[]
+  instanceId: string
+  tabIds: string[]
+  windowId?: string
+}
+
+export type RadiusAutomationEventName =
+  | 'command.started'
+  | 'command.finished'
+  | 'command.failed'
+  | 'window.ready'
+  | 'workspace.changed'
+  | 'workspace.snapshot'
+
 export type RadiusAutomationEvent = {
-  event: string
+  event: RadiusAutomationEventName
+  payload: unknown
+  schemaVersion: typeof RADIUS_AUTOMATION_EVENT_SCHEMA_VERSION
+  scope: RadiusAutomationEventScope
+  timestamp: string
+  windowId?: string
+}
+
+export type RadiusAutomationEventInput = {
+  event: Exclude<RadiusAutomationEventName, 'workspace.snapshot'>
   payload: unknown
   timestamp: string
   windowId?: string
@@ -89,6 +114,7 @@ export type RadiusAutomationInstanceDescriptor = {
 }
 
 export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
+  'events.subscribe': 1,
   'groups.create': 1,
   'groups.get': 1,
   'groups.list': 1,

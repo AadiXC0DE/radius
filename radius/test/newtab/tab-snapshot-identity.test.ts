@@ -6,6 +6,7 @@ import { applyBoundNewtabTabSnapshot } from '../../src/renderer/internal-pages/n
 test('newtab project snapshots bind permanently to one browser tab id', () => {
   const initial = {
     browserTabId: null,
+    automationGroupId: null,
     projectAttachment: {
       projectPath: null,
       projectLabel: null,
@@ -13,6 +14,7 @@ test('newtab project snapshots bind permanently to one browser tab id', () => {
   }
   const bound = applyBoundNewtabTabSnapshot(initial, {
     browserTabId: 41,
+    automationGroupId: 'group_codex',
     projectAttachment: {
       projectPath: '/work/codex',
       projectLabel: 'Codex',
@@ -20,10 +22,12 @@ test('newtab project snapshots bind permanently to one browser tab id', () => {
   })
 
   assert.equal(bound.browserTabId, 41)
+  assert.equal(bound.automationGroupId, 'group_codex')
   assert.equal(bound.projectAttachment.projectLabel, 'Codex')
 
   const rejected = applyBoundNewtabTabSnapshot(bound, {
     browserTabId: 42,
+    automationGroupId: 'group_radius',
     projectAttachment: {
       projectPath: '/work/radius',
       projectLabel: 'Radius',
@@ -37,6 +41,7 @@ test('newtab project snapshots bind permanently to one browser tab id', () => {
 test('newtab project snapshots continue updating for the bound browser tab', () => {
   const current = {
     browserTabId: 41,
+    automationGroupId: 'group_codex',
     projectAttachment: {
       projectPath: '/work/codex',
       projectLabel: 'Codex',
@@ -44,6 +49,7 @@ test('newtab project snapshots continue updating for the bound browser tab', () 
   }
   const updated = applyBoundNewtabTabSnapshot(current, {
     browserTabId: 41,
+    automationGroupId: 'group_research',
     projectAttachment: {
       projectPath: null,
       projectLabel: null,
@@ -52,5 +58,6 @@ test('newtab project snapshots continue updating for the bound browser tab', () 
 
   assert.notEqual(updated, current)
   assert.equal(updated.browserTabId, 41)
+  assert.equal(updated.automationGroupId, 'group_research')
   assert.equal(updated.projectAttachment.projectLabel, null)
 })

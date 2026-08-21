@@ -21,7 +21,6 @@ import {
   getProjectSettingsSnapshot,
 } from '@main/features/project-settings/project-settings-service'
 import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
-import { updateRadiusWorktreeSetupStatus } from '@main/features/worktrees/worktree-service'
 import {
   createCwdIntegrationCommand,
   TerminalCommandOscTracker,
@@ -123,13 +122,11 @@ export class BrowserShellTerminalSession {
   private replayData = ''
   private snapshot: BrowserShellTerminalSnapshot
   private readonly environment: Record<string, string>
-  private readonly initialCommand: string | null
 
   constructor(request: BrowserShellTerminalStartRequest, projectPath: string) {
     const now = Date.now()
     const shell = resolveShell()
     this.environment = { ...(request.environment ?? {}) }
-    this.initialCommand = request.initialCommand?.trim() || null
     this.snapshot = {
       id: createTerminalId(),
       terminalInstanceId: request.terminalInstanceId?.trim() || DEFAULT_TERMINAL_INSTANCE_ID,
@@ -183,9 +180,6 @@ export class BrowserShellTerminalSession {
       this.startupIntegrationFilter.start()
       pty.write(cwdIntegrationCommand)
     }
-    if (this.initialCommand) {
-      pty.write(`${this.initialCommand}\r`)
-    }
     this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
       if (this.snapshot.projectScript?.status === 'running') {
         this.completeProjectScript(this.snapshot.projectScript.commandId, null, 'interrupted')
@@ -233,9 +227,6 @@ export class BrowserShellTerminalSession {
       status: 'running',
     }
     this.snapshot.updatedAt = Date.now()
-    if (request.kind === 'setup') {
-      updateRadiusWorktreeSetupStatus({ projectPath: this.snapshot.projectPath, status: 'running' })
-    }
     broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
     const command = [
       `printf '\\n\\033[1;36mRadius · ${script.label.replace(/'/g, "'\\''")}\\033[0m\\n'`,
@@ -354,14 +345,6 @@ export class BrowserShellTerminalSession {
       status,
     }
     this.snapshot.updatedAt = Date.now()
-    if (current.kind === 'setup') {
-      updateRadiusWorktreeSetupStatus({
-        error: status === 'failed' ? `${current.label} exited with code ${String(exitCode)}.` : null,
-        exitCode,
-        projectPath: this.snapshot.projectPath,
-        status,
-      })
-    }
     broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 

@@ -126,7 +126,11 @@ test('local UI writes are private, conflict-aware, excluded, and resettable', ()
       secret: true,
       value: 'secret',
     })
-    settings.scripts.setup = 'pnpm install'
+    const multilineSetup = [
+      'pnpm install',
+      'radius group rename "$RADIUS_GROUP_ID" "Development"',
+    ].join('\n')
+    settings.scripts.setup = multilineSetup
     const response = updateLocalProjectSettings({
       expectedRevision: snapshot.revision,
       projectPath,
@@ -138,6 +142,7 @@ test('local UI writes are private, conflict-aware, excluded, and resettable', ()
     const localSource = readFileSync(localPath, 'utf8')
     assert.match(localSource, /TOKEN = "secret"/)
     assert.match(localSource, new RegExp(`^"\\$schema" = "${PROJECT_SETTINGS_SCHEMA_URL}"`))
+    assert.equal(getProjectSettingsSnapshot(projectPath).effective.scripts.setup, multilineSetup)
     const excludePath = execFileSync(
       'git',
       ['-C', projectPath, 'rev-parse', '--git-path', 'info/exclude'],
@@ -210,6 +215,35 @@ test('local UI writes keep unchanged shared fields inherited', () => {
       assert.equal(response.snapshot.sources['git.baseRef'], 'shared')
       assert.equal(response.snapshot.sources['scripts.setup'], 'shared')
     }
+  } finally {
+    shutdownProjectSettingsWatchers()
+    rmSync(projectPath, { recursive: true, force: true })
+  }
+})
+
+test('multiline TOML setup commands are preserved', () => {
+  const projectPath = makeProject()
+  try {
+    writeFileSync(path.join(projectPath, '.radius/settings.toml'), [
+      'version = 1',
+      '[scripts]',
+      'setup = """',
+      'pnpm install --frozen-lockfile',
+      '',
+      'radius group rename "$RADIUS_GROUP_ID" "Development"',
+      '"""',
+      '',
+    ].join('\n'))
+
+    assert.equal(
+      getProjectSettingsSnapshot(projectPath).effective.scripts.setup,
+      [
+        'pnpm install --frozen-lockfile',
+        '',
+        'radius group rename "$RADIUS_GROUP_ID" "Development"',
+        '',
+      ].join('\n'),
+    )
   } finally {
     shutdownProjectSettingsWatchers()
     rmSync(projectPath, { recursive: true, force: true })

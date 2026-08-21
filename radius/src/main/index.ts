@@ -780,6 +780,7 @@ import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-g
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
+import { browserShellWorktreeSetupService } from '@main/features/worktrees/worktree-setup-service'
 import { setWorktreeMetadataChangeListener } from '@main/features/worktrees/worktree-service'
 import { registerProjectSettingsHandlers } from '@main/features/project-settings/project-settings-ipc'
 import { shutdownProjectSettingsWatchers } from '@main/features/project-settings/project-settings-service'
@@ -6668,6 +6669,7 @@ app.on('window-all-closed', () => {
 async function runAppQuitCleanup(): Promise<void> {
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
+    browserShellWorktreeSetupService.stopAll(),
     shutdownSettingsRouter(),
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.

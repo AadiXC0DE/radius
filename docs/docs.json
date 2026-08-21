@@ -36,10 +36,32 @@
         ]
       },
       {
-        "group": "Guides",
+        "group": "Radius CLI",
         "pages": [
-          "guides/groups-and-splits",
-          "guides/startup-scripts"
+          "radius-cli/tabs",
+          "radius-cli/groups",
+          "radius-cli/commands",
+          "radius-cli/errors-and-exit-codes",
+          "radius-cli/troubleshooting",
+          {
+            "group": "Advanced concepts",
+            "expanded": false,
+            "pages": [
+              "radius-cli/events",
+              "radius-cli/multiple-instances"
+            ]
+          }
+        ]
+      },
+      {
+        "group": "Project settings",
+        "pages": [
+          "project-settings/overview",
+          "project-settings/setup-scripts",
+          "project-settings/environment-and-files",
+          "project-settings/git-and-worktrees",
+          "project-settings/run-and-archive-scripts",
+          "project-settings/file-reference"
         ]
       },
       {
@@ -49,31 +71,6 @@
           "cookbook/development-workspace",
           "cookbook/conditional-tabs",
           "cookbook/tab-lifecycle"
-        ]
-      },
-      {
-        "group": "Reference",
-        "pages": [
-          "reference/commands",
-          "reference/output-and-errors"
-        ]
-      },
-      {
-        "group": "Advanced automation",
-        "pages": [
-          "advanced/json-and-concurrency",
-          "advanced/events",
-          "advanced/multiple-instances"
-        ]
-      },
-      {
-        "group": "Project settings",
-        "pages": [
-          "project-settings/overview",
-          "project-settings/environment-and-files",
-          "project-settings/git-and-worktrees",
-          "project-settings/scripts-and-automation",
-          "project-settings/file-reference"
         ]
       },
       {
@@ -104,11 +101,67 @@
     },
     {
       "source": "/reference/instances-and-events",
-      "destination": "/advanced/multiple-instances"
+      "destination": "/radius-cli/multiple-instances"
+    },
+    {
+      "source": "/guides/groups-and-splits",
+      "destination": "/radius-cli/tabs"
+    },
+    {
+      "source": "/guides/startup-scripts",
+      "destination": "/project-settings/setup-scripts"
     },
     {
       "source": "/radius-project-settings",
       "destination": "/project-settings/overview"
+    },
+    {
+      "source": "/guides/tabs-and-splits",
+      "destination": "/radius-cli/tabs"
+    },
+    {
+      "source": "/guides/groups",
+      "destination": "/radius-cli/groups"
+    },
+    {
+      "source": "/guides/setup-scripts",
+      "destination": "/project-settings/setup-scripts"
+    },
+    {
+      "source": "/reference/commands",
+      "destination": "/radius-cli/commands"
+    },
+    {
+      "source": "/reference/output-and-errors",
+      "destination": "/radius-cli/errors-and-exit-codes"
+    },
+    {
+      "source": "/radius-cli/output-and-errors",
+      "destination": "/radius-cli/errors-and-exit-codes"
+    },
+    {
+      "source": "/advanced/json-and-concurrency",
+      "destination": "/radius-cli/commands#revision-guards"
+    },
+    {
+      "source": "/radius-cli/json-and-concurrency",
+      "destination": "/radius-cli/commands#revision-guards"
+    },
+    {
+      "source": "/advanced/events",
+      "destination": "/radius-cli/events"
+    },
+    {
+      "source": "/advanced/multiple-instances",
+      "destination": "/radius-cli/multiple-instances"
+    },
+    {
+      "source": "/troubleshooting/cli",
+      "destination": "/radius-cli/troubleshooting"
+    },
+    {
+      "source": "/project-settings/scripts-and-automation",
+      "destination": "/project-settings/run-and-archive-scripts"
     }
   ]
 }

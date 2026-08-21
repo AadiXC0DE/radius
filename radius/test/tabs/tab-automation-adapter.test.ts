@@ -4,6 +4,7 @@ import test from 'node:test'
 import { TabAutomationAdapter } from '../../src/renderer/features/tabs/automation/tab-automation-adapter.ts'
 import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 import type { TabManager } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+import { parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls.ts'
 import {
   EMPTY_WORKSPACE_SNAPSHOT,
   type TabWorkspaceModel,
@@ -127,4 +128,92 @@ test('background tab open preserves the active tab and targets the existing nati
   assert.equal(result.id, 'tab_42')
   assert.equal(current.activeTabId, 12)
   assert.equal(current.groups[0]?.pinned, true)
+})
+
+test('bare terminal URL opens a project terminal using the split anchor context', async () => {
+  const group = {
+    id: 'worktree-demo',
+    name: 'Demo',
+    tabIds: [12],
+    collapsed: false,
+    createdAt: 1,
+    nativeGroupId: 31,
+  } as TabGroup
+  let current = snapshot({ groups: [group] })
+  let splitInput: {
+    anchorTabId: number
+    url: string
+    options: {
+      direction: BrowserShellElectronWebContentsTabSplitDirection
+      activeTab: 'anchor' | 'created'
+      expectedRevision?: number
+      size?: number
+    }
+  } | null = null
+  const manager = {
+    list: () => [{
+      id: 12,
+      isDestroyed: false,
+      metadata: {
+        radius: {
+          tabExtras: {
+            projectPath: '/tmp/demo-worktree',
+            projectLabel: 'Demo worktree',
+          },
+        },
+      },
+    }],
+    observedState: () => undefined,
+  } as unknown as TabManager
+  const workspaceModel = {
+    getLatest: () => current,
+    getSnapshot: () => current,
+    splitWithNewTab: (anchorTabId: number, url: string, options: {
+      direction: BrowserShellElectronWebContentsTabSplitDirection
+      activeTab: 'anchor' | 'created'
+      expectedRevision?: number
+      size?: number
+    }) => {
+      splitInput = { anchorTabId, url, options }
+      current = snapshot({
+        workspaceRevision: 5,
+        nativeRevision: 8,
+        orderedTabIds: [12, 42],
+        displayTabIds: [12, 42],
+        activeTabId: 42,
+        groups: [{ ...group, tabIds: [12, 42] }],
+      })
+      return { tabId: 42, snapshot: current }
+    },
+  } as unknown as TabWorkspaceModel
+  const adapter = new TabAutomationAdapter({
+    manager,
+    navigate: async () => {},
+    openTab: async () => null,
+    workspaceModel,
+  })
+
+  const result = await adapter.execute({
+    resource: 'tab',
+    verb: 'open',
+    subject: 'radius://terminal',
+    options: {
+      anchorTabId: 'tab_12',
+      direction: 'right',
+      size: 50,
+    },
+  }) as Record<string, unknown>
+
+  assert.equal(splitInput?.anchorTabId, 12)
+  assert.equal(splitInput?.options.direction, 'right')
+  assert.equal(splitInput?.options.size, 50)
+  const payload = parseTerminalPopoutPageUrl(splitInput?.url)
+  assert.ok(payload)
+  assert.equal(payload.scopeId, payload.conversationId)
+  assert.match(payload.terminalInstanceId, /^terminal-/)
+  assert.equal(payload.projectPath, '/tmp/demo-worktree')
+  assert.equal(payload.projectLabel, 'Demo worktree')
+  assert.equal(payload.allowHomeDirectory, true)
+  assert.equal(payload.automationGroupId, 'group_worktree-demo')
+  assert.equal(result.id, 'tab_42')
 })

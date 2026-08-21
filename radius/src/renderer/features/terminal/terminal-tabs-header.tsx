@@ -22,7 +22,7 @@ interface TerminalTabsHeaderProps {
   onMinimizeTerminal: () => void
   onNewTerminal: () => void
   onOpenTerminalInSplit: (instanceId: string) => void
-  onRunProjectScript?: (request: { kind: 'setup' | 'run'; scriptId?: string }) => void
+  onRunProjectScript?: (request: { kind: 'run'; scriptId?: string }) => void
   onSelectTerminal: (instanceId: string) => void
   onTabPointerCancel: () => void
   onTabPointerDown: (tab: TerminalTab, event: React.PointerEvent<HTMLDivElement>) => void
@@ -88,9 +88,7 @@ export function TerminalTabsHeader({
     }
   }, [onRunProjectScript, projectPath])
 
-  const hasProjectScripts = Boolean(
-    projectScripts?.setup.trim() || projectScripts?.runScripts.length,
-  )
+  const hasProjectScripts = Boolean(projectScripts?.runScripts.length)
 
   return (
     <header className="flex h-10 shrink-0 items-center gap-1.5 bg-white px-1.5 dark:bg-neutral-950">
@@ -133,12 +131,10 @@ export function TerminalTabsHeader({
           value=""
           onChange={(event) => {
             const value = event.currentTarget.value
-            if (value === 'setup') onRunProjectScript?.({ kind: 'setup' })
-            else if (value.startsWith('run:')) onRunProjectScript?.({ kind: 'run', scriptId: value.slice(4) })
+            if (value.startsWith('run:')) onRunProjectScript?.({ kind: 'run', scriptId: value.slice(4) })
           }}
         >
           <option value="" disabled>Run…</option>
-          {projectScripts?.setup.trim() ? <option value="setup">Setup</option> : null}
           {projectScripts?.runScripts.map((script) => (
             <option key={script.id} value={`run:${script.id}`}>{script.name}</option>
           ))}

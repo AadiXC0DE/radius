@@ -43,7 +43,7 @@ export interface ProjectTerminalDockHandle {
   focusTerminal: () => void
   interruptActiveTerminalCommand: () => void
   newTerminal: () => void
-  runProjectScript: (request: { kind: 'setup' | 'run'; scriptId?: string }) => Promise<void>
+  runProjectScript: (request: { kind: 'run'; scriptId?: string }) => Promise<void>
 }
 
 export interface ProjectTerminalSplitOptions {
@@ -57,6 +57,7 @@ export interface ProjectTerminalSplitOptions {
 
 interface ProjectTerminalDockProps {
   allowHomeDirectory?: boolean
+  automationGroupId?: string | null
   /** Required in the browser shell; omitted on the standalone newtab page. */
   browserTabId?: number
   conversationId: string
@@ -74,6 +75,7 @@ interface ProjectTerminalDockProps {
 
 export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, ProjectTerminalDockProps>(function ProjectTerminalDock({
   allowHomeDirectory = false,
+  automationGroupId,
   browserTabId,
   conversationId,
   height,
@@ -159,6 +161,12 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     isOpen,
     projectLabel,
     projectPath,
+    automationContext: browserTabId !== undefined || automationGroupId
+      ? {
+          ...(automationGroupId ? { groupId: automationGroupId } : {}),
+          ...(browserTabId !== undefined ? { tabId: `tab_${browserTabId}` } : {}),
+        }
+      : undefined,
     retentionScope: 'dock',
     scopeId,
     onSnapshotChange: handleTerminalSnapshotChange,
@@ -223,7 +231,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   }, [activeInstanceId, focusTerminalInstance])
 
   const handleRunProjectScript = React.useCallback(async (request: {
-    kind: 'setup' | 'run'
+    kind: 'run'
     scriptId?: string
   }) => {
     try {

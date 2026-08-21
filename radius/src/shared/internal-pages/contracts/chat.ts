@@ -66,6 +66,7 @@ export interface NewtabGlobalSnapshot {
 
 export interface NewtabTabSnapshot {
   browserTabId: number | null
+  automationGroupId?: string | null
   projectAttachment: {
     projectPath: string | null
     projectLabel: string | null

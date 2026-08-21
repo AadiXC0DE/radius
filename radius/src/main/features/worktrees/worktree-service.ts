@@ -695,7 +695,7 @@ function createWorkspaceRecord({
 function withWorktreeSetupStatus(
   workspace: BrowserShellWorkspaceRecord,
   status: NonNullable<NonNullable<BrowserShellWorkspaceRecord['worktree']>['setup']>['status'],
-  options: { error?: string | null; exitCode?: number | null } = {},
+  options: { error?: string | null; exitCode?: number | null; output?: string } = {},
 ): BrowserShellWorkspaceRecord {
   if (!workspace.worktree) return workspace
   const now = Date.now()
@@ -714,6 +714,7 @@ function withWorktreeSetupStatus(
           : null,
         exitCode: options.exitCode ?? null,
         error: options.error ?? null,
+        output: options.output ?? current?.output ?? '',
       },
     },
   }
@@ -931,6 +932,7 @@ export function resolveSourceProjectPathForWorkspace(projectPath: string): strin
 export function updateRadiusWorktreeSetupStatus(options: {
   error?: string | null
   exitCode?: number | null
+  output?: string
   projectPath: string
   status: NonNullable<NonNullable<BrowserShellWorkspaceRecord['worktree']>['setup']>['status']
 }): BrowserShellWorkspaceRecord | null {
@@ -1398,6 +1400,7 @@ export async function cleanupRadiusWorktrees(options: CleanupOptions = {}): Prom
     .filter((record) =>
       isRadiusManagedWorktreeRecord(record) &&
       record.worktree?.status === 'ready' &&
+      record.worktree.setup?.status !== 'running' &&
       // User-saved worktrees are permanent: they are only ever removed through an
       // explicit delete. Only ephemeral session scratch is eligible for pruning.
       record.worktree.origin === 'session' &&

@@ -23,6 +23,7 @@ import {
   renameRadiusWorktree,
   restoreRadiusWorktreeFromHistory,
   startDeletingRadiusWorktree,
+  updateRadiusWorktreeSetupStatus,
 } from '../../src/main/features/worktrees/worktree-service.ts'
 
 const GIT_ENV = {
@@ -592,6 +593,18 @@ test('cleanup keeps protected worktrees and prunes older ownerless ready session
       assert.equal(protectedCleanup.deletedCount, 0)
       assert.equal(listRadiusWorktrees().worktrees.length, 11)
 
+      updateRadiusWorktreeSetupStatus({
+        projectPath: protectedWorkspace.rootPath,
+        status: 'running',
+      })
+      const runningCleanup = await cleanupRadiusWorktrees()
+      assert.equal(runningCleanup.deletedCount, 0)
+      assert.equal(listRadiusWorktrees().worktrees.length, 11)
+
+      updateRadiusWorktreeSetupStatus({
+        projectPath: protectedWorkspace.rootPath,
+        status: 'interrupted',
+      })
       const cleanup = await cleanupRadiusWorktrees()
       assert.equal(cleanup.deletedCount, 1)
       const remaining = listRadiusWorktrees().worktrees

@@ -1,4 +1,5 @@
 import React from 'react'
+import { encodeGroupId, encodeTabId } from '@sandbox-technologies/radius-cli/protocol'
 
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
 import {
@@ -163,6 +164,21 @@ export function useWorktreeDialogs({
         if (result === null) {
           console.warn('[worktrees] worktree was created, but Radius could not open a tab for it.')
           return
+        }
+        try {
+          const setupResponse = await window.browserShell.worktrees.runSetup({
+            workspaceId: response.workspace.id,
+            rootPath: response.workspace.rootPath,
+            automationContext: {
+              ...(result.groupId ? { groupId: encodeGroupId(result.groupId) } : {}),
+              tabId: encodeTabId(result.tabId),
+            },
+          })
+          if (!setupResponse.success) {
+            console.warn('[worktrees] worktree was created, but setup could not start:', setupResponse.error)
+          }
+        } catch (error) {
+          console.warn('[worktrees] worktree was created, but setup could not start:', error)
         }
         options?.onWorkspaceOpened?.(result, response.workspace)
       } catch (error: unknown) {

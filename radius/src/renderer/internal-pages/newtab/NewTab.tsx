@@ -18,7 +18,6 @@ import { PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import { resolveChatLinkNavigationTarget } from '@shared/chat/link-navigation'
-import type { BrowserShellRecentWorkspacesResponse } from '@shared/workspaces/recent-workspaces'
 
 import {
   CHAT_PAGE,
@@ -85,6 +84,7 @@ import {
 import { ProjectDropdown } from './components/project-dropdown'
 import { ProjectGitBranchMenuPortal } from './components/project-git-branch-menu-portal'
 import { RadiusLogoMark } from './components/RadiusLogoMark'
+import { WorktreeSetupStatus } from './components/worktree-setup-status'
 import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
   PERMISSION_OPTIONS,
@@ -162,10 +162,6 @@ type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type NewtabSnapshotHandlers = {
   applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
   applyTabSnapshot: (snapshot: NewtabTabSnapshot | null | undefined) => void
-}
-
-type NewtabCoronaWindow = Window & {
-  chrome?: { corona?: { workspace?: { listRecent: () => Promise<BrowserShellRecentWorkspacesResponse> } } }
 }
 
 function readNewtabModelCatalog(
@@ -643,13 +639,17 @@ export default function NewTab() {
   const terminalProjectLabel = projectAttachment.projectLabel
     ?? (projectAttachment.projectPath ? getProjectLabel(projectAttachment.projectPath) : 'Home')
   const autoSetupWorkspaceRef = React.useRef<string | null>(null)
-  const startPendingWorktreeSetup = React.useCallback((workspaceId: string) => {
+  const startPendingWorktreeSetup = React.useCallback(async (workspaceId: string) => {
+    const response = await window.browserShell.worktrees.runSetup({
+      workspaceId,
+      automationContext: {
+        ...(tab.automationGroupId ? { groupId: tab.automationGroupId } : {}),
+        ...(tab.browserTabId !== null ? { tabId: `tab_${tab.browserTabId}` } : {}),
+      },
+    })
+    if (!response.success) throw new Error(response.error)
     autoSetupWorkspaceRef.current = workspaceId
-    setIsTerminalOpen(true)
-    window.setTimeout(() => {
-      void terminalDockRef.current?.runProjectScript({ kind: 'setup' })
-    }, 0)
-  }, [])
+  }, [tab.automationGroupId, tab.browserTabId])
   const newtabTerminalId = tab.browserTabId !== null
     ? `newtab-terminal-tab-${tab.browserTabId}`
     : fallbackTerminalId
@@ -660,33 +660,24 @@ export default function NewTab() {
     if (
       projectAttachment.workspaceKind !== 'worktree' ||
       !workspaceId ||
+      attachedRecentProject?.setupStatus !== 'pending' ||
       autoSetupWorkspaceRef.current === workspaceId
     ) return
     let disposed = false
+    autoSetupWorkspaceRef.current = workspaceId
     void (async () => {
-      for (let attempt = 0; attempt < 40 && !disposed; attempt += 1) {
-        const coronaWorkspace = (window as NewtabCoronaWindow).chrome?.corona?.workspace
-        if (coronaWorkspace) {
-          const response = await coronaWorkspace.listRecent()
-          if (disposed) return
-          const workspace = response.success
-            ? response.recentWorkspaces.find((candidate) => candidate.workspaceId === workspaceId)
-            : null
-          if (workspace) {
-            if (workspace.setupStatus === 'pending') startPendingWorktreeSetup(workspaceId)
-            else autoSetupWorkspaceRef.current = workspaceId
-            return
-          }
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 100))
-      }
+      await startPendingWorktreeSetup(workspaceId)
     })().catch((error: unknown) => {
+      if (!disposed && autoSetupWorkspaceRef.current === workspaceId) {
+        autoSetupWorkspaceRef.current = null
+      }
       console.warn('[worktrees] failed to start the setup script:', error)
     })
     return () => {
       disposed = true
     }
   }, [
+    attachedRecentProject?.setupStatus,
     projectAttachment.workspaceId,
     projectAttachment.workspaceKind,
     startPendingWorktreeSetup,
@@ -1291,6 +1282,14 @@ export default function NewTab() {
                 />
               </div>
 
+              <WorktreeSetupStatus
+                project={attachedRecentProject}
+                automationContext={{
+                  ...(tab.automationGroupId ? { groupId: tab.automationGroupId } : {}),
+                  ...(tab.browserTabId !== null ? { tabId: `tab_${tab.browserTabId}` } : {}),
+                }}
+              />
+
               {showBranchControl && currentBranch ? (
                 <div className="newtab-menu-anchor">
                   <Tooltip
@@ -1392,6 +1391,7 @@ export default function NewTab() {
       <ProjectTerminalDock
         ref={terminalDockRef}
         allowHomeDirectory
+        automationGroupId={tab.automationGroupId}
         browserTabId={tab.browserTabId ?? undefined}
         conversationId={newtabTerminalId}
         height={terminalHeightPx}

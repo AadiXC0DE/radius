@@ -393,17 +393,31 @@ function CodeEditor({
   label,
   onChange,
   placeholder,
+  rows = 3,
   value,
 }: {
   label: string
   onChange: (value: string) => void
   placeholder: string
+  rows?: number
   value: string
 }) {
+  const lineCount = Math.max(1, value.split('\n').length)
   return (
     <div className="project-settings__code-editor">
-      <span aria-hidden="true">1</span>
-      <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
+      <div aria-hidden="true" className="project-settings__code-editor-lines">
+        {Array.from({ length: lineCount }, (_, index) => {
+          const lineNumber = index + 1
+          return <span key={lineNumber}>{lineNumber}</span>
+        })}
+      </div>
+      <textarea
+        aria-label={label}
+        rows={rows}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+      />
     </div>
   )
 }
@@ -433,8 +447,8 @@ function ScriptsSection({ settings, updateSettings }: { settings: ProjectSetting
       <SettingsSectionHeader description="Commands that run when worktrees are set up, used, or archived." />
       <div className="project-settings__card project-settings__scripts-card">
         <div className="project-settings__script-setting">
-          <div><strong>Setup script</strong><span>Runs when a new worktree is created.</span></div>
-          <CodeEditor label="Setup script" value={settings.scripts.setup} onChange={(setup) => updateScripts({ setup })} placeholder="pnpm install" />
+          <div><strong>Setup command</strong><span>Runs in the background when a new worktree is created. Enter one command or multiple lines.</span></div>
+          <CodeEditor label="Setup command" rows={7} value={settings.scripts.setup} onChange={(setup) => updateScripts({ setup })} placeholder="pnpm install" />
         </div>
         <div className="project-settings__script-setting">
           <div><strong>Archive script</strong><span>Runs before a worktree is archived.</span></div>

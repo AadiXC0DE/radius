@@ -63,7 +63,6 @@ export interface TerminalPopoutPageUrlPayload {
   transferTerminalTabs?: boolean
   ownerBrowserTabId?: number | null
   automationGroupId?: string | null
-  startupCommand?: string | null
 }
 
 export interface TerminalPopoutPageTabState {
@@ -353,7 +352,6 @@ export function buildTerminalPopoutPageUrl(payload: TerminalPopoutPageUrlPayload
   const ownerBrowserTabId = positiveIntegerValue(payload.ownerBrowserTabId)
   if (ownerBrowserTabId !== null) url.searchParams.set('ownerBrowserTabId', String(ownerBrowserTabId))
   if (payload.automationGroupId?.trim()) url.searchParams.set('automationGroupId', payload.automationGroupId.trim())
-  if (payload.startupCommand?.trim()) url.searchParams.set('startupCommand', payload.startupCommand.trim())
   return url.toString()
 }
 
@@ -369,7 +367,6 @@ export function buildRadiusCoreTerminalPopoutPageUrl(payload: TerminalPopoutPage
     terminalTabs: payload.terminalTabs ? JSON.stringify(payload.terminalTabs) : null,
     ownerBrowserTabId: positiveIntegerValue(payload.ownerBrowserTabId)?.toString() ?? null,
     automationGroupId: payload.automationGroupId?.trim() || null,
-    startupCommand: payload.startupCommand?.trim() || null,
   }
   return buildRadiusCoreSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
 }
@@ -506,9 +503,6 @@ export function parseTerminalPopoutPageUrl(
       ...(ownerBrowserTabId ? { ownerBrowserTabId } : {}),
       ...(url.searchParams.get('automationGroupId')?.trim()
         ? { automationGroupId: url.searchParams.get('automationGroupId')?.trim() }
-        : {}),
-      ...(url.searchParams.get('startupCommand')?.trim()
-        ? { startupCommand: url.searchParams.get('startupCommand')?.trim() }
         : {}),
     }
   } catch {

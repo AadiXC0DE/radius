@@ -6,8 +6,14 @@ import {
   type RadiusAutomationCommand,
   type RadiusAutomationErrorCode,
 } from '@sandbox-technologies/radius-cli/protocol'
+import {
+  buildRadiusCoreTerminalPopoutPageUrl,
+  parseTerminalPopoutPageUrl,
+} from '@shared/internal-pages/urls'
+import { createTerminalInstanceId } from '@renderer/features/terminal/terminal-tabs-state'
 import type { TabManager, WebContentsHandle, WebContentsObservedState } from '../runtime/tab-manager'
 import type { TabGroup } from '../groups/tab-groups'
+import { browserShellTabExtrasFromMetadata } from '../state/tab-extras-store'
 import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
 
 type AutomationAdapterOptions = {
@@ -57,6 +63,62 @@ function revisionResult(snapshot: WorkspaceSnapshot): Record<string, number> {
 
 function groupForTab(snapshot: WorkspaceSnapshot, tabId: number): TabGroup | null {
   return snapshot.groups.find((group) => group.tabIds.includes(tabId)) ?? null
+}
+
+function isBareTerminalUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl)
+    return url.protocol === 'radius:' &&
+      url.hostname === 'terminal' &&
+      (url.pathname === '' || url.pathname === '/') &&
+      url.search === '' &&
+      url.hash === ''
+  } catch {
+    return false
+  }
+}
+
+function terminalContextTabId(
+  command: RadiusAutomationCommand,
+  snapshot: WorkspaceSnapshot,
+): number | null {
+  const anchorValue = optionString(command, 'anchorTabId')
+  if (anchorValue) return requireLiveTab(snapshot, anchorValue)
+
+  const groupValue = optionString(command, 'groupId')
+  if (groupValue) return requireGroup(snapshot, groupValue).tabIds[0] ?? null
+
+  return snapshot.activeTabId
+}
+
+function resolveAutomationOpenUrl(
+  rawUrl: string,
+  command: RadiusAutomationCommand,
+  snapshot: WorkspaceSnapshot,
+  manager: TabManager,
+): string {
+  if (parseTerminalPopoutPageUrl(rawUrl) || !isBareTerminalUrl(rawUrl)) return rawUrl
+
+  const contextTabId = terminalContextTabId(command, snapshot)
+  const handle = contextTabId === null
+    ? null
+    : manager.list().find((candidate) => candidate.id === contextTabId) ?? null
+  const observed = handle ? manager.observedState(handle) : undefined
+  const extras = browserShellTabExtrasFromMetadata(observed?.metadata)
+    ?? browserShellTabExtrasFromMetadata(handle?.metadata)
+  const group = contextTabId === null ? null : groupForTab(snapshot, contextTabId)
+  const terminalInstanceId = createTerminalInstanceId()
+  const sessionId = `automation:${terminalInstanceId}`
+
+  return buildRadiusCoreTerminalPopoutPageUrl({
+    scopeId: sessionId,
+    conversationId: sessionId,
+    terminalInstanceId,
+    projectPath: extras?.projectPath ?? extras?.git?.worktreePath,
+    projectLabel: extras?.projectLabel,
+    allowHomeDirectory: true,
+    automationGroupId: group ? encodeGroupId(group.id) : undefined,
+  })
 }
 
 function serializeGroup(group: TabGroup, snapshot: WorkspaceSnapshot): Record<string, unknown> {
@@ -281,8 +343,9 @@ export class TabAutomationAdapter {
       return serializeTab(requireLiveTab(snapshot, command.subject), snapshot, this.manager)
     }
     if (command.verb === 'open') {
-      const url = command.subject?.trim()
-      if (!url) throw failure('INVALID_REQUEST', 'tab open requires a URL')
+      const requestedUrl = command.subject?.trim()
+      if (!requestedUrl) throw failure('INVALID_REQUEST', 'tab open requires a URL')
+      const url = resolveAutomationOpenUrl(requestedUrl, command, snapshot, this.manager)
       const expectedRevision = mutationCursor(command, snapshot)
       const anchorValue = optionString(command, 'anchorTabId')
       if (anchorValue) {

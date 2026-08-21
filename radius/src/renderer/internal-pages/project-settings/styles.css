@@ -739,7 +739,7 @@ textarea::placeholder {
   border-radius: 10px;
 }
 
-.project-settings__code-editor > span {
+.project-settings__code-editor-lines {
   padding-top: 10px;
   color: var(--settings-subtle);
   font-family: var(--settings-font-mono);
@@ -749,6 +749,10 @@ textarea::placeholder {
   text-align: center;
   background: color-mix(in srgb, var(--settings-sidebar) 72%, transparent);
   border-right: 1px solid var(--settings-border);
+}
+
+.project-settings__code-editor-lines span {
+  display: block;
 }
 
 .project-settings__code-editor textarea {

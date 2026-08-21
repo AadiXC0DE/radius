@@ -3,7 +3,7 @@ import {
   RADIUS_AUTOMATION_RENDERER_EVENT_CHANNEL,
   RADIUS_AUTOMATION_RENDERER_REQUEST_CHANNEL,
   RADIUS_AUTOMATION_RENDERER_RESPONSE_CHANNEL,
-  type RadiusAutomationEvent,
+  type RadiusAutomationEventInput,
   type RadiusAutomationRendererRequest,
   type RadiusAutomationRendererResponse,
 } from '@sandbox-technologies/radius-cli/protocol'
@@ -524,8 +524,10 @@ import {
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+  WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
+  WORKTREE_RUN_SETUP_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -537,6 +539,8 @@ import {
   type BrowserShellListWorktreesResponse,
   type BrowserShellRenameWorktreeRequest,
   type BrowserShellRenameWorktreeResponse,
+  type BrowserShellWorktreeSetupRequest,
+  type BrowserShellWorktreeSetupResponse,
 } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -1447,7 +1451,7 @@ export const browserShell = {
     respond: (response: RadiusAutomationRendererResponse) => {
       ipcRenderer.send(RADIUS_AUTOMATION_RENDERER_RESPONSE_CHANNEL, response)
     },
-    publish: (event: RadiusAutomationEvent) => {
+    publish: (event: RadiusAutomationEventInput) => {
       ipcRenderer.send(RADIUS_AUTOMATION_RENDERER_EVENT_CHANNEL, event)
     },
   },
@@ -2980,6 +2984,18 @@ export const browserShell = {
     },
     list: () => {
       return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>
+    },
+    getSetup: (request: BrowserShellWorktreeSetupRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_GET_SETUP_CHANNEL,
+        request,
+      ) as Promise<BrowserShellWorktreeSetupResponse>
+    },
+    runSetup: (request: BrowserShellWorktreeSetupRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_RUN_SETUP_CHANNEL,
+        request,
+      ) as Promise<BrowserShellWorktreeSetupResponse>
     },
     rename: (request: BrowserShellRenameWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_RENAME_CHANNEL, request) as Promise<BrowserShellRenameWorktreeResponse>

@@ -51,7 +51,6 @@ interface UseTerminalXtermViewsOptions {
    */
   retentionScope: string
   scopeId: string
-  initialCommand?: string | null
   automationContext?: BrowserShellTerminalStartRequest['automationContext']
 }
 
@@ -98,7 +97,6 @@ export function useTerminalXtermViews({
   projectPath,
   retentionScope,
   scopeId,
-  initialCommand,
   automationContext,
 }: UseTerminalXtermViewsOptions) {
   const documentTheme = useDocumentTerminalTheme()
@@ -279,7 +277,6 @@ export function useTerminalXtermViews({
         label: projectLabel ?? undefined,
         cols: size.cols,
         rows: size.rows,
-        ...(initialCommand?.trim() ? { initialCommand: initialCommand.trim() } : {}),
         ...(automationContext ? { automationContext } : {}),
       })
       .then((response) => {
@@ -339,7 +336,6 @@ export function useTerminalXtermViews({
     conversationId,
     focusTerminalInstance,
     isOpen,
-    initialCommand,
     projectLabel,
     projectPath,
     resizePtyToFit,

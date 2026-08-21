@@ -8,6 +8,7 @@ import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.
 import { parseRadiusCoreSurfaceUrl } from '../radius-core-surfaces'
 import type {
   BrowserShellWorktreeOrigin,
+  BrowserShellWorktreeSetupStatus,
   BrowserShellWorkspaceKind,
 } from '../worktrees/contracts'
 
@@ -50,6 +51,7 @@ export type NewtabRecentProject = {
   branch?: string | null
   workspaceId?: string
   sourceProjectPath?: string
+  setupStatus?: BrowserShellWorktreeSetupStatus
   worktreeOrigin?: BrowserShellWorktreeOrigin
 }
 

@@ -345,6 +345,8 @@ import type {
   BrowserShellListWorktreesResponse,
   BrowserShellRenameWorktreeRequest,
   BrowserShellRenameWorktreeResponse,
+  BrowserShellWorktreeSetupRequest,
+  BrowserShellWorktreeSetupResponse,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -1897,7 +1899,7 @@ declare global {
           response: import('@sandbox-technologies/radius-cli/protocol').RadiusAutomationRendererResponse,
         ) => void
         publish: (
-          event: import('@sandbox-technologies/radius-cli/protocol').RadiusAutomationEvent,
+          event: import('@sandbox-technologies/radius-cli/protocol').RadiusAutomationEventInput,
         ) => void
       }
       platform: {
@@ -2474,6 +2476,8 @@ declare global {
           request: BrowserShellCreateWorktreeWithDialogRequest,
         ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
         list: () => Promise<BrowserShellListWorktreesResponse>
+        getSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
+        runSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
         rename: (request: BrowserShellRenameWorktreeRequest) => Promise<BrowserShellRenameWorktreeResponse>
         delete: (request: BrowserShellDeleteWorktreeRequest) => Promise<BrowserShellDeleteWorktreeResponse>
         deleteWithConfirmation: (

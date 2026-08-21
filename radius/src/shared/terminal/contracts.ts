@@ -57,7 +57,7 @@ export interface BrowserShellTerminalSnapshot {
     commandId: string
     completedAt?: number
     exitCode?: number | null
-    kind: 'setup' | 'run'
+    kind: 'run'
     label: string
     scriptId?: string
     startedAt: number
@@ -73,7 +73,6 @@ export interface BrowserShellTerminalStartRequest {
   label?: string
   cols?: number
   rows?: number
-  initialCommand?: string
   automationContext?: {
     groupId?: string
     tabId?: string
@@ -117,7 +116,7 @@ export interface BrowserShellTerminalListRequest {
 }
 
 export interface BrowserShellTerminalRunProjectScriptRequest {
-  kind: 'setup' | 'run'
+  kind: 'run'
   scriptId?: string
   terminalId: string
 }

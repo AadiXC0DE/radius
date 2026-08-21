@@ -20,26 +20,65 @@ test('project environment reaches terminals and every agent runtime', async () =
 
   assert.match(terminal, /\.\.\.getProjectSettingsEnvironment\(sourceProjectPath\)/)
   assert.match(terminal, /RADIUS_PROJECT_ROOT: sourceProjectPath/)
-  assert.match(chatTurns, /environment: this\.projectExecutionEnvironment\(cwd\)/)
+  assert.match(chatTurns, /environment: this\.projectExecutionEnvironment\(cwd, request, active\)/)
   assert.match(externalHarness, /secrets: input\.environment \? \{ env: input\.environment \}/)
   assert.match(piRunner, /environment: opts\.environment/)
   assert.match(piHost, /\.\.\.environment,[\s\S]*INSPECTOR_PI_RUNTIME_OPTIONS_FILE/)
   assert.match(piHost, /getEnvironmentKey\(environment\)/)
 })
 
-test('project scripts use the terminal runner and setup completion marker', async () => {
-  const [service, session, header, newtab] = await Promise.all([
+test('run scripts use terminals while worktree setup runs in the background', async () => {
+  const [
+    service,
+    session,
+    header,
+    setupService,
+    setupProcessTree,
+    worktreeIpc,
+    recentWorkspaces,
+    main,
+    worktreeDialogs,
+    newtab,
+    setupStatus,
+  ] = await Promise.all([
     source('src/main/lib/terminal/terminal-service.ts'),
     source('src/main/lib/terminal/terminal-session.ts'),
     source('src/renderer/features/terminal/terminal-tabs-header.tsx'),
+    source('src/main/features/worktrees/worktree-setup-service.ts'),
+    source('src/main/features/worktrees/worktree-setup-process-tree.ts'),
+    source('src/main/features/worktrees/worktree-ipc.ts'),
+    source('src/main/features/workspaces/recent-workspaces-service.ts'),
+    source('src/main/index.ts'),
+    source('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx'),
     source('src/renderer/internal-pages/newtab/NewTab.tsx'),
+    source('src/renderer/internal-pages/newtab/components/worktree-setup-status.tsx'),
   ])
   assert.match(service, /scripts\.runScripts\.find/)
   assert.match(session, /radius-project-script:/)
-  assert.match(session, /updateRadiusWorktreeSetupStatus/)
   assert.match(header, /aria-label="Run project script"/)
-  assert.match(newtab, /setupStatus === 'pending'/)
-  assert.match(newtab, /runProjectScript\(\{ kind: 'setup' \}\)/)
+  assert.doesNotMatch(header, /<option value="setup">Setup<\/option>/)
+  assert.match(setupService, /spawn\(shell\.command, shell\.args/)
+  assert.match(setupService, /stdio: \['ignore', 'pipe', 'pipe'\]/)
+  assert.match(setupService, /detached: process\.platform !== 'win32'/)
+  assert.match(setupService, /const terminated = await terminateSetupProcessTree\(run\.child\)/)
+  assert.match(setupService, /child\.once\('close',[\s\S]*stopProcessTreeAndFinish\(run\)/)
+  assert.match(setupService, /updateRadiusWorktreeSetupStatus/)
+  assert.match(setupService, /radiusAutomationEnvironment\(request\.automationContext\)/)
+  assert.match(setupProcessTree, /signalPosixProcessGroup\(child, 'SIGTERM'\)/)
+  assert.match(setupProcessTree, /signalPosixProcessGroup\(child, 'SIGKILL'\)/)
+  assert.match(worktreeIpc, /await browserShellWorktreeSetupService\.stop[\s\S]*deleteRadiusWorktree/)
+  assert.match(recentWorkspaces, /await browserShellWorktreeSetupService\.stop/)
+  assert.match(main, /browserShellWorktreeSetupService\.stopAll\(\)/)
+  assert.match(worktreeDialogs, /openWorkspaceTab\(response\.workspace[\s\S]*worktrees\.runSetup/)
+  assert.match(worktreeDialogs, /groupId: encodeGroupId\(result\.groupId\)/)
+  assert.match(worktreeDialogs, /tabId: encodeTabId\(result\.tabId\)/)
+  assert.match(newtab, /attachedRecentProject\?\.setupStatus !== 'pending'/)
+  assert.match(newtab, /window\.browserShell\.worktrees\.runSetup/)
+  assert.doesNotMatch(newtab, /attempt < 40|setTimeout\(resolve, 100\)/)
+  assert.doesNotMatch(newtab, /setIsTerminalOpen\(true\)[\s\S]{0,200}kind: 'setup'/)
+  assert.match(setupStatus, /window\.browserShell\.worktrees\.getSetup/)
+  assert.match(setupStatus, /status === 'pending'[\s\S]*Start setup/)
+  assert.match(setupStatus, /Retry setup/)
 })
 
 test('renderer project settings snapshots redact secret values', async () => {

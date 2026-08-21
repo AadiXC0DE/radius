@@ -1,12 +1,15 @@
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
+import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 
 import {
   WORKTREE_CREATE_CHANNEL,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+  WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
+  WORKTREE_RUN_SETUP_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -18,6 +21,8 @@ import {
   type BrowserShellListWorktreesResponse,
   type BrowserShellRenameWorktreeRequest,
   type BrowserShellRenameWorktreeResponse,
+  type BrowserShellWorktreeSetupRequest,
+  type BrowserShellWorktreeSetupResponse,
 } from '@shared/worktrees/contracts'
 import {
   confirmNativeWorktreeDelete,
@@ -32,6 +37,7 @@ import {
   listRadiusWorktrees,
   renameRadiusWorktree,
 } from './worktree-service'
+import { browserShellWorktreeSetupService } from './worktree-setup-service'
 
 export function registerWorktreeHandlers(): void {
   ipcMain.handle(
@@ -83,14 +89,44 @@ export function registerWorktreeHandlers(): void {
     (): BrowserShellListWorktreesResponse => listRadiusWorktrees(),
   )
   ipcMain.handle(
+    WORKTREE_GET_SETUP_CHANNEL,
+    (_event, request: BrowserShellWorktreeSetupRequest): BrowserShellWorktreeSetupResponse =>
+      browserShellWorktreeSetupService.get(request),
+  )
+  ipcMain.handle(
+    WORKTREE_RUN_SETUP_CHANNEL,
+    (event, request: BrowserShellWorktreeSetupRequest): BrowserShellWorktreeSetupResponse => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      return browserShellWorktreeSetupService.run({
+        ...request,
+        automationContext: {
+          ...request.automationContext,
+          ...(request.automationContext?.windowId
+            ? {}
+            : window ? { windowId: encodeWindowId(window.id) } : {}),
+        },
+      })
+    },
+  )
+  ipcMain.handle(
     WORKTREE_RENAME_CHANNEL,
     (_event, request: BrowserShellRenameWorktreeRequest): BrowserShellRenameWorktreeResponse =>
       renameRadiusWorktree(request),
   )
   ipcMain.handle(
     WORKTREE_DELETE_CHANNEL,
-    (_event, request: BrowserShellDeleteWorktreeRequest): Promise<BrowserShellDeleteWorktreeResponse> =>
-      deleteRadiusWorktree(request),
+    async (_event, request: BrowserShellDeleteWorktreeRequest): Promise<BrowserShellDeleteWorktreeResponse> => {
+      try {
+        await browserShellWorktreeSetupService.stop(request, 'The worktree was deleted before setup finished.')
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          errorType: 'git-command-failed',
+        }
+      }
+      return deleteRadiusWorktree(request)
+    },
   )
   ipcMain.handle(
     WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
@@ -103,6 +139,17 @@ export function registerWorktreeHandlers(): void {
         return { success: false, error: 'Delete cancelled.', errorType: 'cancelled' }
       }
 
+      try {
+        await browserShellWorktreeSetupService.stop(request, 'The worktree was deleted before setup finished.')
+      } catch (error) {
+        const response: BrowserShellDeleteWorktreeResponse = {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          errorType: 'git-command-failed',
+        }
+        await showNativeWorktreeDeleteError(parent, response)
+        return response
+      }
       const response = await deleteRadiusWorktree(request)
       if (!response.success) {
         await showNativeWorktreeDeleteError(parent, response)

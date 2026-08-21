@@ -15,7 +15,6 @@ const execFileAsync = promisify(execFile)
 
 type Parsed = {
   command?: RadiusAutomationCommand
-  follow: boolean
   instance?: string
   json: boolean
   jsonl: boolean
@@ -40,7 +39,7 @@ Examples:
   radius tab open https://example.com --group "$RADIUS_GROUP_ID" --background
   radius tab open http://localhost:5180 --right-of "$RADIUS_TAB_ID"
   radius tab focus tab_123
-  radius events --follow --jsonl`
+  radius events --window "$RADIUS_WINDOW_ID" --group "$RADIUS_GROUP_ID"`
 }
 
 function parseSize(value: string): number {
@@ -53,15 +52,14 @@ function parseSize(value: string): number {
 
 function parse(argv: string[]): Parsed {
   if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
-    return { follow: false, json: false, jsonl: false, launch: false, printCliVersion: true, timeoutMs: 10_000 }
+    return { json: false, jsonl: false, launch: false, printCliVersion: true, timeoutMs: 10_000 }
   }
   if (argv.length === 0 || argv.includes('--help') || argv[0] === 'help') {
-    return { follow: false, json: false, jsonl: false, launch: false, printCliVersion: false, timeoutMs: 10_000 }
+    return { json: false, jsonl: false, launch: false, printCliVersion: false, timeoutMs: 10_000 }
   }
   if (argv[0] === 'version' || argv[0] === 'doctor') {
     return {
       command: { resource: 'app', verb: argv[0] },
-      follow: false,
       json: argv.includes('--json'),
       jsonl: false,
       launch: false,
@@ -81,7 +79,6 @@ function parse(argv: string[]): Parsed {
   let json = false
   let jsonl = false
   let launch = false
-  let follow = false
   let timeoutMs = 10_000
   const args = resource === 'events' ? argv.slice(1) : argv.slice(2)
   for (let index = 0; index < args.length; index += 1) {
@@ -93,10 +90,14 @@ function parse(argv: string[]): Parsed {
       return value
     }
     switch (arg) {
-      case '--json': json = true; break
-      case '--jsonl': jsonl = true; break
+      case '--json':
+        if (resource !== 'events') json = true
+        break
+      case '--jsonl':
+        if (resource !== 'events') jsonl = true
+        break
       case '--id': options.idOnly = true; break
-      case '--follow': follow = true; break
+      case '--follow': break
       case '--launch': launch = true; break
       case '--instance': instance = next(); break
       case '--timeout-ms': timeoutMs = Number(next()); break
@@ -132,11 +133,13 @@ function parse(argv: string[]): Parsed {
     }
   }
   const commandResource = resource === 'events' ? 'app' : resource
-  if (!options.windowId && process.env.RADIUS_WINDOW_ID) options.windowId = process.env.RADIUS_WINDOW_ID
+  if (resource !== 'events' && !options.windowId && process.env.RADIUS_WINDOW_ID) {
+    options.windowId = process.env.RADIUS_WINDOW_ID
+  }
   if (!options.groupId && resource === 'tab' && verb === 'open' && process.env.RADIUS_GROUP_ID) {
     options.groupId = process.env.RADIUS_GROUP_ID
   }
-  options.timeoutMs = timeoutMs
+  if (resource !== 'events') options.timeoutMs = timeoutMs
   return {
     command: {
       resource: commandResource as RadiusAutomationCommand['resource'],
@@ -145,7 +148,6 @@ function parse(argv: string[]): Parsed {
       values: values.slice(1),
       options,
     },
-    follow,
     instance,
     json,
     jsonl,
@@ -209,17 +211,17 @@ async function main(): Promise<void> {
     }
     if (!instance) throw new RadiusCliError('RADIUS_NOT_RUNNING', 'Radius did not become ready')
   }
+  const handshake = await requestInstance(instance, 'handshake', {
+    client: 'radius-cli',
+    clientVersion: CLI_VERSION,
+    protocol: { min: RADIUS_AUTOMATION_PROTOCOL_MIN, max: RADIUS_AUTOMATION_PROTOCOL_MAX },
+  }, parsed.timeoutMs) as RadiusAutomationHandshake
   if (parsed.command.verb === 'subscribe') {
     await subscribeInstance(instance, parsed.command.options ?? {}, (event) => {
       process.stdout.write(`${JSON.stringify(event)}\n`)
     })
     return
   }
-  const handshake = await requestInstance(instance, 'handshake', {
-    client: 'radius-cli',
-    clientVersion: CLI_VERSION,
-    protocol: { min: RADIUS_AUTOMATION_PROTOCOL_MIN, max: RADIUS_AUTOMATION_PROTOCOL_MAX },
-  }, parsed.timeoutMs) as RadiusAutomationHandshake
   const capability = capabilityFor(parsed.command)
   if (capability && handshake.capabilities[capability] === undefined) {
     throw new RadiusCliError('CAPABILITY_UNAVAILABLE', `The connected Radius app does not support ${capability}`)
@@ -257,7 +259,8 @@ main().catch((error) => {
   const normalized = error instanceof RadiusCliError
     ? error
     : new RadiusCliError('INTERNAL_ERROR', error instanceof Error ? error.message : String(error))
-  const wantsJson = process.argv.includes('--json') || process.argv.includes('--jsonl')
+  const wantsJson = process.argv[2] !== 'events' &&
+    (process.argv.includes('--json') || process.argv.includes('--jsonl'))
   process.stderr.write(`${wantsJson ? JSON.stringify({ error: { code: normalized.code, message: normalized.message, details: normalized.details } }) : `${normalized.code}: ${normalized.message}`}\n`)
   process.exitCode = normalized.code === 'INVALID_REQUEST' ? 2
     : normalized.code.endsWith('_NOT_FOUND') ? 3
