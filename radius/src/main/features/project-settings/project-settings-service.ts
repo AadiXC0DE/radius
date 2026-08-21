@@ -17,6 +17,10 @@ import { parse, stringify, type TomlTable } from 'smol-toml'
 
 import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
 import {
+  captureSettingsWatcherFailure,
+  settingsWatcherFailureDiagnostics,
+} from '@main/lib/observability/settings-watcher-failure'
+import {
   DEFAULT_PROJECT_SETTINGS,
   PROJECT_SETTINGS_SCHEMA_URL,
   type BrowserShellProjectSettingsOpenFileRequest,
@@ -75,8 +79,19 @@ type ParsedLayer = {
   unsetEnvironment: Set<string>
 }
 
-const watchers = new Map<string, { debounce: NodeJS.Timeout | null; watcher: FSWatcher }>()
+type ProjectSettingsWatcher = Pick<FSWatcher, 'close' | 'on' | 'unref'>
+type ProjectSettingsWatchFactory = (
+  directory: string,
+  listener: (eventType: string, fileName: string | Buffer | null) => void,
+) => ProjectSettingsWatcher
+type ProjectSettingsWatchEntry = { debounce: NodeJS.Timeout | null; watcher: ProjectSettingsWatcher }
+
+const defaultProjectSettingsWatchFactory: ProjectSettingsWatchFactory = (directory, listener) =>
+  watch(directory, listener)
+
+const watchers = new Map<string, ProjectSettingsWatchEntry>()
 const changeListeners = new Set<(projectPath: string) => void>()
+let createProjectSettingsWatcher = defaultProjectSettingsWatchFactory
 
 function cloneDefaults(): ProjectSettingsState {
   return structuredClone(DEFAULT_PROJECT_SETTINGS)
@@ -343,19 +358,46 @@ export function onProjectSettingsChanged(listener: (projectPath: string) => void
 function ensureWatcher(projectPath: string, directory: string): void {
   if (watchers.has(projectPath)) return
   if (!isDirectory(directory)) return
+  let entry: ProjectSettingsWatchEntry | null = null
   try {
-    const entry = {
-      debounce: null as NodeJS.Timeout | null,
-      watcher: watch(directory, (_event, fileName) => {
-        if (fileName !== SHARED_SETTINGS_FILE && fileName !== LOCAL_SETTINGS_FILE) return
-        if (entry.debounce) clearTimeout(entry.debounce)
+    const watcher = createProjectSettingsWatcher(directory, (_event, fileName) => {
+      if (fileName !== SHARED_SETTINGS_FILE && fileName !== LOCAL_SETTINGS_FILE) return
+      if (entry?.debounce) clearTimeout(entry.debounce)
+      if (entry) {
         entry.debounce = setTimeout(() => emitProjectSettingsChanged(projectPath), WATCH_DEBOUNCE_MS)
-      }),
+      }
+    })
+    entry = {
+      debounce: null as NodeJS.Timeout | null,
+      watcher,
     }
-    entry.watcher.unref()
     watchers.set(projectPath, entry)
-  } catch {
+    watcher.on('error', (error) => {
+      if (entry && watchers.get(projectPath) === entry) {
+        closeProjectSettingsWatcher(projectPath, entry)
+      }
+      console.warn(
+        '[project-settings] File watcher failed; live reload disabled',
+        settingsWatcherFailureDiagnostics(error),
+      )
+      captureSettingsWatcherFailure('project-settings', error)
+    })
+    watcher.unref()
+  } catch (error) {
+    if (entry) closeProjectSettingsWatcher(projectPath, entry)
+    captureSettingsWatcherFailure('project-settings', error)
     // Reading and explicit writes still work when the directory cannot be watched.
+  }
+}
+
+function closeProjectSettingsWatcher(projectPath: string, entry: ProjectSettingsWatchEntry): void {
+  if (watchers.get(projectPath) === entry) watchers.delete(projectPath)
+  if (entry.debounce) clearTimeout(entry.debounce)
+  entry.debounce = null
+  try {
+    entry.watcher.close()
+  } catch {
+    // The watcher has already failed; cleanup remains best effort.
   }
 }
 
@@ -594,9 +636,18 @@ export function getProjectSettingsEnvironment(projectPath: string): Record<strin
 }
 
 export function shutdownProjectSettingsWatchers(): void {
-  for (const entry of watchers.values()) {
-    if (entry.debounce) clearTimeout(entry.debounce)
-    entry.watcher.close()
+  for (const [projectPath, entry] of watchers) {
+    closeProjectSettingsWatcher(projectPath, entry)
   }
-  watchers.clear()
+}
+
+export function _setProjectSettingsWatchFactoryForTests(
+  factory: ProjectSettingsWatchFactory | null,
+): void {
+  shutdownProjectSettingsWatchers()
+  createProjectSettingsWatcher = factory ?? defaultProjectSettingsWatchFactory
+}
+
+export function _getProjectSettingsWatcherCountForTests(): number {
+  return watchers.size
 }

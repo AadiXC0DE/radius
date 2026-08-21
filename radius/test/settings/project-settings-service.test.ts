@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import {
   mkdirSync,
   mkdtempSync,
@@ -13,12 +14,15 @@ import path from 'node:path'
 import test from 'node:test'
 
 import {
+  _getProjectSettingsWatcherCountForTests,
+  _setProjectSettingsWatchFactoryForTests,
   getProjectSettingsSnapshot,
   openProjectSettingsFile,
   resetLocalProjectSettings,
   shutdownProjectSettingsWatchers,
   updateLocalProjectSettings,
 } from '../../src/main/features/project-settings/project-settings-service.ts'
+import { _setSettingsWatcherFailureCaptureForTests } from '../../src/main/lib/observability/settings-watcher-failure.ts'
 import { PROJECT_SETTINGS_SCHEMA_URL } from '../../src/shared/project-settings/contracts.ts'
 
 function makeProject(): string {
@@ -26,6 +30,20 @@ function makeProject(): string {
   execFileSync('git', ['-C', projectPath, 'init'], { stdio: 'ignore' })
   mkdirSync(path.join(projectPath, '.radius'), { recursive: true })
   return projectPath
+}
+
+class FakeProjectSettingsWatcher extends EventEmitter {
+  closeCount = 0
+  unrefCount = 0
+
+  close(): void {
+    this.closeCount += 1
+  }
+
+  unref(): this {
+    this.unrefCount += 1
+    return this
+  }
 }
 
 test('new project settings files advertise the hosted repository schema', () => {
@@ -246,6 +264,104 @@ test('multiline TOML setup commands are preserved', () => {
     )
   } finally {
     shutdownProjectSettingsWatchers()
+    rmSync(projectPath, { recursive: true, force: true })
+  }
+})
+
+test('project settings watcher closes after an async error and can be recreated', () => {
+  const projectPath = makeProject()
+  const createdWatchers: FakeProjectSettingsWatcher[] = []
+  const reports: Array<{ context: Record<string, unknown>; error: unknown }> = []
+  _setSettingsWatcherFailureCaptureForTests((error, context) => {
+    reports.push({ context, error })
+  })
+  _setProjectSettingsWatchFactoryForTests(() => {
+    const watcher = new FakeProjectSettingsWatcher()
+    createdWatchers.push(watcher)
+    return watcher
+  })
+
+  try {
+    getProjectSettingsSnapshot(projectPath)
+    assert.equal(createdWatchers.length, 1)
+    assert.equal(createdWatchers[0].unrefCount, 1)
+    assert.equal(_getProjectSettingsWatcherCountForTests(), 1)
+
+    assert.doesNotThrow(() => {
+      createdWatchers[0].emit('error', Object.assign(
+        new Error(`EMFILE: too many open files, watch ${projectPath}/.radius`),
+        {
+          code: 'EMFILE',
+          errno: -24,
+          path: `${projectPath}/.radius`,
+          syscall: 'watch',
+        },
+      ))
+    })
+    assert.equal(createdWatchers[0].closeCount, 1)
+    assert.equal(_getProjectSettingsWatcherCountForTests(), 0)
+    assert.equal(reports.length, 1)
+    assert.match(String(reports[0].error), /Project settings file watcher failed \(EMFILE\)/)
+    assert.deepEqual(reports[0].context, {
+      scope: 'settings-watcher:project-settings',
+      operation: 'watch',
+      recovery: 'live-reload-disabled',
+      reportThrottleMs: 60_000,
+      errorCode: 'EMFILE',
+      errorName: 'Error',
+      errno: -24,
+      syscall: 'watch',
+    })
+    assert.doesNotMatch(JSON.stringify(reports), new RegExp(projectPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    assert.doesNotMatch(
+      (reports[0].error as Error).stack ?? '',
+      new RegExp(projectPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    )
+
+    getProjectSettingsSnapshot(projectPath)
+    assert.equal(createdWatchers.length, 2)
+    assert.equal(_getProjectSettingsWatcherCountForTests(), 1)
+
+    createdWatchers[1].emit('error', Object.assign(new Error('EMFILE: repeated'), {
+      code: 'EMFILE',
+      errno: -24,
+      syscall: 'watch',
+    }))
+    assert.equal(reports.length, 1)
+  } finally {
+    shutdownProjectSettingsWatchers()
+    _setProjectSettingsWatchFactoryForTests(null)
+    _setSettingsWatcherFailureCaptureForTests(null)
+    rmSync(projectPath, { recursive: true, force: true })
+  }
+})
+
+test('project settings reports synchronous watcher creation failures without exposing paths', () => {
+  const projectPath = makeProject()
+  const reports: Array<{ context: Record<string, unknown>; error: unknown }> = []
+  _setSettingsWatcherFailureCaptureForTests((error, context) => {
+    reports.push({ context, error })
+  })
+  _setProjectSettingsWatchFactoryForTests(() => {
+    throw Object.assign(new Error(`EACCES: watch ${projectPath}/.radius`), {
+      code: 'EACCES',
+      path: `${projectPath}/.radius`,
+      syscall: 'watch',
+    })
+  })
+
+  try {
+    assert.doesNotThrow(() => getProjectSettingsSnapshot(projectPath))
+    assert.equal(_getProjectSettingsWatcherCountForTests(), 0)
+    assert.equal(reports.length, 1)
+    assert.equal(reports[0].context.errorCode, 'EACCES')
+    assert.doesNotMatch(
+      (reports[0].error as Error).stack ?? String(reports[0].error),
+      new RegExp(projectPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    )
+  } finally {
+    _setProjectSettingsWatchFactoryForTests(null)
+    _setSettingsWatcherFailureCaptureForTests(null)
     rmSync(projectPath, { recursive: true, force: true })
   }
 })
