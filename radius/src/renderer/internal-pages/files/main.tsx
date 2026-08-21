@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { parseFileViewerPageUrl } from '@shared/internal-pages/urls'
 import {
   applyInternalPagePrivateState,
-  applyInternalPageTheme,
+  applyInternalPageAppearance,
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
@@ -22,10 +22,7 @@ function useInternalPageAppearanceBridge() {
     const bridge = window.contentViewPage
     if (!bridge) return undefined
     const offTheme = bridge.onMessage('theme:changed', (rawPayload) => {
-      const payload = rawPayload as { theme?: unknown }
-      if (payload.theme === 'light' || payload.theme === 'dark') {
-        applyInternalPageTheme(payload.theme)
-      }
+      applyInternalPageAppearance(rawPayload)
     })
     const offProfiles = bridge.onMessage('profiles:updated', (rawPayload) => {
       const payload = rawPayload as { offTheRecord?: unknown }

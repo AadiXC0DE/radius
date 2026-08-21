@@ -6,6 +6,7 @@ import {
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import {
+  postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
   type ProfileStateWebContents,
 } from '@renderer/features/tabs/hooks/use-profile-color-bridge'
@@ -15,8 +16,11 @@ import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import {
+  postLatestAppearanceToInternalPage,
+  registerInternalPageAppearanceSurface,
+} from '@renderer/shared/appearance/internal-page-appearance-registry'
+import {
   installChatCommandBridge,
-  postAppearanceStateToInternalPage,
   refreshInstalledChatBridgeSnapshot,
   type ChatBridgeWebContents,
   type ChatCommandBridgeDeps,
@@ -59,9 +63,13 @@ export function useChatInternalPageBridge({
 }) {
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const { effectiveTheme } = useAppearance({
+  const { appearanceSnapshot, effectiveTheme } = useAppearance({
     forceTheme: privateBrowsing ? 'dark' : undefined,
   })
+  const internalAppearanceSnapshot = React.useMemo(() => ({
+    ...appearanceSnapshot,
+    resolvedTheme: effectiveTheme,
+  }), [appearanceSnapshot, effectiveTheme])
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
     [currentProfile],
@@ -79,22 +87,26 @@ export function useChatInternalPageBridge({
   ])
   const host = useBrowserShellChatHost()
 
-  // Data-push effects: post theme/profile to the active surface. These re-run
-  // when the appearance data changes but never touch the chat:command
-  // connection (which lives in the webContents-keyed effect below).
+  React.useLayoutEffect(() => registerInternalPageAppearanceSurface(
+    activeWebContents as InternalPageThemeWebContents | null,
+    { forceTheme: privateBrowsing ? 'dark' : undefined },
+  ), [activeWebContents, privateBrowsing])
+
+  // Profile state is independent from the synchronous appearance registry.
   React.useEffect(() => {
     const wc = activeWebContents as AppearanceWebContents
-    postAppearanceStateToInternalPage(wc, effectiveTheme, profilePayload)
-  }, [activeWebContents, effectiveTheme, profilePayload])
+    postProfileStateToInternalPage(wc, profilePayload)
+  }, [activeWebContents, profilePayload])
 
   React.useEffect(() => {
     const unsubscribe = subscribeToNewtabReady(({ browserTabId }) => {
       const wc = activeWebContents as AppearanceWebContents
       if (!wc || wc.id !== browserTabId) return
-      postAppearanceStateToInternalPage(wc, effectiveTheme, profilePayload)
+      postLatestAppearanceToInternalPage(wc, privateBrowsing ? 'dark' : undefined)
+      postProfileStateToInternalPage(wc, profilePayload)
     })
     return unsubscribe
-  }, [activeWebContents, effectiveTheme, profilePayload])
+  }, [activeWebContents, privateBrowsing, profilePayload])
 
   // Latest-ref the active tab and every volatile value/callback the bridge reads
   // at event time. The connection effect below is keyed ONLY on the webContents
@@ -126,7 +138,7 @@ export function useChatInternalPageBridge({
     pendingSeedImageAttachmentsByBrowserTabId: host.pendingSeedImageAttachmentsByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId: host.pendingSeedMentionContextsByBrowserTabId,
     conversationFaviconStatusById: host.conversationFaviconStatusById,
-    effectiveTheme,
+    appearanceSnapshot: internalAppearanceSnapshot,
     profilePayload,
     currentProfileId: currentProfile?.id ?? null,
     browserTabs,

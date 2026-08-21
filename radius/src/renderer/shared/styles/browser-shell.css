@@ -247,6 +247,19 @@
   --browser-pane-radius-normal: 6px;
 }
 
+/* Appearance changes are a discrete commit. Disable transitions across the
+   entire rendered subtree for two frames so inherited colors and wrapper
+   utilities (including transition-all) cannot restart a delayed repaint. */
+:root[data-theme-switching='true'],
+:root[data-theme-switching='true'] *,
+:root[data-theme-switching='true'] *::before,
+:root[data-theme-switching='true'] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+}
+
 .radius-auth-gate {
   position: fixed;
   inset: 0;

@@ -2,6 +2,7 @@ static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descriptors[] = {
     {"showSettingsWindow", nullptr, ShowSettingsWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"updateSettingsWindow", nullptr, UpdateSettingsWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"updateSettingsAppearance", nullptr, UpdateSettingsAppearance, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"focusSettingsWindow", nullptr, FocusSettingsWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"closeSettingsWindow", nullptr, CloseSettingsWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showProfileMenu", nullptr, ShowProfileMenu, nullptr, nullptr, nullptr, napi_default, nullptr},

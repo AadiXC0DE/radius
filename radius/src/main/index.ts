@@ -1048,6 +1048,7 @@ import {
   refreshSettingsWindow,
   setNativeDefaultChatModel,
   shutdownSettingsRouter,
+  updateNativeSettingsAppearance,
 } from '@main/features/settings/settings-router'
 import {
   getNativeSettingsPreferences,
@@ -1055,6 +1056,11 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import { getSettingsPreferencesPayload } from '@main/features/settings/settings-preferences-payload'
+import {
+  initializeAppearanceController,
+  onAppearanceSnapshotChanged,
+  setAppearancePreference,
+} from '@main/features/appearance/appearance-controller'
 import { watchRadiusSettingsToml } from '@main/features/settings/radius-settings-toml'
 import {
   BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
@@ -5392,9 +5398,16 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
   const { plainPreferences, updateChannel } = splitSettingsPreferenceUpdates(updates)
 
   if (Object.keys(plainPreferences).length > 0) {
-    updateNativeSettingsPreferences(plainPreferences)
-    if ('themePreference' in plainPreferences) {
-      nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
+    const { themePreference, ...remainingPreferences } = plainPreferences
+    if (
+      themePreference === 'system'
+      || themePreference === 'light'
+      || themePreference === 'dark'
+    ) {
+      setAppearancePreference(themePreference)
+    }
+    if (Object.keys(remainingPreferences).length > 0) {
+      updateNativeSettingsPreferences(remainingPreferences)
     }
     handleSettingsPreferenceSideEffects(plainPreferences)
   }
@@ -5863,9 +5876,15 @@ app.whenReady().then(async () => {
   // Hand edits to ~/.radius/settings.toml (declared chat defaults) propagate to
   // open surfaces through the same settings-preferences broadcast.
   watchRadiusSettingsToml(broadcastSettingsPreferencesUpdated)
-  nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
+  const initialAppearance = initializeAppearanceController()
+  onAppearanceSnapshotChanged((snapshot) => {
+    updateNativeSettingsAppearance(snapshot)
+    broadcastSettingsPreferencesUpdated()
+  })
   startupDebug('main:theme-configured', {
     themeSource: nativeTheme.themeSource,
+    resolvedTheme: initialAppearance.resolvedTheme,
+    revision: initialAppearance.revision,
   })
   setDevelopmentDockIcon()
   scheduleStartupRadiusCommandRepair()

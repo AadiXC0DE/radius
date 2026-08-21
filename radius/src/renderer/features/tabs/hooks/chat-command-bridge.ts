@@ -93,12 +93,14 @@ import {
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
+import { postAppearanceToInternalPage } from '@renderer/shared/appearance/internal-page-appearance-registry'
 import {
   settingsPreferencesRuntimeSignature,
   settingsPreferencesStore,
 } from '@renderer/features/settings/state/settings-preferences-store'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
+import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 
 type InternalPageMessagePayload = Record<string, unknown>
 
@@ -213,23 +215,12 @@ function runtimeSelectionsEqual(
   )
 }
 
-function postThemeToInternalPage(
-  wc: InternalPageThemeWebContents | null,
-  theme: 'light' | 'dark',
-): void {
-  if (!wc) return
-  const payload = { theme }
-  wc.internalPages?.postMessage?.('theme:changed', payload)
-  wc.internalPages?.send?.('theme:changed', payload)
-  wc.sendToInternalPage?.('theme:changed', payload)
-}
-
 export function postAppearanceStateToInternalPage(
   wc: (InternalPageThemeWebContents & ProfileStateWebContents) | null,
-  theme: 'light' | 'dark',
+  appearanceSnapshot: AppearanceSnapshot,
   profilePayload: InternalPageProfileStatePayload,
 ): void {
-  postThemeToInternalPage(wc, theme)
+  postAppearanceToInternalPage(wc, appearanceSnapshot)
   postProfileStateToInternalPage(wc, profilePayload)
 }
 
@@ -732,7 +723,7 @@ export interface ChatCommandBridgeDeps {
   pendingSeedImageAttachmentsByBrowserTabId: ChatHost['pendingSeedImageAttachmentsByBrowserTabId']
   pendingSeedMentionContextsByBrowserTabId: ChatHost['pendingSeedMentionContextsByBrowserTabId']
   conversationFaviconStatusById: ChatHost['conversationFaviconStatusById']
-  effectiveTheme: 'light' | 'dark'
+  appearanceSnapshot: AppearanceSnapshot
   profilePayload: InternalPageProfileStatePayload
   currentProfileId: string | null
   browserTabs: readonly BrowserShellHostBrowserTab[]
@@ -1335,7 +1326,7 @@ export function installChatCommandBridge(
   const handleReady = (chatId: string | null) => {
     const activeTab = getTab()
     if (!activeTab) return
-    const { getBrowserTabExtras, effectiveTheme, profilePayload, selectConversationForTab } = getDeps()
+    const { getBrowserTabExtras, appearanceSnapshot, profilePayload, selectConversationForTab } = getDeps()
     const effectiveChatId = chatId ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
     // A page (re)ready means a possibly-fresh chat surface is asking for current
     // state — always deliver it, even if the content matches a snapshot sent to a
@@ -1351,7 +1342,7 @@ export function installChatCommandBridge(
     })
     postAppearanceStateToInternalPage(
       wc as (InternalPageThemeWebContents & ProfileStateWebContents) | null,
-      effectiveTheme,
+      appearanceSnapshot,
       profilePayload,
     )
     if (!effectiveChatId) {

@@ -1,12 +1,19 @@
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
-import { app, BrowserWindow, dialog, nativeImage, nativeTheme, session, shell, type NativeImage, type Session } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, session, shell, type NativeImage, type Session } from 'electron'
 import chokidar from 'chokidar'
 
-import type { NativeSettingsAction, SettingsWindowShowOptions, SettingsWindowPresenter } from '@shared/settings/contracts'
+import type {
+  NativeSettingsAction,
+  SettingsWindowRefreshBehavior,
+  SettingsWindowShowOptions,
+  SettingsWindowPresenter,
+} from '@shared/settings/contracts'
 import { applyTrafficLightPositionForLayout } from '@main/windows/browser-window-options'
 import { createMacNativeSettingsBridge } from './native-settings-bridge'
+import type { AppearanceSnapshot } from '@shared/appearance/contracts'
+import { setAppearancePreference } from '@main/features/appearance/appearance-controller'
 
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
@@ -89,14 +96,13 @@ type ElectronProcess = NodeJS.Process & {
   resourcesPath?: string
 }
 
-type MacPresenterRefreshOptions = {
-  preserveFocus?: boolean
-}
+type MacPresenterRefreshOptions = SettingsWindowRefreshBehavior
 
 let macPresenter: SettingsWindowPresenter | null = null
 let latestMacOptions: SettingsWindowShowOptions | undefined
 let macRefreshTimer: NodeJS.Timeout | null = null
 let macRefreshPreserveFocus = false
+let macRefreshHarnessAuthMode: SettingsWindowRefreshBehavior['harnessAuthMode']
 let activeNativeActionPreservesSettingsFocus = false
 let piConfigRefreshTimer: NodeJS.Timeout | null = null
 let piConfigWatcher: chokidar.FSWatcher | null = null
@@ -175,12 +181,28 @@ function isOAuthCancellationError(error: unknown): boolean {
   )
 }
 
+function cancelHarnessOAuthFlowsForHarness(
+  harnessId: string,
+  activeSetupLaneId?: string,
+): void {
+  for (const [flowKey, flow] of settingsHarnessOAuthFlows) {
+    if (flow.harnessId !== harnessId || flow.setupLaneId === activeSetupLaneId) continue
+    flow.controller.abort()
+    nextHarnessOAuthFlowVersion(flowKey)
+    settingsHarnessOAuthFlows.delete(flowKey)
+    if (flow.setupLaneId) {
+      setNativeHarnessSetupLaneConnectState(flow.harnessId, flow.setupLaneId, 'idle')
+    }
+  }
+}
+
 function cancelSettingsOAuthSignInFlows(): void {
   if (macRefreshTimer) {
     clearTimeout(macRefreshTimer)
     macRefreshTimer = null
   }
   macRefreshPreserveFocus = false
+  macRefreshHarnessAuthMode = undefined
   settingsWorkOSAuthController?.abort()
   settingsWorkOSAuthController = null
 
@@ -422,6 +444,10 @@ function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): 
   }
 
   macRefreshPreserveFocus ||= options.preserveFocus === true || activeNativeActionPreservesSettingsFocus
+  const requestedHarnessAuthMode = options.harnessAuthMode ?? 'refresh'
+  if (!macRefreshHarnessAuthMode || requestedHarnessAuthMode === 'refresh') {
+    macRefreshHarnessAuthMode = requestedHarnessAuthMode
+  }
 
   if (macRefreshTimer) {
     clearTimeout(macRefreshTimer)
@@ -429,9 +455,11 @@ function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): 
 
   macRefreshTimer = setTimeout(() => {
     const preserveFocus = macRefreshPreserveFocus
+    const harnessAuthMode = macRefreshHarnessAuthMode
     macRefreshTimer = null
     macRefreshPreserveFocus = false
-    macPresenter?.refresh(latestMacOptions, { preserveFocus })
+    macRefreshHarnessAuthMode = undefined
+    macPresenter?.refresh(latestMacOptions, { preserveFocus, harnessAuthMode })
   }, 0)
 }
 
@@ -441,6 +469,7 @@ function closeMacPresenterAfterAccountSignOut(): void {
     macRefreshTimer = null
   }
   macRefreshPreserveFocus = false
+  macRefreshHarnessAuthMode = undefined
   macPresenter?.close()
 }
 
@@ -745,10 +774,14 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       scheduleMacPresenterRefresh()
       return
     case 'update-preference':
-      updateNativeSettingsPreferences({ [action.key]: action.value })
-      if (action.key === 'themePreference' && typeof action.value === 'string') {
-        nativeTheme.themeSource = action.value as 'system' | 'light' | 'dark'
+      if (
+        action.key === 'themePreference'
+        && (action.value === 'system' || action.value === 'light' || action.value === 'dark')
+      ) {
+        setAppearancePreference(action.value)
+        return
       }
+      updateNativeSettingsPreferences({ [action.key]: action.value })
       // The macOS traffic-light position is owned by AppKit, so the
       // renderer can't move it via CSS. The IPC handler in `main/
       // index.ts` re-applies the position when the renderer fires
@@ -803,8 +836,9 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'set-harness-active-setup-lane': {
+      cancelHarnessOAuthFlowsForHarness(action.harnessId, action.setupLaneId)
       setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     }
     case 'submit-harness-settings': {
@@ -1056,6 +1090,10 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     default:
       return
   }
+}
+
+export function updateNativeSettingsAppearance(snapshot: AppearanceSnapshot): boolean {
+  return createMacNativeSettingsBridge().updateAppearance(snapshot)
 }
 
 function broadcastSettingsPreferences(): void {

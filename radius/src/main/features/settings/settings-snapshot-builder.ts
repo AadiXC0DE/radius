@@ -42,6 +42,7 @@ import {
   type AgentHarnessRuntimeProviderRuntimeCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { getNativeSettingsPreferences, type NativeSettingsPreferences } from './settings-preferences-store'
+import { getAppearanceSnapshot } from '@main/features/appearance/appearance-controller'
 import { readRadiusDeclaredChatDefaults } from './radius-settings-toml'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
 import {
@@ -1292,6 +1293,7 @@ export async function buildNativeSettingsSnapshot(
   const selectedPaneId = normalizeSettingsSection(options?.section)
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
+  const appearanceSnapshot = getAppearanceSnapshot()
   const declaredChatDefaults = readRadiusDeclaredChatDefaults()
   const runtimeCatalogs = listRuntimeManagedAgentRuntimeCatalogs({
     preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
@@ -1758,7 +1760,8 @@ export async function buildNativeSettingsSnapshot(
     selectedToolbarItemId,
     toolbarItems,
     panes,
-    appearance: preferences.themePreference,
+    appearance: appearanceSnapshot.preference,
+    resolvedAppearance: appearanceSnapshot.resolvedTheme,
     metadata: {
       profileId: options?.profileId,
       workspacePath: options?.workspacePath,

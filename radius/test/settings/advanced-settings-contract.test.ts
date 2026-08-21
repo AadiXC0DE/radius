@@ -490,7 +490,7 @@ test('info settings show stable update check feedback without layout shift', () 
 test('native settings refreshes preserve focus for in-panel actions', () => {
   assert.match(
     SETTINGS_TYPES_SOURCE,
-    /refresh\(options\?: SettingsWindowShowOptions, behavior\?: \{ preserveFocus\?: boolean \}\): unknown/,
+    /type SettingsWindowRefreshBehavior = \{[\s\S]*preserveFocus\?: boolean[\s\S]*harnessAuthMode\?: 'cached' \| 'refresh'[\s\S]*refresh\(options\?: SettingsWindowShowOptions, behavior\?: SettingsWindowRefreshBehavior\): unknown/,
   )
   assert.match(
     SETTINGS_PRESENTER_SOURCE,
@@ -510,7 +510,7 @@ test('native settings refreshes preserve focus for in-panel actions', () => {
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /macPresenter\?\.refresh\(latestMacOptions, \{ preserveFocus \}\)/,
+    /macRefreshHarnessAuthMode[\s\S]*macPresenter\?\.refresh\(latestMacOptions, \{ preserveFocus, harnessAuthMode \}\)/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -529,11 +529,15 @@ test('native settings refreshes preserve focus for in-panel actions', () => {
 test('native settings opens before slow harness auth probes finish', () => {
   assert.match(
     SETTINGS_PRESENTER_SOURCE,
-    /buildSnapshot\(this\.latestOptions, \{ harnessAuthMode: 'cached' \}\)[\s\S]*bridge\.showWindow\(snapshot[\s\S]*refreshHarnessAuthAfterShow/,
+    /buildSnapshot\(this\.latestOptions, \{ harnessAuthMode: 'cached' \}\)[\s\S]*bridge\.showWindow\(snapshot[\s\S]*refreshHarnessAuthAfterUpdate/,
   )
   assert.match(
     SETTINGS_PRESENTER_SOURCE,
-    /refreshHarnessAuthAfterShow[\s\S]*harnessAuthMode: 'refresh'[\s\S]*bridge\.updateWindow\(snapshot\)/,
+    /refreshHarnessAuthAfterUpdate[\s\S]*harnessAuthMode: 'refresh'[\s\S]*bridge\.updateWindow\(snapshot\)/,
+  )
+  assert.match(
+    SETTINGS_PRESENTER_SOURCE,
+    /const generation = \+\+this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode[\s\S]*generation !== this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode === 'cached'[\s\S]*refreshHarnessAuthAfterUpdate/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -617,6 +621,10 @@ test('native chat harness detail shows connection choices and advanced setup onl
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
     /@selector\(selectActiveChatSetupLaneFromSegment:\)[\s\S]*@"set-harness-active-setup-lane"/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /selectActiveChatSetupLaneFromSegment:[\s\S]*localSetupLane\[@"active"\] = @\(\[setupLaneId isEqualToString:laneId\]\)[\s\S]*localAgent\[@"activeSetupLaneId"\] = laneId[\s\S]*refreshChatDetailForAgent:localAgent[\s\S]*EmitActionPayload\(payload\)/,
   )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -1052,7 +1060,7 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /case 'set-harness-active-setup-lane':[\s\S]*setAgentHarnessActiveSetupLane\(action\.harnessId, action\.setupLaneId\)/,
+    /case 'set-harness-active-setup-lane':[\s\S]*cancelHarnessOAuthFlowsForHarness\(action\.harnessId, action\.setupLaneId\)[\s\S]*setAgentHarnessActiveSetupLane\(action\.harnessId, action\.setupLaneId\)[\s\S]*scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,

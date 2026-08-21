@@ -2,6 +2,7 @@ import type {
   NativeSettingsAction,
   NativeSettingsSnapshot,
 } from '@shared/settings/contracts'
+import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
 import { loadNativeModule, parseNativeAction } from '@main/lib/native/load-native-module'
 
@@ -11,6 +12,7 @@ type NativeBridgeModule = {
     callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
   ) => boolean
   updateSettingsWindow: (snapshotJson: string) => boolean
+  updateSettingsAppearance: (appearanceJson: string) => boolean
   focusSettingsWindow: () => boolean
   closeSettingsWindow: () => boolean
   showProfileMenu: (
@@ -257,6 +259,7 @@ export type MacNativeSettingsBridge = {
     callbacks?: { onAction?: (action: NativeSettingsAction) => void; onClose?: () => void },
   ) => boolean
   updateWindow: (snapshot: NativeSettingsSnapshot) => boolean
+  updateAppearance: (appearance: AppearanceSnapshot) => boolean
   focusWindow: () => boolean
   closeWindow: () => boolean
   isAvailable: () => boolean
@@ -509,6 +512,11 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod) return false
       return mod.updateSettingsWindow(JSON.stringify(snapshot))
+    },
+    updateAppearance(appearance) {
+      const mod = load()
+      if (!mod) return false
+      return mod.updateSettingsAppearance(JSON.stringify(appearance))
     },
     focusWindow() {
       return load()?.focusSettingsWindow() ?? false

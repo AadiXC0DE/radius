@@ -29,6 +29,7 @@ export type {
   SettingsSectionDefinition,
   SettingsSectionId,
   SettingsWindowPresenter,
+  SettingsWindowRefreshBehavior,
   TabLayoutPreference,
   SettingsWindowShowOptions,
   ThemePreference,

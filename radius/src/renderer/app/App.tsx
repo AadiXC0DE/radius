@@ -5,7 +5,7 @@ import { useProfiles } from '@renderer/features/profiles/hooks/use-profiles'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import BrowserFrame from '@renderer/features/shell/components/browser-frame'
 import { useLayoutDebug } from '@renderer/shared/hooks/use-layout-debug'
-import { useAppearance } from '@renderer/shared/hooks/use-appearance'
+import { AppearanceProvider, useAppearance } from '@renderer/shared/hooks/use-appearance'
 import { ChatPanelProvider, useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
 import { ChatConversationsProvider } from '@renderer/features/chat/context/chat-conversations-context'
 import { BrowserShellChatHostProvider } from '@renderer/features/chat/host/browser-shell-chat-host'
@@ -1051,18 +1051,20 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <ProfilesProvider>
-      <BrowserShellChatHostProvider>
-        <ChatConversationsProvider>
-          <ChatPanelProvider>
-            <AppShortcuts>
-              <AuthGate>
-                <AppShell />
-              </AuthGate>
-            </AppShortcuts>
-          </ChatPanelProvider>
-        </ChatConversationsProvider>
-      </BrowserShellChatHostProvider>
-    </ProfilesProvider>
+    <AppearanceProvider>
+      <ProfilesProvider>
+        <BrowserShellChatHostProvider>
+          <ChatConversationsProvider>
+            <ChatPanelProvider>
+              <AppShortcuts>
+                <AuthGate>
+                  <AppShell />
+                </AuthGate>
+              </AppShortcuts>
+            </ChatPanelProvider>
+          </ChatConversationsProvider>
+        </BrowserShellChatHostProvider>
+      </ProfilesProvider>
+    </AppearanceProvider>
   )
 }
