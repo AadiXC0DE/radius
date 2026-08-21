@@ -1218,6 +1218,7 @@ type TabsBarContextProps = Pick<
   | 'reload'
   | 'restoreLastRecentlyClosedEntry'
   | 'restoreRecentlyClosedEntry'
+  | 'hasRecentlyClosedEntry'
   | 'toggleTabGroupCollapsed'
   | 'setTabGroupPinned'
   | 'setTabMuted'
@@ -2903,6 +2904,7 @@ export function TabsContextProvider({
     reload: runtime.reload,
     restoreLastRecentlyClosedEntry: runtime.restoreLastRecentlyClosedEntry,
     restoreRecentlyClosedEntry: runtime.restoreRecentlyClosedEntry,
+    hasRecentlyClosedEntry: runtime.hasRecentlyClosedEntry,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
     setTabGroupPinned: runtime.setTabGroupPinned,
     setTabMuted: runtime.setTabMuted,
@@ -2967,6 +2969,7 @@ export function TabsContextProvider({
       reload: (...args) => currentActions().reload(...args),
       restoreLastRecentlyClosedEntry: (...args) => currentActions().restoreLastRecentlyClosedEntry(...args),
       restoreRecentlyClosedEntry: (...args) => currentActions().restoreRecentlyClosedEntry(...args),
+      hasRecentlyClosedEntry: (...args) => currentActions().hasRecentlyClosedEntry(...args),
       toggleTabGroupCollapsed: (...args) => currentActions().toggleTabGroupCollapsed(...args),
       setTabGroupPinned: (...args) => currentActions().setTabGroupPinned(...args),
       setTabMuted: (...args) => currentActions().setTabMuted(...args),
