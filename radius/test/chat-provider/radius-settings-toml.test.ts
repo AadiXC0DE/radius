@@ -14,6 +14,7 @@ import {
   readRadiusDeclaredChatDefaults,
   watchRadiusSettingsToml,
 } from '../../src/main/features/settings/radius-settings-toml.ts'
+import { _setSettingsWatcherFailureCaptureForTests } from '../../src/main/lib/observability/settings-watcher-failure.ts'
 
 class FakeSettingsWatcher extends EventEmitter {
   closeCount = 0
@@ -268,19 +269,74 @@ test('writeRadiusDeclaredChatDefaults round-trips through the reader', () => {
 
 test('settings watcher treats asynchronous errors as non-fatal', () => {
   const watcher = new FakeSettingsWatcher()
+  const reports: Array<{ context: Record<string, unknown>; error: unknown }> = []
+  _setSettingsWatcherFailureCaptureForTests((error, context) => {
+    reports.push({ context, error })
+  })
   const stopWatching = watchRadiusSettingsToml(
     () => assert.fail('failed watcher must not emit changes'),
     () => watcher,
   )
 
-  assert.equal(watcher.listenerCount('error'), 1)
-  assert.doesNotThrow(() => {
-    watcher.emit('error', Object.assign(new Error('EMFILE: too many open files, watch'), {
-      code: 'EMFILE',
-    }))
-  })
-  assert.equal(watcher.closeCount, 1)
+  try {
+    assert.equal(watcher.listenerCount('error'), 1)
+    assert.doesNotThrow(() => {
+      watcher.emit('error', Object.assign(
+        new Error('EMFILE: too many open files, watch /Users/alice/.radius'),
+        {
+          code: 'EMFILE',
+          errno: -24,
+          path: '/Users/alice/.radius',
+          syscall: 'watch',
+        },
+      ))
+    })
+    assert.equal(watcher.closeCount, 1)
+    assert.equal(reports.length, 1)
+    assert.match(String(reports[0].error), /Radius settings file watcher failed \(EMFILE\)/)
+    assert.deepEqual(reports[0].context, {
+      scope: 'settings-watcher:radius-settings',
+      operation: 'watch',
+      recovery: 'live-reload-disabled',
+      reportThrottleMs: 60_000,
+      errorCode: 'EMFILE',
+      errorName: 'Error',
+      errno: -24,
+      syscall: 'watch',
+    })
+    assert.doesNotMatch(JSON.stringify(reports), /Users\/alice/)
+    assert.doesNotMatch((reports[0].error as Error).stack ?? '', /Users\/alice/)
 
-  stopWatching()
-  assert.equal(watcher.closeCount, 1)
+    stopWatching()
+    assert.equal(watcher.closeCount, 1)
+  } finally {
+    _setSettingsWatcherFailureCaptureForTests(null)
+  }
+})
+
+test('settings watcher reports synchronous creation failures without throwing', () => {
+  const reports: Array<{ context: Record<string, unknown>; error: unknown }> = []
+  _setSettingsWatcherFailureCaptureForTests((error, context) => {
+    reports.push({ context, error })
+  })
+
+  try {
+    const stopWatching = watchRadiusSettingsToml(
+      () => assert.fail('failed watcher must not emit changes'),
+      () => {
+        throw Object.assign(new Error('ENOSPC: watch /Users/alice/.radius'), {
+          code: 'ENOSPC',
+          path: '/Users/alice/.radius',
+          syscall: 'watch',
+        })
+      },
+    )
+    assert.doesNotThrow(stopWatching)
+    assert.equal(reports.length, 1)
+    assert.equal(reports[0].context.errorCode, 'ENOSPC')
+    assert.doesNotMatch(JSON.stringify(reports), /Users\/alice/)
+    assert.doesNotMatch((reports[0].error as Error).stack ?? '', /Users\/alice/)
+  } finally {
+    _setSettingsWatcherFailureCaptureForTests(null)
+  }
 })

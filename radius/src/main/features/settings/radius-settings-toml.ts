@@ -4,6 +4,10 @@ import path from 'node:path'
 import { radiusBrowserHome } from '@main/lib/persistence/radius-browser-state'
 import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
 import {
+  captureSettingsWatcherFailure,
+  settingsWatcherFailureDiagnostics,
+} from '@main/lib/observability/settings-watcher-failure'
+import {
   isAgentPermissionSetting,
   type AgentPermissionSetting,
 } from '@shared/chat/agent-permission-settings'
@@ -340,9 +344,14 @@ export function watchRadiusSettingsToml(
     watcher = activeWatcher
     activeWatcher.on('error', (error) => {
       closeWatcher(activeWatcher)
-      console.warn('[settings] Radius settings watcher failed; live reload disabled', error)
+      console.warn(
+        '[settings] Radius settings watcher failed; live reload disabled',
+        settingsWatcherFailureDiagnostics(error),
+      )
+      captureSettingsWatcherFailure('radius-settings', error)
     })
-  } catch {
+  } catch (error) {
+    captureSettingsWatcherFailure('radius-settings', error)
     // Watching is best-effort; the file is still re-read on every payload build.
     return () => {}
   }

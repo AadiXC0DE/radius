@@ -17,6 +17,10 @@ import { parse, stringify, type TomlTable } from 'smol-toml'
 
 import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
 import {
+  captureSettingsWatcherFailure,
+  settingsWatcherFailureDiagnostics,
+} from '@main/lib/observability/settings-watcher-failure'
+import {
   DEFAULT_PROJECT_SETTINGS,
   PROJECT_SETTINGS_SCHEMA_URL,
   type BrowserShellProjectSettingsOpenFileRequest,
@@ -372,11 +376,16 @@ function ensureWatcher(projectPath: string, directory: string): void {
       if (entry && watchers.get(projectPath) === entry) {
         closeProjectSettingsWatcher(projectPath, entry)
       }
-      console.warn('[project-settings] File watcher failed; live reload disabled', error)
+      console.warn(
+        '[project-settings] File watcher failed; live reload disabled',
+        settingsWatcherFailureDiagnostics(error),
+      )
+      captureSettingsWatcherFailure('project-settings', error)
     })
     watcher.unref()
-  } catch {
+  } catch (error) {
     if (entry) closeProjectSettingsWatcher(projectPath, entry)
+    captureSettingsWatcherFailure('project-settings', error)
     // Reading and explicit writes still work when the directory cannot be watched.
   }
 }
