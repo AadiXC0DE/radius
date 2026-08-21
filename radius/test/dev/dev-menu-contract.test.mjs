@@ -127,13 +127,16 @@ test('the app display name is Radius in dev and packaged builds', () => {
   assert.match(settingsSource, /heroTitle: 'Radius'/)
 })
 
-test('macOS app menu exposes the Radius command line tool manager', () => {
+test('macOS app menu exposes terminal command repair without a CLI NUX page', () => {
   const menuSource = readSource('src/main/lib/application-menu.ts')
   const mainSource = readSource('src/main/index.ts')
-  assert.match(menuSource, /label: 'Install Command Line Tool…'/)
-  assert.match(menuSource, /deps\.manageCommandLineTool\(\)/)
-  assert.match(mainSource, /showRadiusCommandLineToolManager/)
-  assert.match(mainSource, /scheduleRadiusCommandInstallPrompt/)
+  assert.match(menuSource, /label: 'Repair Terminal Command…'/)
+  assert.match(menuSource, /deps\.repairTerminalCommand\(\)/)
+  assert.match(mainSource, /showRadiusTerminalCommandRepair/)
+  assert.doesNotMatch(mainSource, /scheduleRadiusCommandInstallPrompt/)
+  assert.match(menuSource, /NUX 10: Stamp/)
+  assert.doesNotMatch(menuSource, /Command Line Tool/)
+  assert.doesNotMatch(mainSource, /phase: 'command-line-tool'/)
 })
 
 test('settings heroes use the brand artwork assets', () => {

@@ -2266,7 +2266,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* lastName = NativeString(DictionaryValue(data, @"lastName"), self.lastName ?: @"");
   self.firstName = firstName.length > 0 ? firstName : @"there";
   self.lastName = lastName;
-
   if (self.launchOverlayInProgress && phase.length > 0 && ![phase isEqualToString:@"splash"]) {
     [self cancelLaunchOverlay];
     self.panel.alphaValue = 1.0;
@@ -5794,7 +5793,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     EmitNuxActionPayload(@{@"type" : @"set-default-browser"});
     return;
   }
-  [self renderStampRevealScene];
+  EmitNuxActionPayload(@{@"type" : @"show-stamp"});
 }
 
 - (void)clearSubscriptionOptionHoverStates {

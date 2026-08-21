@@ -1,24 +1,61 @@
 import { app, BrowserWindow, dialog, type MessageBoxOptions, type MessageBoxReturnValue } from 'electron'
-import { execFile, execFileSync } from 'node:child_process'
-import { lstatSync, readlinkSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
-import { promisify } from 'node:util'
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir, tmpdir, userInfo } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import {
-  getNativeSettingsPreferences,
-  updateNativeSettingsPreferences,
-} from '@main/features/settings/settings-preferences-store'
-import { resolveBundledRadiusCliLauncherPath } from './radius-cli-paths.ts'
+  resolveBundledRadiusCliLauncherPath,
+  resolveBundledRadiusCliMetadataPath,
+} from './radius-cli-paths.ts'
+import {
+  pathContainsDirectory,
+  radiusShellProfile,
+  upsertRadiusManagedPathBlock,
+  type RadiusShellProfile,
+} from './command-line-tool-shell.ts'
 import {
   classifyRadiusCommandInstall,
   isRadiusOwnedCommandTarget,
+  probeRadiusCommandVersion,
+  RADIUS_COMMAND_PROBE_TIMEOUT_MS,
   type RadiusCommandEntry,
   type RadiusCommandInstallStatus,
+  type RadiusCommandProbe,
 } from './command-line-tool-state.ts'
 
-const execFileAsync = promisify(execFile)
-export const RADIUS_COMMAND_INSTALL_PATH = '/usr/local/bin/radius'
-export const RADIUS_COMMAND_PROMPT_VERSION = 1
+export const RADIUS_COMMAND_BIN_DIRECTORY = join(homedir(), '.local', 'bin')
+export const RADIUS_COMMAND_INSTALL_PATH = join(RADIUS_COMMAND_BIN_DIRECTORY, 'radius')
+
+export type RadiusCommandOperationResult =
+  | { ok: true; version: string }
+  | { ok: false; kind: 'failed'; message: string }
+
+type InstallableRadiusCommandStatus = Extract<
+  RadiusCommandInstallStatus,
+  { kind: 'not-installed' | 'repairable' | 'not-on-path' | 'shadowed' | 'damaged' }
+>
+
+type ShellProfileSnapshot = {
+  existed: boolean
+  mode: number
+  path: string
+  contents: string
+}
+
+let ensureRadiusCommandInFlight: Promise<RadiusCommandOperationResult> | null = null
 
 function inspectInstallEntry(installPath: string): RadiusCommandEntry {
   try {
@@ -37,68 +74,293 @@ function inspectInstallEntry(installPath: string): RadiusCommandEntry {
   }
 }
 
+function configuredLoginShell(): string {
+  try {
+    const configuredShell = userInfo().shell?.trim()
+    if (configuredShell) return configuredShell
+  } catch {
+    // Fall through to the process environment for unusual account setups.
+  }
+  return process.env.SHELL?.trim() || '/bin/zsh'
+}
+
+function loginShellOutput(command: string, shellPath = configuredLoginShell()): string {
+  return execFileSync(shellPath, ['-lic', command], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: RADIUS_COMMAND_PROBE_TIMEOUT_MS,
+  })
+}
+
 function commandFromLoginShell(): string | undefined {
   try {
-    const output = execFileSync('/bin/zsh', ['-lic', 'command -v radius'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    return output || undefined
+    const output = loginShellOutput('command -v radius')
+    return output
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .at(-1) || undefined
   } catch {
     return undefined
   }
 }
 
+function loginShellPathValue(): string | undefined {
+  try {
+    return loginShellOutput('/usr/bin/printenv PATH').trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
+function commandTargetIsRadiusOwned(target: string): boolean {
+  return isRadiusOwnedCommandTarget(target)
+    || (!app.isPackaged && /(?:^|\/)packages\/radius-cli\/dist\/radius$/u.test(target))
+}
+
+function expectedBundledRadiusCliVersion(): string {
+  const metadataPath = resolveBundledRadiusCliMetadataPath()
+  const metadata = JSON.parse(readFileSync(metadataPath, 'utf8')) as { version?: unknown }
+  if (typeof metadata.version !== 'string' || !metadata.version.trim()) {
+    throw new Error('The bundled Radius CLI metadata does not contain a version.')
+  }
+  return metadata.version.trim()
+}
+
+function commandFailureDetail(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const processError = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer }
+  const stderr = processError.stderr ? String(processError.stderr).trim() : ''
+  const stdout = processError.stdout ? String(processError.stdout).trim() : ''
+  return stderr || stdout || error.message
+}
+
+function probeRadiusCommand(commandPath: string): RadiusCommandProbe {
+  let expectedVersion: string
+  try {
+    expectedVersion = expectedBundledRadiusCliVersion()
+  } catch (error) {
+    return { kind: 'failed', message: commandFailureDetail(error) }
+  }
+  return probeRadiusCommandVersion(expectedVersion, () => {
+    try {
+      return execFileSync(commandPath, ['--version'], {
+        encoding: 'utf8',
+        env: { ...process.env, RADIUS_CLI_DISTRIBUTION: 'app' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: RADIUS_COMMAND_PROBE_TIMEOUT_MS,
+      })
+    } catch (error) {
+      throw new Error(commandFailureDetail(error))
+    }
+  })
+}
+
+function preflightBundledRadiusCliLauncher(): RadiusCommandProbe {
+  const temporaryRoot = mkdtempSync(join(tmpdir(), 'radius-cli-preflight-'))
+  const temporaryLauncher = join(temporaryRoot, 'radius')
+  try {
+    symlinkSync(resolveBundledRadiusCliLauncherPath(), temporaryLauncher)
+    return probeRadiusCommand(temporaryLauncher)
+  } finally {
+    rmSync(temporaryRoot, { recursive: true, force: true })
+  }
+}
+
 export function inspectRadiusCommandInstall(): RadiusCommandInstallStatus {
-  if (process.platform !== 'darwin' || !app.isPackaged) return { kind: 'unsupported' }
+  if (process.platform !== 'darwin') return { kind: 'unsupported' }
   const target = resolve(resolveBundledRadiusCliLauncherPath())
+  const entry = inspectInstallEntry(RADIUS_COMMAND_INSTALL_PATH)
+  const probe = entry.kind === 'symlink' && entry.target === target
+    ? probeRadiusCommand(RADIUS_COMMAND_INSTALL_PATH)
+    : undefined
+  const resolvedCommand = commandFromLoginShell()
   return classifyRadiusCommandInstall({
-    entry: inspectInstallEntry(RADIUS_COMMAND_INSTALL_PATH),
+    entry,
+    entryTargetIsRadiusOwned: entry.kind === 'symlink' && commandTargetIsRadiusOwned(entry.target),
     installPath: RADIUS_COMMAND_INSTALL_PATH,
-    resolvedCommand: commandFromLoginShell(),
+    probe,
+    resolvedCommand,
     target,
   })
 }
 
-function shellQuote(value: string): string {
-  if (!value || /[\0\r\n]/u.test(value)) throw new Error('Unsafe command-line tool path.')
-  return `'${value.replaceAll("'", `'"'"'`)}'`
+function snapshotShellProfile(profile: RadiusShellProfile): ShellProfileSnapshot {
+  if (!existsSync(profile.path)) {
+    return { existed: false, mode: 0o644, path: profile.path, contents: '' }
+  }
+  return {
+    existed: true,
+    mode: statSync(profile.path).mode & 0o777,
+    path: profile.path,
+    contents: readFileSync(profile.path, 'utf8'),
+  }
 }
 
-async function runPrivilegedShell(command: string): Promise<void> {
-  const script = `do shell script ${JSON.stringify(command)} with administrator privileges`
-  await execFileAsync('/usr/bin/osascript', ['-e', script])
+function writeShellProfile(snapshot: ShellProfileSnapshot, contents: string): void {
+  mkdirSync(dirname(snapshot.path), { recursive: true, mode: 0o755 })
+  writeFileSync(snapshot.path, contents, { encoding: 'utf8', mode: snapshot.mode })
 }
 
-async function installRadiusCommand(status: Exclude<RadiusCommandInstallStatus, { kind: 'unsupported' | 'installed' }>): Promise<void> {
-  const target = resolve(status.target)
-  if (!isRadiusOwnedCommandTarget(target)) throw new Error('Refusing to install an invalid Radius command target.')
+function restoreShellProfile(snapshot: ShellProfileSnapshot): void {
+  if (snapshot.existed) {
+    writeShellProfile(snapshot, snapshot.contents)
+    return
+  }
+  try {
+    unlinkSync(snapshot.path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
+function configureRadiusCommandPath(forceManagedBlock: boolean): ShellProfileSnapshot | undefined {
+  const currentPath = loginShellPathValue()
+  if (!forceManagedBlock && currentPath && pathContainsDirectory(currentPath, RADIUS_COMMAND_BIN_DIRECTORY)) {
+    return undefined
+  }
+
+  const shellPath = configuredLoginShell()
+  const profile = radiusShellProfile(shellPath, homedir(), existsSync)
+  if (!profile) {
+    throw new Error(
+      `Radius could not configure PATH for ${shellPath}. Add ${RADIUS_COMMAND_BIN_DIRECTORY} to your shell PATH manually, then try again.`,
+    )
+  }
+
+  const snapshot = snapshotShellProfile(profile)
+  const nextContents = upsertRadiusManagedPathBlock(snapshot.contents, profile.kind)
+  if (nextContents === snapshot.contents) return undefined
+  writeShellProfile(snapshot, nextContents)
+  return snapshot
+}
+
+function prepareRadiusCommandLink(status: InstallableRadiusCommandStatus, target: string): RadiusCommandEntry {
   const installPath = status.installPath
-  const replace = status.kind === 'repairable'
-    || (status.kind === 'conflict' && resolve(status.existingCommand) === resolve(installPath))
-  const prepareInstallPath = status.kind === 'repairable'
-    ? [
-        `test "$(/usr/bin/readlink ${shellQuote(installPath)})" = ${shellQuote(status.existingLinkTarget)}`,
-        `/bin/rm -f ${shellQuote(installPath)}`,
-      ].join(' && ')
-    : replace
-      ? `/bin/rm -f ${shellQuote(installPath)}`
-      : `if [ -e ${shellQuote(installPath)} ] || [ -L ${shellQuote(installPath)} ]; then exit 73; fi`
-  const command = [
-    `/usr/bin/install -d -m 755 ${shellQuote(dirname(installPath))}`,
-    prepareInstallPath,
-    `/bin/ln -s ${shellQuote(target)} ${shellQuote(installPath)}`,
-  ].join(' && ')
-  await runPrivilegedShell(command)
+  const previousEntry = inspectInstallEntry(installPath)
+  if (status.kind === 'not-on-path' || status.kind === 'shadowed') {
+    if (previousEntry.kind !== 'symlink' || previousEntry.target !== target) {
+      throw new Error('The Radius command changed before its PATH could be repaired.')
+    }
+    return previousEntry
+  }
+  if (status.kind === 'not-installed' && previousEntry.kind === 'symlink' && previousEntry.target === target) {
+    return previousEntry
+  }
+
+  mkdirSync(dirname(installPath), { recursive: true, mode: 0o755 })
+  if (status.kind === 'repairable' || status.kind === 'damaged') {
+    const expectedLinkTarget = status.kind === 'repairable' ? status.existingLinkTarget : status.linkTarget
+    if (previousEntry.kind !== 'symlink' || previousEntry.linkTarget !== expectedLinkTarget) {
+      throw new Error('The existing Radius command changed before it could be repaired.')
+    }
+    unlinkSync(installPath)
+  } else if (previousEntry.kind !== 'missing') {
+    throw new Error(`Another command appeared at ${installPath} before Radius could install.`)
+  }
+  symlinkSync(target, installPath)
+  return previousEntry
 }
 
-async function removeRadiusCommand(status: Extract<RadiusCommandInstallStatus, { kind: 'installed' | 'repairable' }>): Promise<void> {
-  const expectedTarget = status.kind === 'installed' ? status.linkTarget : status.existingLinkTarget
-  const command = [
-    `test "$(/usr/bin/readlink ${shellQuote(status.installPath)})" = ${shellQuote(expectedTarget)}`,
-    `/bin/rm -f ${shellQuote(status.installPath)}`,
-  ].join(' && ')
-  await runPrivilegedShell(command)
+function rollbackRadiusCommandLink(
+  installPath: string,
+  target: string,
+  previousEntry: RadiusCommandEntry,
+): void {
+  const currentEntry = inspectInstallEntry(installPath)
+  if (currentEntry.kind === 'symlink' && currentEntry.target === target) unlinkSync(installPath)
+  if (previousEntry.kind === 'symlink') symlinkSync(previousEntry.linkTarget, installPath)
+}
+
+async function repairRadiusCommand(status: InstallableRadiusCommandStatus): Promise<string> {
+  const target = resolve(status.target)
+  if (!commandTargetIsRadiusOwned(target)) throw new Error('Refusing to install an invalid Radius command target.')
+
+  const preflight = preflightBundledRadiusCliLauncher()
+  if (preflight.kind === 'failed') {
+    throw new Error(`The command bundled with Radius could not run through a launcher: ${preflight.message}`)
+  }
+
+  const activeCommandBeforeInstall = commandFromLoginShell()
+  const forceManagedBlock = status.kind === 'not-on-path'
+    || status.kind === 'shadowed'
+    || Boolean(activeCommandBeforeInstall && resolve(activeCommandBeforeInstall) !== resolve(status.installPath))
+  let previousEntry: RadiusCommandEntry | undefined
+  let profileSnapshot: ShellProfileSnapshot | undefined
+  try {
+    previousEntry = prepareRadiusCommandLink(status, target)
+    profileSnapshot = configureRadiusCommandPath(forceManagedBlock)
+    const installedStatus = inspectRadiusCommandInstall()
+    if (installedStatus.kind === 'installed') return installedStatus.version
+    throw new Error(describeRadiusCommandInstallStatus(installedStatus))
+  } catch (error) {
+    if (profileSnapshot) restoreShellProfile(profileSnapshot)
+    if (
+      previousEntry
+      && (status.kind === 'not-installed' || status.kind === 'repairable' || status.kind === 'damaged')
+    ) {
+      rollbackRadiusCommandLink(status.installPath, target, previousEntry)
+    }
+    throw error
+  }
+}
+
+export function describeRadiusCommandInstallStatus(status: RadiusCommandInstallStatus): string {
+  switch (status.kind) {
+    case 'unsupported':
+      return 'Radius terminal command setup is available only on macOS.'
+    case 'conflict':
+      return `Another radius command is already installed at ${status.existingCommand}. Radius left it unchanged.`
+    case 'damaged':
+      return `The installed Radius command could not run: ${status.message}`
+    case 'not-on-path':
+      return `${status.installPath} works, but ${RADIUS_COMMAND_BIN_DIRECTORY} is not available in your login-shell PATH.`
+    case 'shadowed':
+      return `${status.installPath} works, but ${status.existingCommand} takes precedence in your login-shell PATH.`
+    case 'repairable':
+    case 'not-installed':
+      return 'The Radius command is not installed.'
+    case 'installed':
+      return ''
+  }
+}
+
+async function runRadiusCommandEnsure(): Promise<RadiusCommandOperationResult> {
+  try {
+    const initialStatus = inspectRadiusCommandInstall()
+    if (initialStatus.kind === 'installed') {
+      return { ok: true, version: initialStatus.version }
+    }
+    if (
+      initialStatus.kind !== 'not-installed'
+      && initialStatus.kind !== 'repairable'
+      && initialStatus.kind !== 'not-on-path'
+      && initialStatus.kind !== 'shadowed'
+      && initialStatus.kind !== 'damaged'
+    ) {
+      return { ok: false, kind: 'failed', message: describeRadiusCommandInstallStatus(initialStatus) }
+    }
+
+    const version = await repairRadiusCommand(initialStatus)
+    return { ok: true, version }
+  } catch (error) {
+    return { ok: false, kind: 'failed', message: commandFailureDetail(error) }
+  }
+}
+
+export function ensureRadiusCommandForCurrentApp(): Promise<RadiusCommandOperationResult> {
+  if (ensureRadiusCommandInFlight) return ensureRadiusCommandInFlight
+  const operation = runRadiusCommandEnsure()
+  ensureRadiusCommandInFlight = operation
+  void operation.then(
+    () => {
+      if (ensureRadiusCommandInFlight === operation) ensureRadiusCommandInFlight = null
+    },
+    () => {
+      if (ensureRadiusCommandInFlight === operation) ensureRadiusCommandInFlight = null
+    },
+  )
+  return operation
 }
 
 function focusedWindow(): BrowserWindow | undefined {
@@ -110,120 +372,52 @@ function showMessageBox(options: MessageBoxOptions): Promise<MessageBoxReturnVal
   return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
 }
 
-async function showResultError(error: unknown): Promise<void> {
-  const detail = error instanceof Error ? error.message : String(error)
-  if (/User canceled/u.test(detail)) return
+async function showOperationError(result: Extract<RadiusCommandOperationResult, { ok: false }>): Promise<void> {
   await showMessageBox({
     type: 'error',
     title: 'Radius Command Line Tool',
-    message: 'Radius could not update the command line tool.',
-    detail,
+    message: 'Radius could not repair the terminal command.',
+    detail: result.message,
   })
 }
 
-export async function showRadiusCommandLineToolManager(): Promise<void> {
+async function repairFromMenu(): Promise<void> {
+  const result = await ensureRadiusCommandForCurrentApp()
+  if (!result.ok) {
+    await showOperationError(result)
+    return
+  }
+  await showMessageBox({
+    type: 'info',
+    title: 'Radius Command Line Tool',
+    message: 'The Radius terminal command is ready.',
+    detail: `${RADIUS_COMMAND_INSTALL_PATH}\nradius ${result.version}\n\nOpen a new Terminal window if this is the first setup or a PATH repair.`,
+  })
+}
+
+export async function showRadiusTerminalCommandRepair(): Promise<void> {
   try {
     const status = inspectRadiusCommandInstall()
     if (status.kind === 'unsupported') {
       await showMessageBox({
         type: 'info',
         title: 'Radius Command Line Tool',
-        message: 'The command line tool installer is available in packaged Radius builds on macOS.',
+        message: 'Terminal command repair is available only on macOS.',
       })
-      return
-    }
-
-    if (status.kind === 'installed') {
-      const result = await showMessageBox({
-        type: 'info',
-        title: 'Radius Command Line Tool',
-        message: 'The Radius command line tool is installed.',
-        detail: `${status.installPath} → ${status.target}`,
-        buttons: ['Done', 'Remove'],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      if (result.response === 1) await removeRadiusCommand(status)
-      return
-    }
-
-    if (status.kind === 'repairable') {
-      const result = await showMessageBox({
-        type: 'warning',
-        title: 'Radius Command Line Tool',
-        message: 'The Radius command points to a different Radius application.',
-        detail: `${status.installPath} → ${status.existingTarget}`,
-        buttons: ['Repair', 'Remove', 'Cancel'],
-        defaultId: 0,
-        cancelId: 2,
-      })
-      if (result.response === 0) await installRadiusCommand(status)
-      if (result.response === 1) await removeRadiusCommand(status)
       return
     }
 
     if (status.kind === 'conflict') {
-      const result = await showMessageBox({
+      await showMessageBox({
         type: 'warning',
         title: 'Radius Command Line Tool',
-        message: 'Another radius command is already installed.',
-        detail: `${status.existingCommand}\n\nRadius will preserve it unless you explicitly install the app-owned command.`,
-        buttons: ['Keep Existing', 'Replace with Radius Command'],
-        defaultId: 0,
-        cancelId: 0,
+        message: 'Radius could not repair the terminal command.',
+        detail: `Another command exists at ${status.existingCommand}. Radius left it unchanged. Move or remove that command, then choose Repair Terminal Command again.`,
       })
-      if (result.response === 1) await installRadiusCommand(status)
       return
     }
-
-    const result = await showMessageBox({
-      type: 'info',
-      title: 'Install Radius Command Line Tool',
-      message: 'Install the radius command for Terminal and other shell applications?',
-      detail: `${status.installPath} will point to the command bundled with this Radius application.`,
-      buttons: ['Install', 'Cancel'],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    if (result.response === 0) await installRadiusCommand(status)
+    await repairFromMenu()
   } catch (error) {
-    await showResultError(error)
+    await showOperationError({ ok: false, kind: 'failed', message: commandFailureDetail(error) })
   }
-}
-
-export async function maybePromptToInstallRadiusCommand(): Promise<void> {
-  if (process.platform !== 'darwin' || !app.isPackaged) return
-  const preferences = getNativeSettingsPreferences()
-  if (preferences.commandLineToolPromptVersion >= RADIUS_COMMAND_PROMPT_VERSION) return
-  updateNativeSettingsPreferences({ commandLineToolPromptVersion: RADIUS_COMMAND_PROMPT_VERSION })
-
-  const status = inspectRadiusCommandInstall()
-  if (status.kind !== 'not-installed') return
-  try {
-    const result = await showMessageBox({
-      type: 'info',
-      title: 'Install Radius Command Line Tool',
-      message: 'Use the radius command from any terminal.',
-      detail: 'Radius terminals already include it. Installing adds an app-owned launcher at /usr/local/bin/radius.',
-      buttons: ['Install', 'Not Now'],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    if (result.response === 0) await installRadiusCommand(status)
-  } catch (error) {
-    await showResultError(error)
-  }
-}
-
-export function scheduleRadiusCommandInstallPrompt(): void {
-  if (process.platform !== 'darwin' || !app.isPackaged) return
-  void (async () => {
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      if (focusedWindow()?.isVisible()) {
-        await maybePromptToInstallRadiusCommand()
-        return
-      }
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
-    }
-  })()
 }

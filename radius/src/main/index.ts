@@ -720,8 +720,8 @@ import {
 } from '@main/features/nux/nux-stamps'
 import { installApplicationMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
 import {
-  scheduleRadiusCommandInstallPrompt,
-  showRadiusCommandLineToolManager,
+  ensureRadiusCommandForCurrentApp,
+  showRadiusTerminalCommandRepair,
 } from '@main/features/cli/command-line-tool'
 import {
   extractDefaultBrowserUrlsFromArgv,
@@ -1525,11 +1525,13 @@ let appQuitCleanupCompleted = false
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
 let startupAgentRuntimeProvisioningScheduled = false
+let startupRadiusCommandRepairScheduled = false
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
 const NATIVE_NUX_STARTUP_STATE_VERSION = 1
 const SKIP_STARTUP_NUX_ENV = 'BROWSER_SHELL_SKIP_STARTUP_NUX'
+const ENABLE_CLI_STARTUP_REPAIR_IN_DEV_ENV = 'RADIUS_ENABLE_CLI_STARTUP_REPAIR_IN_DEV'
 
 type NativeNuxStartupState = {
   version?: number
@@ -1654,6 +1656,26 @@ function scheduleStartupAgentRuntimeProvisioning(
   startupDebug('main:agent-runtime-provisioning:scheduled', { trigger })
   void scheduleAgentRuntimeProvisioning().catch((error) => {
     console.warn('[agent-runtime] startup provisioning failed', error)
+  })
+}
+
+function scheduleStartupRadiusCommandRepair(): void {
+  if (startupRadiusCommandRepairScheduled || process.platform !== 'darwin') return
+  if (!app.isPackaged && process.env[ENABLE_CLI_STARTUP_REPAIR_IN_DEV_ENV] !== '1') return
+  startupRadiusCommandRepairScheduled = true
+  startupDebug('main:radius-command-repair:scheduled', {
+    packaged: app.isPackaged,
+  })
+  setImmediate(() => {
+    void ensureRadiusCommandForCurrentApp().then((result) => {
+      if (result.ok) {
+        startupDebug('main:radius-command-repair:ready', { version: result.version })
+        return
+      }
+      console.warn('[browser-shell:cli] automatic terminal command repair failed:', result.message)
+    }).catch((error) => {
+      console.warn('[browser-shell:cli] automatic terminal command repair failed:', error)
+    })
   })
 }
 
@@ -3190,6 +3212,15 @@ function handleNativeNuxSubscriptionCancel(
   console.info('[browser-shell:nux] canceled provider login', { providerId })
 }
 
+function showNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
+  const updated = bridge.updateNuxWindow({
+    phase: 'stamp',
+    assets: nativeNuxAssets(),
+  })
+  if (updated) bridge.focusNuxWindow()
+  hydrateNativeNuxStamp(bridge)
+}
+
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (action.type === 'startup-animation-complete') {
@@ -3308,12 +3339,12 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   if (action.type === 'set-default-browser') {
     setDefaultBrowser()
     refreshApplicationMenu()
-    const updated = bridge.updateNuxWindow({
-      phase: 'stamp',
-      assets: nativeNuxAssets(),
-    })
-    if (updated) bridge.focusNuxWindow()
-    hydrateNativeNuxStamp(bridge)
+    showNativeNuxStamp(bridge)
+    return
+  }
+
+  if (action.type === 'show-stamp') {
+    showNativeNuxStamp(bridge)
     return
   }
 
@@ -3469,8 +3500,8 @@ function refreshApplicationMenu(): void {
       setDefaultBrowser()
       refreshApplicationMenu()
     },
-    manageCommandLineTool: () => {
-      void showRadiusCommandLineToolManager()
+    repairTerminalCommand: () => {
+      void showRadiusTerminalCommandRepair()
     },
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
     listProfiles: () => profileRegistry.listProfiles(),
@@ -5837,6 +5868,7 @@ app.whenReady().then(async () => {
     themeSource: nativeTheme.themeSource,
   })
   setDevelopmentDockIcon()
+  scheduleStartupRadiusCommandRepair()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
   ensureDefaultProfile(profileRegistry)
@@ -6574,8 +6606,6 @@ app.whenReady().then(async () => {
     })
     scheduleStartupAgentRuntimeProvisioning('initial-window-restore-complete')
   }
-  scheduleRadiusCommandInstallPrompt()
-
   app.on('activate', () => {
     startupDebug('main:app-activate', {
       windowCount: BrowserWindow.getAllWindows().length,

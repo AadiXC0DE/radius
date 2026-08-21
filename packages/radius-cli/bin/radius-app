@@ -1,5 +1,23 @@
 #!/bin/sh
 set -eu
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+SOURCE=$0
+LINK_COUNT=0
+while [ -L "$SOURCE" ]; do
+  LINK_COUNT=$((LINK_COUNT + 1))
+  if [ "$LINK_COUNT" -gt 40 ]; then
+    echo "radius: command launcher contains too many symbolic links" >&2
+    exit 1
+  fi
+
+  LINK_DIR=$(CDPATH= cd -P -- "$(dirname -- "$SOURCE")" && pwd)
+  LINK_TARGET=$(/usr/bin/readlink "$SOURCE")
+  case "$LINK_TARGET" in
+    /*) SOURCE=$LINK_TARGET ;;
+    *) SOURCE=$LINK_DIR/$LINK_TARGET ;;
+  esac
+done
+
+SCRIPT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$SOURCE")" && pwd)
 APP_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 RADIUS_CLI_DISTRIBUTION=app ELECTRON_RUN_AS_NODE=1 exec "$APP_ROOT/MacOS/Radius" "$SCRIPT_DIR/radius-node" "$@"

@@ -127,6 +127,7 @@ export type NativeNuxAction =
   | { type: 'open-device-code-url'; url: string }
   | { type: 'set-content-blocking'; enabled: boolean }
   | { type: 'set-default-browser' }
+  | { type: 'show-stamp' }
   | { type: 'reroll-stamp'; stampId?: string }
   | { type: 'close' }
 
@@ -388,6 +389,7 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
       || parsed.type === 'auth-verification-back'
       || parsed.type === 'start-import'
       || parsed.type === 'set-default-browser'
+      || parsed.type === 'show-stamp'
       || parsed.type === 'close'
     ) {
       return { type: parsed.type }

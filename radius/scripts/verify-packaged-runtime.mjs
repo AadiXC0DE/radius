@@ -3,14 +3,18 @@ import { execFileSync } from 'node:child_process'
 import {
   closeSync,
   existsSync,
+  mkdtempSync,
   mkdirSync,
   openSync,
   readFileSync,
   readSync,
   readdirSync,
   statSync,
+  symlinkSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
@@ -633,8 +637,11 @@ function runRadiusCliVersionSmoke({ expectedVersion, launcher, skipExecute }) {
     console.log('Skipped packaged Radius CLI version smoke (not running on macOS).')
     return
   }
+  const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'radius-cli-packaged-smoke-'))
+  const linkedLauncher = path.join(temporaryRoot, 'radius')
   try {
-    const output = execFileSync(launcher, ['--version'], {
+    symlinkSync(launcher, linkedLauncher)
+    const output = execFileSync(linkedLauncher, ['--version'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim()
@@ -644,7 +651,9 @@ function runRadiusCliVersionSmoke({ expectedVersion, launcher, skipExecute }) {
     console.log(`Verified packaged Radius CLI: ${output}`)
   } catch (error) {
     const stderr = error?.stderr ? String(error.stderr).trim() : ''
-    fail(`bundled Radius CLI could not execute${stderr ? `\nstderr:\n${stderr}` : ''}`)
+    fail(`bundled Radius CLI could not execute through a symlink${stderr ? `\nstderr:\n${stderr}` : ''}`)
+  } finally {
+    rmSync(temporaryRoot, { recursive: true, force: true })
   }
 }
 
