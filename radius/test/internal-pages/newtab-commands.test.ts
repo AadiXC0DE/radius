@@ -89,7 +89,7 @@ const browserShellStylesPath = join(
 test('project directory picker allows creating a folder on macOS', async () => {
   const mainIndexSource = await readFile(mainIndexPath, 'utf8')
   const pickerHandler = mainIndexSource.match(
-    /CHAT_PICK_PROJECT_DIRECTORY_CHANNEL[\s\S]*?CHAT_PICK_FILES_CHANNEL/,
+    /ipcMain\.handle\(\s*CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,[\s\S]*?ipcMain\.handle\(\s*CHAT_PICK_FILES_CHANNEL,/,
   )?.[0]
 
   assert.ok(pickerHandler, 'project directory picker handler should exist')
