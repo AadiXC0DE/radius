@@ -57,8 +57,8 @@
 
     self.snapshot = nextSnapshot;
     [self applyAppearanceFromSnapshot];
-    [self rebuildToolbar];
-    [self rebuildPaneContent];
+    [self selectAppearancePopupPreference:preference];
+    [self refreshAccountAppearanceSurfaces];
     return YES;
   } @catch (NSException* exception) {
     NSLog(@"[macos-settings] updateAppearanceWithJson exception: %@ %@", exception.name, exception.reason);

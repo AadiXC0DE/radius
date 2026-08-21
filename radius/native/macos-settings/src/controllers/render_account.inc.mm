@@ -1,6 +1,10 @@
 #pragma mark - Rendering: Account
 
 - (void)renderAccountPane:(NSDictionary*)pane {
+  self.accountIdentityCard = nil;
+  self.accountAppearanceCard = nil;
+  self.accountIdentitySeparators = @[];
+  self.appearancePopup = nil;
   NSArray<NSDictionary*>* fields = NativeArray(DictionaryValue(pane, @"fields")) ?: @[];
   NSArray<NSDictionary*>* rows = NativeArray(DictionaryValue(pane, @"rows")) ?: @[];
   NSDictionary* appearanceHeaderRow = RowWithId(rows, @"appearance-header");
@@ -23,6 +27,7 @@
   CGFloat contentBottom = cardY + cardHeight;
   NSDictionary* signOutActionPayload = nil;
   BOOL hasAuthenticatedAccount = NO;
+  NSMutableArray<NSView*>* identitySeparators = [NSMutableArray array];
 
   NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(cardX, cardY, cardWidth, cardHeight)];
   card.wantsLayer = YES;
@@ -31,6 +36,7 @@
   card.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
   card.layer.borderWidth = 1.0;
   [self.paneContainer addSubview:card];
+  self.accountIdentityCard = card;
 
   for (NSUInteger index = 0; index < rowCount; index++) {
     NSDictionary* field = index < fields.count ? fields[index] : @{};
@@ -56,6 +62,7 @@
       separator.wantsLayer = YES;
       separator.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.18).CGColor;
       [card addSubview:separator];
+      [identitySeparators addObject:separator];
     }
 
     NSTextField* labelField = [self makePrimaryLabel:label];
@@ -106,6 +113,7 @@
     settingsCard.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
     settingsCard.layer.borderWidth = 1.0;
     [self.paneContainer addSubview:settingsCard];
+    self.accountAppearanceCard = settingsCard;
 
     CGFloat centerY = floor((settingsRowHeight - 18.0) / 2.0);
     NSTextField* labelField = [self makePrimaryLabel:label];
@@ -158,6 +166,7 @@
       }
 
       [settingsCard addSubview:popup];
+      self.appearancePopup = popup;
     } else if (value.length > 0) {
       NSTextField* valueField = [self makeSecondaryLabel:value];
       valueField.alignment = NSTextAlignmentRight;
@@ -186,5 +195,38 @@
     [self.paneContainer addSubview:signOutButton];
   }
 
+  self.accountIdentitySeparators = identitySeparators;
   [self.paneContainer setFrameSize:NSMakeSize(paneWidth, paneHeight)];
+}
+
+- (void)refreshAccountAppearanceSurfaces {
+  if (self.accountIdentityCard) {
+    self.accountIdentityCard.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
+    self.accountIdentityCard.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
+    self.accountIdentityCard.needsDisplay = YES;
+  }
+  if (self.accountAppearanceCard) {
+    self.accountAppearanceCard.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
+    self.accountAppearanceCard.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
+    self.accountAppearanceCard.needsDisplay = YES;
+  }
+  for (NSView* separator in self.accountIdentitySeparators) {
+    separator.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.18).CGColor;
+    separator.needsDisplay = YES;
+  }
+  self.appearancePopup.needsDisplay = YES;
+  self.paneContainer.needsDisplay = YES;
+  self.window.contentView.needsDisplay = YES;
+}
+
+- (void)selectAppearancePopupPreference:(NSString*)preference {
+  if (!self.appearancePopup) return;
+  NSString* title = [preference isEqualToString:@"dark"]
+    ? @"Dark"
+    : [preference isEqualToString:@"light"] ? @"Light" : @"System";
+  [self.appearancePopup selectItemWithTitle:title];
+  for (NSMenuItem* item in self.appearancePopup.itemArray) {
+    item.state = NSControlStateValueOff;
+  }
+  self.appearancePopup.needsDisplay = YES;
 }

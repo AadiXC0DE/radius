@@ -93,6 +93,7 @@ import {
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
+import { postAppearanceToInternalPage } from '@renderer/shared/appearance/internal-page-appearance-registry'
 import {
   settingsPreferencesRuntimeSignature,
   settingsPreferencesStore,
@@ -214,22 +215,12 @@ function runtimeSelectionsEqual(
   )
 }
 
-function postThemeToInternalPage(
-  wc: InternalPageThemeWebContents | null,
-  appearanceSnapshot: AppearanceSnapshot,
-): void {
-  if (!wc) return
-  wc.internalPages?.postMessage?.('theme:changed', appearanceSnapshot)
-  wc.internalPages?.send?.('theme:changed', appearanceSnapshot)
-  wc.sendToInternalPage?.('theme:changed', appearanceSnapshot)
-}
-
 export function postAppearanceStateToInternalPage(
   wc: (InternalPageThemeWebContents & ProfileStateWebContents) | null,
   appearanceSnapshot: AppearanceSnapshot,
   profilePayload: InternalPageProfileStatePayload,
 ): void {
-  postThemeToInternalPage(wc, appearanceSnapshot)
+  postAppearanceToInternalPage(wc, appearanceSnapshot)
   postProfileStateToInternalPage(wc, profilePayload)
 }
 

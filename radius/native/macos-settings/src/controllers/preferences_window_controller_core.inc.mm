@@ -7,6 +7,10 @@
 @property(nonatomic, strong) NSScrollView* scrollView;
 @property(nonatomic, strong) FlippedView* paneContainer;
 @property(nonatomic, strong) NSMutableArray<NSToolbarItemIdentifier>* toolbarItemIdentifiers;
+@property(nonatomic, weak) NSView* accountIdentityCard;
+@property(nonatomic, weak) NSView* accountAppearanceCard;
+@property(nonatomic, strong) NSArray<NSView*>* accountIdentitySeparators;
+@property(nonatomic, weak) NSPopUpButton* appearancePopup;
 @property(nonatomic, strong) NSString* selectedProfileId;
 @property(nonatomic, assign) BOOL profileSelectionCleared;
 @property(nonatomic, strong) NSPanel* profileSheet;
@@ -54,6 +58,8 @@
 - (BOOL)updateAppearanceWithJson:(NSString*)appearanceJson;
 - (BOOL)focus;
 - (BOOL)closeWindowController;
+- (void)refreshAccountAppearanceSurfaces;
+- (void)selectAppearancePopupPreference:(NSString*)preference;
 - (BOOL)showDeviceCodeDialog:(NSString*)code url:(NSString*)url;
 - (NSDictionary*)showBrowserImportDialogWithData:(NSDictionary*)data;
 - (BOOL)showBrowserImportProgressWithData:(NSDictionary*)data;

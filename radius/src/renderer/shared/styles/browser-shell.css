@@ -247,20 +247,17 @@
   --browser-pane-radius-normal: 6px;
 }
 
-/* Appearance revisions are committed across the shell and internal-page
-   WebContents independently. Suppress only theme-surface interpolation for
-   the two commit frames so those processes visually snap to the same state. */
-:root[data-theme-switching='true'] .window-frame,
-:root[data-theme-switching='true'] .browser-top-bar,
-:root[data-theme-switching='true'] .browser-top-bar *,
-:root[data-theme-switching='true'] .tabs-sidebar,
-:root[data-theme-switching='true'] [data-chat-input-shell],
-:root[data-theme-switching='true'] [data-chat-input-shell] *,
-:root[data-theme-switching='true'] .newtab-root,
-:root[data-theme-switching='true'] .newtab-root::before,
-:root[data-theme-switching='true'] .newtab-root::after {
+/* Appearance changes are a discrete commit. Disable transitions across the
+   entire rendered subtree for two frames so inherited colors and wrapper
+   utilities (including transition-all) cannot restart a delayed repaint. */
+:root[data-theme-switching='true'],
+:root[data-theme-switching='true'] *,
+:root[data-theme-switching='true'] *::before,
+:root[data-theme-switching='true'] *::after {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
 }
 
 .radius-auth-gate {

@@ -9,6 +9,10 @@ import {
   resolveEffectiveTheme,
   resolveEffectiveUiTheme,
 } from '../../src/renderer/shared/hooks/use-appearance.ts'
+import {
+  commitAppearanceToRegisteredInternalPages,
+  registerInternalPageAppearanceSurface,
+} from '../../src/renderer/shared/appearance/internal-page-appearance-registry.ts'
 
 const root = process.cwd()
 
@@ -35,6 +39,34 @@ test('appearance preference resolves system, explicit themes, and shortcut toggl
   assert.equal(nextThemePreferenceForToggle('light'), 'dark')
 })
 
+test('registered internal pages receive the appearance commit synchronously', () => {
+  const messages: unknown[] = []
+  const surface = {
+    id: 42,
+    sendToInternalPage(channel: string, payload?: unknown) {
+      if (channel === 'theme:changed') messages.push(payload)
+    },
+  }
+  const unregister = registerInternalPageAppearanceSurface(surface)
+  commitAppearanceToRegisteredInternalPages({
+    preference: 'light',
+    resolvedTheme: 'light',
+    revision: 1,
+  })
+  assert.deepEqual(messages, [{
+    preference: 'light',
+    resolvedTheme: 'light',
+    revision: 1,
+  }])
+  unregister()
+  commitAppearanceToRegisteredInternalPages({
+    preference: 'dark',
+    resolvedTheme: 'dark',
+    revision: 2,
+  })
+  assert.equal(messages.length, 1)
+})
+
 test('renderer appearance wiring uses persisted settings and private root state', () => {
   const hook = source('src/renderer/shared/hooks/use-appearance.ts')
   const app = source('src/renderer/app/App.tsx')
@@ -52,6 +84,7 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(hook, /root\.setAttribute\('data-theme', snapshot\.resolvedTheme\)/)
   assert.match(hook, /root\.setAttribute\('data-theme-preference', snapshot\.preference\)/)
   assert.match(hook, /data-theme-switching/)
+  assert.match(hook, /commitAppearanceToRegisteredInternalPages\(next\)/)
   assert.match(hook, /AppearanceContext\.Provider/)
 
   assert.match(app, /AppearanceProvider, useAppearance/)
@@ -117,6 +150,16 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
   assert.match(lifecycle, /NSAppearanceNameDarkAqua/)
   assert.match(lifecycle, /NSAppearanceNameAqua/)
   assert.doesNotMatch(lifecycle, /self\.window\.appearance = nil/)
+  const appearanceUpdate = lifecycle.slice(
+    lifecycle.indexOf('- (BOOL)updateAppearanceWithJson:'),
+    lifecycle.indexOf('- (BOOL)showWithSnapshotJson:'),
+  )
+  assert.match(appearanceUpdate, /selectAppearancePopupPreference:preference/)
+  assert.match(appearanceUpdate, /refreshAccountAppearanceSurfaces/)
+  assert.doesNotMatch(appearanceUpdate, /rebuildToolbar/)
+  assert.doesNotMatch(appearanceUpdate, /rebuildPaneContent/)
+  assert.match(account, /self\.appearancePopup = popup/)
+  assert.match(account, /refreshAccountAppearanceSurfaces/)
   assert.doesNotMatch(types, /\| 'general'/)
   assert.match(types, /export type ThemePreference = 'light' \| 'dark' \| 'system'/)
 })
@@ -320,6 +363,7 @@ test('native overlays receive explicit appearance payloads', () => {
 test('internal pages receive theme and private profile state', () => {
   const chatBridge = source('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
   const chatCommandBridge = source('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+  const appearanceRegistry = source('src/renderer/shared/appearance/internal-page-appearance-registry.ts')
   const profileBridge = source('src/renderer/features/tabs/hooks/use-profile-color-bridge.ts')
   const theme = source('src/renderer/lib/internal-pages/theme.ts')
   const chatPage = source('src/renderer/internal-pages/chat/main.tsx')
@@ -327,9 +371,14 @@ test('internal pages receive theme and private profile state', () => {
   const haloColor = source('src/renderer/internal-pages/newtab/helpers/halo-color.ts')
   const styles = source('src/renderer/shared/styles/browser-shell.css')
 
-  assert.match(chatBridge, /postAppearanceStateToInternalPage/)
+  assert.match(chatBridge, /registerInternalPageAppearanceSurface/)
+  assert.match(chatBridge, /postLatestAppearanceToInternalPage/)
+  assert.match(chatBridge, /React\.useLayoutEffect/)
   assert.match(chatBridge, /subscribeToNewtabReady/)
-  assert.match(chatCommandBridge, /theme:changed/)
+  assert.match(chatCommandBridge, /postAppearanceToInternalPage/)
+  assert.match(appearanceRegistry, /commitAppearanceToRegisteredInternalPages/)
+  assert.match(appearanceRegistry, /postAppearanceToInternalPage/)
+  assert.match(appearanceRegistry, /'theme:changed'/)
   assert.match(chatBridge, /forceTheme: privateBrowsing \? 'dark' : undefined/)
   assert.match(profileBridge, /offTheRecord: currentProfile\?\.offTheRecord === true/)
   assert.match(profileBridge, /subscribeToNewtabReady/)
@@ -351,4 +400,6 @@ test('internal pages receive theme and private profile state', () => {
   assert.match(styles, /:root\[data-private-browsing='true'\]/)
   assert.match(styles, /:root\[data-page='newtab'\]\[data-private-browsing='true'\]/)
   assert.match(styles, /--newtab-halo-rgb:\s*123,\s*211,\s*160;/)
+  assert.match(styles, /:root\[data-theme-switching='true'\] \*::before/)
+  assert.match(styles, /animation-duration: 0s !important/)
 })

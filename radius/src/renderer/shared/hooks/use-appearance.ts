@@ -6,6 +6,7 @@ import {
   type ResolvedTheme,
 } from '@shared/appearance/contracts'
 import type { ThemePreference } from '@shared/settings/contracts'
+import { commitAppearanceToRegisteredInternalPages } from '@renderer/shared/appearance/internal-page-appearance-registry'
 
 const PREFERS_DARK_QUERY = '(prefers-color-scheme: dark)'
 const DEFAULT_THEME_PREFERENCE: ThemePreference = 'system'
@@ -74,12 +75,12 @@ function readInitialAppearanceSnapshot(): AppearanceSnapshot {
 
 function applyDocumentAppearance(snapshot: AppearanceSnapshot, switching: boolean): void {
   const root = document.documentElement
+  if (switching) root.setAttribute('data-theme-switching', 'true')
   root.classList.toggle('dark', snapshot.resolvedTheme === 'dark')
   root.setAttribute('data-theme', snapshot.resolvedTheme)
   root.setAttribute('data-theme-preference', snapshot.preference)
   root.setAttribute('data-appearance-revision', String(snapshot.revision))
   if (!switching) return
-  root.setAttribute('data-theme-switching', 'true')
   const revision = snapshot.revision
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -93,17 +94,30 @@ function applyDocumentAppearance(snapshot: AppearanceSnapshot, switching: boolea
 export function AppearanceProvider({ children }: { children: React.ReactNode }) {
   const [appearanceSnapshot, setAppearanceSnapshot] = React.useState(readInitialAppearanceSnapshot)
   const snapshotRef = React.useRef(appearanceSnapshot)
+  const bootstrappedRef = React.useRef(false)
 
   const applySnapshot = React.useCallback((next: AppearanceSnapshot) => {
-    if (next.revision < snapshotRef.current.revision) return
-    const switching = next.resolvedTheme !== snapshotRef.current.resolvedTheme
+    const current = snapshotRef.current
+    if (
+      next.revision < current.revision
+      || (
+        next.revision === current.revision
+        && next.preference === current.preference
+        && next.resolvedTheme === current.resolvedTheme
+      )
+    ) return
+    const switching = next.resolvedTheme !== current.resolvedTheme
     snapshotRef.current = next
     applyDocumentAppearance(next, switching)
+    commitAppearanceToRegisteredInternalPages(next)
     setAppearanceSnapshot(next)
   }, [])
 
   React.useLayoutEffect(() => {
+    if (bootstrappedRef.current) return
+    bootstrappedRef.current = true
     applyDocumentAppearance(appearanceSnapshot, false)
+    commitAppearanceToRegisteredInternalPages(appearanceSnapshot)
   }, [appearanceSnapshot])
 
   React.useEffect(() => {
