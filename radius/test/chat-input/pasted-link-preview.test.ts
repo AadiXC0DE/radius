@@ -31,6 +31,10 @@ const browserShellCssPath = join(
   import.meta.dirname,
   '../../src/renderer/shared/styles/browser-shell.css',
 )
+const newtabPagePath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/newtab/NewTab.tsx',
+)
 
 test('chat input paste renders URL and Markdown link text with link marks', async () => {
   const [editorSource, pastedLinksSource] = await Promise.all([
@@ -104,9 +108,9 @@ test('composer file links match chat chrome and expose link actions', async () =
     readFile(textSelectionToolbarPath, 'utf8'),
   ])
 
-  assert.match(editorSource, /const \{ openLinkHref \} = useToolHostContext\(\)/)
+  assert.match(editorSource, /const \{ openLinkHref: hostOpenLinkHref \} = useToolHostContext\(\)/)
   assert.match(editorSource, /enableClickSelection:\s*false/)
-  assert.match(editorSource, /<ComposerLinkMenu editor=\{editor\} onOpenLink=\{openLinkHref\} \/>/)
+  assert.match(editorSource, /<ComposerLinkMenu editor=\{editor\} onOpenLink=\{resolvedOpenLink\} \/>/)
   assert.match(menuSource, />\s*Open link\s*</)
   assert.match(menuSource, />\s*Edit text\s*</)
   assert.match(menuSource, />\s*Edit link\s*</)
@@ -127,4 +131,23 @@ test('composer file links match chat chrome and expose link actions', async () =
   assert.match(cssSource, /text-decoration-style:\s*dotted;/)
   assert.match(cssSource, /\.chat-composer-file-link-icon\s*\{[\s\S]*font-size:\s*inherit;/)
   assert.match(cssSource, /\.chat-composer-file-link-glyph\s*\{[\s\S]*font-family:\s*'seti';[\s\S]*font-size:\s*1\.45em;/)
+})
+
+test('newtab composer routes web and deep links through browser-shell navigation', async () => {
+  const [editorSource, newtabSource] = await Promise.all([
+    readFile(tipTapEditorPath, 'utf8'),
+    readFile(newtabPagePath, 'utf8'),
+  ])
+
+  assert.match(editorSource, /onOpenLink\?: \(href: string\) => boolean/)
+  assert.match(editorSource, /const resolvedOpenLink = onOpenLink \?\? hostOpenLinkHref/)
+  assert.match(
+    newtabSource,
+    /resolveChatLinkNavigationTarget\(href, \{\s*workspacePath: projectAttachmentPath \?\? undefined,\s*\}\)/,
+  )
+  assert.match(
+    newtabSource,
+    /if \(target\.kind === 'external-tab'\) \{\s*post\('newtab:open-url-in-tab', \{ url: target\.url \}\)\s*\} else \{\s*sendNewtabOpenUrlInSplit\(post, target\.url\)/,
+  )
+  assert.match(newtabSource, /onOpenLink=\{handleOpenComposerLink\}/)
 })

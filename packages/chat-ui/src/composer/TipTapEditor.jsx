@@ -44,11 +44,12 @@ function getChatInputEditorStorage(editor) {
     storage.chatInput ??= {};
     return storage.chatInput;
 }
-export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
+export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, onOpenLink, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
     const containerRef = React.useRef(null);
     const onLongTextPasteRef = React.useRef(onLongTextPaste);
     const onEditorReadyRef = React.useRef(onEditorReady);
-    const { openLinkHref } = useToolHostContext();
+    const { openLinkHref: hostOpenLinkHref } = useToolHostContext();
+    const resolvedOpenLink = onOpenLink ?? hostOpenLinkHref;
     React.useEffect(() => {
         onLongTextPasteRef.current = onLongTextPaste;
     }, [onLongTextPaste]);
@@ -249,7 +250,7 @@ export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste
     return (<div ref={containerRef}>
       {editor ? (<>
           <EditorContent editor={editor}/>
-          {!disabled ? <ComposerLinkMenu editor={editor} onOpenLink={openLinkHref}/> : null}
+          {!disabled ? <ComposerLinkMenu editor={editor} onOpenLink={resolvedOpenLink}/> : null}
         </>) : null}
     </div>);
 }

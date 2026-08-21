@@ -25,6 +25,7 @@ type TipTapEditorProps = {
   htmlValue?: string
   onFocus?: () => void
   onBlur?: () => void
+  onOpenLink?: (href: string) => boolean
   readOnlyMaxHeight?: number | null
   /**
    * Collapsible read-only mode. When set (and `disabled`), the editor clamps its
@@ -102,6 +103,7 @@ export function TipTapEditor({
   htmlValue,
   onFocus,
   onBlur,
+  onOpenLink,
   readOnlyMaxHeight,
   readOnlyCollapsedMaxHeight,
   readOnlyExpanded = false,
@@ -112,7 +114,8 @@ export function TipTapEditor({
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const onLongTextPasteRef = React.useRef(onLongTextPaste)
   const onEditorReadyRef = React.useRef(onEditorReady)
-  const { openLinkHref } = useToolHostContext()
+  const { openLinkHref: hostOpenLinkHref } = useToolHostContext()
+  const resolvedOpenLink = onOpenLink ?? hostOpenLinkHref
 
   React.useEffect(() => {
     onLongTextPasteRef.current = onLongTextPaste
@@ -332,7 +335,7 @@ export function TipTapEditor({
       {editor ? (
         <>
           <EditorContent editor={editor} />
-          {!disabled ? <ComposerLinkMenu editor={editor} onOpenLink={openLinkHref} /> : null}
+          {!disabled ? <ComposerLinkMenu editor={editor} onOpenLink={resolvedOpenLink} /> : null}
         </>
       ) : null}
     </div>
