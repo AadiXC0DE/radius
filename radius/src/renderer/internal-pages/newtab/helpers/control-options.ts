@@ -62,6 +62,13 @@ export function permissionLabelForSetting(setting?: string | null): PermissionOp
   return permissionLabelForMode(permissionModeFromAgentPermissionSetting(setting))
 }
 
+export function permissionPickMatchesSetting(
+  pick: PermissionOption | null,
+  setting?: string | null,
+): boolean {
+  return pick !== null && pick === permissionLabelForSetting(setting)
+}
+
 const MODE_OPTION_TO_CHAT_MODE: Record<ModeOption, BrowserShellChatMode> = {
   Agent: 'agent',
   Plan: 'plan',

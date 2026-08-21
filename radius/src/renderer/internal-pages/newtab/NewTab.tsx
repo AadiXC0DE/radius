@@ -106,6 +106,7 @@ import {
   otherNewtabModelOptions,
   permissionLabelForSetting,
   permissionModeForLabel,
+  permissionPickMatchesSetting,
   primaryNewtabModelOptions,
   providerForRuntimeModelId,
   shouldShowIntelligenceForModelId,
@@ -534,8 +535,9 @@ export default function NewTab() {
   const effectivePermissionLabel = permissionPick
     ?? permissionLabelForSetting(global.permissions)
   React.useEffect(() => {
+    if (!permissionPickMatchesSetting(permissionPick, global.permissions)) return
     setPermissionPick(null)
-  }, [global.permissions])
+  }, [global.permissions, permissionPick])
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])

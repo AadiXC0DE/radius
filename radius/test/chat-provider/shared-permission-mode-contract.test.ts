@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { permissionLabelForSetting } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
+import {
+  permissionLabelForSetting,
+  permissionPickMatchesSetting,
+} from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
 import { runtimeGlobalSnapshotFromSettings } from '../../src/renderer/internal-pages/newtab/use-newtab-snapshot.ts'
 
 const repoRoot = join(import.meta.dirname, '../..')
@@ -30,7 +33,7 @@ test('new tab keeps one permission override while switching providers', async ()
   assert.match(source, /useState<PermissionOption \| null>\(null\)/)
   assert.match(source, /permissionPick\s*\?\? permissionLabelForSetting\(global\.permissions\)/)
   assert.match(source, /sendNewtabSetDefaultChatPermissions\(post, permissionModeForLabel\(next\)\)/)
-  assert.match(source, /setPermissionPick\(null\)[\s\S]*\[global\.permissions\]/)
+  assert.match(source, /permissionPickMatchesSetting\(permissionPick, global\.permissions\)/)
   assert.doesNotMatch(source, /permissionPickByProvider/)
   assert.match(
     hostBridgeSource,
@@ -58,6 +61,13 @@ test('new tab settings snapshot carries the raw shared permission value', () => 
 
   assert.equal(snapshot.permissions, 'manual')
   assert.equal(permissionLabelForSetting(snapshot.permissions), 'Ask every time')
+})
+
+test('optimistic new tab permissions survive stale snapshots until the setting matches', () => {
+  assert.equal(permissionPickMatchesSetting('Auto approve', 'manual'), false)
+  assert.equal(permissionPickMatchesSetting('Auto approve', 'auto'), false)
+  assert.equal(permissionPickMatchesSetting('Auto approve', 'full'), true)
+  assert.equal(permissionPickMatchesSetting(null, 'full'), false)
 })
 
 test('new tab permission choices persist through the shared Settings default', async () => {
