@@ -18,7 +18,7 @@ import { RollingDiffStats } from '../components/RollingDiffStats';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
-import { CopyChatHistoryButton } from './CopyChatHistoryButton';
+import { CopyAgentResponseButton } from './CopyAgentResponseButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
 import { AgentStreamingContext, } from '../contexts/AgentStreamingContext';
 import { ChatMessageEditingContext, } from '../contexts/ChatMessageEditingContext';
@@ -234,26 +234,26 @@ function resolveRenderWindowTurnCount(renderWindow) {
 // ----------------------------------------------------------------------------
 // AgentRunContent — wraps an agent run and shows the hover Copy button.
 // ----------------------------------------------------------------------------
-const AgentRunCopyButton = ({ itemKey, dimmedClasses, dimmedStyle, visualStyle, timeLabel, suppressCopyHistoryButton = false, }) => {
-    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, userMessageEntries, agentRunEntries } = React.useContext(AgentStreamingContext);
+const AgentRunCopyButton = ({ itemKey, responseText, dimmedClasses, dimmedStyle, visualStyle, timeLabel, suppressCopyResponseButton = false, }) => {
+    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
     const isPendingPlaceholder = itemKey === 'agent-pending-agent-run';
     const isMostRecentMessage = lastAgentRunKey === itemKey && !isPendingPlaceholder;
     const isActiveMostRecentMessage = isMostRecentMessage && (isAwaitingAgentEvent || isCompacting || isStreaming);
-    const showCopyButton = !isPendingPlaceholder && !isActiveMostRecentMessage && userMessageEntries.length > 0;
-    if (suppressCopyHistoryButton)
+    const showCopyButton = !isPendingPlaceholder && !isActiveMostRecentMessage && responseText.length > 0;
+    if (suppressCopyResponseButton)
         return null;
     return (<div data-chat-agent-run-actions="true" data-chat-agent-run-actions-current={isMostRecentMessage ? 'true' : undefined} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-neutral-400 transition-opacity duration-150 dark:text-neutral-500', dimmedClasses, {
             'opacity-100 pointer-events-auto': showCopyButton && isMostRecentMessage,
             'opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100': showCopyButton && !isMostRecentMessage,
             'opacity-0 pointer-events-none': !showCopyButton,
         })} style={dimmedStyle}>
-      <CopyChatHistoryButton userMessageEntries={userMessageEntries} agentRunEntries={agentRunEntries}/>
+      <CopyAgentResponseButton text={responseText}/>
       {timeLabel ? (<span data-chat-agent-run-time="true" className="max-w-0 overflow-hidden whitespace-nowrap text-[13.5px] opacity-0 transition-[max-width,opacity] duration-150 group-hover:max-w-[5rem] group-hover:opacity-100 group-focus-within:max-w-[5rem] group-focus-within:opacity-100">
           {timeLabel}
         </span>) : null}
     </div>);
 };
-const AgentRunContent = ({ itemKey, children, dimmedClasses, dimmedStyle, visualStyle, timeLabel, scrollContainerRef, stickyMask, suppressCopyHistoryButton = false, renderTrailingCopyButton = true, }) => {
+const AgentRunContent = ({ itemKey, responseText, children, dimmedClasses, dimmedStyle, visualStyle, timeLabel, scrollContainerRef, stickyMask, suppressCopyResponseButton = false, renderTrailingCopyButton = true, }) => {
     const rootRef = React.useRef(null);
     const [maskStyle, setMaskStyle] = React.useState();
     React.useLayoutEffect(() => {
@@ -305,7 +305,7 @@ const AgentRunContent = ({ itemKey, children, dimmedClasses, dimmedStyle, visual
     }, [scrollContainerRef, stickyMask]);
     return (<div ref={rootRef} className="group" style={maskStyle}>
       {children}
-      {renderTrailingCopyButton ? (<AgentRunCopyButton itemKey={itemKey} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} suppressCopyHistoryButton={suppressCopyHistoryButton}/>) : null}
+      {renderTrailingCopyButton ? (<AgentRunCopyButton itemKey={itemKey} responseText={responseText} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} suppressCopyResponseButton={suppressCopyResponseButton}/>) : null}
     </div>);
 };
 function getAgentItemStartedAtMs(item) {
@@ -1095,7 +1095,7 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentI
 function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
     return (<div data-chat-deferred-agent-content={kind === 'deferred' ? 'true' : undefined} data-chat-suspended-agent-content={kind === 'suspended' ? 'true' : undefined} aria-hidden="true" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2')} style={{ minHeight }}/>);
 }
-function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyHistoryButton = false, }) {
+function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyResponseButton = false, }) {
     const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
     const itemCount = item.entry.items.length;
     const itemKey = `agent-${item.entry.key}`;
@@ -1176,7 +1176,16 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     }
     const workEntries = renderedEntries.filter((entry) => entry.isWorkItem);
     const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem);
-    const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0);
+    const finalAgentResponseParts = [];
+    for (const entry of finalEntries) {
+        if (entry.agentItem.kind !== 'assistant')
+            continue;
+        const responsePart = entry.agentItem.text.trim();
+        if (responsePart)
+            finalAgentResponseParts.push(responsePart);
+    }
+    const finalAgentResponseText = finalAgentResponseParts.join('\n\n');
+    const hasFinalText = finalAgentResponseParts.length > 0;
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
     const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items]);
@@ -1355,10 +1364,10 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     }
     const hasIntraTurnUserEntries = intraTurnUserEntries.length > 0;
     if (hasIntraTurnUserEntries && lastRenderedContentKind === 'agent') {
-        renderedItems.push(<AgentRunCopyButton key={`${itemKey}-copy-history`} itemKey={itemKey} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} suppressCopyHistoryButton={suppressCopyHistoryButton}/>);
+        renderedItems.push(<AgentRunCopyButton key={`${itemKey}-copy-response`} itemKey={itemKey} responseText={finalAgentResponseText} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} suppressCopyResponseButton={suppressCopyResponseButton}/>);
     }
     const showPlanningDuringGap = isLastAgentRun && (isAwaitingAgentEvent || isCompacting) && !hasCompactionBoundary;
-    return (<AgentRunContent itemKey={itemKey} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} suppressCopyHistoryButton={suppressCopyHistoryButton} renderTrailingCopyButton={!hasIntraTurnUserEntries}>
+    return (<AgentRunContent itemKey={itemKey} responseText={finalAgentResponseText} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} suppressCopyResponseButton={suppressCopyResponseButton} renderTrailingCopyButton={!hasIntraTurnUserEntries}>
       <PlanningTransition hasContent={renderedItems.length > 0} isAwaitingMore={showPlanningDuringGap} planningShellClassName={workShellClassName} planningShellStyle={dimmedStyle}>
         {renderedItems}
       </PlanningTransition>
@@ -1540,7 +1549,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
         </div>
       </div>
 
-      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyHistoryButton={suppressAgentRunCopyButton}/>) : null}
+      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
     </div>);
 }
 function areTurnGroupContentPropsEqual(prev, next) {

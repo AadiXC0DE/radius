@@ -7,24 +7,49 @@ const tipTapEditorPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/composer/TipTapEditor.tsx',
 )
+const chatInputPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/ChatInput.tsx',
+)
+const pastedLinksPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/pastedLinks.ts',
+)
+const composerLinkMenuPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/ComposerLinkMenu.tsx',
+)
+const composerLinkDecorationsPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/composerLinkDecorations.ts',
+)
+const textSelectionToolbarPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-text-selection-toolbar.tsx',
+)
 const browserShellCssPath = join(
   import.meta.dirname,
   '../../src/renderer/shared/styles/browser-shell.css',
 )
 
-test('chat input paste renders URL text with link marks while preserving plain text', async () => {
-  const source = await readFile(tipTapEditorPath, 'utf8')
+test('chat input paste renders URL and Markdown link text with link marks', async () => {
+  const [editorSource, pastedLinksSource] = await Promise.all([
+    readFile(tipTapEditorPath, 'utf8'),
+    readFile(pastedLinksPath, 'utf8'),
+  ])
 
-  assert.match(source, /const PASTED_LINK_PATTERN =/)
-  assert.match(source, /function findPastedLinkRanges\(text: string\): PastedLinkRange\[\]/)
-  assert.match(source, /const linkMark = view\.state\.schema\.marks\.link/)
-  assert.match(source, /view\.state\.tr\.insertText\(text, from, to\)/)
+  assert.match(pastedLinksSource, /const PASTED_LINK_PATTERN =/)
+  assert.match(pastedLinksSource, /function findPastedLinkRanges\(text: string\): PastedLinkRange\[\]/)
+  assert.match(pastedLinksSource, /export function parsePastedLinkContent\(text: string\): PastedLinkContent/)
+  assert.match(pastedLinksSource, /if \(href\.startsWith\('\/'\) && !href\.startsWith\('\/\/'\)\) return href/)
+  assert.match(editorSource, /const linkMark = view\.state\.schema\.marks\.link/)
+  assert.match(editorSource, /view\.state\.tr\.insertText\(pastedContent\.text, from, to\)/)
   assert.match(
-    source,
+    editorSource,
     /transaction\.addMark\(\s*from \+ range\.from,\s*from \+ range\.to,\s*linkMark\.create\(\{ href: range\.href \}\),\s*\)/,
   )
-  assert.match(source, /transaction = transaction\.removeStoredMark\(linkMark\)/)
-  assert.match(source, /onChange\(text\)/)
+  assert.match(editorSource, /transaction = transaction\.removeStoredMark\(linkMark\)/)
+  assert.match(editorSource, /onChange\(text\)/)
 })
 
 test('chat input and sent user messages style pasted URL marks like links', async () => {
@@ -32,13 +57,13 @@ test('chat input and sent user messages style pasted URL marks like links', asyn
 
   assert.match(
     source,
-    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#1683ff;/,
+    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#339cff;/,
   )
   assert.match(source, /text-decoration-line:\s*underline;/)
   assert.match(source, /text-underline-offset:\s*2px;/)
   assert.match(
     source,
-    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror\[contenteditable='true'\] a\s*\{[\s\S]*cursor:\s*text;/,
+    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror\[contenteditable='true'\] a\s*\{[\s\S]*cursor:\s*pointer;/,
   )
   assert.match(
     source,
@@ -46,6 +71,60 @@ test('chat input and sent user messages style pasted URL marks like links', asyn
   )
   assert.match(
     source,
-    /:root\[data-theme='dark'\] \.user-message-editor \.chat-input-scroll\.ProseMirror a,[\s\S]*\.dark \.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#4ea1ff;/,
+    /:root\[data-theme='dark'\] \.user-message-editor \.chat-input-scroll\.ProseMirror a,[\s\S]*\.dark \.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#339cff;/,
   )
+})
+
+test('chat input retains Markdown link destinations in agent-bound text', async () => {
+  const [pastedLinksSource, chatInputSource] = await Promise.all([
+    readFile(pastedLinksPath, 'utf8'),
+    readFile(chatInputPath, 'utf8'),
+  ])
+
+  assert.match(pastedLinksSource, /export function getEditorTextWithMarkdownLinks\(editor: Editor\): string/)
+  assert.match(pastedLinksSource, /return `\[\$\{escapeMarkdownLinkLabel\(text\)\}\]\(\$\{escapeMarkdownLinkHref\(href\)\}\)`/)
+  assert.match(
+    chatInputSource,
+    /text: currentEditor \? getEditorTextWithMarkdownLinks\(currentEditor\) : value/,
+  )
+})
+
+test('composer file links match chat chrome and expose link actions', async () => {
+  const [
+    editorSource,
+    menuSource,
+    decorationsSource,
+    cssSource,
+    selectionToolbarSource,
+  ] = await Promise.all([
+    readFile(tipTapEditorPath, 'utf8'),
+    readFile(composerLinkMenuPath, 'utf8'),
+    readFile(composerLinkDecorationsPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(textSelectionToolbarPath, 'utf8'),
+  ])
+
+  assert.match(editorSource, /const \{ openLinkHref \} = useToolHostContext\(\)/)
+  assert.match(editorSource, /enableClickSelection:\s*false/)
+  assert.match(editorSource, /<ComposerLinkMenu editor=\{editor\} onOpenLink=\{openLinkHref\} \/>/)
+  assert.match(menuSource, />\s*Open link\s*</)
+  assert.match(menuSource, />\s*Edit text\s*</)
+  assert.match(menuSource, />\s*Edit link\s*</)
+  assert.match(menuSource, /if \(onOpenLink\?\.\(target\.href\) !== true\) openWebLinkFallback\(target\.href\)/)
+  assert.match(menuSource, /event\.preventDefault\(\)\s*event\.stopPropagation\(\)/)
+  assert.match(menuSource, /const centeredLeft = linkCenter - \(menuSize\.width \/ 2\)/)
+  assert.match(menuSource, /style=\{position \?\? \{ left: 0, top: 0, visibility: 'hidden' \}\}/)
+  assert.match(menuSource, /border-black\/10 bg-white[\s\S]*dark:border-white\/15 dark:bg-neutral-900/)
+  assert.match(selectionToolbarSource, /border-black\/10 bg-white[\s\S]*dark:border-white\/15 dark:bg-neutral-900/)
+  assert.match(menuSource, /rounded-md px-2\.5 py-1 text-xs font-medium[\s\S]*dark:hover:bg-white\/10/)
+  assert.match(selectionToolbarSource, /rounded-md px-2\.5 py-1 text-xs font-medium[\s\S]*dark:hover:bg-white\/10/)
+  assert.match(menuSource, /data-chat-composer-link-editor=""/)
+  assert.match(menuSource, /w-\[28rem\][\s\S]*rounded-full[\s\S]*dark:bg-neutral-900/)
+  assert.match(menuSource, /rounded-full bg-neutral-900 text-white[\s\S]*dark:bg-neutral-100 dark:text-neutral-900/)
+  assert.match(decorationsSource, /getSetiIconData\(filePath\)/)
+  assert.match(decorationsSource, /glyphElement\.className = 'chat-composer-file-link-glyph'/)
+  assert.match(decorationsSource, /suffix\.textContent = ` \(line \$\{line\}\)`/)
+  assert.match(cssSource, /text-decoration-style:\s*dotted;/)
+  assert.match(cssSource, /\.chat-composer-file-link-icon\s*\{[\s\S]*font-size:\s*inherit;/)
+  assert.match(cssSource, /\.chat-composer-file-link-glyph\s*\{[\s\S]*font-family:\s*'seti';[\s\S]*font-size:\s*1\.45em;/)
 })

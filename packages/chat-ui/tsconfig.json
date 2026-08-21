@@ -13,7 +13,8 @@
       "@tiptap/extension-placeholder": ["../../radius/node_modules/@tiptap/extension-placeholder"],
       "@tiptap/extension-mention": ["../../radius/node_modules/@tiptap/extension-mention"],
       "@tiptap/starter-kit": ["../../radius/node_modules/@tiptap/starter-kit"],
-      "@tiptap/pm": ["../../radius/node_modules/@tiptap/pm"]
+      "@tiptap/pm": ["../../radius/node_modules/@tiptap/pm"],
+      "@tiptap/pm/*": ["../../radius/node_modules/@tiptap/pm/*"]
     }
   },
   "include": ["src"],

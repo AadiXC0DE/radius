@@ -1,14 +1,12 @@
 import * as React from 'react';
-import { Copy, Check } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
 import { copyTextToClipboard } from '../helpers/copyTextToClipboard';
-import { buildChatHistoryString } from './copyChatHistory';
-export const CopyChatHistoryButton = ({ userMessageEntries, agentRunEntries, }) => {
+export const CopyAgentResponseButton = ({ text }) => {
     const [copied, setCopied] = React.useState(false);
     const resetTimerRef = React.useRef(null);
     const handleCopy = React.useCallback(async () => {
         try {
-            const chatHistoryString = buildChatHistoryString(userMessageEntries, agentRunEntries);
-            if (!chatHistoryString || !await copyTextToClipboard(chatHistoryString))
+            if (!text || !await copyTextToClipboard(text))
                 return;
             setCopied(true);
             if (resetTimerRef.current) {
@@ -20,9 +18,9 @@ export const CopyChatHistoryButton = ({ userMessageEntries, agentRunEntries, }) 
             }, 2000);
         }
         catch (error) {
-            console.error('[chat] Failed to copy chat history to clipboard', error);
+            console.error('[chat] Failed to copy agent response to clipboard', error);
         }
-    }, [agentRunEntries, userMessageEntries]);
+    }, [text]);
     React.useEffect(() => {
         return () => {
             if (resetTimerRef.current) {
@@ -31,10 +29,9 @@ export const CopyChatHistoryButton = ({ userMessageEntries, agentRunEntries, }) 
             }
         };
     }, []);
-    if (userMessageEntries.length === 0 && agentRunEntries.length === 0) {
+    if (!text)
         return null;
-    }
-    return (<button type="button" onClick={handleCopy} className="p-1.5 text-neutral-500 hover:text-neutral-300 transition-colors duration-150" aria-label="Copy chat history" title="Copy chat history">
+    return (<button type="button" onClick={handleCopy} className="p-1.5 text-neutral-500 hover:text-neutral-300 transition-colors duration-150" aria-label={copied ? 'Copied agent response' : 'Copy agent response'} title={copied ? 'Copied' : 'Copy agent response'}>
       {copied ? (<Check className="w-4 h-4"/>) : (<Copy className="w-4 h-4"/>)}
     </button>);
 };

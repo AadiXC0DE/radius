@@ -685,7 +685,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(latestTime?.className).toContain('group-hover:max-w-[5rem]')
   })
 
-  it('copies assistant chat history through the native Radius clipboard bridge', async () => {
+  it('copies only the visible final agent response through the native Radius clipboard bridge', async () => {
     const writeClipboardText = vi.fn().mockResolvedValue(true)
     Object.defineProperty(window, 'browserShell', {
       configurable: true,
@@ -695,8 +695,43 @@ describe('ChatScrollableTranscript assistant actions', () => {
     await act(async () => {
       root.render(
         <ChatScrollableTranscript
-          userMessageEntries={[userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20))]}
-          agentRunEntries={[assistantRun('run-1', 0)]}
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            {
+              ...assistantRun('run-1', 0),
+              items: [
+                {
+                  kind: 'assistant',
+                  key: 'run-1-preamble',
+                  runId: 'run-1',
+                  segmentId: 'run-1-preamble-segment',
+                  text: 'I will inspect the implementation.',
+                  isFinal: false,
+                },
+                {
+                  kind: 'tool',
+                  key: 'run-1-tool',
+                  runId: 'run-1',
+                  callId: 'run-1-tool-call',
+                  toolName: 'read',
+                  label: 'Read the implementation',
+                  status: 'completed',
+                },
+                {
+                  kind: 'assistant',
+                  key: 'run-1-assistant',
+                  runId: 'run-1',
+                  segmentId: 'run-1-assistant-segment',
+                  text: 'Only this final response should be copied.',
+                  isFinal: true,
+                },
+              ],
+            },
+            assistantRun('run-2', 1),
+          ]}
           renderUserMessage={(entry) => <div>{entry.text}</div>}
           renderAgentItem={renderAgentItem}
           visualStyle="inline-start"
@@ -705,13 +740,14 @@ describe('ChatScrollableTranscript assistant actions', () => {
       )
     })
 
-    const copyButton = container.querySelector<HTMLButtonElement>('button[aria-label="Copy chat history"]')
-    expect(copyButton).not.toBeNull()
+    const copyButtons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy agent response"]')
+    expect(copyButtons).toHaveLength(2)
     await act(async () => {
-      copyButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      copyButtons[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(writeClipboardText).toHaveBeenCalledWith('User: Prompt 0\n\nAssistant: Reply 0')
+    expect(writeClipboardText).toHaveBeenCalledOnce()
+    expect(writeClipboardText).toHaveBeenCalledWith('Only this final response should be copied.')
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
   })
 

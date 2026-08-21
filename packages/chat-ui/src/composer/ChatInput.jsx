@@ -15,6 +15,7 @@ import { ProviderSelector } from './ProviderSelector';
 import { PreSendNoticePanel } from './PreSendNoticePanel';
 import { QueuedMessagesPanel } from './QueuedMessagesPanel';
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
+import { getEditorTextWithMarkdownLinks } from './pastedLinks';
 import { TipTapEditor } from './TipTapEditor';
 function getProviderIcon(provider) {
     switch (provider) {
@@ -533,9 +534,10 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             ? { model: modelValue }
             : undefined;
         const modelSelection = explicitSelection ?? visibleSelection;
+        const currentEditor = editorRef.current;
         return {
-            text: value,
-            html: editorRef.current?.getHTML() ?? '',
+            text: currentEditor ? getEditorTextWithMarkdownLinks(currentEditor) : value,
+            html: currentEditor?.getHTML() ?? '',
             ...(modelSelection ? { modelSelection } : {}),
         };
     };

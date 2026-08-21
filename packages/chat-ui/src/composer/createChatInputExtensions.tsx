@@ -242,6 +242,10 @@ export function createChatInputExtensions({
       strike: false,
       code: false,
       hardBreak: {},
+      link: {
+        enableClickSelection: false,
+        openOnClick: false,
+      },
     }),
     Placeholder.configure({
       placeholder,
