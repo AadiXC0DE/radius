@@ -299,8 +299,8 @@ function SidebarOverlayTabSearchShortcut({ onTrigger }: { onTrigger: () => void 
   return null
 }
 
-function SidebarOverlayHotZone({ enabled }: { enabled: boolean }) {
-  return enabled ? <SidebarOverlayHotZoneInner /> : null
+function SidebarOverlayEntryPoints({ enabled }: { enabled: boolean }) {
+  return enabled ? <SidebarOverlayEntryPointsInner /> : null
 }
 
 const ACTIVE_PAGE_TINT_FRAME_VARS = [
@@ -366,7 +366,7 @@ function ActivePageTintFrameSync({ enabled }: { enabled: boolean }) {
   return null
 }
 
-function SidebarOverlayHotZoneInner() {
+function SidebarOverlayEntryPointsInner() {
   const { currentProfile, openProfileWindow } = useProfiles()
   const {
     tabs,
@@ -828,20 +828,11 @@ function SidebarOverlayHotZoneInner() {
   }, [])
 
   return (
-    <>
-      <SidebarOverlayTabSearchShortcut
-        onTrigger={() => {
-          void showOrRefreshOverlay({ openTabSearch: true })
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="sidebar-overlay-hot-zone"
-        onMouseEnter={() => {
-          void showOrRefreshOverlay()
-        }}
-      />
-    </>
+    <SidebarOverlayTabSearchShortcut
+      onTrigger={() => {
+        void showOrRefreshOverlay({ openTabSearch: true })
+      }}
+    />
   )
 }
 
@@ -879,6 +870,9 @@ function AppShell() {
   const privateBrowsing = currentProfile?.offTheRecord === true
   const handleToggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => !prev)
+  }, [])
+  const handleEnterFocusMode = useCallback(() => {
+    setSidebarCollapsed(true)
   }, [])
 
   useEffect(() => {
@@ -934,7 +928,7 @@ function AppShell() {
         }
         style={frameStyle}
       >
-        <SidebarOverlayHotZone
+        <SidebarOverlayEntryPoints
           enabled={
             focusModeTabsOverlayEnabled && !isStandaloneWindow && isSidebar && sidebarCollapsed
           }
@@ -948,7 +942,7 @@ function AppShell() {
           <BrowserBenchmarkProfiler id="TabsSidebar">
             <TabsSidebar
               collapsed={sidebarCollapsed}
-              onEnterFocusMode={handleToggleSidebar}
+              onEnterFocusMode={handleEnterFocusMode}
             />
           </BrowserBenchmarkProfiler>
         ) : (
