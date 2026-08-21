@@ -14,7 +14,7 @@ import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import { cacheHarnessModelCatalog, clearCachedHarnessModelCatalog } from './harness-model-catalog-cache'
 import {
   writeRadiusAgentNetworkAccess,
-  writeRadiusAgentPermissions,
+  writeRadiusChatPermissions,
   writeRadiusDeclaredChatDefaults,
 } from './radius-settings-toml'
 import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
@@ -723,7 +723,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'set-default-chat-effort':
       // Writes ~/.radius/settings.toml [chat] effort. Same fan-out contract as
       // set-default-chat-model above. The menu only offers known levels, but
-      // the action arrives over IPC — validate like set-agent-permissions so
+      // the action arrives over IPC — validate like set-default-agent-permissions so
       // a fuzzed payload can't persist junk in the hand-edited file (the
       // composer guards level changes with this same predicate).
       if (!isPiCodexIntelligenceLevel(action.effort)) return
@@ -731,11 +731,11 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return
-    case 'set-agent-permissions':
-      // Writes ~/.radius/settings.toml [agents.<provider>] permissions. Same
-      // fan-out contract as set-default-chat-model above.
+    case 'set-default-agent-permissions':
+      // Writes the shared ~/.radius/settings.toml [chat] permissions default.
+      // Same fan-out contract as set-default-chat-model above.
       if (!isAgentPermissionSetting(action.permissions)) return
-      writeRadiusAgentPermissions(action.provider, action.permissions)
+      writeRadiusChatPermissions(action.permissions)
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return

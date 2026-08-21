@@ -976,10 +976,10 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   return y + 34.0;
 }
 
-// Per-provider default permission policy ("Permissions" popup). Only rendered
+// Shared default permission policy ("Permissions" popup). Only rendered
 // when the snapshot carries a permissionsControl for this agent (Claude Code /
 // Codex); Pi and Cursor rows have none. Selecting an item emits its
-// set-agent-permissions payload via settingsPopupSelectionChanged:.
+// set-default-agent-permissions payload via settingsPopupSelectionChanged:.
 - (CGFloat)chatPermissionsControlHeightForAgent:(NSDictionary*)agent {
   NSDictionary* control = NativeDictionary(DictionaryValue(agent, @"permissionsControl"));
   if (!control) return 0.0;

@@ -7,17 +7,21 @@ import {
   PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
 } from '../../src/shared/pi/codex-models.ts'
 import {
-  permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
   resolveInitialRuntimeSelection,
   resolveRuntimeSelectionForConversation,
+  runtimeSelectionForProviderExecution,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
   CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
   CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   CLAUDE_CODE_PROVIDER_ID,
 } from '../../src/shared/claude-code/claude-code-runtime.ts'
+import {
+  CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+  CURSOR_AGENT_PROVIDER_ID,
+} from '../../src/shared/cursor/cursor-agent-runtime.ts'
 import {
   defaultNewtabModelOption,
   newtabModelOptions,
@@ -118,84 +122,82 @@ test('initial runtime selection falls back when the declared model is not in a c
   assert.equal(piModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
 })
 
-test('initial runtime selection seeds permission mode from the resolved provider\'s declared setting', () => {
+test('initial runtime selection seeds one shared permission mode for every provider', () => {
   const bypass = resolveInitialRuntimeSelection({
     model: 'claude-code/fable-5',
-    agentPermissions: { 'claude-code': 'bypass' },
+    permissions: 'bypass',
   })
   assert.equal(bypass.permissionMode, 'bypass')
 
   const manual = resolveInitialRuntimeSelection({
     model: 'codex-bridge/gpt-5.5',
-    agentPermissions: { 'codex-bridge': 'manual', 'claude-code': 'bypass' },
+    permissions: 'manual',
   })
   assert.equal(manual.permissionMode, 'ask')
-
-  // A setting for a different provider than the resolved one is ignored.
-  const otherProvider = resolveInitialRuntimeSelection({
-    model: 'claude-code/fable-5',
-    agentPermissions: { 'codex-bridge': 'bypass' },
-  })
-  assert.equal(otherProvider.permissionMode, 'default')
 
   // Missing or invalid settings fall back to the hardcoded default.
   assert.equal(resolveInitialRuntimeSelection(null).permissionMode, 'default')
   assert.equal(
     resolveInitialRuntimeSelection({
       model: 'claude-code/fable-5',
-      agentPermissions: { 'claude-code': 'yolo' },
+      permissions: 'yolo',
     }).permissionMode,
     'default',
   )
 })
 
-test('permission mode follows provider switches: chat pick, then declared setting, then default', () => {
+test('permission mode is retained across provider and model switches', () => {
   const runtime = resolveBrowserShellRuntimeSelection({
     patch: {
       provider: CLAUDE_CODE_PROVIDER_ID,
       model: 'claude-code/fable-5',
       permissionMode: 'bypass',
-      permissionModeByProvider: { 'claude-code': 'bypass' },
     },
   })
-
-  // The map survives the field-by-field rebuild.
-  assert.deepEqual(runtime.permissionModeByProvider, { 'claude-code': 'bypass' })
-
-  // Same provider keeps the current mode.
-  assert.equal(permissionModeForProviderSwitch(CLAUDE_CODE_PROVIDER_ID, runtime), 'bypass')
-
-  // Unseen provider seeds from its declared setting.
-  assert.equal(
-    permissionModeForProviderSwitch('codex-bridge', runtime, { 'codex-bridge': 'manual' }),
-    'ask',
-  )
-
-  // A remembered chat pick wins over the declared setting.
-  const withPick = { ...runtime, permissionModeByProvider: { 'codex-bridge': 'auto-approve' as const } }
-  assert.equal(
-    permissionModeForProviderSwitch('codex-bridge', withPick, { 'codex-bridge': 'manual' }),
-    'auto-approve',
-  )
-
-  // No pick and no declared setting falls back to the default mode.
-  assert.equal(permissionModeForProviderSwitch('codex-bridge', runtime), 'default')
 
   // Model-selection resolution applies the switch too.
   const switched = resolveBrowserShellRuntimeSelectionForModelSelection({
     runtime,
     selection: { model: 'codex-bridge/gpt-5.5', provider: 'codex-bridge' },
-    declaredAgentPermissions: { 'codex-bridge': 'manual' },
   })
   assert.equal(switched.provider, 'codex-bridge')
-  assert.equal(switched.permissionMode, 'ask')
-  assert.deepEqual(switched.permissionModeByProvider, { 'claude-code': 'bypass' })
+  assert.equal(switched.permissionMode, 'bypass')
+})
+
+test('unsupported providers clamp only their execution copy of the shared permission mode', () => {
+  const claude = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+      permissionMode: 'ask',
+    },
+  })
+  const cursor = resolveBrowserShellRuntimeSelectionForModelSelection({
+    runtime: claude,
+    selection: {
+      model: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+      provider: CURSOR_AGENT_PROVIDER_ID,
+    },
+  })
+
+  assert.equal(cursor.permissionMode, 'ask', 'conversation keeps the shared choice')
+  assert.equal(
+    runtimeSelectionForProviderExecution(cursor).permissionMode,
+    'default',
+    'Cursor receives its supported fallback',
+  )
+
+  const backToClaude = resolveBrowserShellRuntimeSelectionForModelSelection({
+    runtime: cursor,
+    selection: { model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, provider: CLAUDE_CODE_PROVIDER_ID },
+  })
+  assert.equal(backToClaude.permissionMode, 'ask', 'round trip restores the unchanged shared choice')
 })
 
 test('conversation runtime resolution seeds unpicked chats from declared defaults', () => {
   const declared = {
     model: 'codex-bridge/gpt-5.5',
-    agentPermissions: { 'codex-bridge': 'full' as const },
+    permissions: 'full' as const,
   }
 
   // No stored patch at all: the side-chat composer and send path track the
@@ -247,14 +249,11 @@ test('conversation runtime resolution seeds unpicked chats from declared default
   assert.equal(bare.permissionMode, 'default')
 })
 
-test('settings preferences store validates declared agent permissions', () => {
+test('settings preferences store validates the shared declared permission mode', () => {
   const snapshot = settingsPreferencesSnapshotFromPreferences({
     radiusChatDefaults: {
       model: 'claude-code/fable-5',
-      agentPermissions: {
-        'claude-code': 'full',
-        'codex-bridge': 'yolo',
-      },
+      permissions: 'full',
       agentNetworkAccess: {
         'codex-bridge': false,
         'claude-code': 'yes',
@@ -263,9 +262,14 @@ test('settings preferences store validates declared agent permissions', () => {
   })
   assert.deepEqual(snapshot.declaredChatDefaults, {
     model: 'claude-code/fable-5',
-    agentPermissions: { 'claude-code': 'full' },
+    permissions: 'full',
     agentNetworkAccess: { 'codex-bridge': false },
   })
+
+  const invalid = settingsPreferencesSnapshotFromPreferences({
+    radiusChatDefaults: { permissions: 'yolo' },
+  })
+  assert.equal(invalid.declaredChatDefaults, null)
 })
 
 test('browser-shell runtime selection defaults to the enabled Claude Code harness', () => {

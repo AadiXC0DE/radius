@@ -11,8 +11,8 @@ import {
 /**
  * Hand-declared chat defaults from `~/.radius/settings.toml`. This file is the
  * user-authored source of truth for new-chat identity — which harness model
- * (and intelligence/speed) a fresh conversation starts with, and each
- * provider's default permission policy. Per-conversation picks never write
+ * (and intelligence/speed) a fresh conversation starts with, and the shared
+ * default permission policy. Per-conversation picks never write
  * here; only the user (or the Settings UI) does.
  *
  * Expected shape:
@@ -21,9 +21,9 @@ import {
  *   default_model = "claude-code/opus-4-8"
  *   effort = "xhigh"
  *   speed = "fast"
- *
- *   [agents.claude-code]
  *   permissions = "auto"   # manual | auto | full | bypass
+ *
+ *   [agents.codex-bridge]
  *   network_access = true
  *
  * Parsing is deliberately forgiving: unknown sections/keys are ignored and a
@@ -37,8 +37,8 @@ export type RadiusDeclaredChatDefaults = {
   model?: string
   intelligenceLevel?: string
   speed?: string
-  /** Per-runtime-provider permission policy from `[agents.<provider>]`. */
-  agentPermissions?: Record<string, AgentPermissionSetting>
+  /** Shared permission policy for every runtime provider. */
+  permissions?: AgentPermissionSetting
   /** Per-runtime-provider network access from `[agents.<provider>]`. */
   agentNetworkAccess?: Record<string, boolean>
 }
@@ -74,8 +74,7 @@ function parseScalar(raw: string): string | undefined {
   return trimmed
 }
 
-/** The scalar `[chat]` fields; per-agent settings live in `[agents.*]` sections. */
-type ChatDefaultField = 'model' | 'intelligenceLevel' | 'speed'
+type ChatDefaultField = 'model' | 'intelligenceLevel' | 'speed' | 'permissions'
 
 const CHAT_DEFAULT_KEYS: Record<string, ChatDefaultField> = {
   default_model: 'model',
@@ -85,6 +84,7 @@ const CHAT_DEFAULT_KEYS: Record<string, ChatDefaultField> = {
   intelligence: 'intelligenceLevel',
   intelligence_level: 'intelligenceLevel',
   speed: 'speed',
+  permissions: 'permissions',
 }
 
 /** Canonical TOML key written for each declared-default field. */
@@ -92,12 +92,14 @@ const CHAT_FIELD_TOML_KEYS: Record<ChatDefaultField, string> = {
   model: 'default_model',
   intelligenceLevel: 'effort',
   speed: 'speed',
+  permissions: 'permissions',
 }
 
 const CHAT_FIELD_ORDER: readonly ChatDefaultField[] = [
   'model',
   'intelligenceLevel',
   'speed',
+  'permissions',
 ]
 
 const AGENT_SECTION_PATTERN = /^\[agents\.([A-Za-z0-9_-]+)\]$/
@@ -108,6 +110,7 @@ function agentSectionHeader(provider: string): string {
 
 export function parseRadiusDeclaredChatDefaults(toml: string): RadiusDeclaredChatDefaults | null {
   const defaults: RadiusDeclaredChatDefaults = {}
+  const legacyAgentPermissions: Record<string, AgentPermissionSetting> = {}
   let section: { kind: 'chat' } | { kind: 'agent'; provider: string } | null = null
   for (const rawLine of toml.split(/\r?\n/)) {
     const line = stripComment(rawLine).trim()
@@ -129,13 +132,14 @@ export function parseRadiusDeclaredChatDefaults(toml: string): RadiusDeclaredCha
     if (!value) continue
     if (section.kind === 'chat') {
       const field = CHAT_DEFAULT_KEYS[key]
-      if (field) defaults[field] = value
+      if (field === 'permissions') {
+        if (isAgentPermissionSetting(value)) defaults.permissions = value
+      } else if (field) {
+        defaults[field] = value
+      }
     } else {
       if (key === 'permissions' && isAgentPermissionSetting(value)) {
-        defaults.agentPermissions = {
-          ...defaults.agentPermissions,
-          [section.provider]: value,
-        }
+        legacyAgentPermissions[section.provider] = value
       } else if (key === 'network_access' && (value === 'true' || value === 'false')) {
         defaults.agentNetworkAccess = {
           ...defaults.agentNetworkAccess,
@@ -143,6 +147,17 @@ export function parseRadiusDeclaredChatDefaults(toml: string): RadiusDeclaredCha
         }
       }
     }
+  }
+
+  // Backwards compatibility for settings written before permissions became a
+  // single chat-wide default. Prefer the declared model's provider, then the
+  // first valid legacy entry, so old files immediately present one consistent
+  // value without being rewritten behind the user's back.
+  if (!defaults.permissions) {
+    const declaredProvider = defaults.model?.split('/', 1)[0]
+    const legacyPermissions = (declaredProvider ? legacyAgentPermissions[declaredProvider] : undefined)
+      ?? Object.values(legacyAgentPermissions)[0]
+    if (legacyPermissions) defaults.permissions = legacyPermissions
   }
   return Object.keys(defaults).length > 0 ? defaults : null
 }
@@ -240,32 +255,12 @@ export function writeRadiusDeclaredChatDefaults(update: RadiusDeclaredChatDefaul
 }
 
 /**
- * Persist one provider's default permission policy into the
- * `[agents.<provider>]` section of `~/.radius/settings.toml`. Same fan-out
- * contract as `writeRadiusDeclaredChatDefaults`; the unchanged-write no-op is
- * what keeps the router's broadcast + the file watcher from looping.
+ * Persist the permission policy shared by every runtime provider. Kept as a
+ * dedicated entry point for the Settings router even though it writes the
+ * scalar `[chat] permissions` field alongside the other chat defaults.
  */
-export function writeRadiusAgentPermissions(
-  provider: string,
-  setting: AgentPermissionSetting,
-): void {
-  const filePath = radiusSettingsTomlPath()
-  let source = ''
-  try {
-    if (existsSync(filePath)) source = readFileSync(filePath, 'utf8')
-  } catch {
-    source = ''
-  }
-
-  const next = upsertSectionKey(
-    source,
-    agentSectionHeader(provider),
-    `permissions = ${JSON.stringify(setting)}`,
-    (key) => key === 'permissions',
-  )
-
-  if (next === source) return
-  writeUtf8Atomic(filePath, next.endsWith('\n') ? next : `${next}\n`)
+export function writeRadiusChatPermissions(setting: AgentPermissionSetting): void {
+  writeRadiusDeclaredChatDefaults({ permissions: setting })
 }
 
 /**

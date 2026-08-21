@@ -14,7 +14,10 @@ import { scheduleCoalesced } from '../lib/coalesced-schedule'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { debugHarnessSelection, warnHarnessSelection } from '../debug/harness-selection-debug-log'
 import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-providers'
-import { resolveBrowserShellRuntimeSelection } from '../runtime/browser-shell-runtime-selection'
+import {
+  resolveBrowserShellRuntimeSelection,
+  runtimeSelectionForProviderExecution,
+} from '../runtime/browser-shell-runtime-selection'
 import { resolveChatRequestActiveTurnIndex } from './chat-turn-index'
 
 interface AsyncChunkQueue<T> {
@@ -263,7 +266,9 @@ function contextWithRequestRuntime(
   request: ChatRequest<ChatMessage>,
   context: BrowserShellTransportContext,
 ): BrowserShellTransportContext {
-  const runtime = effectiveRuntimeForRequest(request, context)
+  const runtime = runtimeSelectionForProviderExecution(
+    effectiveRuntimeForRequest(request, context),
+  )
   if (runtime === context.runtime) return context
   return {
     ...context,

@@ -221,7 +221,7 @@ test('setRuntimeSelection keeps unpicked conversations partial so declared defau
     {
       kind: 'setRuntimeSelection',
       conversationId: 'c1',
-      patch: { permissionMode: 'ask', permissionModeByProvider: { 'claude-code': 'ask' } },
+      patch: { permissionMode: 'ask' },
     },
     deps,
   )

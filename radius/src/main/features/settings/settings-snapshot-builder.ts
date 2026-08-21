@@ -1097,7 +1097,7 @@ function harnessSetupStatus(
 }
 
 /**
- * Settings display order and labels for the per-provider permission popup;
+ * Settings display order and labels for the shared permission popup;
  * mirrors the composer dropdown (permission-options.tsx) option order.
  */
 const AGENT_PERMISSION_MENU_ITEMS: ReadonlyArray<{ setting: AgentPermissionSetting; label: string }> = [
@@ -1108,7 +1108,6 @@ const AGENT_PERMISSION_MENU_ITEMS: ReadonlyArray<{ setting: AgentPermissionSetti
 ]
 
 function buildNativePermissionsControl(
-  provider: BrowserShellRuntimeProvider,
   declared: AgentPermissionSetting | undefined,
 ): NativeSettingsChatPermissionsControlSnapshot {
   const value = declared ?? 'auto'
@@ -1122,7 +1121,7 @@ function buildNativePermissionsControl(
       id: setting,
       label,
       selected: setting === value,
-      actionPayload: { type: 'set-agent-permissions' as const, provider, permissions: setting },
+      actionPayload: { type: 'set-default-agent-permissions' as const, permissions: setting },
     })),
   }
 }
@@ -1150,7 +1149,7 @@ function buildNativeChatPane(options: {
   credentialAuth: HarnessLaneCredentialSetupSnapshots
   harnessAuth: HarnessExtensionAuthSnapshots
   preferences: Pick<NativeSettingsPreferences, 'agentHarnessActiveSetupLanes'>
-  agentPermissions?: Record<string, AgentPermissionSetting>
+  permissions?: AgentPermissionSetting
   agentNetworkAccess?: Record<string, boolean>
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
@@ -1169,10 +1168,7 @@ function buildNativeChatPane(options: {
       activeLane?.id,
     )
     const permissionsControl = config.permissionsConfigurable && config.runtimeProvider
-      ? buildNativePermissionsControl(
-          config.runtimeProvider,
-          options.agentPermissions?.[config.runtimeProvider],
-        )
+      ? buildNativePermissionsControl(options.permissions)
       : undefined
     const networkAccessControl = config.networkAccessConfigurable && config.runtimeProvider
       ? buildNativeNetworkAccessControl(
@@ -1424,7 +1420,7 @@ export async function buildNativeSettingsSnapshot(
             credentialAuth: harnessCredentialAuth,
             harnessAuth: harnessExtensionAuth,
             preferences,
-            agentPermissions: declaredChatDefaults?.agentPermissions,
+            permissions: declaredChatDefaults?.permissions,
             agentNetworkAccess: declaredChatDefaults?.agentNetworkAccess,
           }),
           rows: [],

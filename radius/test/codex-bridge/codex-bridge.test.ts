@@ -1546,7 +1546,7 @@ test('codex native config isolates OAuth and API-key homes from explicit CLI con
   assert.equal(cli.env.CODEX_HOME, globalHome)
 })
 
-test('codex runtime extension sends model overrides without provider config', () => {
+test('codex runtime extension sends model overrides with sandbox config but without provider config', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     request: {
@@ -1583,7 +1583,13 @@ test('codex runtime extension sends model overrides without provider config', ()
   assert.equal(config.thread.model, 'gpt-5.1-codex')
   assert.equal(config.turn.model, 'gpt-5.1-codex')
   assert.equal('modelProvider' in config.thread, false)
-  assert.equal('config' in config.thread, false)
+  assert.deepEqual(config.thread.config, {
+    sandbox_mode: 'workspace-write',
+    sandbox_workspace_write: {
+      writable_roots: ['/tmp/project'],
+      network_access: true,
+    },
+  })
   assert.equal(config.thread.cwd, '/tmp/project')
   assert.equal(config.thread.approvalPolicy, 'on-request')
   assert.equal(config.thread.approvalsReviewer, 'user')
@@ -1751,7 +1757,7 @@ test('codex turn input materializes pasted text attachments into readable scoped
   }
 })
 
-test('codex runtime extension sends the default harness model without provider config', () => {
+test('codex runtime extension sends the default harness model with sandbox config only', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     request: {
@@ -1788,7 +1794,13 @@ test('codex runtime extension sends the default harness model without provider c
   assert.equal(config.thread.model, 'gpt-5.5')
   assert.equal(config.turn.model, 'gpt-5.5')
   assert.equal('modelProvider' in config.thread, false)
-  assert.equal('config' in config.thread, false)
+  assert.deepEqual(config.thread.config, {
+    sandbox_mode: 'workspace-write',
+    sandbox_workspace_write: {
+      writable_roots: ['/tmp/project'],
+      network_access: true,
+    },
+  })
   assert.equal(config.turn.effort, 'medium')
 })
 

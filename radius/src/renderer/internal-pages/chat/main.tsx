@@ -85,7 +85,6 @@ import {
   useChatBackgroundTasks,
 } from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import {
-  permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
@@ -2057,7 +2056,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const nextRuntime = resolveBrowserShellRuntimeSelectionForModelSelection({
       runtime,
       selection,
-      declaredAgentPermissions: newtabGlobalSnapshot.agentPermissions,
     })
 
     if (
@@ -2078,7 +2076,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
 
     return nextRuntime
-  }, [newtabGlobalSnapshot.agentPermissions, resolvedChatId, runtime])
+  }, [resolvedChatId, runtime])
 
   const submitContent = React.useCallback(async (
     content: ChatInputEditorContent,
@@ -2898,17 +2896,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       credentialSource: selection?.credentialSource,
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
       speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
-      // Provider switches use the chat's remembered pick for the new provider,
-      // else that provider's declared settings default.
-      permissionMode: permissionModeForProviderSwitch(
-        nextProvider,
-        {
-          provider: runtime.provider,
-          permissionMode: runtime.permissionMode,
-          permissionModeByProvider: runtime.permissionModeByProvider,
-        },
-        newtabGlobalSnapshot.agentPermissions,
-      ),
     }
     debugHarnessSelection('internal-chat:model-selected', {
       chatId: resolvedChatId,
@@ -2929,13 +2916,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     })
   }, [
     applyOptimisticRuntimePatch,
-    newtabGlobalSnapshot.agentPermissions,
     postChatCommand,
     resolvedChatId,
     runtime.intelligenceLevel,
     runtime.model,
-    runtime.permissionMode,
-    runtime.permissionModeByProvider,
     runtime.provider,
     runtime.speed,
   ])
@@ -2976,15 +2960,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const handlePermissionModeChange = React.useCallback((nextPermissionMode: string) => {
     if (!isBrowserShellPermissionMode(nextPermissionMode)) return
-    const runtimePatch = {
-      permissionMode: nextPermissionMode,
-      // Remember the pick for the active provider so switching providers and
-      // back restores it (chat-local; declared settings seed unseen providers).
-      permissionModeByProvider: {
-        ...runtime.permissionModeByProvider,
-        [runtime.provider]: nextPermissionMode,
-      },
-    }
+    const runtimePatch = { permissionMode: nextPermissionMode }
     applyOptimisticRuntimePatch(runtimePatch, 'permissions')
     if (!resolvedChatId) return
     postChatCommand({
@@ -2992,13 +2968,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [
-    applyOptimisticRuntimePatch,
-    postChatCommand,
-    resolvedChatId,
-    runtime.permissionModeByProvider,
-    runtime.provider,
-  ])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId])
 
   const handleChatModeChange = React.useCallback((nextMode: string) => {
     if (nextMode !== 'agent' && nextMode !== 'plan') return

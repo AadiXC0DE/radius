@@ -65,6 +65,7 @@ export {
   resolveBrowserShellRuntimeSelectionForModelSelection,
   resolveInitialRuntimeSelection,
   resolveRuntimeSelectionForConversation,
+  runtimeSelectionForProviderExecution,
   type BrowserShellRuntimeSelectionPatch,
 } from './browser-shell-runtime-selection'
 

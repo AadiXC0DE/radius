@@ -129,7 +129,6 @@ import {
 } from '@shared/pi/codex-models'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import {
-  permissionModeForProviderSwitch,
   resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
@@ -1619,7 +1618,6 @@ function ShellChatComposerControllerHost({
   const hostActions = useChatHostActions()
   const settingsPreferencesSnapshot = useSettingsPreferencesSnapshot()
   const declaredChatDefaults = settingsPreferencesSnapshot.declaredChatDefaults
-  const declaredAgentPermissions = declaredChatDefaults?.agentPermissions
   const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
   const defaultChatModel = React.useMemo(
     () => resolveInitialRuntimeSelection(declaredChatDefaults).model,
@@ -1705,28 +1703,14 @@ function ShellChatComposerControllerHost({
         credentialSource: selection?.credentialSource,
         intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
         speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
-        // Provider switches use the chat's remembered pick for the new
-        // provider, else that provider's declared settings default.
-        permissionMode: permissionModeForProviderSwitch(
-          nextProvider,
-          {
-            provider: runtime.provider,
-            permissionMode: runtime.permissionMode,
-            permissionModeByProvider: runtime.permissionModeByProvider,
-          },
-          declaredAgentPermissions,
-        ),
       })
     },
     [
       activeConversation.conversation.id,
-      declaredAgentPermissions,
       hostActions,
       surfaceId,
       runtime.intelligenceLevel,
       runtime.model,
-      runtime.permissionMode,
-      runtime.permissionModeByProvider,
       runtime.provider,
       runtime.speed,
     ],
@@ -1788,19 +1772,11 @@ function ShellChatComposerControllerHost({
       if (!isBrowserShellPermissionMode(nextPermissionMode)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
         permissionMode: nextPermissionMode,
-        // Remember the pick for the active provider so switching providers and
-        // back restores it (chat-local; declared settings seed unseen providers).
-        permissionModeByProvider: {
-          ...runtime.permissionModeByProvider,
-          [runtime.provider]: nextPermissionMode,
-        },
       })
     },
     [
       activeConversation.conversation.id,
       hostActions,
-      runtime.permissionModeByProvider,
-      runtime.provider,
     ],
   )
 
