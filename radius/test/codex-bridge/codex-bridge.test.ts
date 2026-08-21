@@ -1842,7 +1842,7 @@ test('codex runtime extension falls back to the default app-server model for tur
   assert.equal(config.turn.model, 'gpt-5.5')
 })
 
-test('codex runtime extension maps approval controls and explicitly exits native plan mode', () => {
+test('codex runtime extension maps auto-approve to native auto-review', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     nativeConfig: {
@@ -1884,7 +1884,8 @@ test('codex runtime extension maps approval controls and explicitly exits native
   assert.equal(config.turn.model, 'gpt-5.5')
   assert.equal('modelProvider' in config.thread, false)
   assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
-  assert.equal(config.thread.approvalPolicy, 'never')
+  assert.equal(config.thread.approvalPolicy, 'on-request')
+  assert.equal(config.thread.approvalsReviewer, 'auto_review')
   // Radius defaults Codex network access on while keeping a workspace sandbox.
   assert.equal(config.thread.sandbox, 'workspace-write')
   assert.deepEqual(config.thread.config, {
@@ -1897,6 +1898,8 @@ test('codex runtime extension maps approval controls and explicitly exits native
   assert.equal('modelProvider' in config.turn, false)
   assert.equal('serviceTier' in config.turn, false)
   assert.equal(config.turn.effort, 'xhigh')
+  assert.equal(config.turn.approvalPolicy, 'on-request')
+  assert.equal(config.turn.approvalsReviewer, 'auto_review')
   assert.equal('sandbox' in config.turn, false)
   assert.deepEqual(config.turn.sandboxPolicy, {
     type: 'workspaceWrite',
@@ -1952,8 +1955,10 @@ test('codex runtime extension maps bypass to never + danger-full-access', () => 
   })
 
   assert.equal(config.thread.approvalPolicy, 'never')
+  assert.equal(config.thread.approvalsReviewer, 'user')
   assert.equal(config.thread.sandbox, 'danger-full-access')
   assert.equal(config.turn.approvalPolicy, 'never')
+  assert.equal(config.turn.approvalsReviewer, 'user')
   assert.equal('sandbox' in config.turn, false)
   assert.deepEqual(config.turn.sandboxPolicy, { type: 'dangerFullAccess' })
 })
@@ -2109,7 +2114,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
             intelligenceLevel: 'medium',
             speed: 'standard',
             agentExecutionMode: 'project',
-            permissionMode: 'ask',
+            permissionMode: 'auto-approve',
           },
           openBrowserTabs: [],
         },
@@ -2168,6 +2173,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.equal(threadStart.model, 'gpt-5.1-codex')
     assert.equal('modelProvider' in threadStart, false)
     assert.equal(threadStart.approvalPolicy, 'on-request')
+    assert.equal(threadStart.approvalsReviewer, 'auto_review')
     assert.equal(threadStart.sandbox, 'workspace-write')
     assert.deepEqual(threadStart.config, {
       sandbox_mode: 'workspace-write',
@@ -2178,6 +2184,8 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     })
     assert.equal(turnStart.model, 'gpt-5.1-codex')
     assert.equal(turnStart.effort, 'medium')
+    assert.equal(turnStart.approvalPolicy, 'on-request')
+    assert.equal(turnStart.approvalsReviewer, 'auto_review')
     assert.deepEqual(turnStart.sandboxPolicy, {
       type: 'workspaceWrite',
       writableRoots: [dir],

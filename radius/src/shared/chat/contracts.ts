@@ -111,7 +111,8 @@ export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 /**
  * Coarse permission policy chosen by the user for the conversation.
  *
- * - `auto-approve`: every tool runs without asking.
+ * - `auto-approve`: approval requests are handled automatically when the
+ *   underlying harness supports it (for example, Codex native auto-review).
  * - `ask`: every write/exec tool that the underlying agent gates is
  *   surfaced to the renderer and waits for an explicit allow/deny.
  * - `default`: the Pi harness chooses its default permission behavior.
