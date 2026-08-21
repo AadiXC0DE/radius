@@ -1069,6 +1069,67 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   return y;
 }
 
+// Codex network access is intentionally separate from approval policy: the
+// permissions popup controls when Radius asks, while this checkbox controls the
+// sandbox capability sent to Codex app-server for new sessions.
+- (CGFloat)chatNetworkAccessControlHeightForAgent:(NSDictionary*)agent {
+  NSDictionary* control = NativeDictionary(DictionaryValue(agent, @"networkAccessControl"));
+  if (!control) return 0.0;
+
+  NSString* description = NativeString(DictionaryValue(control, @"description"), @"");
+  CGFloat height = 6.0 + 30.0 + 2.0;
+  if (description.length > 0) height += 36.0;
+  return height;
+}
+
+- (CGFloat)addChatNetworkAccessControlForAgent:(NSDictionary*)agent
+                                       startY:(CGFloat)y
+                                        width:(CGFloat)width
+                                     document:(NSView*)document {
+  NSDictionary* control = NativeDictionary(DictionaryValue(agent, @"networkAccessControl"));
+  if (!control) return y;
+
+  NSString* label = NativeString(DictionaryValue(control, @"label"), @"Network access");
+  NSString* description = NativeString(DictionaryValue(control, @"description"), @"");
+  NSDictionary* actionPayload = ActionPayloadForRow(control);
+  id enabledValue = DictionaryValue(control, @"enabled");
+  BOOL enabled = [enabledValue respondsToSelector:@selector(boolValue)] && [enabledValue boolValue];
+
+  y += 6.0;
+  const CGFloat controlRowHeight = 30.0;
+  const CGFloat labelHeight = 18.0;
+  CGFloat labelY = y + floor((controlRowHeight - labelHeight) / 2.0);
+  NSTextField* labelField = [self makeChatLabel:label
+                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
+                                          color:[NSColor labelColor]
+                                          frame:NSMakeRect(0.0, labelY, MAX(0.0, width - 30.0), labelHeight)];
+  [document addSubview:labelField];
+
+  NSButton* checkbox = [NSButton checkboxWithTitle:@""
+                                             target:self
+                                             action:@selector(performNativeCheckboxAction:)];
+  checkbox.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+  checkbox.enabled = actionPayload != nil;
+  objc_setAssociatedObject(checkbox, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  checkbox.frame = NSMakeRect(MAX(0.0, width - 20.0), y + 6.0, 20.0, 18.0);
+  [document addSubview:checkbox];
+  y += controlRowHeight + 2.0;
+
+  if (description.length > 0) {
+    NSTextField* descriptionField = [self makeChatLabel:description
+                                                   font:[NSFont systemFontOfSize:12]
+                                                  color:[NSColor secondaryLabelColor]
+                                                  frame:NSMakeRect(0.0, y, width, 30.0)];
+    descriptionField.lineBreakMode = NSLineBreakByWordWrapping;
+    descriptionField.maximumNumberOfLines = 2;
+    descriptionField.cell.wraps = YES;
+    [document addSubview:descriptionField];
+    y += 36.0;
+  }
+
+  return y;
+}
+
 - (void)addChatDetailForAgent:(NSDictionary*)agent
                       atFrame:(NSRect)frame
                     container:(NSView*)container {
@@ -1108,15 +1169,28 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   BOOL hasAdvancedSetupAction = [self chatAdvancedSetupHasAction:advancedSetup];
   CGFloat advancedSetupY = hasAdvancedSetupAction ? detailScrollHeight - 42.0 : detailScrollHeight;
   CGFloat permissionsHeight = [self chatPermissionsControlHeightForAgent:agent];
+  CGFloat networkAccessHeight = [self chatNetworkAccessControlHeightForAgent:agent];
+  CGFloat controlsGap = permissionsHeight > 0.0 && networkAccessHeight > 0.0 ? 8.0 : 0.0;
+  CGFloat controlsHeight = permissionsHeight + controlsGap + networkAccessHeight;
+  if (controlsHeight > 0.0) {
+    CGFloat bottomAlignedControlsY = hasAdvancedSetupAction
+      ? advancedSetupY - controlsHeight - 8.0
+      : detailScrollHeight - controlsHeight;
+    CGFloat controlsY = MAX(y, bottomAlignedControlsY);
+    y = controlsY;
+  }
   if (permissionsHeight > 0.0) {
-    CGFloat bottomAlignedPermissionsY = hasAdvancedSetupAction
-      ? advancedSetupY - permissionsHeight - 8.0
-      : detailScrollHeight - permissionsHeight;
-    CGFloat permissionsY = MAX(y, bottomAlignedPermissionsY);
     y = [self addChatPermissionsControlForAgent:agent
-                                         startY:permissionsY
+                                         startY:y
                                           width:frame.size.width
                                        document:detailDocument];
+  }
+  if (networkAccessHeight > 0.0) {
+    if (permissionsHeight > 0.0) y += controlsGap;
+    y = [self addChatNetworkAccessControlForAgent:agent
+                                          startY:y
+                                           width:frame.size.width
+                                        document:detailDocument];
   }
   if (hasAdvancedSetupAction) {
     advancedSetupY = MAX(y + 6.0, advancedSetupY);

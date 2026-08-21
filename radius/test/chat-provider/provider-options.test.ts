@@ -255,11 +255,16 @@ test('settings preferences store validates declared agent permissions', () => {
         'claude-code': 'full',
         'codex-bridge': 'yolo',
       },
+      agentNetworkAccess: {
+        'codex-bridge': false,
+        'claude-code': 'yes',
+      },
     },
   })
   assert.deepEqual(snapshot.declaredChatDefaults, {
     model: 'claude-code/fable-5',
     agentPermissions: { 'claude-code': 'full' },
+    agentNetworkAccess: { 'codex-bridge': false },
   })
 })
 

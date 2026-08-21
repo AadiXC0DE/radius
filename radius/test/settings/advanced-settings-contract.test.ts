@@ -656,7 +656,11 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /chatPermissionsControlHeightForAgent:[\s\S]*CGFloat height = 6\.0 \+ 30\.0 \+ 2\.0[\s\S]*bottomAlignedPermissionsY = hasAdvancedSetupAction[\s\S]*advancedSetupY - permissionsHeight - 8\.0/,
+    /chatPermissionsControlHeightForAgent:[\s\S]*chatNetworkAccessControlHeightForAgent:[\s\S]*controlsHeight = permissionsHeight \+ controlsGap \+ networkAccessHeight[\s\S]*bottomAlignedControlsY = hasAdvancedSetupAction/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatNetworkAccessControlForAgent:[\s\S]*@"Network access"[\s\S]*checkboxWithTitle:@""[\s\S]*performNativeCheckboxAction:/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -717,6 +721,18 @@ test('native chat harness detail shows connection choices and advanced setup onl
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
     /advancedSetupActionId = "codex\.openActiveConfig"/,
+  )
+  assert.match(
+    CODEX_HARNESS_CONFIG_SOURCE,
+    /networkAccessConfigurable = true/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /function buildNativeNetworkAccessControl\([\s\S]*const enabled = declared \?\? CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS[\s\S]*type: 'set-agent-network-access'/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'set-agent-network-access':[\s\S]*writeRadiusAgentNetworkAccess\(action\.provider, action\.enabled\)/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,

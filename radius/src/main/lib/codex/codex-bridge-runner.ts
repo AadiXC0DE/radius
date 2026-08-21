@@ -23,7 +23,10 @@ import type {
   RadiusAgentHostBrowserHarnessRpcConfig,
   RadiusAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
-import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
+import {
+  CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS,
+  codexModelFromRuntimeModel,
+} from '@shared/codex/codex-bridge-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
 import {
   buildAttachedFilesPromptBlock,
@@ -46,6 +49,7 @@ import {
   QUESTION_PROMPT_DECISIONS,
 } from '@main/lib/agent-runtime/user-questions.ts'
 import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
+import { readRadiusDeclaredChatDefaults } from '@main/features/settings/radius-settings-toml.ts'
 import { getCodexBridgeThreadStore } from './thread-map.ts'
 import {
   CodexAppServerClient,
@@ -70,6 +74,11 @@ export interface CodexBridgeChatSink {
   updateConversationTitle?(update: RuntimeAgentConversationTitleUpdate): void
   end(payload: BrowserShellChatEndPayload): void
   authFallback(message: string): void
+}
+
+function radiusCodexNetworkAccessEnabled(): boolean {
+  return readRadiusDeclaredChatDefaults()?.agentNetworkAccess?.['codex-bridge']
+    ?? CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS
 }
 
 interface RunOptions {
@@ -684,6 +693,7 @@ async function ensureCodexThread(args: {
     cwd: args.cwd,
     nativeConfig: args.nativeConfig,
     extraWorkspaceRoots: args.extraWorkspaceRoots,
+    networkAccess: radiusCodexNetworkAccessEnabled(),
   }).thread
   const existingThreadId = store.getCodexThreadId(args.request.conversationId)
   if (existingThreadId) {
@@ -928,6 +938,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       cwd,
       nativeConfig,
       extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
+      networkAccess: radiusCodexNetworkAccessEnabled(),
     })
     const response = await client.request<CodexTurnResponse>('turn/start', {
       threadId: active.threadId,

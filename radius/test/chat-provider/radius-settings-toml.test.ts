@@ -8,6 +8,7 @@ import {
   parseRadiusDeclaredChatDefaults,
   upsertChatSectionKey,
   writeRadiusDeclaredChatDefaults,
+  writeRadiusAgentNetworkAccess,
   writeRadiusAgentPermissions,
   readRadiusDeclaredChatDefaults,
 } from '../../src/main/features/settings/radius-settings-toml.ts'
@@ -143,6 +144,22 @@ test('drops invalid permission values and unknown [agents.*] keys', () => {
   )
 })
 
+test('parses per-provider network access and drops invalid values', () => {
+  assert.deepEqual(
+    parseRadiusDeclaredChatDefaults([
+      '[agents.codex-bridge]',
+      'network_access = true',
+      '[agents.claude-code]',
+      'network_access = false',
+    ].join('\n')),
+    { agentNetworkAccess: { 'codex-bridge': true, 'claude-code': false } },
+  )
+  assert.equal(
+    parseRadiusDeclaredChatDefaults('[agents.codex-bridge]\nnetwork_access = sometimes'),
+    null,
+  )
+})
+
 test('writeRadiusAgentPermissions round-trips, upserts in place, and preserves [chat]', () => {
   const previousHome = process.env.RADIUS_HOME
   const home = mkdtempSync(join(tmpdir(), 'radius-settings-toml-'))
@@ -169,6 +186,33 @@ test('writeRadiusAgentPermissions round-trips, upserts in place, and preserves [
     // Unchanged write is a no-op (mtime-independent check via content equality).
     writeRadiusAgentPermissions('claude-code', 'bypass')
     assert.equal(readFileSync(join(home, 'settings.toml'), 'utf8'), contents)
+  } finally {
+    if (previousHome === undefined) delete process.env.RADIUS_HOME
+    else process.env.RADIUS_HOME = previousHome
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('writeRadiusAgentNetworkAccess round-trips and preserves agent permissions', () => {
+  const previousHome = process.env.RADIUS_HOME
+  const home = mkdtempSync(join(tmpdir(), 'radius-settings-toml-'))
+  process.env.RADIUS_HOME = home
+  try {
+    writeRadiusAgentPermissions('codex-bridge', 'full')
+    writeRadiusAgentNetworkAccess('codex-bridge', false)
+    assert.deepEqual(readRadiusDeclaredChatDefaults(), {
+      agentPermissions: { 'codex-bridge': 'full' },
+      agentNetworkAccess: { 'codex-bridge': false },
+    })
+
+    writeRadiusAgentNetworkAccess('codex-bridge', true)
+    assert.deepEqual(readRadiusDeclaredChatDefaults(), {
+      agentPermissions: { 'codex-bridge': 'full' },
+      agentNetworkAccess: { 'codex-bridge': true },
+    })
+    const contents = readFileSync(join(home, 'settings.toml'), 'utf8')
+    assert.equal(contents.match(/network_access =/g)?.length, 1)
+    assert.equal(contents.match(/\[agents\.codex-bridge\]/g)?.length, 1)
   } finally {
     if (previousHome === undefined) delete process.env.RADIUS_HOME
     else process.env.RADIUS_HOME = previousHome

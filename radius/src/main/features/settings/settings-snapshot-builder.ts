@@ -9,6 +9,7 @@ import {
   type NativeSettingsAction,
   type NativeSettingsChatAdvancedSetupSnapshot,
   type NativeSettingsChatAgentSnapshot,
+  type NativeSettingsChatNetworkAccessControlSnapshot,
   type NativeSettingsChatPaneSnapshot,
   type NativeSettingsChatPermissionsControlSnapshot,
   type NativeSettingsChatSetupLaneSnapshot,
@@ -33,6 +34,7 @@ import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/pal
 import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
 import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
 import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime'
+import { CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS } from '@shared/codex/codex-bridge-runtime'
 import {
   DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS,
   intelligenceLabelForLevel,
@@ -1125,6 +1127,23 @@ function buildNativePermissionsControl(
   }
 }
 
+function buildNativeNetworkAccessControl(
+  provider: BrowserShellRuntimeProvider,
+  declared: boolean | undefined,
+): NativeSettingsChatNetworkAccessControlSnapshot {
+  const enabled = declared ?? CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS
+  return {
+    label: 'Network access',
+    description: 'Allow sandboxed Codex sessions to make network requests. Applies on the next turn.',
+    enabled,
+    actionPayload: {
+      type: 'set-agent-network-access',
+      provider,
+      enabled: !enabled,
+    },
+  }
+}
+
 function buildNativeChatPane(options: {
   harnessSettingsConfigs: readonly AgentHarnessSettingsConfig[]
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
@@ -1132,6 +1151,7 @@ function buildNativeChatPane(options: {
   harnessAuth: HarnessExtensionAuthSnapshots
   preferences: Pick<NativeSettingsPreferences, 'agentHarnessActiveSetupLanes'>
   agentPermissions?: Record<string, AgentPermissionSetting>
+  agentNetworkAccess?: Record<string, boolean>
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
     const laneSnapshots = config.setupLanes.map((lane) => (
@@ -1154,6 +1174,12 @@ function buildNativeChatPane(options: {
           options.agentPermissions?.[config.runtimeProvider],
         )
       : undefined
+    const networkAccessControl = config.networkAccessConfigurable && config.runtimeProvider
+      ? buildNativeNetworkAccessControl(
+          config.runtimeProvider,
+          options.agentNetworkAccess?.[config.runtimeProvider],
+        )
+      : undefined
     return {
       id: config.id,
       label: config.label,
@@ -1169,6 +1195,7 @@ function buildNativeChatPane(options: {
       ...(activeLane ? { activeSetupLaneId: activeLane.id } : {}),
       ...(advancedSetup ? { advancedSetup } : {}),
       ...(permissionsControl ? { permissionsControl } : {}),
+      ...(networkAccessControl ? { networkAccessControl } : {}),
       credentialSource: activeLane?.credentialSource ?? 'none',
       credentialType: activeLane?.credentialType ?? 'none',
       setupStatus: status,
@@ -1398,6 +1425,7 @@ export async function buildNativeSettingsSnapshot(
             harnessAuth: harnessExtensionAuth,
             preferences,
             agentPermissions: declaredChatDefaults?.agentPermissions,
+            agentNetworkAccess: declaredChatDefaults?.agentNetworkAccess,
           }),
           rows: [],
         }

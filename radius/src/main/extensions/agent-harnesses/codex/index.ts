@@ -4,6 +4,7 @@ import type {
 } from '@shared/chat/contracts'
 import {
   CODEX_BRIDGE_DEFAULT_MODEL_ID,
+  CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS,
   codexModelFromRuntimeModel,
   codexReasoningEffortFromIntelligenceLevel,
   codexServiceTierFromSpeed,
@@ -249,6 +250,8 @@ export function createCodexRuntimeConfiguration(args: {
   cwd: string
   nativeConfig?: Pick<CodexBridgeResolvedNativeConfig, 'credentialSource'>
   extraWorkspaceRoots?: readonly string[]
+  /** Radius-owned Codex network preference. Defaults to enabled when absent. */
+  networkAccess?: boolean
 }): CodexRuntimeConfiguration {
   const { request, cwd } = args
   const approvalPolicy = permissionModeToApprovalPolicy(request.context.runtime.permissionMode)
@@ -260,22 +263,43 @@ export function createCodexRuntimeConfiguration(args: {
   const effort = codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
   const collaborationMode = collaborationModeForRequest(request, { model, effort })
   const serviceTier = codexServiceTierFromSpeed(request.context.runtime.speed)
+  const bypass = request.context.runtime.permissionMode === 'bypass'
+  const networkAccess = args.networkAccess ?? CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS
+  const sandbox = bypass ? 'danger-full-access' : 'workspace-write'
   const shared = {
     cwd,
     runtimeWorkspaceRoots: workspaceRoots,
     approvalsReviewer: 'user',
     ...(approvalPolicy ? { approvalPolicy } : {}),
-    // Bypass drops the app-server sandbox too, not just approvals.
-    ...(request.context.runtime.permissionMode === 'bypass'
-      ? { sandbox: 'danger-full-access' }
-      : {}),
   }
+  const sandboxPolicy = bypass
+    ? { type: 'dangerFullAccess' }
+    : {
+        type: 'workspaceWrite',
+        writableRoots: workspaceRoots,
+        networkAccess,
+      }
 
   return {
     thread: {
       ...shared,
+      // Bypass drops the app-server sandbox. Sandboxed modes explicitly select
+      // workspace-write when the Radius network preference is enabled so Codex
+      // does not fall back to a managed read-only/no-network profile.
+      ...(sandbox ? { sandbox } : {}),
       serviceName: 'Radius Browser',
       developerInstructions: radiusCodexDeveloperInstructions(),
+      ...(!bypass
+        ? {
+            config: {
+              sandbox_mode: 'workspace-write',
+              sandbox_workspace_write: {
+                writable_roots: workspaceRoots,
+                network_access: networkAccess,
+              },
+            },
+          }
+        : {}),
       ...(model ? { model } : {}),
       ...(serviceTier ? { serviceTier } : {}),
     },
@@ -283,6 +307,7 @@ export function createCodexRuntimeConfiguration(args: {
       ...shared,
       model,
       collaborationMode,
+      sandboxPolicy,
       ...(effort ? { effort } : {}),
     },
   }

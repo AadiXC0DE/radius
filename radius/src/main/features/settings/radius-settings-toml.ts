@@ -24,6 +24,7 @@ import {
  *
  *   [agents.claude-code]
  *   permissions = "auto"   # manual | auto | full | bypass
+ *   network_access = true
  *
  * Parsing is deliberately forgiving: unknown sections/keys are ignored and a
  * malformed file yields `null` rather than an error, because a typo in a
@@ -38,6 +39,8 @@ export type RadiusDeclaredChatDefaults = {
   speed?: string
   /** Per-runtime-provider permission policy from `[agents.<provider>]`. */
   agentPermissions?: Record<string, AgentPermissionSetting>
+  /** Per-runtime-provider network access from `[agents.<provider>]`. */
+  agentNetworkAccess?: Record<string, boolean>
 }
 
 const SETTINGS_TOML_FILE = 'settings.toml'
@@ -71,7 +74,7 @@ function parseScalar(raw: string): string | undefined {
   return trimmed
 }
 
-/** The scalar `[chat]` fields; `agentPermissions` lives in `[agents.*]` sections. */
+/** The scalar `[chat]` fields; per-agent settings live in `[agents.*]` sections. */
 type ChatDefaultField = 'model' | 'intelligenceLevel' | 'speed'
 
 const CHAT_DEFAULT_KEYS: Record<string, ChatDefaultField> = {
@@ -127,10 +130,17 @@ export function parseRadiusDeclaredChatDefaults(toml: string): RadiusDeclaredCha
     if (section.kind === 'chat') {
       const field = CHAT_DEFAULT_KEYS[key]
       if (field) defaults[field] = value
-    } else if (key === 'permissions' && isAgentPermissionSetting(value)) {
-      defaults.agentPermissions = {
-        ...defaults.agentPermissions,
-        [section.provider]: value,
+    } else {
+      if (key === 'permissions' && isAgentPermissionSetting(value)) {
+        defaults.agentPermissions = {
+          ...defaults.agentPermissions,
+          [section.provider]: value,
+        }
+      } else if (key === 'network_access' && (value === 'true' || value === 'false')) {
+        defaults.agentNetworkAccess = {
+          ...defaults.agentNetworkAccess,
+          [section.provider]: value === 'true',
+        }
       }
     }
   }
@@ -252,6 +262,31 @@ export function writeRadiusAgentPermissions(
     agentSectionHeader(provider),
     `permissions = ${JSON.stringify(setting)}`,
     (key) => key === 'permissions',
+  )
+
+  if (next === source) return
+  writeUtf8Atomic(filePath, next.endsWith('\n') ? next : `${next}\n`)
+}
+
+/**
+ * Persist one provider's network-access preference into its `[agents.<provider>]`
+ * section. An absent declaration is interpreted by supporting harnesses as their
+ * product default; Codex defaults it to enabled.
+ */
+export function writeRadiusAgentNetworkAccess(provider: string, enabled: boolean): void {
+  const filePath = radiusSettingsTomlPath()
+  let source = ''
+  try {
+    if (existsSync(filePath)) source = readFileSync(filePath, 'utf8')
+  } catch {
+    source = ''
+  }
+
+  const next = upsertSectionKey(
+    source,
+    agentSectionHeader(provider),
+    `network_access = ${enabled ? 'true' : 'false'}`,
+    (key) => key === 'network_access',
   )
 
   if (next === source) return
