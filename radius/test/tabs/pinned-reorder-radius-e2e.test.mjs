@@ -218,7 +218,6 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([
       { scheme: 'radius', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
-      { scheme: 'radius', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
     ]),
     ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),

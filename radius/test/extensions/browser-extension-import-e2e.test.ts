@@ -145,11 +145,14 @@ app.whenReady().then(async () => {
     let stderr = ''
     let settled = false
     let timer: NodeJS.Timeout | null = null
-    const child = spawn(electronPath, [appDir], {
+    const electronArgs = [appDir]
+    if (process.platform === 'darwin') electronArgs.push('--use-mock-keychain')
+    const child = spawn(electronPath, electronArgs, {
       detached: true,
       env: {
         ...process.env,
         ELECTRON_ENABLE_LOGGING: '1',
+        ELECTRON_OS_CRYPT_APP_NAME: 'Radius Test',
         EXTENSION_PATHS: JSON.stringify(extensionPaths),
         USER_DATA_DIR: userDataDir,
       },
