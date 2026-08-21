@@ -68,6 +68,23 @@ static napi_value UpdateSettingsWindow(napi_env env, napi_callback_info info) {
   return BoolResult(env, updated);
 }
 
+static napi_value UpdateSettingsAppearance(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  NSString* appearanceJson = GetStringArgument(env, argv[0]);
+
+  __block BOOL updated = NO;
+  if ([NSThread isMainThread]) {
+    updated = [[PreferencesWindowController sharedController] updateAppearanceWithJson:appearanceJson];
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      updated = [[PreferencesWindowController sharedController] updateAppearanceWithJson:appearanceJson];
+    });
+  }
+  return BoolResult(env, updated);
+}
+
 static napi_value FocusSettingsWindow(napi_env env, napi_callback_info info) {
   __block BOOL focused = NO;
   if ([NSThread isMainThread]) {

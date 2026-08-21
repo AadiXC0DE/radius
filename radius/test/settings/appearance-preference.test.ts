@@ -39,17 +39,23 @@ test('renderer appearance wiring uses persisted settings and private root state'
   const hook = source('src/renderer/shared/hooks/use-appearance.ts')
   const app = source('src/renderer/app/App.tsx')
   const main = source('src/main/index.ts')
+  const controller = source('src/main/features/appearance/appearance-controller.ts')
+  const contracts = source('src/shared/appearance/contracts.ts')
   const profileFrameStyle = source('src/renderer/features/profiles/lib/profile-frame-style.ts')
   const styles = source('src/renderer/shared/styles/browser-shell.css')
 
   assert.match(hook, /getSettingsPreferences\(\)/)
   assert.match(hook, /onSettingsPreferencesUpdated/)
   assert.match(hook, /updateSettingsPreferences\(\{\s*themePreference: preference/s)
-  assert.match(hook, /root\.classList\.toggle\('dark', isDark\)/)
-  assert.match(hook, /root\.setAttribute\('data-theme', effectiveTheme\)/)
-  assert.match(hook, /root\.setAttribute\('data-theme-preference', themePreference\)/)
+  assert.match(hook, /parseAppearanceSnapshot\(preferences\?\.appearanceSnapshot\)/)
+  assert.match(hook, /root\.classList\.toggle\('dark', snapshot\.resolvedTheme === 'dark'\)/)
+  assert.match(hook, /root\.setAttribute\('data-theme', snapshot\.resolvedTheme\)/)
+  assert.match(hook, /root\.setAttribute\('data-theme-preference', snapshot\.preference\)/)
+  assert.match(hook, /data-theme-switching/)
+  assert.match(hook, /AppearanceContext\.Provider/)
 
-  assert.match(app, /import \{ useAppearance \} from '@renderer\/shared\/hooks\/use-appearance'/)
+  assert.match(app, /AppearanceProvider, useAppearance/)
+  assert.match(app, /<AppearanceProvider>/)
   assert.doesNotMatch(app, /function useDarkMode\(/)
   assert.match(app, /import \{ buildProfileFrameStyle \} from '@renderer\/features\/profiles\/lib\/profile-frame-style'/)
   assert.doesNotMatch(app, /const PROFILE_TINT_OPACITY_PCT/)
@@ -73,8 +79,15 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(app, /const \{ profiles, openProfileWindow, currentProfile \} = useProfiles\(\)/)
   assert.match(app, /forceTheme: privateBrowsing \? 'dark' : undefined/)
 
-  assert.match(main, /nativeTheme/)
-  assert.match(main, /nativeTheme\.themeSource = getNativeSettingsPreferences\(\)\.themePreference/)
+  assert.match(main, /initializeAppearanceController\(\)/)
+  assert.match(main, /onAppearanceSnapshotChanged/)
+  assert.match(controller, /nativeTheme\.themeSource = preference/)
+  assert.match(controller, /nativeTheme\.shouldUseDarkColors/)
+  assert.match(controller, /revision: \+\+revision/)
+  assert.match(controller, /nativeTheme\.on\('updated', handleNativeThemeUpdated\)/)
+  assert.match(contracts, /preference: ThemePreference/)
+  assert.match(contracts, /resolvedTheme: ResolvedTheme/)
+  assert.match(contracts, /revision: number/)
 })
 
 test('native settings expose an Account Appearance menu backed by themePreference without a General tab', () => {
@@ -82,7 +95,8 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
   const snapshot = source('src/main/features/settings/settings-snapshot-builder.ts')
   const router = source('src/main/features/settings/settings-router.ts')
   const account = source('native/macos-settings/src/controllers/render_account.inc.mm')
-  const actions = source('native/macos-settings/src/controllers/actions.inc.mm')
+  const lifecycle = source('native/macos-settings/src/controllers/lifecycle/snapshot_lifecycle.inc.mm')
+  const nativeBridge = source('src/main/features/settings/native-settings-bridge.ts')
   const types = source('src/shared/settings/types.ts')
 
   assert.match(registry, /\{ id: 'account', label: 'Account', icon: 'account' \}/)
@@ -95,18 +109,14 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
   assert.match(account, /settingsMenuIconImageForOption:option label:optionLabel/)
   assert.match(snapshot, /key: 'themePreference' as const/)
   assert.match(snapshot, /systemSymbol: 'circle\.lefthalf\.filled'/)
-  assert.match(
-    actions,
-    /applyThemePreferenceImmediatelyFromPayload:[\s\S]*nextSnapshot\[@"appearance"\] = preference;[\s\S]*\[self applyAppearanceFromSnapshot\];[\s\S]*\[self rebuildPaneContent\];/,
-  )
-  assert.match(
-    actions,
-    /settingsPopupSelectionChanged:[\s\S]*applyThemePreferenceImmediatelyFromPayload:[\s\S]*EmitActionPayload/,
-  )
-  assert.match(
-    router,
-    /action\.key === 'themePreference'[\s\S]*nativeTheme\.themeSource[\s\S]*action\.key === 'themePreference'[\s\S]*scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)/,
-  )
+  assert.match(router, /action\.key === 'themePreference'[\s\S]*setAppearancePreference\(action\.value\)/)
+  assert.match(nativeBridge, /updateAppearance: \(appearance: AppearanceSnapshot\) => boolean/)
+  assert.match(nativeBridge, /mod\.updateSettingsAppearance\(JSON\.stringify\(appearance\)\)/)
+  assert.match(lifecycle, /updateAppearanceWithJson:/)
+  assert.match(lifecycle, /DictionaryValue\(self\.snapshot, @"resolvedAppearance"\)/)
+  assert.match(lifecycle, /NSAppearanceNameDarkAqua/)
+  assert.match(lifecycle, /NSAppearanceNameAqua/)
+  assert.doesNotMatch(lifecycle, /self\.window\.appearance = nil/)
   assert.doesNotMatch(types, /\| 'general'/)
   assert.match(types, /export type ThemePreference = 'light' \| 'dark' \| 'system'/)
 })
@@ -325,7 +335,9 @@ test('internal pages receive theme and private profile state', () => {
   assert.match(profileBridge, /subscribeToNewtabReady/)
   assert.match(profileBridge, /profiles:updated/)
 
-  assert.match(theme, /applyInternalPageTheme/)
+  assert.match(theme, /applyInternalPageAppearance/)
+  assert.match(theme, /parseAppearanceSnapshot/)
+  assert.match(theme, /latestAppearanceRevision/)
   assert.match(theme, /applyInternalPagePrivateState/)
   assert.match(theme, /persistInternalPageAppearance/)
   assert.match(theme, /radius:internal-page:appearance:v1/)

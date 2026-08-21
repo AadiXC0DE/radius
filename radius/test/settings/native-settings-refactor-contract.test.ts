@@ -62,6 +62,7 @@ test('native settings N-API export surface stays aligned with the TypeScript bri
   const expectedExports = [
     'showSettingsWindow',
     'updateSettingsWindow',
+    'updateSettingsAppearance',
     'focusSettingsWindow',
     'closeSettingsWindow',
     'showProfileMenu',
@@ -89,7 +90,7 @@ test('native settings bridge surfaces stay in their owner slices', () => {
   const ownerSlices = new Map<string, RegExp[]>([
     [
       'native/macos-settings/src/bridge/napi/settings_window.inc.mm',
-      [/static napi_value ShowSettingsWindow/, /static napi_value UpdateSettingsWindow/, /static napi_value FocusSettingsWindow/, /static napi_value CloseSettingsWindow/],
+      [/static napi_value ShowSettingsWindow/, /static napi_value UpdateSettingsWindow/, /static napi_value UpdateSettingsAppearance/, /static napi_value FocusSettingsWindow/, /static napi_value CloseSettingsWindow/],
     ],
     ['native/macos-settings/src/menus/profile_menu_napi.inc.mm', [/static napi_value ShowProfileMenu/]],
     ['native/macos-settings/src/menus/site_menu_napi.inc.mm', [/static napi_value ShowSiteMenu/]],

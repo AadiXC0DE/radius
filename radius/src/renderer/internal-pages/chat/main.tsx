@@ -94,7 +94,7 @@ import { resolveResubmitAttachments } from './resubmit-attachments'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
   applyInternalPagePrivateState,
-  applyInternalPageTheme,
+  applyInternalPageAppearance,
   persistInternalPageAppearance,
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
@@ -946,8 +946,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
   const { info, post, bridge } = useContentViewPage(CHAT_PAGE, {
-    'theme:changed': ({ theme }) => {
-      applyInternalPageTheme(theme)
+    'theme:changed': (appearance) => {
+      applyInternalPageAppearance(appearance)
     },
     'profiles:updated': ({ colorHex, offTheRecord }) => {
       if (typeof colorHex === 'string' && colorHex.trim()) {

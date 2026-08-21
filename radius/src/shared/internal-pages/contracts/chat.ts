@@ -1,4 +1,5 @@
 import { channel, defineInternalPage } from '@shared/internal-pages/define'
+import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
@@ -370,7 +371,7 @@ export const CHAT_PAGE = defineInternalPage({
     'chat:snapshot': channel<ChatPageSnapshot>(),
     'chat:command-result': channel<ChatPageCommandResult>(),
     'chat:visibility-state': channel<ChatPageVisibilityStatePayload>(),
-    'theme:changed': channel<{ theme: 'light' | 'dark' }>(),
+    'theme:changed': channel<AppearanceSnapshot>(),
     'profiles:updated': channel<{
       profileId: string
       colorId: string

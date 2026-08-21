@@ -317,6 +317,7 @@ export type NativeSettingsSnapshot = {
   toolbarItems: NativeSettingsToolbarItemSnapshot[]
   panes: Record<SettingsSectionId, NativeSettingsPaneSnapshot>
   appearance?: 'light' | 'dark' | 'system'
+  resolvedAppearance?: 'light' | 'dark'
   metadata: {
     profileId?: string
     workspacePath?: string

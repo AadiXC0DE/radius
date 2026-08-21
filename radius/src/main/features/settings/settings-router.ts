@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
-import { app, BrowserWindow, dialog, nativeImage, nativeTheme, session, shell, type NativeImage, type Session } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, session, shell, type NativeImage, type Session } from 'electron'
 import chokidar from 'chokidar'
 
 import type {
@@ -12,6 +12,8 @@ import type {
 } from '@shared/settings/contracts'
 import { applyTrafficLightPositionForLayout } from '@main/windows/browser-window-options'
 import { createMacNativeSettingsBridge } from './native-settings-bridge'
+import type { AppearanceSnapshot } from '@shared/appearance/contracts'
+import { setAppearancePreference } from '@main/features/appearance/appearance-controller'
 
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
@@ -763,10 +765,14 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       scheduleMacPresenterRefresh()
       return
     case 'update-preference':
-      updateNativeSettingsPreferences({ [action.key]: action.value })
-      if (action.key === 'themePreference' && typeof action.value === 'string') {
-        nativeTheme.themeSource = action.value as 'system' | 'light' | 'dark'
+      if (
+        action.key === 'themePreference'
+        && (action.value === 'system' || action.value === 'light' || action.value === 'dark')
+      ) {
+        setAppearancePreference(action.value)
+        return
       }
+      updateNativeSettingsPreferences({ [action.key]: action.value })
       // The macOS traffic-light position is owned by AppKit, so the
       // renderer can't move it via CSS. The IPC handler in `main/
       // index.ts` re-applies the position when the renderer fires
@@ -784,16 +790,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       }
       profileSettingsHandlers?.onPreferencesChanged?.({ [action.key]: action.value })
       broadcastSettingsPreferences()
-      if (action.key === 'themePreference') {
-        // nativeTheme updates the browser windows immediately. Keep the
-        // native Settings window in lockstep by rebuilding from cached harness
-        // auth instead of blocking its appearance change on slow Codex and
-        // Claude auth probes. The presenter follows this cached snapshot with
-        // a fresh background probe.
-        scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
-      } else {
-        scheduleMacPresenterRefresh()
-      }
+      scheduleMacPresenterRefresh()
       return
     case 'connect-agent': {
       void connectNativeSettingsAgent(action.agent)
@@ -1084,6 +1081,10 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     default:
       return
   }
+}
+
+export function updateNativeSettingsAppearance(snapshot: AppearanceSnapshot): boolean {
+  return createMacNativeSettingsBridge().updateAppearance(snapshot)
 }
 
 function broadcastSettingsPreferences(): void {

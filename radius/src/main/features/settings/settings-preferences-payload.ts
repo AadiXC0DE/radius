@@ -6,6 +6,7 @@ import { agentHarnessModelCatalogsFromRuntimeCatalogs } from '@shared/agent-runt
 import { isFocusModeTabsOverlayEnabled } from './feature-gates'
 import { getNativeSettingsPreferences } from './settings-preferences-store'
 import { readRadiusDeclaredChatDefaults } from './radius-settings-toml'
+import { getAppearanceSnapshot } from '@main/features/appearance/appearance-controller'
 
 export function getSettingsPreferencesPayload(): Record<string, unknown> {
   const preferences = getNativeSettingsPreferences()
@@ -29,6 +30,7 @@ export function getSettingsPreferencesPayload(): Record<string, unknown> {
   })
   return {
     ...preferencesWithRuntimeModels,
+    appearanceSnapshot: getAppearanceSnapshot(),
     agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: agentHarnessModelCatalogsFromRuntimeCatalogs(agentHarnessRuntimeCatalogs),
     // Hand-declared new-chat identity from ~/.radius/settings.toml; validated

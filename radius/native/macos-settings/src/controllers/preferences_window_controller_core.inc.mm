@@ -51,6 +51,7 @@
 + (instancetype)sharedController;
 - (BOOL)showWithSnapshotJson:(NSString*)snapshotJson;
 - (BOOL)updateWithSnapshotJson:(NSString*)snapshotJson;
+- (BOOL)updateAppearanceWithJson:(NSString*)appearanceJson;
 - (BOOL)focus;
 - (BOOL)closeWindowController;
 - (BOOL)showDeviceCodeDialog:(NSString*)code url:(NSString*)url;

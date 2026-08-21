@@ -8,7 +8,7 @@ import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 import {
   applyInternalPagePrivateState,
-  applyInternalPageTheme,
+  applyInternalPageAppearance,
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
@@ -144,8 +144,8 @@ function TerminalPage() {
   }, [activeInstanceId, interruptTerminalInstance])
 
   const { post } = useContentViewPage(CHAT_PAGE, {
-    'theme:changed': ({ theme }) => {
-      applyInternalPageTheme(theme)
+    'theme:changed': (appearance) => {
+      applyInternalPageAppearance(appearance)
     },
     'profiles:updated': ({ offTheRecord }) => {
       applyInternalPagePrivateState(offTheRecord === true)

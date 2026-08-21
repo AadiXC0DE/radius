@@ -72,7 +72,7 @@ import {
   toRecentProjectWorkspaceOptions,
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
-import { applyInternalPageTheme } from '@renderer/lib/internal-pages/theme'
+import { applyInternalPageAppearance } from '@renderer/lib/internal-pages/theme'
 import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@renderer/shared/lib/drag-event-files'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
@@ -342,8 +342,8 @@ export default function NewTab() {
     })
   }, [])
   const { info, post } = useContentViewPage(CHAT_PAGE, {
-    'theme:changed': ({ theme }) => {
-      applyInternalPageTheme(theme)
+    'theme:changed': (appearance) => {
+      applyInternalPageAppearance(appearance)
     },
     'profiles:updated': ({ colorHex, offTheRecord }) => {
       handleNewtabAccentUpdate({ colorHex, offTheRecord })

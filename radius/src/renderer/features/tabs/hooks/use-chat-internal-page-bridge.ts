@@ -59,9 +59,13 @@ export function useChatInternalPageBridge({
 }) {
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const { effectiveTheme } = useAppearance({
+  const { appearanceSnapshot, effectiveTheme } = useAppearance({
     forceTheme: privateBrowsing ? 'dark' : undefined,
   })
+  const internalAppearanceSnapshot = React.useMemo(() => ({
+    ...appearanceSnapshot,
+    resolvedTheme: effectiveTheme,
+  }), [appearanceSnapshot, effectiveTheme])
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
     [currentProfile],
@@ -84,17 +88,17 @@ export function useChatInternalPageBridge({
   // connection (which lives in the webContents-keyed effect below).
   React.useEffect(() => {
     const wc = activeWebContents as AppearanceWebContents
-    postAppearanceStateToInternalPage(wc, effectiveTheme, profilePayload)
-  }, [activeWebContents, effectiveTheme, profilePayload])
+    postAppearanceStateToInternalPage(wc, internalAppearanceSnapshot, profilePayload)
+  }, [activeWebContents, internalAppearanceSnapshot, profilePayload])
 
   React.useEffect(() => {
     const unsubscribe = subscribeToNewtabReady(({ browserTabId }) => {
       const wc = activeWebContents as AppearanceWebContents
       if (!wc || wc.id !== browserTabId) return
-      postAppearanceStateToInternalPage(wc, effectiveTheme, profilePayload)
+      postAppearanceStateToInternalPage(wc, internalAppearanceSnapshot, profilePayload)
     })
     return unsubscribe
-  }, [activeWebContents, effectiveTheme, profilePayload])
+  }, [activeWebContents, internalAppearanceSnapshot, profilePayload])
 
   // Latest-ref the active tab and every volatile value/callback the bridge reads
   // at event time. The connection effect below is keyed ONLY on the webContents
@@ -126,7 +130,7 @@ export function useChatInternalPageBridge({
     pendingSeedImageAttachmentsByBrowserTabId: host.pendingSeedImageAttachmentsByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId: host.pendingSeedMentionContextsByBrowserTabId,
     conversationFaviconStatusById: host.conversationFaviconStatusById,
-    effectiveTheme,
+    appearanceSnapshot: internalAppearanceSnapshot,
     profilePayload,
     currentProfileId: currentProfile?.id ?? null,
     browserTabs,
