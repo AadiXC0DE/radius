@@ -73,10 +73,31 @@ function codexHomeModeForSetupLane(setupLaneId?: string): CodexHomeMode {
   return 'radius-chatgpt'
 }
 
-function permissionModeToApprovalPolicy(mode: BrowserShellPermissionMode | undefined): string | undefined {
-  if (mode === 'auto-approve' || mode === 'bypass') return 'never'
-  if (mode === 'ask') return 'on-request'
-  return undefined
+function codexApprovalConfigurationForPermissionMode(
+  mode: BrowserShellPermissionMode | undefined,
+): {
+  approvalPolicy?: 'on-request' | 'never'
+  approvalsReviewer: 'user' | 'auto_review'
+} {
+  if (mode === 'auto-approve') {
+    return {
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'auto_review',
+    }
+  }
+  if (mode === 'bypass') {
+    return {
+      approvalPolicy: 'never',
+      approvalsReviewer: 'user',
+    }
+  }
+  if (mode === 'ask') {
+    return {
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+    }
+  }
+  return { approvalsReviewer: 'user' }
 }
 
 function runtimeWorkspaceRoots(
@@ -254,7 +275,9 @@ export function createCodexRuntimeConfiguration(args: {
   networkAccess?: boolean
 }): CodexRuntimeConfiguration {
   const { request, cwd } = args
-  const approvalPolicy = permissionModeToApprovalPolicy(request.context.runtime.permissionMode)
+  const approvalConfiguration = codexApprovalConfigurationForPermissionMode(
+    request.context.runtime.permissionMode,
+  )
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd, args.extraWorkspaceRoots)
   const model = codexModelFromRuntimeModel(
     request.context.runtime.model,
@@ -269,8 +292,7 @@ export function createCodexRuntimeConfiguration(args: {
   const shared = {
     cwd,
     runtimeWorkspaceRoots: workspaceRoots,
-    approvalsReviewer: 'user',
-    ...(approvalPolicy ? { approvalPolicy } : {}),
+    ...approvalConfiguration,
   }
   const sandboxPolicy = bypass
     ? { type: 'dangerFullAccess' }
