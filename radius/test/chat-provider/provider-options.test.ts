@@ -254,11 +254,16 @@ test('settings preferences store validates the shared declared permission mode',
     radiusChatDefaults: {
       model: 'claude-code/fable-5',
       permissions: 'full',
+      agentNetworkAccess: {
+        'codex-bridge': false,
+        'claude-code': 'yes',
+      },
     },
   })
   assert.deepEqual(snapshot.declaredChatDefaults, {
     model: 'claude-code/fable-5',
     permissions: 'full',
+    agentNetworkAccess: { 'codex-bridge': false },
   })
 
   const invalid = settingsPreferencesSnapshotFromPreferences({

@@ -55,6 +55,8 @@ export type AgentHarnessSettingsConfig = {
   runtimeLabel?: string
   /** Whether this provider row exposes the shared permission-policy dropdown. */
   permissionsConfigurable?: boolean
+  /** Whether Settings offers a per-provider network-access checkbox. */
+  networkAccessConfigurable?: boolean
   defaultSetupLane?: string
   setupLanes: readonly AgentHarnessSettingsSetupLane[]
   advancedSetup?: AgentHarnessSettingsAdvancedSetup
@@ -347,6 +349,7 @@ export function parseAgentHarnessSettingsConfig(
       : {}),
     ...(optionalString(root.runtimeLabel) ? { runtimeLabel: optionalString(root.runtimeLabel) } : {}),
     ...(root.permissionsConfigurable === true ? { permissionsConfigurable: true } : {}),
+    ...(root.networkAccessConfigurable === true ? { networkAccessConfigurable: true } : {}),
     ...(defaultSetupLane ? { defaultSetupLane } : {}),
     ...(advancedSetup ? { advancedSetup } : {}),
     models: optionalStringArray(root.models),

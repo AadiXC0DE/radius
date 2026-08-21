@@ -1546,7 +1546,7 @@ test('codex native config isolates OAuth and API-key homes from explicit CLI con
   assert.equal(cli.env.CODEX_HOME, globalHome)
 })
 
-test('codex runtime extension sends model overrides without provider config', () => {
+test('codex runtime extension sends model overrides with sandbox config but without provider config', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     request: {
@@ -1583,7 +1583,13 @@ test('codex runtime extension sends model overrides without provider config', ()
   assert.equal(config.thread.model, 'gpt-5.1-codex')
   assert.equal(config.turn.model, 'gpt-5.1-codex')
   assert.equal('modelProvider' in config.thread, false)
-  assert.equal('config' in config.thread, false)
+  assert.deepEqual(config.thread.config, {
+    sandbox_mode: 'workspace-write',
+    sandbox_workspace_write: {
+      writable_roots: ['/tmp/project'],
+      network_access: true,
+    },
+  })
   assert.equal(config.thread.cwd, '/tmp/project')
   assert.equal(config.thread.approvalPolicy, 'on-request')
   assert.equal(config.thread.approvalsReviewer, 'user')
@@ -1751,7 +1757,7 @@ test('codex turn input materializes pasted text attachments into readable scoped
   }
 })
 
-test('codex runtime extension sends the default harness model without provider config', () => {
+test('codex runtime extension sends the default harness model with sandbox config only', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     request: {
@@ -1788,7 +1794,13 @@ test('codex runtime extension sends the default harness model without provider c
   assert.equal(config.thread.model, 'gpt-5.5')
   assert.equal(config.turn.model, 'gpt-5.5')
   assert.equal('modelProvider' in config.thread, false)
-  assert.equal('config' in config.thread, false)
+  assert.deepEqual(config.thread.config, {
+    sandbox_mode: 'workspace-write',
+    sandbox_workspace_write: {
+      writable_roots: ['/tmp/project'],
+      network_access: true,
+    },
+  })
   assert.equal(config.turn.effort, 'medium')
 })
 
@@ -1873,11 +1885,24 @@ test('codex runtime extension maps approval controls and explicitly exits native
   assert.equal('modelProvider' in config.thread, false)
   assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
   assert.equal(config.thread.approvalPolicy, 'never')
-  // auto-approve skips approvals but keeps the app-server sandbox.
-  assert.equal('sandbox' in config.thread, false)
+  // Radius defaults Codex network access on while keeping a workspace sandbox.
+  assert.equal(config.thread.sandbox, 'workspace-write')
+  assert.deepEqual(config.thread.config, {
+    sandbox_mode: 'workspace-write',
+    sandbox_workspace_write: {
+      writable_roots: ['/tmp/project'],
+      network_access: true,
+    },
+  })
   assert.equal('modelProvider' in config.turn, false)
   assert.equal('serviceTier' in config.turn, false)
   assert.equal(config.turn.effort, 'xhigh')
+  assert.equal('sandbox' in config.turn, false)
+  assert.deepEqual(config.turn.sandboxPolicy, {
+    type: 'workspaceWrite',
+    writableRoots: ['/tmp/project'],
+    networkAccess: true,
+  })
   assert.deepEqual(config.turn.collaborationMode, {
     mode: 'default',
     settings: {
@@ -1929,7 +1954,60 @@ test('codex runtime extension maps bypass to never + danger-full-access', () => 
   assert.equal(config.thread.approvalPolicy, 'never')
   assert.equal(config.thread.sandbox, 'danger-full-access')
   assert.equal(config.turn.approvalPolicy, 'never')
-  assert.equal(config.turn.sandbox, 'danger-full-access')
+  assert.equal('sandbox' in config.turn, false)
+  assert.deepEqual(config.turn.sandboxPolicy, { type: 'dangerFullAccess' })
+})
+
+test('codex runtime extension explicitly disables network access while preserving workspace writes', () => {
+  const request: BrowserShellChatStartRequest = {
+    requestId: 'request-network-disabled',
+    conversationId: 'conversation-network-disabled',
+    sessionId: 'chat-network-disabled',
+    context: {
+      identity: {
+        browserTabId: 1,
+        conversationId: 'conversation-network-disabled',
+        sessionId: 'chat-network-disabled',
+        scopeId: 'scope-network-disabled',
+        projectPath: '/tmp/project',
+        persistenceRootPath: '/tmp/persist',
+      },
+      runtime: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.5',
+        credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+        intelligenceLevel: 'xhigh',
+        speed: 'fast',
+        agentExecutionMode: 'project',
+        chatMode: 'agent',
+        permissionMode: 'auto-approve',
+      },
+      openBrowserTabs: [],
+    },
+    request: {
+      scopeId: 'scope-network-disabled',
+      messages: [],
+    },
+  }
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    request,
+    networkAccess: false,
+  })
+
+  assert.equal(config.thread.sandbox, 'workspace-write')
+  assert.deepEqual(config.thread.config, {
+    sandbox_mode: 'workspace-write',
+    sandbox_workspace_write: {
+      writable_roots: ['/tmp/project'],
+      network_access: false,
+    },
+  })
+  assert.deepEqual(config.turn.sandboxPolicy, {
+    type: 'workspaceWrite',
+    writableRoots: ['/tmp/project'],
+    networkAccess: false,
+  })
 })
 
 test('codex bridge sends native app-server config and unwrapped user input', async () => {
@@ -1937,8 +2015,14 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
   const serverPath = join(dir, 'fake-codex-turn-config-server.mjs')
   const capturePath = join(dir, 'requests.jsonl')
   const codexHome = join(dir, 'codex-home')
+  const radiusHome = join(dir, 'radius-home')
   const fileAttachmentPath = join(dir, 'notes.txt')
   await mkdir(codexHome, { recursive: true })
+  await mkdir(radiusHome, { recursive: true })
+  await writeFile(
+    join(radiusHome, 'settings.toml'),
+    '[agents.codex-bridge]\nnetwork_access = false\n',
+  )
   await writeFile(fileAttachmentPath, 'attachment notes')
   await writeFile(serverPath, `
     import { appendFileSync } from 'node:fs'
@@ -1991,8 +2075,10 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
   const previousCodexAccessToken = process.env.CODEX_ACCESS_TOKEN
   const previousOpenAIBaseUrl = process.env.OPENAI_BASE_URL
   const previousCapturePath = process.env.RADIUS_CODEX_TEST_CAPTURE_PATH
+  const previousRadiusHome = process.env.RADIUS_HOME
 
   try {
+    process.env.RADIUS_HOME = radiusHome
     process.env.CODEX_HOME = join(dir, 'global-codex-home')
     process.env.BROWSER_SHELL_RADIUS_CODEX_HOME = codexHome
     process.env.CODEX_ACCESS_TOKEN = 'ambient-access-token'
@@ -2082,8 +2168,21 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.equal(threadStart.model, 'gpt-5.1-codex')
     assert.equal('modelProvider' in threadStart, false)
     assert.equal(threadStart.approvalPolicy, 'on-request')
+    assert.equal(threadStart.sandbox, 'workspace-write')
+    assert.deepEqual(threadStart.config, {
+      sandbox_mode: 'workspace-write',
+      sandbox_workspace_write: {
+        writable_roots: [dir],
+        network_access: false,
+      },
+    })
     assert.equal(turnStart.model, 'gpt-5.1-codex')
     assert.equal(turnStart.effort, 'medium')
+    assert.deepEqual(turnStart.sandboxPolicy, {
+      type: 'workspaceWrite',
+      writableRoots: [dir],
+      networkAccess: false,
+    })
     assert.deepEqual(turnStart.collaborationMode, {
       mode: 'default',
       settings: {
@@ -2116,6 +2215,8 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     else process.env.OPENAI_BASE_URL = previousOpenAIBaseUrl
     if (previousCapturePath === undefined) delete process.env.RADIUS_CODEX_TEST_CAPTURE_PATH
     else process.env.RADIUS_CODEX_TEST_CAPTURE_PATH = previousCapturePath
+    if (previousRadiusHome === undefined) delete process.env.RADIUS_HOME
+    else process.env.RADIUS_HOME = previousRadiusHome
     await rm(dir, { recursive: true, force: true })
   }
 })

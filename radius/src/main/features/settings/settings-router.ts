@@ -12,7 +12,11 @@ import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import { cacheHarnessModelCatalog, clearCachedHarnessModelCatalog } from './harness-model-catalog-cache'
-import { writeRadiusChatPermissions, writeRadiusDeclaredChatDefaults } from './radius-settings-toml'
+import {
+  writeRadiusAgentNetworkAccess,
+  writeRadiusChatPermissions,
+  writeRadiusDeclaredChatDefaults,
+} from './radius-settings-toml'
 import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import { isPiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import {
@@ -732,6 +736,11 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       // Same fan-out contract as set-default-chat-model above.
       if (!isAgentPermissionSetting(action.permissions)) return
       writeRadiusChatPermissions(action.permissions)
+      broadcastSettingsPreferences()
+      scheduleMacPresenterRefresh()
+      return
+    case 'set-agent-network-access':
+      writeRadiusAgentNetworkAccess(action.provider, action.enabled)
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return

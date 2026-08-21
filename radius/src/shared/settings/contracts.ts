@@ -8,6 +8,7 @@ export type {
   NativeSettingsChatSetupStatus,
   NativeSettingsChatAgentLogo,
   NativeSettingsChatPaneSnapshot,
+  NativeSettingsChatNetworkAccessControlSnapshot,
   NativeSettingsChatPermissionsControlSnapshot,
   NativeSettingsError,
   NativeSettingsFieldSnapshot,

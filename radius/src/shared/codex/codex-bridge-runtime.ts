@@ -10,6 +10,7 @@ import {
 } from '../pi/codex-runtime-settings.ts'
 
 export const CODEX_BRIDGE_PROVIDER_ID = 'codex-bridge' as const
+export const CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS = true
 export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.5' as const
 export const CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID =
   `${CODEX_BRIDGE_PROVIDER_ID}/${CODEX_BRIDGE_DEFAULT_MODEL_ID}` as const
