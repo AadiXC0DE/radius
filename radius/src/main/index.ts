@@ -6192,12 +6192,12 @@ app.whenReady().then(async () => {
         ? await dialog.showOpenDialog(window, {
             title: 'Choose Project for Chat',
             buttonLabel: 'Open',
-            properties: ['openDirectory'],
+            properties: ['openDirectory', 'createDirectory'],
           })
         : await dialog.showOpenDialog({
             title: 'Choose Project for Chat',
             buttonLabel: 'Open',
-            properties: ['openDirectory'],
+            properties: ['openDirectory', 'createDirectory'],
           })
 
       if (result.canceled || result.filePaths.length === 0) {

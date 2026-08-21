@@ -86,6 +86,20 @@ const browserShellStylesPath = join(
   '../../src/renderer/shared/styles/browser-shell.css',
 )
 
+test('project directory picker allows creating a folder on macOS', async () => {
+  const mainIndexSource = await readFile(mainIndexPath, 'utf8')
+  const pickerHandler = mainIndexSource.match(
+    /ipcMain\.handle\(\s*CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,[\s\S]*?ipcMain\.handle\(\s*CHAT_PICK_FILES_CHANNEL,/,
+  )?.[0]
+
+  assert.ok(pickerHandler, 'project directory picker handler should exist')
+  assert.equal(
+    pickerHandler.match(/properties: \['openDirectory', 'createDirectory'\]/g)?.length,
+    2,
+    'owned and ownerless project pickers should both expose the macOS New Folder action',
+  )
+})
+
 function setTestWindow(windowValue: unknown): void {
   ;(globalThis as { window?: unknown }).window = windowValue
 }
