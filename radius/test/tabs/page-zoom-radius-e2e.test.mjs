@@ -212,9 +212,10 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
     ELECTRON_CLI_ARGS: JSON.stringify([
       `--remote-debugging-port=${cdpPort}`,
       '--disable-features=CalculateNativeWinOcclusion',
+      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"radius","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Test',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_RADIUS_SHORTCUT_DEBUG: '1',
