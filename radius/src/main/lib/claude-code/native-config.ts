@@ -34,7 +34,8 @@ export async function resolveClaudeCodeNativeConfigForRequest(
   // Lazy: the settings store imports electron at module scope, and this module
   // is reachable from electron-free test processes via the session manager.
   const { getNativeSettingsPreferences } = await import('@main/features/settings/settings-preferences-store')
-  const activeSetupLaneId = getNativeSettingsPreferences().agentHarnessActiveSetupLanes['claude-code']
+  const preferences = getNativeSettingsPreferences()
+  const activeSetupLaneId = preferences.agentHarnessActiveSetupLanes['claude-code']
   const configMode = claudeCodeHomeModeForSetupLane(activeSetupLaneId)
   const scopedEnv = scopeClaudeCodeEnvToHome(configMode)
   const status = await getUserClaudeCodeConfigStatus(
@@ -49,6 +50,11 @@ export async function resolveClaudeCodeNativeConfigForRequest(
     credentialSource: CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
     configMode,
     connected: status.connected,
-    env: await buildClaudeCodeEnv({ cwd: options.cwd, env: scopedEnv, homeMode: configMode }),
+    env: await buildClaudeCodeEnv({
+      cwd: options.cwd,
+      env: scopedEnv,
+      homeMode: configMode,
+      disableExperimentalBetas: preferences.claudeCodeDisableExperimentalBetas,
+    }),
   }
 }

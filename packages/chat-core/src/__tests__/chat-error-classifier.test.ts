@@ -206,6 +206,16 @@ describe('classifyChatError', () => {
   // -------------------------------------------------------------------------
 
   describe('non-retryable and 4xx errors', () => {
+    it('classifies the HIPAA context_management rejection as a Claude Code beta-header error', () => {
+      const result = classifyChatError(makeError(
+        '[non-retryable] [status:400] API Error: 400 The requested features are not available for HIPAA-regulated organizations without Zero Data Retention: context_management.',
+      ))
+      expect(result.category).toBe('claude_code_beta_headers')
+      expect(result.retryable).toBe(true)
+      expect(result.autoRetry).toBe(false)
+      expect(result.retryDelayMs).toBe(0)
+    })
+
     it('classifies [non-retryable] errors as inspector_outage with no auto-retry', () => {
       const result = classifyChatError(makeError('[non-retryable] [status:400] APIError: image cannot be empty'))
       expect(result.category).toBe('inspector_outage')

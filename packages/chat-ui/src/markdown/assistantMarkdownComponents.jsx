@@ -181,6 +181,8 @@ function AssistantFileLink({ children, fileLink, href, onOpenHref, rest, }) {
     const childText = textFromReactNode(children);
     const shouldAppendLine = Boolean(fileLink.line && !/\(\s*line\s+\d+\s*\)/iu.test(childText));
     return (<a href={href} className="inline break-words text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted" target="_blank" rel="noopener noreferrer" data-chat-file-link="" {...rest} onClick={(event) => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+                return;
             if (!href || !onOpenHref?.(href))
                 return;
             event.preventDefault();
