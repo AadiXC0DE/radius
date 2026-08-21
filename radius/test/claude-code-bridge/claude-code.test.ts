@@ -254,12 +254,19 @@ test('Claude Code env only injects Radius-saved API keys for the API key lane', 
     },
     activeSetupLaneId: 'claude-oauth',
   })
+  const compatibilityEnv = await buildClaudeCodeEnv({
+    env,
+    activeSetupLaneId: 'claude-oauth',
+    disableExperimentalBetas: true,
+  })
 
   assert.equal(apiKeyLaneEnv.ANTHROPIC_API_KEY, 'sk-ant-lane-key')
   assert.equal(apiKeyLaneEnv.CLAUDE_CONFIG_DIR, join(radiusRoot, 'api-key'))
   assert.equal(oauthLaneEnv.ANTHROPIC_API_KEY, undefined)
   assert.equal(oauthLaneEnv.ANTHROPIC_BASE_URL, undefined)
   assert.equal(oauthLaneEnv.CLAUDE_CONFIG_DIR, join(radiusRoot, 'oauth'))
+  assert.equal(oauthLaneEnv.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS, undefined)
+  assert.equal(compatibilityEnv.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS, '1')
 })
 
 test('native OAuth credentials are classified as a Claude account connection', async () => {

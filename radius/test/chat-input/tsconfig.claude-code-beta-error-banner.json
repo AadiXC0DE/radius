@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.test.json",
+  "compilerOptions": {
+    "paths": {
+      "@inspector/chat-core": ["test/chat-input/chat-core-error-banner-test-entry.ts"],
+      "@shared/*": ["src/shared/*"]
+    }
+  }
+}

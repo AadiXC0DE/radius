@@ -619,10 +619,10 @@ test('an env-only restart with nothing running stays out of the transcript', asy
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await firstTurn
 
-  // e.g. an API key or auth lane resolving between turns: the session must
-  // restart (env is spawn-time), but the conversation resumes seamlessly and
-  // the user perceives nothing — the notice is console-only.
-  env = { ...env, ANTHROPIC_API_KEY: 'sk-late-arrival' }
+  // The HIPAA compatibility action turns off Claude Code beta headers between
+  // turns. The session must restart because env is spawn-time, while the
+  // conversation resumes seamlessly and the user sees no restart notice.
+  env = { ...env, CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1' }
   const second = recordingSink()
   const secondRequest = startRequest({ conversationId: 'conv-env', text: 'after env change' })
   const secondTurn = manager.startTurn(turnOpts(secondRequest, second.sink))

@@ -35,6 +35,8 @@ export type NativeSettingsPreferences = {
   shareChatTelemetry: boolean
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   agentHarnessActiveSetupLanes: Record<string, string>
+  /** Omit experimental Anthropic API beta features from Claude Code requests. */
+  claudeCodeDisableExperimentalBetas: boolean
   /** Providers whose stale-resume warning the user dismissed with "Don't ask again". */
   staleResumeWarningDismissedProviders: string[]
   hideReasoningEvents: boolean
@@ -111,6 +113,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   shareChatTelemetry: true,
   agentHarnessModelCatalogs: {},
   agentHarnessActiveSetupLanes: {},
+  claudeCodeDisableExperimentalBetas: false,
   staleResumeWarningDismissedProviders: [],
   hideReasoningEvents: true,
   disableExtensionNewtabOverrides: true,
@@ -151,6 +154,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     agentHarnessModelCatalogs: normalizeAgentHarnessModelCatalogs(next.agentHarnessModelCatalogs),
     agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
+    claudeCodeDisableExperimentalBetas: Boolean(next.claudeCodeDisableExperimentalBetas),
     staleResumeWarningDismissedProviders: Array.isArray(next.staleResumeWarningDismissedProviders)
       ? [...new Set(next.staleResumeWarningDismissedProviders.filter(
           (value): value is string => typeof value === 'string' && value.length > 0,

@@ -42,6 +42,12 @@ interface BrowserShellChatErrorBannerProps {
   onDismiss: () => void
 }
 
+interface BetaHeadersActionState {
+  error: Error | null
+  pending: boolean
+  failure: string | null
+}
+
 function getProviderErrorTitle(providerLabel: string | null): string {
   return providerLabel ? `${providerLabel} Error` : 'AI Provider Error'
 }
@@ -71,6 +77,11 @@ function getCopy(
         title: 'Connection Lost',
         description: propagatedProviderMessage ?? 'Check your internet connection. Will retry when reconnected.',
       }
+    case 'claude_code_beta_headers':
+      return {
+        title: 'Something went wrong',
+        description: 'We couldn’t send your message. Try again to continue.',
+      }
     case 'inspector_outage':
     default:
       if (propagatedProviderMessage) {
@@ -93,7 +104,18 @@ export function BrowserShellChatErrorBanner({
 }: BrowserShellChatErrorBannerProps) {
   const cleanupRef = React.useRef<(() => void) | null>(null)
   const onRetryRef = React.useRef(onRetry)
-  onRetryRef.current = onRetry
+  const errorRef = React.useRef(error)
+  const actionInFlightRef = React.useRef(false)
+  const [betaHeadersActionState, setBetaHeadersActionState] = React.useState<BetaHeadersActionState>({
+    error: null,
+    pending: false,
+    failure: null,
+  })
+
+  React.useLayoutEffect(() => {
+    onRetryRef.current = onRetry
+    errorRef.current = error
+  }, [error, onRetry])
 
   const classified = React.useMemo<ClassifiedChatError | null>(() => {
     if (!error) return null
@@ -109,6 +131,50 @@ export function BrowserShellChatErrorBanner({
 
   const attemptRef = React.useRef(0)
   const retryInFlightRef = React.useRef(false)
+
+  const resetRetryState = React.useCallback(() => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+    attemptRef.current = 0
+    retryInFlightRef.current = false
+  }, [])
+
+  const handlePrimaryAction = React.useCallback(async () => {
+    if (!error || actionInFlightRef.current) return
+
+    resetRetryState()
+    if (classified?.category !== 'claude_code_beta_headers') {
+      onRetryRef.current()
+      return
+    }
+
+    actionInFlightRef.current = true
+    setBetaHeadersActionState({ error, pending: true, failure: null })
+    try {
+      await window.browserShell.updateSettingsPreferences({
+        claudeCodeDisableExperimentalBetas: true,
+      })
+      if (errorRef.current !== error) return
+      onRetryRef.current()
+    } catch (actionError) {
+      console.error('[chat-error-banner] Failed to turn off Claude Code beta headers', actionError)
+      if (errorRef.current === error) {
+        setBetaHeadersActionState({
+          error,
+          pending: false,
+          failure: 'That didn’t work. Please try again.',
+        })
+      }
+    } finally {
+      actionInFlightRef.current = false
+    }
+  }, [classified?.category, error, resetRetryState])
+
+  const handlePrimaryActionRef = React.useRef(handlePrimaryAction)
+
+  React.useLayoutEffect(() => {
+    handlePrimaryActionRef.current = handlePrimaryAction
+  }, [handlePrimaryAction])
 
   React.useEffect(() => {
     if (!classified || !error) {
@@ -137,11 +203,7 @@ export function BrowserShellChatErrorBanner({
     const handler = (event: KeyboardEvent) => {
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
-        cleanupRef.current?.()
-        cleanupRef.current = null
-        attemptRef.current = 0
-        retryInFlightRef.current = false
-        onRetryRef.current()
+        void handlePrimaryActionRef.current()
       }
     }
     window.addEventListener('keydown', handler)
@@ -160,23 +222,15 @@ export function BrowserShellChatErrorBanner({
 
   const copy = classified ? getCopy(classified, propagatedProviderMessage) : null
 
-  const handleRetry = () => {
-    cleanupRef.current?.()
-    cleanupRef.current = null
-    attemptRef.current = 0
-    retryInFlightRef.current = false
-    onRetryRef.current()
-  }
-
   const handleDismiss = () => {
-    cleanupRef.current?.()
-    cleanupRef.current = null
-    attemptRef.current = 0
-    retryInFlightRef.current = false
+    resetRetryState()
     onDismiss()
   }
 
   const show = !!(error && classified && copy)
+  const actionStateIsCurrent = betaHeadersActionState.error === error
+  const isTurningOffBetaHeaders = actionStateIsCurrent && betaHeadersActionState.pending
+  const betaHeadersActionError = actionStateIsCurrent ? betaHeadersActionState.failure : null
 
   return (
     <ChatStatusBanner
@@ -194,12 +248,16 @@ export function BrowserShellChatErrorBanner({
         </div>
 
         <p className="mt-1.5 text-sm leading-snug text-neutral-500 dark:text-neutral-400">
-          {copy?.description}
+          {betaHeadersActionError ?? copy?.description}
         </p>
       </div>
 
       <div className="flex items-center justify-end px-4 pb-3 pt-1">
-        <ChatStatusBannerAction onClick={handleRetry}>
+        <ChatStatusBannerAction
+          onClick={() => void handlePrimaryAction()}
+          disabled={isTurningOffBetaHeaders}
+          className="disabled:cursor-wait disabled:opacity-70"
+        >
           Try again
           <span className="ml-0.5 flex items-center gap-0.5 opacity-60">
             <Command className="h-3 w-3" />

@@ -331,6 +331,7 @@ export async function buildClaudeCodeEnv(args: {
   env?: NodeJS.ProcessEnv
   activeSetupLaneId?: string
   homeMode?: ClaudeCodeHomeMode
+  disableExperimentalBetas?: boolean
 } = {}): Promise<NodeJS.ProcessEnv> {
   const sourceEnv = args.env ?? process.env
   const homeMode = args.homeMode
@@ -343,6 +344,9 @@ export async function buildClaudeCodeEnv(args: {
   const env: NodeJS.ProcessEnv = {
     ...scopedEnv,
     CLAUDE_AGENT_SDK_CLIENT_APP: 'radius-browser',
+  }
+  if (args.disableExperimentalBetas) {
+    env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = '1'
   }
   if (homeMode === 'radius-oauth') {
     delete env.ANTHROPIC_API_KEY

@@ -20,7 +20,12 @@ function isCreditsExhaustedError(message: string): boolean {
   return CREDITS_EXHAUSTED_KEYWORDS.some((keyword) => lower.includes(keyword))
 }
 
-export type ChatErrorCategory = 'provider_outage' | 'network_error' | 'inspector_outage' | 'credits_exhausted'
+export type ChatErrorCategory =
+  | 'provider_outage'
+  | 'network_error'
+  | 'inspector_outage'
+  | 'credits_exhausted'
+  | 'claude_code_beta_headers'
 
 export interface ClassifiedChatError {
   category: ChatErrorCategory
@@ -101,6 +106,13 @@ function isNonRetryable(message: string): boolean {
   return /\[non-retryable\]/.test(message)
 }
 
+function isClaudeCodeBetaHeadersUnsupported(message: string): boolean {
+  const isBadRequest = /(?:API Error:\s*400|HTTP 400:|\[status:400\])/i.test(message)
+  return isBadRequest
+    && /HIPAA-regulated organizations/i.test(message)
+    && /\bcontext_management\b/i.test(message)
+}
+
 function matchesAny(message: string, patterns: RegExp[]): boolean {
   return patterns.some(p => p.test(message))
 }
@@ -159,6 +171,19 @@ export function classifyChatError(error: Error): ClassifiedChatError {
       retryable: true,
       autoRetry: false,
       autoRetryMaxAttempts: 1,
+      retryDelayMs: 0,
+      provider,
+    }
+  }
+
+  if (isClaudeCodeBetaHeadersUnsupported(message)) {
+    return {
+      category: 'claude_code_beta_headers',
+      title: 'Claude Code beta features are unavailable',
+      description: 'This Anthropic organization does not allow the beta features requested by Claude Code.',
+      retryable: true,
+      autoRetry: false,
+      autoRetryMaxAttempts: 0,
       retryDelayMs: 0,
       provider,
     }
