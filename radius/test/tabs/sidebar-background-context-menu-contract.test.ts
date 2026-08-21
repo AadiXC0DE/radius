@@ -66,6 +66,22 @@ test('sidebar whitespace context menu receives recently-closed state through Tab
   )
 })
 
+test('enter focus mode only collapses the sidebar and exposes no edge-hover trigger', () => {
+  const appSource = readRadiusSource('src/renderer/app/App.tsx')
+  const appShell = sliceBetween(
+    appSource,
+    'function AppShell()',
+    'function AppShortcuts',
+  )
+
+  assert.match(
+    appShell,
+    /const handleEnterFocusMode = useCallback\(\(\) => \{\s+setSidebarCollapsed\(true\)/,
+  )
+  assert.match(appShell, /onEnterFocusMode=\{handleEnterFocusMode\}/)
+  assert.doesNotMatch(appSource, /sidebar-overlay-hot-zone/)
+})
+
 test('Radius builds gate the sidebar context action with the renderer TypeScript project', () => {
   const packageJson = JSON.parse(readRadiusSource('package.json')) as {
     scripts?: Record<string, string>

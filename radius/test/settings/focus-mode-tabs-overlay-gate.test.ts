@@ -73,12 +73,16 @@ test('hide channel stays ungated so a live gate flip can dismiss an open overlay
   assert.ok(!hideHandler.includes('isFocusModeTabsOverlayEnabled'))
 })
 
-test('renderer hot zone only mounts when the gate is on', () => {
+test('renderer overlay entry points only mount when the gate is on', () => {
   assert.match(APP_SHELL_SOURCE, /useFocusModeTabsOverlayGate\(\)/)
   assert.match(
     APP_SHELL_SOURCE,
     /focusModeTabsOverlayEnabled && !isStandaloneWindow && isSidebar && sidebarCollapsed/,
   )
+})
+
+test('collapsed sidebar does not expose an edge-hover overlay trigger', () => {
+  assert.doesNotMatch(APP_SHELL_SOURCE, /sidebar-overlay-hot-zone/)
 })
 
 test('renderer gate hook hydrates from the payload and tracks live preference updates', () => {
