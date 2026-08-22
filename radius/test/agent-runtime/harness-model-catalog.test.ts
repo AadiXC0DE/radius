@@ -204,11 +204,11 @@ test('Codex harness settings config exposes OAuth and API-key setup lanes', () =
   assert.ok(codex?.capabilities.includes('Browser tools'))
 })
 
-test('Codex harness settings config exposes a network access control', () => {
+test('Codex harness settings config does not expose network access', () => {
   const configs = parseAgentHarnessSettingsConfigSources(BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS)
   const codex = configs.find((config) => config.id === 'codex')
 
-  assert.equal(codex?.networkAccessConfigurable, true)
+  assert.equal('networkAccessConfigurable' in (codex ?? {}), false)
 })
 
 test('harness settings config normalizes fields, action ids, and legacy inputs', () => {

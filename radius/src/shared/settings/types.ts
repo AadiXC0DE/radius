@@ -144,13 +144,6 @@ export type NativeSettingsChatPermissionsControlSnapshot = {
   menuOptions: NativeSettingsMenuOptionSnapshot[]
 }
 
-export type NativeSettingsChatNetworkAccessControlSnapshot = {
-  label: string
-  description?: string
-  enabled: boolean
-  actionPayload: NativeSettingsAction
-}
-
 export type NativeSettingsChatAgentSnapshot = {
   id: NativeSettingsChatAgentId
   label: string
@@ -167,8 +160,6 @@ export type NativeSettingsChatAgentSnapshot = {
   advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
   /** Shared default permission policy popup (absent → no control). */
   permissionsControl?: NativeSettingsChatPermissionsControlSnapshot
-  /** Per-provider network-access checkbox (absent → no control). */
-  networkAccessControl?: NativeSettingsChatNetworkAccessControlSnapshot
   setupItems?: string[]
   authKind?: PiInferenceProviderAuthKind
   credentialSource?: BrowserShellAgentCredentialSource
@@ -389,13 +380,6 @@ export type NativeSettingsAction =
       // overrides per conversation.
       type: 'set-default-agent-permissions'
       permissions: AgentPermissionSetting
-    }
-  | {
-      // Per-provider network access; persisted to ~/.radius/settings.toml under
-      // [agents.<provider>]. Supporting harnesses define their absent-value default.
-      type: 'set-agent-network-access'
-      provider: BrowserShellRuntimeProvider
-      enabled: boolean
     }
   | {
       type: 'connect-agent'

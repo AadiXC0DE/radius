@@ -1963,59 +1963,7 @@ test('codex runtime extension maps bypass to never + danger-full-access', () => 
   assert.deepEqual(config.turn.sandboxPolicy, { type: 'dangerFullAccess' })
 })
 
-test('codex runtime extension explicitly disables network access while preserving workspace writes', () => {
-  const request: BrowserShellChatStartRequest = {
-    requestId: 'request-network-disabled',
-    conversationId: 'conversation-network-disabled',
-    sessionId: 'chat-network-disabled',
-    context: {
-      identity: {
-        browserTabId: 1,
-        conversationId: 'conversation-network-disabled',
-        sessionId: 'chat-network-disabled',
-        scopeId: 'scope-network-disabled',
-        projectPath: '/tmp/project',
-        persistenceRootPath: '/tmp/persist',
-      },
-      runtime: {
-        provider: 'codex-bridge',
-        model: 'codex-bridge/gpt-5.5',
-        credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
-        intelligenceLevel: 'xhigh',
-        speed: 'fast',
-        agentExecutionMode: 'project',
-        chatMode: 'agent',
-        permissionMode: 'auto-approve',
-      },
-      openBrowserTabs: [],
-    },
-    request: {
-      scopeId: 'scope-network-disabled',
-      messages: [],
-    },
-  }
-  const config = createCodexRuntimeConfiguration({
-    cwd: '/tmp/project',
-    request,
-    networkAccess: false,
-  })
-
-  assert.equal(config.thread.sandbox, 'workspace-write')
-  assert.deepEqual(config.thread.config, {
-    sandbox_mode: 'workspace-write',
-    sandbox_workspace_write: {
-      writable_roots: ['/tmp/project'],
-      network_access: false,
-    },
-  })
-  assert.deepEqual(config.turn.sandboxPolicy, {
-    type: 'workspaceWrite',
-    writableRoots: ['/tmp/project'],
-    networkAccess: false,
-  })
-})
-
-test('codex bridge sends native app-server config and unwrapped user input', async () => {
+test('codex bridge ignores legacy Radius network settings and enables network access', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'radius-codex-turn-config-'))
   const serverPath = join(dir, 'fake-codex-turn-config-server.mjs')
   const capturePath = join(dir, 'requests.jsonl')
@@ -2179,7 +2127,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
       sandbox_mode: 'workspace-write',
       sandbox_workspace_write: {
         writable_roots: [dir],
-        network_access: false,
+        network_access: true,
       },
     })
     assert.equal(turnStart.model, 'gpt-5.1-codex')
@@ -2189,7 +2137,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.deepEqual(turnStart.sandboxPolicy, {
       type: 'workspaceWrite',
       writableRoots: [dir],
-      networkAccess: false,
+      networkAccess: true,
     })
     assert.deepEqual(turnStart.collaborationMode, {
       mode: 'default',

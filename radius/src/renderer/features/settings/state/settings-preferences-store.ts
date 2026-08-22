@@ -22,7 +22,6 @@ export type DeclaredChatDefaults = {
   intelligenceLevel?: string
   speed?: string
   permissions?: AgentPermissionSetting
-  agentNetworkAccess?: Record<string, boolean>
 }
 
 export type SettingsPreferencesSnapshot = {
@@ -51,13 +50,6 @@ function declaredChatDefaultsFromPreferences(
   }
   if (typeof raw.speed === 'string' && raw.speed) defaults.speed = raw.speed
   if (isAgentPermissionSetting(raw.permissions)) defaults.permissions = raw.permissions
-  if (isRecord(raw.agentNetworkAccess)) {
-    const agentNetworkAccess: Record<string, boolean> = {}
-    for (const [provider, enabled] of Object.entries(raw.agentNetworkAccess)) {
-      if (typeof enabled === 'boolean') agentNetworkAccess[provider] = enabled
-    }
-    if (Object.keys(agentNetworkAccess).length > 0) defaults.agentNetworkAccess = agentNetworkAccess
-  }
   return Object.keys(defaults).length > 0 ? defaults : null
 }
 

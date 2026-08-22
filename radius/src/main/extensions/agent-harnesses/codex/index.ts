@@ -4,7 +4,6 @@ import type {
 } from '@shared/chat/contracts'
 import {
   CODEX_BRIDGE_DEFAULT_MODEL_ID,
-  CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS,
   codexModelFromRuntimeModel,
   codexReasoningEffortFromIntelligenceLevel,
   codexServiceTierFromSpeed,
@@ -271,8 +270,6 @@ export function createCodexRuntimeConfiguration(args: {
   cwd: string
   nativeConfig?: Pick<CodexBridgeResolvedNativeConfig, 'credentialSource'>
   extraWorkspaceRoots?: readonly string[]
-  /** Radius-owned Codex network preference. Defaults to enabled when absent. */
-  networkAccess?: boolean
 }): CodexRuntimeConfiguration {
   const { request, cwd } = args
   const approvalConfiguration = codexApprovalConfigurationForPermissionMode(
@@ -287,7 +284,6 @@ export function createCodexRuntimeConfiguration(args: {
   const collaborationMode = collaborationModeForRequest(request, { model, effort })
   const serviceTier = codexServiceTierFromSpeed(request.context.runtime.speed)
   const bypass = request.context.runtime.permissionMode === 'bypass'
-  const networkAccess = args.networkAccess ?? CODEX_BRIDGE_DEFAULT_NETWORK_ACCESS
   const sandbox = bypass ? 'danger-full-access' : 'workspace-write'
   const shared = {
     cwd,
@@ -299,15 +295,14 @@ export function createCodexRuntimeConfiguration(args: {
     : {
         type: 'workspaceWrite',
         writableRoots: workspaceRoots,
-        networkAccess,
+        networkAccess: true,
       }
 
   return {
     thread: {
       ...shared,
-      // Bypass drops the app-server sandbox. Sandboxed modes explicitly select
-      // workspace-write when the Radius network preference is enabled so Codex
-      // does not fall back to a managed read-only/no-network profile.
+      // Bypass drops the app-server sandbox. Sandboxed Radius sessions always
+      // use workspace-write with network access enabled.
       ...(sandbox ? { sandbox } : {}),
       serviceName: 'Radius Browser',
       developerInstructions: radiusCodexDeveloperInstructions(),
@@ -317,7 +312,7 @@ export function createCodexRuntimeConfiguration(args: {
               sandbox_mode: 'workspace-write',
               sandbox_workspace_write: {
                 writable_roots: workspaceRoots,
-                network_access: networkAccess,
+                network_access: true,
               },
             },
           }

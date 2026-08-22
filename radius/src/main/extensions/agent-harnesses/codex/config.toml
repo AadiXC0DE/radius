@@ -7,7 +7,6 @@ description = "Bundled Codex app-server harness"
 runtimeProvider = "codex-bridge"
 runtimeLabel = "Bundled Codex app-server"
 permissionsConfigurable = true
-networkAccessConfigurable = true
 overview = "Radius launches Codex with isolated OAuth and API-key profiles."
 defaultSetupLane = "codex-cli"
 advancedSetupLabel = "Active Codex config"

@@ -27,9 +27,6 @@ import {
  *   speed = "fast"
  *   permissions = "auto"   # manual | auto | full | bypass
  *
- *   [agents.codex-bridge]
- *   network_access = true
- *
  * Parsing is deliberately forgiving: unknown sections/keys are ignored and a
  * malformed file yields `null` rather than an error, because a typo in a
  * hand-edited file must never break settings fan-out. Model/level validity is
@@ -43,8 +40,6 @@ export type RadiusDeclaredChatDefaults = {
   speed?: string
   /** Shared permission policy for every runtime provider. */
   permissions?: AgentPermissionSetting
-  /** Per-runtime-provider network access from `[agents.<provider>]`. */
-  agentNetworkAccess?: Record<string, boolean>
 }
 
 const SETTINGS_TOML_FILE = 'settings.toml'
@@ -117,10 +112,6 @@ const CHAT_FIELD_ORDER: readonly ChatDefaultField[] = [
 
 const AGENT_SECTION_PATTERN = /^\[agents\.([A-Za-z0-9_-]+)\]$/
 
-function agentSectionHeader(provider: string): string {
-  return `[agents.${provider}]`
-}
-
 export function parseRadiusDeclaredChatDefaults(toml: string): RadiusDeclaredChatDefaults | null {
   const defaults: RadiusDeclaredChatDefaults = {}
   const legacyAgentPermissions: Record<string, AgentPermissionSetting> = {}
@@ -153,11 +144,6 @@ export function parseRadiusDeclaredChatDefaults(toml: string): RadiusDeclaredCha
     } else {
       if (key === 'permissions' && isAgentPermissionSetting(value)) {
         legacyAgentPermissions[section.provider] = value
-      } else if (key === 'network_access' && (value === 'true' || value === 'false')) {
-        defaults.agentNetworkAccess = {
-          ...defaults.agentNetworkAccess,
-          [section.provider]: value === 'true',
-        }
       }
     }
   }
@@ -274,31 +260,6 @@ export function writeRadiusDeclaredChatDefaults(update: RadiusDeclaredChatDefaul
  */
 export function writeRadiusChatPermissions(setting: AgentPermissionSetting): void {
   writeRadiusDeclaredChatDefaults({ permissions: setting })
-}
-
-/**
- * Persist one provider's network-access preference into its `[agents.<provider>]`
- * section. An absent declaration is interpreted by supporting harnesses as their
- * product default; Codex defaults it to enabled.
- */
-export function writeRadiusAgentNetworkAccess(provider: string, enabled: boolean): void {
-  const filePath = radiusSettingsTomlPath()
-  let source = ''
-  try {
-    if (existsSync(filePath)) source = readFileSync(filePath, 'utf8')
-  } catch {
-    source = ''
-  }
-
-  const next = upsertSectionKey(
-    source,
-    agentSectionHeader(provider),
-    `network_access = ${enabled ? 'true' : 'false'}`,
-    (key) => key === 'network_access',
-  )
-
-  if (next === source) return
-  writeUtf8Atomic(filePath, next.endsWith('\n') ? next : `${next}\n`)
 }
 
 export function readRadiusDeclaredChatDefaults(): RadiusDeclaredChatDefaults | null {
