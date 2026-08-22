@@ -133,10 +133,7 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
-import type {
-  ProjectTerminalDockHandle,
-  ProjectTerminalSplitOptions,
-} from '@renderer/features/terminal/project-terminal-dock'
+import type { ProjectTerminalSplitOptions } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
 import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
 import { PlanProgressActivity } from '@renderer/features/chat/plan-progress/plan-progress-pill'
@@ -1045,25 +1042,22 @@ function ShellChatSurfaceControllerHost({
     () => buildChatSurfaceLayoutStyle(chatSurfaceStyle, { isDockedSideChat }),
     [chatSurfaceStyle, isDockedSideChat],
   )
-  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
-  const requestTerminalFocus = React.useCallback(() => {
-    terminalDockRef.current?.focusTerminal()
-  }, [])
   const handleTerminalClosed = React.useCallback(() => {
     setIsTerminalResizing(false)
     focusChatInput()
   }, [focusChatInput])
   const {
+    cancelTerminalFocus,
     closeTerminal,
     handleTerminalFocusChange,
     isTerminalOpen,
     setTerminalHeightPx,
+    terminalFocusRequestId,
     terminalHeightPx,
   } = useChatProjectTerminalDock({
     activeBrowserTabId: activeConversation.browserTabId,
     conversationId: activeConversation.conversation.id,
     isFullscreen,
-    onRequestTerminalFocus: requestTerminalFocus,
     onTerminalClosed: handleTerminalClosed,
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
@@ -1399,10 +1393,10 @@ function ShellChatSurfaceControllerHost({
         bottomDock: (
           <React.Suspense fallback={null}>
             <ProjectTerminalDock
-              ref={terminalDockRef}
               allowHomeDirectory
               browserTabId={activeConversation.browserTabId}
               conversationId={activeConversation.conversation.id}
+              focusRequestId={terminalFocusRequestId}
               height={terminalHeightPx}
               isOpen={isTerminalOpen}
               onClose={handleCloseTerminal}
@@ -1491,6 +1485,7 @@ function ShellChatSurfaceControllerHost({
                 intelligenceOptions={intelligenceOptions}
                 modelGroups={gatedModelGroups}
                 modelOptions={gatedModelOptions}
+                onComposerFocus={cancelTerminalFocus}
                 onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
@@ -1534,6 +1529,7 @@ interface ShellChatComposerControllerHostProps {
   intelligenceOptions: ReturnType<typeof intelligenceOptionsForRuntimeModel>
   modelGroups: ReturnType<typeof modelGroupsForRuntimeModel>
   modelOptions: ReturnType<typeof modelsForRuntimeModel>
+  onComposerFocus: () => void
   onEditorReady?: () => void
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
@@ -1596,6 +1592,7 @@ function ShellChatComposerControllerHost({
   intelligenceOptions,
   modelGroups,
   modelOptions,
+  onComposerFocus,
   onEditorReady,
   pendingSeed,
   pendingSeedMentionContexts,
@@ -2525,6 +2522,10 @@ function ShellChatComposerControllerHost({
     exitBrowserShellComposerSuggestions(editorRef.current)
     flushInput()
   }, [editorRef, flushInput])
+  const handleComposerFocus = React.useCallback(() => {
+    onComposerFocus()
+    prewarmChat()
+  }, [onComposerFocus, prewarmChat])
   const editorFeature = React.useMemo(
     () => ({
       htmlValue: inputHtmlValue,
@@ -2533,7 +2534,7 @@ function ShellChatComposerControllerHost({
       onLongTextPaste: capabilities.attachments ? attachments.addPastedText : undefined,
       onContentChange: setInputContent,
       onEditorReady: handleEditorReady,
-      onFocus: prewarmChat,
+      onFocus: handleComposerFocus,
       onSendWithContent: handleSendWithContent,
       onQueueWithContent: handleQueueWithContent,
       onSteerWithContent: handleSteerWithContentOrQueue,
@@ -2548,6 +2549,7 @@ function ShellChatComposerControllerHost({
     [
       chatContext.identity.cwdPath,
       handleComposerBlur,
+      handleComposerFocus,
       handleEditorReady,
       handleQueueWithContent,
       handleSendWithContent,
@@ -2556,7 +2558,6 @@ function ShellChatComposerControllerHost({
       inputExtensions,
       attachments.addPastedText,
       capabilities.attachments,
-      prewarmChat,
       setInputContent,
     ],
   )

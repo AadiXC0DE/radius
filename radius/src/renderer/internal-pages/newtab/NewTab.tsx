@@ -67,6 +67,7 @@ import {
   type ProjectTerminalDockHandle,
   type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
+import { useTerminalFocusIntent } from '@renderer/features/terminal/use-terminal-focus-intent'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -324,7 +325,13 @@ export default function NewTab() {
   const inputRef = React.useRef<NewtabEditorHandle | null>(null)
   const pendingInputFocusRef = React.useRef(false)
   const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
+  const {
+    cancelTerminalFocus,
+    requestTerminalFocus,
+    terminalFocusRequestId,
+  } = useTerminalFocusIntent()
   const focusInput = React.useCallback(() => {
+    cancelTerminalFocus()
     if (omnibarFocusLeaseRef.current.isActive()) {
       pendingInputFocusRef.current = true
       return
@@ -337,7 +344,7 @@ export default function NewTab() {
       }
       inputRef.current?.commands.focus()
     })
-  }, [])
+  }, [cancelTerminalFocus])
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
@@ -424,6 +431,8 @@ export default function NewTab() {
   const [modeLabel, setModeLabel] = React.useState<ModeOption>('Agent')
   const [isFileDragOver, setIsFileDragOver] = React.useState(false)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
+  const isTerminalOpenRef = React.useRef(isTerminalOpen)
+  isTerminalOpenRef.current = isTerminalOpen
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(NEWTAB_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('visible')
@@ -882,36 +891,30 @@ export default function NewTab() {
     sendNewtabSetDefaultBrowser(post)
   }, [defaultBrowserPromptState, info, post])
 
-  const requestTerminalFocus = React.useCallback(() => {
-    const focus = () => terminalDockRef.current?.focusTerminal()
-    window.requestAnimationFrame(() => {
-      focus()
-      window.setTimeout(focus, 0)
-      window.setTimeout(focus, 80)
-    })
-  }, [])
-
   const closeTerminalAndFocusInput = React.useCallback(() => {
     terminalFocusedRef.current = false
+    isTerminalOpenRef.current = false
     setIsTerminalOpen(false)
     focusInput()
   }, [focusInput])
 
   const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
     closeMenu()
-    setIsTerminalOpen((current) => {
-      if (current) {
-        if (options.focusIfOpen === true && !terminalFocusedRef.current) {
-          requestTerminalFocus()
-          return current
-        }
-        terminalFocusedRef.current = false
-        focusInput()
-        return false
+    if (isTerminalOpenRef.current) {
+      if (options.focusIfOpen === true && !terminalFocusedRef.current) {
+        requestTerminalFocus()
+        return
       }
-      requestTerminalFocus()
-      return true
-    })
+      terminalFocusedRef.current = false
+      isTerminalOpenRef.current = false
+      setIsTerminalOpen(false)
+      focusInput()
+      return
+    }
+
+    isTerminalOpenRef.current = true
+    setIsTerminalOpen(true)
+    requestTerminalFocus()
   }, [closeMenu, focusInput, requestTerminalFocus])
 
   React.useEffect(() => {
@@ -956,8 +959,9 @@ export default function NewTab() {
 
   const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
     terminalFocusedRef.current = focused
+    if (!focused) cancelTerminalFocus()
     post('terminal:focus-changed', { focused })
-  }, [post])
+  }, [cancelTerminalFocus, post])
 
   const replaceAttachedFiles = React.useCallback((nextAttachments: NewtabAttachedFile[]) => {
     attachedFilesRef.current.forEach(revokeAttachedFilePreview)
@@ -1127,6 +1131,7 @@ export default function NewTab() {
                         extensions={editorExtensions}
                         value={query}
                         onChange={setQuery}
+                        onFocus={cancelTerminalFocus}
                         onKeyDown={handleEditorKeyDown}
                         onBlur={handleEditorBlur}
                         onOpenLink={handleOpenComposerLink}
@@ -1394,6 +1399,7 @@ export default function NewTab() {
         automationGroupId={tab.automationGroupId}
         browserTabId={tab.browserTabId ?? undefined}
         conversationId={newtabTerminalId}
+        focusRequestId={terminalFocusRequestId}
         height={terminalHeightPx}
         isOpen={isTerminalOpen}
         onClose={closeTerminalAndFocusInput}

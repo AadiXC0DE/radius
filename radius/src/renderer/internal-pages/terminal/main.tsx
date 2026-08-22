@@ -20,6 +20,10 @@ import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-s
 import { TerminalTabsHeader } from '@renderer/features/terminal/terminal-tabs-header'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
 import type { TerminalTab } from '@renderer/features/terminal/terminal-types'
+import {
+  useConsumeTerminalFocusIntent,
+  useTerminalFocusIntent,
+} from '@renderer/features/terminal/use-terminal-focus-intent'
 import { useTerminalTabReorder } from '@renderer/features/terminal/use-terminal-tab-reorder'
 import { useTerminalTabs } from '@renderer/features/terminal/use-terminal-tabs'
 import { useTerminalXtermViews } from '@renderer/features/terminal/use-terminal-xterm-views'
@@ -38,6 +42,10 @@ function TerminalPage() {
   const postTerminalCommandRunningRef = React.useRef<(running: boolean) => void>(() => {})
   const displayTrackerRef = React.useRef(createTerminalDisplayTracker())
   const postTerminalDisplayRef = React.useRef<() => void>(() => {})
+  const {
+    requestTerminalFocus,
+    terminalFocusRequestId,
+  } = useTerminalFocusIntent()
 
   const initialInstanceId = payload?.terminalInstanceId ?? ''
   const tabsKey = React.useMemo(() => {
@@ -52,7 +60,7 @@ function TerminalPage() {
   const {
     activeInstanceId,
     closeTerminalTab,
-    handleNewTerminal,
+    handleNewTerminal: createTerminal,
     setActiveInstanceId,
     setTabs,
     tabs,
@@ -104,6 +112,27 @@ function TerminalPage() {
     scopeId: payload?.scopeId ?? '',
     onSnapshotChange: handleTerminalSnapshotChange,
   })
+  const focusActiveTerminal = React.useCallback(
+    () => focusTerminalInstance(activeInstanceId),
+    [activeInstanceId, focusTerminalInstance],
+  )
+  useConsumeTerminalFocusIntent({
+    focus: focusActiveTerminal,
+    focusRequestId: terminalFocusRequestId,
+    ready: Boolean(payload && activeInstanceId),
+  })
+
+  const handleFocusTerminal = React.useCallback(() => {
+    requestTerminalFocus()
+  }, [requestTerminalFocus])
+  const handleNewTerminal = React.useCallback(() => {
+    createTerminal()
+    requestTerminalFocus()
+  }, [createTerminal, requestTerminalFocus])
+  const handleSelectTerminal = React.useCallback((instanceId: string) => {
+    setActiveInstanceId(instanceId)
+    requestTerminalFocus()
+  }, [requestTerminalFocus, setActiveInstanceId])
   const {
     finishTabReorder,
     handleTerminalTabPointerDown,
@@ -112,22 +141,16 @@ function TerminalPage() {
     tabDragVisual,
     tabOrderKey,
   } = useTerminalTabReorder({
-    setActiveInstanceId,
+    setActiveInstanceId: handleSelectTerminal,
     setTabs,
     tabs,
   })
 
-  const handleFocusTerminal = React.useCallback(() => {
-    if (!activeInstanceId) return
-    focusTerminalInstance(activeInstanceId)
-    window.requestAnimationFrame(() => {
-      focusTerminalInstance(activeInstanceId)
-    })
-  }, [activeInstanceId, focusTerminalInstance])
-
   const handleCloseTerminalTab = React.useCallback((tab: TerminalTab) => {
+    const shouldRefocusTerminal = tab.instanceId === activeInstanceId && tabs.length > 1
     closeTerminalTab(tab, stopTerminalInstance)
-  }, [closeTerminalTab, stopTerminalInstance])
+    if (shouldRefocusTerminal) requestTerminalFocus()
+  }, [activeInstanceId, closeTerminalTab, requestTerminalFocus, stopTerminalInstance, tabs.length])
   const closeActiveTerminalTab = React.useCallback(() => {
     const activeTab = tabs.find((tab) => tab.instanceId === activeInstanceId)
     if (!activeTab) return
@@ -217,11 +240,12 @@ function TerminalPage() {
         onNewTerminal={handleNewTerminal}
         onOpenTerminalInSplit={() => {}}
         onRunProjectScript={(request) => {
+          requestTerminalFocus()
           void runProjectScriptInTerminal(request, activeInstanceId).catch((error: unknown) => {
             console.warn('[terminal] failed to run project script:', error)
           })
         }}
-        onSelectTerminal={setActiveInstanceId}
+        onSelectTerminal={handleSelectTerminal}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}
         onTabPointerMove={handleTerminalTabPointerMove}

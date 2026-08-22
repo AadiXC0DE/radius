@@ -34,6 +34,10 @@ import {
 import { publishTerminalTabDisplayState } from './terminal-tab-display-store'
 import type { TerminalTab } from './terminal-types'
 import { useTerminalResizeHeight } from './use-terminal-resize-height'
+import {
+  useConsumeTerminalFocusIntent,
+  useTerminalFocusIntent,
+} from './use-terminal-focus-intent'
 import { useTerminalTabReorder } from './use-terminal-tab-reorder'
 import { useTerminalTabs } from './use-terminal-tabs'
 import { useTerminalXtermViews } from './use-terminal-xterm-views'
@@ -61,6 +65,7 @@ interface ProjectTerminalDockProps {
   /** Required in the browser shell; omitted on the standalone newtab page. */
   browserTabId?: number
   conversationId: string
+  focusRequestId?: number | null
   height: number
   isOpen: boolean
   onClose: () => void
@@ -78,6 +83,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   automationGroupId,
   browserTabId,
   conversationId,
+  focusRequestId,
   height,
   isOpen,
   onClose,
@@ -98,11 +104,15 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   const terminalInstanceIdsRef = React.useRef<Set<string> | null>(null)
   const onTerminalFocusChangeRef = React.useRef(onTerminalFocusChange)
   const runTerminalShortcutRef = React.useRef<(action: TerminalShortcutAction) => void>(() => {})
+  const {
+    requestTerminalFocus: requestLocalTerminalFocus,
+    terminalFocusRequestId: localTerminalFocusRequestId,
+  } = useTerminalFocusIntent()
   const tabsKey = buildTerminalDockTabsKey({ scopeId, conversationId, projectPath })
   const {
     activeInstanceId,
     closeTerminalTab,
-    handleNewTerminal,
+    handleNewTerminal: createTerminal,
     nextOrdinal,
     setActiveInstanceId,
     setTabs,
@@ -171,6 +181,29 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     scopeId,
     onSnapshotChange: handleTerminalSnapshotChange,
   })
+  const focusActiveTerminal = React.useCallback(
+    () => focusTerminalInstance(activeInstanceId),
+    [activeInstanceId, focusTerminalInstance],
+  )
+  useConsumeTerminalFocusIntent({
+    focus: focusActiveTerminal,
+    focusRequestId,
+    ready: isOpen,
+  })
+  useConsumeTerminalFocusIntent({
+    focus: focusActiveTerminal,
+    focusRequestId: localTerminalFocusRequestId,
+    ready: isOpen,
+  })
+
+  const handleNewTerminal = React.useCallback(() => {
+    createTerminal()
+    requestLocalTerminalFocus()
+  }, [createTerminal, requestLocalTerminalFocus])
+  const handleSelectTerminal = React.useCallback((instanceId: string) => {
+    setActiveInstanceId(instanceId)
+    requestLocalTerminalFocus()
+  }, [requestLocalTerminalFocus, setActiveInstanceId])
   const {
     finishTabReorder,
     handleTerminalTabPointerDown,
@@ -180,7 +213,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     tabDragVisual,
     tabOrderKey,
   } = useTerminalTabReorder({
-    setActiveInstanceId,
+    setActiveInstanceId: handleSelectTerminal,
     setTabs,
     tabs,
   })
@@ -198,8 +231,10 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   })
 
   const handleCloseTerminalTab = React.useCallback((tab: TerminalTab) => {
+    const shouldRefocusTerminal = tab.instanceId === activeInstanceId && tabs.length > 1
     closeTerminalTab(tab, stopTerminalInstance)
-  }, [closeTerminalTab, stopTerminalInstance])
+    if (shouldRefocusTerminal) requestLocalTerminalFocus()
+  }, [activeInstanceId, closeTerminalTab, requestLocalTerminalFocus, stopTerminalInstance, tabs.length])
 
   const closeActiveTerminalTab = React.useCallback(() => {
     const activeTab = tabs.find((tab) => tab.instanceId === activeInstanceId)
@@ -225,34 +260,33 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   }
 
   const handleFocusTerminal = React.useCallback(() => {
-    window.requestAnimationFrame(() => {
-      focusTerminalInstance(activeInstanceId)
-    })
-  }, [activeInstanceId, focusTerminalInstance])
+    focusActiveTerminal()
+  }, [focusActiveTerminal])
 
   const handleRunProjectScript = React.useCallback(async (request: {
     kind: 'run'
     scriptId?: string
   }) => {
+    requestLocalTerminalFocus()
     try {
       await runProjectScriptInTerminal(request, activeInstanceId)
     } catch (error) {
       console.warn('[terminal] failed to run project script:', error)
     }
-  }, [activeInstanceId, runProjectScriptInTerminal])
+  }, [activeInstanceId, requestLocalTerminalFocus, runProjectScriptInTerminal])
 
   React.useImperativeHandle(ref, () => ({
     closeActiveTerminalTab,
-    focusTerminal: handleFocusTerminal,
+    focusTerminal: requestLocalTerminalFocus,
     interruptActiveTerminalCommand,
     newTerminal: handleNewTerminal,
     runProjectScript: handleRunProjectScript,
   }), [
     closeActiveTerminalTab,
-    handleFocusTerminal,
     handleNewTerminal,
     handleRunProjectScript,
     interruptActiveTerminalCommand,
+    requestLocalTerminalFocus,
   ])
 
   // The dock owns the tab's title/favicon only while it covers the page;
@@ -307,8 +341,8 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   const handleToggleFullscreen = React.useCallback(() => {
     setIsResizeHandleHovered(false)
     setIsFullscreen((current) => !current)
-    handleFocusTerminal()
-  }, [handleFocusTerminal])
+    requestLocalTerminalFocus()
+  }, [requestLocalTerminalFocus])
 
   const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
     if (!onOpenTerminalInSplit) return
@@ -419,7 +453,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         onRunProjectScript={(request) => {
           void handleRunProjectScript(request)
         }}
-        onSelectTerminal={setActiveInstanceId}
+        onSelectTerminal={handleSelectTerminal}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}
         onTabPointerMove={handleTerminalTabPointerMove}

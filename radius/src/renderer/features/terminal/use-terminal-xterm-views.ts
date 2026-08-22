@@ -142,7 +142,10 @@ export function useTerminalXtermViews({
   }, [])
 
   const focusTerminalInstance = React.useCallback((instanceId = activeInstanceIdRef.current) => {
-    attachedViewFor(instanceId)?.terminal.focus()
+    const view = attachedViewFor(instanceId)
+    if (!view?.host.isConnected) return false
+    view.terminal.focus()
+    return true
   }, [attachedViewFor])
 
   /** Paste text into the instance's xterm; rides the onData → pty write path. */
@@ -182,7 +185,6 @@ export function useTerminalXtermViews({
           throw new Error(response.error)
         }
         if (response.snapshot) applyRetainedViewSnapshot(view, response.snapshot)
-        view.terminal.focus()
         return
       }
       await new Promise((resolve) => window.setTimeout(resolve, 100))
@@ -253,7 +255,6 @@ export function useTerminalXtermViews({
       && (view.snapshot.state === 'running' || view.snapshot.state === 'starting')
     ) {
       resizePtyToFit(instanceId)
-      if (activeInstanceIdRef.current === instanceId) focusTerminalInstance(instanceId)
       return
     }
 
@@ -302,10 +303,6 @@ export function useTerminalXtermViews({
         if (response.replayData) {
           currentView.terminal.write(response.replayData)
         }
-        if (activeInstanceIdRef.current === instanceId) {
-          focusTerminalInstance(instanceId)
-        }
-
         currentView.offData?.()
         currentView.offState?.()
         currentView.offData = window.browserShell.terminal.onData(response.snapshot.id, (payload) => {
@@ -334,7 +331,6 @@ export function useTerminalXtermViews({
     attachedViewFor,
     browserTabId,
     conversationId,
-    focusTerminalInstance,
     isOpen,
     projectLabel,
     projectPath,
@@ -422,11 +418,11 @@ export function useTerminalXtermViews({
 
   React.useEffect(() => {
     if (!isOpen) return
-    window.setTimeout(() => {
+    const timeoutId = window.setTimeout(() => {
       resizePtyToFit(activeInstanceId)
-      focusTerminalInstance(activeInstanceId)
     }, 80)
-  }, [activeInstanceId, focusTerminalInstance, isOpen, resizePtyToFit])
+    return () => window.clearTimeout(timeoutId)
+  }, [activeInstanceId, isOpen, resizePtyToFit])
 
   React.useEffect(() => {
     startTerminal(activeInstanceId)

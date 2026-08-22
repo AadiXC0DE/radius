@@ -11,6 +11,10 @@ const xtermViewsPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/use-terminal-xterm-views.ts',
 )
+const terminalFocusIntentPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/use-terminal-focus-intent.ts',
+)
 const terminalConstantsPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-constants.ts',
@@ -183,6 +187,67 @@ test('project terminal dock remains a fullscreen chat bottom dock', async () => 
     source,
     /if \(!isOpen\) return null/,
     'closed terminal dock should unmount so it cannot intercept composer hit testing',
+  )
+})
+
+test('embedded terminal focus consumes explicit intent without readiness retries', async () => {
+  const [
+    dockSource,
+    xtermSource,
+    focusIntentSource,
+    newtabSource,
+    internalChatSource,
+    chatSurfaceSource,
+    chatDockHookSource,
+  ] = await Promise.all([
+    readFile(dockPath, 'utf8'),
+    readFile(xtermViewsPath, 'utf8'),
+    readFile(terminalFocusIntentPath, 'utf8'),
+    readFile(newtabPagePath, 'utf8'),
+    readFile(internalChatPagePath, 'utf8'),
+    readFile(chatSurfacePath, 'utf8'),
+    readFile(chatProjectTerminalDockPath, 'utf8'),
+  ])
+
+  assert.match(
+    focusIntentSource,
+    /useLayoutEffect[\s\S]*ready[\s\S]*consumedRequestIdRef\.current === focusRequestId[\s\S]*if \(focus\(\)\)[\s\S]*consumedRequestIdRef\.current = focusRequestId/,
+    'terminal focus should be consumed once from an explicit request after the xterm host is ready',
+  )
+  assert.match(
+    dockSource,
+    /useConsumeTerminalFocusIntent\(\{[\s\S]*focusRequestId,[\s\S]*ready: isOpen/,
+    'the shared dock should consume the caller focus request after its open render attaches xterm',
+  )
+  assert.match(
+    newtabSource,
+    /onFocus=\{cancelTerminalFocus\}[\s\S]*focusRequestId=\{terminalFocusRequestId\}/,
+    'the newtab composer should cancel a lazy terminal request before the dock can reclaim focus',
+  )
+  assert.match(
+    internalChatSource,
+    /onFocus: cancelTerminalFocus[\s\S]*focusRequestId=\{terminalFocusRequestId\}/,
+    'the internal chat composer should cancel a lazy terminal request before the dock can reclaim focus',
+  )
+  assert.match(
+    chatSurfaceSource,
+    /onComposerFocus=\{cancelTerminalFocus\}[\s\S]*onFocus: handleComposerFocus/,
+    'the browser-shell chat composer should cancel outstanding terminal intent when it gains focus',
+  )
+  assert.doesNotMatch(
+    `${newtabSource}\n${internalChatSource}\n${chatDockHookSource}`,
+    /const focus = \(\) =>[\s\S]{0,180}setTimeout\(focus, (?:0|80)\)/,
+    'chat and newtab surfaces should not use delayed terminal focus retry ladders',
+  )
+  assert.doesNotMatch(
+    xtermSource,
+    /\.then\(\(response\) => \{[\s\S]{0,1800}focusTerminalInstance\(instanceId\)/,
+    'PTY startup completion must not turn terminal readiness into new focus intent',
+  )
+  assert.doesNotMatch(
+    xtermSource,
+    /setTimeout\(\(\) => \{[\s\S]{0,180}focusTerminalInstance\(activeInstanceId\)/,
+    'the delayed dock resize pass must remain focus-neutral',
   )
 })
 
