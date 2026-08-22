@@ -124,9 +124,9 @@ test('release env script allows non-production Release Kit builds without Sentry
   assert.equal(result.status, 0, result.stderr)
 })
 
-test('release env script disables Sentry uploads for preview candidates', () => {
+test('release env script preserves Sentry uploads for preview candidates when configured', () => {
   const result = runShell(
-    `. "${scriptPath}"; if [ "\${SENTRY_AUTH_TOKEN+x}" = x ]; then printf set; else printf unset; fi`,
+    `. "${scriptPath}"; printf '%s' "$SENTRY_AUTH_TOKEN"`,
     {
       MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
       MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
@@ -137,7 +137,7 @@ test('release env script disables Sentry uploads for preview candidates', () => 
   )
 
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout, 'unset')
+  assert.equal(result.stdout, 'test-token')
 })
 
 test('release env script preserves Sentry uploads for production candidates', () => {
