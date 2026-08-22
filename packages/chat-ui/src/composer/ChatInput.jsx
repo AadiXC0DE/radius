@@ -688,7 +688,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
         : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150';
     const runtimeControls = (<>
-      {modelFeature && modelFeature.options.length >= 1 ? (<div className="min-w-0 shrink-0">
+      {modelFeature && modelFeature.options.length >= 1 ? (<div className="min-w-0 shrink">
           <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} defaultModel={modelFeature.defaultModel} intelligence={intelligenceFeature && !groupedModelPicker
                 ? {
                     value: intelligenceValue,

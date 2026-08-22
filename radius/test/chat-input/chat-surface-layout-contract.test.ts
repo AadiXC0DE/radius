@@ -83,6 +83,10 @@ const chatInputPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/composer/ChatInput.tsx',
 )
+const chatInputJsPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/ChatInput.jsx',
+)
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const [source, inputFrameHeightVarSource, cssSource] = await Promise.all([
@@ -649,6 +653,31 @@ test('internal start-chat permissions menu stacks above project controls without
     /\.newtab-controls\[data-permission-menu-open='true'\]/,
     'the project controls should not disappear when the permissions menu opens',
   )
+})
+
+test('narrow chat composers preserve the permission reveal without covering send', async () => {
+  const sources = await Promise.all([
+    readFile(chatInputPath, 'utf8'),
+    readFile(chatInputJsPath, 'utf8'),
+  ])
+
+  for (const inputSource of sources) {
+    assert.match(
+      inputSource,
+      /<div className="min-w-0 shrink">\s*<ModelSelector/,
+      'the model control should absorb toolbar width pressure instead of overflowing into send',
+    )
+    assert.match(
+      inputSource,
+      /revealTextOnHover=\{permissionFeature\.revealTextOnHover\}/,
+      'the permission label should retain its hover reveal at abbreviated model widths',
+    )
+    assert.doesNotMatch(
+      inputSource,
+      /revealTextOnHover=\{permissionFeature\.revealTextOnHover &&/,
+      'the permission reveal should not be disabled by a coarse composer-width breakpoint',
+    )
+  }
 })
 
 test('branch pickers cap and reveal long branch names with matching tooltips', async () => {

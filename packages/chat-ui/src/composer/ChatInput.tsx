@@ -1108,7 +1108,7 @@ export function ChatInput({
   const runtimeControls = (
     <>
       {modelFeature && modelFeature.options.length >= 1 ? (
-        <div className="min-w-0 shrink-0">
+        <div className="min-w-0 shrink">
           <ModelSelector
             value={modelValue}
             options={modelFeature.options}
