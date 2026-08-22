@@ -42,7 +42,11 @@ test('agent binary manifest pins Claude Code consistently with package.json', ()
     packageJson.dependencies[claudeCode.package] ?? packageJson.devDependencies[claudeCode.package],
     `^${claudeCodeVersion}`,
   )
-  assert.match(packageJson.scripts.predev, /pnpm stage:claude-code-runtime/)
+  assert.match(packageJson.scripts.predev, /prepare-dev-runtime\.mjs/)
+  assert.match(
+    readFileSync(path.join(radiusRoot, 'scripts', 'prepare-dev-runtime.mjs'), 'utf8'),
+    /stage-claude-code-runtime\.mjs/,
+  )
   assert.doesNotMatch(packageJson.scripts.build, /pnpm stage:claude-code-runtime/)
 
   for (const [target, platform] of Object.entries(claudeCode.platforms)) {

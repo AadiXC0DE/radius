@@ -31,7 +31,11 @@ test('agent binary manifest pins Codex consistently with package and lock files'
   assert.equal(codex.package, '@openai/codex')
   assert.equal(codex.version, codexVersion)
   assert.equal(packageJson.devDependencies[codex.package], codex.version)
-  assert.match(packageJson.scripts.predev, /pnpm stage:codex-runtime/)
+  assert.match(packageJson.scripts.predev, /prepare-dev-runtime\.mjs/)
+  assert.match(
+    readFileSync(path.join(radiusRoot, 'scripts', 'prepare-dev-runtime.mjs'), 'utf8'),
+    /stage-codex-runtime\.mjs/,
+  )
   assert.doesNotMatch(packageJson.scripts.build, /pnpm stage:codex-runtime/)
   assert.equal(lockfile.importers.radius.devDependencies[codex.package].specifier, codex.version)
   assert.ok(lockfile.packages[`${codex.package}@${codex.version}`])
