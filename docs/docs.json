@@ -68,9 +68,9 @@
         "group": "Cookbook",
         "pages": [
           "cookbook/index",
-          "cookbook/development-workspace",
-          "cookbook/conditional-tabs",
-          "cookbook/tab-lifecycle"
+          "cookbook/worktree-workspace",
+          "cookbook/linear-task",
+          "cookbook/widget-skill"
         ]
       },
       {
@@ -162,6 +162,22 @@
     {
       "source": "/project-settings/scripts-and-automation",
       "destination": "/project-settings/run-and-archive-scripts"
+    },
+    {
+      "source": "/cookbook/development-workspace",
+      "destination": "/cookbook/worktree-workspace"
+    },
+    {
+      "source": "/cookbook/conditional-tabs",
+      "destination": "/cookbook/linear-task"
+    },
+    {
+      "source": "/cookbook/github-pull-request",
+      "destination": "/cookbook/linear-task"
+    },
+    {
+      "source": "/cookbook/tab-lifecycle",
+      "destination": "/cookbook/widget-skill"
     }
   ]
 }

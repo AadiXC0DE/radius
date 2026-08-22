@@ -205,6 +205,35 @@ test('tab open forwards background group placement and prints the created tab id
   })
 })
 
+test('tab open forwards an explicit project path', async () => {
+  let command: RadiusAutomationCommand | undefined
+  await withFakeRadius((request) => request.method === 'handshake'
+    ? {
+        id: request.id,
+        ok: true,
+        value: {
+          appVersion: 'test',
+          capabilities: { 'tabs.openAdjacent': 1 },
+          channel: 'development',
+          instanceId: 'fake',
+          protocol: 1,
+        },
+      }
+    : (() => {
+        command = request.params?.command as RadiusAutomationCommand
+        return { id: request.id, ok: true, value: { id: 'tab_44', workspaceRevision: 3 } }
+      })(), async (env) => {
+    const result = await execFileAsync(cli, [
+      'tab', 'open', 'radius://diffs',
+      '--project-path', '/tmp/demo worktree',
+      '--right-of', 'tab_12',
+    ], { env })
+    assert.equal(result.stdout, 'tab_44\n')
+    assert.equal(command?.options?.projectPath, '/tmp/demo worktree')
+    assert.equal(command?.options?.anchorTabId, 'tab_12')
+  })
+})
+
 test('group create forwards its source tab and prints the created group id', async () => {
   let command: RadiusAutomationCommand | undefined
   await withFakeRadius((request) => request.method === 'handshake'

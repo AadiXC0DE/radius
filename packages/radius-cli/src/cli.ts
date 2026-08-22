@@ -37,6 +37,7 @@ Examples:
   radius group create "Research" --tab "$RADIUS_TAB_ID"
   radius group rename "$RADIUS_GROUP_ID" Inspector
   radius tab open https://example.com --group "$RADIUS_GROUP_ID" --background
+  radius tab open radius://diffs --project-path "$RADIUS_WORKSPACE_PATH" --right-of "$RADIUS_TAB_ID"
   radius tab open http://localhost:5180 --right-of "$RADIUS_TAB_ID"
   radius tab focus tab_123
   radius events --window "$RADIUS_WINDOW_ID" --group "$RADIUS_GROUP_ID"`
@@ -104,6 +105,7 @@ function parse(argv: string[]): Parsed {
       case '--window': options.windowId = next(); break
       case '--group': options.groupId = next(); break
       case '--tab': options.tabId = next(); break
+      case '--project-path': options.projectPath = next(); break
       case '--background': options.background = true; break
       case '--if-workspace-revision': options.ifWorkspaceRevision = Number(next()); break
       case '--left-of': options.direction = 'left'; options.anchorTabId = next(); break

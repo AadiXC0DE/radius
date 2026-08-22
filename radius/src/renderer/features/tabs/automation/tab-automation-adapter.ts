@@ -7,13 +7,14 @@ import {
   type RadiusAutomationErrorCode,
 } from '@sandbox-technologies/radius-cli/protocol'
 import {
+  buildRadiusCoreProjectGitDiffPageUrl,
   buildRadiusCoreTerminalPopoutPageUrl,
+  parseProjectGitDiffPageUrl,
   parseTerminalPopoutPageUrl,
 } from '@shared/internal-pages/urls'
 import { createTerminalInstanceId } from '@renderer/features/terminal/terminal-tabs-state'
 import type { TabManager, WebContentsHandle, WebContentsObservedState } from '../runtime/tab-manager'
 import type { TabGroup } from '../groups/tab-groups'
-import { browserShellTabExtrasFromMetadata } from '../state/tab-extras-store'
 import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
 
 type AutomationAdapterOptions = {
@@ -65,11 +66,11 @@ function groupForTab(snapshot: WorkspaceSnapshot, tabId: number): TabGroup | nul
   return snapshot.groups.find((group) => group.tabIds.includes(tabId)) ?? null
 }
 
-function isBareTerminalUrl(rawUrl: string): boolean {
+function isBareRadiusPageUrl(rawUrl: string, hostname: string): boolean {
   try {
     const url = new URL(rawUrl)
     return url.protocol === 'radius:' &&
-      url.hostname === 'terminal' &&
+      url.hostname === hostname &&
       (url.pathname === '' || url.pathname === '/') &&
       url.search === '' &&
       url.hash === ''
@@ -78,7 +79,7 @@ function isBareTerminalUrl(rawUrl: string): boolean {
   }
 }
 
-function terminalContextTabId(
+function automationPlacementContextTabId(
   command: RadiusAutomationCommand,
   snapshot: WorkspaceSnapshot,
 ): number | null {
@@ -95,18 +96,29 @@ function resolveAutomationOpenUrl(
   rawUrl: string,
   command: RadiusAutomationCommand,
   snapshot: WorkspaceSnapshot,
-  manager: TabManager,
 ): string {
-  if (parseTerminalPopoutPageUrl(rawUrl) || !isBareTerminalUrl(rawUrl)) return rawUrl
+  const bareTerminal = isBareRadiusPageUrl(rawUrl, 'terminal')
+  const bareDiffs = isBareRadiusPageUrl(rawUrl, 'diffs')
+  if (
+    parseTerminalPopoutPageUrl(rawUrl) ||
+    parseProjectGitDiffPageUrl(rawUrl) ||
+    (!bareTerminal && !bareDiffs)
+  ) return rawUrl
 
-  const contextTabId = terminalContextTabId(command, snapshot)
-  const handle = contextTabId === null
-    ? null
-    : manager.list().find((candidate) => candidate.id === contextTabId) ?? null
-  const observed = handle ? manager.observedState(handle) : undefined
-  const extras = browserShellTabExtrasFromMetadata(observed?.metadata)
-    ?? browserShellTabExtrasFromMetadata(handle?.metadata)
+  const projectPath = optionString(command, 'projectPath')
+  const contextTabId = automationPlacementContextTabId(command, snapshot)
   const group = contextTabId === null ? null : groupForTab(snapshot, contextTabId)
+
+  if (bareDiffs) {
+    if (!projectPath) {
+      throw failure(
+        'INVALID_REQUEST',
+        'radius://diffs requires --project-path <path>.',
+      )
+    }
+    return buildRadiusCoreProjectGitDiffPageUrl({ projectPath })
+  }
+
   const terminalInstanceId = createTerminalInstanceId()
   const sessionId = `automation:${terminalInstanceId}`
 
@@ -114,8 +126,7 @@ function resolveAutomationOpenUrl(
     scopeId: sessionId,
     conversationId: sessionId,
     terminalInstanceId,
-    projectPath: extras?.projectPath ?? extras?.git?.worktreePath,
-    projectLabel: extras?.projectLabel,
+    projectPath,
     allowHomeDirectory: true,
     automationGroupId: group ? encodeGroupId(group.id) : undefined,
   })
@@ -345,7 +356,7 @@ export class TabAutomationAdapter {
     if (command.verb === 'open') {
       const requestedUrl = command.subject?.trim()
       if (!requestedUrl) throw failure('INVALID_REQUEST', 'tab open requires a URL')
-      const url = resolveAutomationOpenUrl(requestedUrl, command, snapshot, this.manager)
+      const url = resolveAutomationOpenUrl(requestedUrl, command, snapshot)
       const expectedRevision = mutationCursor(command, snapshot)
       const anchorValue = optionString(command, 'anchorTabId')
       if (anchorValue) {
