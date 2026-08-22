@@ -182,6 +182,7 @@ import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/c
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import type { ProjectTerminalDockHandle } from '@renderer/features/terminal/project-terminal-dock'
+import { useTerminalFocusIntent } from '@renderer/features/terminal/use-terminal-focus-intent'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -751,6 +752,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [dismissedErrorMessage, setDismissedErrorMessage] = React.useState<string | null>(null)
   const [profileColorHex, setProfileColorHex] = React.useState(DEFAULT_INTERNAL_CHAT_ACCENT)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
+  const isTerminalOpenRef = React.useRef(isTerminalOpen)
+  isTerminalOpenRef.current = isTerminalOpen
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
@@ -776,6 +779,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const terminalFocusedRef = React.useRef(false)
   const pendingChatInputFocusRef = React.useRef(false)
   const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
+  const {
+    cancelTerminalFocus,
+    requestTerminalFocus,
+    terminalFocusRequestId,
+  } = useTerminalFocusIntent()
   const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -842,6 +850,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [activeMenu, portalOwnerId])
 
   const focusChatInput = React.useCallback(() => {
+    cancelTerminalFocus()
     if (omnibarFocusLeaseRef.current.isActive()) {
       pendingChatInputFocusRef.current = true
       return
@@ -862,7 +871,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       focusInput()
       window.setTimeout(focusInput, 0)
     })
-  }, [])
+  }, [cancelTerminalFocus])
 
   const closeMenuRef = useLatestValue(closeMenu)
   const focusChatInputRef = useLatestValue(focusChatInput)
@@ -903,17 +912,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
   }, [focusComposerFromShortcut])
 
-  const requestTerminalFocus = React.useCallback(() => {
-    const focus = () => terminalDockRef.current?.focusTerminal()
-    window.requestAnimationFrame(() => {
-      focus()
-      window.setTimeout(focus, 0)
-      window.setTimeout(focus, 80)
-    })
-  }, [])
-
   const closeTerminalAndFocusChatInput = React.useCallback(() => {
     terminalFocusedRef.current = false
+    isTerminalOpenRef.current = false
     setIsTerminalOpen(false)
     setIsTerminalResizing(false)
     focusChatInput()
@@ -921,27 +922,28 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
     closeMenu()
-    setIsTerminalOpen((current) => {
-      if (current) {
-        if (options.focusIfOpen === true && !terminalFocusedRef.current) {
-          const editor = editorRef.current as BrowserShellRichEditorHandle | null
-          editor?.commands?.blur?.()
-          window.getSelection()?.removeAllRanges()
-          requestTerminalFocus()
-          return current
-        }
-        terminalFocusedRef.current = false
-        setIsTerminalResizing(false)
-        focusChatInput()
-        return false
+    if (isTerminalOpenRef.current) {
+      if (options.focusIfOpen === true && !terminalFocusedRef.current) {
+        const editor = editorRef.current as BrowserShellRichEditorHandle | null
+        editor?.commands?.blur?.()
+        window.getSelection()?.removeAllRanges()
+        requestTerminalFocus()
+        return
       }
+      terminalFocusedRef.current = false
+      isTerminalOpenRef.current = false
+      setIsTerminalOpen(false)
+      setIsTerminalResizing(false)
+      focusChatInput()
+      return
+    }
 
-      const editor = editorRef.current as BrowserShellRichEditorHandle | null
-      editor?.commands?.blur?.()
-      window.getSelection()?.removeAllRanges()
-      requestTerminalFocus()
-      return true
-    })
+    const editor = editorRef.current as BrowserShellRichEditorHandle | null
+    editor?.commands?.blur?.()
+    window.getSelection()?.removeAllRanges()
+    isTerminalOpenRef.current = true
+    setIsTerminalOpen(true)
+    requestTerminalFocus()
   }, [closeMenu, focusChatInput, requestTerminalFocus])
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
@@ -1114,8 +1116,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
     terminalFocusedRef.current = focused
+    if (!focused) cancelTerminalFocus()
     sendChatSurfaceTerminalFocusChanged(post, focused)
-  }, [post])
+  }, [cancelTerminalFocus, post])
 
   const {
     global: newtabGlobalSnapshot,
@@ -3103,6 +3106,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       onLongTextPaste: capabilities.images !== false ? attachments.addPastedText : undefined,
       onContentChange: handleDraftContentChange,
       onEditorReady: handleEditorReady,
+      onFocus: cancelTerminalFocus,
       onSendWithContent: (content: ChatInputEditorContent) => {
         void submitContent(content)
       },
@@ -3124,6 +3128,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       context?.identity.cwdPath,
       attachments.addPastedText,
       capabilities.images,
+      cancelTerminalFocus,
       handleComposerBlur,
       handleDraftContentChange,
       handleEditorReady,
@@ -3732,6 +3737,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             allowHomeDirectory
             browserTabId={typeof browserTabId === 'number' ? browserTabId : undefined}
             conversationId={terminalConversationId}
+            focusRequestId={terminalFocusRequestId}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}
             onClose={closeTerminalAndFocusChatInput}
