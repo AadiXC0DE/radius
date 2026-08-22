@@ -5,10 +5,10 @@ const FALLBACK_PATH_DIRECTORIES = [
   '/bin',
 ]
 
-const LOGIN_SHELL_ENV_SENTINEL = '__RADIUS_LOGIN_SHELL_ENV__'
+const LOGIN_SHELL_ENV_FRAME_PREFIX = '__RADIUS_LOGIN_SHELL_ENV__'
+// Framed output makes successful probes deterministic; this is only the
+// circuit breaker for a startup file that never lets the shell command run.
 const LOGIN_SHELL_TIMEOUT_MS = 5_000
-const LOGIN_SHELL_EXIT_DRAIN_MS = 100
-const LOGIN_SHELL_MAX_OUTPUT_BYTES = 1024 * 1024
 
 /**
  * Join PATH-shaped values into one list, first occurrence wins. Callers pass
@@ -53,29 +53,43 @@ export function getBrowserShellGitEnv(): NodeJS.ProcessEnv {
   return env
 }
 
-function parseNullSeparatedEnv(output: string): NodeJS.ProcessEnv {
-  const parsed: NodeJS.ProcessEnv = {}
-  for (const entry of output.split('\0')) {
-    if (!entry) continue
-    const separatorIndex = entry.indexOf('=')
-    if (separatorIndex <= 0) continue
-    parsed[entry.slice(0, separatorIndex)] = entry.slice(separatorIndex + 1)
-  }
-  return parsed
-}
-
 /**
- * Slice the probe payload out of the shell's stdout. Interactive rc files are
- * free to print banners and version notices, so everything before the sentinel
- * is chatter rather than environment.
+ * Incrementally parse the NUL-delimited probe protocol. Completion is an
+ * explicit end frame, not a stream close or a guess about how long stdout
+ * needs to drain. Environment entries cannot contain NUL, so chunk boundaries
+ * and values containing newlines are both unambiguous.
  */
-export function parseLoginShellEnvOutput(output: string): NodeJS.ProcessEnv | null {
-  const markerIndex = output.lastIndexOf(LOGIN_SHELL_ENV_SENTINEL)
-  if (markerIndex < 0) return null
-  const parsed = parseNullSeparatedEnv(
-    output.slice(markerIndex + LOGIN_SHELL_ENV_SENTINEL.length),
-  )
-  return Object.keys(parsed).length > 0 ? parsed : null
+export function createLoginShellEnvProtocolParser(
+  startFrame: string,
+  endFrame: string,
+): { push: (chunk: string) => NodeJS.ProcessEnv | null } {
+  let pending = ''
+  let started = false
+  let completed = false
+  const parsed: NodeJS.ProcessEnv = {}
+
+  return {
+    push(chunk: string): NodeJS.ProcessEnv | null {
+      if (completed) return null
+      const records = `${pending}${chunk}`.split('\0')
+      pending = records.pop() ?? ''
+
+      for (const record of records) {
+        if (!started) {
+          if (record === startFrame) started = true
+          continue
+        }
+        if (record === endFrame) {
+          completed = true
+          return Object.keys(parsed).length > 0 ? parsed : null
+        }
+        const separatorIndex = record.indexOf('=')
+        if (separatorIndex <= 0) continue
+        parsed[record.slice(0, separatorIndex)] = record.slice(separatorIndex + 1)
+      }
+      return null
+    },
+  }
 }
 
 /**
@@ -94,15 +108,23 @@ let loginShellEnvPromise: Promise<NodeJS.ProcessEnv | null> | null = null
 
 async function loadLoginShellEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv | null> {
   if (process.platform === 'win32') return null
-  const [{ homedir }, { basename }, { spawn }] = await Promise.all([
+  const [{ randomUUID }, { homedir }, { basename }, { spawn }] = await Promise.all([
+    import('node:crypto'),
     import('node:os'),
     import('node:path'),
     import('node:child_process'),
   ])
   const shell = env.SHELL?.trim() || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh')
+  const frameId = `${LOGIN_SHELL_ENV_FRAME_PREFIX}${randomUUID()}`
+  const startFrame = `${frameId}_START`
+  const endFrame = `${frameId}_END`
   const args = [
     ...loginShellCommandArgs(basename(shell)),
-    `printf %s ${LOGIN_SHELL_ENV_SENTINEL}; /usr/bin/env -0`,
+    [
+      `/usr/bin/printf '%s\\0' '${startFrame}' >&3`,
+      '/usr/bin/env -0 >&3',
+      `/usr/bin/printf '%s\\0' '${endFrame}' >&3`,
+    ].join(' && '),
   ]
   return await new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
@@ -110,27 +132,26 @@ async function loadLoginShellEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.Process
       child = spawn(shell, args, {
         cwd: homedir(),
         env,
-        // There is no tty behind an interactive probe, so keep stdin closed:
-        // an rc file that reads input would otherwise wedge us until the
-        // timeout. Dropping stderr keeps rc chatter out of the payload.
-        stdio: ['ignore', 'pipe', 'ignore'],
+        // There is no tty behind an interactive probe, so keep stdin closed.
+        // Shell startup chatter goes to ignored stdout/stderr; fd 3 is a
+        // dedicated framed protocol that background daemons do not write to.
+        stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
       })
     } catch {
       resolve(null)
       return
     }
-    let stdout = ''
+    const protocolStream = child.stdio[3]
+    const parser = createLoginShellEnvProtocolParser(startFrame, endFrame)
     let settled = false
-    let drainTimer: NodeJS.Timeout | undefined
     const settle = (value: NodeJS.ProcessEnv | null): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (drainTimer) clearTimeout(drainTimer)
       // Release our read end of the pipe and the process handle so a
-      // descendant that inherited stdout can't keep this process's event
+      // descendant that inherited fd 3 can't keep this process's event
       // loop pinned for its own lifetime.
-      child.stdout?.destroy()
+      protocolStream?.destroy()
       child.unref()
       resolve(value)
     }
@@ -139,33 +160,15 @@ async function loadLoginShellEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.Process
       settle(null)
     }, LOGIN_SHELL_TIMEOUT_MS)
     timer.unref?.()
-    child.stdout?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => {
-      stdout += chunk
-      if (stdout.length > LOGIN_SHELL_MAX_OUTPUT_BYTES) {
-        child.kill('SIGKILL')
-        settle(null)
-      }
+    protocolStream?.setEncoding('utf8')
+    protocolStream?.on('data', (chunk: string) => {
+      const parsed = parser.push(chunk)
+      if (parsed) settle(parsed)
     })
     child.once('error', () => settle(null))
-    // `close` is the happy path, but it waits on every inherited copy of the
-    // stdout pipe — an rc file that backgrounds a daemon (ssh-agent,
-    // powerlevel10k's gitstatusd, zinit async loaders) holds it open long
-    // after the shell exits, which used to ride into the timeout and cache a
-    // null probe. The shell writes the whole payload before exiting, so on
-    // `exit` give the stream a short drain and parse what arrived. The
-    // descendant is deliberately left alone: it belongs to the user's shell
-    // setup, not to us.
-    child.once('exit', () => {
-      drainTimer = setTimeout(() => {
-        const parsed = parseLoginShellEnvOutput(stdout)
-        // No sentinel yet → the payload is still in flight (or never came);
-        // leave the outcome to `close` or the overall timeout.
-        if (parsed) settle(parsed)
-      }, LOGIN_SHELL_EXIT_DRAIN_MS)
-      drainTimer.unref?.()
-    })
-    child.once('close', () => settle(parseLoginShellEnvOutput(stdout)))
+    protocolStream?.once('error', () => settle(null))
+    // A clean close without an end frame is an incomplete protocol response.
+    child.once('close', () => settle(null))
   })
 }
 

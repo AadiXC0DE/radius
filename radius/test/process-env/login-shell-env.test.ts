@@ -5,13 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  createLoginShellEnvProtocolParser,
   getShellEnhancedProcessEnv,
   mergePathValues,
-  parseLoginShellEnvOutput,
   resetLoginShellEnvCache,
 } from '../../src/main/lib/process-env.ts'
-
-const SENTINEL = '__RADIUS_LOGIN_SHELL_ENV__'
 
 /**
  * A stand-in for the user's login shell. It chatters on stdout the way a real
@@ -76,16 +74,21 @@ test('mergePathValues keeps first occurrence and drops duplicates and blanks', (
   assert.equal(mergePathValues(undefined, null), '')
 })
 
-test('parseLoginShellEnvOutput ignores rc chatter printed before the payload', () => {
-  const parsed = parseLoginShellEnvOutput(
-    `nvm: version bump available\n${SENTINEL}PATH=/from/shell\0HOME=/users/x\0`,
-  )
-  assert.deepEqual(parsed, { PATH: '/from/shell', HOME: '/users/x' })
+test('login shell protocol completes only on its end frame across arbitrary chunks', () => {
+  const parser = createLoginShellEnvProtocolParser('frame-start', 'frame-end')
+
+  assert.equal(parser.push('ignored startup chatter\0frame-st'), null)
+  assert.equal(parser.push('art\0PATH=/from/shell\0HOME=/users'), null)
+  assert.deepEqual(parser.push('/x\0frame-end\0ignored trailing output'), {
+    PATH: '/from/shell',
+    HOME: '/users/x',
+  })
 })
 
-test('parseLoginShellEnvOutput returns null when the probe produced no payload', () => {
-  assert.equal(parseLoginShellEnvOutput('command not found\n'), null)
-  assert.equal(parseLoginShellEnvOutput(`${SENTINEL}`), null)
+test('login shell protocol does not accept a partial payload', () => {
+  const parser = createLoginShellEnvProtocolParser('frame-start', 'frame-end')
+
+  assert.equal(parser.push('frame-start\0PATH=/from/shell\0'), null)
 })
 
 test('login shell PATH survives the merge instead of being clobbered by process.env', {
@@ -145,9 +148,9 @@ test('a startup file that backgrounds a daemon does not defeat the probe', {
   skip: process.platform === 'win32' ? 'POSIX shell probe' : false,
 }, async () => {
   // ssh-agent / powerlevel10k-gitstatusd pattern: the rc file backgrounds a
-  // long-lived process that inherits stdout, so the pipe stays open and
-  // `close` is deferred until well past the probe timeout. The env payload is
-  // fully written before the shell exits, so the probe must settle on `exit`.
+  // long-lived process that inherits the shell's descriptors, so `close` is
+  // deferred until well past the probe timeout. The explicit end frame must
+  // complete the probe without waiting for either process or stream closure.
   const directory = await mkdtemp(join(tmpdir(), 'radius-login-shell-daemon-'))
   const shellPath = join(directory, 'zsh')
   await writeFile(shellPath, [
@@ -167,20 +170,17 @@ test('a startup file that backgrounds a daemon does not defeat the probe', {
   ].join('\n'))
   await chmod(shellPath, 0o755)
 
-  const startedAt = Date.now()
   const env = await withEnv(
     { SHELL: shellPath, PATH: '/usr/bin:/bin' },
     () => getShellEnhancedProcessEnv(),
   )
-  const elapsed = Date.now() - startedAt
 
+  // The timeout path cannot recover this shell-only entry, so its presence
+  // proves the end frame completed the protocol while the pipe remained open.
   assert.ok(
     env.PATH?.split(':').includes('/fake/daemon/bin'),
     `expected the shell toolchain despite the held pipe, got ${env.PATH}`,
   )
-  // Well under the 5s probe timeout and the 20s daemon lifetime: proves we
-  // settled on exit+drain, not on close or the timeout.
-  assert.ok(elapsed < 3000, `probe took ${elapsed}ms — settled via timeout, not exit`)
 })
 
 test('a failed probe still falls back to the Homebrew floor', {
