@@ -7,7 +7,7 @@
   "type": "module",
   "main": "./out/main/main.js",
   "scripts": {
-    "predev": "pnpm generate:agent-harness-manifests && pnpm build:radius-cli && pnpm stage:radius-cli-runtime:workspace && pnpm build:release-kit-sdk && pnpm build:native:addons && pnpm build:internal-pages && pnpm build:radius-webui-resources && pnpm build:radius-core-extension && pnpm build:pi-runtime-extension && pnpm stage:codex-runtime && pnpm stage:claude-code-runtime",
+    "predev": "node ./scripts/prepare-dev-runtime.mjs",
     "dev": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_OVERRIDE_DIST_PATH; export NODE_PATH=\"$PWD/node_modules${NODE_PATH:+:$NODE_PATH}\"; export ELECTRON_EXEC_PATH=\"$(node ./scripts/resolve-electron-exec-path.cjs)\"; if [ \"$(uname -s)\" = \"Darwin\" ]; then export ELECTRON_OS_CRYPT_APP_NAME=\"${ELECTRON_OS_CRYPT_APP_NAME:-Radius Dev}\"; if [ -z \"$BROWSER_SHELL_USER_DATA_DIR\" ]; then BROWSER_SHELL_USER_DATA_DIR=\"$(node ./scripts/resolve-dev-user-data-dir.cjs)\" || exit $?; export BROWSER_SHELL_USER_DATA_DIR; fi; fi; exec node ./scripts/run-electron-vite-dev.cjs'",
     "dev:pi-oauth-page": "tsx scripts/preview-pi-oauth-page.ts",
     "dev:internal-pages": "INTERNAL_PAGE=${INTERNAL_PAGE:-chat} vite build --watch --config internal-pages.vite.config.ts",
