@@ -380,15 +380,20 @@ export function buildCodexAppServerEnv(args: {
   return env
 }
 
+/**
+ * Build the environment for the Codex app-server. Every `CodexCommandExec` the
+ * agent runs resolves its binaries through this PATH, so it has to reflect the
+ * user's shell rather than whatever launchd handed the GUI process. Passing an
+ * explicit `env` opts out of the login-shell probe, which keeps callers that
+ * supply a fixture env deterministic.
+ */
 export async function resolveCodexAppServerEnv(args: {
   cwd?: string
   env?: NodeJS.ProcessEnv
   homeMode?: CodexHomeMode
 } = {}): Promise<NodeJS.ProcessEnv> {
   const sourceEnv = args.env ?? process.env
-  const shellEnv = sourceEnv === process.env
-    ? await getShellEnhancedProcessEnv(sourceEnv)
-    : { ...sourceEnv }
+  const shellEnv = await getShellEnhancedProcessEnv(sourceEnv)
   const env = scopeCodexEnvToHome(args.homeMode ?? 'user', shellEnv)
   if (args.homeMode && args.homeMode !== 'user') {
     await ensureUserCodexConfigFile(env)

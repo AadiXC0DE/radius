@@ -9,6 +9,8 @@ import type {
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
 
+import { getShellEnhancedProcessEnv } from '@main/lib/process-env'
+
 import { resolveAvailableClaudeCodePath } from './binary.ts'
 
 const execFileAsync = promisify(execFile)
@@ -325,6 +327,11 @@ export async function getUserClaudeCodeConfigStatus(
 /**
  * Build the environment for the Claude Agent SDK subprocess. Respects native
  * `~/.claude` auth; injects the Radius-saved API key only when present.
+ *
+ * The SDK passes this env to the CLI *instead of* `process.env`, so it has to
+ * carry a usable PATH — every Bash tool call the agent makes resolves binaries
+ * through it. Passing an explicit `env` opts out of the login-shell probe,
+ * which keeps callers that supply a fixture env deterministic.
  */
 export async function buildClaudeCodeEnv(args: {
   cwd?: string
@@ -333,7 +340,7 @@ export async function buildClaudeCodeEnv(args: {
   homeMode?: ClaudeCodeHomeMode
   disableExperimentalBetas?: boolean
 } = {}): Promise<NodeJS.ProcessEnv> {
-  const sourceEnv = args.env ?? process.env
+  const sourceEnv = await getShellEnhancedProcessEnv(args.env ?? process.env)
   const homeMode = args.homeMode
     ?? (args.activeSetupLaneId === 'claude-api-key'
       ? 'radius-api-key'

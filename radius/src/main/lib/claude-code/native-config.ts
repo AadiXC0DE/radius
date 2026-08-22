@@ -4,6 +4,8 @@ import {
 } from '@shared/claude-code/claude-code-runtime'
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 
+import { getShellEnhancedProcessEnv } from '@main/lib/process-env'
+
 import {
   buildClaudeCodeEnv,
   getUserClaudeCodeConfigStatus,
@@ -37,7 +39,10 @@ export async function resolveClaudeCodeNativeConfigForRequest(
   const preferences = getNativeSettingsPreferences()
   const activeSetupLaneId = preferences.agentHarnessActiveSetupLanes['claude-code']
   const configMode = claudeCodeHomeModeForSetupLane(activeSetupLaneId)
-  const scopedEnv = scopeClaudeCodeEnvToHome(configMode)
+  // Resolve the login-shell env before scoping: scoping copies the env, which
+  // would otherwise read as a caller-supplied fixture downstream and skip the
+  // probe, handing the CLI launchd's bare PATH.
+  const scopedEnv = scopeClaudeCodeEnvToHome(configMode, await getShellEnhancedProcessEnv())
   const status = await getUserClaudeCodeConfigStatus(
     scopedEnv,
     configMode === 'radius-api-key'
