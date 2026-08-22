@@ -141,6 +141,48 @@ test('an explicit env opts out of the probe and is returned verbatim', {
   assert.deepEqual(env, { PATH: '/fixture/bin', FIXTURE: '1' })
 })
 
+test('a startup file that backgrounds a daemon does not defeat the probe', {
+  skip: process.platform === 'win32' ? 'POSIX shell probe' : false,
+}, async () => {
+  // ssh-agent / powerlevel10k-gitstatusd pattern: the rc file backgrounds a
+  // long-lived process that inherits stdout, so the pipe stays open and
+  // `close` is deferred until well past the probe timeout. The env payload is
+  // fully written before the shell exits, so the probe must settle on `exit`.
+  const directory = await mkdtemp(join(tmpdir(), 'radius-login-shell-daemon-'))
+  const shellPath = join(directory, 'zsh')
+  await writeFile(shellPath, [
+    '#!/bin/sh',
+    'cmd=',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -c) shift; cmd="$1" ;;',
+    '  esac',
+    '  shift',
+    'done',
+    'sleep 20 &',
+    'PATH="/fake/daemon/bin:$PATH"',
+    'export PATH',
+    'exec /bin/sh -c "$cmd"',
+    '',
+  ].join('\n'))
+  await chmod(shellPath, 0o755)
+
+  const startedAt = Date.now()
+  const env = await withEnv(
+    { SHELL: shellPath, PATH: '/usr/bin:/bin' },
+    () => getShellEnhancedProcessEnv(),
+  )
+  const elapsed = Date.now() - startedAt
+
+  assert.ok(
+    env.PATH?.split(':').includes('/fake/daemon/bin'),
+    `expected the shell toolchain despite the held pipe, got ${env.PATH}`,
+  )
+  // Well under the 5s probe timeout and the 20s daemon lifetime: proves we
+  // settled on exit+drain, not on close or the timeout.
+  assert.ok(elapsed < 3000, `probe took ${elapsed}ms — settled via timeout, not exit`)
+})
+
 test('a failed probe still falls back to the Homebrew floor', {
   skip: process.platform === 'win32' ? 'POSIX shell probe' : false,
 }, async () => {

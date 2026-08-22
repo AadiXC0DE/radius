@@ -7,6 +7,7 @@ const FALLBACK_PATH_DIRECTORIES = [
 
 const LOGIN_SHELL_ENV_SENTINEL = '__RADIUS_LOGIN_SHELL_ENV__'
 const LOGIN_SHELL_TIMEOUT_MS = 5_000
+const LOGIN_SHELL_EXIT_DRAIN_MS = 100
 const LOGIN_SHELL_MAX_OUTPUT_BYTES = 1024 * 1024
 
 /**
@@ -120,10 +121,17 @@ async function loadLoginShellEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.Process
     }
     let stdout = ''
     let settled = false
+    let drainTimer: NodeJS.Timeout | undefined
     const settle = (value: NodeJS.ProcessEnv | null): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      if (drainTimer) clearTimeout(drainTimer)
+      // Release our read end of the pipe and the process handle so a
+      // descendant that inherited stdout can't keep this process's event
+      // loop pinned for its own lifetime.
+      child.stdout?.destroy()
+      child.unref()
       resolve(value)
     }
     const timer = setTimeout(() => {
@@ -140,6 +148,23 @@ async function loadLoginShellEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.Process
       }
     })
     child.once('error', () => settle(null))
+    // `close` is the happy path, but it waits on every inherited copy of the
+    // stdout pipe — an rc file that backgrounds a daemon (ssh-agent,
+    // powerlevel10k's gitstatusd, zinit async loaders) holds it open long
+    // after the shell exits, which used to ride into the timeout and cache a
+    // null probe. The shell writes the whole payload before exiting, so on
+    // `exit` give the stream a short drain and parse what arrived. The
+    // descendant is deliberately left alone: it belongs to the user's shell
+    // setup, not to us.
+    child.once('exit', () => {
+      drainTimer = setTimeout(() => {
+        const parsed = parseLoginShellEnvOutput(stdout)
+        // No sentinel yet → the payload is still in flight (or never came);
+        // leave the outcome to `close` or the overall timeout.
+        if (parsed) settle(parsed)
+      }, LOGIN_SHELL_EXIT_DRAIN_MS)
+      drainTimer.unref?.()
+    })
     child.once('close', () => settle(parseLoginShellEnvOutput(stdout)))
   })
 }
