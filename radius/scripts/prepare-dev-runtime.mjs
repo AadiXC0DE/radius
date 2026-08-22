@@ -98,7 +98,17 @@ function coreExtensionOutputs() {
   ]
 }
 
-function cachedNodeTask({ name, label, script, args = [], cwd, inputs, metadataInputs, outputs }) {
+function cachedNodeTask({
+  name,
+  label,
+  script,
+  args = [],
+  cwd,
+  inputs,
+  metadataInputs,
+  outputs,
+  outputTrees,
+}) {
   return runCachedTask({
     name,
     label,
@@ -106,6 +116,7 @@ function cachedNodeTask({ name, label, script, args = [], cwd, inputs, metadataI
     inputs,
     metadataInputs,
     outputs,
+    outputTrees,
     force,
     run: () => runNode(script, args, cwd),
   })
@@ -267,6 +278,7 @@ function main() {
       ...internalPageStampPaths(),
     ],
     outputs: webUiOutputs(),
+    outputTrees: [path.join(radiusRoot, 'out', 'radius-webui-resources')],
   })
 
   const coreExtensionScript = path.join(scriptRoot, 'build-radius-core-extension.cjs')
@@ -283,6 +295,7 @@ function main() {
       path.join(radiusRoot, 'src', 'shared', 'radius-core-surfaces', 'bridge'),
     ],
     outputs: coreExtensionOutputs(),
+    outputTrees: [path.join(radiusRoot, 'out', 'radius-core-extension')],
   })
 
   runNode(path.join(scriptRoot, 'build-pi-runtime-extension.cjs'))

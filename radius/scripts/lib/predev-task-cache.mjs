@@ -12,7 +12,9 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
-const STAMP_VERSION = 1
+// Increment when the stamp schema or fingerprint semantics change so every
+// cached task rebuilds once instead of trusting an incompatible record.
+const STAMP_VERSION = 2
 
 function sortedDirectoryEntries(directory) {
   return readdirSync(directory, { withFileTypes: true })
@@ -91,6 +93,18 @@ function outputsExist(outputs) {
   return outputs.length > 0 && outputs.every((outputPath) => existsSync(outputPath))
 }
 
+function outputTreesExist(outputTrees) {
+  return outputTrees.every((outputPath) => existsSync(outputPath))
+}
+
+function outputTreeFingerprint(name, outputTrees) {
+  if (outputTrees.length === 0) return null
+  return taskFingerprint({
+    name: `${name}:output-trees`,
+    metadataInputs: outputTrees,
+  })
+}
+
 function writeStamp(stampPath, value) {
   mkdirSync(path.dirname(stampPath), { recursive: true })
   const temporaryPath = `${stampPath}.${process.pid}.tmp`
@@ -105,26 +119,38 @@ export function runCachedTask({
   inputs = [],
   metadataInputs = [],
   outputs = [],
+  outputTrees = [],
   force = false,
   run,
 }) {
   const fingerprint = taskFingerprint({ name, inputs, metadataInputs })
   const stamp = readStamp(stampPath)
-  if (!force && stamp?.fingerprint === fingerprint && outputsExist(outputs)) {
+  const completeOutputs = outputsExist(outputs) && outputTreesExist(outputTrees)
+  const currentOutputFingerprint = completeOutputs
+    ? outputTreeFingerprint(name, outputTrees)
+    : null
+  if (
+    !force
+    && stamp?.fingerprint === fingerprint
+    && completeOutputs
+    && (stamp?.outputFingerprint ?? null) === currentOutputFingerprint
+  ) {
     console.log(`[predev] ${label} up-to-date, skipping`)
     return 'skipped'
   }
 
   console.log(`[predev] preparing ${label}`)
   run()
-  if (!outputsExist(outputs)) {
+  if (!outputsExist(outputs) || !outputTreesExist(outputTrees)) {
     rmSync(stampPath, { force: true })
-    const missing = outputs.filter((outputPath) => !existsSync(outputPath))
+    const missing = [...outputs, ...outputTrees]
+      .filter((outputPath) => !existsSync(outputPath))
     throw new Error(`${label} did not produce expected output(s): ${missing.join(', ')}`)
   }
   writeStamp(stampPath, {
     stampVersion: STAMP_VERSION,
     fingerprint,
+    outputFingerprint: outputTreeFingerprint(name, outputTrees),
   })
   return 'built'
 }
