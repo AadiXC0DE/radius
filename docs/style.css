@@ -69,6 +69,15 @@ h6 {
   font-weight: 400 !important;
 }
 
+/* Keep the Radius wordmark vector-sharp at Mintlify's 24px nav height. */
+#navbar img.nav-logo[src="/logo/wordmark.svg"] {
+  image-rendering: auto;
+}
+
+.dark #navbar img.nav-logo[src="/logo/wordmark.svg"] {
+  filter: brightness(0) invert(1);
+}
+
 /* Match the landing page's one solid download pill instead of Mintlify's
    default sand-colored rounded rectangle. */
 #navbar a[class*="bg-primary"] {

@@ -172,7 +172,7 @@
 }
 
 .radius-logo-mask {
-  aspect-ratio: 313 / 292;
+  aspect-ratio: 450 / 405;
   background: currentColor;
   display: inline-block;
   min-width: var(--radius-logo-logomark-min-size);

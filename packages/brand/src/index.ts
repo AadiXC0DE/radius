@@ -18,6 +18,8 @@ export {
 export {
   RADIUS_BRAND_FIGMA_URL,
   RADIUS_BRAND_SOURCE_DATE,
+  RADIUS_LOGO_FIGMA_URL,
+  RADIUS_LOGO_SOURCE_DATE,
   radiusBrand,
   radiusBrandColors,
   radiusBrandColorCombinations,

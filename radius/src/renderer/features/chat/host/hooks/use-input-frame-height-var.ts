@@ -11,7 +11,7 @@ const START_LOGO_GAP_PX = 32
 const START_LOGO_MIN_WIDTH_PX = 56
 const START_LOGO_MAX_WIDTH_PX = 78
 const START_LOGO_WIDTH_VIEWPORT_RATIO = 0.07
-const START_LOGO_HEIGHT_RATIO = 292 / 313
+const START_LOGO_HEIGHT_RATIO = 405 / 450
 const START_GROUP_VERTICAL_OFFSET_PX = -8
 
 function clamp(value: number, min: number, max: number): number {

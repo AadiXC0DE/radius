@@ -2306,7 +2306,7 @@ html, body, #app {
 .internal-chat-surface {
   --internal-chat-start-input-top: calc(50vh + 34px);
   --internal-chat-start-logo-gap: 32px;
-  --internal-chat-start-logo-height: clamp(52px, calc(7vw * 292 / 313), 73px);
+  --internal-chat-start-logo-height: clamp(50px, calc(7vw * 405 / 450), 70px);
   --internal-chat-start-motion-duration: 325ms;
   --internal-chat-start-motion-easing: cubic-bezier(0.33, 0, 0.2, 1);
   --internal-chat-start-input-translate-y: calc(
@@ -2615,7 +2615,7 @@ html, body, #app {
   display: block;
   width: clamp(56px, 7vw, 78px);
   height: auto;
-  aspect-ratio: 313 / 292;
+  aspect-ratio: 450 / 405;
   transform: translateX(-50%);
   color: var(--chat-input-send-bg);
 }
@@ -9563,7 +9563,7 @@ diffs-container {
   display: block;
   width: clamp(56px, 7vw, 78px);
   height: auto;
-  aspect-ratio: 313 / 292;
+  aspect-ratio: 450 / 405;
   color: var(--newtab-accent);
 }
 

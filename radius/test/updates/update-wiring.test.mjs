@@ -724,8 +724,8 @@ test('release builds choose the matching Radius app icon', () => {
   assert.doesNotMatch(devDockIconBlock, /setInterval/)
   assert.doesNotMatch(devDockIconBlock, /clearInterval/)
   assert.doesNotMatch(devDockIconBlock, /DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS/)
-  assert.match(devDockIconSource, /radius-dev\.png/)
-  assert.match(devDockIconSource, /radius-dev-template\.svg/)
+  assert.match(devDockIconSource, /radius-prod\.png/)
+  assert.doesNotMatch(devDockIconSource, /radius-dev-template\.svg/)
   assert.match(devDockIconBlock, /app\.dock\.setIcon/)
 })
 
@@ -736,4 +736,14 @@ test('production Radius icon assets use the brand app icon artwork', () => {
 
   assert.deepEqual(radiusProductionPng, brandAppIconPng)
   assert.ok(radiusProductionIcns.length > 0)
+})
+
+test('development Radius icon assets exactly match packaged production artwork', () => {
+  const productionPng = readFileSync(resolve(repoRoot, 'resources/build/icons/radius-prod.png'))
+  const developmentPng = readFileSync(resolve(repoRoot, 'resources/build/icons/radius-dev.png'))
+  const productionIcns = readFileSync(resolve(repoRoot, 'resources/build/icons/radius-prod.icns'))
+  const developmentIcns = readFileSync(resolve(repoRoot, 'resources/build/icons/radius-dev.icns'))
+
+  assert.deepEqual(developmentPng, productionPng)
+  assert.deepEqual(developmentIcns, productionIcns)
 })

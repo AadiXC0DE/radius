@@ -12,6 +12,11 @@ export const RADIUS_BRAND_FIGMA_URL =
 
 export const RADIUS_BRAND_SOURCE_DATE = "2026-05-21";
 
+export const RADIUS_LOGO_FIGMA_URL =
+  "https://www.figma.com/design/EXAMPLE_FIGMA_KEY_2/Sol-Web---Product-Design?node-id=1849-19&p=f";
+
+export const RADIUS_LOGO_SOURCE_DATE = "2026-08-22";
+
 export const radiusBrandColors = {
   white: {
     name: "White",
@@ -187,13 +192,13 @@ export const radiusBrandTypography = {
 
 export const radiusBrandLogos = {
   logomark: {
-    nodeId: "2:4082",
+    nodeId: "1849:77",
     asset: radiusBrandLogoAssets.logomarkSvg.packagePath,
     preview: radiusBrandLogoAssets.logomarkPng.packagePath,
     minSizePx: 32,
     clearspace: "1x on all sides, where x is 50% of the logo width and height.",
     description:
-      "A hot-summer heat mirage that also reads as a sun. It blends organic warmth with the inorganic tool surface.",
+      "The primary outline mark: four concentric mirage forms that also read as a sun or radiating field.",
   },
   secondaryLogo: {
     nodeId: "2:1845",
@@ -213,15 +218,14 @@ export const radiusBrandLogos = {
       "Dotted alternate secondary logo with four RADIUS labels around the mark. Use for larger square brand moments that can support the extra detail.",
   },
   wordmark: {
-    nodeId: "2:1818",
+    nodeId: "1860:225",
     asset: radiusBrandLogoAssets.wordmarkSvg.packagePath,
     preview: radiusBrandLogoAssets.wordmarkPng.packagePath,
     minSizePx: 24,
     clearspace: "1x on all sides, where x is 50% of the logomark inside the wordmark.",
-    typography:
-      "Figma source uses DM Mono Medium at 88.5356px with line height 77.9113px and manual tracking on BROWSER.",
+    typography: "The approved letterforms are converted to paths in the Figma export; do not recreate them with live text.",
     description:
-      "Use when the logomark alone is not enough, especially third-party banners and marketing surfaces.",
+      "The default title-case Radius lockup for navigation, third-party banners, and marketing surfaces.",
   },
 } as const;
 
@@ -232,7 +236,7 @@ export const radiusBrandLogoColorways = [
     markHex: "#22201A",
     backgrounds: ["cream", "white"],
     use: "Default logo treatment on light brand-owned surfaces.",
-    sourceNodeIds: ["2:1810", "2:1841", "2:1815"],
+    sourceNodeIds: ["1849:77", "1860:225"],
   },
   {
     name: "Inverse white on dark",
@@ -240,7 +244,7 @@ export const radiusBrandLogoColorways = [
     markHex: "#FFFFFF",
     backgrounds: ["charcoal", "dirt", "deepNight", "dark imagery"],
     use: "Dark editorial sections, dark image fields, and high-contrast footer or hero moments.",
-    sourceNodeIds: ["2:2029", "2:2016", "2:1828"],
+    sourceNodeIds: ["1849:36", "1849:53", "1849:77", "1855:114", "1860:225", "1860:250", "1860:275", "1860:300"],
   },
   {
     name: "White on Sky",
@@ -273,28 +277,52 @@ export const radiusBrandLogoColorways = [
 
 export const radiusBrandLogoLayouts = [
   {
-    name: "Logomark",
+    name: "Primary outline logomark",
     asset: "logomark",
-    sourceNodeId: "2:4082",
+    sourceNodeId: "1849:77",
     use: "Default compact mark when Radius Browser is already understood from context.",
   },
   {
-    name: "Secondary circular logo",
-    asset: "secondaryLogo",
-    sourceNodeId: "2:1845",
-    use: "Social, seal, badge, sticker, and square placements.",
+    name: "Solid logomark",
+    asset: "logomarkSolid",
+    sourceNodeId: "1849:36",
+    use: "Small, high-density, or favicon placements where the outline stroke would lose clarity.",
   },
   {
-    name: "Secondary dot logo",
-    asset: "secondaryDotLogo",
-    sourceNodeId: "2:3184",
-    use: "Large square brand moments where the four-dot alternate can stay legible.",
+    name: "Registered logomark",
+    asset: "logomarkRegistered",
+    sourceNodeId: "1849:53",
+    use: "Formal or legal brand placements with enough room for the registered mark.",
   },
   {
-    name: "Wordmark",
+    name: "Title-case wordmark",
     asset: "wordmark",
-    sourceNodeId: "2:1818",
-    use: "Low-context marketing, partner, and press placements that need the full name.",
+    sourceNodeId: "1860:225",
+    use: "Default navigation, marketing, partner, and press lockup.",
+  },
+  {
+    name: "Uppercase wordmark",
+    asset: "wordmarkUppercase",
+    sourceNodeId: "1855:114",
+    use: "Editorial placements that call for the all-caps Radius treatment.",
+  },
+  {
+    name: "Radius Browser wordmark",
+    asset: "wordmarkLowercaseBrowser",
+    sourceNodeId: "1860:250",
+    use: "Low-context placements that need the full product name.",
+  },
+  {
+    name: "Uppercase Radius Browser wordmark",
+    asset: "wordmarkUppercaseBrowser",
+    sourceNodeId: "1860:275",
+    use: "All-caps, low-context placements that need the full product name.",
+  },
+  {
+    name: "Large outline logomark",
+    asset: "logomarkOutlineLarge",
+    sourceNodeId: "1860:300",
+    use: "Large editorial, footer, and background compositions.",
   },
 ] as const;
 
@@ -306,8 +334,14 @@ export const radiusBrandLogoGuidance = {
     {
       asset: "logomark",
       use: "Default brand mark when the Radius Browser name is already known.",
-      goodFor: ["app icon contexts", "favicons", "small product marks", "brand-owned UI details"],
+      goodFor: ["product marks", "brand-owned UI details", "marketing graphics", "logo masks"],
       avoid: "Do not use as the only identifier in low-context third-party placements.",
+    },
+    {
+      asset: "logomarkSolid",
+      use: "Use the solid mark when the primary outline becomes too fine at small sizes.",
+      goodFor: ["favicons", "tiny navigation marks", "high-density displays"],
+      avoid: "Do not substitute it for the outline mark in large primary brand placements.",
     },
     {
       asset: "secondaryLogo",
@@ -337,7 +371,7 @@ export const radiusBrandLogoGuidance = {
   misuse: [
     "Do not stretch, squeeze, rotate, redraw, or recompose any logo.",
     "Do not crop the heat-mirage rings or let page edges cut through the mark.",
-    "Do not add shadows, gradients, outlines, glows, bevels, or glass effects to the primary logo artwork.",
+    "Do not alter the approved outline stroke, or add shadows, gradients, glows, bevels, or glass effects to logo artwork.",
     "Do not recolor logos outside the brand palette unless the surface is explicitly user-theme-owned.",
     "Do not place dark marks on dark imagery or white marks on pale imagery without a contrast-protecting field.",
     "Do not use the secondary circular logo so small that its ring text is unreadable.",
@@ -353,6 +387,11 @@ export const radiusBrand = {
     extractedAt: RADIUS_BRAND_SOURCE_DATE,
     page: "Brand Book",
   },
+  logoSource: {
+    url: RADIUS_LOGO_FIGMA_URL,
+    extractedAt: RADIUS_LOGO_SOURCE_DATE,
+    page: "Logo assets",
+  },
   colors: radiusBrandColors,
   colorGuidance: {
     primaryAccent: "sky",
@@ -367,15 +406,16 @@ export const radiusBrand = {
   icons: {
     appIcon: {
       asset: radiusBrandIconAssets.appIconPng.packagePath,
+      composerSource: radiusBrandIconAssets.appIconComposerSource.packagePath,
       sourceSizePx: 1024,
       generatedAppResources: [
         "radius/resources/build/icons/radius-prod.icns",
         "radius/resources/build/icons/radius-prod.png",
         "radius/src/renderer/assets/brand/app-icon.png",
-        "radius/src/renderer/assets/brand/contentview-browser-logo.png",
+        "website/src/app/(marketing)/icon.png",
       ],
       use:
-        "Use for operating-system surfaces, installers, app stores, release notes, Dock/taskbar contexts, high-level product identity, and the ContentView browserLogo passed into Chromium-owned pages.",
+        "Use for operating-system surfaces, installers, app stores, release notes, Dock/taskbar contexts, and high-level product identity.",
       avoid:
         "Do not use as a normal in-product logo replacement, page ornament, button icon, loading state, or general marketing lockup. For Radius-owned internal page favicons, use the logomark instead.",
     },
@@ -540,7 +580,7 @@ export const radiusBrand = {
     "Keep Sky as an accent. Do not make the interface a blue product.",
     "Respect user-customized browser themes. Do not overwrite Radius chrome surfaces, panes, text roles, or borders with brand palette values.",
     "Use Cream and Deep Night as the default warm light-mode foundation for brand-owned pages and editorial surfaces.",
-    "Use the logo suite intentionally: logomark by default, wordmark for low-context placements, secondary logo for circular or social contexts.",
+    "Use the outline logomark by default, the solid mark at tiny sizes, and the wordmark variants for low-context placements.",
     "Use brand ornaments only in brand-owned editorial, onboarding, campaign, and storytelling surfaces; never as default product chrome.",
     "Preserve the brandbook's original type tracking in documentation, but keep product CSS letter spacing at 0 unless a brand-owned layout has been verified.",
     "Use DM Sans for product UI. Reserve Atelia for hero/display moments when the licensed font is available.",

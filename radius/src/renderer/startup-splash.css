@@ -13,14 +13,14 @@
 
 .radius-auth-splash__logo {
   width: clamp(156px, 18vw, 232px);
-  aspect-ratio: 1;
+  aspect-ratio: 450 / 405;
   background:
     linear-gradient(135deg, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.18) 48%, rgb(255 255 255 / 0.52)),
     rgb(255 255 255 / 0.14);
   -webkit-backdrop-filter: blur(20px) saturate(165%);
   backdrop-filter: blur(20px) saturate(165%);
-  -webkit-mask: url('../../../packages/brand/src/assets/logos/secondary-logo.png') center / contain no-repeat;
-  mask: url('../../../packages/brand/src/assets/logos/secondary-logo.png') center / contain no-repeat;
+  -webkit-mask: url('../../../packages/brand/src/assets/logos/logomark.svg') center / contain no-repeat;
+  mask: url('../../../packages/brand/src/assets/logos/logomark.svg') center / contain no-repeat;
   filter:
     drop-shadow(0 1px 1px rgb(255 255 255 / 0.42))
     drop-shadow(0 20px 44px rgb(25 35 46 / 0.18));

@@ -5816,7 +5816,7 @@ registerWorkOSAuthProtocol()
 function setDevelopmentDockIcon(): void {
   if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
 
-  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp')))
+  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath()))
 }
 
 function setDevelopmentDockIconFrame(iconPath: string): void {
