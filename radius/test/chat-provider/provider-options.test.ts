@@ -228,8 +228,8 @@ test('conversation runtime resolution seeds unpicked chats from declared default
   assert.equal(effortTweak.permissionMode, 'auto-approve')
   assert.equal(effortTweak.revision, 2)
 
-  // An explicit harness/model pick resolves alone; declared defaults stop
-  // applying so the conversation's own identity is stable.
+  // Once the first message scopes the conversation, its snapshot resolves
+  // alone and declared defaults stop applying.
   const picked = resolveRuntimeSelectionForConversation(
     {
       provider: CLAUDE_CODE_PROVIDER_ID,
@@ -237,10 +237,34 @@ test('conversation runtime resolution seeds unpicked chats from declared default
       permissionMode: 'bypass',
     },
     declared,
+    'conversation-scoped',
   )
   assert.equal(picked.provider, CLAUDE_CODE_PROVIDER_ID)
   assert.equal(picked.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
   assert.equal(picked.permissionMode, 'bypass')
+
+  const changedDefaults = { ...declared, permissions: 'manual' as const }
+  const inheritingAfterDefaultChange = resolveRuntimeSelectionForConversation(
+    { intelligenceLevel: 'high' },
+    changedDefaults,
+    'inheriting',
+  )
+  assert.equal(inheritingAfterDefaultChange.permissionMode, 'ask')
+  const inheritingHarnessChoice = resolveRuntimeSelectionForConversation(
+    {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+    },
+    changedDefaults,
+    'inheriting',
+  )
+  assert.equal(inheritingHarnessChoice.permissionMode, 'ask', 'a model pick alone does not scope an empty chat')
+  const scopedAfterDefaultChange = resolveRuntimeSelectionForConversation(
+    picked,
+    changedDefaults,
+    'conversation-scoped',
+  )
+  assert.equal(scopedAfterDefaultChange.permissionMode, 'bypass')
 
   // No declaration degrades to the bundled default, exactly as before.
   const bare = resolveRuntimeSelectionForConversation(undefined, null)
@@ -908,7 +932,7 @@ test('browser-shell chat host no longer reads a default inference provider prefe
   assert.doesNotMatch(hostSource, /defaultInferenceProvider/)
   // Unpicked conversations (the side chat) resolve against the declared
   // settings defaults, not the hardcoded bundled default.
-  assert.match(hostSource, /resolveRuntimeSelectionForConversation\(patch, declaredChatDefaults\)/)
+  assert.match(hostSource, /resolveRuntimeSelectionForConversation\(patch, declaredChatDefaults, status\)/)
   assert.match(hostSource, /useSettingsPreferencesSnapshot\(\)\.declaredChatDefaults/)
   // New-chat identity comes from ~/.radius/settings.toml, not host-remembered state.
   assert.doesNotMatch(hostSource, /lastUsedRuntimeSelection/)

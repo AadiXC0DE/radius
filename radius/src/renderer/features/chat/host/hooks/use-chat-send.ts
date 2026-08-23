@@ -76,7 +76,11 @@ interface UseChatSendOptions {
     label: string,
     options?: BrowserShellChatConversationLabelUpdateOptions,
   ) => void
-  markConversationMessageActivity: (scopeId: string, conversationId: string) => void
+  beginConversationTurn: (
+    scopeId: string,
+    conversationId: string,
+    selection: BrowserShellRuntimeSelection,
+  ) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   clearEditorContent?: () => void
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
@@ -347,7 +351,7 @@ export function useChatSend(options: UseChatSendOptions): {
         pageReferences,
         prepareSend,
         updateConversationLabel,
-        markConversationMessageActivity,
+        beginConversationTurn,
       } = opts
       if (isStreaming) return false
 
@@ -389,7 +393,11 @@ export function useChatSend(options: UseChatSendOptions): {
         pageReferenceCount: pageReferences?.length ?? 0,
         hasPrepareSend: Boolean(prepareSend),
       })
-      markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
+      beginConversationTurn(
+        activeConversation.scopeId,
+        activeConversation.conversation.id,
+        stampedRuntime,
+      )
       const sendStartedAtMs = Date.now()
       if (prepareSend) {
         await sendMessageWithPreflight(input, {

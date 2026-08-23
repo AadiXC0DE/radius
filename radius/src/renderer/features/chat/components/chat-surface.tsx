@@ -1630,7 +1630,6 @@ function ShellChatComposerControllerHost({
     removeConversation,
     updateConversationInputState,
     updateConversationLabel,
-    markConversationMessageActivity,
   } = useChatConversations()
   const {
     input,
@@ -1989,7 +1988,7 @@ function ShellChatComposerControllerHost({
     persistInput: commitInput,
     resolveAttachedChatPages,
     updateConversationLabel,
-    markConversationMessageActivity,
+    beginConversationTurn: hostActions.beginConversationTurn,
     editorRef,
     clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
     preSendGate: (prepared) => {
@@ -2019,7 +2018,11 @@ function ShellChatComposerControllerHost({
 
       // Interactive extras run at ENQUEUE time — the store's drain is uniform
       // and headless, so anything needing this surface's context happens now.
-      markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
+      hostActions.beginConversationTurn(
+        activeConversation.scopeId,
+        activeConversation.conversation.id,
+        prepared.runtime ?? chatContext.runtime,
+      )
       void maybeGenerateConversationTitle({
         conversationId: activeConversation.conversation.id,
         currentLabel: activeConversation.conversation.label,
@@ -2063,7 +2066,7 @@ function ShellChatComposerControllerHost({
       clearCurrentTabPageAttachments,
       commitInput,
       editorRef,
-      markConversationMessageActivity,
+      hostActions,
       onClearQuoteAttachments,
       pendingSeed,
       prepareSendWithContent,
@@ -2095,6 +2098,11 @@ function ShellChatComposerControllerHost({
     // the compact turn to settle before delivering the message. If preparing
     // the compact send fails, the held message just drains as a plain send.
     const heldQuoteAttachments = [...quoteAttachments]
+    hostActions.beginConversationTurn(
+      activeConversation.scopeId,
+      activeConversation.conversation.id,
+      held.runtime ?? chatContext.runtime,
+    )
     clearComposerAfterHeldSend()
     void (async () => {
       const enqueue = (
@@ -2128,6 +2136,7 @@ function ShellChatComposerControllerHost({
     activeConversation.scopeId,
     chatContext,
     clearComposerAfterHeldSend,
+    hostActions,
     prepareSendText,
     quoteAttachments,
   ])

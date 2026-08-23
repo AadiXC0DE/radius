@@ -376,8 +376,8 @@ export type NativeSettingsAction =
     }
   | {
       // Shared default permission policy; persisted to ~/.radius/settings.toml
-      // under [chat]. Seeds new chats only; the composer dropdown still
-      // overrides per conversation.
+      // under [chat]. Seeds new chats only; conversation composers remain
+      // scoped to their conversation after the first submitted message.
       type: 'set-default-agent-permissions'
       permissions: AgentPermissionSetting
     }

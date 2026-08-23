@@ -17,7 +17,7 @@ import {
  * user-authored source of truth for new-chat identity — which harness model
  * (and intelligence/speed) a fresh conversation starts with, and the shared
  * default permission policy. Per-conversation picks never write
- * here; only the user (or the Settings UI) does.
+ * here; only the user (or the Settings and new-tab UIs) does.
  *
  * Expected shape:
  *

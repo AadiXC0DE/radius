@@ -9,7 +9,10 @@ import { enqueuePageChatMessage } from '@renderer/features/chat/host/browser-she
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
-import { isRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import {
+  isRuntimeProvider,
+  resolveBrowserShellRuntimeSelection,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildRadiusCoreChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type {
@@ -132,8 +135,9 @@ export function useChatTabRouting(
   const currentProfile = useCurrentProfile()
   const {
     createConversation,
+    getRuntimeSelection,
     getBrowserTabExtras,
-    markConversationMessageActivity,
+    beginConversationTurn,
     openDocked,
     openConversationForSurface,
     resolveChatContext,
@@ -254,7 +258,18 @@ export function useChatTabRouting(
           conversationId: identity.conversation.id,
         })
         const runtimeSelection = normalizeChatTabRuntime(options.runtime)
-        if (runtimeSelection) {
+        if (options.initialMessage) {
+          beginConversationTurn(
+            identity.scopeId,
+            identity.conversation.id,
+            resolveBrowserShellRuntimeSelection({
+              patch: {
+                ...getRuntimeSelection(identity.conversation.id),
+                ...runtimeSelection,
+              },
+            }),
+          )
+        } else if (runtimeSelection) {
           setRuntimeSelection(identity.conversation.id, runtimeSelection)
         }
         if (normalizedSeed && !options.initialMessage) {
@@ -274,7 +289,7 @@ export function useChatTabRouting(
       // inside the mounted page. Commit the binding/runtime first; modern start
       // messages are then enqueued before navigation, while legacy callers keep
       // the pending-seed path.
-      if (options.transitionInPlace) {
+      if (options.transitionInPlace || options.initialMessage) {
         flushSync(commitConversationSelection)
       } else {
         commitConversationSelection()
@@ -298,7 +313,6 @@ export function useChatTabRouting(
           context.identity.sessionId,
           context,
         )
-        markConversationMessageActivity(identity.scopeId, identity.conversation.id)
         enqueuePageChatMessage(context, initialMessage)
         void maybeGenerateConversationTitle({
           conversationId: identity.conversation.id,
@@ -352,13 +366,14 @@ export function useChatTabRouting(
       createConversation,
       currentProfile?.id,
       getBrowserTabExtras,
-      markConversationMessageActivity,
       openConversationForSurface,
       resolveChatContext,
       runtime,
       selectConversationForTab,
       setPendingSeedForBrowserTab,
       setRuntimeSelection,
+      beginConversationTurn,
+      getRuntimeSelection,
       updateConversationLabel,
     ],
   )

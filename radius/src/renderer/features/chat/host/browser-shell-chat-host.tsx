@@ -32,6 +32,7 @@ import {
   credentialSourceForRuntimeModel,
   defaultModelForProvider,
   normalizeBrowserShellRuntimeProvider,
+  resolveBrowserShellRuntimeSelection,
   resolveRuntimeSelectionForConversation,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
@@ -494,6 +495,12 @@ export interface ChatHostActions {
   getScopeKindForTab: (request: EnsureConversationRequest) => BrowserShellConversationScopeKind
   getRuntimeSelection: (conversationId?: string | null) => BrowserShellRuntimeSelection
   setRuntimeSelection: (conversationId: string, patch: Partial<BrowserShellRuntimeSelection>) => void
+  beginConversationTurn: (
+    scopeId: string,
+    conversationId: string,
+    selection: BrowserShellRuntimeSelection,
+    timestamp?: number,
+  ) => void
   setConversationFaviconStatus: (
     conversationId: string,
     status: BrowserTabFaviconStatus | null | undefined,
@@ -555,6 +562,16 @@ const ChatHostActionsContext = React.createContext<ChatHostActions | null>(null)
 
 function createInitialHostState(): BrowserShellChatHostState {
   const persisted = loadInitialChatConversationsState()
+  const runtimeByConversationId = { ...persisted.runtimeByConversationId }
+  for (const [conversationId, status] of Object.entries(persisted.runtimeStatusByConversationId)) {
+    if (status !== 'conversation-scoped') continue
+    // Legacy storage could contain only a partial patch. Materialize it once
+    // without consulting the user's current defaults so restored chats cannot
+    // drift when those defaults change later.
+    runtimeByConversationId[conversationId] = resolveBrowserShellRuntimeSelection({
+      patch: runtimeByConversationId[conversationId],
+    })
+  }
   return {
     ...persisted,
     activeBrowserTabId: null,
@@ -567,7 +584,7 @@ function createInitialHostState(): BrowserShellChatHostState {
     pendingSeedHtmlContentByBrowserTabId: {},
     pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
-    runtimeByConversationId: persisted.runtimeByConversationId ?? {},
+    runtimeByConversationId,
     runtimeSelectionRevision: 0,
     dismissedCurrentTabByConversationId: persisted.dismissedCurrentTabByConversationId ?? {},
     displayedCurrentTabByConversationId: persisted.displayedCurrentTabByConversationId ?? {},
@@ -676,6 +693,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       activeConversationIdByBrowserTabId: state.activeConversationIdByBrowserTabId,
       tabExtrasById: tabExtrasSnapshot,
       runtimeByConversationId: state.runtimeByConversationId,
+      runtimeStatusByConversationId: state.runtimeStatusByConversationId,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
     })
@@ -687,6 +705,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     state.displayedCurrentTabByConversationId,
     state.projectsById,
     state.runtimeByConversationId,
+    state.runtimeStatusByConversationId,
     tabExtrasSnapshot,
   ])
 
@@ -721,12 +740,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   // Declared new-chat defaults (~/.radius/settings.toml [chat] / [agents.*]).
   // Depending on the snapshot keeps runtime resolution live: a TOML edit
-  // re-renders every open surface whose conversation has no explicit pick.
+  // re-renders every message-free conversation that is still inheriting.
   const declaredChatDefaults = useSettingsPreferencesSnapshot().declaredChatDefaults
 
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
-    return resolveRuntimeSelectionForConversation(patch, declaredChatDefaults)
+    const status = conversationId
+      ? stateRef.current.runtimeStatusByConversationId[conversationId] ?? 'inheriting'
+      : 'inheriting'
+    return resolveRuntimeSelectionForConversation(patch, declaredChatDefaults, status)
   }, [declaredChatDefaults])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string, browserTabId?: number | null) => {
@@ -755,6 +777,24 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         patch,
       })
       dispatch({ kind: 'setRuntimeSelection', conversationId, patch })
+    },
+    [dispatch],
+  )
+
+  const beginConversationTurn = React.useCallback(
+    (
+      scopeId: string,
+      conversationId: string,
+      selection: BrowserShellRuntimeSelection,
+      timestamp = Date.now(),
+    ) => {
+      dispatch({
+        kind: 'beginConversationTurn',
+        scopeId,
+        conversationId,
+        selection: resolveBrowserShellRuntimeSelection({ patch: selection }),
+        timestamp,
+      })
     },
     [dispatch],
   )
@@ -1752,6 +1792,8 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     setState((prev) => {
       const { [conversationId]: _removedStatus, ...restStatuses } = prev.conversationFaviconStatusById
       const { [conversationId]: _removedPreview, ...restPreviewTexts } = prev.conversationHoverPreviewTextById
+      const { [conversationId]: _removedRuntime, ...restRuntime } = prev.runtimeByConversationId
+      const { [conversationId]: _removedRuntimeStatus, ...restRuntimeStatuses } = prev.runtimeStatusByConversationId
       return {
         ...prev,
         conversationHistoryByScopeId: {
@@ -1762,6 +1804,8 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         },
         conversationFaviconStatusById: restStatuses,
         conversationHoverPreviewTextById: restPreviewTexts,
+        runtimeByConversationId: restRuntime,
+        runtimeStatusByConversationId: restRuntimeStatuses,
       }
     })
     window.browserShell?.agentHarness?.notifyConversationDisposed?.({
@@ -1970,6 +2014,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedHtmlContentByBrowserTabId: {},
       pendingSeedImageAttachmentsByBrowserTabId: {},
       runtimeByConversationId: {},
+      runtimeStatusByConversationId: {},
       dismissedCurrentTabByConversationId: {},
       displayedCurrentTabByConversationId: {},
       conversationFaviconStatusById: {},
@@ -2411,6 +2456,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedImageAttachmentsByBrowserTabId: state.pendingSeedImageAttachmentsByBrowserTabId,
       browserTabs: state.browserTabs,
       runtimeByConversationId: state.runtimeByConversationId,
+      runtimeStatusByConversationId: state.runtimeStatusByConversationId,
       runtimeSelectionRevision: state.runtimeSelectionRevision,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
@@ -2451,6 +2497,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.pendingSeedMentionContextsByBrowserTabId,
       state.projectsById,
       state.runtimeByConversationId,
+      state.runtimeStatusByConversationId,
       state.runtimeSelectionRevision,
       tabExtrasSnapshot,
     ],
@@ -2542,6 +2589,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       getScopeKindForTab: getBrowserShellConversationScopeKind,
       getRuntimeSelection,
       setRuntimeSelection,
+      beginConversationTurn,
       setConversationFaviconStatus,
       setConversationHoverPreviewText,
       resolveChatContext,
@@ -2588,6 +2636,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       setConversationHoverPreviewText,
       setModeForActive,
       selectConversationForTab,
+      beginConversationTurn,
       setRuntimeSelection,
       setPendingSeedForBrowserTab,
       syncBrowserTabs,

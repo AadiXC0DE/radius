@@ -33,9 +33,11 @@ import type {
   BrowserShellBrowserViewContext,
   BrowserShellChatContextPayload,
   BrowserShellChatQuoteAttachment,
+  BrowserShellPermissionMode,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
@@ -176,6 +178,13 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       parsed: true,
       type: command.type,
       model: command.model,
+    }
+  }
+  if (command.type === 'set-default-chat-permissions') {
+    return {
+      parsed: true,
+      type: command.type,
+      permissionMode: command.permissionMode,
     }
   }
   if ('chatId' in command) {
@@ -472,6 +481,10 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     if (!model) return null
     return { type, model }
   }
+  if (type === 'set-default-chat-permissions') {
+    if (!isBrowserShellPermissionMode(message.permissionMode)) return null
+    return { type, permissionMode: message.permissionMode }
+  }
   if (type === 'open-link') {
     const target = toMessagePayload(message.target)
     const kind = target.kind
@@ -711,12 +724,14 @@ export interface ChatCommandBridgeDeps {
   resolveChatContext: ChatHost['resolveChatContext']
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
   setRuntimeSelection: ChatHost['setRuntimeSelection']
+  beginConversationTurn: ChatHost['beginConversationTurn']
   setConversationFaviconStatus: ChatHost['setConversationFaviconStatus']
   setConversationHoverPreviewText: ChatHost['setConversationHoverPreviewText']
   markConversationMessageActivity: ChatHost['markConversationMessageActivity']
   updateConversationLabel: ChatHost['updateConversationLabel']
   updateConversationInputState: ChatHost['updateConversationInputState']
   setPopoverPreviewTabId: (tabId: number | null) => void
+  setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown>
   clearPendingSeedForBrowserTab: ChatHost['clearPendingSeedForBrowserTab']
   pendingSeedByBrowserTabId: ChatHost['pendingSeedByBrowserTabId']
   pendingSeedHtmlContentByBrowserTabId: ChatHost['pendingSeedHtmlContentByBrowserTabId']
@@ -1511,6 +1526,11 @@ export function installChatCommandBridge(
       restoreFallbackQueuedMessage()
       return { handled: false, reason: 'steer: empty text' }
     }
+    getDeps().beginConversationTurn(
+      session.identity.scopeId,
+      session.identity.conversation.id,
+      session.context.runtime,
+    )
     // An undeliverable steer stays in the host queue until the active turn
     // settles. Sending it immediately would route through startTurn's
     // send-while-active shortcut and attempt the same rejected steer again.
@@ -1524,10 +1544,6 @@ export function installChatCommandBridge(
         restoreFallbackQueuedMessage()
         return { handled: true }
       }
-      getDeps().markConversationMessageActivity(
-        session.identity.scopeId,
-        session.identity.conversation.id,
-      )
       enqueuePageChatMessage(session.context, {
         clientMessageId: command.clientMessageId,
         text: trimmed,
@@ -1612,7 +1628,7 @@ export function installChatCommandBridge(
   }
 
   const handleSendCommand = (command: Extract<ChatPageCommand, { type: 'send' }>) => {
-    const { markConversationMessageActivity, updateConversationInputState, clearPendingSeedForBrowserTab } = getDeps()
+    const { beginConversationTurn, updateConversationInputState, clearPendingSeedForBrowserTab } = getDeps()
     let resubmitResultSettled = false
     const settleResubmitResult = (result: Omit<ChatPageCommandResult, 'clientMessageId'>): void => {
       if (resubmitResultSettled || !command.resubmit || !command.clientMessageId) return
@@ -1656,9 +1672,10 @@ export function installChatCommandBridge(
     }
 
     const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
-    markConversationMessageActivity(
-      session.context.identity.scopeId,
+    beginConversationTurn(
+      session.identity.scopeId,
       session.identity.conversation.id,
+      session.context.runtime,
     )
     logChatSendDebug('chat-bridge:send-message-start', {
       chatId: command.chatId,
@@ -1968,9 +1985,10 @@ export function installChatCommandBridge(
     const trimmed = command.text.trim()
     if (!trimmed) return { handled: false, reason: 'queue: empty text' }
     const inputText = (command.inputText ?? command.text).trim()
-    getDeps().markConversationMessageActivity(
+    getDeps().beginConversationTurn(
       session.identity.scopeId,
       session.identity.conversation.id,
+      session.context.runtime,
     )
     enqueuePageChatMessage(session.context, {
       clientMessageId: command.clientMessageId,
@@ -2281,6 +2299,15 @@ export function installChatCommandBridge(
       void window.browserShell.setDefaultChatModel(command.model).catch((error) => {
         warnChatSendDebug('chat-bridge:set-default-chat-model-failed', {
           model: command.model,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+      return { handled: true }
+    },
+    'set-default-chat-permissions': (command) => {
+      void getDeps().setDefaultChatPermissions(command.permissionMode).catch((error) => {
+        warnChatSendDebug('chat-bridge:set-default-chat-permissions-failed', {
+          permissionMode: command.permissionMode,
           message: error instanceof Error ? error.message : String(error),
         })
       })

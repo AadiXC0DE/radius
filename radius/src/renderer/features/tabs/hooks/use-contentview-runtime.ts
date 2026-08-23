@@ -21,6 +21,7 @@ import {
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
 import {
+  createNewtabPresentationSeed,
   withNewtabPresentationSeed,
   type NewtabPresentationSeed,
 } from '@shared/internal-pages/newtab-presentation-seed'
@@ -28,6 +29,8 @@ import {
   parseRadiusCoreSurfaceUrl,
 } from '@shared/radius-core-surfaces'
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-permission-settings'
+import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { NativeActiveTabCloseCommittedPayload } from '@shared/tabs/native-active-close'
 import {
   captureActiveTabThumbnail,
@@ -81,6 +84,7 @@ import {
 } from '@renderer/features/tabs/runtime/native-tab-mutation-delta'
 import { presentAcceptedSidebarTabClose } from '@renderer/features/tabs/lib/sidebar-close-presentation'
 import { installRadiusCoreSurfaceHostApiBridge } from '@renderer/features/radius-core-surfaces/host-api-bridge'
+import { settingsPreferencesStore } from '@renderer/features/settings/state/settings-preferences-store'
 import {
   createActiveContentViewRegistry,
   type ActiveContentViewRegistry,
@@ -2501,6 +2505,10 @@ export function useContentViewRuntime(options: {
     onRestoredTabSnapshotEntries,
     newtabPresentationSeed = null,
   } = options
+  const currentNewtabPresentationSeedRef = React.useRef(newtabPresentationSeed)
+  React.useLayoutEffect(() => {
+    currentNewtabPresentationSeedRef.current = newtabPresentationSeed
+  }, [newtabPresentationSeed])
   const initialLoadUrl = React.useMemo(() => {
     const resolved = resolveInternalPageAlias(initialUrl)
     return isChatPageUrl(resolved)
@@ -4751,6 +4759,60 @@ export function useContentViewRuntime(options: {
     return status
   }, [])
 
+  const setDefaultChatPermissions = React.useCallback((permissionMode: BrowserShellPermissionMode) => {
+    const permissions = agentPermissionSettingFromPermissionMode(permissionMode)
+    if (!permissions) return Promise.resolve({})
+
+    // Publish the renderer-owned default before crossing IPC. A tab created in
+    // the same event turn therefore receives the selected generation without
+    // waiting for settings persistence or a React render.
+    const mutationId = settingsPreferencesStore
+      .optimisticallySetDefaultChatPermissions(permissions)
+
+    const currentPresentationSeed = currentNewtabPresentationSeedRef.current
+    const optimisticPresentationSeed = currentPresentationSeed
+      ? createNewtabPresentationSeed({
+          profile: currentPresentationSeed.profile,
+          runtime: {
+            ...currentPresentationSeed.runtime,
+            selection: {
+              ...currentPresentationSeed.runtime.selection,
+              permissionMode,
+            },
+          },
+        })
+      : null
+    currentNewtabPresentationSeedRef.current = optimisticPresentationSeed
+
+    // A waiting warm surface was prepared from the previous generation.
+    // Withdraw it synchronously so native or renderer Cmd+T cannot promote it;
+    // React refills the keeper from the optimistic snapshot off the hot path.
+    const staleKeeper = warmNewtabKeeperRef.current
+    if (staleKeeper) {
+      staleKeeper.dispose()
+      warmNewtabKeeperRef.current = null
+    }
+    window.browserShell.warmNewtabSurface?.notifyAvailability?.({
+      ready: false,
+      ...(optimisticPresentationSeed
+        ? { presentationSeed: optimisticPresentationSeed }
+        : {}),
+    })
+
+    return window.browserShell.setDefaultChatPermissions(permissionMode)
+      .then((preferences) => {
+        settingsPreferencesStore.reconcileDefaultChatPermissions(
+          mutationId,
+          preferences,
+        )
+        return preferences
+      })
+      .catch((error: unknown) => {
+        settingsPreferencesStore.rollbackDefaultChatPermissions(mutationId)
+        throw error
+      })
+  }, [])
+
   const buildNewtabCommands = React.useCallback(
     (activeWebContents: WebContentsHandle) =>
       createNewtabCommandHandlers({
@@ -4794,9 +4856,7 @@ export function useContentViewRuntime(options: {
         onSelectRecentProject: dispatchNewtabSelectRecentProject,
         onDefaultBrowserStatusRequest: getCachedDefaultBrowserStatus,
         onSetDefaultBrowser: setDefaultBrowserAndRefreshStatus,
-        onSetDefaultChatPermissions: (permissionMode) => (
-          window.browserShell.setDefaultChatPermissions(permissionMode)
-        ),
+        onSetDefaultChatPermissions: setDefaultChatPermissions,
         onReady: (request) => {
           readyNewtabIdsRef.current.add(request.browserTabId)
           dispatchNewtabReady(request)
@@ -4808,6 +4868,7 @@ export function useContentViewRuntime(options: {
       getCachedDefaultBrowserStatus,
       openUrlInActiveTab,
       setDefaultBrowserAndRefreshStatus,
+      setDefaultChatPermissions,
     ],
   )
 
@@ -6621,7 +6682,7 @@ export function useContentViewRuntime(options: {
       if (!target) return null
       const loadTarget = withCurrentNewtabPresentation(
         resolveInternalPageAlias(target),
-        newtabPresentationSeed,
+        currentNewtabPresentationSeedRef.current,
       )
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       clearAutoLastTabReplacement('tab-address-load', wc.id)
@@ -6656,7 +6717,6 @@ export function useContentViewRuntime(options: {
       clearAutoLastTabReplacement,
       getTargetWebContents,
       initialUrl,
-      newtabPresentationSeed,
       scheduleActiveContentViewFocus,
     ],
   )
@@ -6857,7 +6917,7 @@ export function useContentViewRuntime(options: {
       if (!target) return null
       const loadTarget = withCurrentNewtabPresentation(
         resolveInternalPageAlias(target),
-        newtabPresentationSeed,
+        currentNewtabPresentationSeedRef.current,
       )
       // Active newtab creates use the same native model as Cmd+T: the tab is
       // born at the resolved newtab URL with its surface metadata already
@@ -6916,7 +6976,7 @@ export function useContentViewRuntime(options: {
       }
       return wc.id
     },
-    [webContentsReady, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, manager, logTabSelectionDebug, refreshTabPresentation, stageActiveTabCursor, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
+    [webContentsReady, initialUrl, clearAutoLastTabReplacement, manager, logTabSelectionDebug, refreshTabPresentation, stageActiveTabCursor, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
   )
   openUrlInTabRef.current = (url: string) => createTab(url, true)
 
@@ -6936,7 +6996,7 @@ export function useContentViewRuntime(options: {
       if (!target) return null
       const loadTarget = withCurrentNewtabPresentation(
         resolveInternalPageAlias(target),
-        newtabPresentationSeed,
+        currentNewtabPresentationSeedRef.current,
       )
       // Active newtab creates use the same native model as Cmd+T: the tab is
       // born at the resolved newtab URL with its surface metadata already
@@ -7163,7 +7223,7 @@ export function useContentViewRuntime(options: {
       })
       return wc.id
     },
-    [webContentsReady, initialUrl, newtabPresentationSeed, clearAutoLastTabReplacement, manager, workspaceModel, logTabSelectionDebug, activeContentViewRegistry, isLatestWorkspaceTabPinned, scheduleDeferredTabPresentationRefresh, stageActiveTabCursor, foldWorkspaceSplits, foldWorkspaceGroups, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
+    [webContentsReady, initialUrl, clearAutoLastTabReplacement, manager, workspaceModel, logTabSelectionDebug, activeContentViewRegistry, isLatestWorkspaceTabPinned, scheduleDeferredTabPresentationRefresh, stageActiveTabCursor, foldWorkspaceSplits, foldWorkspaceGroups, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
   )
 
   const createOrAdoptActiveTab = React.useCallback(
@@ -10835,6 +10895,7 @@ export function useContentViewRuntime(options: {
     setAutoPipEnabled,
     openAdvancedSettings,
     runFocusedTerminalShortcut,
+    setDefaultChatPermissions,
   }), [
     renderedActiveTabId,
     activeBrowserTab,
@@ -10899,6 +10960,7 @@ export function useContentViewRuntime(options: {
     restoreRecentlyClosedEntry,
     returnTabTearOutToDockedReplica,
     runFocusedTerminalShortcut,
+    setDefaultChatPermissions,
     setAdsBlocked,
     setAutoPipEnabled,
     setSplitSizes,
