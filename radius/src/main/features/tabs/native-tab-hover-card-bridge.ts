@@ -24,6 +24,7 @@ export type TabHoverCardPreviewItem = {
   url: string
   host?: string
   symbolName?: string
+  hostIconName?: 'git-branch'
   diffStats?: {
     additions: number
     deletions: number

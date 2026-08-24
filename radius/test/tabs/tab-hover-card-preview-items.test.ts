@@ -13,13 +13,11 @@ import {
   getTabHoverCardDisplayHost,
 } from '../../src/renderer/features/tabs/lib/tab-hover-card-preview-items.ts'
 import {
-  buildChatHoverPreviewText,
-} from '../../src/renderer/features/tabs/lib/chat-hover-preview-text.ts'
-import {
   normalizeTabHoverCardPreviewItemsForNative,
 } from '../../src/renderer/features/tabs/hooks/use-tab-hover-card.ts'
-import type { AgentRunEntry, ToolItem } from '@inspector/chat-core'
-import type { ChatMessage } from '@inspector/contracts'
+import {
+  normalizeTabHoverCardPreviewItemsForMain,
+} from '../../src/main/features/tabs/tab-hover-card-preview-items.ts'
 
 test('buildTabHoverCardPreviewItems shows only colored diff stats for diff tabs', () => {
   const url = buildRadiusCoreProjectGitDiffPageUrl({
@@ -105,6 +103,39 @@ test('normalizeTabHoverCardPreviewItemsForNative preserves diff stats without ti
   }])
 })
 
+test('normalizeTabHoverCardPreviewItemsForNative preserves subtitle icons', () => {
+  assert.deepEqual(normalizeTabHoverCardPreviewItemsForNative([{
+    title: 'Chat title',
+    url: 'radius://chat/?id=chat-123',
+    host: 'feature/native-hover-card-branch',
+    hostIconName: 'git-branch',
+  }], {
+    title: 'Fallback',
+    url: 'https://example.com/',
+    host: 'example.com',
+  }), [{
+    title: 'Chat title',
+    url: 'radius://chat/?id=chat-123',
+    host: 'feature/native-hover-card-branch',
+    hostIconName: 'git-branch',
+  }])
+})
+
+test('main-process hover-card normalization preserves subtitle icons', () => {
+  assert.deepEqual(normalizeTabHoverCardPreviewItemsForMain([{
+    title: 'Chat title',
+    url: 'radius://chat/?id=chat-123',
+    host: 'feature/native-hover-card-branch',
+    hostIconName: 'git-branch',
+  }]), [{
+    title: 'Chat title',
+    url: 'radius://chat/?id=chat-123',
+    host: 'feature/native-hover-card-branch',
+    symbolName: '',
+    hostIconName: 'git-branch',
+  }])
+})
+
 test('buildTabHoverCardPreviewItems keeps ordinary split tab rows', () => {
   assert.deepEqual(
     buildTabHoverCardPreviewItems([
@@ -141,24 +172,25 @@ test('buildTabHoverCardPreviewItems uses file paths for file tab metadata', () =
   )
 })
 
-test('buildTabHoverCardPreviewItems shows latest chat preview text', () => {
+test('buildTabHoverCardPreviewItems shows the chat branch with its native icon', () => {
   const url = buildRadiusCoreChatPageUrl('chat-123')
 
   assert.deepEqual(buildTabHoverCardPreviewItems([{
     displayTitle: 'Pull Remote Check Electron Version',
     displayTitleSource: 'chat',
     faviconStatus: 'streaming',
-    hoverPreviewText: 'Reading package.json',
+    hoverPreviewText: 'feature/native-hover-card-branch',
     title: 'chat',
     url,
   }]), [{
     title: 'Pull Remote Check Electron Version',
     url,
-    host: 'Reading package.json',
+    host: 'feature/native-hover-card-branch',
+    hostIconName: 'git-branch',
   }])
 })
 
-test('buildTabHoverCardPreviewItems leaves chat preview blank when no latest text exists', () => {
+test('buildTabHoverCardPreviewItems leaves chat subtext blank when no branch exists', () => {
   const url = buildRadiusCoreChatPageUrl('chat-456')
 
   assert.deepEqual(buildTabHoverCardPreviewItems([{
@@ -195,77 +227,4 @@ test('buildTabHoverCardPreviewItems describes project settings with the project 
     url,
     host: 'inspector-monorepo',
   }])
-})
-
-test('buildChatHoverPreviewText prefers live tool calls while streaming', () => {
-  const messages: ChatMessage[] = [{
-    id: 'message-1',
-    role: 'user',
-    parts: [{ type: 'text', text: 'Check the Electron version' }],
-  }]
-  const tool: ToolItem = {
-    kind: 'tool',
-    key: 'tool-1',
-    runId: 'run-1',
-    callId: 'call-1',
-    label: 'Reading',
-    toolName: 'Read',
-    status: 'started',
-    tool: {
-      kind: 'read',
-      protocol: 'native',
-      isExploreLike: true,
-    },
-    payload: {
-      args: {
-        path: 'package.json',
-      },
-    },
-  }
-  const agentRuns: AgentRunEntry[] = [{
-    key: 'run-entry-1',
-    turnIndex: 0,
-    runId: 'run-1',
-    items: [tool],
-  }]
-
-  assert.equal(
-    buildChatHoverPreviewText({ messages, agentRuns, isStreaming: true }),
-    'Reading package.json',
-  )
-})
-
-test('buildChatHoverPreviewText prefers completed assistant text when idle', () => {
-  const messages: ChatMessage[] = [
-    {
-      id: 'message-1',
-      role: 'user',
-      parts: [{ type: 'text', text: 'Review the diff' }],
-    },
-    {
-      id: 'message-2',
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'The diff is based on main and changes two files.' }],
-    },
-  ]
-  const tool: ToolItem = {
-    kind: 'tool',
-    key: 'tool-1',
-    runId: 'run-1',
-    callId: 'call-1',
-    label: 'Reading',
-    toolName: 'Read',
-    status: 'completed',
-  }
-  const agentRuns: AgentRunEntry[] = [{
-    key: 'run-entry-1',
-    turnIndex: 0,
-    runId: 'run-1',
-    items: [tool],
-  }]
-
-  assert.equal(
-    buildChatHoverPreviewText({ messages, agentRuns, isStreaming: false }),
-    'The diff is based on main and changes two files.',
-  )
 })

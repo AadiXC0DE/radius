@@ -22,39 +22,7 @@ import {
   type TabHoverCardUpdateRequest,
 } from '@shared/tab-hover-card/contracts'
 import { getNativeTabHoverCardBridge } from '@main/features/tabs/native-tab-hover-card-bridge'
-
-function normalizeDiffStats(item: NonNullable<TabHoverCardShowRequest['items']>[number]) {
-  const diffStats = item?.diffStats
-  if (!diffStats) return undefined
-  return {
-    additions: Math.max(0, Number(diffStats.additions) || 0),
-    deletions: Math.max(0, Number(diffStats.deletions) || 0),
-  }
-}
-
-function normalizePreviewItems(
-  items: TabHoverCardShowRequest['items'] | TabHoverCardUpdateRequest['items'] | undefined,
-) {
-  if (!Array.isArray(items)) return undefined
-  return items
-    .map((item) => {
-      const diffStats = normalizeDiffStats(item)
-      return {
-        title: String(item?.title ?? ''),
-        url: String(item?.url ?? ''),
-        host: typeof item?.host === 'string' ? item.host : '',
-        symbolName: typeof item?.symbolName === 'string' ? item.symbolName : '',
-        ...(diffStats ? { diffStats } : {}),
-      }
-    })
-    .filter((item) => (
-      item.title.length > 0 ||
-      item.url.length > 0 ||
-      item.host.length > 0 ||
-      item.symbolName.length > 0 ||
-      Boolean(item.diffStats)
-    ))
-}
+import { normalizeTabHoverCardPreviewItemsForMain } from '@main/features/tabs/tab-hover-card-preview-items'
 
 export function registerTabHoverCardHandlers(): void {
   const bridge = getNativeTabHoverCardBridge()
@@ -109,7 +77,7 @@ export function registerTabHoverCardHandlers(): void {
               typeof request?.faviconDataUri === 'string'
                 ? request.faviconDataUri
                 : null,
-            items: normalizePreviewItems(request?.items),
+            items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
             pinned: request?.pinned === true,
             showChatAction: request?.showChatAction !== false,
             showBookmarkAction: request?.showBookmarkAction !== false,
@@ -140,7 +108,7 @@ export function registerTabHoverCardHandlers(): void {
             typeof request?.faviconDataUri === 'string'
               ? request.faviconDataUri
               : null,
-          items: normalizePreviewItems(request?.items),
+          items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
           ...(typeof request?.pinned === 'boolean'
             ? { pinned: request.pinned }
             : {}),

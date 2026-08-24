@@ -286,6 +286,26 @@ test('chat tab metadata includes favicon response state for known conversations'
   )
 })
 
+test('chat tab metadata carries the checked-out branch as hover-card subtext', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('radius://chat/?id=chat-2', {
+      conversationsByScopeId: {},
+      conversationHistoryByScopeId: {
+        project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
+      },
+      conversationHoverPreviewTextById: {
+        'chat-2': 'feature/native-hover-card-branch',
+      },
+    }),
+    {
+      displayTitle: 'Login Flow Cleanup',
+      displayTitleSource: 'chat',
+      faviconOverride: CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+      hoverPreviewText: 'feature/native-hover-card-branch',
+    },
+  )
+})
+
 test('chat tab metadata carries dark favicon theme for response state', () => {
   assert.deepEqual(
     deriveChatTabDisplayMetadata('radius://chat/?id=chat-2', {

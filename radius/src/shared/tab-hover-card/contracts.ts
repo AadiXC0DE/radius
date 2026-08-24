@@ -41,6 +41,8 @@ export interface TabHoverCardPreviewItem {
   url: string
   host?: string
   symbolName?: string
+  /** Optional Radius glyph rendered immediately before the host/subtitle text. */
+  hostIconName?: 'git-branch'
   diffStats?: {
     additions: number
     deletions: number

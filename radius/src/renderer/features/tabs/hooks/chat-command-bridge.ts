@@ -74,7 +74,6 @@ import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-sel
 import { enqueueChatSurfaceQuoteAttachment } from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
-import { buildChatHoverPreviewText } from '@renderer/features/tabs/lib/chat-hover-preview-text'
 import {
   postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
@@ -818,14 +817,6 @@ export function installChatCommandBridge(
       : null
     const isStreaming = sessionState?.isStreaming ?? radiusTurnSnapshot?.isStreaming ?? storedFaviconStatus === 'streaming'
     const faviconStatus = syncConversationFaviconStatus(chatId, isStreaming, storedFaviconStatus)
-    const hoverPreviewText = buildChatHoverPreviewText({
-      messages,
-      agentRuns: radiusTurnSnapshot?.agentRuns ?? [],
-      isStreaming,
-    })
-    if (chatId) {
-      setConversationHoverPreviewText(chatId, hoverPreviewText)
-    }
     const endMessage =
       radiusTurnSnapshot?.end && !radiusTurnSnapshot.end.ok
         ? radiusTurnSnapshot.end.message ?? null
@@ -833,6 +824,12 @@ export function installChatCommandBridge(
     const extras = getBrowserTabExtras(selected?.browserTabId ?? activeTab?.tabId ?? -1)
     const project = buildProjectSnapshot(context, extras)
     const git = buildGitSnapshot(project.projectPath)
+    if (chatId) {
+      // Chat tab detail cards show stable workspace context. Tool activity is
+      // already visible in the conversation, while the checked-out branch is
+      // the useful at-a-glance identity when sweeping across chat tabs.
+      setConversationHoverPreviewText(chatId, git.currentBranch)
+    }
     const pendingActiveTurnIndex = resolvePendingReplacementIndex(sessionState?.lifecycle)
     const payload: ChatPageSnapshot = {
       route: {

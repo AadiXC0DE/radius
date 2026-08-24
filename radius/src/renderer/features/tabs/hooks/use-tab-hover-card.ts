@@ -109,6 +109,7 @@ export function normalizeTabHoverCardPreviewItemsForNative(
       url: item.url || '',
       host: item.host ?? getHostFromUrl(item.url || ''),
       ...(item.symbolName ? { symbolName: item.symbolName } : {}),
+      ...(item.hostIconName ? { hostIconName: item.hostIconName } : {}),
       ...(diffStats ? { diffStats } : {}),
     }
   })
