@@ -22,6 +22,7 @@ import type {
   TabSlotView,
 } from '@renderer/features/tabs/lib/tab-slots'
 import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
+import { buildSidebarGroupSectionMap } from '@renderer/features/tabs/lib/sidebar-sections'
 import { applyBenchmarkPermissionPolicy } from '@renderer/features/tabs/lib/benchmark-permission-policy'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
@@ -2299,6 +2300,15 @@ export function TabsContextProvider({
   useBrowserShortcut('tabs.new-in-active-group', () => {
     if (!activeTabGroup) return
     void addTabInActiveGroup()
+  })
+  useBrowserShortcut('worktrees.new', () => {
+    if (!activeTabGroup) return
+    const projectSection = buildSidebarGroupSectionMap({
+      groups: runtime.tabGroups,
+      projectsById,
+    }).get(activeTabGroup.id)
+    if (!projectSection) return
+    createWorktreeFromProjectSection(projectSection)
   })
   useBrowserShortcut('tabs.close', () => {
     const startedAtMs = window.performance.now()

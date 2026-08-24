@@ -4,6 +4,7 @@ import {
   type Ref,
 } from 'react'
 
+import Tooltip from '@renderer/components/native-tooltip'
 import type { SidebarGroupSectionModel } from '@renderer/features/tabs/lib/sidebar-sections'
 
 type TabsSidebarSectionHeaderRowProps = {
@@ -62,32 +63,38 @@ export function TabsSidebarSectionHeaderRow({
         >
           <MoreHorizontal size={15} strokeWidth={2.3} />
         </button>
-        <button
-          type="button"
-          className="tabs-sidebar__section-header-add"
-          aria-busy={creatingWorktree ? true : undefined}
-          aria-label={creatingWorktree ? `Creating worktree in ${section.title}` : `New worktree in ${section.title}`}
+        <Tooltip
+          title="New worktree"
+          shortcutId="worktrees.new"
           disabled={creatingWorktree}
-          onPointerDown={(event) => {
-            event.stopPropagation()
-          }}
-          onClick={(event) => {
-            event.stopPropagation()
-            if (creatingWorktree) return
-            onCreateWorktree(section)
-          }}
         >
-          {creatingWorktree ? (
-            <Loader2
-              className="tabs-sidebar__section-header-spinner"
-              size={15}
-              strokeWidth={2.3}
-              aria-hidden="true"
-            />
-          ) : (
-            <Plus size={15} strokeWidth={2.3} />
-          )}
-        </button>
+          <button
+            type="button"
+            className="tabs-sidebar__section-header-add"
+            aria-busy={creatingWorktree ? true : undefined}
+            aria-label={creatingWorktree ? `Creating worktree in ${section.title}` : `New worktree in ${section.title}`}
+            disabled={creatingWorktree}
+            onPointerDown={(event) => {
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              event.stopPropagation()
+              if (creatingWorktree) return
+              onCreateWorktree(section)
+            }}
+          >
+            {creatingWorktree ? (
+              <Loader2
+                className="tabs-sidebar__section-header-spinner"
+                size={15}
+                strokeWidth={2.3}
+                aria-hidden="true"
+              />
+            ) : (
+              <Plus size={15} strokeWidth={2.3} />
+            )}
+          </button>
+        </Tooltip>
       </div>
     </li>
   )

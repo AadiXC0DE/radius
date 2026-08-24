@@ -23,6 +23,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
   for (const id of [
     'tabs.new',
     'tabs.new-in-active-group',
+    'worktrees.new',
     'app.open-settings',
     'app.new-incognito-window',
     'page.find',
@@ -140,6 +141,31 @@ test('new tab shortcut is neutral while command-n is group-only', async () => {
   assert.doesNotMatch(groupedNewTabHandler[1] ?? '', /openNewWindow|createAndRegisterManagedWindow/)
 })
 
+test('new worktree shortcut resolves the active project section and is shown on its add button', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const tabsContextSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+    'utf8',
+  )
+  const sectionHeaderSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/components/tabs-sidebar-section-header-row.tsx'),
+    'utf8',
+  )
+
+  const newWorktreeHandler = tabsContextSource.match(
+    /useBrowserShortcut\('worktrees\.new', \(\) => \{([\s\S]*?)\n\s{2}\}\)/,
+  )
+  assert.ok(newWorktreeHandler, 'new-worktree handler should be registered')
+  assert.match(newWorktreeHandler[1] ?? '', /if \(!activeTabGroup\) return/)
+  assert.match(newWorktreeHandler[1] ?? '', /buildSidebarGroupSectionMap/)
+  assert.match(newWorktreeHandler[1] ?? '', /\.get\(activeTabGroup\.id\)/)
+  assert.match(newWorktreeHandler[1] ?? '', /createWorktreeFromProjectSection\(projectSection\)/)
+  assert.match(sectionHeaderSource, /title="New worktree"/)
+  assert.match(sectionHeaderSource, /shortcutId="worktrees\.new"/)
+})
+
 test('automatic blank newtab focus replaces an old-tab native omnibar owner', async () => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
@@ -208,6 +234,7 @@ test('accelerators normalize consistently for comparison and Electron', () => {
 test('shortcut display uses macOS menu glyphs', () => {
   assert.equal(formatShortcutForDisplay('CommandOrControl+T'), '⌘T')
   assert.equal(formatShortcutForDisplay('CommandOrControl+Shift+N'), '⇧⌘N')
+  assert.equal(formatShortcutForDisplay('CommandOrControl+Alt+N'), '⌥⌘N')
   assert.equal(formatShortcutForDisplay('Alt+CommandOrControl+I'), '⌥⌘I')
   assert.equal(formatShortcutForDisplay('CommandOrControl+Plus'), '⌘+')
   assert.equal(formatShortcutForDisplay('CommandOrControl+-'), '⌘-')
@@ -216,6 +243,7 @@ test('shortcut display uses macOS menu glyphs', () => {
 test('platform defaults and remapping flags are exposed from the catalog', () => {
   assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
   assert.equal(getDefaultShortcutAccelerator('tabs.new-in-active-group', 'darwin'), 'CommandOrControl+N')
+  assert.equal(getDefaultShortcutAccelerator('worktrees.new', 'darwin'), 'CommandOrControl+Alt+N')
   assert.equal(getDefaultShortcutAccelerator('chat.toggle-side-panel', 'darwin'), 'CommandOrControl+Shift+E')
   assert.equal(getDefaultShortcutAccelerator('chat.focus-composer', 'darwin'), 'CommandOrControl+E')
   assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
