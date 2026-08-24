@@ -244,6 +244,9 @@ export function createChatInputExtensions({
       hardBreak: {},
       link: {
         enableClickSelection: false,
+        HTMLAttributes: {
+          'data-chat-composer-link': '',
+        },
         openOnClick: false,
       },
     }),

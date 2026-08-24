@@ -57,17 +57,32 @@ test('chat input paste renders URL and Markdown link text with link marks', asyn
 })
 
 test('chat input and sent user messages style pasted URL marks like links', async () => {
-  const source = await readFile(browserShellCssPath, 'utf8')
+  const [editorSource, source] = await Promise.all([
+    readFile(tipTapEditorPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
 
   assert.match(
+    editorSource,
+    /HTMLAttributes:\s*\{\s*'data-chat-composer-link': '',?\s*\}/,
+  )
+  assert.match(
     source,
-    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#339cff;/,
+    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a\[data-chat-composer-link\],\s*\.user-message-editor \.chat-input-scroll\.ProseMirror a\[data-chat-composer-link\]\s*\{[\s\S]*color:\s*#339cff;/,
+  )
+  assert.doesNotMatch(
+    source,
+    /a\[data-chat-composer-link\][^{]*\{[^}]*text-decoration-style:\s*dotted;/,
+  )
+  assert.match(
+    source,
+    /a\[data-chat-composer-link-active\][^{]*\{[^}]*text-decoration-style:\s*dotted;/,
   )
   assert.match(source, /text-decoration-line:\s*underline;/)
   assert.match(source, /text-underline-offset:\s*2px;/)
   assert.match(
     source,
-    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror\[contenteditable='true'\] a\s*\{[\s\S]*cursor:\s*pointer;/,
+    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a\[data-chat-composer-link\],\s*\.user-message-editor \.chat-input-scroll\.ProseMirror\[contenteditable='true'\] a\[data-chat-composer-link\]\s*\{[\s\S]*cursor:\s*pointer;/,
   )
   assert.match(
     source,
@@ -75,7 +90,7 @@ test('chat input and sent user messages style pasted URL marks like links', asyn
   )
   assert.match(
     source,
-    /:root\[data-theme='dark'\] \.user-message-editor \.chat-input-scroll\.ProseMirror a,[\s\S]*\.dark \.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#339cff;/,
+    /:root\[data-theme='dark'\] \.user-message-editor \.chat-input-scroll\.ProseMirror a\[data-chat-composer-link\],[\s\S]*\.dark \.user-message-editor \.chat-input-scroll\.ProseMirror a\[data-chat-composer-link\]\s*\{[\s\S]*color:\s*#339cff;/,
   )
 })
 
@@ -117,18 +132,27 @@ test('composer file links match chat chrome and expose link actions', async () =
   assert.match(menuSource, /if \(onOpenLink\?\.\(target\.href\) !== true\) openWebLinkFallback\(target\.href\)/)
   assert.match(menuSource, /event\.preventDefault\(\)\s*event\.stopPropagation\(\)/)
   assert.match(menuSource, /const centeredLeft = linkCenter - \(menuSize\.width \/ 2\)/)
-  assert.match(menuSource, /style=\{position \?\? \{ left: 0, top: 0, visibility: 'hidden' \}\}/)
+  assert.match(menuSource, /window\.getComputedStyle\(editor\.view\.dom\)/)
+  assert.match(menuSource, /getPropertyValue\('--chat-input-send-bg'\)/)
+  assert.match(menuSource, /getPropertyValue\('--chat-input-send-bg-hover'\)/)
+  assert.match(menuSource, /getPropertyValue\('--chat-input-send-fg'\)/)
+  assert.match(menuSource, /\.\.\.menuThemeStyle,[\s\S]*\.\.\.\(position \?\? \{ left: 0, top: 0, visibility: 'hidden' \}\)/)
   assert.match(menuSource, /border-black\/10 bg-white[\s\S]*dark:border-white\/15 dark:bg-neutral-900/)
   assert.match(selectionToolbarSource, /border-black\/10 bg-white[\s\S]*dark:border-white\/15 dark:bg-neutral-900/)
   assert.match(menuSource, /rounded-md px-2\.5 py-1 text-xs font-medium[\s\S]*dark:hover:bg-white\/10/)
   assert.match(selectionToolbarSource, /rounded-md px-2\.5 py-1 text-xs font-medium[\s\S]*dark:hover:bg-white\/10/)
   assert.match(menuSource, /data-chat-composer-link-editor=""/)
+  assert.match(menuSource, /setAttribute\('data-chat-composer-link-active', ''\)/)
+  assert.match(menuSource, /removeAttribute\('data-chat-composer-link-active'\)/)
   assert.match(menuSource, /w-\[28rem\][\s\S]*rounded-full[\s\S]*dark:bg-neutral-900/)
-  assert.match(menuSource, /rounded-full bg-neutral-900 text-white[\s\S]*dark:bg-neutral-100 dark:text-neutral-900/)
+  assert.match(
+    menuSource,
+    /rounded-full bg-\[var\(--chat-input-send-bg\)\] text-\[var\(--chat-input-send-fg\)\][\s\S]*hover:bg-\[var\(--chat-input-send-bg-hover\)\]/,
+  )
   assert.match(decorationsSource, /getSetiIconData\(filePath\)/)
   assert.match(decorationsSource, /glyphElement\.className = 'chat-composer-file-link-glyph'/)
   assert.match(decorationsSource, /suffix\.textContent = ` \(line \$\{line\}\)`/)
-  assert.match(cssSource, /text-decoration-style:\s*dotted;/)
+  assert.match(cssSource, /a\[data-chat-composer-link-active\][^{]*\{[^}]*text-decoration-style:\s*dotted;/)
   assert.match(cssSource, /\.chat-composer-file-link-icon\s*\{[\s\S]*font-size:\s*inherit;/)
   assert.match(cssSource, /\.chat-composer-file-link-glyph\s*\{[\s\S]*font-family:\s*'seti';[\s\S]*font-size:\s*1\.45em;/)
 })

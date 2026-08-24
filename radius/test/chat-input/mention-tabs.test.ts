@@ -231,6 +231,56 @@ test('chat tab favicons reuse Radius internal dark-mode treatment', () => {
   )
 })
 
+test('pasted-link interactions stay isolated from tab mention rendering', () => {
+  const inputExtensionsSource = readFileSync(join(
+    RADIUS_ROOT,
+    '..',
+    'packages/chat-ui/src/composer/createChatInputExtensions.tsx',
+  ), 'utf8')
+  const linkMenuSource = readFileSync(join(
+    RADIUS_ROOT,
+    '..',
+    'packages/chat-ui/src/composer/ComposerLinkMenu.tsx',
+  ), 'utf8')
+  const suggestionMenuSource = readFileSync(sourcePath(
+    'renderer/features/chat/input/browser-shell-suggestion-menu.tsx',
+  ), 'utf8')
+  const stylesSource = readFileSync(sourcePath(
+    'renderer/shared/styles/browser-shell.css',
+  ), 'utf8')
+
+  assert.match(
+    inputExtensionsSource,
+    /HTMLAttributes:\s*\{\s*'data-chat-composer-link': '',?\s*\}/,
+    'only TipTap link marks should opt into the PR 646 interaction treatment',
+  )
+  assert.match(
+    linkMenuSource,
+    /closest\('a\[data-chat-composer-link\]\[href\]'\)/,
+    'the pasted-link action menu should ignore mention node views and unrelated anchors',
+  )
+  assert.match(
+    suggestionMenuSource,
+    /onPointerDown=\{\(event\) => \{\s*if \(row\.disabled\) return\s*[\s\S]*?event\.preventDefault\(\)/,
+    'pointer selection should keep the editor focused until the suggestion click commits',
+  )
+  assert.match(
+    stylesSource,
+    /\.ProseMirror a \{\s*color: #1683ff;/,
+    'unrelated inline anchors should retain their pre-PR light-theme color',
+  )
+  assert.match(
+    stylesSource,
+    /\.ProseMirror a\[data-chat-composer-link\][^\{]*\{\s*color: #339cff;\s*\}/,
+    'the new pasted-link color should apply only to opted-in link marks',
+  )
+  assert.match(
+    stylesSource,
+    /\.ProseMirror a\[data-chat-composer-link-active\][^\{]*\{\s*text-decoration-style: dotted;/,
+    'the dotted underline should apply only while a pasted link is active',
+  )
+})
+
 test('tab mention menu previews the selected browser tab in tab chrome', () => {
   const suggestionMenuSource = readFileSync(sourcePath(
     'renderer/features/chat/input/browser-shell-suggestion-menu.tsx',
