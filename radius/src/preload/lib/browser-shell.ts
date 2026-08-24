@@ -126,6 +126,8 @@ import {
   type WarmNewtabPromotionRejectedPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
+  WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL,
+  WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import {
@@ -1910,6 +1912,18 @@ export const browserShell = {
       WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
       visible,
     ) as Promise<boolean>
+  },
+  getWindowFullscreenState: () => {
+    return ipcRenderer.invoke(WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL) as Promise<boolean>
+  },
+  onWindowFullscreenChanged: (callback: (fullscreen: boolean) => void) => {
+    const handler = (_event: IpcRendererEvent, fullscreen: boolean) => {
+      callback(fullscreen)
+    }
+    ipcRenderer.on(WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL, handler)
+    }
   },
   onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => {
     const handler = (_event: IpcRendererEvent, preferences: Record<string, unknown>) => {

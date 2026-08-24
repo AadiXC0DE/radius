@@ -191,18 +191,23 @@ export function refreshTrafficLightVisibilityForFullscreenState(window: BrowserW
   applyTrafficLightVisibility(window, window.isFullScreen() ? true : requestedVisibility)
 }
 
-export function keepTrafficLightsVisibleInFullscreen(window: BrowserWindow): void {
+export function keepTrafficLightsVisibleInFullscreen(
+  window: BrowserWindow,
+  onFullscreenChanged?: (fullscreen: boolean) => void,
+): void {
   window.on('enter-full-screen', () => {
     traceContentViewHtmlFullscreen('[H18][H20] browser-window enter-full-screen event', {
       window: browserWindowBoundsForDebug(window),
     })
     refreshTrafficLightVisibilityForFullscreenState(window)
+    onFullscreenChanged?.(true)
   })
   window.on('leave-full-screen', () => {
     traceContentViewHtmlFullscreen('[H18][H20] browser-window leave-full-screen event', {
       window: browserWindowBoundsForDebug(window),
     })
     refreshTrafficLightVisibilityForFullscreenState(window)
+    onFullscreenChanged?.(false)
   })
 }
 

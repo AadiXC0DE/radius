@@ -2067,6 +2067,8 @@ declare global {
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setDefaultChatModel: (model: string) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
+      getWindowFullscreenState: () => Promise<boolean>
+      onWindowFullscreenChanged: (callback: (fullscreen: boolean) => void) => () => void
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,

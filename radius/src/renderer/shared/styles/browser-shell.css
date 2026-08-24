@@ -3667,6 +3667,15 @@ html, body, #app {
   transition: opacity 120ms ease;
 }
 
+/* Native macOS fullscreen hides the traffic lights, so reclaim their header
+ * inset. The profile selector's 8px left edge then matches the pinned-tab
+ * grid below it. This is deliberately scoped to the sidebar fullscreen state;
+ * windowed layouts continue to reserve room for the traffic lights. */
+.window-frame[data-window-fullscreen='true'][data-tab-layout='sidebar'] {
+  --tabs-sidebar-traffic-light-inset: 8px;
+  --tabs-sidebar-profile-control-margin-left: 0px;
+}
+
 .tabs-sidebar__header-actions {
   display: flex;
   align-items: center;

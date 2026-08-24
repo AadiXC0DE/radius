@@ -139,6 +139,7 @@ test('buildWindowOptions separates host shell partition from browser content par
 
 test('traffic lights stay visible while fullscreen and restore requested state afterward', () => {
   const listeners = new Map<string, Array<() => void>>()
+  const fullscreenChanges: boolean[] = []
   const visibilityCalls: boolean[] = []
   let fullscreen = false
 
@@ -160,7 +161,9 @@ test('traffic lights stay visible while fullscreen and restore requested state a
     },
   } as unknown as BrowserWindow
 
-  keepTrafficLightsVisibleInFullscreen(window)
+  keepTrafficLightsVisibleInFullscreen(window, (nextFullscreen) => {
+    fullscreenChanges.push(nextFullscreen)
+  })
   setTrafficLightVisibility(window, false)
   fullscreen = true
   for (const listener of listeners.get('enter-full-screen') ?? []) listener()
@@ -168,4 +171,5 @@ test('traffic lights stay visible while fullscreen and restore requested state a
   for (const listener of listeners.get('leave-full-screen') ?? []) listener()
 
   assert.deepEqual(visibilityCalls, [false, true, false])
+  assert.deepEqual(fullscreenChanges, [true, false])
 })

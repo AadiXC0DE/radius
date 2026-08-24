@@ -37,6 +37,7 @@ import {
   TAB_SESSION_INITIAL_ARGUMENT_MAX_BYTES,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
+import { WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL } from '@shared/window-controls/contracts'
 
 interface CreateBrowserWindowOptions {
   bounds?: Rectangle
@@ -480,7 +481,10 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     currentUrl: webContents.getURL(),
     bounds: window.getBounds(),
   })
-  keepTrafficLightsVisibleInFullscreen(window)
+  keepTrafficLightsVisibleInFullscreen(window, (fullscreen) => {
+    if (webContents.isDestroyed()) return
+    webContents.send(WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL, fullscreen)
+  })
   syncNativeBrowserTabRestore(window, initialTabSession)
   if (tabSessionWindowId) {
     assignTabSessionWindowId(window.id, tabSessionWindowId)

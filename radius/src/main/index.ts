@@ -748,6 +748,7 @@ import {
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
 import {
+  WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
@@ -5792,6 +5793,10 @@ function registerExtensionInstallHandlers(): void {
 }
 
 function registerWindowControlHandlers(): void {
+  ipcMain.handle(WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL, (event) => {
+    return BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false
+  })
+
   ipcMain.handle(WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL, (event, visible) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return false
