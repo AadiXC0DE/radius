@@ -728,6 +728,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     status: (request: unknown) => requestOne(client, 'projectGit.status', request),
     branchDiff: (request: unknown) => requestOne(client, 'projectGit.branchDiff', request),
     branchDiffEnumerate: (request: unknown) => requestOne(client, 'projectGit.branchDiffEnumerate', request),
+    branchDiffCancel: (request: unknown) => requestOne(client, 'projectGit.branchDiffCancel', request),
     branchDiffPathSummary: (request: unknown) => requestOne(client, 'projectGit.branchDiffPathSummary', request),
     branchDiffFile: (request: unknown) => requestOne(client, 'projectGit.branchDiffFile', request),
     branchDiffFiles: (request: unknown) => requestOne(client, 'projectGit.branchDiffFiles', request),

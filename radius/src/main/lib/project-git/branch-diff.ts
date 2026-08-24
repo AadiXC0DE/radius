@@ -60,7 +60,14 @@ const SUMMARY_UNKNOWN_TEXT_STATS_MAX_BYTES = 12 * 1024 * 1024
 const SUMMARY_UNKNOWN_TOTAL_MAX_BYTES = 12 * 1024 * 1024
 const SUMMARY_UNKNOWN_MAX_CHANGED_LINE_BYTES = 1024 * 1024
 const DEFAULT_DIFF_MODE: ProjectGitDiffMode = 'branch'
+export const DEFAULT_BRANCH_DIFF_MAX_FILES = 5_000
 const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
+
+export interface BranchDiffEnumerateOptions {
+  maxFiles?: number
+  includeHunkStats?: boolean
+  pathFilter?: Set<string> | null
+}
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
@@ -119,6 +126,12 @@ function normalizeDiffMode(mode: ProjectGitDiffMode | null | undefined): Project
   return mode === 'staged' || mode === 'unstaged' ? mode : DEFAULT_DIFF_MODE
 }
 
+function normalizeMaxFiles(maxFiles: number | null | undefined): number {
+  return typeof maxFiles === 'number' && Number.isFinite(maxFiles) && maxFiles > 0
+    ? Math.floor(maxFiles)
+    : DEFAULT_BRANCH_DIFF_MAX_FILES
+}
+
 function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory()
@@ -135,6 +148,13 @@ function getErrorMessage(error: unknown): string {
   } catch {
     return String(error)
   }
+}
+
+function classifyEnumerateError(error: unknown): ProjectGitErrorType {
+  const message = getErrorMessage(error)
+  if (/produced more than|ERR_CHILD_PROCESS_STDIO_MAXBUFFER/i.test(message)) return 'diff-too-large'
+  if (/took longer than|timed? out|timeout/i.test(message)) return 'diff-timeout'
+  return 'git-command-failed'
 }
 
 function getProjectScopePrefix(gitRoot: string, projectPath: string): string | null {
@@ -167,6 +187,14 @@ function normalizeProjectRelativePath(rawPath: string): string | null {
   }
 
   return normalized
+}
+
+function normalizeProjectPathFilter(pathFilter: Set<string> | null | undefined): Set<string> | null {
+  if (!pathFilter || pathFilter.size === 0) return null
+  const normalized = Array.from(pathFilter)
+    .map(normalizeProjectRelativePath)
+    .filter((path): path is string => path !== null)
+  return normalized.length > 0 ? new Set(normalized) : null
 }
 
 function getDiffStatusSortRank(status: ProjectGitBranchDiffEnumerateFile['status']): number {
@@ -212,9 +240,12 @@ export async function enumerateBranchDiff(
   rawProjectPath: string,
   requestedBaseBranch?: string | null,
   requestedMode?: ProjectGitDiffMode | null,
+  options: BranchDiffEnumerateOptions = {},
 ): Promise<ProjectGitBranchDiffEnumerateResponse> {
   const projectPath = normalizeProjectPath(rawProjectPath)
   const mode = normalizeDiffMode(requestedMode)
+  const maxFiles = normalizeMaxFiles(options.maxFiles)
+  const includeHunkStats = options.includeHunkStats === true
   const changeVersion = getProjectGitChangeVersion(projectPath)
   const startedAt = performance.now()
   traceProjectGit('enumerate:start', {
@@ -222,6 +253,8 @@ export async function enumerateBranchDiff(
     mode,
     requestedBaseBranch: requestedBaseBranch ?? null,
     changeVersion,
+    maxFiles,
+    includeHunkStats,
   })
 
   if (!projectPath || !isDirectory(projectPath)) {
@@ -271,13 +304,16 @@ export async function enumerateBranchDiff(
 
   try {
     const scopePrefix = getProjectScopePrefix(dir, projectPath)
-    const useEnumerateCache = hasActiveProjectGitChangeWatch(projectPath)
+    const projectPathFilter = normalizeProjectPathFilter(options.pathFilter)
+    const useEnumerateCache = !projectPathFilter && hasActiveProjectGitChangeWatch(projectPath)
     const cacheKey = makeEnumerateCacheKey({
       projectPath,
       mode,
       baseBranch: requestedBaseBranch ?? null,
       scopePrefix,
       changeVersion,
+      maxFiles,
+      includeHunkStats,
     })
 
     if (useEnumerateCache) {
@@ -294,10 +330,37 @@ export async function enumerateBranchDiff(
       traceProjectGit('enumerate:cache-miss', { projectPath, mode, cacheKey })
     }
 
-    const comparison = await resolveComparison(dir, mode, requestedBaseBranch ?? null)
+    const comparison = await resolveComparison(dir, mode, requestedBaseBranch ?? null, {
+      includeHunkStats,
+      pathFilter: projectPathFilter
+        ? new Set(Array.from(projectPathFilter, (requestedPath) => toGitRelativePath(requestedPath, scopePrefix)))
+        : null,
+    })
     const walked = comparison.baseCommitOid || mode === 'unstaged'
       ? await comparison.enumerate(scopePrefix)
       : []
+    if (walked.length > maxFiles) {
+      traceProjectGit('enumerate:too-large', {
+        projectPath,
+        mode,
+        fileCount: walked.length,
+        maxFiles,
+        elapsedMs: Math.round(performance.now() - startedAt),
+      })
+      return {
+        success: false,
+        projectPath,
+        isGitRepository: true,
+        mode,
+        currentBranch: null,
+        baseBranch: comparison.baseBranch,
+        baseCommitOid: null,
+        changeVersion,
+        files: [],
+        error: `Diff contains ${walked.length} changed files, above the ${maxFiles} file safety limit.`,
+        errorType: 'diff-too-large',
+      }
+    }
     const entriesWithBoundedStats = await addBoundedUnknownLineStats({
       dir,
       entries: walked,
@@ -352,11 +415,13 @@ export async function enumerateBranchDiff(
     })
     return cloneEnumerateResponse(response)
   } catch (error) {
+    const errorType = classifyEnumerateError(error)
     traceProjectGit('enumerate:error', {
       projectPath,
       mode,
       elapsedMs: Math.round(performance.now() - startedAt),
       error: getErrorMessage(error),
+      errorType,
     })
     return {
       success: false,
@@ -369,7 +434,7 @@ export async function enumerateBranchDiff(
       changeVersion,
       files: [],
       error: getErrorMessage(error),
-      errorType: 'git-command-failed',
+      errorType,
     }
   }
 }
@@ -386,7 +451,9 @@ export async function summarizeBranchDiffPaths(
     ? Array.from(new Set(rawPaths.map(normalizeProjectRelativePath).filter((path): path is string => path !== null)))
     : []
 
-  const response = await enumerateBranchDiff(projectPath, requestedBaseBranch ?? null, mode)
+  const response = await enumerateBranchDiff(projectPath, requestedBaseBranch ?? null, mode, {
+    pathFilter: requestedPaths.length > 0 ? new Set(requestedPaths) : null,
+  })
   if (!response.success) {
     return {
       ...response,
@@ -427,6 +494,10 @@ async function resolveComparison(
   dir: string,
   mode: ProjectGitDiffMode,
   requestedBaseBranch: string | null,
+  options: {
+    includeHunkStats: boolean
+    pathFilter: Set<string> | null
+  },
 ): Promise<{
   currentBranch: string | null
   baseBranch: string | null
@@ -446,7 +517,7 @@ async function resolveComparison(
       enumerate: async (scopePrefix) => {
         if (!baseCommitOid) return []
         try {
-          return await enumerateNativeWorkdirDiffAgainstRef(dir, baseCommitOid, scopePrefix)
+          return await enumerateNativeWorkdirDiffAgainstRef(dir, baseCommitOid, scopePrefix, options)
         } catch (error) {
           // Only fall back to the in-process isomorphic-git walk when the git
           // binary itself cannot run. The walk reads and hashes objects in JS
@@ -460,10 +531,12 @@ async function resolveComparison(
               left: { kind: 'tree', ref: baseCommitOid },
               right: { kind: 'tree', ref: headCommitOid },
               scopePrefix,
+              pathFilter: options.pathFilter,
+              includeHunkStats: options.includeHunkStats,
             })
             : []
           const dirtyEntries = headCommitOid
-            ? await enumerateNativeWorkdirDiffAgainstRef(dir, headCommitOid, scopePrefix)
+            ? await enumerateNativeWorkdirDiffAgainstRef(dir, headCommitOid, scopePrefix, options)
             : []
           return mergeBranchAndWorkdirEntries(committedEntries, dirtyEntries)
         }
@@ -478,7 +551,7 @@ async function resolveComparison(
       baseBranch: null,
       baseCommitOid: headCommitOid,
       enumerate: (scopePrefix) => headCommitOid
-        ? enumerateNativeStagedDiff(dir, scopePrefix)
+        ? enumerateNativeStagedDiff(dir, scopePrefix, options)
         : Promise.resolve([]),
     }
   }
@@ -487,7 +560,7 @@ async function resolveComparison(
     currentBranch,
     baseBranch: null,
     baseCommitOid: headCommitOid,
-    enumerate: (scopePrefix) => enumerateNativeUnstagedDiff(dir, scopePrefix),
+    enumerate: (scopePrefix) => enumerateNativeUnstagedDiff(dir, scopePrefix, options),
   }
 }
 
@@ -752,12 +825,16 @@ function makeEnumerateCacheKey({
   baseBranch,
   scopePrefix,
   changeVersion,
+  maxFiles,
+  includeHunkStats,
 }: {
   projectPath: string
   mode: ProjectGitDiffMode
   baseBranch: string | null
   scopePrefix: string | null
   changeVersion: number
+  maxFiles: number
+  includeHunkStats: boolean
 }): string {
   return JSON.stringify({
     projectPath,
@@ -765,6 +842,8 @@ function makeEnumerateCacheKey({
     baseBranch: baseBranch?.trim() || null,
     scopePrefix,
     changeVersion,
+    maxFiles,
+    includeHunkStats,
   })
 }
 

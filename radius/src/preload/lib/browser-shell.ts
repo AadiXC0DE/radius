@@ -466,6 +466,7 @@ import {
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
@@ -483,6 +484,8 @@ import {
   type ProjectGitChangedEvent,
   type ProjectGitBranchDiffEnumerateRequest,
   type ProjectGitBranchDiffEnumerateResponse,
+  type ProjectGitBranchDiffCancelRequest,
+  type ProjectGitBranchDiffCancelResponse,
   type ProjectGitBranchDiffPathSummaryRequest,
   type ProjectGitBranchDiffPathSummaryResponse,
   type ProjectGitBranchDiffFileRequest,
@@ -2885,6 +2888,12 @@ export const browserShell = {
         PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
         request,
       ) as Promise<ProjectGitBranchDiffEnumerateResponse>
+    },
+    branchDiffCancel: (request: ProjectGitBranchDiffCancelRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL,
+        request,
+      ) as Promise<ProjectGitBranchDiffCancelResponse>
     },
     branchDiffPathSummary: (request: ProjectGitBranchDiffPathSummaryRequest) => {
       return ipcRenderer.invoke(

@@ -305,6 +305,8 @@ import type {
 import type {
   ProjectGitBranchDiffEnumerateRequest,
   ProjectGitBranchDiffEnumerateResponse,
+  ProjectGitBranchDiffCancelRequest,
+  ProjectGitBranchDiffCancelResponse,
   ProjectGitBranchDiffPathSummaryRequest,
   ProjectGitBranchDiffPathSummaryResponse,
   ProjectGitBranchDiffFileRequest,
@@ -2447,6 +2449,9 @@ declare global {
         branchDiffEnumerate: (
           request: ProjectGitBranchDiffEnumerateRequest,
         ) => Promise<ProjectGitBranchDiffEnumerateResponse>
+        branchDiffCancel: (
+          request: ProjectGitBranchDiffCancelRequest,
+        ) => Promise<ProjectGitBranchDiffCancelResponse>
         branchDiffPathSummary: (
           request: ProjectGitBranchDiffPathSummaryRequest,
         ) => Promise<ProjectGitBranchDiffPathSummaryResponse>
