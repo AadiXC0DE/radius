@@ -485,6 +485,98 @@ static NSRect RadiusNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
 
 @end
 
+@interface RadiusNuxDestructiveActionButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, assign) BOOL hoveringAction;
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                       target:(id)target
+                       action:(SEL)action;
+@end
+
+@implementation RadiusNuxDestructiveActionButton
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                       target:(id)target
+                       action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.title = title ?: @"";
+    self.target = target;
+    self.action = action;
+    self.bordered = NO;
+    self.focusRingType = NSFocusRingTypeNone;
+    self.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 8.0;
+    [self setButtonType:NSButtonTypeMomentaryChange];
+    [self updateAppearance];
+  }
+  return self;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  self.hoveringAction = YES;
+  [self updateAppearance];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hoveringAction = NO;
+  [self updateAppearance];
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+  [super setHighlighted:highlighted];
+  [self updateAppearance];
+}
+
+- (void)updateAppearance {
+  NSColor* backgroundColor = HexColor(0xFDEBEC);
+  NSColor* titleColor = HexColor(0xC43C47);
+  if (self.highlighted) {
+    backgroundColor = HexColor(0xA92F39);
+    titleColor = NSColor.whiteColor;
+  } else if (self.hoveringAction) {
+    backgroundColor = HexColor(0xC43C47);
+    titleColor = NSColor.whiteColor;
+  }
+
+  self.layer.backgroundColor = backgroundColor.CGColor;
+  self.contentTintColor = titleColor;
+  SettingsApplyButtonTitleColor(self, titleColor);
+}
+
+@end
+
 @interface RadiusNuxNavigationArrowButton : NSButton
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, strong) NSImage* arrowImage;
@@ -5847,15 +5939,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   const CGFloat buttonGroupWidth = skipButtonWidth + buttonGap + chooseProviderButtonWidth;
   const CGFloat buttonX = modalWidth - 28.0 - buttonGroupWidth;
   const CGFloat buttonY = modalHeight - 70.0;
-  NSButton* skipButton = [NSButton buttonWithTitle:@"Continue without AI"
-                                            target:self
-                                            action:@selector(confirmSkipSubscription:)];
-  skipButton.frame = NSMakeRect(buttonX, buttonY, skipButtonWidth, 42.0);
-  skipButton.bordered = NO;
-  skipButton.focusRingType = NSFocusRingTypeNone;
-  skipButton.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
-  skipButton.contentTintColor = HexColor(0x686C72);
-  SettingsApplyButtonTitleColor(skipButton, skipButton.contentTintColor);
+  RadiusNuxDestructiveActionButton* skipButton = [[RadiusNuxDestructiveActionButton alloc]
+    initWithFrame:NSMakeRect(buttonX, buttonY, skipButtonWidth, 42.0)
+    title:@"Continue without AI"
+    target:self
+    action:@selector(confirmSkipSubscription:)];
   [modal addSubview:skipButton];
 
   NSButton* chooseProviderButton = [NSButton buttonWithTitle:@"Choose a provider"
