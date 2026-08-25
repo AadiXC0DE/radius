@@ -4,6 +4,7 @@ import type {
 } from '@shared/contracts/native-autocomplete'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -2067,6 +2068,7 @@ declare global {
       getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setDefaultChatModel: (model: string) => Promise<Record<string, unknown>>
+      setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<Record<string, unknown>>
       setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void

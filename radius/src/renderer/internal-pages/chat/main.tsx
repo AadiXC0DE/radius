@@ -2939,7 +2939,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
     }
     applyOptimisticRuntimePatch(runtimePatch, 'intelligence')
-    if (!resolvedChatId) return
+    if (!resolvedChatId) {
+      postChatCommand({
+        type: 'set-default-chat-effort',
+        effort: runtimePatch.intelligenceLevel,
+      })
+      return
+    }
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,

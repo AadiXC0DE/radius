@@ -49,26 +49,42 @@ test('optimistic permission defaults immediately advance the next-tab seed and r
   const { settingsPreferencesStore } = await import(
     '../../src/renderer/features/settings/state/settings-preferences-store.ts'
   )
-  const { buildNewtabPresentationSeed } = await import(
-    '../../src/renderer/features/tabs/runtime/newtab-presentation-seed.ts'
+  const { resolveInitialRuntimeSelection } = await import(
+    '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
   )
-  const profile = {
-    id: 'profile:test',
-    name: 'Test',
-    avatar: '',
-    partition: 'persist:test',
-    createdAtMs: 1,
-    color: 'blue',
+  const { createNewtabPresentationSeed } = await import(
+    '../../src/shared/internal-pages/newtab-presentation-seed.ts'
+  )
+  const buildSeed = () => {
+    const selection = resolveInitialRuntimeSelection(
+      settingsPreferencesStore.getSnapshot().declaredChatDefaults,
+      { agentExecutionMode: 'project' },
+    )
+    return createNewtabPresentationSeed({
+      profile: {
+        id: 'profile:test',
+        colorId: 'blue',
+        colorHex: '#0a84ff',
+        offTheRecord: false,
+      },
+      runtime: {
+        selection,
+        modelLabel: selection.model,
+        intelligenceLabel: selection.intelligenceLevel,
+        intelligenceBars: 3,
+        showIntelligence: true,
+      },
+    })
   }
   const persistedDefaults = {
     model: 'claude-code/fable-5',
     intelligenceLevel: 'high',
   }
 
-  const before = buildNewtabPresentationSeed(profile, settingsPreferencesStore.getSnapshot())
+  const before = buildSeed()
   const firstMutation = settingsPreferencesStore.optimisticallySetDefaultChatPermissions('full')
   const afterFirstPick = settingsPreferencesStore.getSnapshot()
-  const firstSeed = buildNewtabPresentationSeed(profile, afterFirstPick)
+  const firstSeed = buildSeed()
   assert.equal(afterFirstPick.declaredChatDefaults?.permissions, 'full')
   assert.equal(firstSeed.runtime.selection.permissionMode, 'auto-approve')
   assert.notEqual(firstSeed.generation, before.generation)
@@ -92,4 +108,71 @@ test('optimistic permission defaults immediately advance the next-tab seed and r
   assert.equal(settingsPreferencesStore.getSnapshot().declaredChatDefaults?.permissions, 'auto')
   settingsPreferencesStore.rollbackDefaultChatPermissions(failedMutation)
   assert.equal(settingsPreferencesStore.getSnapshot().declaredChatDefaults?.permissions, 'bypass')
+})
+
+test('optimistic effort defaults immediately advance the next-tab seed and reject stale replies', async () => {
+  const { settingsPreferencesStore } = await import(
+    '../../src/renderer/features/settings/state/settings-preferences-store.ts'
+  )
+  const { resolveInitialRuntimeSelection } = await import(
+    '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
+  )
+  const { createNewtabPresentationSeed } = await import(
+    '../../src/shared/internal-pages/newtab-presentation-seed.ts'
+  )
+  const buildSeed = () => {
+    const selection = resolveInitialRuntimeSelection(
+      settingsPreferencesStore.getSnapshot().declaredChatDefaults,
+      { agentExecutionMode: 'project' },
+    )
+    return createNewtabPresentationSeed({
+      profile: {
+        id: 'profile:effort-test',
+        colorId: 'blue',
+        colorHex: '#0a84ff',
+        offTheRecord: false,
+      },
+      runtime: {
+        selection,
+        modelLabel: selection.model,
+        intelligenceLabel: selection.intelligenceLevel,
+        intelligenceBars: 3,
+        showIntelligence: true,
+      },
+    })
+  }
+  const before = buildSeed()
+  const firstMutation = settingsPreferencesStore.optimisticallySetDefaultChatEffort('low')
+  const afterFirstPick = settingsPreferencesStore.getSnapshot()
+  const firstSeed = buildSeed()
+  assert.equal(afterFirstPick.declaredChatDefaults?.intelligenceLevel, 'low')
+  assert.equal(firstSeed.runtime.selection.intelligenceLevel, 'low')
+  assert.notEqual(firstSeed.generation, before.generation)
+
+  const secondMutation = settingsPreferencesStore.optimisticallySetDefaultChatEffort('xhigh')
+  settingsPreferencesStore.reconcileDefaultChatEffort(firstMutation, {
+    radiusChatDefaults: { intelligenceLevel: 'low', permissions: 'bypass' },
+  })
+  assert.equal(
+    settingsPreferencesStore.getSnapshot().declaredChatDefaults?.intelligenceLevel,
+    'xhigh',
+    'an older persistence reply cannot clobber a newer visible effort',
+  )
+
+  settingsPreferencesStore.reconcileDefaultChatEffort(secondMutation, {
+    radiusChatDefaults: { intelligenceLevel: 'xhigh', permissions: 'bypass' },
+  })
+  assert.equal(settingsPreferencesStore.getSnapshot().declaredChatDefaults?.intelligenceLevel, 'xhigh')
+
+  const failedMutation = settingsPreferencesStore.optimisticallySetDefaultChatEffort('medium')
+  assert.equal(settingsPreferencesStore.getSnapshot().declaredChatDefaults?.intelligenceLevel, 'medium')
+  const newerPermissionMutation = settingsPreferencesStore.optimisticallySetDefaultChatPermissions('full')
+  settingsPreferencesStore.rollbackDefaultChatEffort(failedMutation)
+  assert.equal(settingsPreferencesStore.getSnapshot().declaredChatDefaults?.intelligenceLevel, 'xhigh')
+  assert.equal(
+    settingsPreferencesStore.getSnapshot().declaredChatDefaults?.permissions,
+    'full',
+    'rolling back an effort write preserves a newer permission mutation',
+  )
+  settingsPreferencesStore.rollbackDefaultChatPermissions(newerPermissionMutation)
 })

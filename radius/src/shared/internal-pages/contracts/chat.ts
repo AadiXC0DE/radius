@@ -35,6 +35,7 @@ import {
 } from '../newtab-commands'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 
 export interface NewtabProjectGitRequestMetadata {
   requestId?: number
@@ -291,6 +292,7 @@ export type ChatPageCommand =
   | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'set-default-chat-model'; model: string }
+  | { type: 'set-default-chat-effort'; effort: PiCodexIntelligenceLevel }
   | { type: 'set-default-chat-permissions'; permissionMode: BrowserShellPermissionMode }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
@@ -350,6 +352,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:delete-archived-project': channel<{ path: string }>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
     'newtab:set-default-browser': channel<{ requestId: string }>(),
+    'newtab:set-default-chat-effort': channel<{ effort: PiCodexIntelligenceLevel }>(),
     'newtab:set-default-chat-permissions': channel<{ permissionMode: BrowserShellPermissionMode }>(),
     'chat:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
     'chat:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),

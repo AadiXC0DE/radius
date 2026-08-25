@@ -30,6 +30,7 @@ import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 
 type AppearanceWebContents = (InternalPageThemeWebContents & ProfileStateWebContents) | null
 
@@ -44,6 +45,7 @@ export function useChatInternalPageBridge({
   getWebContentsById,
   focusContentViewGuestForTab,
   setPopoverPreviewTabId,
+  setDefaultChatEffort,
   setDefaultChatPermissions,
 }: {
   activeTab: BrowserTab | null
@@ -62,6 +64,7 @@ export function useChatInternalPageBridge({
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   focusContentViewGuestForTab: (tabId: number) => boolean
   setPopoverPreviewTabId: (tabId: number | null) => void
+  setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<unknown>
   setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown>
 }) {
   const currentProfile = useCurrentProfile()
@@ -136,6 +139,7 @@ export function useChatInternalPageBridge({
     updateConversationLabel: host.updateConversationLabel,
     updateConversationInputState: host.updateConversationInputState,
     setPopoverPreviewTabId,
+    setDefaultChatEffort,
     setDefaultChatPermissions,
     clearPendingSeedForBrowserTab: host.clearPendingSeedForBrowserTab,
     pendingSeedByBrowserTabId: host.pendingSeedByBrowserTabId,

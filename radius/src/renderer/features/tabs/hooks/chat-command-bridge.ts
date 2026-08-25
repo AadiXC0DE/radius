@@ -39,6 +39,10 @@ import type {
 } from '@shared/chat/contracts'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import {
+  isPiCodexIntelligenceLevel,
+  type PiCodexIntelligenceLevel,
+} from '@shared/pi/codex-runtime-settings'
+import {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
   resolveInitialRuntimeSelection,
@@ -178,6 +182,13 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       parsed: true,
       type: command.type,
       model: command.model,
+    }
+  }
+  if (command.type === 'set-default-chat-effort') {
+    return {
+      parsed: true,
+      type: command.type,
+      effort: command.effort,
     }
   }
   if (command.type === 'set-default-chat-permissions') {
@@ -481,6 +492,10 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     if (!model) return null
     return { type, model }
   }
+  if (type === 'set-default-chat-effort') {
+    if (!isPiCodexIntelligenceLevel(message.effort)) return null
+    return { type, effort: message.effort }
+  }
   if (type === 'set-default-chat-permissions') {
     if (!isBrowserShellPermissionMode(message.permissionMode)) return null
     return { type, permissionMode: message.permissionMode }
@@ -731,6 +746,7 @@ export interface ChatCommandBridgeDeps {
   updateConversationLabel: ChatHost['updateConversationLabel']
   updateConversationInputState: ChatHost['updateConversationInputState']
   setPopoverPreviewTabId: (tabId: number | null) => void
+  setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<unknown>
   setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown>
   clearPendingSeedForBrowserTab: ChatHost['clearPendingSeedForBrowserTab']
   pendingSeedByBrowserTabId: ChatHost['pendingSeedByBrowserTabId']
@@ -2299,6 +2315,15 @@ export function installChatCommandBridge(
       void window.browserShell.setDefaultChatModel(command.model).catch((error) => {
         warnChatSendDebug('chat-bridge:set-default-chat-model-failed', {
           model: command.model,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+      return { handled: true }
+    },
+    'set-default-chat-effort': (command) => {
+      void getDeps().setDefaultChatEffort(command.effort).catch((error) => {
+        warnChatSendDebug('chat-bridge:set-default-chat-effort-failed', {
+          effort: command.effort,
           message: error instanceof Error ? error.message : String(error),
         })
       })

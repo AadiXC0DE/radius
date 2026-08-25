@@ -44,6 +44,8 @@
       "newtab:delete-archived-project",
       "newtab:default-browser-status-request",
       "newtab:set-default-browser",
+      "newtab:set-default-chat-effort",
+      "newtab:set-default-chat-permissions",
       "chat:project-branches-refresh",
       "chat:project-branch-checkout",
       "chat:project-branch-create-checkout",
