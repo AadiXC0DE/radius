@@ -77,9 +77,12 @@ export type ChatConversationsState = {
   activeConversationIdByBrowserTabId: Record<number, string>
   tabExtrasById: Record<number, BrowserShellChatTabExtras>
   runtimeByConversationId: Record<string, Partial<BrowserShellRuntimeSelection>>
+  runtimeStatusByConversationId: Record<string, ConversationRuntimeStatus>
   dismissedCurrentTabByConversationId: Record<string, true>
   displayedCurrentTabByConversationId: Record<string, { url: string; title: string; tabId?: string }>
 }
+
+export type ConversationRuntimeStatus = 'inheriting' | 'conversation-scoped'
 
 const STORAGE_KEY = 'browser-shell.chat.host.v2'
 
@@ -93,6 +96,7 @@ export function createEmptyChatConversationsState(): ChatConversationsState {
     activeConversationIdByBrowserTabId: {},
     tabExtrasById: {},
     runtimeByConversationId: {},
+    runtimeStatusByConversationId: {},
     dismissedCurrentTabByConversationId: {},
     displayedCurrentTabByConversationId: {},
   }
@@ -111,6 +115,42 @@ function readRuntimeSelections(value: unknown): Record<string, Partial<BrowserSh
       Boolean(entry[1] && typeof entry[1] === 'object' && !Array.isArray(entry[1]))
     ),
   )
+}
+
+function readRuntimeStatuses(
+  value: unknown,
+  runtimeByConversationId: Record<string, Partial<BrowserShellRuntimeSelection>>,
+  conversationsByScopeId: Record<string, BrowserShellChatConversation[]>,
+  conversationHistoryByScopeId: Record<string, BrowserShellChatConversation[]>,
+): Record<string, ConversationRuntimeStatus> {
+  const record = readObjectRecord<unknown>(value)
+  const statuses: Record<string, ConversationRuntimeStatus> = Object.fromEntries(
+    Object.entries(record).filter(
+      (entry): entry is [string, ConversationRuntimeStatus] =>
+        entry[1] === 'inheriting' || entry[1] === 'conversation-scoped',
+    ),
+  )
+
+  // v2 stored only the runtime patch. Preserve the old effective ownership
+  // during migration: conversations that already sent a message, or that had
+  // an explicit harness identity, must no longer follow future defaults.
+  for (const conversations of [
+    ...Object.values(conversationsByScopeId),
+    ...Object.values(conversationHistoryByScopeId),
+  ]) {
+    for (const conversation of conversations) {
+      if (conversation.lastMessageAt !== undefined && statuses[conversation.id] === undefined) {
+        statuses[conversation.id] = 'conversation-scoped'
+      }
+    }
+  }
+  for (const [conversationId, runtime] of Object.entries(runtimeByConversationId)) {
+    if (statuses[conversationId] !== undefined) continue
+    statuses[conversationId] = runtime.provider || runtime.model
+      ? 'conversation-scoped'
+      : 'inheriting'
+  }
+  return statuses
 }
 
 function readDismissedCurrentTabState(value: unknown): Record<string, true> {
@@ -155,19 +195,22 @@ export function loadInitialChatConversationsState(): ChatConversationsState {
       return createEmptyChatConversationsState()
     }
     const parsed = JSON.parse(raw) as Partial<ChatConversationsState>
+    const conversationsByScopeId =
+      parsed.conversationsByScopeId && typeof parsed.conversationsByScopeId === 'object'
+        ? parsed.conversationsByScopeId
+        : {}
+    const conversationHistoryByScopeId =
+      parsed.conversationHistoryByScopeId && typeof parsed.conversationHistoryByScopeId === 'object'
+        ? parsed.conversationHistoryByScopeId
+        : {}
+    const runtimeByConversationId = readRuntimeSelections(parsed.runtimeByConversationId)
     return migrateChatProjectsState({
       projectsById:
         parsed.projectsById && typeof parsed.projectsById === 'object'
           ? parsed.projectsById
           : {},
-      conversationsByScopeId:
-        parsed.conversationsByScopeId && typeof parsed.conversationsByScopeId === 'object'
-          ? parsed.conversationsByScopeId
-          : {},
-      conversationHistoryByScopeId:
-        parsed.conversationHistoryByScopeId && typeof parsed.conversationHistoryByScopeId === 'object'
-          ? parsed.conversationHistoryByScopeId
-          : {},
+      conversationsByScopeId,
+      conversationHistoryByScopeId,
       activeConversationIdByBrowserTabId: {},
       tabExtrasById:
         parsed.tabExtrasById && typeof parsed.tabExtrasById === 'object'
@@ -180,7 +223,13 @@ export function loadInitialChatConversationsState(): ChatConversationsState {
                 .filter(([key, value]) => Number.isFinite(key) && typeof value === 'object' && value !== null),
             )
           : {},
-      runtimeByConversationId: readRuntimeSelections(parsed.runtimeByConversationId),
+      runtimeByConversationId,
+      runtimeStatusByConversationId: readRuntimeStatuses(
+        parsed.runtimeStatusByConversationId,
+        runtimeByConversationId,
+        conversationsByScopeId,
+        conversationHistoryByScopeId,
+      ),
       dismissedCurrentTabByConversationId: readDismissedCurrentTabState(parsed.dismissedCurrentTabByConversationId),
       displayedCurrentTabByConversationId: readDisplayedCurrentTabState(parsed.displayedCurrentTabByConversationId),
     })

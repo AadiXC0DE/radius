@@ -230,6 +230,9 @@ export function createChatInputExtensions({ placeholder = '', mentionSuggestion,
             hardBreak: {},
             link: {
                 enableClickSelection: false,
+                HTMLAttributes: {
+                    'data-chat-composer-link': '',
+                },
                 openOnClick: false,
             },
         }),

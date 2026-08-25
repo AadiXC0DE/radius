@@ -42,6 +42,8 @@ import {
   type HandledUrlsState,
 } from './newtab-command-table'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
+import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
@@ -100,6 +102,7 @@ interface NewtabCommandCallbacks {
   }) => void
   onDefaultBrowserStatusRequest: () => Promise<DefaultBrowserStatus> | DefaultBrowserStatus
   onSetDefaultBrowser: () => Promise<SetDefaultBrowserResponse> | SetDefaultBrowserResponse
+  onSetDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown> | unknown
   onReady: (request: { browserTabId: number }) => void
 }
 
@@ -302,6 +305,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:select-recent-project',
   'newtab:default-browser-status-request',
   'newtab:set-default-browser',
+  'newtab:set-default-chat-permissions',
   'newtab:ready',
 ] as const
 
@@ -333,6 +337,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onSelectRecentProject,
     onDefaultBrowserStatusRequest,
     onSetDefaultBrowser,
+    onSetDefaultChatPermissions,
     onReady,
   } = callbacks
   const typed = activeWebContents as NewtabHostWebContents
@@ -654,6 +659,15 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     dispatchSetDefaultBrowser(rawPayload, 'typed')
   }
 
+  const handleSetDefaultChatPermissions = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    if (!isBrowserShellPermissionMode(payload.permissionMode)) return
+    if (shouldSkipDuplicateMessage('newtab:set-default-chat-permissions', payload)) return
+    void Promise.resolve(onSetDefaultChatPermissions(payload.permissionMode)).catch((error: unknown) => {
+      console.warn('[browser-shell] failed to set default chat permissions', error)
+    })
+  }
+
   const messageHandlersByChannel: Record<PageMessageChannel, (payload: unknown) => void> = {
     'chat:open-url': handleOpenUrl,
     'chat:open-url-in-split': handleOpenUrlInSplit,
@@ -681,6 +695,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:select-recent-project': handleSelectRecentProject,
     'newtab:default-browser-status-request': handleDefaultBrowserStatusRequest,
     'newtab:set-default-browser': handleSetDefaultBrowser,
+    'newtab:set-default-chat-permissions': handleSetDefaultChatPermissions,
     'newtab:ready': handleReady,
   }
 

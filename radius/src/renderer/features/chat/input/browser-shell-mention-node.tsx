@@ -29,7 +29,7 @@ const mutedHoverBg =
   'hover:bg-[color-mix(in_srgb,var(--chat-browser-accent)_14%,var(--chat-surface-muted))]'
 const mutedClassName = `${baseClassName} bg-[var(--chat-surface-muted)] ${mutedHoverBg} text-[var(--chat-message-text)]`
 const skillClassName = `${inlineMentionClassName} browser-shell-skill-mention text-[var(--chat-browser-link)] max-w-[220px]`
-const browserTabClassName = `${inlineMentionClassName} browser-shell-tab-mention text-[var(--chat-browser-link)] max-w-[220px]`
+const browserTabClassName = `${inlineMentionClassName} browser-shell-tab-mention text-[var(--chat-toolbar-icon)] max-w-[220px]`
 const fileMentionClassName = `${inlineMentionClassName} browser-shell-file-mention text-[var(--chat-browser-link)] max-w-[220px]`
 const groupedMentionClassName = `${baseClassName} bg-[var(--chat-surface-muted)] ${mutedHoverBg} text-[var(--chat-browser-link)] max-w-[220px]`
 

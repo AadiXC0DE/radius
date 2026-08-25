@@ -71,6 +71,9 @@ function createDefaultExtensions(placeholder: string): UseEditorOptions['extensi
       hardBreak: {},
       link: {
         enableClickSelection: false,
+        HTMLAttributes: {
+          'data-chat-composer-link': '',
+        },
         openOnClick: false,
       },
     }),

@@ -37,10 +37,58 @@ function makeBaseState(): BrowserShellChatHostState {
     pendingSeedByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: {},
+    runtimeStatusByConversationId: {},
     dismissedCurrentTabByConversationId: {},
     displayedCurrentTabByConversationId: {},
   } as unknown as BrowserShellChatHostState
 }
+
+test('beginConversationTurn atomically scopes runtime and records message activity', () => {
+  const initial = makeBaseState()
+  const conversation = {
+    id: 'c1',
+    label: 'Chat',
+    labelSource: 'default' as const,
+    createdAt: 1,
+    lastUsedAt: 1,
+  }
+  initial.conversationsByScopeId.s1 = [conversation]
+  initial.conversationHistoryByScopeId.s1 = [conversation]
+  initial.runtimeByConversationId.c1 = { permissionMode: 'ask' }
+  initial.runtimeStatusByConversationId.c1 = 'inheriting'
+  const selection = {
+    provider: 'pi' as const,
+    model: 'pi-default',
+    intelligenceLevel: 'xhigh' as const,
+    speed: 'standard' as const,
+    agentExecutionMode: 'no-project-browsing' as const,
+    permissionMode: 'ask' as const,
+    chatMode: 'agent' as const,
+  }
+
+  const scoped = chatHostReducer(initial, {
+    kind: 'beginConversationTurn',
+    scopeId: 's1',
+    conversationId: 'c1',
+    selection,
+    timestamp: 10,
+  }, deps)
+  assert.equal(scoped.runtimeStatusByConversationId.c1, 'conversation-scoped')
+  assert.deepEqual(scoped.runtimeByConversationId.c1, selection)
+  assert.equal(scoped.conversationsByScopeId.s1[0]?.lastMessageAt, 10)
+  assert.equal(scoped.conversationHistoryByScopeId.s1[0]?.lastMessageAt, 10)
+
+  const repeated = chatHostReducer(scoped, {
+    kind: 'beginConversationTurn',
+    scopeId: 's1',
+    conversationId: 'c1',
+    selection: { ...selection, permissionMode: 'bypass' },
+    timestamp: 20,
+  }, deps)
+  assert.deepEqual(repeated.runtimeByConversationId.c1, selection)
+  assert.equal(repeated.conversationsByScopeId.s1[0]?.lastMessageAt, 20)
+  assert.equal(repeated.conversationHistoryByScopeId.s1[0]?.lastMessageAt, 20)
+})
 
 test('dismissCurrentTab adds the conversation id and is idempotent', () => {
   const initial = makeBaseState()

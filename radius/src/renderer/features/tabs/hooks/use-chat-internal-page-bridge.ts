@@ -29,6 +29,7 @@ import {
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
+import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 
 type AppearanceWebContents = (InternalPageThemeWebContents & ProfileStateWebContents) | null
 
@@ -43,6 +44,7 @@ export function useChatInternalPageBridge({
   getWebContentsById,
   focusContentViewGuestForTab,
   setPopoverPreviewTabId,
+  setDefaultChatPermissions,
 }: {
   activeTab: BrowserTab | null
   activeWebContents: WebContentsHandle | null
@@ -60,6 +62,7 @@ export function useChatInternalPageBridge({
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   focusContentViewGuestForTab: (tabId: number) => boolean
   setPopoverPreviewTabId: (tabId: number | null) => void
+  setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown>
 }) {
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
@@ -126,12 +129,14 @@ export function useChatInternalPageBridge({
     resolveChatContext: host.resolveChatContext,
     getBrowserTabExtras: host.getBrowserTabExtras,
     setRuntimeSelection: host.setRuntimeSelection,
+    beginConversationTurn: host.beginConversationTurn,
     setConversationFaviconStatus: host.setConversationFaviconStatus,
     setConversationHoverPreviewText: host.setConversationHoverPreviewText,
     markConversationMessageActivity: host.markConversationMessageActivity,
     updateConversationLabel: host.updateConversationLabel,
     updateConversationInputState: host.updateConversationInputState,
     setPopoverPreviewTabId,
+    setDefaultChatPermissions,
     clearPendingSeedForBrowserTab: host.clearPendingSeedForBrowserTab,
     pendingSeedByBrowserTabId: host.pendingSeedByBrowserTabId,
     pendingSeedHtmlContentByBrowserTabId: host.pendingSeedHtmlContentByBrowserTabId,

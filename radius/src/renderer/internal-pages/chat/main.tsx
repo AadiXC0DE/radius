@@ -2965,7 +2965,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!isBrowserShellPermissionMode(nextPermissionMode)) return
     const runtimePatch = { permissionMode: nextPermissionMode }
     applyOptimisticRuntimePatch(runtimePatch, 'permissions')
-    if (!resolvedChatId) return
+    if (!resolvedChatId) {
+      postChatCommand({
+        type: 'set-default-chat-permissions',
+        permissionMode: nextPermissionMode,
+      })
+      return
+    }
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,

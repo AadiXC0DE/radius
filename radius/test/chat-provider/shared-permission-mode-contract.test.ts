@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { permissionLabelForSetting } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
+import {
+  permissionLabelForSetting,
+  permissionPickMatchesSetting,
+} from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
 import { runtimeGlobalSnapshotFromSettings } from '../../src/renderer/internal-pages/newtab/use-newtab-snapshot.ts'
 
 const repoRoot = join(import.meta.dirname, '../..')
@@ -29,7 +32,8 @@ test('new tab keeps one permission override while switching providers', async ()
 
   assert.match(source, /useState<PermissionOption \| null>\(null\)/)
   assert.match(source, /permissionPick\s*\?\? permissionLabelForSetting\(global\.permissions\)/)
-  assert.match(source, /withMenuClose\(setPermissionPick, closeMenu\)/)
+  assert.match(source, /sendNewtabSetDefaultChatPermissions\(post, permissionModeForLabel\(next\)\)/)
+  assert.match(source, /permissionPickMatchesSetting\(permissionPick, global\.permissions\)/)
   assert.doesNotMatch(source, /permissionPickByProvider/)
   assert.match(
     hostBridgeSource,
@@ -57,6 +61,88 @@ test('new tab settings snapshot carries the raw shared permission value', () => 
 
   assert.equal(snapshot.permissions, 'manual')
   assert.equal(permissionLabelForSetting(snapshot.permissions), 'Ask every time')
+})
+
+test('optimistic new tab permissions survive stale snapshots until the setting matches', () => {
+  assert.equal(permissionPickMatchesSetting('Auto approve', 'manual'), false)
+  assert.equal(permissionPickMatchesSetting('Auto approve', 'auto'), false)
+  assert.equal(permissionPickMatchesSetting('Auto approve', 'full'), true)
+  assert.equal(permissionPickMatchesSetting(null, 'full'), false)
+})
+
+test('new tab permission choices persist through the shared Settings default', async () => {
+  const [
+    newtabSource,
+    hostSource,
+    settingsStoreSource,
+    preloadSource,
+    mainSource,
+    settingsRouterSource,
+  ] = await Promise.all([
+    readSource('src/renderer/internal-pages/newtab/NewTab.tsx'),
+    readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
+    readSource('src/renderer/features/settings/state/settings-preferences-store.ts'),
+    readSource('src/preload/lib/browser-shell.ts'),
+    readSource('src/main/index.ts'),
+    readSource('src/main/features/settings/settings-router.ts'),
+  ])
+
+  assert.match(
+    newtabSource,
+    /sendNewtabSetDefaultChatPermissions\(post, permissionModeForLabel\(next\)\)/,
+  )
+  assert.match(
+    hostSource,
+    /optimisticallySetDefaultChatPermissions\(permissions\)[\s\S]*currentNewtabPresentationSeedRef\.current = optimisticPresentationSeed[\s\S]*staleKeeper\.dispose\(\)[\s\S]*notifyAvailability\?\.\(\{[\s\S]*ready: false,[\s\S]*setDefaultChatPermissions\(permissionMode\)/,
+  )
+  assert.match(
+    hostSource,
+    /const createActiveTab = React\.useCallback\([\s\S]*currentNewtabPresentationSeedRef\.current/,
+  )
+  assert.match(
+    settingsStoreSource,
+    /mutationId < latestDefaultPermissionsMutationId[\s\S]*return/,
+  )
+  assert.match(preloadSource, /browser-shell:settings:set-default-chat-permissions/)
+  assert.match(
+    mainSource,
+    /agentPermissionSettingFromPermissionMode\(permissionMode\)[\s\S]*setNativeDefaultChatPermissions\(setting\)/,
+  )
+  assert.match(
+    settingsRouterSource,
+    /function setNativeDefaultChatPermissions\([\s\S]*writeRadiusChatPermissions\(setting\)[\s\S]*broadcastSettingsPreferences\(\)[\s\S]*scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)/,
+  )
+  assert.match(
+    settingsRouterSource,
+    /requestedHarnessAuthMode === 'cached'[\s\S]*macRefreshHarnessAuthMode = requestedHarnessAuthMode/,
+  )
+})
+
+test('start-surface permission choices update defaults while conversation choices stay scoped', async () => {
+  const [hostSurfaceSource, internalPageSource, commandBridgeSource, routingSource, sendHookSource] = await Promise.all([
+    readSource('src/renderer/features/chat/components/chat-surface.tsx'),
+    readSource('src/renderer/internal-pages/chat/main.tsx'),
+    readSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
+    readSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts'),
+    readSource('src/renderer/features/chat/host/hooks/use-chat-send.ts'),
+  ])
+
+  assert.doesNotMatch(hostSurfaceSource, /handlePermissionModeChange[\s\S]{0,700}setDefaultChatPermissions/)
+  assert.match(
+    internalPageSource,
+    /if \(!resolvedChatId\) \{[\s\S]*type: 'set-default-chat-permissions'[\s\S]*return[\s\S]*type: 'select-runtime'/,
+  )
+  assert.match(
+    commandBridgeSource,
+    /'set-default-chat-permissions': \(command\)[\s\S]*getDeps\(\)\.setDefaultChatPermissions\(command\.permissionMode\)/,
+  )
+  assert.match(hostSurfaceSource, /beginConversationTurn: hostActions\.beginConversationTurn/)
+  assert.match(commandBridgeSource, /beginConversationTurn\([\s\S]*session\.context\.runtime/)
+  assert.match(routingSource, /beginConversationTurn\([\s\S]*enqueuePageChatMessage\(context, initialMessage\)/)
+  assert.match(sendHookSource, /beginConversationTurn\([\s\S]*await sendMessage/)
+  for (const source of [hostSurfaceSource, commandBridgeSource, routingSource, sendHookSource]) {
+    assert.doesNotMatch(source, /scopeConversationRuntime/)
+  }
 })
 
 test('full-screen and side-chat model switches do not rewrite the shared permission mode', async () => {

@@ -35,6 +35,7 @@ test('findConversationForTab reads matching conversation without mutating select
     pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: {},
+    runtimeStatusByConversationId: {},
     runtimeSelectionRevision: 0,
     conversationFaviconStatusById: {},
     conversationHoverPreviewTextById: {},

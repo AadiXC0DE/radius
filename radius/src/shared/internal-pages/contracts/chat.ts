@@ -11,6 +11,7 @@ import type {
   BrowserShellChatContextPayload,
   BrowserShellChatEndPayload,
   BrowserShellChatQuoteAttachment,
+  BrowserShellPermissionMode,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -290,6 +291,7 @@ export type ChatPageCommand =
   | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'set-default-chat-model'; model: string }
+  | { type: 'set-default-chat-permissions'; permissionMode: BrowserShellPermissionMode }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
   | {
@@ -348,6 +350,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:delete-archived-project': channel<{ path: string }>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
     'newtab:set-default-browser': channel<{ requestId: string }>(),
+    'newtab:set-default-chat-permissions': channel<{ permissionMode: BrowserShellPermissionMode }>(),
     'chat:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
     'chat:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
     'chat:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),

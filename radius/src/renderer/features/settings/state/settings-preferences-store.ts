@@ -16,6 +16,11 @@ import {
 const EMPTY_PREFERENCES: Record<string, unknown> = Object.freeze({})
 const EMPTY_RUNTIME_MODEL_OVERRIDES: Record<string, unknown> = Object.freeze({})
 
+type PendingDefaultPermissionsMutation = {
+  id: number
+  permissions: AgentPermissionSetting
+}
+
 /** Hand-declared new-chat identity from ~/.radius/settings.toml (see main's radius-settings-toml). */
 export type DeclaredChatDefaults = {
   model?: string
@@ -72,6 +77,22 @@ function normalizePreferences(
   return isRecord(preferences) ? preferences : EMPTY_PREFERENCES
 }
 
+function preferencesWithDefaultPermissions(
+  preferences: Record<string, unknown>,
+  permissions: AgentPermissionSetting,
+): Record<string, unknown> {
+  const currentDefaults = isRecord(preferences.radiusChatDefaults)
+    ? preferences.radiusChatDefaults
+    : EMPTY_PREFERENCES
+  return {
+    ...preferences,
+    radiusChatDefaults: {
+      ...currentDefaults,
+      permissions,
+    },
+  }
+}
+
 export function settingsPreferencesSnapshotFromPreferences(
   preferences: Record<string, unknown> | null | undefined,
   previous?: SettingsPreferencesSnapshot,
@@ -121,6 +142,7 @@ function getBrowserShellSettingsApi(): BrowserShellSettingsApi | null {
   if (typeof window === 'undefined') return null
   const api = window.browserShell
   if (
+    typeof api?.getSettingsPreferencesSync !== 'function' ||
     typeof api?.getSettingsPreferences !== 'function' ||
     typeof api.onSettingsPreferencesUpdated !== 'function'
   ) {
@@ -156,17 +178,68 @@ function readInitialSettingsPreferencesSnapshot(): SettingsPreferencesSnapshot {
   }
 }
 
+const initialSettingsPreferencesSnapshot = readInitialSettingsPreferencesSnapshot()
 const settingsPreferencesExternalStore = createExternalStore<SettingsPreferencesSnapshot>({
-  initial: readInitialSettingsPreferencesSnapshot(),
+  initial: initialSettingsPreferencesSnapshot,
 })
+
+let authoritativePreferences = initialSettingsPreferencesSnapshot.preferences
+let pendingDefaultPermissionsMutation: PendingDefaultPermissionsMutation | null = null
+let nextDefaultPermissionsMutationId = 0
+let latestDefaultPermissionsMutationId = 0
 
 function publishSettingsPreferences(
   preferences: Record<string, unknown> | null | undefined,
 ): void {
-  applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+  authoritativePreferences = normalizePreferences(preferences)
+  const authoritativePermissions = declaredChatDefaultsFromPreferences(authoritativePreferences)?.permissions
+  if (
+    pendingDefaultPermissionsMutation &&
+    authoritativePermissions === pendingDefaultPermissionsMutation.permissions
+  ) {
+    pendingDefaultPermissionsMutation = null
+  }
+  const effectivePreferences = pendingDefaultPermissionsMutation
+    ? preferencesWithDefaultPermissions(
+        authoritativePreferences,
+        pendingDefaultPermissionsMutation.permissions,
+      )
+    : authoritativePreferences
+
+  applyRuntimeProviderModelsFromSettingsPreferences(effectivePreferences)
   settingsPreferencesExternalStore.setState((previous) =>
-    settingsPreferencesSnapshotFromPreferences(preferences, previous),
+    settingsPreferencesSnapshotFromPreferences(effectivePreferences, previous),
   )
+}
+
+function optimisticallySetDefaultChatPermissions(
+  permissions: AgentPermissionSetting,
+): number {
+  const id = ++nextDefaultPermissionsMutationId
+  latestDefaultPermissionsMutationId = id
+  pendingDefaultPermissionsMutation = { id, permissions }
+  publishSettingsPreferences(authoritativePreferences)
+  return id
+}
+
+function reconcileDefaultChatPermissions(
+  mutationId: number,
+  preferences: Record<string, unknown> | null | undefined,
+): void {
+  // An older IPC response must never overwrite a newer optimistic choice.
+  if (mutationId < latestDefaultPermissionsMutationId) return
+  publishSettingsPreferences(preferences)
+}
+
+function rollbackDefaultChatPermissions(mutationId: number): void {
+  if (
+    mutationId !== latestDefaultPermissionsMutationId ||
+    pendingDefaultPermissionsMutation?.id !== mutationId
+  ) {
+    return
+  }
+  pendingDefaultPermissionsMutation = null
+  publishSettingsPreferences(authoritativePreferences)
 }
 
 function startSettingsPreferencesStore(): () => void {
@@ -198,6 +271,9 @@ let stopSettingsPreferencesStore: (() => void) | null = null
 
 export const settingsPreferencesStore = {
   getSnapshot: settingsPreferencesExternalStore.getSnapshot,
+  optimisticallySetDefaultChatPermissions,
+  reconcileDefaultChatPermissions,
+  rollbackDefaultChatPermissions,
   subscribe(listener: () => void): () => void {
     const unsubscribe = settingsPreferencesExternalStore.subscribe(listener)
     subscriberCount += 1

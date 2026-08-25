@@ -418,6 +418,7 @@ import {
   type BrowserShellChatTurnStartResponse,
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
+  type BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
@@ -1909,6 +1910,12 @@ export const browserShell = {
   },
   setDefaultChatModel: (model: string) => {
     return ipcRenderer.invoke('browser-shell:settings:set-default-chat-model', model) as Promise<Record<string, unknown>>
+  },
+  setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => {
+    return ipcRenderer.invoke(
+      'browser-shell:settings:set-default-chat-permissions',
+      permissionMode,
+    ) as Promise<Record<string, unknown>>
   },
   setTrafficLightsVisible: (visible: boolean) => {
     return ipcRenderer.invoke(

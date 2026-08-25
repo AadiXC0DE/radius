@@ -20,6 +20,7 @@ function emptyState(): ChatConversationsState {
     activeConversationIdByBrowserTabId: {},
     tabExtrasById: {},
     runtimeByConversationId: {},
+    runtimeStatusByConversationId: {},
     dismissedCurrentTabByConversationId: {},
     displayedCurrentTabByConversationId: {},
   }

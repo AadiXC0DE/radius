@@ -2156,6 +2156,7 @@ export function TabsContextProvider({
       tabId,
     ),
     setPopoverPreviewTabId,
+    setDefaultChatPermissions: runtime.setDefaultChatPermissions,
   })
   useChatPageVisibilityStateBridge({
     tabs: runtime.browser.tabs,

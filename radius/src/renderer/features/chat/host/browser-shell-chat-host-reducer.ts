@@ -1,15 +1,10 @@
 /**
  * Pure reducer for the small, conversation-keyed slices of
  * `BrowserShellChatHostState` introduced in this diff. Lives in its own
- * module so the dispatch semantics (idempotence, normalization) can be unit
- * tested without standing up React.
- *
- * The reducer is deliberately scoped to the new state slices —
- * `dismissedCurrentTabByConversationId`, `displayedCurrentTabByConversationId`,
- * and `runtimeByConversationId`. The conversation-list mutations
- * (createConversation, removeConversation, etc.) interleave with the
- * `browserShellTabExtrasStore` and remain inline in the provider for now;
- * they are tracked as future work in the maintainability plan.
+ * module so the dispatch semantics (idempotence, normalization, and the atomic
+ * start-of-turn ownership transition) can be unit tested without standing up
+ * React. Broader conversation-list mutations still interleave with the
+ * `browserShellTabExtrasStore` and remain inline in the provider.
  */
 
 import type {
@@ -24,6 +19,7 @@ import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import type { BrowserShellChatConversation } from '../context/chat-conversations-state'
 import { normalizeBrowserShellChatMode } from '../runtime/browser-shell-runtime-selection'
 
 /**
@@ -72,6 +68,13 @@ export type ChatHostAction =
       kind: 'setRuntimeSelection'
       conversationId: string
       patch: Partial<BrowserShellRuntimeSelection>
+    }
+  | {
+      kind: 'beginConversationTurn'
+      scopeId: string
+      conversationId: string
+      selection: BrowserShellRuntimeSelection
+      timestamp: number
     }
 
 /**
@@ -166,6 +169,10 @@ export function chatHostReducer(
             ...state.runtimeByConversationId,
             [action.conversationId]: { ...current, ...action.patch, revision },
           },
+          runtimeStatusByConversationId: {
+            ...state.runtimeStatusByConversationId,
+            [action.conversationId]: state.runtimeStatusByConversationId[action.conversationId] ?? 'inheriting',
+          },
         }
       }
       const provider = deps.normalizeRuntimeProvider(action.patch.provider ?? current.provider)
@@ -207,6 +214,46 @@ export function chatHostReducer(
           ...state.runtimeByConversationId,
           [action.conversationId]: merged,
         },
+        runtimeStatusByConversationId: {
+          ...state.runtimeStatusByConversationId,
+          [action.conversationId]: state.runtimeStatusByConversationId[action.conversationId] ?? 'inheriting',
+        },
+      }
+    }
+    case 'beginConversationTurn': {
+      const markActivity = (conversation: BrowserShellChatConversation) =>
+        conversation.id === action.conversationId
+          ? {
+              ...conversation,
+              lastMessageAt: action.timestamp,
+              lastUsedAt: Math.max(conversation.lastUsedAt, action.timestamp),
+            }
+          : conversation
+      const isAlreadyScoped =
+        state.runtimeStatusByConversationId[action.conversationId] === 'conversation-scoped'
+      return {
+        ...state,
+        conversationsByScopeId: {
+          ...state.conversationsByScopeId,
+          [action.scopeId]: (state.conversationsByScopeId[action.scopeId] ?? []).map(markActivity),
+        },
+        conversationHistoryByScopeId: {
+          ...state.conversationHistoryByScopeId,
+          [action.scopeId]: (state.conversationHistoryByScopeId[action.scopeId] ?? []).map(markActivity),
+        },
+        ...(isAlreadyScoped
+          ? {}
+          : {
+              runtimeSelectionRevision: (state.runtimeSelectionRevision ?? 0) + 1,
+              runtimeByConversationId: {
+                ...state.runtimeByConversationId,
+                [action.conversationId]: action.selection,
+              },
+              runtimeStatusByConversationId: {
+                ...state.runtimeStatusByConversationId,
+                [action.conversationId]: 'conversation-scoped' as const,
+              },
+            }),
       }
     }
   }

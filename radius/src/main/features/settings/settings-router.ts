@@ -444,7 +444,11 @@ function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): 
 
   macRefreshPreserveFocus ||= options.preserveFocus === true || activeNativeActionPreservesSettingsFocus
   const requestedHarnessAuthMode = options.harnessAuthMode ?? 'refresh'
-  if (!macRefreshHarnessAuthMode || requestedHarnessAuthMode === 'refresh') {
+  // A cached refresh is the latency-sensitive path: it publishes preference
+  // changes immediately, then the presenter follows with a full auth refresh.
+  // If it is coalesced with an already-scheduled full refresh, keep the cached
+  // request so an unrelated harness probe cannot hold stale controls on screen.
+  if (!macRefreshHarnessAuthMode || requestedHarnessAuthMode === 'cached') {
     macRefreshHarnessAuthMode = requestedHarnessAuthMode
   }
 
@@ -650,7 +654,18 @@ export function setNativeDefaultChatModel(model: string): void {
   if (!trimmed) return
   writeRadiusDeclaredChatDefaults({ model: trimmed })
   broadcastSettingsPreferences()
-  scheduleMacPresenterRefresh()
+  scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+}
+
+export function setNativeDefaultChatPermissions(setting: AgentPermissionSetting): void {
+  if (!isAgentPermissionSetting(setting)) return
+  writeRadiusChatPermissions(setting)
+  broadcastSettingsPreferences()
+  // Permission defaults are already persisted synchronously. Rebuild the
+  // visible Settings controls from that value without waiting for unrelated
+  // harness auth probes; MacNativeSettingsPresenter performs the slow auth
+  // reconciliation after this cached snapshot has reached AppKit.
+  scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }
 
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
@@ -757,15 +772,13 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       if (!isPiCodexIntelligenceLevel(action.effort)) return
       writeRadiusDeclaredChatDefaults({ intelligenceLevel: action.effort })
       broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'set-default-agent-permissions':
       // Writes the shared ~/.radius/settings.toml [chat] permissions default.
       // Same fan-out contract as set-default-chat-model above.
       if (!isAgentPermissionSetting(action.permissions)) return
-      writeRadiusChatPermissions(action.permissions)
-      broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      setNativeDefaultChatPermissions(action.permissions)
       return
     case 'update-preference':
       if (

@@ -1048,10 +1048,12 @@ import {
   connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
+  setNativeDefaultChatPermissions,
   setNativeDefaultChatModel,
   shutdownSettingsRouter,
   updateNativeSettingsAppearance,
 } from '@main/features/settings/settings-router'
+import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-permission-settings'
 import {
   getNativeSettingsPreferences,
   type NativeSettingsPreferences,
@@ -5462,6 +5464,12 @@ function registerSettingsHandlers(): void {
   ipcMain.handle('browser-shell:settings:set-default-chat-model', (_event, model) => {
     if (typeof model !== 'string') return getSettingsPreferencesPayload()
     setNativeDefaultChatModel(model)
+    return getSettingsPreferencesPayload()
+  })
+
+  ipcMain.handle('browser-shell:settings:set-default-chat-permissions', (_event, permissionMode) => {
+    const setting = agentPermissionSettingFromPermissionMode(permissionMode)
+    if (setting) setNativeDefaultChatPermissions(setting)
     return getSettingsPreferencesPayload()
   })
 

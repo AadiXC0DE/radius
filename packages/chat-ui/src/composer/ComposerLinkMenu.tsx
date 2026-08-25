@@ -40,6 +40,12 @@ type ViewportSize = {
   height: number
 }
 
+type LinkMenuThemeStyle = React.CSSProperties & {
+  '--chat-input-send-bg'?: string
+  '--chat-input-send-bg-hover'?: string
+  '--chat-input-send-fg'?: string
+}
+
 const MENU_VIEWPORT_INSET_PX = 8
 const MENU_LINK_GAP_PX = 7
 const MENU_CLASS_NAME =
@@ -78,7 +84,7 @@ export function positionComposerLinkMenu(
 
 function composerLinkFromEventTarget(target: EventTarget | null, editorRoot: HTMLElement): HTMLAnchorElement | null {
   if (!(target instanceof Element)) return null
-  const link = target.closest('a[href]')
+  const link = target.closest('a[data-chat-composer-link][href]')
   if (!link || link.tagName !== 'A' || !editorRoot.contains(link)) return null
   return link as HTMLAnchorElement
 }
@@ -141,6 +147,20 @@ export function ComposerLinkMenu({ editor, onOpenLink }: ComposerLinkMenuProps) 
   const [editState, setEditState] = React.useState<LinkEditState | null>(null)
   const [position, setPosition] = React.useState<{ left: number; top: number } | null>(null)
 
+  const menuThemeStyle = React.useMemo<LinkMenuThemeStyle>(() => {
+    if (!target || typeof window === 'undefined') return {}
+    const editorStyle = window.getComputedStyle(editor.view.dom)
+    const sendBackground = editorStyle.getPropertyValue('--chat-input-send-bg').trim()
+    const sendBackgroundHover = editorStyle.getPropertyValue('--chat-input-send-bg-hover').trim()
+    const sendForeground = editorStyle.getPropertyValue('--chat-input-send-fg').trim()
+
+    return {
+      ...(sendBackground ? { '--chat-input-send-bg': sendBackground } : {}),
+      ...(sendBackgroundHover ? { '--chat-input-send-bg-hover': sendBackgroundHover } : {}),
+      ...(sendForeground ? { '--chat-input-send-fg': sendForeground } : {}),
+    }
+  }, [editor, target])
+
   React.useEffect(() => {
     const editorRoot = editor.view?.dom
     if (!editorRoot) return undefined
@@ -185,6 +205,14 @@ export function ComposerLinkMenu({ editor, onOpenLink }: ComposerLinkMenuProps) 
     setPosition(null)
     updatePosition()
   }, [editState?.kind, target, updatePosition])
+
+  React.useEffect(() => {
+    if (!target) return undefined
+    const activeLink = target.element
+    activeLink.setAttribute('data-chat-composer-link-active', '')
+
+    return () => activeLink.removeAttribute('data-chat-composer-link-active')
+  }, [target])
 
   React.useEffect(() => {
     if (!target) return undefined
@@ -289,7 +317,10 @@ export function ComposerLinkMenu({ editor, onOpenLink }: ComposerLinkMenuProps) 
       aria-label="Link actions"
       data-chat-composer-link-menu=""
       className={editState ? EDIT_MENU_CLASS_NAME : MENU_CLASS_NAME}
-      style={position ?? { left: 0, top: 0, visibility: 'hidden' }}
+      style={{
+        ...menuThemeStyle,
+        ...(position ?? { left: 0, top: 0, visibility: 'hidden' }),
+      }}
     >
       {editState ? (
         <form
@@ -309,7 +340,7 @@ export function ComposerLinkMenu({ editor, onOpenLink }: ComposerLinkMenuProps) 
           />
           <button
             type="submit"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white transition-colors hover:bg-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-white"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chat-input-send-bg)]"
             aria-label="Save link changes"
           >
             <Check className="size-4" strokeWidth={1.8} />

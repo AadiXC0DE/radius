@@ -112,6 +112,7 @@ test('tab selected chat ids are session-scoped when loading persisted chat state
     assert.equal(state.tabExtrasById[1]?.activeConversationId, undefined)
     assert.equal(state.runtimeByConversationId['chat:persisted']?.model, 'openai-codex/gpt-5.5')
     assert.equal(state.runtimeByConversationId['chat:persisted']?.permissionMode, 'ask')
+    assert.equal(state.runtimeStatusByConversationId['chat:persisted'], 'conversation-scoped')
     assert.equal(state.dismissedCurrentTabByConversationId['chat:persisted'], true)
     assert.deepEqual(state.displayedCurrentTabByConversationId['chat:persisted'], {
       url: 'https://example.com/',
