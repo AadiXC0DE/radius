@@ -4677,7 +4677,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   const CGFloat skipButtonWidth = 76.0;
   NSButton* skipButton = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(skipSubscription:)];
-  skipButton.frame = NSMakeRect(NSMinX(nextButton.frame) - 12.0 - skipButtonWidth, 482.0, skipButtonWidth, 38.0);
+  skipButton.frame = NSMakeRect(34.0, 482.0, skipButtonWidth, 38.0);
   RadiusNuxStyleSecondaryFilledActionButton(skipButton);
   [card addSubview:skipButton];
 
