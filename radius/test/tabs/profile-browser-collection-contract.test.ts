@@ -27348,6 +27348,34 @@ test('Electron keeps Chrome extension downloads event routing owner-separated', 
   assertNotIncludes(downloadsWebUiOwner, 'ExtensionDownloadsEventRouter')
 })
 
+test('Electron mirrors Chrome file-type warning exemptions for familiar user-initiated downloads', () => {
+  const downloadDelegate = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/electron_download_manager_delegate.cc',
+  )
+  const fileTypePolicyOwner = sliceBetween(
+    downloadDelegate,
+    'enum class FileTypePolicyDecision',
+    'bool IsDangerousArchiveEntryByExtension',
+  )
+  assertIncludes(fileTypePolicyOwner, 'safe_browsing::DownloadFileType::DANGEROUS')
+  assertIncludes(fileTypePolicyOwner, 'safe_browsing::DownloadFileType::ALLOW_ON_USER_GESTURE')
+  assertIncludes(fileTypePolicyOwner, 'file_type_policies->IsCheckedBinaryFile(target_path)')
+  assertIncludes(fileTypePolicyOwner, 'if (!has_user_gesture)')
+  assertIncludes(fileTypePolicyOwner, 'ui::PAGE_TRANSITION_FROM_ADDRESS_BAR')
+  assertIncludes(fileTypePolicyOwner, 'FileTypePolicyDecision::kCheckVisitedReferrer')
+
+  const familiarReferrerOwner = sliceBetween(
+    downloadDelegate,
+    'void ElectronDownloadManagerDelegate::CheckAllowOnUserGestureReferrer(',
+    'void ElectronDownloadManagerDelegate::OnDownloadUrlVerdict(',
+  )
+  assertIncludes(familiarReferrerOwner, 'GetVisibleVisitCountToHost(')
+  assertIncludes(familiarReferrerOwner, 'result.first_visit.LocalMidnight()')
+  assertIncludes(familiarReferrerOwner, 'base::Time::Now().LocalMidnight()')
+  assertIncludes(familiarReferrerOwner, 'file_type_policy_allowed_guids_.insert(download_guid)')
+  assertIncludes(familiarReferrerOwner, 'std::move(complete_callback).Run()')
+})
+
 test('Electron keeps Chrome WebView permission helper delegate owner-separated', () => {
   const linkShims = readWorkspaceFile(
     'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
