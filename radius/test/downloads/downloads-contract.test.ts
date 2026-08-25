@@ -408,3 +408,23 @@ test('native downloads refresh file icons after downloads finish', () => {
     assert.match(devPreviewSource, new RegExp(`status: '${status}'`))
   }
 })
+
+test('native downloads expose completed files as AppKit file drags', () => {
+  const typesSource = readSource('src/shared/downloads/types.ts')
+  const routerSource = readSource('src/main/features/downloads/native-downloads-popover-router.ts')
+  const nativeSource = readSource('native/macos-downloads/src/macos_downloads_bridge.mm')
+
+  assert.match(typesSource, /filePath\?: string/)
+  assert.match(routerSource, /item\.capabilities\.canOpen[\s\S]*?item\.file\?\.targetPath/)
+  assert.match(routerSource, /\.\.\.\(filePath \? \{ filePath \} : \{\}\)/)
+  assert.match(nativeSource, /DownloadRowView : NSView <NSDraggingSource>/)
+  assert.match(nativeSource, /- \(NSView\*\)hitTest:\(NSPoint\)point/)
+  assert.match(nativeSource, /ViewIsDescendantOfView\(hitView, self\.showInFinderButton\)/)
+  assert.match(nativeSource, /ViewIsDescendantOfView\(hitView, self\.pauseResumeButton\)/)
+  assert.match(nativeSource, /ViewIsDescendantOfView\(hitView, self\.cancelButton\)/)
+  assert.match(nativeSource, /fileExistsAtPath:self\.filePath isDirectory:&isDirectory/)
+  assert.match(nativeSource, /initWithPasteboardWriter:fileURL/)
+  assert.match(nativeSource, /beginDraggingSessionWithItems:@\[ draggingItem \]/)
+  assert.match(nativeSource, /sourceOperationMaskForDraggingContext/)
+  assert.match(nativeSource, /if \(_didStartDrag\) return;/)
+})

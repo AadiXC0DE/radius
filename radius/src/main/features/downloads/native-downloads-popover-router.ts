@@ -116,10 +116,14 @@ function getProgressText(item: DownloadRecord): string {
 function toNativeItem(item: DownloadRecord, cachedIconUrl: string): NativeDownloadItem {
   const progress = item.progress.fraction ??
     (item.state === 'active' || item.lifecycleStage === 'waiting-for-decision' ? 0.14 : 0)
+  const filePath = item.capabilities.canOpen
+    ? (item.file?.targetPath || item.file?.savePath || item.savePath).trim()
+    : ''
 
   return {
     id: item.id,
     filename: item.filename,
+    ...(filePath ? { filePath } : {}),
     secondaryText: getDownloadSecondaryText(item),
     status: item.status,
     progress,

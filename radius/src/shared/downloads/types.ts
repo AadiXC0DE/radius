@@ -192,6 +192,7 @@ export type NativeDownloadsAction =
 export type NativeDownloadItem = {
   id: string
   filename: string
+  filePath?: string
   secondaryText: string
   status: string
   progress: number
