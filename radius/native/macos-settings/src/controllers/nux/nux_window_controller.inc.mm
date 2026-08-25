@@ -1672,6 +1672,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (NSImage*)cachedAccountAssetImage:(NSString*)fileName;
 - (NSDictionary*)agentAuthOptionsDictionary;
 - (BOOL)isSubscriptionProviderAuthenticated:(NSString*)providerId;
+- (BOOL)hasAuthenticatedSubscriptionSelection;
 - (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider;
 - (void)preloadImagePaths:(NSArray<NSString*>*)paths;
 - (void)preloadConfiguredNuxImages;
@@ -2619,6 +2620,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   return NO;
 }
 
+- (BOOL)hasAuthenticatedSubscriptionSelection {
+  NSString* selectedProvider = self.selectedSubscriptionProvider ?: @"";
+  return selectedProvider.length > 0 && [self isSubscriptionProviderAuthenticated:selectedProvider];
+}
+
 - (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider {
   NSString* providerId = NativeString(DictionaryValue(provider, @"provider"), @"");
   NSArray* options = NativeArray(DictionaryValue([self agentAuthOptionsDictionary], providerId));
@@ -3345,6 +3351,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     NSButton* importForwardButton = [self activeForwardActionButton];
     if (importForwardButton) return importForwardButton.enabled;
     return self.subscriptionSceneReached && self.embeddedImportContentView == nil;
+  }
+  if ([phase isEqualToString:@"subscription"]) {
+    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.skipSubscriptionOverlay];
+    if (!modalButton) {
+      modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    }
+    return modalButton ? modalButton.enabled : [self hasAuthenticatedSubscriptionSelection];
   }
   NSButton* actionButton = [self activeForwardActionButton];
   if (actionButton) return actionButton.enabled;
@@ -5722,8 +5735,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)updateSubscriptionNextButtonState {
   if (!self.subscriptionNextButton) return;
-  NSString* selectedProvider = self.selectedSubscriptionProvider ?: @"";
-  BOOL hasSelection = selectedProvider.length > 0;
+  BOOL hasSelection = [self hasAuthenticatedSubscriptionSelection];
   self.subscriptionNextButton.enabled = hasSelection;
   self.subscriptionNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
   [self refreshBottomNavigationState];
