@@ -93,7 +93,11 @@ test('new tab permission choices persist through the shared Settings default', a
   )
   assert.match(
     hostSource,
-    /optimisticallySetDefaultChatPermissions\(permissions\)[\s\S]*currentNewtabPresentationSeedRef\.current = optimisticPresentationSeed[\s\S]*staleKeeper\.dispose\(\)[\s\S]*notifyAvailability\?\.\(\{[\s\S]*ready: false,[\s\S]*setDefaultChatPermissions\(permissionMode\)/,
+    /optimisticallySetDefaultChatPermissions\(permissions\)[\s\S]*applyOptimisticNewtabRuntimePatch\(\{ permissionMode \}\)[\s\S]*setDefaultChatPermissions\(permissionMode\)/,
+  )
+  assert.match(
+    hostSource,
+    /applyOptimisticNewtabRuntimePatch[\s\S]*currentNewtabPresentationSeedRef\.current = optimisticPresentationSeed[\s\S]*staleKeeper\.dispose\(\)[\s\S]*ready: false/,
   )
   assert.match(
     hostSource,
@@ -101,7 +105,7 @@ test('new tab permission choices persist through the shared Settings default', a
   )
   assert.match(
     settingsStoreSource,
-    /mutationId < latestDefaultPermissionsMutationId[\s\S]*return/,
+    /mutationId < latestDeclaredChatDefaultMutationId[\s\S]*return/,
   )
   assert.match(preloadSource, /browser-shell:settings:set-default-chat-permissions/)
   assert.match(
@@ -115,6 +119,56 @@ test('new tab permission choices persist through the shared Settings default', a
   assert.match(
     settingsRouterSource,
     /requestedHarnessAuthMode === 'cached'[\s\S]*macRefreshHarnessAuthMode = requestedHarnessAuthMode/,
+  )
+})
+
+test('new tab effort choices persist through the shared Settings default and warm seed', async () => {
+  const [
+    newtabSource,
+    internalPageSource,
+    commandSource,
+    capabilitiesSource,
+    hostSource,
+    settingsStoreSource,
+    preloadSource,
+    mainSource,
+    settingsRouterSource,
+  ] = await Promise.all([
+    readSource('src/renderer/internal-pages/newtab/NewTab.tsx'),
+    readSource('src/renderer/internal-pages/chat/main.tsx'),
+    readSource('src/shared/internal-pages/newtab-commands.ts'),
+    readSource('src/shared/radius-core-surfaces/capabilities.json'),
+    readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
+    readSource('src/renderer/features/settings/state/settings-preferences-store.ts'),
+    readSource('src/preload/lib/browser-shell.ts'),
+    readSource('src/main/index.ts'),
+    readSource('src/main/features/settings/settings-router.ts'),
+  ])
+
+  assert.match(newtabSource, /sendNewtabSetDefaultChatEffort\(post, effort\)/)
+  assert.match(
+    internalPageSource,
+    /if \(!resolvedChatId\) \{[\s\S]*type: 'set-default-chat-effort'[\s\S]*effort: runtimePatch\.intelligenceLevel/,
+  )
+  assert.match(commandSource, /post\('newtab:set-default-chat-effort', \{ effort \}\)/)
+  assert.match(capabilitiesSource, /"newtab:set-default-chat-effort"/)
+  assert.match(
+    hostSource,
+    /optimisticallySetDefaultChatEffort\(effort\)[\s\S]*applyOptimisticNewtabRuntimePatch\(\{ intelligenceLevel: effort \}\)[\s\S]*setDefaultChatEffort\(effort\)/,
+  )
+  assert.match(
+    hostSource,
+    /applyOptimisticNewtabRuntimePatch[\s\S]*staleKeeper\.dispose\(\)[\s\S]*ready: false/,
+  )
+  assert.match(settingsStoreSource, /optimisticallySetDefaultChatEffort/)
+  assert.match(preloadSource, /browser-shell:settings:set-default-chat-effort/)
+  assert.match(
+    mainSource,
+    /isPiCodexIntelligenceLevel\(effort\)[\s\S]*setNativeDefaultChatEffort\(effort\)/,
+  )
+  assert.match(
+    settingsRouterSource,
+    /function setNativeDefaultChatEffort\([\s\S]*writeRadiusDeclaredChatDefaults\(\{ intelligenceLevel: effort \}\)[\s\S]*broadcastSettingsPreferences\(\)[\s\S]*scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)/,
   )
 })
 

@@ -18,6 +18,7 @@ function createFakeCommandHost(options: {
   const terminalCommandRunningEvents: unknown[] = []
   const terminalFocusEvents: unknown[] = []
   const defaultBrowserSetRequests: unknown[] = []
+  const defaultChatEffortRequests: unknown[] = []
   const defaultChatPermissionRequests: unknown[] = []
   const archivedProjectActions: unknown[] = []
   const activeWebContents = options.activeWebContents ?? {
@@ -78,6 +79,9 @@ function createFakeCommandHost(options: {
       defaultBrowserSetRequests.push({})
       return { isDefault: false, canPrompt: true, success: false }
     },
+    onSetDefaultChatEffort: (effort) => {
+      defaultChatEffortRequests.push(effort)
+    },
     onSetDefaultChatPermissions: (permissionMode) => {
       defaultChatPermissionRequests.push(permissionMode)
     },
@@ -93,6 +97,7 @@ function createFakeCommandHost(options: {
     terminalCommandRunningEvents,
     terminalFocusEvents,
     defaultBrowserSetRequests,
+    defaultChatEffortRequests,
     defaultChatPermissionRequests,
     archivedProjectActions,
     dispatchRaw(payload: unknown) {
@@ -105,6 +110,23 @@ function createFakeCommandHost(options: {
     },
   }
 }
+
+test('newtab effort changes route one validated shared default through the host', () => {
+  const { handlers, defaultChatEffortRequests } = createFakeCommandHost()
+
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:set-default-chat-effort',
+    args: { effort: 'xhigh' },
+  }]), true)
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:set-default-chat-effort',
+    args: { effort: 'unsupported' },
+  }]), true)
+
+  assert.deepEqual(defaultChatEffortRequests, ['xhigh'])
+})
 
 test('newtab permission changes route one validated shared mode through the host', () => {
   const { handlers, defaultChatPermissionRequests } = createFakeCommandHost()

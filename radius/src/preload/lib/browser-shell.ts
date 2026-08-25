@@ -420,6 +420,7 @@ import {
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
   CHAT_CONVERSATIONS_UPSERT_CHANNEL,
@@ -1910,6 +1911,9 @@ export const browserShell = {
   },
   setDefaultChatModel: (model: string) => {
     return ipcRenderer.invoke('browser-shell:settings:set-default-chat-model', model) as Promise<Record<string, unknown>>
+  },
+  setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => {
+    return ipcRenderer.invoke('browser-shell:settings:set-default-chat-effort', effort) as Promise<Record<string, unknown>>
   },
   setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => {
     return ipcRenderer.invoke(

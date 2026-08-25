@@ -23,7 +23,10 @@ import {
   writeRadiusChatPermissions,
   writeRadiusDeclaredChatDefaults,
 } from './radius-settings-toml'
-import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
+import {
+  isAgentPermissionSetting,
+  type AgentPermissionSetting,
+} from '@shared/chat/agent-permission-settings'
 import { isPiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import {
   setNativeChatAgentConnectState,
@@ -54,6 +57,7 @@ import {
 import {
   getPiInferenceProviderDefinition,
   parsePiInferenceProviderId,
+  type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
 import {
   checkForBrowserShellUpdatesManually,
@@ -657,6 +661,13 @@ export function setNativeDefaultChatModel(model: string): void {
   scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }
 
+export function setNativeDefaultChatEffort(effort: string): void {
+  if (!isPiCodexIntelligenceLevel(effort)) return
+  writeRadiusDeclaredChatDefaults({ intelligenceLevel: effort })
+  broadcastSettingsPreferences()
+  scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+}
+
 export function setNativeDefaultChatPermissions(setting: AgentPermissionSetting): void {
   if (!isAgentPermissionSetting(setting)) return
   writeRadiusChatPermissions(setting)
@@ -769,10 +780,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       // the action arrives over IPC — validate like set-default-agent-permissions so
       // a fuzzed payload can't persist junk in the hand-edited file (the
       // composer guards level changes with this same predicate).
-      if (!isPiCodexIntelligenceLevel(action.effort)) return
-      writeRadiusDeclaredChatDefaults({ intelligenceLevel: action.effort })
-      broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      setNativeDefaultChatEffort(action.effort)
       return
     case 'set-default-agent-permissions':
       // Writes the shared ~/.radius/settings.toml [chat] permissions default.

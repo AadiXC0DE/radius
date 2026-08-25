@@ -12,13 +12,14 @@ import {
   isAgentPermissionSetting,
   type AgentPermissionSetting,
 } from '@shared/chat/agent-permission-settings'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 
 const EMPTY_PREFERENCES: Record<string, unknown> = Object.freeze({})
 const EMPTY_RUNTIME_MODEL_OVERRIDES: Record<string, unknown> = Object.freeze({})
 
-type PendingDefaultPermissionsMutation = {
+type PendingDeclaredChatDefaultMutation<TValue> = {
   id: number
-  permissions: AgentPermissionSetting
+  value: TValue
 }
 
 /** Hand-declared new-chat identity from ~/.radius/settings.toml (see main's radius-settings-toml). */
@@ -77,9 +78,9 @@ function normalizePreferences(
   return isRecord(preferences) ? preferences : EMPTY_PREFERENCES
 }
 
-function preferencesWithDefaultPermissions(
+function preferencesWithDeclaredChatDefaults(
   preferences: Record<string, unknown>,
-  permissions: AgentPermissionSetting,
+  defaults: Pick<DeclaredChatDefaults, 'intelligenceLevel' | 'permissions'>,
 ): Record<string, unknown> {
   const currentDefaults = isRecord(preferences.radiusChatDefaults)
     ? preferences.radiusChatDefaults
@@ -88,7 +89,7 @@ function preferencesWithDefaultPermissions(
     ...preferences,
     radiusChatDefaults: {
       ...currentDefaults,
-      permissions,
+      ...defaults,
     },
   }
 }
@@ -184,25 +185,40 @@ const settingsPreferencesExternalStore = createExternalStore<SettingsPreferences
 })
 
 let authoritativePreferences = initialSettingsPreferencesSnapshot.preferences
-let pendingDefaultPermissionsMutation: PendingDefaultPermissionsMutation | null = null
-let nextDefaultPermissionsMutationId = 0
-let latestDefaultPermissionsMutationId = 0
+let pendingDefaultPermissionsMutation: PendingDeclaredChatDefaultMutation<AgentPermissionSetting> | null = null
+let pendingDefaultEffortMutation: PendingDeclaredChatDefaultMutation<PiCodexIntelligenceLevel> | null = null
+let nextDeclaredChatDefaultMutationId = 0
+let latestDeclaredChatDefaultMutationId = 0
 
 function publishSettingsPreferences(
   preferences: Record<string, unknown> | null | undefined,
 ): void {
   authoritativePreferences = normalizePreferences(preferences)
-  const authoritativePermissions = declaredChatDefaultsFromPreferences(authoritativePreferences)?.permissions
+  const authoritativeDefaults = declaredChatDefaultsFromPreferences(authoritativePreferences)
   if (
     pendingDefaultPermissionsMutation &&
-    authoritativePermissions === pendingDefaultPermissionsMutation.permissions
+    authoritativeDefaults?.permissions === pendingDefaultPermissionsMutation.value
   ) {
     pendingDefaultPermissionsMutation = null
   }
-  const effectivePreferences = pendingDefaultPermissionsMutation
-    ? preferencesWithDefaultPermissions(
+  if (
+    pendingDefaultEffortMutation &&
+    authoritativeDefaults?.intelligenceLevel === pendingDefaultEffortMutation.value
+  ) {
+    pendingDefaultEffortMutation = null
+  }
+  const pendingDefaults: Pick<DeclaredChatDefaults, 'intelligenceLevel' | 'permissions'> = {
+    ...(pendingDefaultPermissionsMutation
+      ? { permissions: pendingDefaultPermissionsMutation.value }
+      : {}),
+    ...(pendingDefaultEffortMutation
+      ? { intelligenceLevel: pendingDefaultEffortMutation.value }
+      : {}),
+  }
+  const effectivePreferences = Object.keys(pendingDefaults).length > 0
+    ? preferencesWithDeclaredChatDefaults(
         authoritativePreferences,
-        pendingDefaultPermissionsMutation.permissions,
+        pendingDefaults,
       )
     : authoritativePreferences
 
@@ -215,30 +231,43 @@ function publishSettingsPreferences(
 function optimisticallySetDefaultChatPermissions(
   permissions: AgentPermissionSetting,
 ): number {
-  const id = ++nextDefaultPermissionsMutationId
-  latestDefaultPermissionsMutationId = id
-  pendingDefaultPermissionsMutation = { id, permissions }
+  const id = ++nextDeclaredChatDefaultMutationId
+  latestDeclaredChatDefaultMutationId = id
+  pendingDefaultPermissionsMutation = { id, value: permissions }
   publishSettingsPreferences(authoritativePreferences)
   return id
 }
 
-function reconcileDefaultChatPermissions(
+function optimisticallySetDefaultChatEffort(effort: PiCodexIntelligenceLevel): number {
+  const id = ++nextDeclaredChatDefaultMutationId
+  latestDeclaredChatDefaultMutationId = id
+  pendingDefaultEffortMutation = { id, value: effort }
+  publishSettingsPreferences(authoritativePreferences)
+  return id
+}
+
+function reconcileDeclaredChatDefault(
   mutationId: number,
   preferences: Record<string, unknown> | null | undefined,
 ): void {
   // An older IPC response must never overwrite a newer optimistic choice.
-  if (mutationId < latestDefaultPermissionsMutationId) return
+  if (mutationId < latestDeclaredChatDefaultMutationId) return
   publishSettingsPreferences(preferences)
 }
 
 function rollbackDefaultChatPermissions(mutationId: number): void {
-  if (
-    mutationId !== latestDefaultPermissionsMutationId ||
-    pendingDefaultPermissionsMutation?.id !== mutationId
-  ) {
+  if (pendingDefaultPermissionsMutation?.id !== mutationId) {
     return
   }
   pendingDefaultPermissionsMutation = null
+  publishSettingsPreferences(authoritativePreferences)
+}
+
+function rollbackDefaultChatEffort(mutationId: number): void {
+  if (pendingDefaultEffortMutation?.id !== mutationId) {
+    return
+  }
+  pendingDefaultEffortMutation = null
   publishSettingsPreferences(authoritativePreferences)
 }
 
@@ -272,8 +301,11 @@ let stopSettingsPreferencesStore: (() => void) | null = null
 export const settingsPreferencesStore = {
   getSnapshot: settingsPreferencesExternalStore.getSnapshot,
   optimisticallySetDefaultChatPermissions,
-  reconcileDefaultChatPermissions,
+  optimisticallySetDefaultChatEffort,
+  reconcileDefaultChatPermissions: reconcileDeclaredChatDefault,
+  reconcileDefaultChatEffort: reconcileDeclaredChatDefault,
   rollbackDefaultChatPermissions,
+  rollbackDefaultChatEffort,
   subscribe(listener: () => void): () => void {
     const unsubscribe = settingsPreferencesExternalStore.subscribe(listener)
     subscriberCount += 1
