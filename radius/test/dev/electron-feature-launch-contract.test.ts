@@ -37,6 +37,24 @@ test('one command creates, builds, and launches an Electron feature branch with 
   assert.match(electronLanes, /command === 'run'[\s\S]*argument \? runFeature\(argument\) : runLane\(\)/)
 })
 
+test('local Electron builds pass the exact development RBE instance to build-tools', () => {
+  assert.match(electronLanes, /const rbeInstance = process\.env\.SISO_REAPI_INSTANCE \|\| 'projects\/sol-rbe\/instances\/dev'/)
+  assert.match(electronLanes, /const buildEnv = \{[\s\S]*ELECTRON_RBE_INSTANCE: rbeInstance/)
+})
+
+test('cloned Electron outputs discard path-bound Siso state without dropping reusable dependency history', () => {
+  assert.match(electronLanes, /function invalidateCopiedElectronBuildState\(electronDev\)/)
+  assert.match(electronLanes, /function ensureCopiedElectronBuildStateInvalidated\(electronDev\)/)
+  assert.match(electronLanes, /const COPIED_BUILD_STATE_RECEIPT = '\.electron-build\/copied-build-state-v1'/)
+  assert.match(electronLanes, /function copiedElectronSourceIdentity\(electronDev\)/)
+  assert.match(electronLanes, /entry\.startsWith\('\.siso_fs_state'\)/)
+  assert.match(electronLanes, /removeGeneratedTypeScriptConfigs\(join\(buildRoot, 'gen'\)\)/)
+  assert.doesNotMatch(electronLanes, /entry === '\.siso_deps'/)
+  assert.doesNotMatch(electronLanes, /entry === '\.ninja_log'/)
+  assert.match(electronLanes, /if \(existing\) ensureCopiedElectronBuildStateInvalidated\(electronDevRoot\(existing\)\)/)
+  assert.match(electronLanes, /if \(!layout\.legacy\) ensureCopiedElectronBuildStateInvalidated\(electronDev\)/)
+})
+
 test('named lane launch and launch output identify both source branches', () => {
   assert.match(makefile, /electron-lane-launch:.*NAME=feature\/foo/)
   assert.match(electronLanes, /Launch context:/)
