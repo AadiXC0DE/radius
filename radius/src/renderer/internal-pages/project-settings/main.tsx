@@ -2,12 +2,16 @@ import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  Check,
   ChevronDown,
   Eye,
   EyeOff,
   FileCode2,
+  GitBranch,
   Plus,
+  Search,
   Trash2,
+  X,
 } from 'lucide-react'
 
 import {
@@ -147,6 +151,140 @@ function SettingRow({
         <span>{description}</span>
       </div>
       <div className="project-settings__setting-control">{control}</div>
+    </div>
+  )
+}
+
+function BaseRefPicker({
+  defaultBranch,
+  onChange,
+  options,
+  remote,
+  value,
+}: {
+  defaultBranch: string | null
+  onChange: (value: string) => void
+  options: readonly string[]
+  remote: string
+  value: string
+}) {
+  const [open, setOpen] = React.useState(false)
+  const [query, setQuery] = React.useState('')
+  const rootRef = React.useRef<HTMLDivElement | null>(null)
+  const searchRef = React.useRef<HTMLInputElement | null>(null)
+  const remoteName = remote.trim() || 'origin'
+  const autoLabel = `Auto-detect from ${remoteName}/HEAD`
+  const selectedLabel = value || autoLabel
+  const normalizedQuery = query.trim().toLowerCase()
+  const visibleOptions = normalizedQuery
+    ? options.filter((option) => option.toLowerCase().includes(normalizedQuery))
+    : options
+  const showAutoOption = !normalizedQuery || autoLabel.toLowerCase().includes(normalizedQuery)
+
+  const close = React.useCallback(() => {
+    setOpen(false)
+    setQuery('')
+  }, [])
+
+  React.useEffect(() => {
+    if (!open) return undefined
+    searchRef.current?.focus()
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) close()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [close, open])
+
+  const choose = (nextValue: string) => {
+    onChange(nextValue)
+    close()
+  }
+
+  return (
+    <div className="project-settings__branch-picker" ref={rootRef}>
+      <button
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-label="Branch new worktrees from"
+        className="project-settings__branch-trigger"
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <GitBranch aria-hidden="true" size={14} strokeWidth={1.9} />
+        <span title={selectedLabel}>{selectedLabel}</span>
+        <ChevronDown aria-hidden="true" size={13} strokeWidth={2} />
+      </button>
+      {open ? (
+        <div className="project-settings__branch-popover">
+          <div className="project-settings__branch-popover-header">
+            <strong>Choose branch</strong>
+            <button aria-label="Close branch picker" type="button" onClick={close}>
+              <X aria-hidden="true" size={13} strokeWidth={1.9} />
+            </button>
+          </div>
+          <label className="project-settings__branch-search">
+            <Search aria-hidden="true" size={13} strokeWidth={1.9} />
+            <input
+              ref={searchRef}
+              placeholder="Find or choose a branch..."
+              spellCheck={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <div
+            aria-label="Branch new worktrees from"
+            className="project-settings__branch-list"
+            role="listbox"
+          >
+            {showAutoOption ? (
+              <button
+                aria-selected={!value}
+                className="project-settings__branch-option"
+                role="option"
+                type="button"
+                onClick={() => choose('')}
+              >
+                <span className="project-settings__branch-check">
+                  {!value ? <Check aria-hidden="true" size={13} strokeWidth={2} /> : null}
+                </span>
+                <span>{autoLabel}</span>
+                <small>default</small>
+              </button>
+            ) : null}
+            {visibleOptions.map((option) => (
+              <button
+                aria-selected={option === value}
+                className="project-settings__branch-option"
+                key={option}
+                role="option"
+                type="button"
+                onClick={() => choose(option)}
+              >
+                <span className="project-settings__branch-check">
+                  {option === value ? <Check aria-hidden="true" size={13} strokeWidth={2} /> : null}
+                </span>
+                <span title={option}>{option}</span>
+                {option === defaultBranch ? <small>default</small> : null}
+              </button>
+            ))}
+            {!showAutoOption && visibleOptions.length === 0 ? (
+              <p className="project-settings__branch-empty">No branches found</p>
+            ) : null}
+          </div>
+          <div className="project-settings__branch-footer">
+            {options.length} {options.length === 1 ? 'branch' : 'branches'} available
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -322,10 +460,12 @@ function EnvironmentSection({
 
 function GitSection({
   baseRefOptions,
+  defaultBranch,
   settings,
   updateSettings,
 }: {
   baseRefOptions: readonly string[]
+  defaultBranch: string | null
   settings: ProjectSettingsState
   updateSettings: (updater: SettingsUpdater) => void
 }) {
@@ -343,22 +483,15 @@ function GitSection({
       <div className="project-settings__card project-settings__settings-card">
         <SettingRow
           title="Branch new worktrees from"
-          description="Each worktree starts as an isolated copy of this branch."
+          description="Each worktree starts from the latest fetched commit on this branch."
           control={(
-            <div className="project-settings__select-wrap">
-              <select
-                aria-label="Branch new worktrees from"
-                className="project-settings__control-input project-settings__control-select"
-                value={settings.git.baseRef}
-                onChange={(event) => updateGit({ baseRef: event.target.value })}
-              >
-                <option value="">Auto-detect from origin/HEAD</option>
-                {selectableBaseRefs.map((baseRef) => (
-                  <option key={baseRef} value={baseRef}>{baseRef}</option>
-                ))}
-              </select>
-              <ChevronDown aria-hidden="true" size={14} />
-            </div>
+            <BaseRefPicker
+              defaultBranch={defaultBranch}
+              onChange={(baseRef) => updateGit({ baseRef })}
+              options={selectableBaseRefs}
+              remote={settings.git.remote}
+              value={settings.git.baseRef}
+            />
           )}
         />
         <SettingRow
@@ -512,6 +645,7 @@ function ProjectSettingsPage() {
   const [settings, setSettings] = React.useState<ProjectSettingsState>(() => structuredClone(EMPTY_PROJECT_SETTINGS))
   const [snapshot, setSnapshot] = React.useState<ProjectSettingsSnapshot | null>(null)
   const [baseRefOptions, setBaseRefOptions] = React.useState<string[]>([])
+  const [defaultBranch, setDefaultBranch] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const projectName = payload?.projectLabel || payload?.projectPath.split('/').filter(Boolean).pop() || 'Project'
   const sharedFilename = snapshot?.shared.path.split(/[\\/]/).filter(Boolean).pop() || 'settings.toml'
@@ -543,6 +677,7 @@ function ProjectSettingsPage() {
     void window.browserShell.projectGit.status({ projectPath: payload.projectPath }).then((response) => {
       if (!cancelled && response.success) {
         setBaseRefOptions(response.branches.map((branch) => branch.name))
+        setDefaultBranch(response.defaultBranch)
       }
     })
     return () => {
@@ -648,6 +783,7 @@ function ProjectSettingsPage() {
             {activeSection === 'git' && (
               <GitSection
                 baseRefOptions={baseRefOptions}
+                defaultBranch={defaultBranch}
                 settings={settings}
                 updateSettings={updateSettings}
               />

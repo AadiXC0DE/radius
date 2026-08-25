@@ -420,26 +420,81 @@ async function hasCommitRef(gitRoot: string, startingRef: string): Promise<boole
   return stdout.trim().length > 0
 }
 
+async function syncConfiguredRemote(
+  gitRoot: string,
+  configuredRemote: string,
+): Promise<{ defaultBranch: string | null; exists: boolean; name: string }> {
+  const name = configuredRemote.trim() || 'origin'
+  try {
+    await git(gitRoot, ['remote', 'get-url', name])
+  } catch {
+    const { stdout } = await git(gitRoot, ['remote'])
+    if (stdout.trim()) throw new Error(`Configured Git remote "${name}" was not found.`)
+    return { defaultBranch: null, exists: false, name }
+  }
+
+  const { stdout: remoteHeadOutput } = await git(gitRoot, ['ls-remote', '--symref', name, 'HEAD'])
+  const defaultBranch = remoteHeadOutput
+    .split('\n')
+    .map((line) => /^ref:\s+refs\/heads\/(.+)\s+HEAD$/.exec(line)?.[1]?.trim() ?? '')
+    .find(Boolean) ?? null
+
+  await git(gitRoot, [
+    'fetch',
+    '--prune',
+    '--no-tags',
+    name,
+    `+refs/heads/*:refs/remotes/${name}/*`,
+  ])
+  return { defaultBranch, exists: true, name }
+}
+
+function branchNameForConfiguredRemote(startingRef: string, remote: string): string | null {
+  const remoteRefPrefix = `refs/remotes/${remote}/`
+  if (startingRef.startsWith(remoteRefPrefix)) return startingRef.slice(remoteRefPrefix.length)
+  if (startingRef.startsWith(`${remote}/`)) return startingRef.slice(remote.length + 1)
+  if (startingRef.startsWith('refs/heads/')) return startingRef.slice('refs/heads/'.length)
+  if (startingRef.startsWith('refs/')) return null
+  return startingRef
+}
+
 async function resolveConfiguredStartingRef(
   gitRoot: string,
   configuredBaseRef: string,
   configuredRemote: string,
 ): Promise<string> {
-  const explicit = configuredBaseRef.trim()
-  if (explicit) return explicit
-  const remote = configuredRemote.trim() || 'origin'
+  const explicit = normalizeStartingRef(configuredBaseRef)
+  if (explicit === 'HEAD' && configuredBaseRef.trim()) return explicit
+
+  const remote = await syncConfiguredRemote(gitRoot, configuredRemote)
+  if (remote.exists && configuredBaseRef.trim()) {
+    const branchName = branchNameForConfiguredRemote(explicit, remote.name)
+    const remoteRef = branchName === 'HEAD' && remote.defaultBranch
+      ? `${remote.name}/${remote.defaultBranch}`
+      : branchName
+        ? `${remote.name}/${branchName}`
+        : null
+    if (remoteRef && await hasCommitRef(gitRoot, remoteRef)) return remoteRef
+    return explicit
+  }
+  if (configuredBaseRef.trim()) return explicit
+
+  if (remote.exists && remote.defaultBranch) {
+    const remoteDefaultRef = `${remote.name}/${remote.defaultBranch}`
+    if (await hasCommitRef(gitRoot, remoteDefaultRef)) return remoteDefaultRef
+  }
   try {
     const { stdout } = await git(gitRoot, [
       'symbolic-ref',
       '--quiet',
       '--short',
-      `refs/remotes/${remote}/HEAD`,
+      `refs/remotes/${remote.name}/HEAD`,
     ])
     if (stdout.trim()) return stdout.trim()
   } catch {
     // Fall through to common remote branch names and finally HEAD.
   }
-  for (const candidate of [`${remote}/main`, `${remote}/master`]) {
+  for (const candidate of [`${remote.name}/main`, `${remote.name}/master`, `${remote.name}/trunk`]) {
     if (await hasCommitRef(gitRoot, candidate)) return candidate
   }
   return 'HEAD'
@@ -990,13 +1045,23 @@ export async function createRadiusWorktree(
     return { success: false, error: getErrorMessage(error), errorType: 'path-conflict' }
   }
 
-  const startingRef = request.startingRef?.trim()
-    ? normalizeStartingRef(request.startingRef)
-    : await resolveConfiguredStartingRef(
-        gitRoot,
-        projectSettings.git.baseRef,
-        projectSettings.git.remote,
-      )
+  let startingRef: string
+  try {
+    startingRef = request.startingRef?.trim()
+      ? normalizeStartingRef(request.startingRef)
+      : await resolveConfiguredStartingRef(
+          gitRoot,
+          projectSettings.git.baseRef,
+          projectSettings.git.remote,
+        )
+  } catch (error) {
+    const remote = projectSettings.git.remote.trim() || 'origin'
+    return {
+      success: false,
+      error: `Unable to sync Git remote "${remote}" before creating the worktree. ${getErrorMessage(error)}`,
+      errorType: 'git-command-failed',
+    }
+  }
   const startingState: BrowserShellWorktreeStartingState =
     request.startingState === 'working-tree' ? 'working-tree' : 'head'
   // Default to user-saved: an unspecified origin must never expose the worktree

@@ -287,6 +287,104 @@ test('project settings select ignored files, base ref, and setup lifecycle state
   })
 })
 
+test('configured branch creation fetches and uses the latest remote commit without changing the source checkout', async () => {
+  await withRadiusHome('remote-configured-branch', async () => {
+    const remotePath = createRepo('remote-configured-bare')
+    const seedPath = createRepo('remote-configured-seed')
+    const cloneParent = mkdtempSync(path.join(tmpdir(), 'radius-worktree-remote-configured-clone-'))
+    const repoPath = path.join(cloneParent, 'project')
+    try {
+      rmSync(remotePath, { recursive: true, force: true })
+      mkdirSync(remotePath, { recursive: true })
+      git(remotePath, ['init', '--bare'])
+
+      writeRepoFile(seedPath, 'tracked.txt', 'remote v1\n')
+      commitAll(seedPath, 'remote v1')
+      git(seedPath, ['branch', '-M', 'main'])
+      git(seedPath, ['remote', 'add', 'origin', remotePath])
+      git(seedPath, ['push', '-u', 'origin', 'main'])
+      git(remotePath, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
+      git(cloneParent, ['clone', remotePath, repoPath])
+      git(repoPath, ['config', 'user.name', 'Radius Test'])
+      git(repoPath, ['config', 'user.email', 'radius-test@example.com'])
+      const staleSourceHead = git(repoPath, ['rev-parse', 'HEAD']).trim()
+
+      writeRepoFile(seedPath, 'tracked.txt', 'remote v2\n')
+      const latestRemoteHead = commitAll(seedPath, 'remote v2')
+      git(seedPath, ['push', 'origin', 'main'])
+      writeRepoFile(repoPath, 'tracked.txt', 'dirty local source\n')
+      writeRepoFile(repoPath, '.radius/settings.local.toml', [
+        'version = 1',
+        '[git]',
+        'base_ref = "main"',
+        'remote = "origin"',
+        '',
+      ].join('\n'))
+
+      const response = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Latest Configured Branch',
+      })
+
+      assert.equal(response.success, true)
+      if (!response.success) return
+      assert.equal(response.workspace.worktree?.startingRef, 'origin/main')
+      assert.equal(git(response.workspace.rootPath, ['rev-parse', 'HEAD']).trim(), latestRemoteHead)
+      assert.equal(readFileSync(path.join(response.workspace.rootPath, 'tracked.txt'), 'utf8'), 'remote v2\n')
+      assert.equal(git(repoPath, ['rev-parse', 'HEAD']).trim(), staleSourceHead)
+      assert.equal(readFileSync(path.join(repoPath, 'tracked.txt'), 'utf8'), 'dirty local source\n')
+    } finally {
+      rmSync(remotePath, { recursive: true, force: true })
+      rmSync(seedPath, { recursive: true, force: true })
+      rmSync(cloneParent, { recursive: true, force: true })
+    }
+  })
+})
+
+test('auto-detected creation follows the current remote HEAD instead of a stale local origin HEAD', async () => {
+  await withRadiusHome('remote-default-branch', async () => {
+    const remotePath = createRepo('remote-default-bare')
+    const seedPath = createRepo('remote-default-seed')
+    const cloneParent = mkdtempSync(path.join(tmpdir(), 'radius-worktree-remote-default-clone-'))
+    const repoPath = path.join(cloneParent, 'project')
+    try {
+      rmSync(remotePath, { recursive: true, force: true })
+      mkdirSync(remotePath, { recursive: true })
+      git(remotePath, ['init', '--bare'])
+
+      writeRepoFile(seedPath, 'tracked.txt', 'main branch\n')
+      commitAll(seedPath, 'main commit')
+      git(seedPath, ['branch', '-M', 'main'])
+      git(seedPath, ['remote', 'add', 'origin', remotePath])
+      git(seedPath, ['push', '-u', 'origin', 'main'])
+      git(remotePath, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
+      git(cloneParent, ['clone', remotePath, repoPath])
+
+      git(seedPath, ['checkout', '-b', 'nightly'])
+      writeRepoFile(seedPath, 'tracked.txt', 'nightly branch\n')
+      const latestRemoteHead = commitAll(seedPath, 'nightly commit')
+      git(seedPath, ['push', '-u', 'origin', 'nightly'])
+      git(remotePath, ['symbolic-ref', 'HEAD', 'refs/heads/nightly'])
+      assert.equal(git(repoPath, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).trim(), 'origin/main')
+
+      const response = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Current Remote Default',
+      })
+
+      assert.equal(response.success, true)
+      if (!response.success) return
+      assert.equal(response.workspace.worktree?.startingRef, 'origin/nightly')
+      assert.equal(git(response.workspace.rootPath, ['rev-parse', 'HEAD']).trim(), latestRemoteHead)
+      assert.equal(readFileSync(path.join(response.workspace.rootPath, 'tracked.txt'), 'utf8'), 'nightly branch\n')
+    } finally {
+      rmSync(remotePath, { recursive: true, force: true })
+      rmSync(seedPath, { recursive: true, force: true })
+      rmSync(cloneParent, { recursive: true, force: true })
+    }
+  })
+})
+
 test('a failing archive script blocks worktree deletion', async () => {
   await withRadiusHome('archive-script', async () => {
     const repoPath = createRepo('archive-script')
@@ -522,7 +620,7 @@ test('session archive snapshots dirty state, removes the worktree, and restores 
       assert.equal(readFileSync(path.join(restored.workspace.rootPath, 'untracked.txt'), 'utf8'), 'dirty untracked\n')
       const restoredStatus = git(restored.workspace.rootPath, ['status', '--porcelain=v1'])
       assert.match(restoredStatus, /^ M tracked\.txt$/m)
-      assert.match(restoredStatus, /^M  staged\.txt$/m)
+      assert.match(restoredStatus, /^M {2}staged\.txt$/m)
       assert.match(restoredStatus, /^\?\? untracked\.txt$/m)
       assert.throws(() => git(repoPath, ['show-ref', '--verify', `refs/radius/archives/${snapshotId}`]))
       assert.equal(
