@@ -66,6 +66,18 @@ test('optimistic permission defaults immediately advance the next-tab seed and r
   }
 
   const before = buildNewtabPresentationSeed(profile, settingsPreferencesStore.getSnapshot())
+  const connectedProviderSeed = buildNewtabPresentationSeed(
+    profile,
+    settingsPreferencesStore.getSnapshot(),
+    {
+      'claude-code': { connected: false },
+      'codex-bridge': { connected: true },
+      'cursor': { connected: false },
+    } as never,
+  )
+  assert.equal(connectedProviderSeed.runtime.selection.provider, 'codex-bridge')
+  assert.equal(connectedProviderSeed.runtime.selection.model, 'codex-bridge/gpt-5.5')
+  assert.notEqual(connectedProviderSeed.generation, before.generation)
   const firstMutation = settingsPreferencesStore.optimisticallySetDefaultChatPermissions('full')
   const afterFirstPick = settingsPreferencesStore.getSnapshot()
   const firstSeed = buildNewtabPresentationSeed(profile, afterFirstPick)

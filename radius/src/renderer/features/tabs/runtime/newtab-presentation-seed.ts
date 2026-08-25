@@ -1,4 +1,5 @@
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import {
   createNewtabPresentationSeed,
@@ -25,10 +26,12 @@ const INTELLIGENCE_BAR_COUNTS: Readonly<Record<string, number>> = {
 export function buildNewtabPresentationSeed(
   profile: BrowserShellProfileRecord,
   settingsPreferences: SettingsPreferencesSnapshot,
+  agentAuthStatuses?: BrowserShellAgentAuthStatuses | null,
 ): NewtabPresentationSeed {
   const profileColor = resolveProfileColor(profile)
   const selection = resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
     agentExecutionMode: 'project',
+    agentAuthStatuses,
   })
   const modelLabel = modelsForProvider(selection.provider)
     .find((model) => model.id === selection.model)?.label ?? selection.model

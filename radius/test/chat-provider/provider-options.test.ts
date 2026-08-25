@@ -23,6 +23,11 @@ import {
   CURSOR_AGENT_PROVIDER_ID,
 } from '../../src/shared/cursor/cursor-agent-runtime.ts'
 import {
+  CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+  CODEX_BRIDGE_PROVIDER_ID,
+} from '../../src/shared/codex/codex-bridge-runtime.ts'
+import type { BrowserShellAgentAuthStatuses } from '../../src/shared/agent-auth/contracts.ts'
+import {
   defaultNewtabModelOption,
   newtabModelOptions,
   newtabRuntimeModelId,
@@ -44,6 +49,17 @@ const codexModelCatalogPath = join(
   import.meta.dirname,
   '../../src/shared/codex/codex-bridge-model-catalog.ts',
 )
+
+function agentAuthStatuses(entries: Record<string, boolean>): BrowserShellAgentAuthStatuses {
+  return Object.fromEntries(
+    Object.entries(entries).map(([provider, connected]) => [provider, {
+      connected,
+      source: connected ? provider : 'none',
+      credentialSource: connected ? 'auth-file' : 'none',
+      credentialType: connected ? 'oauth' : 'none',
+    }]),
+  ) as BrowserShellAgentAuthStatuses
+}
 
 test('initial runtime selection seeds from the enabled catalog default when nothing is declared', () => {
   const selection = resolveInitialRuntimeSelection(null, { agentExecutionMode: 'project' })
@@ -120,6 +136,60 @@ test('initial runtime selection falls back when the declared model is not in a c
   const piModel = resolveInitialRuntimeSelection({ model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID })
   assert.equal(piModel.provider, CLAUDE_CODE_PROVIDER_ID)
   assert.equal(piModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+})
+
+test('new and inheriting chats fall back from a disconnected provider to a connected provider', () => {
+  const statuses = agentAuthStatuses({
+    [CLAUDE_CODE_PROVIDER_ID]: false,
+    [CODEX_BRIDGE_PROVIDER_ID]: true,
+    [CURSOR_AGENT_PROVIDER_ID]: false,
+  })
+
+  const initial = resolveInitialRuntimeSelection({
+    model: 'claude-code/fable-5',
+    intelligenceLevel: 'max',
+  }, { agentAuthStatuses: statuses })
+  assert.equal(initial.provider, CODEX_BRIDGE_PROVIDER_ID)
+  assert.equal(initial.model, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(initial.intelligenceLevel, 'xhigh')
+
+  const inheriting = resolveRuntimeSelectionForConversation(
+    {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+    },
+    null,
+    'inheriting',
+    { agentAuthStatuses: statuses },
+  )
+  assert.equal(inheriting.provider, CODEX_BRIDGE_PROVIDER_ID)
+  assert.equal(inheriting.model, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
+
+  const scoped = resolveRuntimeSelectionForConversation(
+    {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+    },
+    null,
+    'conversation-scoped',
+    { agentAuthStatuses: statuses },
+  )
+  assert.equal(scoped.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(scoped.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+})
+
+test('initial runtime selection stays stable before auth is known or when no provider is connected', () => {
+  const optimistic = resolveInitialRuntimeSelection({ model: 'claude-code/fable-5' })
+  assert.equal(optimistic.model, 'claude-code/fable-5')
+
+  const disconnected = resolveInitialRuntimeSelection({ model: 'claude-code/fable-5' }, {
+    agentAuthStatuses: agentAuthStatuses({
+      [CLAUDE_CODE_PROVIDER_ID]: false,
+      [CODEX_BRIDGE_PROVIDER_ID]: false,
+      [CURSOR_AGENT_PROVIDER_ID]: false,
+    }),
+  })
+  assert.equal(disconnected.model, 'claude-code/fable-5')
 })
 
 test('initial runtime selection seeds one shared permission mode for every provider', () => {
@@ -932,7 +1002,10 @@ test('browser-shell chat host no longer reads a default inference provider prefe
   assert.doesNotMatch(hostSource, /defaultInferenceProvider/)
   // Unpicked conversations (the side chat) resolve against the declared
   // settings defaults, not the hardcoded bundled default.
-  assert.match(hostSource, /resolveRuntimeSelectionForConversation\(patch, declaredChatDefaults, status\)/)
+  assert.match(
+    hostSource,
+    /resolveRuntimeSelectionForConversation\(patch, declaredChatDefaults, status, \{[\s\S]*?agentAuthStatuses/,
+  )
   assert.match(hostSource, /useSettingsPreferencesSnapshot\(\)\.declaredChatDefaults/)
   // New-chat identity comes from ~/.radius/settings.toml, not host-remembered state.
   assert.doesNotMatch(hostSource, /lastUsedRuntimeSelection/)

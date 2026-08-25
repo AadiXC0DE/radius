@@ -3,6 +3,7 @@ import type {
   BrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type { ChatInputModelSelection } from '@inspector/chat-ui'
 import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
 import { permissionModeFromAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
@@ -22,10 +23,19 @@ import {
   isRuntimeProvider,
   providerForRuntimeModel,
   runtimeCatalogForProvider,
+  runtimeModelGroupsForModel,
   runtimeModelForProvider,
 } from './browser-shell-runtime-provider-data'
 
 export type BrowserShellRuntimeSelectionPatch = Partial<BrowserShellRuntimeSelection> | null | undefined
+
+type RuntimeSelectionAuthOptions = {
+  agentAuthStatuses?: BrowserShellAgentAuthStatuses | null
+}
+
+type InitialRuntimeSelectionOptions = RuntimeSelectionAuthOptions & {
+  agentExecutionMode?: BrowserShellRuntimeSelection['agentExecutionMode']
+}
 
 export const DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION: BrowserShellRuntimeSelection = {
   provider: DEFAULT_AGENT_RUNTIME_PROVIDER,
@@ -59,6 +69,34 @@ export function normalizeBrowserShellChatMode(
   return runtimeCatalogForProvider(provider)?.chatModes?.includes('plan') === true ? 'plan' : 'agent'
 }
 
+/**
+ * Keep a new/inheriting chat on a provider the user can actually run. Auth
+ * status is optimistic until the first payload arrives; only an explicit
+ * disconnected status triggers a fallback. If no visible runtime provider is
+ * connected, preserve the selection so the existing setup UI can explain how
+ * to recover instead of inventing an unusable provider.
+ */
+export function resolveRuntimeSelectionForAgentAuth(
+  selection: BrowserShellRuntimeSelection,
+  statuses?: BrowserShellAgentAuthStatuses | null,
+): BrowserShellRuntimeSelection {
+  if (!statuses || statuses[selection.provider]?.connected !== false) return selection
+
+  const connectedProvider = runtimeModelGroupsForModel('')
+    .find((group) => statuses[group.provider]?.connected === true)
+    ?.provider
+  if (!connectedProvider) return selection
+
+  return resolveBrowserShellRuntimeSelection({
+    patch: {
+      ...selection,
+      provider: connectedProvider,
+      model: defaultModelForProvider(connectedProvider),
+      credentialSource: undefined,
+    },
+  })
+}
+
 /** Hand-declared new-chat defaults (from ~/.radius/settings.toml), pre-validation. */
 export type DeclaredRuntimeDefaults = {
   model?: string
@@ -76,7 +114,7 @@ export type DeclaredRuntimeDefaults = {
  */
 export function resolveInitialRuntimeSelection(
   declared?: DeclaredRuntimeDefaults | null,
-  options?: { agentExecutionMode?: BrowserShellRuntimeSelection['agentExecutionMode'] },
+  options?: InitialRuntimeSelectionOptions,
 ): BrowserShellRuntimeSelection {
   const declaredProvider = enabledProviderForModel(declared?.model)
   const provider = declaredProvider ?? DEFAULT_AGENT_RUNTIME_PROVIDER
@@ -86,7 +124,7 @@ export function resolveInitialRuntimeSelection(
   const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
     ? undefined
     : credentialSourceForRuntimeModel(provider, model) ?? declared?.credentialSource
-  return {
+  return resolveRuntimeSelectionForAgentAuth({
     provider,
     model,
     ...(credentialSource ? { credentialSource } : {}),
@@ -97,7 +135,7 @@ export function resolveInitialRuntimeSelection(
     permissionMode: permissionModeFromAgentPermissionSetting(declared?.permissions)
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
-  }
+  }, options?.agentAuthStatuses)
 }
 
 /**
@@ -111,14 +149,16 @@ export function resolveRuntimeSelectionForConversation(
   patch: BrowserShellRuntimeSelectionPatch,
   declared?: DeclaredRuntimeDefaults | null,
   status: 'inheriting' | 'conversation-scoped' = 'inheriting',
+  options?: RuntimeSelectionAuthOptions,
 ): BrowserShellRuntimeSelection {
   if (status === 'conversation-scoped') {
     return resolveBrowserShellRuntimeSelection({ patch })
   }
-  const seeded = resolveInitialRuntimeSelection(declared)
-  return patch
+  const seeded = resolveInitialRuntimeSelection(declared, options)
+  const resolved = patch
     ? resolveBrowserShellRuntimeSelection({ patch: { ...seeded, ...patch } })
     : seeded
+  return resolveRuntimeSelectionForAgentAuth(resolved, options?.agentAuthStatuses)
 }
 
 export function resolveBrowserShellRuntimeSelection({

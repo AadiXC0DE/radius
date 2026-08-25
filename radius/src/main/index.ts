@@ -817,6 +817,7 @@ import { scheduleHarnessModelCatalogRefresh } from '@main/features/settings/harn
 import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
+  listRuntimeManagedAgentRuntimeCatalogs,
   onAgentHarnessRegistryChanged,
   respondToRuntimeManagedAgentPermission,
   respondToRuntimeManagedAgentPlan,
@@ -2746,6 +2747,15 @@ function nativeNuxProviderLabel(providerId: string): string {
   return getPiInferenceProviderDefinition(providerId as PiInferenceProviderId).shortLabel
 }
 
+function nativeNuxDefaultChatModelForProvider(providerId: string): string | null {
+  const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
+  if (!harnessSetup) return null
+  const catalog = listRuntimeManagedAgentRuntimeCatalogs({
+    preferences: getNativeSettingsPreferences(),
+  })[harnessSetup.provider]
+  return catalog?.defaultModel?.trim() || null
+}
+
 function setNativeNuxHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
   if (!harnessId || !setupLaneId) return
   updateNativeSettingsPreferences({
@@ -2778,8 +2788,12 @@ function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBr
 }
 
 function finishNativeNuxProviderConnection(providerId: string): void {
-  void providerId
-  broadcastSettingsPreferencesUpdated()
+  const defaultChatModel = nativeNuxDefaultChatModelForProvider(providerId)
+  if (defaultChatModel) {
+    setNativeDefaultChatModel(defaultChatModel)
+  } else {
+    broadcastSettingsPreferencesUpdated()
+  }
   resetIdlePiSessions()
   emitAgentAuthChanged()
 
