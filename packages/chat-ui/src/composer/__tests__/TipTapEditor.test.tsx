@@ -143,6 +143,7 @@ describe('TipTapEditor', () => {
     const editorRoot = document.createElement('div')
     const link = document.createElement('a')
     link.href = '/repo/src/index.ts:42'
+    link.dataset.chatComposerLink = ''
     link.textContent = 'index.ts'
     editorRoot.append(link)
     document.body.append(editorRoot)
@@ -175,6 +176,7 @@ describe('TipTapEditor', () => {
     })
 
     expect(pointerDown.defaultPrevented).toBe(true)
+    expect(link.getAttribute('data-chat-composer-link-active')).toBe('')
     const openButton = Array.from(document.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Open link',
     )
@@ -185,6 +187,43 @@ describe('TipTapEditor', () => {
     })
 
     expect(onOpenLink).toHaveBeenCalledWith('/repo/src/index.ts:42')
+    expect(link.hasAttribute('data-chat-composer-link-active')).toBe(false)
+    editorRoot.remove()
+  })
+
+  it('does not treat unrelated editor anchors as composer links', async () => {
+    const onOpenLink = vi.fn(() => true)
+    const editorRoot = document.createElement('div')
+    const unrelatedLink = document.createElement('a')
+    unrelatedLink.href = 'https://example.com'
+    unrelatedLink.className = 'mention browser-shell-tab-mention'
+    unrelatedLink.textContent = 'Mentioned tab'
+    editorRoot.append(unrelatedLink)
+    document.body.append(editorRoot)
+    const linkEditor = {
+      view: {
+        dom: editorRoot,
+        posAtDOM: vi.fn(),
+      },
+    } as unknown as Editor
+
+    await act(async () => {
+      root.render(<ComposerLinkMenu editor={linkEditor} onOpenLink={onOpenLink} />)
+    })
+
+    const pointerDown = new MouseEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      cancelable: true,
+    })
+    await act(async () => {
+      unrelatedLink.dispatchEvent(pointerDown)
+    })
+
+    expect(pointerDown.defaultPrevented).toBe(false)
+    expect(document.querySelector('[data-chat-composer-link-menu]')).toBeNull()
+    expect(onOpenLink).not.toHaveBeenCalled()
+    expect(linkEditor.view.posAtDOM).not.toHaveBeenCalled()
     editorRoot.remove()
   })
 

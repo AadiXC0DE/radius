@@ -25,7 +25,7 @@ export function positionComposerLinkMenu(linkRect, menuSize, viewportSize) {
 function composerLinkFromEventTarget(target, editorRoot) {
     if (!(target instanceof Element))
         return null;
-    const link = target.closest('a[href]');
+    const link = target.closest('a[data-chat-composer-link][href]');
     if (!link || link.tagName !== 'A' || !editorRoot.contains(link))
         return null;
     return link;
@@ -83,6 +83,19 @@ export function ComposerLinkMenu({ editor, onOpenLink }) {
     const [target, setTarget] = React.useState(null);
     const [editState, setEditState] = React.useState(null);
     const [position, setPosition] = React.useState(null);
+    const menuThemeStyle = React.useMemo(() => {
+        if (!target || typeof window === 'undefined')
+            return {};
+        const editorStyle = window.getComputedStyle(editor.view.dom);
+        const sendBackground = editorStyle.getPropertyValue('--chat-input-send-bg').trim();
+        const sendBackgroundHover = editorStyle.getPropertyValue('--chat-input-send-bg-hover').trim();
+        const sendForeground = editorStyle.getPropertyValue('--chat-input-send-fg').trim();
+        return {
+            ...(sendBackground ? { '--chat-input-send-bg': sendBackground } : {}),
+            ...(sendBackgroundHover ? { '--chat-input-send-bg-hover': sendBackgroundHover } : {}),
+            ...(sendForeground ? { '--chat-input-send-fg': sendForeground } : {}),
+        };
+    }, [editor, target]);
     React.useEffect(() => {
         const editorRoot = editor.view?.dom;
         if (!editorRoot)
@@ -123,6 +136,13 @@ export function ComposerLinkMenu({ editor, onOpenLink }) {
         setPosition(null);
         updatePosition();
     }, [editState?.kind, target, updatePosition]);
+    React.useEffect(() => {
+        if (!target)
+            return undefined;
+        const activeLink = target.element;
+        activeLink.setAttribute('data-chat-composer-link-active', '');
+        return () => activeLink.removeAttribute('data-chat-composer-link-active');
+    }, [target]);
     React.useEffect(() => {
         if (!target)
             return undefined;
@@ -215,12 +235,15 @@ export function ComposerLinkMenu({ editor, onOpenLink }) {
     }, [handleCancel]);
     if (!target || typeof document === 'undefined')
         return null;
-    return createPortal(<div ref={menuRef} role="toolbar" aria-label="Link actions" data-chat-composer-link-menu="" className={editState ? EDIT_MENU_CLASS_NAME : MENU_CLASS_NAME} style={position ?? { left: 0, top: 0, visibility: 'hidden' }}>
+    return createPortal(<div ref={menuRef} role="toolbar" aria-label="Link actions" data-chat-composer-link-menu="" className={editState ? EDIT_MENU_CLASS_NAME : MENU_CLASS_NAME} style={{
+            ...menuThemeStyle,
+            ...(position ?? { left: 0, top: 0, visibility: 'hidden' }),
+        }}>
       {editState ? (<form className="flex w-full items-center gap-2" data-chat-composer-link-editor="" onSubmit={handleSubmit}>
           <input autoFocus aria-label={editState.kind === 'text' ? 'Link text' : 'Link URL'} className="h-8 min-w-0 flex-1 bg-transparent px-1 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 dark:text-neutral-100 dark:placeholder:text-neutral-500" value={editState.value} onChange={(event) => setEditState((current) => current
                 ? { ...current, value: event.target.value }
                 : current)} onKeyDown={handleInputKeyDown}/>
-          <button type="submit" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white transition-colors hover:bg-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-white" aria-label="Save link changes">
+          <button type="submit" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chat-input-send-bg)]" aria-label="Save link changes">
             <Check className="size-4" strokeWidth={1.8}/>
           </button>
         </form>) : (<>

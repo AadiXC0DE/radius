@@ -159,6 +159,13 @@ function BrowserShellSuggestionMenuInner<TItem>(
                   role="option"
                   aria-selected={isSelected}
                   aria-disabled={row.disabled || undefined}
+                  onPointerDown={(event) => {
+                    if (row.disabled) return
+                    // The menu is portaled outside the editor. Keep pointer
+                    // selection from blurring the editor and exiting TipTap's
+                    // suggestion lifecycle before the click can select a row.
+                    event.preventDefault()
+                  }}
                   onClick={() => selectItem(index)}
                   onMouseEnter={() => {
                     if (row.disabled) return

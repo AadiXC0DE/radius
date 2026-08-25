@@ -30,6 +30,9 @@ function createDefaultExtensions(placeholder) {
             hardBreak: {},
             link: {
                 enableClickSelection: false,
+                HTMLAttributes: {
+                    'data-chat-composer-link': '',
+                },
                 openOnClick: false,
             },
         }),

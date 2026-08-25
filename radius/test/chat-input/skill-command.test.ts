@@ -89,7 +89,7 @@ test('browser-shell mention extraction keeps legacy slashCommand compatibility',
   assert.equal(contexts[0]?.commandId, 'legacy-skill')
 })
 
-test('browser-shell skill mentions use the same blue token as file links', () => {
+test('browser-shell file and skill mentions stay blue while tab mentions stay muted', () => {
   const mentionNodeSource = readRadiusSource(
     'src/renderer/features/chat/input/browser-shell-mention-node.tsx',
   )
@@ -105,7 +105,7 @@ test('browser-shell skill mentions use the same blue token as file links', () =>
   )
   assert.match(
     mentionNodeSource,
-    /browser-shell-tab-mention text-\[var\(--chat-browser-link\)\]/,
+    /browser-shell-tab-mention text-\[var\(--chat-toolbar-icon\)\]/,
   )
   assert.match(
     mentionNodeSource,
@@ -119,6 +119,11 @@ test('browser-shell skill mentions use the same blue token as file links', () =>
 
   assert.match(skillMentionRule, /color: var\(--chat-browser-link\);/)
   assert.doesNotMatch(skillMentionRule, /#007aff|#4da2ff/)
+  const tabMentionRule = cssRule(
+    stylesSource,
+    '.ProseMirror .mention.browser-shell-tab-mention {',
+  )
+  assert.match(tabMentionRule, /color: var\(--chat-toolbar-icon\);/)
   assert.deepEqual(
     [...stylesSource.matchAll(/--chat-browser-link:\s*([^;]+);/g)].map((match) => match[1]),
     ['#339CFF', '#339CFF', '#339CFF'],
@@ -142,6 +147,10 @@ test('browser-shell file and skill mentions share one baseline-aligned token lay
     stylesSource,
     '.ProseMirror .mention.browser-shell-inline-mention .browser-shell-mention-text {',
   )
+  const tabMentionButtonRule = cssRule(
+    stylesSource,
+    '.ProseMirror .mention.browser-shell-tab-mention > button {',
+  )
 
   assert.match(mentionNodeSource, /skillClassName = `\$\{inlineMentionClassName\} browser-shell-skill-mention/)
   assert.match(mentionNodeSource, /className="browser-shell-mention-label min-w-0"/)
@@ -156,6 +165,9 @@ test('browser-shell file and skill mentions share one baseline-aligned token lay
   assert.match(inlineMentionButtonRule, /align-self: center;/)
   assert.match(inlineMentionButtonRule, /flex: 0 0 0\.875rem;/)
   assert.match(inlineMentionButtonRule, /transform: none;/)
+  assert.match(tabMentionButtonRule, /flex: 0 0 1rem;/)
+  assert.match(tabMentionButtonRule, /width: 1rem !important;/)
+  assert.match(tabMentionButtonRule, /height: 1rem !important;/)
   assert.match(inlineMentionTextRule, /transform: none;/)
   assert.doesNotMatch(stylesSource, /browser-shell-skill-mention button\s*\{/)
 })
