@@ -293,7 +293,7 @@ export async function promptNativeWorktreeRemoteSyncRecovery(
     primaryLabel: githubHostname ? 'Connect GitHub' : 'Try Again',
     primaryKind: 'primary',
     ...(localFallbackRef ? {
-      secondaryLabel: 'Use Cached Branch',
+      secondaryLabel: 'Use Local State',
       secondaryHelp: `${localFallbackRef} may be out of date and may not include newer changes from GitHub.`,
     } : {}),
   })

@@ -284,6 +284,135 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 @end
 
+@interface BSWorktreeDialogButton : NSButton
+@property(nonatomic, assign) BOOL hovering;
+@property(nonatomic, assign) CGFloat labelFontSize;
+@property(nonatomic, assign) NSFontWeight labelWeight;
+@property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
+@property(nonatomic, copy) NSString* labelText;
+@property(nonatomic, strong) NSColor* normalFill;
+@property(nonatomic, strong) NSColor* hoverFill;
+@property(nonatomic, strong) NSColor* normalTextColor;
+@property(nonatomic, strong) NSColor* hoverTextColor;
+@property(nonatomic, strong) NSColor* normalBorderColor;
+@property(nonatomic, strong) NSColor* hoverBorderColor;
+- (void)updateAppearance;
+@end
+
+@implementation BSWorktreeDialogButton
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.bordered = NO;
+    self.wantsLayer = YES;
+    self.buttonType = NSButtonTypeMomentaryChange;
+    self.layer.cornerRadius = 10.0;
+    self.layer.masksToBounds = YES;
+    self.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.cell.usesSingleLineMode = YES;
+    _labelFontSize = 14.0;
+    _labelWeight = NSFontWeightRegular;
+  }
+  return self;
+}
+
+- (void)setHovering:(BOOL)hovering {
+  _hovering = hovering;
+  [self updateAppearance];
+}
+
+- (void)setLabelText:(NSString*)labelText {
+  _labelText = [labelText copy];
+  [super setTitle:_labelText ?: @""];
+  [self updateAppearance];
+}
+
+- (void)setNormalFill:(NSColor*)normalFill {
+  _normalFill = normalFill;
+  [self updateAppearance];
+}
+
+- (void)setHoverFill:(NSColor*)hoverFill {
+  _hoverFill = hoverFill;
+  [self updateAppearance];
+}
+
+- (void)setNormalTextColor:(NSColor*)normalTextColor {
+  _normalTextColor = normalTextColor;
+  [self updateAppearance];
+}
+
+- (void)setHoverTextColor:(NSColor*)hoverTextColor {
+  _hoverTextColor = hoverTextColor;
+  [self updateAppearance];
+}
+
+- (void)setNormalBorderColor:(NSColor*)normalBorderColor {
+  _normalBorderColor = normalBorderColor;
+  [self updateAppearance];
+}
+
+- (void)setHoverBorderColor:(NSColor*)hoverBorderColor {
+  _hoverBorderColor = hoverBorderColor;
+  [self updateAppearance];
+}
+
+- (void)setLabelFontSize:(CGFloat)labelFontSize {
+  _labelFontSize = labelFontSize;
+  [self updateAppearance];
+}
+
+- (void)setLabelWeight:(NSFontWeight)labelWeight {
+  _labelWeight = labelWeight;
+  [self updateAppearance];
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.hoverTrackingArea) {
+    [self removeTrackingArea:self.hoverTrackingArea];
+  }
+  self.hoverTrackingArea =
+    [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                 options:NSTrackingMouseEnteredAndExited |
+                                         NSTrackingActiveInKeyWindow |
+                                         NSTrackingInVisibleRect
+                                   owner:self
+                                userInfo:nil];
+  [self addTrackingArea:self.hoverTrackingArea];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  self.hovering = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hovering = NO;
+}
+
+- (void)updateAppearance {
+  if (!self.layer || !self.enabled) return;
+  NSColor* fill = self.hovering && self.hoverFill ? self.hoverFill
+                                                  : self.normalFill;
+  self.layer.backgroundColor = (fill ?: NSColor.clearColor).CGColor;
+  NSColor* textColor = self.hovering && self.hoverTextColor
+                         ? self.hoverTextColor
+                         : self.normalTextColor;
+  self.attributedTitle = ButtonTitleWithSize(
+    self.labelText ?: @"", textColor ?: NSColor.labelColor,
+    self.labelFontSize, self.labelWeight);
+  NSColor* borderColor = self.hovering && self.hoverBorderColor
+                           ? self.hoverBorderColor
+                           : self.normalBorderColor;
+  self.layer.borderColor = (borderColor ?: NSColor.clearColor).CGColor;
+  self.layer.borderWidth = borderColor ? 1.0 : 0.0;
+}
+
+@end
+
 @interface BSWorktreeCloseButton : NSButton
 @property(nonatomic, assign) BOOL dark;
 @property(nonatomic, assign) BOOL hovering;
@@ -724,7 +853,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, weak) NSTextField* inputField;
 @property(nonatomic, weak) NSTextField* validationLabel;
 @property(nonatomic, weak) NSButton* primaryButton;
-@property(nonatomic, weak) NSButton* technicalDetailsButton;
+@property(nonatomic, weak) BSWorktreeDialogButton* technicalDetailsButton;
 @property(nonatomic, weak) NSScrollView* technicalDetailsScrollView;
 @property(nonatomic, weak) NSView* dialogCard;
 @property(nonatomic, strong) NSArray<NSButton*>* actionButtons;
@@ -827,7 +956,10 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
     [self view:hitView
       isDescendantOf:self.session.inputField];
   BOOL clickedButton = [hitView isKindOfClass:[NSButton class]];
-  if (clickedInput || clickedButton) return;
+  BOOL clickedSelectableText =
+    [hitView isKindOfClass:[NSTextField class]] &&
+    ((NSTextField*)hitView).selectable;
+  if (clickedInput || clickedButton || clickedSelectableText) return;
   [self.session.parentWindow makeFirstResponder:self];
 }
 
@@ -957,10 +1089,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   }
   self.technicalDetailsExpanded = !self.technicalDetailsExpanded;
   self.technicalDetailsScrollView.hidden = !self.technicalDetailsExpanded;
-  self.technicalDetailsButton.attributedTitle = ButtonTitleWithSize(
-    self.technicalDetailsExpanded ? @"⌄  See details"
-                                  : @"›  See details",
-    DetailColor(self.dark), 12.0, NSFontWeightMedium);
+  self.technicalDetailsButton.labelText =
+    self.technicalDetailsExpanded ? @"⌄  See details" : @"›  See details";
 
   CGFloat actionY = self.technicalDetailsExpanded
                       ? self.expandedActionY
@@ -1110,20 +1240,22 @@ NSButton* StyledButton(NSString* title,
   NSColor* textColor,
   NSColor* border,
   NSFontWeight weight = NSFontWeightRegular) {
-  NSButton* button = [NSButton buttonWithTitle:title ?: @""
-                                        target:target
-                                        action:action];
-  button.bordered = NO;
-  button.wantsLayer = YES;
-  button.layer.backgroundColor = fill.CGColor;
-  button.layer.cornerRadius = 10.0;
-  button.layer.masksToBounds = YES;
-  button.attributedTitle = ButtonTitle(title, textColor, weight);
-  button.frame = frame;
-  if (border) {
-    button.layer.borderColor = border.CGColor;
-    button.layer.borderWidth = 1.0;
-  }
+  BSWorktreeDialogButton* button =
+    [[BSWorktreeDialogButton alloc] initWithFrame:frame];
+  button.target = target;
+  button.action = action;
+  button.labelText = title ?: @"";
+  button.labelWeight = weight;
+  button.normalFill = fill;
+  button.hoverFill = [fill blendedColorWithFraction:0.10
+                                             ofColor:textColor];
+  button.normalTextColor = textColor;
+  button.hoverTextColor = textColor;
+  button.normalBorderColor = border;
+  button.hoverBorderColor = border
+    ? [border blendedColorWithFraction:0.30 ofColor:textColor]
+    : nil;
+  [button updateAppearance];
   return button;
 }
 
@@ -1594,6 +1726,8 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   card.layer.shadowOffset = NSMakeSize(0, -14);
 
   NSTextField* titleLabel = Label(title, titleFont, TitleColor(dark), NO);
+  titleLabel.selectable = YES;
+  titleLabel.refusesFirstResponder = NO;
   titleLabel.frame =
     NSMakeRect(padding, padding, titleWidth, titleHeight);
   [card addSubview:titleLabel];
@@ -1601,23 +1735,32 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   if (detailHeight > 0.0) {
     NSTextField* detailLabel =
       Label(detail, detailFont, DetailColor(dark), YES);
+    detailLabel.selectable = YES;
+    detailLabel.refusesFirstResponder = NO;
     detailLabel.frame = NSMakeRect(padding, detailY, contentWidth, detailHeight);
     [card addSubview:detailLabel];
   }
 
   if (hasTechnicalDetails) {
-    NSButton* technicalDetailsButton =
-      [[NSButton alloc] initWithFrame:NSMakeRect(
+    BSWorktreeDialogButton* technicalDetailsButton =
+      [[BSWorktreeDialogButton alloc] initWithFrame:NSMakeRect(
         padding - 3.0, technicalDetailsToggleY, 180.0,
         technicalDetailsToggleHeight)];
-    technicalDetailsButton.bordered = NO;
+    technicalDetailsButton.layer.cornerRadius = 6.0;
     technicalDetailsButton.focusRingType = NSFocusRingTypeNone;
     technicalDetailsButton.alignment = NSTextAlignmentLeft;
-    [technicalDetailsButton setButtonType:NSButtonTypeMomentaryChange];
-    technicalDetailsButton.attributedTitle = ButtonTitleWithSize(
-      @"›  See details", DetailColor(dark), 12.0, NSFontWeightMedium);
+    technicalDetailsButton.labelText = @"›  See details";
+    technicalDetailsButton.labelFontSize = 12.0;
+    technicalDetailsButton.labelWeight = NSFontWeightMedium;
+    technicalDetailsButton.normalFill = NSColor.clearColor;
+    technicalDetailsButton.hoverFill = dark
+      ? [NSColor.whiteColor colorWithAlphaComponent:0.08]
+      : ColorRGB(31, 35, 40, 0.06);
+    technicalDetailsButton.normalTextColor = DetailColor(dark);
+    technicalDetailsButton.hoverTextColor = TitleColor(dark);
     technicalDetailsButton.target = session;
     technicalDetailsButton.action = @selector(technicalDetailsClicked:);
+    [technicalDetailsButton updateAppearance];
     [card addSubview:technicalDetailsButton];
     session.technicalDetailsButton = technicalDetailsButton;
 
