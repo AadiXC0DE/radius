@@ -566,7 +566,7 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(skipModalSource, /const CGFloat modalWidth = 500\.0/)
   assert.match(skipModalSource, /const CGFloat modalHeight = 280\.0/)
   assert.match(skipModalSource, /RadiusNuxLabel\(@"Continue without connecting\?"/)
-  assert.match(skipModalSource, /Radius is basically unusable the way it's intended to be used if you don't connect a subscription\. We highly recommend not skipping this step\./)
+  assert.match(skipModalSource, /Radius is unusable if you don't connect a subscription\. We highly recommend connecting a provider\./)
   assert.match(skipModalSource, /rangeOfString:@"highly recommend"[\s\S]*?NSFontWeightBold[\s\S]*?range:recommendationRange/)
   assert.match(skipModalSource, /buttonWithTitle:@"Yes, skip"[\s\S]*?action:@selector\(confirmSkipSubscription:\)/)
   assert.match(skipModalSource, /RadiusNuxStyleDestructiveFilledActionButton\(continueButton\)/)

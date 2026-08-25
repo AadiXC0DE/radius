@@ -5819,7 +5819,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSString* bodyText = @"Radius is basically unusable the way it's intended to be used if you don't connect a subscription. We highly recommend not skipping this step.";
+  NSString* bodyText = @"Radius is unusable if you don't connect a subscription. We highly recommend connecting a provider.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyText];
   body.frame = NSMakeRect(28.0, 67.0, modalWidth - 56.0, 64.0);
   body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
