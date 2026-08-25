@@ -1701,6 +1701,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)refreshBottomNavigationState;
 - (BOOL)shouldShowBottomNavigation;
 - (NSButton*)activeForwardActionButton;
+- (BOOL)handleDismissModalKeyEquivalent:(NSEvent*)event;
 - (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event;
 - (void)connectAuthFieldKeyViewLoop;
@@ -1797,6 +1798,21 @@ static BOOL RadiusNuxIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   return event.keyCode == 36 || event.keyCode == 76;
 }
 
+static BOOL RadiusNuxIsPlainEscapeKeyEvent(NSEvent* event) {
+  if (!event || event.type != NSEventTypeKeyDown) return NO;
+  if (event.isARepeat) return NO;
+  if (RadiusNuxKeyEventHasDisallowedNavigationModifiers(event)) return NO;
+  return event.keyCode == 53;
+}
+
+static BOOL RadiusNuxButtonUsesPrimaryReturn(NSButton* button) {
+  NSString* keyEquivalent = button.keyEquivalent ?: @"";
+  return [keyEquivalent isEqualToString:@"\r"]
+    || [keyEquivalent isEqualToString:@"\n"]
+    || [keyEquivalent isEqualToString:@"\003"]
+    || [button.title containsString:@"↩"];
+}
+
 static NSInteger RadiusNuxHorizontalArrowDirectionForKeyEvent(NSEvent* event) {
   if (!event || event.type != NSEventTypeKeyDown) return 0;
   if (event.isARepeat) return 0;
@@ -1836,7 +1852,7 @@ static BOOL RadiusNuxViewTreeIsVisibleForPrimaryReturn(NSView* view, NSWindow* w
 
 static BOOL RadiusNuxButtonIsActionablePrimaryReturnButton(NSButton* button, NSWindow* window) {
   if (!button || !button.enabled || !button.action) return NO;
-  if (![button.title containsString:@"↩"]) return NO;
+  if (!RadiusNuxButtonUsesPrimaryReturn(button)) return NO;
   return RadiusNuxViewTreeIsVisibleForPrimaryReturn(button, window);
 }
 
@@ -1859,19 +1875,6 @@ static void RadiusNuxStyleSecondaryFilledActionButton(NSButton* button) {
   button.layer.cornerRadius = 8.0;
   button.layer.backgroundColor = HexColor(0xF0F1F3).CGColor;
   button.contentTintColor = HexColor(0x4E5258);
-}
-
-static void RadiusNuxStyleDestructiveFilledActionButton(NSButton* button) {
-  if (!button) return;
-  NSColor* titleColor = HexColor(0xC43C47);
-  button.bordered = NO;
-  button.focusRingType = NSFocusRingTypeNone;
-  button.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
-  button.wantsLayer = YES;
-  button.layer.cornerRadius = 8.0;
-  button.layer.backgroundColor = HexColor(0xFDEBEC).CGColor;
-  button.contentTintColor = titleColor;
-  SettingsApplyButtonTitleColor(button, titleColor);
 }
 
 static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
@@ -1926,7 +1929,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
 
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
-  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+  if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
@@ -1937,7 +1941,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
-  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+  if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
@@ -1948,7 +1953,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)keyDown:(NSEvent*)event {
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
-  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+  if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
@@ -3133,7 +3139,15 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   if (![view isKindOfClass:NSButton.class]) return nil;
   NSButton* button = (NSButton*)view;
-  return [button.title containsString:@"↩"] ? button : nil;
+  return RadiusNuxButtonUsesPrimaryReturn(button) ? button : nil;
+}
+
+- (BOOL)handleDismissModalKeyEquivalent:(NSEvent*)event {
+  if (!RadiusNuxIsPlainEscapeKeyEvent(event)) return NO;
+  if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+  if (!self.skipSubscriptionOverlay || self.skipSubscriptionOverlay.hidden || self.skipSubscriptionOverlay.alphaValue <= 0.01) return NO;
+  [self dismissSkipSubscriptionConfirmation:nil];
+  return YES;
 }
 
 - (NSButton*)activeForwardActionButton {
@@ -3275,7 +3289,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   if ([view isKindOfClass:NSButton.class]) {
     NSButton* button = (NSButton*)view;
-    if (button.enabled && button.action && [button.title containsString:@"↩"]) {
+    if (button.enabled && button.action && RadiusNuxButtonUsesPrimaryReturn(button)) {
       [keyViews addObject:view];
     }
   }
@@ -5794,7 +5808,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.skipSubscriptionOverlay = overlay;
 
   const CGFloat modalWidth = 500.0;
-  const CGFloat modalHeight = 280.0;
+  const CGFloat modalHeight = 220.0;
   FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
                                                             floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
                                                             modalWidth,
@@ -5811,7 +5825,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [overlay addSubview:modal];
   self.skipSubscriptionModal = modal;
 
-  NSTextField* title = RadiusNuxLabel(@"Continue without connecting?",
+  NSTextField* title = RadiusNuxLabel(@"A provider is required for AI features",
     NSMakeRect(28.0, 28.0, modalWidth - 56.0, 28.0),
     RadiusNuxSansFont(21.0, NSFontWeightSemibold),
     HexColor(0x242629),
@@ -5819,54 +5833,45 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSString* bodyText = @"Radius is unusable if you don't connect a subscription. We highly recommend connecting a provider.";
+  NSString* bodyText = @"Without one, chat and agent features won't work. Setup usually takes less than a minute.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyText];
-  body.frame = NSMakeRect(28.0, 67.0, modalWidth - 56.0, 64.0);
+  body.frame = NSMakeRect(28.0, 67.0, modalWidth - 56.0, 48.0);
   body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
   body.lineBreakMode = NSLineBreakByWordWrapping;
-  NSMutableAttributedString* attributedBody =
-    [[NSMutableAttributedString alloc] initWithString:bodyText
-                                           attributes:@{
-                                             NSFontAttributeName : body.font,
-                                             NSForegroundColorAttributeName : body.textColor,
-                                           }];
-  NSRange recommendationRange = [bodyText rangeOfString:@"highly recommend"];
-  if (recommendationRange.location != NSNotFound) {
-    [attributedBody addAttribute:NSFontAttributeName
-                           value:RadiusNuxSansFont(14.0, NSFontWeightBold)
-                           range:recommendationRange];
-  }
-  body.attributedStringValue = attributedBody;
   [modal addSubview:body];
 
   const CGFloat buttonGap = 12.0;
-  const CGFloat continueButtonWidth = 112.0;
-  const CGFloat connectButtonWidth = 190.0;
-  const CGFloat buttonGroupWidth = continueButtonWidth + buttonGap + connectButtonWidth;
+  const CGFloat skipButtonWidth = 150.0;
+  const CGFloat chooseProviderButtonWidth = 176.0;
+  const CGFloat buttonGroupWidth = skipButtonWidth + buttonGap + chooseProviderButtonWidth;
   const CGFloat buttonX = modalWidth - 28.0 - buttonGroupWidth;
   const CGFloat buttonY = modalHeight - 70.0;
-  NSButton* continueButton = [NSButton buttonWithTitle:@"Yes, skip"
-                                                target:self
-                                                action:@selector(confirmSkipSubscription:)];
-  continueButton.frame = NSMakeRect(buttonX, buttonY, continueButtonWidth, 42.0);
-  RadiusNuxStyleDestructiveFilledActionButton(continueButton);
-  [modal addSubview:continueButton];
+  NSButton* skipButton = [NSButton buttonWithTitle:@"Continue without AI"
+                                            target:self
+                                            action:@selector(confirmSkipSubscription:)];
+  skipButton.frame = NSMakeRect(buttonX, buttonY, skipButtonWidth, 42.0);
+  skipButton.bordered = NO;
+  skipButton.focusRingType = NSFocusRingTypeNone;
+  skipButton.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
+  skipButton.contentTintColor = HexColor(0x686C72);
+  SettingsApplyButtonTitleColor(skipButton, skipButton.contentTintColor);
+  [modal addSubview:skipButton];
 
-  NSButton* connectButton = [NSButton buttonWithTitle:@"Connect a provider"
-                                               target:self
-                                               action:@selector(dismissSkipSubscriptionConfirmation:)];
-  connectButton.frame = NSMakeRect(buttonX + continueButtonWidth + buttonGap, buttonY, connectButtonWidth, 42.0);
-  connectButton.keyEquivalent = @"\r";
-  connectButton.keyEquivalentModifierMask = 0;
-  connectButton.bordered = NO;
-  connectButton.focusRingType = NSFocusRingTypeNone;
-  connectButton.font = RadiusNuxSansFont(15.0, NSFontWeightSemibold);
-  connectButton.wantsLayer = YES;
-  connectButton.layer.cornerRadius = 8.0;
-  connectButton.layer.backgroundColor = NSColor.blackColor.CGColor;
-  connectButton.contentTintColor = NSColor.whiteColor;
-  [modal addSubview:connectButton];
+  NSButton* chooseProviderButton = [NSButton buttonWithTitle:@"Choose a provider"
+                                                      target:self
+                                                      action:@selector(dismissSkipSubscriptionConfirmation:)];
+  chooseProviderButton.frame = NSMakeRect(buttonX + skipButtonWidth + buttonGap, buttonY, chooseProviderButtonWidth, 42.0);
+  chooseProviderButton.keyEquivalent = @"\r";
+  chooseProviderButton.keyEquivalentModifierMask = 0;
+  chooseProviderButton.bordered = NO;
+  chooseProviderButton.focusRingType = NSFocusRingTypeNone;
+  chooseProviderButton.font = RadiusNuxSansFont(15.0, NSFontWeightSemibold);
+  chooseProviderButton.wantsLayer = YES;
+  chooseProviderButton.layer.cornerRadius = 8.0;
+  chooseProviderButton.layer.backgroundColor = NSColor.blackColor.CGColor;
+  chooseProviderButton.contentTintColor = NSColor.whiteColor;
+  [modal addSubview:chooseProviderButton];
 
   [self refreshBottomNavigationState];
   [NSAnimationContext
