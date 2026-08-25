@@ -864,7 +864,10 @@ import {
   type NativeNuxWindowData,
 } from '@main/features/settings/native-settings-bridge'
 import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
-import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
+import type {
+  BrowserShellAgentAuthStatus,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
@@ -2382,6 +2385,32 @@ function nativeNuxAgentAuthOptions(): NonNullable<NativeNuxWindowData['agentAuth
   return options
 }
 
+const NATIVE_NUX_HARNESS_AUTH_PROVIDERS = [
+  { agentId: 'cursor', authProvider: 'cursor' },
+  { agentId: 'codex', authProvider: 'codex-bridge' },
+  { agentId: 'claude', authProvider: 'claude-code' },
+] as const satisfies ReadonlyArray<{
+  agentId: NativeNuxHarnessAgentId
+  authProvider: 'cursor' | 'codex-bridge' | 'claude-code'
+}>
+
+function nativeNuxHasExplicitHarnessAuth(status: BrowserShellAgentAuthStatus | undefined): boolean {
+  return status?.connected === true
+    && (status.credentialType === 'oauth' || status.credentialType === 'api-key')
+}
+
+async function nativeNuxAuthenticatedHarnesses(): Promise<NativeNuxHarnessAgentId[]> {
+  try {
+    const statuses = await getAgentAuthStatuses()
+    return NATIVE_NUX_HARNESS_AUTH_PROVIDERS
+      .filter(({ authProvider }) => nativeNuxHasExplicitHarnessAuth(statuses[authProvider]))
+      .map(({ agentId }) => agentId)
+  } catch (error) {
+    console.warn('[browser-shell:nux] failed to resolve authenticated harnesses:', error)
+    return []
+  }
+}
+
 type NativeNuxContentBlockingPrefsPatch = {
   enabled?: boolean
   blockAds?: boolean
@@ -2741,6 +2770,14 @@ function nativeNuxHarnessSetupForProvider(providerId: string): NativeNuxHarnessS
   }
 }
 
+function nativeNuxHarnessAgentIdForProvider(providerId: string): NativeNuxHarnessAgentId | null {
+  const runtimeProvider = nativeNuxHarnessSetupForProvider(providerId)?.provider
+  if (runtimeProvider === 'cursor') return 'cursor'
+  if (runtimeProvider === 'codex-bridge') return 'codex'
+  if (runtimeProvider === 'claude-code') return 'claude'
+  return null
+}
+
 function nativeNuxProviderLabel(providerId: string): string {
   const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
   if (harnessSetup) return harnessSetup.label
@@ -2798,8 +2835,10 @@ function finishNativeNuxProviderConnection(providerId: string): void {
   emitAgentAuthChanged()
 
   const bridge = createMacNativeSettingsBridge()
+  const authenticatedHarness = nativeNuxHarnessAgentIdForProvider(providerId)
   const updated = bridge.updateNuxWindow({
     phase: 'privacy',
+    ...(authenticatedHarness ? { authenticatedHarnesses: [authenticatedHarness] } : {}),
     assets: nativeNuxAssets(),
   })
   if (updated) {
@@ -2822,9 +2861,11 @@ async function showNativeNuxProviderConnectionError(
     defaultId: 0,
     cancelId: 0,
   })
+  const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
   bridge.updateNuxWindow({
     phase: 'subscription',
     agentAuthOptions: nativeNuxAgentAuthOptions(),
+    authenticatedHarnesses,
     assets: nativeNuxAssets(),
   })
 }
@@ -3308,9 +3349,11 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         mode: 'nux',
         ...(discovered ? { discovered } : {}),
       })
+      const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
       bridge.updateNuxWindow({
         phase: 'subscription',
         agentAuthOptions: nativeNuxAgentAuthOptions(),
+        authenticatedHarnesses,
         assets: nativeNuxAssets(),
       })
     } finally {

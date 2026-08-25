@@ -1604,6 +1604,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, weak) RadiusNuxNavigationArrowButton* navigationForwardButton;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusNuxSubscriptionOptionButton*>* subscriptionOptionButtons;
 @property(nonatomic, copy) NSString* selectedSubscriptionProvider;
+@property(nonatomic, copy) NSString* pendingSubscriptionProvider;
 @property(nonatomic, copy) NSString* selectedApiKeyProvider;
 @property(nonatomic, copy) NSString* subscriptionDeviceCode;
 @property(nonatomic, copy) NSString* subscriptionDeviceCodeUrl;
@@ -1670,6 +1671,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (NSImage*)cachedImageForPath:(NSString*)path;
 - (NSImage*)cachedAccountAssetImage:(NSString*)fileName;
 - (NSDictionary*)agentAuthOptionsDictionary;
+- (BOOL)isSubscriptionProviderAuthenticated:(NSString*)providerId;
 - (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider;
 - (void)preloadImagePaths:(NSArray<NSString*>*)paths;
 - (void)preloadConfiguredNuxImages;
@@ -2605,6 +2607,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   return [optionsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)optionsValue : @{};
 }
 
+- (BOOL)isSubscriptionProviderAuthenticated:(NSString*)providerId {
+  NSString* normalizedProviderId = providerId ?: @"";
+  if (normalizedProviderId.length == 0) return NO;
+  NSArray* authenticatedHarnesses = NativeArray(DictionaryValue(self.configuration, @"authenticatedHarnesses"));
+  for (id value in authenticatedHarnesses) {
+    if ([value isKindOfClass:NSString.class] && [(NSString*)value isEqualToString:normalizedProviderId]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 - (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider {
   NSString* providerId = NativeString(DictionaryValue(provider, @"provider"), @"");
   NSArray* options = NativeArray(DictionaryValue([self agentAuthOptionsDictionary], providerId));
@@ -2642,6 +2656,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   id agentAuthOptionsValue = DictionaryValue(data, @"agentAuthOptions");
   if ([agentAuthOptionsValue isKindOfClass:NSDictionary.class]) {
     merged[@"agentAuthOptions"] = agentAuthOptionsValue;
+  }
+  id authenticatedHarnessesValue = DictionaryValue(data, @"authenticatedHarnesses");
+  if ([authenticatedHarnessesValue isKindOfClass:NSArray.class]) {
+    merged[@"authenticatedHarnesses"] = authenticatedHarnessesValue;
   }
   self.configuration = merged;
   [self registerDisplayFontFromAssets];
@@ -4300,9 +4318,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.subscriptionDeviceCode = code ?: @"";
   self.subscriptionDeviceCodeUrl = url ?: @"";
   self.subscriptionDeviceCodeProvider = provider ?: @"";
-  if (self.subscriptionDeviceCodeProvider.length > 0) {
-    self.selectedSubscriptionProvider = self.subscriptionDeviceCodeProvider;
-  }
 }
 
 - (void)copySubscriptionDeviceCode:(id)sender {
@@ -4485,6 +4500,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyModal = nil;
   self.apiKeyField = nil;
   self.apiKeyErrorLabel = nil;
+  self.pendingSubscriptionProvider = @"";
   [self hideSubscriptionDeviceCodeModalAnimated:NO];
 
   FlippedView* scene = [self sceneContainerForPhase:@"subscription"
@@ -4549,9 +4565,22 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     if (providerId.length > 0) [providerIds addObject:providerId];
   }
   NSString* selectedProvider = self.selectedSubscriptionProvider;
-  if (selectedProvider.length > 0 && ![providerIds containsObject:selectedProvider]) {
+  if (
+    selectedProvider.length > 0
+    && (![providerIds containsObject:selectedProvider] || ![self isSubscriptionProviderAuthenticated:selectedProvider])
+  ) {
     self.selectedSubscriptionProvider = @"";
     selectedProvider = @"";
+  }
+  if (selectedProvider.length == 0) {
+    for (NSDictionary<NSString*, NSString*>* provider in providers) {
+      NSString* providerId = provider[@"provider"] ?: @"";
+      if ([self isSubscriptionProviderAuthenticated:providerId]) {
+        self.selectedSubscriptionProvider = providerId;
+        selectedProvider = providerId;
+        break;
+      }
+    }
   }
   self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
 
@@ -5676,7 +5705,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)selectSubscriptionProviderId:(NSString*)providerId {
   NSString* normalizedProviderId = providerId ?: @"";
-  if (normalizedProviderId.length > 0 && !self.subscriptionOptionButtons[normalizedProviderId]) {
+  if (
+    normalizedProviderId.length > 0
+    && (!self.subscriptionOptionButtons[normalizedProviderId] || ![self isSubscriptionProviderAuthenticated:normalizedProviderId])
+  ) {
     normalizedProviderId = @"";
   }
 
@@ -5702,7 +5734,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([sender respondsToSelector:@selector(identifier)]) {
     provider = [(NSButton*)sender identifier] ?: @"";
   }
-  [self selectSubscriptionProviderId:provider];
+  if (provider.length == 0 || !self.subscriptionOptionButtons[provider]) return;
+  self.pendingSubscriptionProvider = provider;
   [self showAuthMethodModalForSelectedProvider];
 }
 
@@ -5983,7 +6016,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)chooseSelectedAgentAccountAuth:(id)sender {
   (void)sender;
-  NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.selectedSubscriptionProvider);
+  NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.pendingSubscriptionProvider);
   if (accountProvider.length == 0) return;
   [self setAgentAccountLoginBusy:YES];
   EmitNuxActionPayload(@{
@@ -5993,7 +6026,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)showAuthMethodModalForSelectedProvider {
-  NSString* agent = self.selectedSubscriptionProvider ?: @"";
+  NSString* agent = self.pendingSubscriptionProvider ?: @"";
   if (agent.length == 0) return;
 
   NSString* apiKeyProvider = RadiusNuxApiKeyProviderForAgent(agent);
@@ -6273,7 +6306,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)cancelApiKeyModal:(id)sender {
   (void)sender;
   if (self.agentAccountLoginBusy) {
-    NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.selectedSubscriptionProvider);
+    NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.pendingSubscriptionProvider);
     [self setAgentAccountLoginBusy:NO];
     if (accountProvider.length > 0) {
       EmitNuxActionPayload(@{
@@ -6283,6 +6316,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }
   }
   [self hideApiKeyModalAnimated:YES];
+  self.pendingSubscriptionProvider = @"";
 }
 
 - (void)submitApiKeyModal:(id)sender {
