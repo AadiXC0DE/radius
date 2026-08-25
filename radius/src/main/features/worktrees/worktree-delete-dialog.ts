@@ -22,7 +22,8 @@ interface WorktreeNativeDialogOptions {
   primaryLabel: string
   primaryKind?: 'danger' | 'primary'
   secondaryLabel?: string
-  tertiaryLabel?: string
+  secondaryHelp?: string
+  technicalDetails?: string
   cancelLabel?: string
 }
 
@@ -69,7 +70,8 @@ function worktreeDialogPayload(options: WorktreeNativeDialogOptions): WorktreeDe
     primaryLabel: options.primaryLabel,
     primaryKind: options.primaryKind ?? 'primary',
     ...(options.secondaryLabel ? { secondaryLabel: options.secondaryLabel } : {}),
-    ...(options.tertiaryLabel ? { tertiaryLabel: options.tertiaryLabel } : {}),
+    ...(options.secondaryHelp ? { secondaryHelp: options.secondaryHelp } : {}),
+    ...(options.technicalDetails ? { technicalDetails: options.technicalDetails } : {}),
     ...(options.cancelLabel ? { cancelLabel: options.cancelLabel } : {}),
     appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   }
@@ -89,10 +91,8 @@ async function showElectronFallbackDialog(
 ): Promise<WorktreeDeleteDialogDecision> {
   const hasCancel = Boolean(options.cancelLabel)
   const hasSecondary = Boolean(options.secondaryLabel)
-  const hasTertiary = Boolean(options.tertiaryLabel)
   const actions: Array<{ decision: WorktreeDeleteDialogDecision; label: string }> = [
     ...(hasCancel ? [{ decision: 'cancel' as const, label: options.cancelLabel ?? 'Cancel' }] : []),
-    ...(hasTertiary ? [{ decision: 'tertiary' as const, label: options.tertiaryLabel ?? '' }] : []),
     ...(hasSecondary ? [{ decision: 'secondary' as const, label: options.secondaryLabel ?? '' }] : []),
     { decision: 'accept', label: options.primaryLabel },
   ]
@@ -101,10 +101,13 @@ async function showElectronFallbackDialog(
     type: options.primaryKind === 'danger' ? 'warning' : 'none',
     title: options.title,
     message: options.title,
-    detail: options.detail,
+    detail: [
+      options.detail,
+      options.technicalDetails ? `Technical details:\n${options.technicalDetails}` : '',
+    ].filter(Boolean).join('\n\n'),
     buttons: actions.map((action) => action.label),
     defaultId: hasCancel ? 0 : primaryIndex,
-    cancelId: hasCancel ? 0 : primaryIndex,
+    cancelId: hasCancel ? 0 : -1,
     noLink: true,
   })
   return actions[response.response]?.decision ?? (hasCancel ? 'cancel' : 'dismiss')
@@ -275,34 +278,30 @@ export async function promptNativeWorktreeRemoteSyncRecovery(
 ): Promise<WorktreeRemoteSyncRecoveryDecision> {
   const remote = response.remote?.trim() || 'origin'
   const requestedRef = response.requestedRef?.trim() || `${remote}/HEAD`
+  const displayRef = requestedRef.startsWith(`${remote}/`) || requestedRef.startsWith('refs/')
+    ? requestedRef
+    : `${remote}/${requestedRef}`
   const localFallbackRef = response.localFallbackRef?.trim() || null
   const githubHostname = githubHttpsHostnameForRemoteSyncFailure(response)
-  const recoveryCopy = githubHostname
-    ? 'Fix GitHub Login opens a Radius terminal and starts GitHub CLI authentication. A normal browser sign-in alone does not update Git credentials.'
-    : `In Terminal, run “git fetch ${remote}” from this repository, then fix the reported authentication or network error.`
-  const fallbackCopy = localFallbackRef
-    ? `Continue Anyway uses the cached ${localFallbackRef}, which may be out of date.`
-    : null
-  const detail = [
-    `Radius could not fetch the latest ${requestedRef} from ${remote}.`,
-    `Radius uses this Mac’s existing Git credentials; no Radius GitHub connection is required. ${recoveryCopy}`,
-    fallbackCopy,
-    `Git reported: ${conciseGitError(response.error)}`,
-  ].filter(Boolean).join('\n\n')
+  const detail = githubHostname
+    ? `Radius needs GitHub access to update ${displayRef} before creating this worktree.`
+    : `Check your connection, then try updating ${displayRef} again.`
   const decision = await showWorktreeNativeDialogDecision(parent, {
-    title: `Couldn’t sync ${remote}`,
+    title: githubHostname ? 'Connect GitHub to continue' : `Couldn’t update ${displayRef}`,
     detail,
-    primaryLabel: 'Try Again',
+    technicalDetails: `Git reported: ${conciseGitError(response.error)}`,
+    primaryLabel: githubHostname ? 'Connect GitHub' : 'Try Again',
     primaryKind: 'primary',
-    ...(localFallbackRef ? { secondaryLabel: 'Continue Anyway' } : {}),
-    ...(githubHostname ? { tertiaryLabel: 'Fix GitHub Login' } : {}),
-    cancelLabel: 'Cancel',
+    ...(localFallbackRef ? {
+      secondaryLabel: 'Use Cached Branch',
+      secondaryHelp: `${localFallbackRef} may be out of date and may not include newer changes from GitHub.`,
+    } : {}),
   })
-  if (decision === 'accept') return { action: 'retry' }
-  if (decision === 'secondary') return { action: 'continue' }
-  if (decision === 'tertiary' && githubHostname) {
+  if (decision === 'accept' && githubHostname) {
     return { action: 'github-login', hostname: githubHostname }
   }
+  if (decision === 'accept') return { action: 'retry' }
+  if (decision === 'secondary') return { action: 'continue' }
   return { action: 'cancel' }
 }
 

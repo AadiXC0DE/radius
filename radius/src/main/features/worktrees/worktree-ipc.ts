@@ -1,7 +1,9 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 import { randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
+import { readFile, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 
 import { radiusAutomationEnvironment } from '@main/features/automation/automation-server'
 import { radiusCliTerminalEnvironment } from '@main/features/cli/radius-cli-paths'
@@ -51,12 +53,41 @@ interface WorktreeHandlerOptions {
   openUrlInTab?: (window: BrowserWindow, request: OpenUrlInTabRequest) => void
 }
 
+type GitHubLoginTerminalResult =
+  | { success: true; markerPath: string; terminalId: string }
+  | { success: false; error: string }
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function waitForGitHubLogin(result: Extract<GitHubLoginTerminalResult, { success: true }>): Promise<boolean> {
+  const deadline = Date.now() + 15 * 60 * 1_000
+  try {
+    while (Date.now() < deadline) {
+      try {
+        return (await readFile(result.markerPath, 'utf8')).trim() === '0'
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false
+      }
+
+      const terminal = browserShellTerminalService.list()
+        .find((snapshot) => snapshot.id === result.terminalId)
+      if (!terminal || terminal.state === 'exited' || terminal.state === 'failed') return false
+      await delay(250)
+    }
+    return false
+  } finally {
+    await unlink(result.markerPath).catch(() => undefined)
+  }
+}
+
 function openGitHubLoginTerminal(
   parent: BrowserWindow | undefined,
   request: BrowserShellCreateWorktreeRequest,
   hostname: string,
   options: WorktreeHandlerOptions,
-): { success: true } | { success: false; error: string } {
+): GitHubLoginTerminalResult {
   if (!parent || parent.isDestroyed() || !options.openUrlInTab) {
     return { success: false, error: 'Radius could not open the GitHub login terminal.' }
   }
@@ -65,6 +96,7 @@ function openGitHubLoginTerminal(
   const scopeId = `worktree-github-login-${id}`
   const conversationId = scopeId
   const terminalInstanceId = 'github-login'
+  const markerPath = join(tmpdir(), `radius-github-auth-${id}.status`)
   const started = browserShellTerminalService.start({
     scopeId,
     conversationId,
@@ -80,15 +112,17 @@ function openGitHubLoginTerminal(
   if (!started.success) return started
 
   const command = [
+    '__radius_git_auth_status=127',
     'if command -v gh >/dev/null 2>&1; then',
     `  gh auth login --hostname ${hostname} --git-protocol https --web && gh auth setup-git --hostname ${hostname}`,
     '  __radius_git_auth_status=$?',
-    '  if [ "$__radius_git_auth_status" -eq 0 ]; then printf "\\nGitHub authentication is ready. Return to Radius and create the worktree again.\\n"; fi',
-    '  unset __radius_git_auth_status',
     'else',
     '  printf "\\nGitHub CLI is not installed. Opening installation instructions.\\n"',
     '  radius tab open https://cli.github.com/',
     'fi',
+    `printf '%s' "$__radius_git_auth_status" > '${markerPath}'`,
+    'if [ "$__radius_git_auth_status" -eq 0 ]; then printf "\\nGitHub is connected. Radius is creating your worktree…\\n"; fi',
+    'unset __radius_git_auth_status',
   ].join('\n')
   const written = browserShellTerminalService.write({
     terminalId: started.snapshot.id,
@@ -106,7 +140,7 @@ function openGitHubLoginTerminal(
       projectLabel: basename(request.sourceProjectPath),
     }),
   })
-  return { success: true }
+  return { success: true, markerPath, terminalId: started.snapshot.id }
 }
 
 async function createWorktreeWithRemoteSyncRecovery(
@@ -125,11 +159,11 @@ async function createWorktreeWithRemoteSyncRecovery(
       if (!opened.success) {
         return { success: false, error: opened.error, errorType: 'git-command-failed' }
       }
-      return {
-        success: false,
-        error: 'GitHub authentication opened in a Radius terminal.',
-        errorType: 'cancelled',
+      if (!await waitForGitHubLogin(opened)) {
+        return { success: false, error: 'GitHub connection was not completed.', errorType: 'cancelled' }
       }
+      response = await createRadiusWorktree(request)
+      continue
     }
     response = await createRadiusWorktree(request, {
       allowStaleRemote: recovery.action === 'continue',

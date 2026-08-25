@@ -724,11 +724,19 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, weak) NSTextField* inputField;
 @property(nonatomic, weak) NSTextField* validationLabel;
 @property(nonatomic, weak) NSButton* primaryButton;
+@property(nonatomic, weak) NSButton* technicalDetailsButton;
+@property(nonatomic, weak) NSScrollView* technicalDetailsScrollView;
+@property(nonatomic, weak) NSView* dialogCard;
+@property(nonatomic, strong) NSArray<NSButton*>* actionButtons;
 @property(nonatomic, assign) BOOL resolved;
 @property(nonatomic, assign) BOOL dark;
 @property(nonatomic, assign) BOOL hasCancel;
 @property(nonatomic, assign) BOOL hasSecondary;
-@property(nonatomic, assign) BOOL hasTertiary;
+@property(nonatomic, assign) BOOL technicalDetailsExpanded;
+@property(nonatomic, assign) CGFloat collapsedActionY;
+@property(nonatomic, assign) CGFloat expandedActionY;
+@property(nonatomic, assign) CGFloat collapsedCardHeight;
+@property(nonatomic, assign) CGFloat expandedCardHeight;
 @property(nonatomic, assign) BOOL requiresInput;
 @property(nonatomic, assign) BOOL allowsEmptyInput;
 @property(nonatomic, assign) BOOL returnsJson;
@@ -748,7 +756,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)setPrimaryButtonEnabledForInput:(BOOL)enabled;
 - (void)primaryClicked:(id)sender;
 - (void)secondaryClicked:(id)sender;
-- (void)tertiaryClicked:(id)sender;
+- (void)technicalDetailsClicked:(id)sender;
 - (void)cancelClicked:(id)sender;
 - (void)closeClicked:(id)sender;
 - (void)parentFrameChanged;
@@ -941,8 +949,33 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   [self resolveWithDecision:@"secondary" value:nil];
 }
 
-- (void)tertiaryClicked:(id)sender {
-  [self resolveWithDecision:@"tertiary" value:nil];
+- (void)technicalDetailsClicked:(id)sender {
+  (void)sender;
+  if (!self.dialogCard || !self.technicalDetailsButton ||
+      !self.technicalDetailsScrollView) {
+    return;
+  }
+  self.technicalDetailsExpanded = !self.technicalDetailsExpanded;
+  self.technicalDetailsScrollView.hidden = !self.technicalDetailsExpanded;
+  self.technicalDetailsButton.attributedTitle = ButtonTitleWithSize(
+    self.technicalDetailsExpanded ? @"⌄  Technical details"
+                                  : @"›  Technical details",
+    DetailColor(self.dark), 12.0, NSFontWeightMedium);
+
+  CGFloat actionY = self.technicalDetailsExpanded
+                      ? self.expandedActionY
+                      : self.collapsedActionY;
+  for (NSButton* button in self.actionButtons) {
+    NSRect frame = button.frame;
+    frame.origin.y = actionY;
+    button.frame = frame;
+  }
+  NSRect cardFrame = self.dialogCard.frame;
+  cardFrame.size.height = self.technicalDetailsExpanded
+                            ? self.expandedCardHeight
+                            : self.collapsedCardHeight;
+  self.dialogCard.frame = cardFrame;
+  [self.overlayView centerCard];
 }
 
 - (void)cancelClicked:(id)sender {
@@ -1472,15 +1505,17 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     StringFromPayload(payload, @"primaryLabel", @"Delete");
   NSString* secondaryLabel =
     StringFromPayload(payload, @"secondaryLabel", @"");
-  NSString* tertiaryLabel =
-    StringFromPayload(payload, @"tertiaryLabel", @"");
+  NSString* secondaryHelp =
+    StringFromPayload(payload, @"secondaryHelp", @"");
+  NSString* technicalDetails =
+    StringFromPayload(payload, @"technicalDetails", @"");
   NSString* cancelLabel = StringFromPayload(payload, @"cancelLabel", @"");
   NSString* defaultValue = StringFromPayload(payload, @"defaultValue", @"");
   NSString* placeholder = StringFromPayload(payload, @"placeholder", @"Worktree name");
   BOOL requiresInput = [dialogKind isEqualToString:@"input"];
   session.hasCancel = cancelLabel.length > 0;
   session.hasSecondary = secondaryLabel.length > 0;
-  session.hasTertiary = tertiaryLabel.length > 0;
+  BOOL hasTechnicalDetails = technicalDetails.length > 0;
   session.requiresInput = requiresInput;
   session.allowsEmptyInput =
     requiresInput && BoolFromPayload(payload, @"allowEmptyValue", NO);
@@ -1490,9 +1525,9 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     StringFromPayload(payload, @"validationMessage",
       @"Worktree name is required.");
 
-  const CGFloat cardWidth = session.hasTertiary ? 560.0
-                                                : session.hasSecondary ? 500.0
-                                                                       : 420.0;
+  const CGFloat cardWidth = session.hasSecondary || hasTechnicalDetails
+                              ? 500.0
+                              : 420.0;
   const CGFloat padding = 20.0;
   const CGFloat closeSize = 28.0;
   const CGFloat inputHeight = 40.0;
@@ -1510,22 +1545,41 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   CGFloat detailHeight =
     detail.length == 0
       ? 0.0
-      : MAX(36.0, MIN(session.hasTertiary ? 220.0
-                                         : session.hasSecondary ? 190.0 : 96.0,
+      : MAX(36.0, MIN(hasTechnicalDetails ? 96.0 : 190.0,
                       measuredDetailHeight));
   CGFloat contentBottom = detailY + detailHeight;
   CGFloat inputY = contentBottom + 14.0;
   const CGFloat validationHeight = 12.0;
   const CGFloat validationGap = 6.0;
   CGFloat validationY = inputY + inputHeight + 2.0;
-  CGFloat buttonY = requiresInput ? validationY + validationHeight + validationGap
-                                  : contentBottom + 16.0;
-  CGFloat cardHeight = buttonY + 32.0 + padding;
+  const CGFloat technicalDetailsToggleHeight = 22.0;
+  CGFloat technicalDetailsToggleY = contentBottom + 8.0;
+  NSFont* technicalDetailsFont =
+    [NSFont monospacedSystemFontOfSize:11.0 weight:NSFontWeightRegular];
+  CGFloat measuredTechnicalDetailsHeight =
+    TextHeight(technicalDetails, technicalDetailsFont, contentWidth - 20.0) + 16.0;
+  CGFloat technicalDetailsHeight = hasTechnicalDetails
+                                     ? MAX(52.0, MIN(124.0,
+                                         measuredTechnicalDetailsHeight))
+                                     : 0.0;
+  CGFloat collapsedActionY = requiresInput
+                               ? validationY + validationHeight + validationGap
+                               : hasTechnicalDetails
+                                 ? technicalDetailsToggleY +
+                                   technicalDetailsToggleHeight + 12.0
+                                 : contentBottom + 16.0;
+  CGFloat technicalDetailsY = technicalDetailsToggleY +
+    technicalDetailsToggleHeight + 8.0;
+  CGFloat expandedActionY = hasTechnicalDetails
+                              ? technicalDetailsY + technicalDetailsHeight + 16.0
+                              : collapsedActionY;
+  CGFloat cardHeight = collapsedActionY + 32.0 + padding;
 
   BSWorktreeDialogCardView* card =
     [[BSWorktreeDialogCardView alloc]
       initWithFrame:NSMakeRect(0, 0, cardWidth, cardHeight)];
   card.session = session;
+  session.dialogCard = card;
   card.wantsLayer = YES;
   card.layer.backgroundColor = CardBackground(dark).CGColor;
   card.layer.cornerRadius = 16.0;
@@ -1549,6 +1603,61 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
       Label(detail, detailFont, DetailColor(dark), YES);
     detailLabel.frame = NSMakeRect(padding, detailY, contentWidth, detailHeight);
     [card addSubview:detailLabel];
+  }
+
+  if (hasTechnicalDetails) {
+    NSButton* technicalDetailsButton =
+      [[NSButton alloc] initWithFrame:NSMakeRect(
+        padding - 3.0, technicalDetailsToggleY, 180.0,
+        technicalDetailsToggleHeight)];
+    technicalDetailsButton.bordered = NO;
+    technicalDetailsButton.focusRingType = NSFocusRingTypeNone;
+    technicalDetailsButton.alignment = NSTextAlignmentLeft;
+    [technicalDetailsButton setButtonType:NSButtonTypeMomentaryChange];
+    technicalDetailsButton.attributedTitle = ButtonTitleWithSize(
+      @"›  Technical details", DetailColor(dark), 12.0, NSFontWeightMedium);
+    technicalDetailsButton.target = session;
+    technicalDetailsButton.action = @selector(technicalDetailsClicked:);
+    [card addSubview:technicalDetailsButton];
+    session.technicalDetailsButton = technicalDetailsButton;
+
+    NSScrollView* technicalDetailsScrollView =
+      [[NSScrollView alloc] initWithFrame:NSMakeRect(
+        padding, technicalDetailsY, contentWidth, technicalDetailsHeight)];
+    technicalDetailsScrollView.borderType = NSNoBorder;
+    technicalDetailsScrollView.drawsBackground = YES;
+    technicalDetailsScrollView.backgroundColor = dark
+      ? [NSColor.whiteColor colorWithAlphaComponent:0.05]
+      : ColorRGB(31, 35, 40, 0.04);
+    technicalDetailsScrollView.hasVerticalScroller =
+      measuredTechnicalDetailsHeight > technicalDetailsHeight;
+    technicalDetailsScrollView.autohidesScrollers = YES;
+    technicalDetailsScrollView.wantsLayer = YES;
+    technicalDetailsScrollView.layer.cornerRadius = 8.0;
+    technicalDetailsScrollView.layer.masksToBounds = YES;
+
+    NSTextField* technicalDetailsLabel = Label(
+      technicalDetails, technicalDetailsFont, DetailColor(dark), YES);
+    technicalDetailsLabel.selectable = YES;
+    technicalDetailsLabel.frame = NSMakeRect(
+      10.0, 8.0, contentWidth - 20.0,
+      MAX(technicalDetailsHeight - 16.0,
+          measuredTechnicalDetailsHeight - 16.0));
+    BSWorktreeDeleteFlippedView* technicalDetailsDocument =
+      [[BSWorktreeDeleteFlippedView alloc] initWithFrame:NSMakeRect(
+        0.0, 0.0, contentWidth,
+        MAX(technicalDetailsHeight,
+            measuredTechnicalDetailsHeight))];
+    [technicalDetailsDocument addSubview:technicalDetailsLabel];
+    technicalDetailsScrollView.documentView = technicalDetailsDocument;
+    technicalDetailsScrollView.hidden = YES;
+    [card addSubview:technicalDetailsScrollView];
+    session.technicalDetailsScrollView = technicalDetailsScrollView;
+    session.technicalDetailsExpanded = NO;
+    session.collapsedActionY = collapsedActionY;
+    session.expandedActionY = expandedActionY;
+    session.collapsedCardHeight = cardHeight;
+    session.expandedCardHeight = expandedActionY + 32.0 + padding;
   }
 
   if (requiresInput) {
@@ -1618,14 +1727,6 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                                             .width) +
                                           32.0))
                             : 0.0;
-  CGFloat tertiaryWidth = session.hasTertiary
-                           ? MIN(160.0, MAX(110.0, ceil([tertiaryLabel sizeWithAttributes:@{
-                               NSFontAttributeName :
-                                 [NSFont systemFontOfSize:13]
-                             }]
-                                           .width) +
-                                         32.0))
-                           : 0.0;
   CGFloat cancelWidth = session.hasCancel
                           ? MIN(96.0, MAX(76.0, ceil([cancelLabel sizeWithAttributes:@{
                               NSFontAttributeName :
@@ -1635,43 +1736,38 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                                         32.0))
                           : 0.0;
   const NSInteger secondaryButtonCount = session.hasSecondary ? 1 : 0;
-  const NSInteger tertiaryButtonCount = session.hasTertiary ? 1 : 0;
   const NSInteger cancelButtonCount = session.hasCancel ? 1 : 0;
   const CGFloat gap = 12.0;
-  CGFloat actionWidth = primaryWidth + secondaryWidth + tertiaryWidth +
-    cancelWidth + gap * (secondaryButtonCount + tertiaryButtonCount +
-                          cancelButtonCount);
+  CGFloat actionWidth = primaryWidth + secondaryWidth + cancelWidth +
+    gap * (secondaryButtonCount + cancelButtonCount);
   CGFloat nextButtonX = cardWidth - padding - actionWidth;
+  NSMutableArray<NSButton*>* actionButtons = [[NSMutableArray alloc] init];
 
   if (session.hasCancel) {
-    [card addSubview:StyledButton(
-                       cancelLabel, session, @selector(cancelClicked:),
-                       NSMakeRect(nextButtonX, buttonY, cancelWidth, 32.0),
-                       SecondaryButtonBackground(dark),
-                       SecondaryButtonText(dark), BorderColor(dark))];
+    NSButton* cancelButton = StyledButton(
+      cancelLabel, session, @selector(cancelClicked:),
+      NSMakeRect(nextButtonX, collapsedActionY, cancelWidth, 32.0),
+      SecondaryButtonBackground(dark), SecondaryButtonText(dark),
+      BorderColor(dark));
+    [card addSubview:cancelButton];
+    [actionButtons addObject:cancelButton];
     nextButtonX += cancelWidth + gap;
   }
 
-  if (session.hasTertiary) {
-    [card addSubview:StyledButton(
-                       tertiaryLabel, session, @selector(tertiaryClicked:),
-                       NSMakeRect(nextButtonX, buttonY, tertiaryWidth, 32.0),
-                       SecondaryButtonBackground(dark),
-                       SecondaryButtonText(dark), BorderColor(dark))];
-    nextButtonX += tertiaryWidth + gap;
-  }
-
   if (session.hasSecondary) {
-    [card addSubview:StyledButton(
-                       secondaryLabel, session, @selector(secondaryClicked:),
-                       NSMakeRect(nextButtonX, buttonY, secondaryWidth, 32.0),
-                       SecondaryButtonBackground(dark),
-                       SecondaryButtonText(dark), BorderColor(dark))];
+    NSButton* secondaryButton = StyledButton(
+      secondaryLabel, session, @selector(secondaryClicked:),
+      NSMakeRect(nextButtonX, collapsedActionY, secondaryWidth, 32.0),
+      SecondaryButtonBackground(dark), SecondaryButtonText(dark),
+      BorderColor(dark));
+    if (secondaryHelp.length > 0) secondaryButton.toolTip = secondaryHelp;
+    [card addSubview:secondaryButton];
+    [actionButtons addObject:secondaryButton];
   }
 
   NSButton* primaryButton =
     StyledButton(primaryLabel, session, @selector(primaryClicked:),
-      NSMakeRect(cardWidth - padding - primaryWidth, buttonY,
+      NSMakeRect(cardWidth - padding - primaryWidth, collapsedActionY,
         primaryWidth, 32.0),
       danger ? DangerButtonBackground() : PrimaryButtonBackground(dark),
       danger ? NSColor.whiteColor : PrimaryButtonText(dark), nil,
@@ -1683,6 +1779,8 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
         TrimmedString(defaultValue ?: @"").length > 0];
   }
   [card addSubview:primaryButton];
+  [actionButtons addObject:primaryButton];
+  session.actionButtons = actionButtons;
 
   return card;
 }
