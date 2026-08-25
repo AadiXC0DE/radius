@@ -8,6 +8,7 @@ import {
   type RadiusAutomationRendererResponse,
 } from '@sandbox-technologies/radius-cli/protocol'
 import { createPendingTabTearOutCache } from './pending-tab-tearout-cache'
+import { createPendingOpenUrlQueue } from './pending-open-url-queue'
 import type {
   BeginTearOutPreviewLiftRequest,
   BeginTearOutPreviewRequest,
@@ -842,6 +843,15 @@ let initialTabSessionSnapshot = readInitialTabSessionArgument()
 function contentFetchResponseChannel(requestId: string): string {
   return `${CONTENT_FETCH_EXTRACT_CHANNEL}:reply:${requestId}`
 }
+
+const pendingOpenUrlQueue = createPendingOpenUrlQueue()
+
+ipcRenderer.on(
+  OPEN_URL_IN_TAB_EVENT,
+  (_event: IpcRendererEvent, request: OpenUrlInTabRequest) => {
+    pendingOpenUrlQueue.receive(request)
+  },
+)
 
 const openChatFromHistoryCallbacks = new Set<(request: ChatConversationOpenFromHistoryRequest) => void>()
 const pendingOpenChatFromHistoryRequests: ChatConversationOpenFromHistoryRequest[] = []
@@ -2598,15 +2608,7 @@ export const browserShell = {
     }
   },
 
-  onOpenUrlInTab: (callback: (request: OpenUrlInTabRequest) => void) => {
-    const handler = (_event: IpcRendererEvent, payload: OpenUrlInTabRequest) => {
-      callback(payload)
-    }
-    ipcRenderer.on(OPEN_URL_IN_TAB_EVENT, handler)
-    return () => {
-      ipcRenderer.removeListener(OPEN_URL_IN_TAB_EVENT, handler)
-    }
-  },
+  onOpenUrlInTab: pendingOpenUrlQueue.subscribe,
 
   isTestBridgeEnabled: process.env.BSHELL_TEST_BRIDGE === '1',
   isAgentHarnessEnabled: process.env.INSPECTOR_AGENT_HARNESS === '1',

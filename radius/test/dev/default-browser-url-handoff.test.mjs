@@ -12,6 +12,7 @@ function readSource(relativePath) {
 test('default-browser URL handoff opens incoming http URLs as Radius tabs', () => {
   const mainSource = readSource('src/main/index.ts')
   const defaultBrowserSource = readSource('src/main/features/default-browser/default-browser.ts')
+  const preloadSource = readSource('src/preload/lib/browser-shell.ts')
 
   assert.match(
     mainSource,
@@ -39,13 +40,23 @@ test('default-browser URL handoff opens incoming http URLs as Radius tabs', () =
     'incoming default-browser URLs should route through the tab-opening bridge',
   )
 
-  const restoreIndex = mainSource.indexOf('await restoreInitialBrowserWindows()')
+  const restoreIndex = mainSource.indexOf('await restoreStartupNuxOrInitialBrowserWindows(hasStoredProfilesBeforeBootstrap)')
   const readyIndex = mainSource.indexOf('markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })')
-  assert.ok(restoreIndex >= 0, 'initial window restore should still exist')
+  assert.ok(restoreIndex >= 0, 'startup window restore should still exist')
   assert.ok(readyIndex > restoreIndex, 'default-browser URLs should wait until initial windows are restored')
   assert.match(
     defaultBrowserSource,
     /flushPendingDefaultBrowserUrls\(handlers\)/,
     'queued default-browser URLs should flush only after routing is ready',
+  )
+  assert.match(
+    preloadSource,
+    /ipcRenderer\.on\(\s*OPEN_URL_IN_TAB_EVENT,[\s\S]*pendingOpenUrlQueue\.receive\(request\)/,
+    'preload should capture cold-launch URL requests before React subscribes',
+  )
+  assert.match(
+    preloadSource,
+    /onOpenUrlInTab:\s*pendingOpenUrlQueue\.subscribe/,
+    'the renderer subscription should drain the durable preload queue',
   )
 })
