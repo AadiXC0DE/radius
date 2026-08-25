@@ -728,6 +728,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, assign) BOOL dark;
 @property(nonatomic, assign) BOOL hasCancel;
 @property(nonatomic, assign) BOOL hasSecondary;
+@property(nonatomic, assign) BOOL hasTertiary;
 @property(nonatomic, assign) BOOL requiresInput;
 @property(nonatomic, assign) BOOL allowsEmptyInput;
 @property(nonatomic, assign) BOOL returnsJson;
@@ -747,6 +748,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)setPrimaryButtonEnabledForInput:(BOOL)enabled;
 - (void)primaryClicked:(id)sender;
 - (void)secondaryClicked:(id)sender;
+- (void)tertiaryClicked:(id)sender;
 - (void)cancelClicked:(id)sender;
 - (void)closeClicked:(id)sender;
 - (void)parentFrameChanged;
@@ -937,6 +939,10 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)secondaryClicked:(id)sender {
   [self resolveWithDecision:@"secondary" value:nil];
+}
+
+- (void)tertiaryClicked:(id)sender {
+  [self resolveWithDecision:@"tertiary" value:nil];
 }
 
 - (void)cancelClicked:(id)sender {
@@ -1466,12 +1472,15 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     StringFromPayload(payload, @"primaryLabel", @"Delete");
   NSString* secondaryLabel =
     StringFromPayload(payload, @"secondaryLabel", @"");
+  NSString* tertiaryLabel =
+    StringFromPayload(payload, @"tertiaryLabel", @"");
   NSString* cancelLabel = StringFromPayload(payload, @"cancelLabel", @"");
   NSString* defaultValue = StringFromPayload(payload, @"defaultValue", @"");
   NSString* placeholder = StringFromPayload(payload, @"placeholder", @"Worktree name");
   BOOL requiresInput = [dialogKind isEqualToString:@"input"];
   session.hasCancel = cancelLabel.length > 0;
   session.hasSecondary = secondaryLabel.length > 0;
+  session.hasTertiary = tertiaryLabel.length > 0;
   session.requiresInput = requiresInput;
   session.allowsEmptyInput =
     requiresInput && BoolFromPayload(payload, @"allowEmptyValue", NO);
@@ -1481,7 +1490,9 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     StringFromPayload(payload, @"validationMessage",
       @"Worktree name is required.");
 
-  const CGFloat cardWidth = session.hasSecondary ? 500.0 : 420.0;
+  const CGFloat cardWidth = session.hasTertiary ? 560.0
+                                                : session.hasSecondary ? 500.0
+                                                                       : 420.0;
   const CGFloat padding = 20.0;
   const CGFloat closeSize = 28.0;
   const CGFloat inputHeight = 40.0;
@@ -1499,7 +1510,8 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   CGFloat detailHeight =
     detail.length == 0
       ? 0.0
-      : MAX(36.0, MIN(session.hasSecondary ? 148.0 : 74.0,
+      : MAX(36.0, MIN(session.hasTertiary ? 220.0
+                                         : session.hasSecondary ? 190.0 : 96.0,
                       measuredDetailHeight));
   CGFloat contentBottom = detailY + detailHeight;
   CGFloat inputY = contentBottom + 14.0;
@@ -1606,6 +1618,14 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                                             .width) +
                                           32.0))
                             : 0.0;
+  CGFloat tertiaryWidth = session.hasTertiary
+                           ? MIN(160.0, MAX(110.0, ceil([tertiaryLabel sizeWithAttributes:@{
+                               NSFontAttributeName :
+                                 [NSFont systemFontOfSize:13]
+                             }]
+                                           .width) +
+                                         32.0))
+                           : 0.0;
   CGFloat cancelWidth = session.hasCancel
                           ? MIN(96.0, MAX(76.0, ceil([cancelLabel sizeWithAttributes:@{
                               NSFontAttributeName :
@@ -1615,10 +1635,12 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                                         32.0))
                           : 0.0;
   const NSInteger secondaryButtonCount = session.hasSecondary ? 1 : 0;
+  const NSInteger tertiaryButtonCount = session.hasTertiary ? 1 : 0;
   const NSInteger cancelButtonCount = session.hasCancel ? 1 : 0;
   const CGFloat gap = 12.0;
-  CGFloat actionWidth = primaryWidth + secondaryWidth + cancelWidth +
-    gap * (secondaryButtonCount + cancelButtonCount);
+  CGFloat actionWidth = primaryWidth + secondaryWidth + tertiaryWidth +
+    cancelWidth + gap * (secondaryButtonCount + tertiaryButtonCount +
+                          cancelButtonCount);
   CGFloat nextButtonX = cardWidth - padding - actionWidth;
 
   if (session.hasCancel) {
@@ -1628,6 +1650,15 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                        SecondaryButtonBackground(dark),
                        SecondaryButtonText(dark), BorderColor(dark))];
     nextButtonX += cancelWidth + gap;
+  }
+
+  if (session.hasTertiary) {
+    [card addSubview:StyledButton(
+                       tertiaryLabel, session, @selector(tertiaryClicked:),
+                       NSMakeRect(nextButtonX, buttonY, tertiaryWidth, 32.0),
+                       SecondaryButtonBackground(dark),
+                       SecondaryButtonText(dark), BorderColor(dark))];
+    nextButtonX += tertiaryWidth + gap;
   }
 
   if (session.hasSecondary) {

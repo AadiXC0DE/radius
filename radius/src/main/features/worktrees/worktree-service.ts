@@ -1097,6 +1097,7 @@ export async function createRadiusWorktree(
   } catch (error) {
     const remote = projectSettings.git.remote.trim() || 'origin'
     let localFallbackRef: string | null = null
+    let remoteHttpsHostname: string | null = null
     try {
       const candidate = await resolveLocallyAvailableStartingRef(
         gitRoot,
@@ -1107,11 +1108,21 @@ export async function createRadiusWorktree(
     } catch {
       // The original remote-sync error remains the useful failure to report.
     }
+    try {
+      const { stdout } = await git(gitRoot, ['remote', 'get-url', remote])
+      const remoteUrl = new URL(stdout.trim())
+      remoteHttpsHostname = remoteUrl.protocol === 'https:'
+        ? remoteUrl.hostname.toLowerCase()
+        : null
+    } catch {
+      // A missing or invalid remote is already described by the sync failure.
+    }
     return {
       success: false,
       error: getErrorMessage(error),
       errorType: 'remote-sync-failed',
       remote,
+      remoteHttpsHostname,
       requestedRef: projectSettings.git.baseRef.trim() || null,
       localFallbackRef,
     }

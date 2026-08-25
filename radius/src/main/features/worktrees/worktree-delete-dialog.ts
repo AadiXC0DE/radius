@@ -22,8 +22,13 @@ interface WorktreeNativeDialogOptions {
   primaryLabel: string
   primaryKind?: 'danger' | 'primary'
   secondaryLabel?: string
+  tertiaryLabel?: string
   cancelLabel?: string
 }
+
+export type WorktreeRemoteSyncRecoveryDecision =
+  | { action: 'retry' | 'continue' | 'cancel' }
+  | { action: 'github-login'; hostname: string }
 
 interface WorktreeNativeInputDialogOptions extends WorktreeNativeDialogOptions {
   defaultValue: string
@@ -64,6 +69,7 @@ function worktreeDialogPayload(options: WorktreeNativeDialogOptions): WorktreeDe
     primaryLabel: options.primaryLabel,
     primaryKind: options.primaryKind ?? 'primary',
     ...(options.secondaryLabel ? { secondaryLabel: options.secondaryLabel } : {}),
+    ...(options.tertiaryLabel ? { tertiaryLabel: options.tertiaryLabel } : {}),
     ...(options.cancelLabel ? { cancelLabel: options.cancelLabel } : {}),
     appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   }
@@ -83,25 +89,25 @@ async function showElectronFallbackDialog(
 ): Promise<WorktreeDeleteDialogDecision> {
   const hasCancel = Boolean(options.cancelLabel)
   const hasSecondary = Boolean(options.secondaryLabel)
-  const buttons = [
-    ...(hasCancel ? [options.cancelLabel ?? 'Cancel'] : []),
-    ...(hasSecondary ? [options.secondaryLabel ?? ''] : []),
-    options.primaryLabel,
+  const hasTertiary = Boolean(options.tertiaryLabel)
+  const actions: Array<{ decision: WorktreeDeleteDialogDecision; label: string }> = [
+    ...(hasCancel ? [{ decision: 'cancel' as const, label: options.cancelLabel ?? 'Cancel' }] : []),
+    ...(hasTertiary ? [{ decision: 'tertiary' as const, label: options.tertiaryLabel ?? '' }] : []),
+    ...(hasSecondary ? [{ decision: 'secondary' as const, label: options.secondaryLabel ?? '' }] : []),
+    { decision: 'accept', label: options.primaryLabel },
   ]
-  const primaryIndex = buttons.length - 1
+  const primaryIndex = actions.length - 1
   const response = await dialog.showMessageBox(parent, {
     type: options.primaryKind === 'danger' ? 'warning' : 'none',
     title: options.title,
     message: options.title,
     detail: options.detail,
-    buttons,
+    buttons: actions.map((action) => action.label),
     defaultId: hasCancel ? 0 : primaryIndex,
     cancelId: hasCancel ? 0 : primaryIndex,
     noLink: true,
   })
-  if (response.response === primaryIndex) return 'accept'
-  if (hasSecondary && response.response === (hasCancel ? 1 : 0)) return 'secondary'
-  return hasCancel ? 'cancel' : 'dismiss'
+  return actions[response.response]?.decision ?? (hasCancel ? 'cancel' : 'dismiss')
 }
 
 async function showElectronFallbackUnavailableDialog(
@@ -243,32 +249,61 @@ function conciseGitError(error: string): string {
     ?? 'Git could not reach the configured remote.'
 }
 
+function githubHttpsHostnameForRemoteSyncFailure(
+  response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
+): string | null {
+  const hostname = response.remoteHttpsHostname?.trim().toLowerCase()
+  if (!hostname) return null
+  const isGitHub = hostname === 'github.com' || hostname.endsWith('.github.com') || hostname.endsWith('.ghe.com')
+  if (!isGitHub) return null
+  const error = response.error.toLowerCase()
+  const authenticationFailure = [
+    'authentication failed',
+    'could not read username',
+    'invalid username',
+    'invalid token',
+    'password authentication',
+    'repository not found',
+    'http basic: access denied',
+  ].some((message) => error.includes(message)) || /\b(?:401|403)\b/.test(error)
+  return authenticationFailure ? hostname : null
+}
+
 export async function promptNativeWorktreeRemoteSyncRecovery(
   parent: BrowserWindow | undefined,
   response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
-): Promise<'retry' | 'continue' | 'cancel'> {
+): Promise<WorktreeRemoteSyncRecoveryDecision> {
   const remote = response.remote?.trim() || 'origin'
   const requestedRef = response.requestedRef?.trim() || `${remote}/HEAD`
   const localFallbackRef = response.localFallbackRef?.trim() || null
+  const githubHostname = githubHttpsHostnameForRemoteSyncFailure(response)
+  const recoveryCopy = githubHostname
+    ? 'Fix GitHub Login opens a Radius terminal and starts GitHub CLI authentication. A normal browser sign-in alone does not update Git credentials.'
+    : `In Terminal, run “git fetch ${remote}” from this repository, then fix the reported authentication or network error.`
   const fallbackCopy = localFallbackRef
-    ? ` Continue Anyway uses the last local copy (${localFallbackRef}), which may be out of date.`
-    : ''
+    ? `Continue Anyway uses the cached ${localFallbackRef}, which may be out of date.`
+    : null
   const detail = [
     `Radius could not fetch the latest ${requestedRef} from ${remote}.`,
-    `Radius uses this Mac’s existing Git credentials; no Radius GitHub connection is required. In Terminal, run “git fetch ${remote}” from this repository, fix any authentication or network error, then choose Try Again.${fallbackCopy}`,
+    `Radius uses this Mac’s existing Git credentials; no Radius GitHub connection is required. ${recoveryCopy}`,
+    fallbackCopy,
     `Git reported: ${conciseGitError(response.error)}`,
-  ].join('\n\n')
+  ].filter(Boolean).join('\n\n')
   const decision = await showWorktreeNativeDialogDecision(parent, {
     title: `Couldn’t sync ${remote}`,
     detail,
     primaryLabel: 'Try Again',
     primaryKind: 'primary',
     ...(localFallbackRef ? { secondaryLabel: 'Continue Anyway' } : {}),
+    ...(githubHostname ? { tertiaryLabel: 'Fix GitHub Login' } : {}),
     cancelLabel: 'Cancel',
   })
-  if (decision === 'accept') return 'retry'
-  if (decision === 'secondary') return 'continue'
-  return 'cancel'
+  if (decision === 'accept') return { action: 'retry' }
+  if (decision === 'secondary') return { action: 'continue' }
+  if (decision === 'tertiary' && githubHostname) {
+    return { action: 'github-login', hostname: githubHostname }
+  }
+  return { action: 'cancel' }
 }
 
 export async function showNativeWorktreeDeleteError(

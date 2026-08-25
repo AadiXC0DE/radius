@@ -376,6 +376,7 @@ test('remote sync failures expose a cached ref that can be used only through exp
       if (failed.success) return
       assert.equal(failed.errorType, 'remote-sync-failed')
       assert.equal(failed.remote, 'origin')
+      assert.equal(failed.remoteHttpsHostname, null)
       assert.equal(failed.requestedRef, 'main')
       assert.equal(failed.localFallbackRef, 'origin/main')
       assert.equal(listRadiusWorktrees().worktrees.length, 0)

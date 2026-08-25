@@ -111,6 +111,7 @@ export type BrowserShellCreateWorktreeResponse =
       error: string
       errorType: BrowserShellCreateWorktreeErrorType
       remote?: string
+      remoteHttpsHostname?: string | null
       requestedRef?: string | null
       localFallbackRef?: string | null
     }
