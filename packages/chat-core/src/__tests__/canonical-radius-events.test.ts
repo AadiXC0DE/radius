@@ -159,6 +159,30 @@ describe('canonical Radius agent events', () => {
     expect(toolItem?.payload).toMatchObject({ projectPath: '/tmp/work' })
   })
 
+  it('preserves project identity through canonical file-patch snapshots', () => {
+    const projectPath = '/Users/test/Documents/Radius/example-project'
+    const filePatch = event(1, 'file.patch.updated', {
+      projectPath,
+      toolId: 'edit-1',
+      toolName: 'CodexApplyPatch',
+      snapshotScope: 'item',
+      snapshotPaths: ['Documents/Radius/example-project/test.md'],
+      file: {
+        path: 'Documents/Radius/example-project/test.md',
+        kind: 'add',
+        linesAdded: 3,
+        linesRemoved: 0,
+      },
+    })
+
+    const [projected] = projectCanonicalRadiusEventsToAgentEvents([filePatch])
+    expect(projected).toMatchObject({ type: 'tool_call', projectPath })
+
+    const state = new RadiusAgentEventReducer().apply([filePatch], { isStreaming: true })
+    const toolItem = findToolItem(state.agentItems, 'edit-1')
+    expect(toolItem?.payload).toMatchObject({ projectPath })
+  })
+
   it('preserves native plan proposals through canonical projection, reduction, and round-trip', () => {
     const planProposal = {
       proposalId: 'plan-1',

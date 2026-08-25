@@ -9,6 +9,7 @@ import type { InterleavedExploreItem, ToolItem } from '@inspector/chat-core'
 
 vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 
+import { ToolHostProvider } from '../../tools/ToolHostContext'
 import { SharedInterleavedExploreView } from '../SharedInterleavedExploreView'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -250,6 +251,196 @@ describe('SharedInterleavedExploreView', () => {
     expect(header?.textContent).toContain('Editing')
     expect(header?.textContent).not.toContain('Creating')
     expect(header?.textContent).toContain('index.html')
+  })
+
+  it('opens project-relative file changes using an absolute file path', async () => {
+    const openInEditor = vi.fn()
+    const projectPath = '/Users/test/Documents/Radius/2026-08-24-make-a-test-md-file'
+    const relativePath = 'Documents/Radius/2026-08-24-make-a-test-md-file/test.md'
+    const absolutePath = `${projectPath}/test.md`
+    const tool = liveEditTool(3, 0, 'completed')
+    tool.payload = {
+      projectPath,
+      args: { path: relativePath },
+      result: {
+        success: {
+          path: relativePath,
+          kind: 'add',
+          linesAdded: 3,
+          linesRemoved: 0,
+        },
+      },
+    }
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            openInEditor,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([tool])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    const fileLabel = container.querySelector<HTMLElement>('[data-interleaved-file-link]')
+    expect(fileLabel?.getAttribute('data-file-path')).toBe(absolutePath)
+
+    await act(async () => {
+      fileLabel?.click()
+    })
+
+    expect(openInEditor).toHaveBeenCalledWith(absolutePath, { workspacePath: projectPath })
+  })
+
+  it('expands a multi-file patch summary instead of opening its display label as a file', async () => {
+    const openInEditor = vi.fn()
+    const tool = liveEditTool(688, 0, 'completed')
+    tool.payload = {
+      args: { path: '5 files' },
+      result: {
+        success: {
+          path: '5 files',
+          files: [
+            {
+              path: 'docs/agents/claude-code.mdx',
+              kind: 'add',
+              diffString: '@@ -0,0 +1 @@\n+# Claude Code',
+              linesAdded: 183,
+              linesRemoved: 0,
+            },
+            {
+              path: 'docs/agents/codex.mdx',
+              kind: 'add',
+              diffString: '@@ -0,0 +1 @@\n+# Codex',
+              linesAdded: 220,
+              linesRemoved: 0,
+            },
+            {
+              path: 'docs/agents/cursor.mdx',
+              kind: 'add',
+              diffString: '@@ -0,0 +1 @@\n+# Cursor',
+              linesAdded: 133,
+              linesRemoved: 0,
+            },
+            {
+              path: 'docs/agents/overview.mdx',
+              kind: 'add',
+              diffString: '@@ -0,0 +1 @@\n+# Agent harnesses',
+              linesAdded: 143,
+              linesRemoved: 0,
+            },
+            {
+              path: 'docs/docs.json',
+              kind: 'modify',
+              diffString: '@@ -1 +1 @@\n-old\n+new',
+              linesAdded: 9,
+              linesRemoved: 0,
+            },
+          ],
+          linesAdded: 688,
+          linesRemoved: 0,
+        },
+      },
+    }
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            workspacePath: '/workspace',
+            openInEditor,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([tool])}
+            isStreaming={false}
+            renderTool={() => <div data-testid="diff-panel">five file diffs</div>}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    const header = container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="interleaved-button"]',
+    )
+    const fileLabel = header?.querySelector<HTMLElement>('[data-interleaved-file-link]')
+
+    expect(header?.textContent).toContain('Edited')
+    expect(fileLabel?.textContent).toBe('5 files')
+    expect(header?.querySelector('[aria-label="688"]')).not.toBeNull()
+    expect(fileLabel?.getAttribute('data-file-path')).toBeNull()
+    expect(header?.getAttribute('aria-expanded')).toBe('false')
+
+    await act(async () => {
+      fileLabel?.click()
+    })
+
+    expect(openInEditor).not.toHaveBeenCalled()
+    expect(header?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[data-testid="diff-panel"]')).not.toBeNull()
+  })
+
+  it('keeps an empty patch snapshot label from opening a nonexistent file', async () => {
+    const openInEditor = vi.fn()
+    const tool = liveEditTool(0, 0, 'completed')
+    tool.payload = {
+      args: { path: '0 files' },
+      result: {
+        success: {
+          path: '0 files',
+          files: [],
+          linesAdded: 0,
+          linesRemoved: 0,
+        },
+      },
+    }
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            workspacePath: '/workspace',
+            openInEditor,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([tool])}
+            isStreaming={false}
+            renderTool={() => <div data-testid="empty-diff-panel">empty snapshot</div>}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    const header = container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="interleaved-button"]',
+    )
+    const fileLabel = header?.querySelector<HTMLElement>('[data-interleaved-file-link]')
+
+    expect(fileLabel?.textContent).toBe('0 files')
+    expect(fileLabel?.getAttribute('data-file-path')).toBeNull()
+
+    await act(async () => {
+      fileLabel?.click()
+    })
+
+    expect(openInEditor).not.toHaveBeenCalled()
+    expect(header?.getAttribute('aria-expanded')).toBeNull()
+    expect(container.querySelector('[data-testid="empty-diff-panel"]')).toBeNull()
   })
 
   it('keeps memory read subactions generic and lets each one expand to its content', async () => {

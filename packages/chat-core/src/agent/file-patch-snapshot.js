@@ -58,6 +58,9 @@ export function mergeFilePatchSnapshot(existingPayload, event) {
             ...(recordValue(event.args) ?? {}),
             path,
         },
+        ...(event.projectPath || existingPayload.projectPath
+            ? { projectPath: event.projectPath ?? existingPayload.projectPath }
+            : {}),
         result: {
             success: {
                 ...(singleFile ?? {}),

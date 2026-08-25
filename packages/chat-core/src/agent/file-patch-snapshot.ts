@@ -3,6 +3,7 @@ import type { ToolItem } from './output-types'
 
 type FilePatchPayload = {
   args?: unknown
+  projectPath?: string
   result?: unknown
   streamingOutput?: string
 }
@@ -92,6 +93,9 @@ export function mergeFilePatchSnapshot(
       ...(recordValue(event.args) ?? {}),
       path,
     },
+    ...(event.projectPath || existingPayload.projectPath
+      ? { projectPath: event.projectPath ?? existingPayload.projectPath }
+      : {}),
     result: {
       success: {
         ...(singleFile ?? {}),

@@ -529,6 +529,7 @@ function filePatchToolEvent(
   event: CanonicalRadiusAgentEvent,
   { args, success, streamingOutput, tool }: FilePatchToolEventInput,
 ): AgentToolCallEvent {
+  const projectPath = stringPayload(event.payload.projectPath).trim()
   return {
     type: 'tool_call',
     subtype: 'streaming',
@@ -538,6 +539,7 @@ function filePatchToolEvent(
     toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
     toolLabel: stringPayload(event.payload.label, 'Applying patch'),
     args,
+    ...(projectPath ? { projectPath } : {}),
     result: { success },
     streamingOutput,
     raw: event,

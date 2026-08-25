@@ -410,6 +410,7 @@ function filePatchResult(file) {
     };
 }
 function filePatchToolEvent(event, { args, success, streamingOutput, tool }) {
+    const projectPath = stringPayload(event.payload.projectPath).trim();
     return {
         type: 'tool_call',
         subtype: 'streaming',
@@ -419,6 +420,7 @@ function filePatchToolEvent(event, { args, success, streamingOutput, tool }) {
         toolName: stringPayload(event.payload.toolName, 'CodexApplyPatch'),
         toolLabel: stringPayload(event.payload.label, 'Applying patch'),
         args,
+        ...(projectPath ? { projectPath } : {}),
         result: { success },
         streamingOutput,
         raw: event,

@@ -127,6 +127,9 @@ function extractPayload(item) {
         args,
         success,
         error,
+        projectPath: typeof payload.projectPath === 'string' && payload.projectPath.trim()
+            ? payload.projectPath.trim()
+            : undefined,
         streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
     };
 }
@@ -139,13 +142,14 @@ function pathFromTool(item) {
     return shellArgPath(success) || shellArgPath(args) || '';
 }
 function fileChangeDetail(item) {
-    const { args, success, streamingOutput } = extractPayload(item);
-    const change = describeFileChange({ args, success, streamingOutput });
+    const { args, projectPath, success, streamingOutput } = extractPayload(item);
+    const change = describeFileChange({ args, projectPath, success, streamingOutput });
     return {
         key: item.key,
         verb: change.verb,
-        filePath: change.path,
+        ...(!change.isMultiFile ? { filePath: change.path } : {}),
         fileName: change.fileName,
+        ...(projectPath ? { workspacePath: projectPath } : {}),
         label: change.fileName,
         plus: change.plus,
         minus: change.minus,
@@ -458,8 +462,9 @@ function isDisclosureKey(event) {
     return event.key === 'Enter' || event.key === ' ';
 }
 function FileNameLink({ detail, mode = 'button', }) {
-    const { openInEditor, workspacePath } = useToolHostContext();
+    const { openInEditor, workspacePath: hostWorkspacePath } = useToolHostContext();
     const filePath = detail.filePath?.trim();
+    const workspacePath = detail.workspacePath ?? hostWorkspacePath;
     if (filePath && openInEditor && mode === 'target') {
         return (<span data-interleaved-file-link="" data-file-path={filePath} className={`${FILE_LINK_CLASS_NAME} cursor-pointer`} title={`Open ${filePath}`}>
         {detail.fileName}
@@ -573,7 +578,8 @@ function FileChangePanel({ detail, active, renderTool, flush = false, }) {
 }
 function FileChangeDisclosure({ detail, active, renderTool, }) {
     const [open, setOpen] = React.useState(false);
-    const { openInEditor, workspacePath } = useToolHostContext();
+    const { openInEditor, workspacePath: hostWorkspacePath } = useToolHostContext();
+    const workspacePath = detail.workspacePath ?? hostWorkspacePath;
     const expandedTitle = expandedFileChangeTitle(detail, active);
     const openDisclosure = React.useCallback(() => setOpen(true), []);
     const toggleDisclosure = React.useCallback(() => setOpen((prev) => !prev), []);
@@ -813,7 +819,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item;
     const isActive = itemIsActive && isStreaming;
     const [userOpenOverride, setUserOpenOverride] = React.useState(null);
-    const { openInEditor, workspacePath } = useToolHostContext();
+    const { openInEditor, workspacePath: hostWorkspacePath } = useToolHostContext();
     const prevActiveRef = React.useRef(false);
     React.useEffect(() => {
         if (isActive && !prevActiveRef.current)
@@ -829,9 +835,11 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         return toolSummary || taskDescription || '';
     }, [taskDescription, toolSummary]);
     const latestDetail = workModel.details[workModel.details.length - 1];
+    const workspacePath = latestDetail?.workspacePath ?? hostWorkspacePath;
     const singleFileChangeDetail = workModel.details.length === 1 && isFileChangeDetail(latestDetail)
         ? latestDetail
         : null;
+    const fallbackSummaryFilePath = singleFileChangeDetail?.filePath?.trim();
     const durationText = React.useMemo(() => {
         if (hasTools || isActive)
             return null;
@@ -878,7 +886,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         setUserOpenOverride((currentOverride) => !(currentOverride ?? defaultShowContent));
     }, [defaultShowContent, isExpandable]);
     const handleSummaryClick = React.useCallback((event) => {
-        const filePath = filePathFromEventTarget(event.target);
+        const filePath = filePathFromEventTarget(event.target) || (!isExpandable ? fallbackSummaryFilePath : null);
         if (filePath && openInEditor) {
             event.preventDefault();
             event.stopPropagation();
@@ -886,7 +894,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
             return;
         }
         toggleSummary();
-    }, [openInEditor, toggleSummary, workspacePath]);
+    }, [fallbackSummaryFilePath, isExpandable, openInEditor, toggleSummary, workspacePath]);
     const handleSummaryKeyDown = React.useCallback((event) => {
         if (!isDisclosureKey(event))
             return;
@@ -917,9 +925,6 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
             return null;
         return thinkingShimmer;
     }
-    const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500', isExpandable
-        ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
-        : 'cursor-default');
     const inlineFileChangeTitle = singleFileChangeDetail && !directFileChangeDetail
         ? singleFileChangeDetail
         : compactActiveFileChange
@@ -927,6 +932,10 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
             : null;
     const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail;
     const fileChangeTitleDetail = collapsedFileChangeTitleDetail;
+    const summaryIsInteractive = isExpandable || Boolean(fallbackSummaryFilePath && openInEditor);
+    const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500', summaryIsInteractive
+        ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
+        : 'cursor-default');
     const fileChangeTitleIsRunning = fileChangeTitleDetail
         ? isDetailActive(fileChangeTitleDetail, isActive, true)
         : false;
@@ -945,7 +954,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
       {isExpandable ? (<ChevronRight data-streaming-style-part="interleaved-chevron" className={`size-3.5 shrink-0 text-current opacity-0 transition group-hover/summary:opacity-100 ${showContent ? 'rotate-90 opacity-60' : ''}`} strokeWidth={1.8}/>) : null}
     </>);
     return (<div data-streaming-style-part="interleaved-root" className="text-sm">
-      {isExpandable ? (<button type="button" data-streaming-style-part="interleaved-button" aria-expanded={showContent} className={summaryClassName} onClick={handleSummaryClick} onKeyDown={handleSummaryKeyDown}>
+      {summaryIsInteractive ? (<button type="button" data-streaming-style-part="interleaved-button" aria-expanded={isExpandable ? showContent : undefined} className={summaryClassName} onClick={handleSummaryClick} onKeyDown={isExpandable ? handleSummaryKeyDown : undefined}>
           {summaryContent}
         </button>) : (<div data-streaming-style-part="interleaved-button" className={summaryClassName}>
           {summaryContent}
