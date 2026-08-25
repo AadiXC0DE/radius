@@ -103,7 +103,7 @@ async function showElectronFallbackDialog(
     message: options.title,
     detail: [
       options.detail,
-      options.technicalDetails ? `Technical details:\n${options.technicalDetails}` : '',
+      options.technicalDetails ? `See details:\n${options.technicalDetails}` : '',
     ].filter(Boolean).join('\n\n'),
     buttons: actions.map((action) => action.label),
     defaultId: hasCancel ? 0 : primaryIndex,

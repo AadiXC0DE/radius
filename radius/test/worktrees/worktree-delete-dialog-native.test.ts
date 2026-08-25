@@ -29,6 +29,8 @@ test('worktree create/delete dialogs use an AppKit overlay above content views',
   assert.match(nativeSource, /resolveWithDecision:@"secondary"/)
   assert.match(nativeSource, /technicalDetails/)
   assert.match(nativeSource, /technicalDetailsClicked:/)
+  assert.match(nativeSource, /See details/)
+  assert.doesNotMatch(nativeSource, /Technical details/)
   assert.match(nativeSource, /secondaryButton\.toolTip = secondaryHelp/)
   assert.match(nativeSource, /NSTextField/)
   assert.match(nativeSource, /BSWorktreeCloseButton/)

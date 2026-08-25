@@ -958,8 +958,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   self.technicalDetailsExpanded = !self.technicalDetailsExpanded;
   self.technicalDetailsScrollView.hidden = !self.technicalDetailsExpanded;
   self.technicalDetailsButton.attributedTitle = ButtonTitleWithSize(
-    self.technicalDetailsExpanded ? @"⌄  Technical details"
-                                  : @"›  Technical details",
+    self.technicalDetailsExpanded ? @"⌄  See details"
+                                  : @"›  See details",
     DetailColor(self.dark), 12.0, NSFontWeightMedium);
 
   CGFloat actionY = self.technicalDetailsExpanded
@@ -1615,7 +1615,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     technicalDetailsButton.alignment = NSTextAlignmentLeft;
     [technicalDetailsButton setButtonType:NSButtonTypeMomentaryChange];
     technicalDetailsButton.attributedTitle = ButtonTitleWithSize(
-      @"›  Technical details", DetailColor(dark), 12.0, NSFontWeightMedium);
+      @"›  See details", DetailColor(dark), 12.0, NSFontWeightMedium);
     technicalDetailsButton.target = session;
     technicalDetailsButton.action = @selector(technicalDetailsClicked:);
     [card addSubview:technicalDetailsButton];
