@@ -1863,7 +1863,7 @@ static void RadiusNuxStyleDestructiveFilledActionButton(NSButton* button) {
   NSColor* titleColor = HexColor(0xC43C47);
   button.bordered = NO;
   button.focusRingType = NSFocusRingTypeNone;
-  button.font = RadiusNuxSansFont(15.0, NSFontWeightSemibold);
+  button.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
   button.wantsLayer = YES;
   button.layer.cornerRadius = 8.0;
   button.layer.backgroundColor = HexColor(0xFDEBEC).CGColor;
@@ -5774,11 +5774,25 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Radius is basically unusable the way it's intended to be used if you don't connect a subscription. We highly recommend not skipping this step."];
+  NSString* bodyText = @"Radius is basically unusable the way it's intended to be used if you don't connect a subscription. We highly recommend not skipping this step.";
+  NSTextField* body = [NSTextField wrappingLabelWithString:bodyText];
   body.frame = NSMakeRect(28.0, 67.0, modalWidth - 56.0, 64.0);
   body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
   body.lineBreakMode = NSLineBreakByWordWrapping;
+  NSMutableAttributedString* attributedBody =
+    [[NSMutableAttributedString alloc] initWithString:bodyText
+                                           attributes:@{
+                                             NSFontAttributeName : body.font,
+                                             NSForegroundColorAttributeName : body.textColor,
+                                           }];
+  NSRange recommendationRange = [bodyText rangeOfString:@"highly recommend"];
+  if (recommendationRange.location != NSNotFound) {
+    [attributedBody addAttribute:NSFontAttributeName
+                           value:RadiusNuxSansFont(14.0, NSFontWeightBold)
+                           range:recommendationRange];
+  }
+  body.attributedStringValue = attributedBody;
   [modal addSubview:body];
 
   const CGFloat buttonGap = 12.0;
@@ -5787,7 +5801,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   const CGFloat buttonGroupWidth = continueButtonWidth + buttonGap + connectButtonWidth;
   const CGFloat buttonX = modalWidth - 28.0 - buttonGroupWidth;
   const CGFloat buttonY = modalHeight - 70.0;
-  NSButton* continueButton = [NSButton buttonWithTitle:@"Continue"
+  NSButton* continueButton = [NSButton buttonWithTitle:@"Yes, skip"
                                                 target:self
                                                 action:@selector(confirmSkipSubscription:)];
   continueButton.frame = NSMakeRect(buttonX, buttonY, continueButtonWidth, 42.0);
