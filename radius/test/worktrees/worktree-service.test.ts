@@ -341,6 +341,61 @@ test('configured branch creation fetches and uses the latest remote commit witho
   })
 })
 
+test('remote sync failures expose a cached ref that can be used only through explicit local fallback', async () => {
+  await withRadiusHome('remote-sync-fallback', async () => {
+    const remotePath = createRepo('remote-sync-fallback-bare')
+    const seedPath = createRepo('remote-sync-fallback-seed')
+    const cloneParent = mkdtempSync(path.join(tmpdir(), 'radius-worktree-remote-sync-fallback-clone-'))
+    const repoPath = path.join(cloneParent, 'project')
+    try {
+      rmSync(remotePath, { recursive: true, force: true })
+      mkdirSync(remotePath, { recursive: true })
+      git(remotePath, ['init', '--bare'])
+
+      writeRepoFile(seedPath, 'tracked.txt', 'cached remote copy\n')
+      const cachedRemoteHead = commitAll(seedPath, 'cached remote commit')
+      git(seedPath, ['branch', '-M', 'main'])
+      git(seedPath, ['remote', 'add', 'origin', remotePath])
+      git(seedPath, ['push', '-u', 'origin', 'main'])
+      git(remotePath, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
+      git(cloneParent, ['clone', remotePath, repoPath])
+      writeRepoFile(repoPath, '.radius/settings.local.toml', [
+        'version = 1',
+        '[git]',
+        'base_ref = "main"',
+        'remote = "origin"',
+        '',
+      ].join('\n'))
+      rmSync(remotePath, { recursive: true, force: true })
+
+      const failed = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Needs Remote Access',
+      })
+      assert.equal(failed.success, false)
+      if (failed.success) return
+      assert.equal(failed.errorType, 'remote-sync-failed')
+      assert.equal(failed.remote, 'origin')
+      assert.equal(failed.requestedRef, 'main')
+      assert.equal(failed.localFallbackRef, 'origin/main')
+      assert.equal(listRadiusWorktrees().worktrees.length, 0)
+
+      const continued = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Needs Remote Access',
+      }, { allowStaleRemote: true })
+      assert.equal(continued.success, true)
+      if (!continued.success) return
+      assert.equal(continued.workspace.worktree?.startingRef, 'origin/main')
+      assert.equal(git(continued.workspace.rootPath, ['rev-parse', 'HEAD']).trim(), cachedRemoteHead)
+    } finally {
+      rmSync(remotePath, { recursive: true, force: true })
+      rmSync(seedPath, { recursive: true, force: true })
+      rmSync(cloneParent, { recursive: true, force: true })
+    }
+  })
+})
+
 test('auto-detected creation follows the current remote HEAD instead of a stale local origin HEAD', async () => {
   await withRadiusHome('remote-default-branch', async () => {
     const remotePath = createRepo('remote-default-bare')

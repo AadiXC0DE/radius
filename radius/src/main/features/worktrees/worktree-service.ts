@@ -500,6 +500,39 @@ async function resolveConfiguredStartingRef(
   return 'HEAD'
 }
 
+async function resolveLocallyAvailableStartingRef(
+  gitRoot: string,
+  configuredBaseRef: string,
+  configuredRemote: string,
+): Promise<string> {
+  const explicit = normalizeStartingRef(configuredBaseRef)
+  if (explicit === 'HEAD' && configuredBaseRef.trim()) return explicit
+
+  const remote = configuredRemote.trim() || 'origin'
+  if (configuredBaseRef.trim()) {
+    const branchName = branchNameForConfiguredRemote(explicit, remote)
+    const remoteRef = branchName ? `${remote}/${branchName}` : null
+    if (remoteRef && await hasCommitRef(gitRoot, remoteRef)) return remoteRef
+    return explicit
+  }
+
+  try {
+    const { stdout } = await git(gitRoot, [
+      'symbolic-ref',
+      '--quiet',
+      '--short',
+      `refs/remotes/${remote}/HEAD`,
+    ])
+    if (stdout.trim()) return stdout.trim()
+  } catch {
+    // Fall through to cached remote branches and finally the local HEAD.
+  }
+  for (const candidate of [`${remote}/main`, `${remote}/master`, `${remote}/trunk`]) {
+    if (await hasCommitRef(gitRoot, candidate)) return candidate
+  }
+  return 'HEAD'
+}
+
 async function configureProjectGitBehavior(
   gitRoot: string,
   remote: string,
@@ -1007,6 +1040,7 @@ export function updateRadiusWorktreeSetupStatus(options: {
 
 export async function createRadiusWorktree(
   request: BrowserShellCreateWorktreeRequest,
+  options: { allowStaleRemote?: boolean } = {},
 ): Promise<BrowserShellCreateWorktreeResponse> {
   const label = normalizeLabel(request.label)
   if (!label) {
@@ -1049,17 +1083,37 @@ export async function createRadiusWorktree(
   try {
     startingRef = request.startingRef?.trim()
       ? normalizeStartingRef(request.startingRef)
-      : await resolveConfiguredStartingRef(
-          gitRoot,
-          projectSettings.git.baseRef,
-          projectSettings.git.remote,
-        )
+      : options.allowStaleRemote
+        ? await resolveLocallyAvailableStartingRef(
+            gitRoot,
+            projectSettings.git.baseRef,
+            projectSettings.git.remote,
+          )
+        : await resolveConfiguredStartingRef(
+            gitRoot,
+            projectSettings.git.baseRef,
+            projectSettings.git.remote,
+          )
   } catch (error) {
     const remote = projectSettings.git.remote.trim() || 'origin'
+    let localFallbackRef: string | null = null
+    try {
+      const candidate = await resolveLocallyAvailableStartingRef(
+        gitRoot,
+        projectSettings.git.baseRef,
+        projectSettings.git.remote,
+      )
+      if (await hasCommitRef(gitRoot, candidate)) localFallbackRef = candidate
+    } catch {
+      // The original remote-sync error remains the useful failure to report.
+    }
     return {
       success: false,
-      error: `Unable to sync Git remote "${remote}" before creating the worktree. ${getErrorMessage(error)}`,
-      errorType: 'git-command-failed',
+      error: getErrorMessage(error),
+      errorType: 'remote-sync-failed',
+      remote,
+      requestedRef: projectSettings.git.baseRef.trim() || null,
+      localFallbackRef,
     }
   }
   const startingState: BrowserShellWorktreeStartingState =

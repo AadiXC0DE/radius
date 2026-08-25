@@ -11,6 +11,7 @@ import type {
 } from '@shared/worktrees/contracts'
 import {
   getNativeWorktreeDeleteDialogBridge,
+  type WorktreeDeleteDialogDecision,
   type WorktreeCreateDialogPayload,
   type WorktreeDeleteDialogPayload,
 } from './native-worktree-delete-dialog-bridge'
@@ -20,6 +21,7 @@ interface WorktreeNativeDialogOptions {
   detail: string
   primaryLabel: string
   primaryKind?: 'danger' | 'primary'
+  secondaryLabel?: string
   cancelLabel?: string
 }
 
@@ -61,6 +63,7 @@ function worktreeDialogPayload(options: WorktreeNativeDialogOptions): WorktreeDe
     detail: options.detail,
     primaryLabel: options.primaryLabel,
     primaryKind: options.primaryKind ?? 'primary',
+    ...(options.secondaryLabel ? { secondaryLabel: options.secondaryLabel } : {}),
     ...(options.cancelLabel ? { cancelLabel: options.cancelLabel } : {}),
     appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   }
@@ -77,22 +80,28 @@ function worktreeInputDialogPayload(options: WorktreeNativeInputDialogOptions): 
 async function showElectronFallbackDialog(
   parent: BrowserWindow | undefined,
   options: WorktreeNativeDialogOptions,
-): Promise<boolean> {
+): Promise<WorktreeDeleteDialogDecision> {
   const hasCancel = Boolean(options.cancelLabel)
-  const buttons = hasCancel
-    ? [options.cancelLabel ?? 'Cancel', options.primaryLabel]
-    : [options.primaryLabel]
+  const hasSecondary = Boolean(options.secondaryLabel)
+  const buttons = [
+    ...(hasCancel ? [options.cancelLabel ?? 'Cancel'] : []),
+    ...(hasSecondary ? [options.secondaryLabel ?? ''] : []),
+    options.primaryLabel,
+  ]
+  const primaryIndex = buttons.length - 1
   const response = await dialog.showMessageBox(parent, {
     type: options.primaryKind === 'danger' ? 'warning' : 'none',
     title: options.title,
     message: options.title,
     detail: options.detail,
     buttons,
-    defaultId: hasCancel ? 0 : 0,
-    cancelId: hasCancel ? 0 : 0,
+    defaultId: hasCancel ? 0 : primaryIndex,
+    cancelId: hasCancel ? 0 : primaryIndex,
     noLink: true,
   })
-  return hasCancel ? response.response === 1 : true
+  if (response.response === primaryIndex) return 'accept'
+  if (hasSecondary && response.response === (hasCancel ? 1 : 0)) return 'secondary'
+  return hasCancel ? 'cancel' : 'dismiss'
 }
 
 async function showElectronFallbackUnavailableDialog(
@@ -142,10 +151,10 @@ async function showMacOsInputFallbackDialog(
   }
 }
 
-async function showWorktreeNativeDialog(
+async function showWorktreeNativeDialogDecision(
   parent: BrowserWindow | undefined,
   options: WorktreeNativeDialogOptions,
-): Promise<boolean> {
+): Promise<WorktreeDeleteDialogDecision> {
   const bridge = getNativeWorktreeDeleteDialogBridge()
   if (!parent || parent.isDestroyed() || !bridge.isAvailable()) {
     return showElectronFallbackDialog(parent, options)
@@ -156,7 +165,14 @@ async function showWorktreeNativeDialog(
     parent.getNativeWindowHandle(),
     worktreeDialogPayload(options),
   )
-  return decision === 'accept'
+  return decision
+}
+
+async function showWorktreeNativeDialog(
+  parent: BrowserWindow | undefined,
+  options: WorktreeNativeDialogOptions,
+): Promise<boolean> {
+  return await showWorktreeNativeDialogDecision(parent, options) === 'accept'
 }
 
 async function showWorktreeNativeInputDialog(
@@ -217,6 +233,42 @@ export async function showNativeWorktreeCreateError(
     primaryLabel: 'OK',
     primaryKind: 'primary',
   })
+}
+
+function conciseGitError(error: string): string {
+  return error
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && !line.startsWith('Command failed:'))
+    ?? 'Git could not reach the configured remote.'
+}
+
+export async function promptNativeWorktreeRemoteSyncRecovery(
+  parent: BrowserWindow | undefined,
+  response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
+): Promise<'retry' | 'continue' | 'cancel'> {
+  const remote = response.remote?.trim() || 'origin'
+  const requestedRef = response.requestedRef?.trim() || `${remote}/HEAD`
+  const localFallbackRef = response.localFallbackRef?.trim() || null
+  const fallbackCopy = localFallbackRef
+    ? ` Continue Anyway uses the last local copy (${localFallbackRef}), which may be out of date.`
+    : ''
+  const detail = [
+    `Radius could not fetch the latest ${requestedRef} from ${remote}.`,
+    `Radius uses this Mac’s existing Git credentials; no Radius GitHub connection is required. In Terminal, run “git fetch ${remote}” from this repository, fix any authentication or network error, then choose Try Again.${fallbackCopy}`,
+    `Git reported: ${conciseGitError(response.error)}`,
+  ].join('\n\n')
+  const decision = await showWorktreeNativeDialogDecision(parent, {
+    title: `Couldn’t sync ${remote}`,
+    detail,
+    primaryLabel: 'Try Again',
+    primaryKind: 'primary',
+    ...(localFallbackRef ? { secondaryLabel: 'Continue Anyway' } : {}),
+    cancelLabel: 'Cancel',
+  })
+  if (decision === 'accept') return 'retry'
+  if (decision === 'secondary') return 'continue'
+  return 'cancel'
 }
 
 export async function showNativeWorktreeDeleteError(

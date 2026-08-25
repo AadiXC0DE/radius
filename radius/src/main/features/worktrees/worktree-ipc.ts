@@ -28,6 +28,7 @@ import {
   confirmNativeWorktreeDelete,
   dialogParentForSender,
   promptNativeWorktreeCreate,
+  promptNativeWorktreeRemoteSyncRecovery,
   showNativeWorktreeCreateError,
   showNativeWorktreeDeleteError,
 } from './worktree-delete-dialog'
@@ -39,6 +40,24 @@ import {
 } from './worktree-service'
 import { browserShellWorktreeSetupService } from './worktree-setup-service'
 
+async function createWorktreeWithRemoteSyncRecovery(
+  parent: BrowserWindow | undefined,
+  request: BrowserShellCreateWorktreeRequest,
+): Promise<BrowserShellCreateWorktreeResponse> {
+  let response = await createRadiusWorktree(request)
+  while (!response.success && response.errorType === 'remote-sync-failed') {
+    const recovery = await promptNativeWorktreeRemoteSyncRecovery(parent, response)
+    if (recovery === 'cancel') {
+      return { success: false, error: 'Create cancelled.', errorType: 'cancelled' }
+    }
+    response = await createRadiusWorktree(request, {
+      allowStaleRemote: recovery === 'continue',
+    })
+    if (recovery === 'continue') return response
+  }
+  return response
+}
+
 export function registerWorktreeHandlers(): void {
   ipcMain.handle(
     WORKTREE_CREATE_CHANNEL,
@@ -46,9 +65,14 @@ export function registerWorktreeHandlers(): void {
     // the worktree-metadata merge, and the renderer records the explicit open
     // when it attaches the new tab — so no record/broadcast is needed here.
     async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
-      const response = await createRadiusWorktree(request)
+      const remoteSyncDialogEnabled = request.showErrorDialog === true &&
+        !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
+      const response = remoteSyncDialogEnabled
+        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), request)
+        : await createRadiusWorktree(request)
       if (
         !response.success &&
+        response.errorType !== 'cancelled' &&
         request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes(response.errorType)
       ) {
@@ -69,7 +93,7 @@ export function registerWorktreeHandlers(): void {
         return { success: false, error: 'Create cancelled.', errorType: 'cancelled' }
       }
 
-      const response = await createRadiusWorktree({
+      const createRequest: BrowserShellCreateWorktreeRequest = {
         sourceProjectPath: request.sourceProjectPath,
         label,
         ...(request.startingRef !== undefined ? { startingRef: request.startingRef } : {}),
@@ -77,8 +101,13 @@ export function registerWorktreeHandlers(): void {
         ...(request.origin !== undefined ? { origin: request.origin } : {}),
         ...(request.ownerId !== undefined ? { ownerId: request.ownerId } : {}),
         ...(request.protectedRootPaths !== undefined ? { protectedRootPaths: request.protectedRootPaths } : {}),
-      })
-      if (!response.success) {
+      }
+      const remoteSyncDialogEnabled = !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
+      const response = remoteSyncDialogEnabled
+        ? await createWorktreeWithRemoteSyncRecovery(parent, createRequest)
+        : await createRadiusWorktree(createRequest)
+      if (!response.success && response.errorType !== 'cancelled' &&
+        !request.suppressErrorDialogTypes?.includes(response.errorType)) {
         await showNativeWorktreeCreateError(parent, response)
       }
       return response
