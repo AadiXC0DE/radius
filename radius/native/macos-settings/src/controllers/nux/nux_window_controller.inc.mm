@@ -5808,7 +5808,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   RadiusNuxStyleDestructiveFilledActionButton(continueButton);
   [modal addSubview:continueButton];
 
-  NSButton* connectButton = [NSButton buttonWithTitle:@"Connect a provider ↩"
+  NSButton* connectButton = [NSButton buttonWithTitle:@"Connect a provider"
                                                target:self
                                                action:@selector(dismissSkipSubscriptionConfirmation:)];
   connectButton.frame = NSMakeRect(buttonX + continueButtonWidth + buttonGap, buttonY, connectButtonWidth, 42.0);
@@ -5821,7 +5821,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   connectButton.layer.cornerRadius = 8.0;
   connectButton.layer.backgroundColor = NSColor.blackColor.CGColor;
   connectButton.contentTintColor = NSColor.whiteColor;
-  AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
 
   [self refreshBottomNavigationState];
