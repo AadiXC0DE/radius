@@ -34,6 +34,8 @@ test('worktree create/delete dialogs use an AppKit overlay above content views',
   assert.match(nativeSource, /secondaryButton\.toolTip = secondaryHelp/)
   assert.match(nativeSource, /BSWorktreeDialogButton/)
   assert.match(nativeSource, /mouseEntered:/)
+  assert.match(nativeSource, /pointingHandCursor/)
+  assert.match(nativeSource, /technicalDetailsButton\.contentInsetX = 8\.0/)
   assert.match(nativeSource, /clickedSelectableText/)
   assert.match(nativeSource, /titleLabel\.selectable = YES/)
   assert.match(nativeSource, /detailLabel\.selectable = YES/)

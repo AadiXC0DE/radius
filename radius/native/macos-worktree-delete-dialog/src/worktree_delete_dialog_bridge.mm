@@ -286,6 +286,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 @interface BSWorktreeDialogButton : NSButton
 @property(nonatomic, assign) BOOL hovering;
+@property(nonatomic, assign) CGFloat contentInsetX;
 @property(nonatomic, assign) CGFloat labelFontSize;
 @property(nonatomic, assign) NSFontWeight labelWeight;
 @property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
@@ -319,6 +320,11 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)setHovering:(BOOL)hovering {
   _hovering = hovering;
+  [self updateAppearance];
+}
+
+- (void)setContentInsetX:(CGFloat)contentInsetX {
+  _contentInsetX = contentInsetX;
   [self updateAppearance];
 }
 
@@ -393,6 +399,11 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   self.hovering = NO;
 }
 
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
 - (void)updateAppearance {
   if (!self.layer || !self.enabled) return;
   NSColor* fill = self.hovering && self.hoverFill ? self.hoverFill
@@ -401,9 +412,19 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   NSColor* textColor = self.hovering && self.hoverTextColor
                          ? self.hoverTextColor
                          : self.normalTextColor;
-  self.attributedTitle = ButtonTitleWithSize(
-    self.labelText ?: @"", textColor ?: NSColor.labelColor,
-    self.labelFontSize, self.labelWeight);
+  NSMutableParagraphStyle* paragraphStyle =
+    [[NSMutableParagraphStyle alloc] init];
+  paragraphStyle.alignment = self.alignment;
+  paragraphStyle.firstLineHeadIndent = self.contentInsetX;
+  paragraphStyle.headIndent = self.contentInsetX;
+  self.attributedTitle = [[NSAttributedString alloc]
+    initWithString:self.labelText ?: @""
+        attributes:@{
+          NSForegroundColorAttributeName : textColor ?: NSColor.labelColor,
+          NSFontAttributeName : [NSFont systemFontOfSize:self.labelFontSize
+                                                  weight:self.labelWeight],
+          NSParagraphStyleAttributeName : paragraphStyle,
+        }];
   NSColor* borderColor = self.hovering && self.hoverBorderColor
                            ? self.hoverBorderColor
                            : self.normalBorderColor;
@@ -467,6 +488,11 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)mouseExited:(NSEvent*)event {
   (void)event;
   self.hovering = NO;
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
 }
 
 - (void)updateAppearance {
@@ -1744,12 +1770,13 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   if (hasTechnicalDetails) {
     BSWorktreeDialogButton* technicalDetailsButton =
       [[BSWorktreeDialogButton alloc] initWithFrame:NSMakeRect(
-        padding - 3.0, technicalDetailsToggleY, 180.0,
+        padding, technicalDetailsToggleY, 180.0,
         technicalDetailsToggleHeight)];
     technicalDetailsButton.layer.cornerRadius = 6.0;
     technicalDetailsButton.focusRingType = NSFocusRingTypeNone;
     technicalDetailsButton.alignment = NSTextAlignmentLeft;
     technicalDetailsButton.labelText = @"›  See details";
+    technicalDetailsButton.contentInsetX = 8.0;
     technicalDetailsButton.labelFontSize = 12.0;
     technicalDetailsButton.labelWeight = NSFontWeightMedium;
     technicalDetailsButton.normalFill = NSColor.clearColor;
