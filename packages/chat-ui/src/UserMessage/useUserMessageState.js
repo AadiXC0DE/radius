@@ -52,7 +52,7 @@ function fallbackNewAttachmentMetadata(attachment) {
     };
 }
 export const useUserMessageState = (props) => {
-    const { text, providerOptions, modelOptions: modelOptionsProp, defaultProvider, defaultModel, providerConnectionStatus, refreshConnectionStatus: refreshConnectionStatusProp, onProviderChange, contentAsHTML = false, showToolbar = false, attachments, pageReferences, messageKey, messageIndex, historyIndex, enableEditing = true, turnIndex, onResubmitMessage, consoleLogs, sessionLifecycle, attachmentsFeature: attachmentsFeatureProp, extractMentionContexts: extractMentionContextsProp, formatConsoleLogsSnapshot, getInlineSpacer, imagesEventName, } = props;
+    const { text, providerOptions, modelOptions: modelOptionsProp, defaultProvider, defaultModel, providerConnectionStatus, refreshConnectionStatus: refreshConnectionStatusProp, onProviderChange, contentAsHTML = false, showToolbar = false, attachments, quoteAttachments, pageReferences, messageKey, messageIndex, historyIndex, enableEditing = true, turnIndex, onResubmitMessage, consoleLogs, sessionLifecycle, attachmentsFeature: attachmentsFeatureProp, extractMentionContexts: extractMentionContextsProp, formatConsoleLogsSnapshot, getInlineSpacer, imagesEventName, } = props;
     const attachmentList = attachments ?? EMPTY_ATTACHMENTS;
     const attachmentsFeature = attachmentsFeatureProp ?? EMPTY_ATTACHMENT_FEATURE;
     const extractMentionContexts = extractMentionContextsProp ?? noopExtractMentions;
@@ -452,7 +452,7 @@ export const useUserMessageState = (props) => {
     const hasAttachmentContext = activeExistingAttachments.length > 0 || attachmentsFeature.readyAttachments.length > 0;
     const hasAnyAttachments = activeExistingAttachments.length > 0 || attachmentsFeature.attachments.length > 0;
     const trimmedDraft = draftText.trim();
-    const canSubmitContent = trimmedDraft.length > 0 || hasAttachmentContext;
+    const canSubmitContent = trimmedDraft.length > 0 || hasAttachmentContext || Boolean(quoteAttachments?.length);
     const sendDisabled = !isEditing ||
         !onResubmitMessage ||
         historyIndex == null ||
@@ -619,7 +619,7 @@ export const useUserMessageState = (props) => {
             if (attachmentNote)
                 segments.push(attachmentNote);
             const combinedMessage = segments.join('\n\n');
-            if (!combinedMessage)
+            if (!combinedMessage && !quoteAttachments?.length)
                 return;
             const metadataPayload = {};
             if (messageHTML)
@@ -630,6 +630,9 @@ export const useUserMessageState = (props) => {
             }
             if (pageReferences && pageReferences.length > 0) {
                 metadataPayload.pageReferences = pageReferences;
+            }
+            if (quoteAttachments?.length) {
+                metadataPayload.quoteAttachments = [...quoteAttachments];
             }
             metadataPayload.provider = provider;
             metadataPayload.model = model;
@@ -656,6 +659,9 @@ export const useUserMessageState = (props) => {
             if (attachmentMetadata.length) {
                 body.attachments = attachmentMetadata;
                 body.imageAttachments = attachmentMetadata.filter((attachment) => attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'));
+            }
+            if (quoteAttachments?.length) {
+                body.quoteAttachments = [...quoteAttachments];
             }
             const basePayload = {
                 messageIndex: historyIndex,
@@ -693,6 +699,7 @@ export const useUserMessageState = (props) => {
         submitWithAction,
         activeExistingAttachments,
         attachmentsFeature.materializeAttachment,
+        quoteAttachments,
         provider,
         model,
         pageReferences,

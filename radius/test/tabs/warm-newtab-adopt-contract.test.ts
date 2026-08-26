@@ -37,10 +37,6 @@ function assertOrder(source: string, markers: string[], message: string): void {
   }
 }
 
-function assertNotIncludes(source: string, needle: string): void {
-  assert.equal(source.indexOf(needle), -1, `unexpected source fragment: ${needle}`)
-}
-
 // ---------------------------------------------------------------------------
 // 1. Main: the first press synchronously promotes one exact prepared identity
 //    or synchronously creates one cold tab; burst extras stay native.
@@ -83,7 +79,7 @@ test('main warm promotion is exact-ID, single-owner, and has no renderer timeout
   assert.match(handoff, /promoteDetachedWebContents\?\.\(webContentsId/)
   assert.match(handoff, /if \(result\?\.promoted === true\) return true/)
   assert.match(handoff, /WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL/)
-  assertNotIncludes(handoff, 'setTimeout')
+  assert.doesNotMatch(handoff, /setTimeout/)
   assert.doesNotMatch(handoff, /createNativeBlankBrowserTabs/)
   assert.doesNotMatch(source, /warmAdoptRequestId/)
 
@@ -142,7 +138,7 @@ test('runtime installs the singleton keeper gated on fork API + chat newtab targ
   assert.match(effect, /\[enabled, initialUrl, manager, newtabPresentationSeed, webContentsReady\]/)
 })
 
-test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T', () => {
+test('ordinary ungrouped New Tab may consume warm surface while grouped creation stays cold', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const coordinator = sliceBetween(
     source,
@@ -151,9 +147,9 @@ test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T'
   )
   assert.match(coordinator, /const isBlankTabCreation = \(rawValue\?\.trim\(\) \?\? ''\)\.length === 0/)
   assert.match(coordinator, /const keeper = isBlankTabCreation \? warmNewtabKeeperRef\.current : null/)
-  assert.match(coordinator, /keeper\.adopt\(\{ onReserved: acceptOwnership \}\)/)
-  assert.match(coordinator, /acceptOwnership\(\)[\s\S]*await createActiveTab\(rawValue\)[\s\S]*options\.onOutcome\?\.\('created'\)/)
-  assert.match(coordinator, /const tabId = await createActiveTab\(rawValue\)/)
+  assert.match(coordinator, /keeper\.adopt\(\{[\s\S]*onReserved: acceptOwnership,[\s\S]*adoptSurface:/)
+  assert.match(coordinator, /adoptWarmNewtabSurfaceNow\(handle, \{[\s\S]*focus: options\.focus,[\s\S]*placement: options\.placement/)
+  assert.match(coordinator, /acceptOwnership\(\)[\s\S]*await createActiveTab\(rawValue, \{[\s\S]*focus: options\.focus,[\s\S]*placement: options\.placement,[\s\S]*options\.onOutcome\?\.\('created'\)/)
 
   const addTab = sliceBetween(
     source,
@@ -162,9 +158,21 @@ test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T'
   )
   assert.match(addTab, /createOrAdoptActiveTab\(rawValue, \{ source: 'runtime\.add-tab' \}\)/)
   assert.doesNotMatch(addTab, /createActiveTab\(rawValue\)/)
+
+  const groupedAdd = sliceBetween(
+    source,
+    'const addTabToGroupRight = React.useCallback',
+    'const addTab = React.useCallback',
+  )
+  assert.match(groupedAdd, /createActiveTab\(rawValue, \{/)
+  assert.doesNotMatch(groupedAdd, /createOrAdoptActiveTab|keeper\.adopt|warmNewtab/)
+  assert.match(groupedAdd, /focus: 'preserve'/)
+  assert.match(groupedAdd, /placement,/)
+  assert.match(groupedAdd, /activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId/)
+  assert.match(groupedAdd, /scheduleActiveContentViewFocus\(\{[\s\S]*focusMode: \(rawValue\?\.trim\(\) \?\? ''\) === '' \? 'chat-composer' : undefined/)
 })
 
-test('adopted surface presents like a native append create and shares the durable omnibox focus policy', () => {
+test('adopted surface preserves placement and selects durable omnibox or composer focus', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const present = sliceBetween(
     source,
@@ -181,6 +189,10 @@ test('adopted surface presents like a native append create and shares the durabl
   assert.doesNotMatch(present, /React\.startTransition\(/)
   assert.match(present, /warmNewtab\.adopt\.projectionEnqueued/)
   assert.match(present, /scheduleBlankTabAddressBarFocus\(handle\.id, \{ traceId: 'warm-newtab-adopt' \}\)/)
+  assert.match(present, /options\.focus === 'chat-composer'/)
+  assert.match(present, /else if \(options\.focus !== 'preserve'\)/)
+  assert.match(present, /scheduleActiveContentViewFocus\(\{[\s\S]*focusMode: 'chat-composer'/)
+  assert.match(present, /placement: options\.placement/)
   assert.doesNotMatch(present, /scheduleWarmNewtabGuestFocus/)
   assert.doesNotMatch(present, /cancelActiveAddressBarForTabLifecycle\('warm-newtab-adopt'\)/)
   assert.doesNotMatch(present, /focusContentViewGuest/)
@@ -215,6 +227,8 @@ test('adoption is one atomic native promote: no adopt-time unmute or metadata wr
   const adopt = sliceBetween(source, 'adoptWarmNewtabSurface(', 'splitWithNewTab(')
   assert.match(adopt, /getWebContentsNamespace\(\)\.promoteDetachedTab/)
   assert.match(adopt, /active: true/)
+  assert.match(adopt, /const targetIndex = localPlacementIndex\(options\.placement, this\.tabs, this\.tabs\.length\)/)
+  assert.match(adopt, /index: targetIndex/)
   assert.match(adopt, /this\.attach\(handle, \{[\s\S]*active: true,[\s\S]*index,[\s\S]*notifySnapshot: false/)
   assert.match(adopt, /seedFromNative: false/)
   assert.match(adopt, /detachedWarmObservedStates\.get\(handle\)/)

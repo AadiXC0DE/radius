@@ -596,7 +596,7 @@ test('blank-create frame sampling ends with the in-page mutation settle boundary
   const blankCreate = sliceBetween(
     benchmark,
     'async function runHostBlankCreateBenchmark',
-    'async function runHostCloseActiveBenchmark',
+    'async function runChatFocusScenario',
   )
   assert.match(
     blankCreate,

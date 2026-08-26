@@ -78,6 +78,9 @@ export function buildResubmitMessageInput({
         ...(metadata.imageAttachments
           ? { imageAttachments: metadata.imageAttachments }
           : {}),
+        ...(metadata.quoteAttachments
+          ? { quoteAttachments: metadata.quoteAttachments }
+          : {}),
         ...(metadata.pageReferences?.length
           ? { pageReferences: metadata.pageReferences }
           : {}),

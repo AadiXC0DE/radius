@@ -9,6 +9,7 @@
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
+  ChatQuoteAttachment,
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
@@ -58,6 +59,18 @@ function createNewtabEventBridge<T extends object>(
 
 function hasBrowserTabId(detail: NewtabEventDetailWithTabId | undefined): detail is NewtabEventDetailWithTabId {
   return typeof detail?.browserTabId === 'number'
+}
+
+function isQuoteAttachments(value: unknown): value is ChatQuoteAttachment[] | undefined {
+  return value === undefined || (
+    Array.isArray(value)
+    && value.every((item) => (
+      item !== null
+      && typeof item === 'object'
+      && typeof (item as Partial<ChatQuoteAttachment>).id === 'string'
+      && typeof (item as Partial<ChatQuoteAttachment>).text === 'string'
+    ))
+  )
 }
 
 export type NewtabStartChatRequest = NewtabEventDetailWithTabId & Omit<NewtabStartChatPayload, 'runtime'> & {
@@ -141,6 +154,7 @@ const startChat = createNewtabEventBridge<NewtabStartChatRequest>(
     && isMentionContexts(detail.mentionContexts)
     && (detail.htmlContent === undefined || typeof detail.htmlContent === 'string')
     && isImageAttachments(detail.imageAttachments)
+    && isQuoteAttachments(detail.quoteAttachments)
     && (detail.clientMessageId === undefined || typeof detail.clientMessageId === 'string')
     && (detail.displayText === undefined || typeof detail.displayText === 'string')
     && isTabAttachments(detail.tabAttachments),

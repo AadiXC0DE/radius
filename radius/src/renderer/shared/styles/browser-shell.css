@@ -5,6 +5,12 @@
 @import '@inspector/brand/css/base.css';
 @import '@inspector/brand/css/radius.css';
 
+/* Radius resolves appearance per window and mirrors that result onto the
+   document's `.dark` class. Incognito is always dark even when macOS is
+   light, so Tailwind's dark utilities must follow Radius rather than the
+   system `prefers-color-scheme` media query. */
+@custom-variant dark (&:is(.dark, .dark *));
+
 /* Tailwind v4's autoscan only walks the current Vite root by default.
    The app renderer build roots at `radius/`, but internal-page extension
    builds root at `src/renderer/internal-pages/<page>`. Without the Radius
@@ -2332,13 +2338,13 @@ html, body, #app {
   width: calc(100% - 2rem);
   max-width: 48rem;
   transform: translateX(-50%);
-  background: linear-gradient(to bottom, transparent 0, #fffefe 16px, #fffefe 100%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--chat-canvas, #fffefe) 16px,
+    var(--chat-canvas, #fffefe) 100%
+  );
   pointer-events: none;
-}
-
-:root.dark [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before,
-:root[data-theme='dark'] [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before {
-  background: linear-gradient(to bottom, transparent 0, #000000 16px, #000000 100%);
 }
 
 :root[data-internal-chat-start-transition='true']
@@ -2390,6 +2396,50 @@ html, body, #app {
   --newtab-submit-bg-active: var(--chat-input-send-bg);
   --chat-surface-muted: var(--newtab-control-hover-bg);
   --chat-menu-hover-bg: var(--newtab-control-hover-bg);
+}
+
+.internal-chat-boot-glow--primary,
+.chat-page-glow--primary {
+  background: radial-gradient(
+    circle,
+    var(--chat-page-glow-primary-start, rgba(255, 191, 211, 0.04)) 0%,
+    var(--chat-page-glow-primary-mid, rgba(255, 191, 211, 0.01)) 38%,
+    transparent 72%
+  );
+}
+
+.internal-chat-boot-glow--secondary,
+.chat-page-glow--secondary {
+  background: radial-gradient(
+    circle,
+    var(--chat-page-glow-secondary-start, rgba(255, 224, 230, 0.05)) 0%,
+    var(--chat-page-glow-secondary-mid, rgba(255, 224, 230, 0.01)) 42%,
+    transparent 72%
+  );
+}
+
+:root.dark .internal-chat-boot-glow--primary,
+:root[data-theme='dark'] .internal-chat-boot-glow--primary,
+:root.dark .chat-page-glow--primary,
+:root[data-theme='dark'] .chat-page-glow--primary {
+  background: radial-gradient(
+    circle,
+    var(--chat-page-glow-primary-start-dark, var(--chat-page-glow-primary-start, rgba(181, 120, 255, 0.18))) 0%,
+    var(--chat-page-glow-primary-mid-dark, var(--chat-page-glow-primary-mid, rgba(181, 120, 255, 0.05))) 40%,
+    transparent 72%
+  );
+}
+
+:root.dark .internal-chat-boot-glow--secondary,
+:root[data-theme='dark'] .internal-chat-boot-glow--secondary,
+:root.dark .chat-page-glow--secondary,
+:root[data-theme='dark'] .chat-page-glow--secondary {
+  background: radial-gradient(
+    circle,
+    var(--chat-page-glow-secondary-start-dark, var(--chat-page-glow-secondary-start, rgba(255, 214, 240, 0.12))) 0%,
+    var(--chat-page-glow-secondary-mid-dark, var(--chat-page-glow-secondary-mid, rgba(255, 214, 240, 0.04))) 42%,
+    transparent 72%
+  );
 }
 
 :root.dark .internal-chat-surface--start,

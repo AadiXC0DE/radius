@@ -15,6 +15,7 @@ import {
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
+  ChatQuoteAttachment,
   MentionContextDescriptor,
 } from '@inspector/contracts'
 
@@ -126,6 +127,22 @@ export function extractDisplayTextFromPayload(payload: unknown): string | undefi
   if (typeof displayText !== 'string') return undefined
   const trimmed = displayText.trim()
   return trimmed || undefined
+}
+
+export function extractQuoteAttachmentsFromPayload(
+  payload: unknown,
+): ChatQuoteAttachment[] | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const quoteAttachments = (payload as { quoteAttachments?: unknown }).quoteAttachments
+  if (!Array.isArray(quoteAttachments)) return undefined
+  const valid = quoteAttachments.flatMap((item): ChatQuoteAttachment[] => {
+    if (!item || typeof item !== 'object') return []
+    const candidate = item as Partial<ChatQuoteAttachment>
+    return typeof candidate.id === 'string' && typeof candidate.text === 'string'
+      ? [{ id: candidate.id, text: candidate.text }]
+      : []
+  })
+  return valid.length > 0 ? valid : undefined
 }
 
 export function extractTabAttachmentsFromPayload(

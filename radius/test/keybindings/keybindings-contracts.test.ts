@@ -88,19 +88,19 @@ test('focus composer shortcut reaches the chat page from any focus state', async
     'utf8',
   )) as { channelGroups: Record<string, string[]> }
 
-  // Host: Cmd+E is a real catalog shortcut whose handler focuses the guest
-  // contentview and posts the allowlisted focus message to the chat page,
-  // retrying on the runtime's short focus ladder because focusGuest can
-  // fail transiently right after a tab switch.
+  // Host: Cmd+E is a real catalog shortcut whose handler reuses the same
+  // composite focus operation as tab activation. Native guest focus, page
+  // messaging, identity checks, and retries live in one runtime path.
   assert.match(tabsContextSource, /useBrowserShortcut\('chat\.focus-composer'/)
   const focusComposerHandler = tabsContextSource.match(
     /useBrowserShortcut\('chat\.focus-composer', \(\) => \{([\s\S]*?)\n\s{2}\}\)/,
   )
   assert.ok(focusComposerHandler, 'chat.focus-composer handler should be registered')
-  assert.match(focusComposerHandler[1] ?? '', /runtime\.getContentViewElement\(\)/)
-  assert.match(focusComposerHandler[1] ?? '', /focusContentViewGuest\(element\)/)
-  assert.match(focusComposerHandler[1] ?? '', /'newtab:focus-input'/)
-  assert.match(focusComposerHandler[1] ?? '', /\[0, 50, 150\]/)
+  assert.match(
+    focusComposerHandler[1] ?? '',
+    /runtime\.focusActiveTabSurface\('chat-composer'\)/,
+  )
+  assert.doesNotMatch(focusComposerHandler[1] ?? '', /focusContentViewGuest|setTimeout/)
 
   // The chat surface must allowlist the focus message or the host fan-out
   // is silently dropped by the capabilities gate.

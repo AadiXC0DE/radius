@@ -6,6 +6,7 @@ import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { FileAttachmentCard } from '../components/FileAttachmentCard';
 import { ModelSelector } from '../composer/ModelSelector';
 import { PageReferenceCard } from '../components/PageReferenceCard';
+import { QuoteReferenceCard } from '../components/QuoteReferenceCard';
 import { ProviderSelector } from '../composer/ProviderSelector';
 import { TipTapEditor } from '../composer/TipTapEditor';
 import { copyTextToClipboard } from '../helpers/copyTextToClipboard';
@@ -61,7 +62,7 @@ function SentAttachmentCard({ item, className, }) {
       </span>
     </>);
     if (item.kind === 'file') {
-        return (<FileAttachmentCard title={item.title} subtitle={item.subtitle} icon={<FileText className="h-5 w-5" strokeWidth={1.8}/>} className={className}/>);
+        return (<FileAttachmentCard title={item.title} subtitle={item.subtitle} icon={<FileText className="h-5 w-5" strokeWidth={1.8}/>} elevation="sent" className={className}/>);
     }
     return (<>
       {isImage ? (<button type="button" className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95', className)} data-prevent-edit="true" onClick={(event) => {
@@ -144,7 +145,7 @@ function htmlToPlainText(html) {
     return (container.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 export const UserMessage = (props) => {
-    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
+    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], quoteAttachments = [], sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
     const { containerRef, editorRef, providerOptions, providerConnectionStatus, refreshConnectionStatus, modelOptions, provider, setProvider, model, setModel, isEditing, handleStartEditing, draftText, setDraftText, draftHTML, setDraftHTML, activeExistingAttachments, handleRemoveExistingAttachment, newAttachments, handleRemoveAttachment, hasAnyAttachments, isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop, sendDisabled, handleSubmitAttempt, showResubmitDialog, handleResubmitDialogAction, resubmitSkipConfirmation, handleResubmitSkipChange, handleRequestConsoleLogs, handleEditorKeyDown, shouldShowToolbar, shortProviderText, } = useUserMessageState(props);
     const hasEndAdornment = Boolean(endAdornment);
     const isInlineStart = visualStyle === 'inline-start';
@@ -169,7 +170,7 @@ export const UserMessage = (props) => {
         : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]', isDragOver && 'border-[rgb(96_165_250)]');
     const toolbarButtonClassName = 'size-8 text-(--chat-toolbar-icon) hover:bg-transparent hover:text-(--chat-toolbar-icon-hover) transition-none';
     const sendButtonClassName = 'size-8 rounded-full bg-(--chat-input-send-bg) text-(--chat-input-send-fg) hover:bg-(--chat-input-send-bg-hover) transition-none';
-    const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200';
+    const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text)';
     const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]';
     const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing;
     const hasPageReferences = pageReferences.length > 0;
@@ -266,6 +267,10 @@ export const UserMessage = (props) => {
                 }
             }
             : undefined} role={isReadOnlyClickable ? 'button' : undefined} tabIndex={isReadOnlyClickable ? 0 : undefined}>
+        {isInlineReadOnly && quoteAttachments.length > 0 ? (<div className="mb-2 mr-0.5 flex max-w-full justify-end gap-2 overflow-x-auto">
+            {quoteAttachments.map((attachment) => (<QuoteReferenceCard key={attachment.id} text={attachment.text}/>))}
+          </div>) : null}
+
         {shouldRenderReadOnlyAttachmentPreview ? (<SentAttachmentPreview key={sentAttachmentPreviewKey} items={sentAttachmentPreviewItems}/>) : null}
 
         <div ref={containerRef} className={containerClasses} data-chat-user-message-bubble={isInlineStart ? 'true' : undefined} onDragEnter={isEditing ? handleDragEnter : undefined} onDragOver={isEditing ? handleDragOver : undefined} onDragLeave={isEditing ? handleDragLeave : undefined} onDrop={isEditing ? handleDrop : undefined}>
@@ -274,6 +279,10 @@ export const UserMessage = (props) => {
           {endAdornment}
 
           <div className={cn('user-message-editor flex flex-col gap-1', !isEditing && visualStyle !== 'inline-start' && 'pr-2', hasEndAdornment && 'pr-8')}>
+            {!isInlineReadOnly && quoteAttachments.length > 0 ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
+                {quoteAttachments.map((attachment) => (<QuoteReferenceCard key={attachment.id} text={attachment.text}/>))}
+              </div>) : null}
+
             {hasPageReferences && !shouldRenderReadOnlyAttachmentPreview ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
                 {pageReferences.map((reference) => (<PageReferenceCard key={reference.id} title={reference.label} subtitle={reference.url} icon={renderPageReferenceIcon(reference)}/>))}
               </div>) : null}
@@ -296,7 +305,7 @@ export const UserMessage = (props) => {
                 : 'text-(--chat-inline-bubble-text)')
             : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)')}/>
 
-            {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {
+            {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--chat-surface-border)" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 setIsSentMessageExpanded((expanded) => !expanded);
@@ -346,7 +355,7 @@ export const UserMessage = (props) => {
               </div>)}
           </div>
         </div>
-        {isInlineReadOnly ? (<div className="pointer-events-none flex h-6 w-fit max-w-[min(100%,36rem)] items-center justify-end gap-1 px-2 pt-1 text-xs text-neutral-400 opacity-0 transition-opacity duration-150 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100 dark:text-neutral-500" data-prevent-edit="true">
+        {isInlineReadOnly ? (<div className="pointer-events-none flex h-6 w-fit max-w-[min(100%,36rem)] items-center justify-end gap-1 px-2 pt-1 text-xs text-(--browser-chrome-icon) opacity-0 transition-opacity duration-150 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100" data-prevent-edit="true">
             {sentTimeLabel ? (<span className="mr-1">
                 {sentTimeLabel}
               </span>) : null}

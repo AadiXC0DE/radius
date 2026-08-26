@@ -147,6 +147,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     contentAsHTML = false,
     showToolbar = false,
     attachments,
+    quoteAttachments,
     pageReferences,
     messageKey,
     messageIndex,
@@ -627,7 +628,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
   const hasAnyAttachments =
     activeExistingAttachments.length > 0 || attachmentsFeature.attachments.length > 0
   const trimmedDraft = draftText.trim()
-  const canSubmitContent = trimmedDraft.length > 0 || hasAttachmentContext
+  const canSubmitContent = trimmedDraft.length > 0 || hasAttachmentContext || Boolean(quoteAttachments?.length)
   const sendDisabled =
     !isEditing ||
     !onResubmitMessage ||
@@ -824,7 +825,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
       if (attachmentNote) segments.push(attachmentNote)
 
       const combinedMessage = segments.join('\n\n')
-      if (!combinedMessage) return
+      if (!combinedMessage && !quoteAttachments?.length) return
 
       const metadataPayload: ResubmitMessageMetadata = {}
       if (messageHTML) metadataPayload.htmlContent = messageHTML
@@ -836,6 +837,9 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
       }
       if (pageReferences && pageReferences.length > 0) {
         metadataPayload.pageReferences = pageReferences as PageReferenceLike[]
+      }
+      if (quoteAttachments?.length) {
+        metadataPayload.quoteAttachments = [...quoteAttachments]
       }
       metadataPayload.provider = provider
       metadataPayload.model = model
@@ -865,6 +869,9 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
         body.imageAttachments = attachmentMetadata.filter((attachment) =>
           attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
         )
+      }
+      if (quoteAttachments?.length) {
+        body.quoteAttachments = [...quoteAttachments]
       }
 
       const basePayload: Omit<ResubmitMessageRequest, 'action'> = {
@@ -906,6 +913,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     submitWithAction,
     activeExistingAttachments,
     attachmentsFeature.materializeAttachment,
+    quoteAttachments,
     provider,
     model,
     pageReferences,

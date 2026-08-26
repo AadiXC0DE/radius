@@ -3,6 +3,7 @@ import type {
   BrowserShellSurfaceMode as ContractBrowserShellSurfaceMode,
   BrowserTabContext,
   ChatAttachment,
+  ChatQuoteAttachment,
   ChatMessage,
   ChatRequest,
 } from '@inspector/contracts'
@@ -102,10 +103,7 @@ export type BrowserShellRuntimeProvider =
   | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
 
-export interface BrowserShellChatQuoteAttachment {
-  id: string
-  text: string
-}
+export type BrowserShellChatQuoteAttachment = ChatQuoteAttachment
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
 /**

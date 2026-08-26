@@ -71,6 +71,28 @@ test('active contentview registry hands off between cells without an intermediat
   assert.deepEqual(emitted, [second])
 })
 
+test('active contentview registry emits when one element is rebound to a new native tab', () => {
+  const registry = createActiveContentViewRegistry()
+  let boundWebContentsId = 1
+  const reused = {
+    getBoundWebContentsId: () => boundWebContentsId,
+  } as unknown as ContentViewElement
+  const emitted: Array<ContentViewElement | null> = []
+
+  registry.bind('active-cell', reused)
+  registry.setActiveCellId('active-cell')
+  const unsubscribe = registry.subscribeActiveChange((element) => {
+    emitted.push(element)
+  })
+
+  boundWebContentsId = 2
+  registry.bind('active-cell', reused)
+  registry.bind('active-cell', reused)
+
+  unsubscribe()
+  assert.deepEqual(emitted, [reused])
+})
+
 test('active contentview registry resolves a bound cell from a client point', () => {
   const registry = createActiveContentViewRegistry()
   const left = contentViewWithRect({ left: 0, top: 0, right: 200, bottom: 300, width: 200, height: 300 })

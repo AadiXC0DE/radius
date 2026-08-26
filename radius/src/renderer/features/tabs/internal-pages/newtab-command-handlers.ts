@@ -34,6 +34,7 @@ import {
   extractDisplayTextFromPayload,
   extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
+  extractQuoteAttachmentsFromPayload,
   extractRuntimeFromPayload,
   extractTabAttachmentsFromPayload,
   markUrlHandledOnce,
@@ -429,6 +430,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
       const clientMessageId = extractClientMessageIdFromPayload(rawPagePayload)
       const displayText = extractDisplayTextFromPayload(rawPagePayload)
+      const quoteAttachments = extractQuoteAttachmentsFromPayload(rawPagePayload)
       const tabAttachments = extractTabAttachmentsFromPayload(rawPagePayload)
       if (clientMessageId) {
         const handledIds = state.handledStartChatClientMessageIds ?? new Set<string>()
@@ -476,6 +478,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         imageAttachments,
         ...(clientMessageId ? { clientMessageId } : {}),
         ...(displayText ? { displayText } : {}),
+        ...(quoteAttachments?.length ? { quoteAttachments } : {}),
         ...(tabAttachments?.length ? { tabAttachments } : {}),
       })
     }

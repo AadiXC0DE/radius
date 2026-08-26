@@ -192,7 +192,7 @@ export function useSidebarTabDragController({
       // synchronous native activation. React then reconciles the same
       // data-active attributes from Chromium's committed active id.
       presentTabSelection(tabId)
-      void Promise.resolve(setActiveTab(tabId, options)).finally(() => {
+      void Promise.resolve(setActiveTab(tabId, { ...options, forceFocus: true })).finally(() => {
         try {
           const committedTabId = window.webContents.getCurrentWindowSnapshot().activeTabId
           if (committedTabId !== null && committedTabId !== tabId) {

@@ -683,6 +683,7 @@ function pendingMessageToEntry(
     modelId: message.modelId,
     sentAt: message.createdAt,
     imageAttachments: message.imageAttachments,
+    quoteAttachments: message.quoteAttachments,
   }
 }
 
@@ -867,26 +868,29 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const focusChatInput = React.useCallback(() => {
     cancelTerminalFocus()
+    // Treat focus as a durable intent. A host message can beat React/editor
+    // hydration on a cold surface; handleEditorReady consumes the same intent
+    // once the real ProseMirror node exists.
+    pendingChatInputFocusRef.current = true
     if (omnibarFocusLeaseRef.current.isActive()) {
-      pendingChatInputFocusRef.current = true
       return
     }
-    pendingChatInputFocusRef.current = false
-    const focusInput = () => {
-      if (omnibarFocusLeaseRef.current.isActive()) {
-        pendingChatInputFocusRef.current = true
-        return
-      }
-      const editor = editorRef.current as BrowserShellRichEditorHandle | null
-      editor?.commands?.focus?.('end')
-      editor?.view?.focus?.()
-      editor?.view?.dom?.focus?.()
-      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')?.focus()
+    const editor = editorRef.current as BrowserShellRichEditorHandle | null
+    const editorDom = editor?.view?.dom ??
+      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ??
+      null
+    if (!editor && !editorDom) return
+
+    editor?.commands?.focus?.('end')
+    editor?.view?.focus?.()
+    editorDom?.focus()
+    const activeElement = document.activeElement
+    if (
+      editorDom &&
+      (activeElement === editorDom || (activeElement instanceof Node && editorDom.contains(activeElement)))
+    ) {
+      pendingChatInputFocusRef.current = false
     }
-    window.requestAnimationFrame(() => {
-      focusInput()
-      window.setTimeout(focusInput, 0)
-    })
   }, [cancelTerminalFocus])
 
   const closeMenuRef = useLatestValue(closeMenu)
@@ -2239,6 +2243,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
+          quoteAttachments: quoteAttachmentsForSend,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2275,6 +2280,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
       })
       return true
@@ -2318,6 +2324,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
+          quoteAttachments: quoteAttachmentsForSend,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2343,6 +2350,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(htmlContent ? { htmlContent } : {}),
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
         ...(options.resubmit ? { resubmit: options.resubmit } : {}),
       })
@@ -2731,6 +2739,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         htmlContent: content.html.trim() ? content.html : undefined,
         createdAt: Date.now(),
         imageAttachments: imageAttachmentMetadata,
+        quoteAttachments: [...quoteAttachments],
         providerId: sendRuntime.provider,
         modelId: sendRuntime.model,
         delivery: 'steer',
@@ -2747,6 +2756,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(content.html.trim() ? { htmlContent: content.html } : {}),
       ...(mentionContexts.length ? { mentionContexts } : {}),
       ...(liveAttachments.length ? { imageAttachments: liveAttachments } : {}),
+      ...(quoteAttachments.length ? { quoteAttachments: [...quoteAttachments] } : {}),
       ...(tabAttachments.length ? { tabAttachments } : {}),
     })
     updateDraft('')
@@ -2917,7 +2927,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
     completePrelaunchComposerHandoff()
-    if (didAutoFocusComposerRef.current || isTerminalOpen) return
+    if (isTerminalOpen) return
+    if (didAutoFocusComposerRef.current && !pendingChatInputFocusRef.current) return
     didAutoFocusComposerRef.current = true
     focusChatInput()
   }, [completePrelaunchComposerHandoff, focusChatInput, isTerminalOpen])
@@ -3318,6 +3329,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
           ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+          quoteAttachments: queued.quoteAttachments,
           ...(tabAttachments.length ? { tabAttachments } : {}),
         })
       },
@@ -3585,6 +3597,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       const submitted = await submitText(payload.combinedMessage, {
         htmlContent: payload.metadata?.htmlContent,
         attachments: resubmitAttachments,
+        quoteAttachments: payload.metadata?.quoteAttachments,
         mentionContexts: payload.body.mentionContexts as MentionContextDescriptor[] | undefined,
         includeComposerAttachments: false,
         clearComposerOnSend: false,

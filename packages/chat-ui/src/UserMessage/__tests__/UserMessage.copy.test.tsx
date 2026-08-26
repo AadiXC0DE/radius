@@ -164,6 +164,56 @@ describe('UserMessage copy button', () => {
     expect(bubble?.textContent).not.toContain('screenshot.png')
   })
 
+  it('uses the sent screenshot elevation for pasted text attachments', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="summarize this"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[{
+            id: 'pasted-text-1',
+            attachmentKind: 'file',
+            originalName: 'pasted-text.txt',
+            mimeType: 'text/plain',
+          }]}
+        />,
+      )
+    })
+
+    const pastedTextCard = Array.from(container.querySelectorAll<HTMLElement>('div'))
+      .find((element) => element.textContent?.includes('pasted-text.txt')
+        && element.classList.contains('group/reference'))
+
+    expect(pastedTextCard).not.toBeNull()
+    expect(pastedTextCard?.className).toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
+    expect(pastedTextCard?.className).toContain('ring-black/[0.03]')
+    expect(pastedTextCard?.className).not.toContain('shadow-[0_1px_2px_rgba(15,23,42,0.06)]')
+  })
+
+  it('renders sent selected text outside the read-only bubble', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="Explain this"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          quoteAttachments={[{ id: 'quote-1', text: 'the selected passage' }]}
+        />,
+      )
+    })
+
+    const bubble = container.querySelector<HTMLElement>('[data-chat-user-message-bubble="true"]')
+    expect(container.textContent).toContain('Selected Text')
+    expect(container.textContent).toContain('the selected passage')
+    expect(bubble?.textContent).toContain('Explain this')
+    expect(bubble?.textContent).not.toContain('the selected passage')
+  })
+
   it('renders sent website references outside the read-only bubble', async () => {
     await act(async () => {
       root.render(

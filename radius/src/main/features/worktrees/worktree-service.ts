@@ -40,6 +40,12 @@ const WORKTREES_METADATA_FILE = 'worktrees.json'
 const WORKTREE_ARCHIVE_VERSION = 1
 const WORKTREE_KEEP_COUNT = 10
 const NEWBORN_PROTECTION_MS = 10 * 60 * 1000
+const GITHUB_TOKEN_ENVIRONMENT_KEYS = [
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITHUB_ENTERPRISE_TOKEN',
+] as const
 
 type GitResult = {
   stdout: string
@@ -112,9 +118,14 @@ class WorktreeGitError extends Error {
 }
 
 const newbornWorktreePaths = new Map<string, number>()
+let githubAuthTestFailureInjected = false
 
 export function _clearNewbornWorktreeProtectionsForTests(): void {
   newbornWorktreePaths.clear()
+}
+
+export function _resetGitHubAuthTestFailureForTests(): void {
+  githubAuthTestFailureInjected = false
 }
 
 // Worktree status transitions (deleting/removed/failed) change the merged
@@ -172,6 +183,85 @@ function git(cwd: string, args: string[], options: GitOptions = {}): Promise<Git
       child.stdin?.end(options.input)
     }
   })
+}
+
+function hasGitHubTokenEnvironment(env: NodeJS.ProcessEnv): boolean {
+  return GITHUB_TOKEN_ENVIRONMENT_KEYS.some((key) => Boolean(env[key]))
+}
+
+function withoutGitHubTokenEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized = { ...env }
+  for (const key of GITHUB_TOKEN_ENVIRONMENT_KEYS) delete sanitized[key]
+  return sanitized
+}
+
+function isGitHubHttpsRemote(remoteUrl: string): boolean {
+  try {
+    const url = new URL(remoteUrl)
+    const hostname = url.hostname.toLowerCase()
+    return url.protocol === 'https:' && (
+      hostname === 'github.com' ||
+      hostname.endsWith('.github.com') ||
+      hostname.endsWith('.ghe.com')
+    )
+  } catch {
+    return false
+  }
+}
+
+function injectGitHubAuthFailureForDevTest(remoteUrl: string): void {
+  const mode = process.env.RADIUS_GITHUB_CLI_TEST_MODE
+  if (
+    githubAuthTestFailureInjected ||
+    (mode !== 'connect' && mode !== 'missing') ||
+    !isGitHubHttpsRemote(remoteUrl)
+  ) return
+  githubAuthTestFailureInjected = true
+  throw new WorktreeGitError(
+    'Injected GitHub authentication failure for Radius recovery-flow testing.',
+    '',
+    'remote: Invalid username or token. Password authentication is not supported for Git operations.',
+    128,
+  )
+}
+
+function isGitAuthenticationFailure(error: unknown): boolean {
+  const output = error instanceof WorktreeGitError
+    ? error.output.toLowerCase()
+    : getErrorMessage(error).toLowerCase()
+  return [
+    'authentication failed',
+    'could not read username',
+    'invalid username',
+    'invalid token',
+    'password authentication',
+    'repository not found',
+    'http basic: access denied',
+  ].some((message) => output.includes(message)) || /\b(?:401|403)\b/.test(output)
+}
+
+async function gitWithGitHubCredentialFallback(
+  cwd: string,
+  args: string[],
+  remoteUrl: string,
+): Promise<{ result: GitResult; usedStoredCredentials: boolean }> {
+  try {
+    return { result: await git(cwd, args), usedStoredCredentials: false }
+  } catch (error) {
+    if (
+      !isGitHubHttpsRemote(remoteUrl) ||
+      !hasGitHubTokenEnvironment(process.env) ||
+      !isGitAuthenticationFailure(error)
+    ) {
+      throw error
+    }
+    return {
+      result: await git(cwd, args, {
+        env: withoutGitHubTokenEnvironment(process.env),
+      }),
+      usedStoredCredentials: true,
+    }
+  }
 }
 
 function worktreesRoot(): string {
@@ -420,14 +510,113 @@ async function hasCommitRef(gitRoot: string, startingRef: string): Promise<boole
   return stdout.trim().length > 0
 }
 
+async function syncConfiguredRemote(
+  gitRoot: string,
+  configuredRemote: string,
+): Promise<{ defaultBranch: string | null; exists: boolean; name: string }> {
+  const name = configuredRemote.trim() || 'origin'
+  let remoteUrl = ''
+  try {
+    const result = await git(gitRoot, ['remote', 'get-url', name])
+    remoteUrl = result.stdout.trim()
+  } catch {
+    const { stdout } = await git(gitRoot, ['remote'])
+    if (stdout.trim()) throw new Error(`Configured Git remote "${name}" was not found.`)
+    return { defaultBranch: null, exists: false, name }
+  }
+
+  injectGitHubAuthFailureForDevTest(remoteUrl)
+
+  const remoteHead = await gitWithGitHubCredentialFallback(
+    gitRoot,
+    ['ls-remote', '--symref', name, 'HEAD'],
+    remoteUrl,
+  )
+  const remoteHeadOutput = remoteHead.result.stdout
+  const defaultBranch = remoteHeadOutput
+    .split('\n')
+    .map((line) => /^ref:\s+refs\/heads\/(.+)\s+HEAD$/.exec(line)?.[1]?.trim() ?? '')
+    .find(Boolean) ?? null
+
+  await git(gitRoot, [
+    'fetch',
+    '--prune',
+    '--no-tags',
+    name,
+    `+refs/heads/*:refs/remotes/${name}/*`,
+  ], remoteHead.usedStoredCredentials
+    ? { env: withoutGitHubTokenEnvironment(process.env) }
+    : undefined)
+  return { defaultBranch, exists: true, name }
+}
+
+function branchNameForConfiguredRemote(startingRef: string, remote: string): string | null {
+  const remoteRefPrefix = `refs/remotes/${remote}/`
+  if (startingRef.startsWith(remoteRefPrefix)) return startingRef.slice(remoteRefPrefix.length)
+  if (startingRef.startsWith(`${remote}/`)) return startingRef.slice(remote.length + 1)
+  if (startingRef.startsWith('refs/heads/')) return startingRef.slice('refs/heads/'.length)
+  if (startingRef.startsWith('refs/')) return null
+  return startingRef
+}
+
 async function resolveConfiguredStartingRef(
   gitRoot: string,
   configuredBaseRef: string,
   configuredRemote: string,
 ): Promise<string> {
-  const explicit = configuredBaseRef.trim()
-  if (explicit) return explicit
+  const explicit = normalizeStartingRef(configuredBaseRef)
+  if (explicit === 'HEAD' && configuredBaseRef.trim()) return explicit
+
+  const remote = await syncConfiguredRemote(gitRoot, configuredRemote)
+  if (remote.exists && configuredBaseRef.trim()) {
+    const branchName = branchNameForConfiguredRemote(explicit, remote.name)
+    const remoteRef = branchName === 'HEAD' && remote.defaultBranch
+      ? `${remote.name}/${remote.defaultBranch}`
+      : branchName
+        ? `${remote.name}/${branchName}`
+        : null
+    if (remoteRef && await hasCommitRef(gitRoot, remoteRef)) return remoteRef
+    return explicit
+  }
+  if (configuredBaseRef.trim()) return explicit
+
+  if (remote.exists && remote.defaultBranch) {
+    const remoteDefaultRef = `${remote.name}/${remote.defaultBranch}`
+    if (await hasCommitRef(gitRoot, remoteDefaultRef)) return remoteDefaultRef
+  }
+  try {
+    const { stdout } = await git(gitRoot, [
+      'symbolic-ref',
+      '--quiet',
+      '--short',
+      `refs/remotes/${remote.name}/HEAD`,
+    ])
+    if (stdout.trim()) return stdout.trim()
+  } catch {
+    // Fall through to common remote branch names and finally HEAD.
+  }
+  for (const candidate of [`${remote.name}/main`, `${remote.name}/master`, `${remote.name}/trunk`]) {
+    if (await hasCommitRef(gitRoot, candidate)) return candidate
+  }
+  return 'HEAD'
+}
+
+async function resolveLocallyAvailableStartingRef(
+  gitRoot: string,
+  configuredBaseRef: string,
+  configuredRemote: string,
+): Promise<string> {
+  const explicit = normalizeStartingRef(configuredBaseRef)
+  if (explicit === 'HEAD' && configuredBaseRef.trim()) return explicit
+
   const remote = configuredRemote.trim() || 'origin'
+  if (configuredBaseRef.trim()) {
+    const branchName = branchNameForConfiguredRemote(explicit, remote)
+    const remoteRef = branchName ? `${remote}/${branchName}` : null
+    if (remoteRef && await hasCommitRef(gitRoot, remoteRef)) return remoteRef
+    return explicit
+  }
+
   try {
     const { stdout } = await git(gitRoot, [
       'symbolic-ref',
@@ -437,9 +626,9 @@ async function resolveConfiguredStartingRef(
     ])
     if (stdout.trim()) return stdout.trim()
   } catch {
-    // Fall through to common remote branch names and finally HEAD.
+    // Fall through to cached remote branches and finally the local HEAD.
   }
-  for (const candidate of [`${remote}/main`, `${remote}/master`]) {
+  for (const candidate of [`${remote}/main`, `${remote}/master`, `${remote}/trunk`]) {
     if (await hasCommitRef(gitRoot, candidate)) return candidate
   }
   return 'HEAD'
@@ -952,6 +1141,7 @@ export function updateRadiusWorktreeSetupStatus(options: {
 
 export async function createRadiusWorktree(
   request: BrowserShellCreateWorktreeRequest,
+  options: { allowStaleRemote?: boolean } = {},
 ): Promise<BrowserShellCreateWorktreeResponse> {
   const label = normalizeLabel(request.label)
   if (!label) {
@@ -990,13 +1180,54 @@ export async function createRadiusWorktree(
     return { success: false, error: getErrorMessage(error), errorType: 'path-conflict' }
   }
 
-  const startingRef = request.startingRef?.trim()
-    ? normalizeStartingRef(request.startingRef)
-    : await resolveConfiguredStartingRef(
+  let startingRef: string
+  try {
+    startingRef = request.startingRef?.trim()
+      ? normalizeStartingRef(request.startingRef)
+      : options.allowStaleRemote
+        ? await resolveLocallyAvailableStartingRef(
+            gitRoot,
+            projectSettings.git.baseRef,
+            projectSettings.git.remote,
+          )
+        : await resolveConfiguredStartingRef(
+            gitRoot,
+            projectSettings.git.baseRef,
+            projectSettings.git.remote,
+          )
+  } catch (error) {
+    const remote = projectSettings.git.remote.trim() || 'origin'
+    let localFallbackRef: string | null = null
+    let remoteHttpsHostname: string | null = null
+    try {
+      const candidate = await resolveLocallyAvailableStartingRef(
         gitRoot,
         projectSettings.git.baseRef,
         projectSettings.git.remote,
       )
+      if (await hasCommitRef(gitRoot, candidate)) localFallbackRef = candidate
+    } catch {
+      // The original remote-sync error remains the useful failure to report.
+    }
+    try {
+      const { stdout } = await git(gitRoot, ['remote', 'get-url', remote])
+      const remoteUrl = new URL(stdout.trim())
+      remoteHttpsHostname = remoteUrl.protocol === 'https:'
+        ? remoteUrl.hostname.toLowerCase()
+        : null
+    } catch {
+      // A missing or invalid remote is already described by the sync failure.
+    }
+    return {
+      success: false,
+      error: getErrorMessage(error),
+      errorType: 'remote-sync-failed',
+      remote,
+      remoteHttpsHostname,
+      requestedRef: projectSettings.git.baseRef.trim() || null,
+      localFallbackRef,
+    }
+  }
   const startingState: BrowserShellWorktreeStartingState =
     request.startingState === 'working-tree' ? 'working-tree' : 'head'
   // Default to user-saved: an unspecified origin must never expose the worktree

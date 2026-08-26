@@ -1035,8 +1035,8 @@ export function ModelSelector({
         onFocus={() => onActivate?.()}
         className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${
           open
-            ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
-            : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'
+            ? 'bg-[var(--chat-surface-muted)]'
+            : 'hover:bg-[var(--chat-surface-muted)]'
         }`}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -1047,25 +1047,25 @@ export function ModelSelector({
         {combinedSettingsMenu ? (
           <>
             {fastSpeedEnabled && !compact ? (
-              <Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500" />
+              <Zap className="size-3.5 flex-shrink-0 fill-current text-[var(--chat-toolbar-icon)]" />
             ) : null}
             <span className="flex min-w-0 items-baseline gap-1 truncate">
-              <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
+              <span className="selected-model-label truncate text-[var(--chat-input-text)]">
                 {selectedModelLabel}
               </span>
               {selectedIntelligence && !compact ? (
-                <span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
+                <span className="selected-intelligence-label shrink-0 text-[var(--chat-toolbar-icon)]">
                   {selectedIntelligence.label}
                 </span>
               ) : null}
             </span>
           </>
         ) : (
-          <span className="truncate text-neutral-800 dark:text-neutral-100">
+          <span className="truncate text-[var(--chat-input-text)]">
             {compact ? selectedModelLabel : selected?.label ?? value}
           </span>
         )}
-        <ChevronDown className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500" />
+        <ChevronDown className="size-3 flex-shrink-0 text-[var(--chat-toolbar-icon)]" />
       </button>
       <ModelSelectorButtonTooltip id={tooltipId} />
 

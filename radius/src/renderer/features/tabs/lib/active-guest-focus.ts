@@ -4,13 +4,16 @@ import {
   parseTerminalPopoutPageUrl,
 } from '@shared/internal-pages/urls'
 
-export type ActiveGuestFocusMode = 'page' | 'preserve'
+export type ActiveGuestFocusMode = 'chat-composer' | 'page' | 'preserve'
 
 export type ActiveGuestFocusReason =
   | 'active-tab-create'
   | 'active-tab-navigation'
+  | 'adjacent-slot-switch'
+  | 'explicit-active-tab-focus'
   | 'observed-active-tab-navigation'
   | 'tab-switch'
+  | 'window-restore'
 
 export interface ActiveGuestFocusPolicyOptions {
   activeTabId?: number | null
@@ -34,9 +37,22 @@ export function isTerminalPageUrl(rawUrl: string | undefined | null): boolean {
   }
 }
 
-function isInternalInputSurfaceUrl(rawUrl: string | undefined | null): boolean {
+export function isChatComposerSurfaceUrl(rawUrl: string | undefined | null): boolean {
   return isNewtabUrl(rawUrl) ||
     parseChatPageUrl(rawUrl) !== null
+}
+
+/**
+ * Tab activation defaults to the page's primary input surface. Chat/newtab
+ * guests require a composite native-guest + DOM-composer focus request;
+ * ordinary pages only require native guest focus.
+ */
+export function resolveActiveGuestFocusMode(
+  focusMode: ActiveGuestFocusMode | undefined,
+  targetUrl: string | undefined | null,
+): ActiveGuestFocusMode {
+  if (focusMode) return focusMode
+  return isChatComposerSurfaceUrl(targetUrl) ? 'chat-composer' : 'page'
 }
 
 export function shouldFocusActiveGuest({
@@ -53,8 +69,9 @@ export function shouldFocusActiveGuest({
   ) {
     return false
   }
+  if (focusMode === 'chat-composer') return isChatComposerSurfaceUrl(targetUrl)
   if (isTerminalPageUrl(targetUrl)) return true
-  if (isInternalInputSurfaceUrl(targetUrl)) return false
+  if (isChatComposerSurfaceUrl(targetUrl)) return false
   return true
 }
 

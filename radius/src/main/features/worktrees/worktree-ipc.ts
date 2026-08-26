@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 
+import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import {
   WORKTREE_CREATE_CHANNEL,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
@@ -28,6 +29,7 @@ import {
   confirmNativeWorktreeDelete,
   dialogParentForSender,
   promptNativeWorktreeCreate,
+  promptNativeWorktreeRemoteSyncRecovery,
   showNativeWorktreeCreateError,
   showNativeWorktreeDeleteError,
 } from './worktree-delete-dialog'
@@ -38,17 +40,114 @@ import {
   renameRadiusWorktree,
 } from './worktree-service'
 import { browserShellWorktreeSetupService } from './worktree-setup-service'
+import {
+  connectGitHubWithCli,
+  resolveGitHubCliRuntime,
+} from './github-cli-auth'
 
-export function registerWorktreeHandlers(): void {
+interface WorktreeHandlerOptions {
+  openUrlInTab?: (window: BrowserWindow, request: OpenUrlInTabRequest) => void
+}
+
+const GITHUB_CLI_INSTALL_URL = 'https://cli.github.com/'
+
+function openRadiusTab(
+  parent: BrowserWindow | undefined,
+  url: string,
+  options: WorktreeHandlerOptions,
+): boolean {
+  if (!parent || parent.isDestroyed() || !options.openUrlInTab) {
+    return false
+  }
+  options.openUrlInTab(parent, { active: true, url })
+  return true
+}
+
+async function createWorktreeWithRemoteSyncRecovery(
+  parent: BrowserWindow | undefined,
+  request: BrowserShellCreateWorktreeRequest,
+  options: WorktreeHandlerOptions,
+): Promise<BrowserShellCreateWorktreeResponse> {
+  let response = await createRadiusWorktree(request)
+  let githubLoginFailureDetail: string | undefined
+  while (!response.success && response.errorType === 'remote-sync-failed') {
+    const githubCli = await resolveGitHubCliRuntime()
+    const recovery = await promptNativeWorktreeRemoteSyncRecovery(parent, response, {
+      githubCliAvailable: Boolean(githubCli),
+      githubLoginFailureDetail,
+    })
+    githubLoginFailureDetail = undefined
+    if (recovery.action === 'cancel') {
+      return { success: false, error: 'Create cancelled.', errorType: 'cancelled' }
+    }
+    if (recovery.action === 'install-github-cli') {
+      if (!openRadiusTab(parent, GITHUB_CLI_INSTALL_URL, options)) {
+        return {
+          success: false,
+          error: 'Radius could not open the GitHub CLI installation page.',
+          errorType: 'git-command-failed',
+        }
+      }
+      return {
+        success: false,
+        error: 'Install GitHub CLI, then try creating the worktree again.',
+        errorType: 'cancelled',
+      }
+    }
+    if (recovery.action === 'github-login') {
+      if (!githubCli) {
+        githubLoginFailureDetail = 'GitHub CLI could not be found. Install it, then try again.'
+        continue
+      }
+      const controller = new AbortController()
+      const cancelLogin = (): void => controller.abort()
+      parent?.once('closed', cancelLogin)
+      const loginResult = await connectGitHubWithCli({
+        cwd: request.sourceProjectPath,
+        hostname: recovery.hostname,
+        onVerificationUrl: (url) => {
+          if (!openRadiusTab(parent, url, options)) {
+            throw new Error('Radius could not open the GitHub authorization page.')
+          }
+        },
+        runtime: githubCli,
+        signal: controller.signal,
+      }).finally(() => parent?.removeListener('closed', cancelLogin))
+      if (loginResult.status === 'cancelled') {
+        return { success: false, error: 'Create cancelled.', errorType: 'cancelled' }
+      }
+      if (loginResult.status !== 'connected') {
+        githubLoginFailureDetail = loginResult.status === 'timed-out'
+          ? 'GitHub connection timed out. Finish authorizing in GitHub, then try again.'
+          : 'GitHub CLI couldn’t finish connecting. Try again, or use local state.'
+        continue
+      }
+      response = await createRadiusWorktree(request)
+      continue
+    }
+    response = await createRadiusWorktree(request, {
+      allowStaleRemote: recovery.action === 'continue',
+    })
+    if (recovery.action === 'continue') return response
+  }
+  return response
+}
+
+export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): void {
   ipcMain.handle(
     WORKTREE_CREATE_CHANNEL,
     // A created worktree already surfaces in the recent-workspaces response via
     // the worktree-metadata merge, and the renderer records the explicit open
     // when it attaches the new tab — so no record/broadcast is needed here.
     async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
-      const response = await createRadiusWorktree(request)
+      const remoteSyncDialogEnabled = request.showErrorDialog === true &&
+        !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
+      const response = remoteSyncDialogEnabled
+        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), request, options)
+        : await createRadiusWorktree(request)
       if (
         !response.success &&
+        response.errorType !== 'cancelled' &&
         request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes(response.errorType)
       ) {
@@ -69,7 +168,7 @@ export function registerWorktreeHandlers(): void {
         return { success: false, error: 'Create cancelled.', errorType: 'cancelled' }
       }
 
-      const response = await createRadiusWorktree({
+      const createRequest: BrowserShellCreateWorktreeRequest = {
         sourceProjectPath: request.sourceProjectPath,
         label,
         ...(request.startingRef !== undefined ? { startingRef: request.startingRef } : {}),
@@ -77,8 +176,13 @@ export function registerWorktreeHandlers(): void {
         ...(request.origin !== undefined ? { origin: request.origin } : {}),
         ...(request.ownerId !== undefined ? { ownerId: request.ownerId } : {}),
         ...(request.protectedRootPaths !== undefined ? { protectedRootPaths: request.protectedRootPaths } : {}),
-      })
-      if (!response.success) {
+      }
+      const remoteSyncDialogEnabled = !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
+      const response = remoteSyncDialogEnabled
+        ? await createWorktreeWithRemoteSyncRecovery(parent, createRequest, options)
+        : await createRadiusWorktree(createRequest)
+      if (!response.success && response.errorType !== 'cancelled' &&
+        !request.suppressErrorDialogTypes?.includes(response.errorType)) {
         await showNativeWorktreeCreateError(parent, response)
       }
       return response

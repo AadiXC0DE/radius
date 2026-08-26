@@ -856,7 +856,11 @@ declare global {
     ) => Promise<BrowserShellBenchmarkOpenTabSetResponse>
     openBlankTabs: (count: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     runShortcut: (id: BrowserShortcutId, count?: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
-    focusTab: (tabId: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    focusTab: (tabId: number, options?: {
+      forceFocus?: boolean
+      focusedCellId?: string | null
+      settleMs?: number
+    }) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     tabGroups: () => BrowserShellBenchmarkTabGroupSnapshot[]
     createGroupWithTab: (tabId: number, options?: {
       name?: string

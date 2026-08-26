@@ -26,6 +26,7 @@ export function useNewtabStartChatSubscription(
       imageAttachments,
       clientMessageId,
       displayText,
+      quoteAttachments,
       tabAttachments,
     }) => {
       debugChatSend('newtab-subscription:open-chat-in-current-tab', {
@@ -51,6 +52,7 @@ export function useNewtabStartChatSubscription(
                 htmlContent,
                 mentionContexts,
                 imageAttachments,
+                quoteAttachments,
                 tabAttachments,
               },
             }

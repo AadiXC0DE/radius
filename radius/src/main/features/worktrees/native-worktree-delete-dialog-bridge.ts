@@ -1,6 +1,6 @@
 import { loadNativeModule } from '@main/lib/native/load-native-module'
 
-export type WorktreeDeleteDialogDecision = 'accept' | 'cancel' | 'dismiss'
+export type WorktreeDeleteDialogDecision = 'accept' | 'secondary' | 'cancel' | 'dismiss'
 export type WorktreeDeleteDialogShowResult =
   | WorktreeDeleteDialogDecision
   | 'show-failed'
@@ -13,6 +13,9 @@ export type WorktreeDeleteDialogPayload = {
   detail: string
   primaryLabel: string
   primaryKind?: 'danger' | 'primary'
+  secondaryLabel?: string
+  secondaryHelp?: string
+  technicalDetails?: string
   cancelLabel?: string
   appearance?: 'light' | 'dark'
 }
@@ -103,7 +106,11 @@ export type NativeWorktreeDeleteDialogBridge = {
 }
 
 function normalizeDecision(decision: string): WorktreeDeleteDialogDecision {
-  if (decision === 'accept' || decision === 'cancel') return decision
+  if (
+    decision === 'accept' ||
+    decision === 'secondary' ||
+    decision === 'cancel'
+  ) return decision
   return 'dismiss'
 }
 

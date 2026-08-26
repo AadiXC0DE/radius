@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, ChatQuoteAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { UseEditorOptions } from '@tiptap/react'
 
 import type {
@@ -14,6 +14,7 @@ export type ResubmitMessageMetadata = {
   attachments?: ChatAttachment[]
   imageAttachments?: ChatAttachment[]
   pageReferences?: PageReferenceLike[]
+  quoteAttachments?: ChatQuoteAttachment[]
   provider?: string
   model?: string
 }
@@ -28,6 +29,7 @@ export type ResubmitMessageRequest = {
     mentionContexts?: MentionContextDescriptor[]
     attachments?: ChatAttachment[]
     imageAttachments?: ChatAttachment[]
+    quoteAttachments?: ChatQuoteAttachment[]
   }
   action: Exclude<ResubmitAction, 'cancel'>
 }
@@ -163,6 +165,7 @@ export interface UserMessageProps {
   contentAsHTML?: boolean
   showToolbar?: boolean
   attachments?: ChatAttachment[]
+  quoteAttachments?: ChatQuoteAttachment[]
   pageReferences?: PageReferenceLike[]
   sentAt?: Date | number | string
   /** Optional host-provided copy body for the read-only message action. */
