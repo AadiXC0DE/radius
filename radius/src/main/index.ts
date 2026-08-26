@@ -815,7 +815,10 @@ import {
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
-import { scheduleHarnessModelCatalogRefresh } from '@main/features/settings/harness-model-catalog-cache'
+import {
+  cacheHarnessModelCatalog,
+  scheduleHarnessModelCatalogRefresh,
+} from '@main/features/settings/harness-model-catalog-cache'
 import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
@@ -865,7 +868,6 @@ import {
   type NativeNuxSubscriptionProvider,
   type NativeNuxWindowData,
 } from '@main/features/settings/native-settings-bridge'
-import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
 import type {
   BrowserShellAgentAuthStatus,
   BrowserShellAgentCredentialType,
@@ -2747,7 +2749,7 @@ type NativeNuxHarnessSetup = {
   nuxProviderId: string
   provider: 'codex-bridge' | 'claude-code' | 'cursor'
   harnessId: 'codex' | 'claude-code' | 'cursor'
-  setupLaneId: 'codex-cli' | 'codex-api-key' | 'claude-oauth' | 'claude-api-key' | 'cursor-api-key'
+  setupLaneId: 'codex-cli' | 'codex-api-key' | 'claude-cli' | 'claude-api-key' | 'cursor-api-key'
   actionId?: 'codex.login' | 'claude.login'
   label: string
 }
@@ -2776,7 +2778,7 @@ function nativeNuxHarnessSetupForProvider(providerId: string): NativeNuxHarnessS
         nuxProviderId: providerId,
         provider: 'claude-code',
         harnessId: 'claude-code',
-        setupLaneId: 'claude-oauth',
+        setupLaneId: 'claude-cli',
         actionId: 'claude.login',
         label: 'Claude Code',
       }
@@ -2830,19 +2832,6 @@ function setNativeNuxHarnessActiveSetupLane(harnessId: string, setupLaneId: stri
     agentHarnessActiveSetupLanes: {
       ...getNativeSettingsPreferences().agentHarnessActiveSetupLanes,
       [harnessId]: setupLaneId,
-    },
-  })
-  broadcastSettingsPreferencesUpdated()
-}
-
-function cacheNativeNuxHarnessModelCatalog(
-  catalog: AgentHarnessRuntimeProviderModelCatalog | undefined,
-): void {
-  if (!catalog) return
-  updateNativeSettingsPreferences({
-    agentHarnessModelCatalogs: {
-      ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
-      [catalog.provider]: catalog,
     },
   })
   broadcastSettingsPreferencesUpdated()
@@ -3186,7 +3175,7 @@ async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { t
         hasModelCatalog: Boolean(result?.modelCatalog),
       })
       setNativeNuxHarnessActiveSetupLane(harnessSetup.harnessId, harnessSetup.setupLaneId)
-      cacheNativeNuxHarnessModelCatalog(result?.modelCatalog)
+      cacheHarnessModelCatalog(result?.modelCatalog)
       finishNativeNuxProviderConnection(harnessSetup.nuxProviderId)
     } catch (error) {
       await showNativeNuxProviderConnectionError(
@@ -3237,7 +3226,7 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
         hasModelCatalog: Boolean(result?.modelCatalog),
       })
       setNativeNuxHarnessActiveSetupLane(harnessSetup.harnessId, harnessSetup.setupLaneId)
-      cacheNativeNuxHarnessModelCatalog(result?.modelCatalog)
+      cacheHarnessModelCatalog(result?.modelCatalog)
       finishNativeNuxProviderConnection(harnessSetup.nuxProviderId)
     }).catch((error) => {
       if (nativeNuxPendingHarnessLogin !== pendingLogin || pendingLogin.controller.signal.aborted) return

@@ -314,8 +314,6 @@ function logNativeSettingsApiKeyAction(action: NativeSettingsAction): void {
       type: action.type,
       agent: action.agent,
       hasApiKey: action.apiKey.trim().length > 0,
-      apiKeyLength: action.apiKey.trim().length,
-      rawLength: action.apiKey.length,
     })
     return
   }
@@ -332,8 +330,6 @@ function logNativeSettingsApiKeyAction(action: NativeSettingsAction): void {
     setupLaneId: action.setupLaneId,
     hasValues: Boolean(action.values),
     hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
-    apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
-    rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
   })
 }
 

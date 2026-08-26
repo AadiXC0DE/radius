@@ -27,11 +27,17 @@ export type ChatInputPermissionOption = {
 
 export type ChatInputModelOption = {
   id: string
+  canonicalModelId?: string
+  runtimeModelId?: string
+  resolvedModelId?: string
+  alias?: boolean
   label: string
   description?: string
   thinking?: boolean
   supportsPrioritySpeed?: boolean
   rank?: string
+  available?: boolean
+  hidden?: boolean
   provider?: string
   credentialSource?: string
   icon?: React.ReactNode
@@ -44,8 +50,15 @@ export type ChatInputModelGroup = {
   shortLabel?: string
   icon?: React.ReactNode
   description?: string
+  defaultModelId?: string
+  presentationPolicy?: ChatInputModelPresentationPolicy
   options: ReadonlyArray<ChatInputModelOption>
   disabled?: boolean
+}
+
+export type ChatInputModelPresentationPolicy = {
+  maxPrimaryModels?: number
+  primaryCanonicalModelIds?: ReadonlyArray<string>
 }
 
 export type ChatInputModelSelection = {
@@ -156,6 +169,7 @@ export type ChatInputModelsFeature = {
   defaultModel?: string
   options: ReadonlyArray<ChatInputModelOption>
   groups?: ReadonlyArray<ChatInputModelGroup>
+  presentationPolicy?: ChatInputModelPresentationPolicy
   onChange?: (model: string, selection?: ChatInputModelSelection) => void
   onDefaultModelChange?: (model: string, selection?: ChatInputModelSelection) => void
   onOpenSettings?: () => void

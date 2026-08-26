@@ -31,7 +31,11 @@ import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID, cursorModelFromRuntimeModel } fr
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import { toRadiusBrowserHarnessContext } from '@main/lib/agent-runtime/browser-harness-context.ts'
 import { createRadiusBrowserToolDefinitions } from '@main/lib/browser-use/definitions.ts'
-import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
+import {
+  debugHarnessRuntime,
+  redactHarnessLogText,
+  warnHarnessRuntime,
+} from '@main/lib/agent-runtime/harness-debug-log.ts'
 import {
   normalizeChatAttachmentForProvider,
   sourceTextPartForNormalizedImage,
@@ -61,6 +65,8 @@ interface RunOptions {
   cwd: string
   request: BrowserShellChatStartRequest
   runId?: string
+  environment?: Record<string, string>
+  secretValues?: Record<string, string>
   sink: CursorAgentChatSink
   browserHarnessControlLease?: RadiusAgentHostBrowserHarnessControlLease
   browserHarnessRpc?: RadiusAgentHostBrowserHarnessRpcConfig
@@ -411,12 +417,16 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
     finished = true
     sink.end({
       ...payload,
+      ...(payload.message ? { message: redactHarnessLogText(payload.message) } : {}),
       durationMs: payload.durationMs ?? Math.max(0, Date.now() - startedAt),
     })
   }
 
   try {
-    const resolvedAuth = await resolveCursorApiKey()
+    const resolvedAuth = await resolveCursorApiKey(opts.secretValues, {
+      ...process.env,
+      ...(opts.environment ?? {}),
+    })
     if (!resolvedAuth) {
       const message = 'Save a Cursor API key in Settings > Agents to use the Cursor harness.'
       warnHarnessRuntime('cursor-agent:auth-missing', {

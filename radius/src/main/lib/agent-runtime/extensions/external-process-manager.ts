@@ -31,7 +31,12 @@ import type {
   RuntimeAgentTurnSink,
 } from './types.ts'
 import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
-import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
+import {
+  debugHarnessRuntime,
+  redactHarnessLogText,
+  redactHarnessLogValue,
+  warnHarnessRuntime,
+} from '@main/lib/agent-runtime/harness-debug-log.ts'
 
 type PendingRpcRequest = {
   method: string
@@ -82,9 +87,9 @@ function resolveRadiusHarnessWorkerEntry(): string {
 }
 
 function rpcError(message: string, code = -32000, data?: unknown): Error {
-  const error = new Error(message)
+  const error = new Error(redactHarnessLogText(message))
   Reflect.set(error, 'code', code)
-  if (data !== undefined) Reflect.set(error, 'data', data)
+  if (data !== undefined) Reflect.set(error, 'data', redactHarnessLogValue(data))
   return error
 }
 
@@ -127,7 +132,7 @@ async function awaitWithAbort<T>(
 }
 
 function logHarnessTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
-  console.info('[browser-shell:chat-title-debug]', stage, {
+  debugHarnessRuntime(`title:${stage}`, {
     atMs: Date.now(),
     ...detail,
   })
@@ -248,7 +253,9 @@ export class ExternalAgentHarnessProcessManager {
     return this.initializePromise
   }
 
-  async listModels(input = {}): Promise<AgentHarnessProcessModelsListResult> {
+  async listModels(
+    input: AgentHarnessProcessRequestParamsByMethod['models/list'] = {},
+  ): Promise<AgentHarnessProcessModelsListResult> {
     await this.initialize()
     return await this.request<AgentHarnessProcessModelsListResult>('models/list', input)
   }
@@ -402,7 +409,7 @@ export class ExternalAgentHarnessProcessManager {
     })
     child.stderr.on('data', (chunk) => {
       const text = chunk.toString('utf8').trim()
-      if (text) console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, text)
+      if (text) console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, redactHarnessLogText(text))
     })
     child.once('error', (error) => {
       this.handleTerminated(error instanceof Error ? error : new Error(String(error)))
@@ -487,7 +494,7 @@ export class ExternalAgentHarnessProcessManager {
     try {
       message = JSON.parse(line) as AgentHarnessProcessMessage
     } catch {
-      console.warn(`[agent-harness:${this.descriptor.manifest.id}] stdout:`, line)
+      console.warn(`[agent-harness:${this.descriptor.manifest.id}] stdout:`, redactHarnessLogText(line))
       return
     }
 
@@ -575,7 +582,7 @@ export class ExternalAgentHarnessProcessManager {
   }
 
   private handleTerminated(error: Error): void {
-    const message = error.message
+    const message = redactHarnessLogText(error.message)
     this.onProcessError?.(message)
     this.restartAfter = Date.now() + RESTART_BACKOFF_MS
     this.child = null

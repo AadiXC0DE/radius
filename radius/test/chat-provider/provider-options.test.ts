@@ -31,6 +31,7 @@ import {
   defaultNewtabModelOption,
   newtabModelOptions,
   newtabRuntimeModelId,
+  primaryNewtabModelOptions,
 } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
 import {
   settingsPreferencesRuntimeSignature,
@@ -68,6 +69,17 @@ test('initial runtime selection seeds from the enabled catalog default when noth
   assert.equal(selection.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
   assert.equal(selection.credentialSource, CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE)
   assert.equal(selection.agentExecutionMode, 'project')
+})
+
+test('each harness promotes three developer-configured models before More Models', () => {
+  assert.deepEqual(
+    primaryNewtabModelOptions(CLAUDE_CODE_PROVIDER_ID).map((model) => model.label),
+    ['Fable 5', 'Opus 5', 'Sonnet 5'],
+  )
+  assert.deepEqual(
+    primaryNewtabModelOptions(CODEX_BRIDGE_PROVIDER_ID).map((model) => model.label),
+    ['GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna'],
+  )
 })
 
 test('initial runtime selection honors a valid declared model and clamps its settings', () => {
@@ -469,8 +481,8 @@ test('browser-shell chat exposes bundled Claude Code as the enabled harness', as
   const source = await readFile(runtimeProviderDataPath, 'utf8')
 
   assert.match(source, /DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS/)
-  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: createClaudeCodeModelCatalog\(\)/)
-  assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: createCodexBridgeModelCatalog\(\)/)
+  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: applyAgentHarnessModelPresentationPolicy\(createClaudeCodeModelCatalog\(\)\)/)
+  assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: applyAgentHarnessModelPresentationPolicy\(createCodexBridgeModelCatalog\(\)\)/)
   assert.match(source, /DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CLAUDE_CODE_PROVIDER_ID/)
   assert.match(source, /export function enabledProviderForModel/)
   assert.doesNotMatch(source, /ENABLED_RUNTIME_PROVIDERS/)
@@ -499,15 +511,15 @@ test('browser-shell Codex harness exposes models through its extension catalog',
 
   assert.match(runtimeSource, /agentHarnessRuntimeCatalogsFromSettingsPreferences/)
   assert.match(runtimeSource, /modelsFromCatalog\(provider\)/)
-  assert.match(runtimeSource, /createCodexBridgeModelCatalog\(\)/)
+  assert.match(runtimeSource, /applyAgentHarnessModelPresentationPolicy\(createCodexBridgeModelCatalog\(\)\)/)
   assert.match(catalogSource, /createCodexBridgeModelCatalog/)
   assert.doesNotMatch(catalogSource, /label: 'Codex config'/)
   assert.match(catalogSource, /CODEX_BRIDGE_HARNESS_MODELS/)
-  assert.match(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.6-sol'\)/)
+  assert.match(catalogSource, /codexModelIdentity\('gpt-5\.6-sol'\)/)
   assert.doesNotMatch(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.6-radius'\)/)
-  assert.match(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.5'\)/)
+  assert.match(catalogSource, /codexModelIdentity\('gpt-5\.5'\)/)
   assert.match(catalogSource, /rank: 'Default'/)
-  assert.match(catalogSource, /rank: 'Featured'/)
+  assert.match(catalogSource, /supportedThinkingLevels: \['low', 'medium', 'high', 'xhigh', 'max', 'ultra'\]/)
   assert.match(catalogSource, /CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE/)
   assert.doesNotMatch(catalogSource, /getPiRuntimeModelsForProvider/)
   assert.doesNotMatch(catalogSource, /PI_OPENAI_CODEX_PROVIDER_ID/)
@@ -644,16 +656,18 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(composerTypesSource, /export type ChatInputEditorContent/)
   assert.match(modelSource, /function flattenModelGroups/)
   assert.match(modelSource, /function buildGroupedModelMenuRows/)
-  assert.match(modelSource, /option\.rank === 'Default'/)
-  assert.match(modelSource, /option\.rank === 'Featured'/)
+  assert.match(modelSource, /resolveModelPicker\(/)
+  assert.match(modelSource, /presentationPolicy: group\.presentationPolicy/)
+  assert.doesNotMatch(modelSource, /option\.rank === 'Default'/)
+  assert.doesNotMatch(modelSource, /option\.primaryOrder !== undefined/)
   assert.doesNotMatch(modelSource, /GROUPED_MODEL_MENU_PROMOTED_MODEL_IDS/)
   assert.doesNotMatch(modelSource, /modelIdFromOptionId/)
-  assert.doesNotMatch(modelSource, /preferredIds/)
-  assert.match(modelSource, /return options\.slice\(0, 2\)/)
+  assert.match(modelSource, /resolution\.primaryModels/)
+  assert.match(modelSource, /resolution\.overflowModels/)
   assert.match(modelSource, /const useGroupedHarnessMenu = groupedModelMenuRows\.length > 0/)
   assert.match(modelSource, /modelGroups\.map\(\(group, groupIndex\)/)
   assert.match(modelSource, /group\.label/)
-  assert.equal(modelSource.match(/More Models/g)?.length, 1)
+  assert.match(modelSource, /More Models/)
   assert.match(modelSource, /row\.kind === 'more'/)
   assert.match(modelSource, /activeGroupedMoreRow/)
   assert.match(modelSource, /getGroupedMoreSubmenuStyle/)
@@ -969,7 +983,7 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
   assert.match(controlSource, /export type ModeOption = 'Agent' \| 'Plan'/)
   assert.match(controlSource, /export function chatModeForLabel\(label: ModeOption\): BrowserShellChatMode/)
   assert.match(controlSource, /export function isPlanModeAvailableForRuntimeModel\(runtimeModelId\?: string \| null\): boolean/)
-  assert.match(controlSource, /provider === CODEX_BRIDGE_PROVIDER_ID/)
+  assert.match(controlSource, /runtimeCatalogForProvider\(provider\)\?\.chatModes\?\.includes\('plan'\) === true/)
   assert.doesNotMatch(controlSource, /provider === 'codex' \|\| provider === 'pi'/)
   assert.match(newtabSource, /togglePlanMode/)
   assert.match(newtabSource, /event\.key === 'Tab' && event\.shiftKey/)
@@ -987,8 +1001,8 @@ test('browser-shell keeps Pi catalog internal while Claude Code remains visible'
   assert.match(source, /defaultModel: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
   assert.match(source, /models: getPiRuntimeModelsForProvider\(PI_DEFAULT_INFERENCE_PROVIDER_ID\)\.map/)
   assert.match(source, /catalog\.provider !== PI_RUNTIME_PROVIDER_ID/)
-  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: createClaudeCodeModelCatalog\(\)/)
-  assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: createCodexBridgeModelCatalog\(\)/)
+  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: applyAgentHarnessModelPresentationPolicy\(createClaudeCodeModelCatalog\(\)\)/)
+  assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: applyAgentHarnessModelPresentationPolicy\(createCodexBridgeModelCatalog\(\)\)/)
   assert.match(source, /modelsForPiInferenceProvider/)
   assert.match(source, /modelsForRuntimeModel/)
 })
@@ -1120,19 +1134,19 @@ test('extension newtab derives its model menu from the runtime catalog and last-
   assert.doesNotMatch(snapshotBridgeSource, /defaultChatAgent/)
   assert.match(source, /const defaultRuntimeSelection = global\.defaultRuntimeSelection/)
   assert.match(source, /readNewtabModelCatalog\([\s\S]*global\.piRuntimeModelOverrides,[\s\S]*global\.agentHarnessRuntimeCatalogs,[\s\S]*global\.agentHarnessModelCatalogs/)
-  assert.match(source, /defaultNewtabModelOption\(\)/)
-  assert.match(source, /newtabModelOptions\(\)/)
-  assert.match(source, /primaryNewtabModelOptions\(\)/)
-  assert.match(source, /otherNewtabModelOptions\(\)/)
-  assert.match(source, /fastNewtabModelOptions\(\)/)
+  assert.match(source, /defaultNewtabModelOption\(provider\)/)
+  assert.match(source, /newtabModelOptions\(provider\)/)
+  assert.match(source, /primaryNewtabModelOptions\(provider\)/)
+  assert.match(source, /otherNewtabModelOptions\(provider\)/)
+  assert.match(source, /fastNewtabModelOptions\(provider\)/)
   assert.match(source, /selectedRuntimeModelId/)
-  assert.match(source, /newtabRuntimeModelId\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)/)
-  assert.match(source, /newtabModelOptionForRuntimeModelId\(runtimeModelId\)/)
+  assert.match(source, /newtabRuntimeModelId\(newtabProvider, selectedRuntimeModelId, defaultRuntimeSelection\.model\)/)
+  assert.match(source, /newtabModelOptionForRuntimeModelId\(newtabProvider, runtimeModelId\)/)
   // Hazard guard: the model-id memo must re-run when the catalog identities
   // change, or a settings-driven catalog update reads stale membership.
   assert.match(
     source,
-    /newtabRuntimeModelId\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)[\s\S]{0,400}global\.agentHarnessModelCatalogs,[\s\S]{0,80}global\.piRuntimeModelOverrides,/,
+    /newtabRuntimeModelId\(newtabProvider, selectedRuntimeModelId, defaultRuntimeSelection\.model\)[\s\S]{0,400}global\.agentHarnessModelCatalogs,[\s\S]{0,80}global\.piRuntimeModelOverrides,/,
   )
   assert.match(source, /primaryModelOptions=\{primaryModelOptions\}/)
   assert.match(
@@ -1143,7 +1157,7 @@ test('extension newtab derives its model menu from the runtime catalog and last-
       ),
       'utf8',
     ),
-    /modelsForProvider\(NEWTAB_RUNTIME_PROVIDER\)/,
+    /modelsForProvider\(provider\)/,
   )
   assert.doesNotMatch(source, /modelOptions\.includes\(modelLabel\)/)
   assert.doesNotMatch(source, /modelIdForLabel/)

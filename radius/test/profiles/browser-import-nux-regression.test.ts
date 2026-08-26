@@ -651,7 +651,7 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(finishConnectionSource, /bridge\.updateNuxWindow\(\{\s*phase: 'privacy'/)
   assert.doesNotMatch(finishConnectionSource, /updateNativeSettingsPreferences/)
   assert.doesNotMatch(finishConnectionSource, /defaultInferenceProvider/)
-  assert.match(main, /function nativeNuxHarnessSetupForProvider\(providerId: string\): NativeNuxHarnessSetup \| null \{[\s\S]*?case 'codex-cli':[\s\S]*?setupLaneId: 'codex-cli'[\s\S]*?actionId: 'codex\.login'[\s\S]*?case 'claude-oauth':[\s\S]*?setupLaneId: 'claude-oauth'[\s\S]*?actionId: 'claude\.login'[\s\S]*?case 'cursor-api-key':[\s\S]*?setupLaneId: 'cursor-api-key'/)
+  assert.match(main, /function nativeNuxHarnessSetupForProvider\(providerId: string\): NativeNuxHarnessSetup \| null \{[\s\S]*?case 'codex-cli':[\s\S]*?setupLaneId: 'codex-cli'[\s\S]*?actionId: 'codex\.login'[\s\S]*?case 'claude-oauth':[\s\S]*?setupLaneId: 'claude-cli'[\s\S]*?actionId: 'claude\.login'[\s\S]*?case 'cursor-api-key':[\s\S]*?setupLaneId: 'cursor-api-key'/)
   assert.match(main, /function setNativeNuxHarnessActiveSetupLane\(harnessId: string, setupLaneId: string\): void \{[\s\S]*?agentHarnessActiveSetupLanes:[\s\S]*?\[harnessId\]: setupLaneId/)
   assert.match(main, /function focusNativeNuxWindowAfterProviderConnection\(bridge: MacNativeSettingsBridge\): void \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?\}, 250\)/)
   assert.match(main, /let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId \| null = null/)

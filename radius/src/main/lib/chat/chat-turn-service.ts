@@ -84,6 +84,7 @@ import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import {
   getAgentHarnessTranscriptCapabilitiesForProvider,
   getRuntimeManagedAgentExtensionForProvider,
+  getRuntimeManagedAgentSecretValuesForTurn,
 } from '@main/lib/agent-runtime/extensions/service.ts'
 import { ensureAgentRuntimeReadyForProvider } from '@main/lib/agent-runtime/runtime-provisioner.ts'
 import type { AgentHarnessTranscriptCapabilities } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
@@ -1337,6 +1338,10 @@ export class ChatTurnService {
       latestUserTextLength: latestUserTextFromRequest(request).length,
     })
     await ensureAgentRuntimeReadyForProvider(extension.provider)
+    const secretValues = await getRuntimeManagedAgentSecretValuesForTurn(
+      extension.provider,
+      request.context.runtime.credentialSource,
+    )
     // External-process harnesses (codex, cursor) execute browser tools over the RPC
     // server; the in-process browser-harness service is unreachable from the worker.
     const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
@@ -1345,6 +1350,7 @@ export class ChatTurnService {
       chatId: request.sessionId,
       cwd,
       environment: this.projectExecutionEnvironment(cwd, request, active),
+      ...(Object.keys(secretValues).length > 0 ? { secretValues } : {}),
       request,
       runId: active.runId,
       sink: this.buildRuntimeExtensionSink(active, extension.id),

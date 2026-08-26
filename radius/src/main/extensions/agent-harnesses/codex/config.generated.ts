@@ -8,31 +8,33 @@ description = "Bundled Codex app-server harness"
 runtimeProvider = "codex-bridge"
 runtimeLabel = "Bundled Codex app-server"
 permissionsConfigurable = true
-overview = "Radius launches Codex with isolated OAuth and API-key profiles."
+overview = "Radius launches Codex with your existing CLI setup or a Radius-managed API key."
 defaultSetupLane = "codex-cli"
 advancedSetupLabel = "Active Codex config"
 advancedSetupFile = "config.toml"
 advancedSetupActionId = "codex.openActiveConfig"
 advancedSetupActionLabel = "Open active config.toml"
-models = ["GPT-5.6 Sol", "GPT-5.6 Luna", "GPT-5.6 Terra", "GPT-5.5", "GPT-5.4", "GPT-5.4 mini"]
-settings = ["Isolated Radius Codex profiles", "Optional Codex CLI config", "Plan / Agent mode"]
+models = ["GPT-5.5", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.4", "GPT-5.6 Luna", "GPT-5.4 Mini", "GPT-5.3 Codex", "GPT-5.2"]
+settings = ["Existing Codex CLI setup", "Radius-managed API key", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Codex input items"]
 
 [[setupLanes]]
 id = "codex-cli"
-label = "Codex OAuth"
+credentialSource = "codex-config"
+label = "CLI"
 logo = "codex"
-description = "Sign in to Codex with OAuth in an isolated Radius profile"
-credentialType = "oauth"
+description = "Use your existing Codex login, config.toml, and provider environment"
+credentialType = "ambient"
 primaryActionId = "codex.login"
-primaryActionLabel = "Sign in with OAuth"
-secondaryActionId = "codex.openIsolatedConfig"
-secondaryActionLabel = "Open isolated config"
+primaryActionLabel = "Sign in to Codex"
+secondaryActionId = "codex.openConfig"
+secondaryActionLabel = "Open config.toml"
 default = true
 
 [[setupLanes]]
 id = "codex-api-key"
-label = "API key"
+credentialSource = "codex-api-key"
+label = "API Key"
 logo = "codex"
 description = "Save an API key for the active Codex provider"
 credentialType = "api-key"

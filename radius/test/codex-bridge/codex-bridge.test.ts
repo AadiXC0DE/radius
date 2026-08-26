@@ -59,6 +59,7 @@ import {
 import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_CONFIGURED_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PRIORITY_SERVICE_TIER,
@@ -514,8 +515,8 @@ test('codex runtime extension owns settings status, actions, and API key submit 
   assert.deepEqual(await settings.status?.({ setupLaneId: 'codex-cli' }), {
     connected: false,
     credentialSource: 'none',
-    credentialType: 'oauth',
-    description: 'Sign in with Codex OAuth for the isolated Radius Codex profile.',
+    credentialType: 'none',
+    description: 'Create config.toml or run codex login to set up your Codex harness.',
     providerLabel: 'openai',
     authLabel: 'Needs login',
   })
@@ -555,7 +556,7 @@ test('codex runtime extension owns settings status, actions, and API key submit 
   await settings.execute!({ actionId: 'codex.openHome', setupLaneId: 'codex-native-config' })
   assert.deepEqual(executedActions, [
     'codex.login:codex-cli',
-    'open:config-file:codex-native-config',
+    'open:config-file:codex-cli',
     'open:config-file:codex-cli',
     'open:config-file:codex-api-key',
     'open:auth-file:codex-cli',
@@ -628,6 +629,7 @@ test('codex API key settings status prefers native auth file state for immediate
     description: 'Codex auth.json is configured for API key auth.',
     providerLabel: 'openai',
     authLabel: 'API key',
+    canClear: true,
   })
   assert.equal(apiKeyAuthStatusReads, 1)
   assert.equal(defaultAuthStatusReads, 0)
@@ -643,7 +645,7 @@ test('codex API key settings status prefers native auth file state for immediate
   assert.equal(defaultAuthStatusReads, 1)
 })
 
-test('isolated Codex OAuth lane is not configured by API key auth status', async () => {
+test('Codex CLI lane accepts the native CLI auth method', async () => {
   const extension = createCodexRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},
@@ -662,12 +664,12 @@ test('isolated Codex OAuth lane is not configured by API key auth status', async
   })
 
   assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-cli' }), {
-    connected: false,
-    credentialSource: 'none',
-    credentialType: 'oauth',
-    description: 'Sign in with Codex OAuth for the isolated Radius Codex profile.',
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'api-key',
+    description: 'Codex is using auth.json API key auth.',
     providerLabel: 'openai',
-    authLabel: 'Needs login',
+    authLabel: 'API key',
   })
   assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-api-key' }), {
     connected: true,
@@ -676,6 +678,7 @@ test('isolated Codex OAuth lane is not configured by API key auth status', async
     description: 'Codex is using auth.json API key auth.',
     providerLabel: 'openai',
     authLabel: 'API key',
+    canClear: true,
   })
 })
 
@@ -1481,17 +1484,17 @@ test('codex bridge runtime model defaults to a visible harness model and preserv
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.equal(codexModelFromRuntimeModel('gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/default'), {
-    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.5',
     runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
-    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.5',
     runtimeModelId: 'codex-bridge/gpt-5.5',
   })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/gpt-5.6-radius'), {
-    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
     modelId: 'gpt-5.6-sol',
     runtimeModelId: 'codex-bridge/gpt-5.6-sol',
   })
@@ -1514,6 +1517,8 @@ test('codex native config isolates OAuth and API-key homes from explicit CLI con
   const env = {
     CODEX_HOME: globalHome,
     BROWSER_SHELL_RADIUS_CODEX_HOME: radiusCodexRoot,
+    AZURE_OPENAI_API_KEY: 'native-azure-key',
+    AZURE_OPENAI_ENDPOINT: 'https://native.openai.azure.com',
   }
   const requestForSource = (credentialSource: string): BrowserShellChatStartRequest => ({
     context: {
@@ -1540,10 +1545,13 @@ test('codex native config isolates OAuth and API-key homes from explicit CLI con
 
   const cli = await resolveCodexBridgeNativeConfigForRequest(
     requestForSource(CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE),
-    { cwd: '/tmp/project', env },
+    { cwd: '/tmp/project', env, environment: { PROJECT_ONLY: 'present' } },
   )
   assert.equal(cli.configMode, 'user')
   assert.equal(cli.env.CODEX_HOME, globalHome)
+  assert.equal(cli.env.AZURE_OPENAI_API_KEY, 'native-azure-key')
+  assert.equal(cli.env.AZURE_OPENAI_ENDPOINT, 'https://native.openai.azure.com')
+  assert.equal(cli.env.PROJECT_ONLY, 'present')
 })
 
 test('codex runtime extension sends model overrides with sandbox config but without provider config', () => {
@@ -1606,6 +1614,49 @@ test('codex runtime extension sends model overrides with sandbox config but with
       developer_instructions: null,
     },
   })
+})
+
+test('configured Codex model leaves model, reasoning, service tier, and collaboration mode to config.toml', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    nativeConfig: { credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE },
+    request: {
+      requestId: 'request-native-defaults',
+      conversationId: 'conversation-native-defaults',
+      sessionId: 'chat-native-defaults',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-native-defaults',
+          sessionId: 'chat-native-defaults',
+          scopeId: 'scope-native-defaults',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: CODEX_BRIDGE_CONFIGURED_RUNTIME_MODEL_ID,
+          credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+          intelligenceLevel: 'xhigh',
+          speed: 'fast',
+          agentExecutionMode: 'project',
+          chatMode: 'plan',
+          permissionMode: 'ask',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-native-defaults',
+        messages: [],
+      },
+    },
+  })
+
+  assert.equal('model' in config.thread, false)
+  assert.equal('serviceTier' in config.thread, false)
+  assert.equal('model' in config.turn, false)
+  assert.equal('effort' in config.turn, false)
+  assert.equal('collaborationMode' in config.turn, false)
 })
 
 test('codex runtime extension includes prepared attachment roots', () => {
@@ -2059,6 +2110,7 @@ test('codex bridge ignores legacy Radius network settings and enables network ac
           runtime: {
             provider: 'codex-bridge',
             model: 'codex-bridge/gpt-5.1-codex',
+            credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
             intelligenceLevel: 'medium',
             speed: 'standard',
             agentExecutionMode: 'project',
@@ -2111,10 +2163,10 @@ test('codex bridge ignores legacy Radius network settings and enables network ac
     assert.ok(turnStart)
     assert.deepEqual(captured.filter((entry) => entry.method === 'account/login/start'), [])
     assert.deepEqual(envCapture, {
-      CODEX_HOME: join(codexHome, 'chatgpt'),
+      CODEX_HOME: join(dir, 'global-codex-home'),
       CODEX_WORKING_DIR: dir,
       CODEX_ACCESS_TOKEN: null,
-      OPENAI_BASE_URL: null,
+      OPENAI_BASE_URL: 'https://ambient.example.test/v1',
     })
     assert.match(String(threadStart.developerInstructions), /Radius Browser hosts this Codex app-server session/)
     assert.equal('baseInstructions' in threadStart, false)

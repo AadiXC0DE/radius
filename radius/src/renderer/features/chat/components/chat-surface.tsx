@@ -2493,6 +2493,7 @@ function ShellChatComposerControllerHost({
       defaultModel: defaultChatModel,
       options: modelOptions,
       groups: modelGroups,
+      presentationPolicy: modelGroups.find((group) => group.id === runtime.provider)?.presentationPolicy,
       onChange: handleModelChange,
       onDefaultModelChange: handleDefaultModelChange,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
@@ -2502,7 +2503,7 @@ function ShellChatComposerControllerHost({
         ? '[data-browser-shell-chat-panel]'
         : undefined,
     }),
-    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, surfaceId],
+    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider, surfaceId],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({

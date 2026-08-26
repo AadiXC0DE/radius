@@ -10,7 +10,6 @@ import {
   type NativeSettingsChatAdvancedSetupSnapshot,
   type NativeSettingsChatAgentSnapshot,
   type NativeSettingsChatPaneSnapshot,
-  type NativeSettingsChatPermissionsControlSnapshot,
   type NativeSettingsChatSetupLaneSnapshot,
   type NativeSettingsChatSetupStatus,
   type NativeSettingsInfoRowSnapshot,
@@ -77,7 +76,6 @@ import type {
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
-import type { AgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import {
   parseAgentHarnessSettingsConfigSources,
   type AgentHarnessSettingsAdvancedSetup,
@@ -1095,43 +1093,12 @@ function harnessSetupStatus(
   return 'missing'
 }
 
-/**
- * Settings display order and labels for the shared permission popup;
- * mirrors the composer dropdown (permission-options.tsx) option order.
- */
-const AGENT_PERMISSION_MENU_ITEMS: ReadonlyArray<{ setting: AgentPermissionSetting; label: string }> = [
-  { setting: 'auto', label: 'Default permissions' },
-  { setting: 'manual', label: 'Ask every time' },
-  { setting: 'full', label: 'Auto approve' },
-  { setting: 'bypass', label: 'Bypass permissions' },
-]
-
-function buildNativePermissionsControl(
-  declared: AgentPermissionSetting | undefined,
-): NativeSettingsChatPermissionsControlSnapshot {
-  const value = declared ?? 'auto'
-  return {
-    label: 'Permissions',
-    description:
-      'Default approval policy for new chats; each chat can still override it. '
-      + 'Bypass runs every command without approval or sandboxing.',
-    value,
-    menuOptions: AGENT_PERMISSION_MENU_ITEMS.map(({ setting, label }) => ({
-      id: setting,
-      label,
-      selected: setting === value,
-      actionPayload: { type: 'set-default-agent-permissions' as const, permissions: setting },
-    })),
-  }
-}
-
 function buildNativeChatPane(options: {
   harnessSettingsConfigs: readonly AgentHarnessSettingsConfig[]
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
   credentialAuth: HarnessLaneCredentialSetupSnapshots
   harnessAuth: HarnessExtensionAuthSnapshots
   preferences: Pick<NativeSettingsPreferences, 'agentHarnessActiveSetupLanes'>
-  permissions?: AgentPermissionSetting
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
     const laneSnapshots = config.setupLanes.map((lane) => (
@@ -1148,9 +1115,6 @@ function buildNativeChatPane(options: {
       config.advancedSetup,
       activeLane?.id,
     )
-    const permissionsControl = config.permissionsConfigurable && config.runtimeProvider
-      ? buildNativePermissionsControl(options.permissions)
-      : undefined
     return {
       id: config.id,
       label: config.label,
@@ -1165,7 +1129,6 @@ function buildNativeChatPane(options: {
       setupLanes,
       ...(activeLane ? { activeSetupLaneId: activeLane.id } : {}),
       ...(advancedSetup ? { advancedSetup } : {}),
-      ...(permissionsControl ? { permissionsControl } : {}),
       credentialSource: activeLane?.credentialSource ?? 'none',
       credentialType: activeLane?.credentialType ?? 'none',
       setupStatus: status,
@@ -1395,7 +1358,6 @@ export async function buildNativeSettingsSnapshot(
             credentialAuth: harnessCredentialAuth,
             harnessAuth: harnessExtensionAuth,
             preferences,
-            permissions: declaredChatDefaults?.permissions,
           }),
           rows: [],
         }

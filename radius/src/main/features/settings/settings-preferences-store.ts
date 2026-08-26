@@ -17,6 +17,8 @@ import type {
 } from '@shared/settings/contracts'
 import {
   normalizeAgentHarnessModelCatalogs,
+  normalizeAgentHarnessModelCatalogsByCredentialSource,
+  type AgentHarnessModelCatalogsByCredentialSource,
   type AgentHarnessModelCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
@@ -34,6 +36,8 @@ export type NativeSettingsPreferences = {
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
+  agentHarnessModelCatalogsByCredentialSource: AgentHarnessModelCatalogsByCredentialSource
+  agentHarnessModelCatalogActiveCacheKeys: Record<string, string>
   agentHarnessActiveSetupLanes: Record<string, string>
   /** Omit experimental Anthropic API beta features from Claude Code requests. */
   claudeCodeDisableExperimentalBetas: boolean
@@ -112,6 +116,8 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   agentCompletionSound: false,
   shareChatTelemetry: true,
   agentHarnessModelCatalogs: {},
+  agentHarnessModelCatalogsByCredentialSource: {},
+  agentHarnessModelCatalogActiveCacheKeys: {},
   agentHarnessActiveSetupLanes: {},
   claudeCodeDisableExperimentalBetas: false,
   staleResumeWarningDismissedProviders: [],
@@ -153,6 +159,10 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     agentCompletionSound: Boolean(next.agentCompletionSound),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     agentHarnessModelCatalogs: normalizeAgentHarnessModelCatalogs(next.agentHarnessModelCatalogs),
+    agentHarnessModelCatalogsByCredentialSource: normalizeAgentHarnessModelCatalogsByCredentialSource(
+      next.agentHarnessModelCatalogsByCredentialSource,
+    ),
+    agentHarnessModelCatalogActiveCacheKeys: parseStringRecord(next.agentHarnessModelCatalogActiveCacheKeys),
     agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
     claudeCodeDisableExperimentalBetas: Boolean(next.claudeCodeDisableExperimentalBetas),
     staleResumeWarningDismissedProviders: Array.isArray(next.staleResumeWarningDismissedProviders)

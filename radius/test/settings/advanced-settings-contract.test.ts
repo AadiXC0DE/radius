@@ -915,15 +915,15 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*primaryActionId = "codex\.login"[\s\S]*primaryActionLabel = "Sign in with OAuth"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*primaryActionId = "codex\.login"[\s\S]*primaryActionLabel = "Sign in to Codex"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*label = "Codex OAuth"[\s\S]*description = "Sign in to Codex with OAuth in an isolated Radius profile"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*credentialSource = "codex-config"[\s\S]*label = "CLI"[\s\S]*description = "Use your existing Codex login, config.toml, and provider environment"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-api-key"[\s\S]*label = "API key"[\s\S]*credentialType = "api-key"[\s\S]*fields = \["apiKey"\][\s\S]*fieldApiKeyPlaceholder = "API key"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-api-key"[\s\S]*label = "API Key"[\s\S]*credentialType = "api-key"[\s\S]*fields = \["apiKey"\][\s\S]*fieldApiKeyPlaceholder = "API key"/,
   )
   assert.doesNotMatch(
     CODEX_HARNESS_CONFIG_SOURCE,
@@ -952,9 +952,12 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     CODEX_HARNESS_CONFIG_GENERATED_SOURCE,
-    /id = "codex-cli"[\s\S]*label = "Codex OAuth"[\s\S]*id = "codex-api-key"[\s\S]*label = "API key"/,
+    /id = "codex-cli"[\s\S]*label = "CLI"[\s\S]*id = "codex-api-key"[\s\S]*label = "API Key"/,
   )
-  assert.doesNotMatch(CODEX_HARNESS_CONFIG_SOURCE, /id = "codex-native-config"/)
+  assert.doesNotMatch(
+    CODEX_HARNESS_CONFIG_SOURCE,
+    /id = "codex-native-config"|label = "Existing CLI setup"/,
+  )
   assert.match(
     BUNDLED_AGENT_HARNESSES_SOURCE,
     /BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS/,

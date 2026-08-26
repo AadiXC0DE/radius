@@ -171,6 +171,7 @@ import {
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
   capabilitiesForRuntimeProvider,
+  applyRuntimeProviderPresentationSeed,
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
@@ -282,6 +283,7 @@ const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const BOOTSTRAP_PRESENTATION_SEED = (
   window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed }
 ).__radiusNewtabPresentationSeed ?? null
+applyRuntimeProviderPresentationSeed(BOOTSTRAP_PRESENTATION_SEED)
 
 function getPresentationSeedStorage(): Storage | null {
   try {

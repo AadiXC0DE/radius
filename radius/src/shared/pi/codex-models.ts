@@ -165,6 +165,8 @@ const PI_THINKING_LEVEL_ORDER: readonly PiCodexIntelligenceLevel[] = [
   'medium',
   'high',
   'xhigh',
+  'max',
+  'ultra',
 ]
 
 function supportedThinkingLevelsForPiModel(model: PiAgentModel): readonly PiCodexIntelligenceLevel[] {

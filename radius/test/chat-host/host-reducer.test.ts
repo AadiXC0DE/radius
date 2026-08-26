@@ -378,6 +378,43 @@ test('setRuntimeSelection defaults the model and credential source when switchin
   assert.equal(updated.runtimeByConversationId.c1.credentialSource, 'cursor-api-key')
 })
 
+test('setup changes apply to new chats while a scoped chat keeps its credential source', () => {
+  let activeSource = 'codex-chatgpt'
+  const sourceDeps: ChatHostReducerDeps = {
+    ...deps,
+    normalizeRuntimeProvider: () => 'codex-bridge',
+    defaultModelForProvider: () => 'codex-bridge/gpt-5.5',
+    credentialSourceForRuntimeModel: () => activeSource,
+  }
+  const seeded = chatHostReducer(makeBaseState(), {
+    kind: 'setRuntimeSelection',
+    conversationId: 'existing',
+    patch: { provider: 'codex-bridge' },
+  }, sourceDeps)
+  const scoped = chatHostReducer(seeded, {
+    kind: 'beginConversationTurn',
+    scopeId: 'scope',
+    conversationId: 'existing',
+    selection: seeded.runtimeByConversationId.existing as never,
+    timestamp: 1,
+  }, sourceDeps)
+
+  activeSource = 'codex-config'
+  const withNewChat = chatHostReducer(scoped, {
+    kind: 'setRuntimeSelection',
+    conversationId: 'new',
+    patch: { provider: 'codex-bridge' },
+  }, sourceDeps)
+  const existingUpdated = chatHostReducer(withNewChat, {
+    kind: 'setRuntimeSelection',
+    conversationId: 'existing',
+    patch: { speed: 'fast' },
+  }, sourceDeps)
+
+  assert.equal(existingUpdated.runtimeByConversationId.existing.credentialSource, 'codex-chatgpt')
+  assert.equal(existingUpdated.runtimeByConversationId.new.credentialSource, 'codex-config')
+})
+
 test('setRuntimeSelection clears stale credential source for Pi runtime state', () => {
   const next = chatHostReducer(
     makeBaseState(),

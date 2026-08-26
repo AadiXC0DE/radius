@@ -13,11 +13,25 @@ export const CLAUDE_CODE_DEFAULT_MODEL_ID = 'opus-5' as const
 export const CLAUDE_CODE_RUNTIME_MODEL_PREFIX = `${CLAUDE_CODE_PROVIDER_ID}/`
 export const CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID =
   `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}${CLAUDE_CODE_DEFAULT_MODEL_ID}` as const
-export const CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE = 'claude-config' as const
+export const CLAUDE_CODE_CONFIGURED_MODEL_ID = 'configured' as const
+export const CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID =
+  `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}${CLAUDE_CODE_CONFIGURED_MODEL_ID}` as const
+export const CLAUDE_CODE_OAUTH_CREDENTIAL_SOURCE = 'claude-oauth' as const
+export const CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE = 'claude-api-key' as const
+export const CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE = 'claude-native-config' as const
 export const CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL: PiCodexIntelligenceLevel = 'high'
 
-export type ClaudeCodeCredentialSource = typeof CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE
-export const CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE = CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE
+export type ClaudeCodeCredentialSource =
+  | typeof CLAUDE_CODE_OAUTH_CREDENTIAL_SOURCE
+  | typeof CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE
+  | typeof CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE
+export const CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE = CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE
+
+const CLAUDE_CODE_CREDENTIAL_SOURCES = new Set<string>([
+  CLAUDE_CODE_OAUTH_CREDENTIAL_SOURCE,
+  CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE,
+  CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE,
+])
 
 export type ClaudeCodeEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -29,6 +43,7 @@ export interface ClaudeCodeModelDefinition {
   modelId: string
   runtimeModelId: string
   sdkModel: string
+  canonicalModelId: string
   label: string
   description: string
   rank?: string
@@ -46,6 +61,7 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     modelId: 'opus-5',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}opus-5`,
     sdkModel: 'claude-opus-5',
+    canonicalModelId: 'claude-opus-5',
     label: 'Opus 5',
     description: 'Use Claude Opus 5 for complex agentic coding and long-horizon work through the Claude Code harness.',
     rank: 'Default',
@@ -56,6 +72,7 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     modelId: 'opus-4-8',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}opus-4-8`,
     sdkModel: 'claude-opus-4-8',
+    canonicalModelId: 'claude-opus-4-8',
     label: 'Opus 4.8',
     description: 'Use Claude Opus 4.8 through the Claude Code harness with your native Claude auth and config.',
     supportsPrioritySpeed: true,
@@ -64,6 +81,7 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     modelId: 'fable-5',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}fable-5`,
     sdkModel: 'claude-fable-5',
+    canonicalModelId: 'claude-fable-5',
     label: 'Fable 5',
     description: 'Use Claude Fable 5, the most capable Claude model, through the Claude Code harness with your native Claude auth and config.',
     rank: 'Featured',
@@ -74,6 +92,7 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     modelId: 'sonnet-5',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}sonnet-5`,
     sdkModel: 'claude-sonnet-5',
+    canonicalModelId: 'claude-sonnet-5',
     label: 'Sonnet 5',
     description: 'Use Claude Sonnet 5 through the Claude Code harness with your native Claude auth and config.',
     rank: 'Featured',
@@ -82,6 +101,7 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     modelId: 'haiku-4-5',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}haiku-4-5`,
     sdkModel: 'claude-haiku-4-5',
+    canonicalModelId: 'claude-haiku-4-5',
     label: 'Haiku 4.5',
     description: 'Use the faster, lighter Claude Haiku 4.5 model for this chat.',
   },
@@ -134,10 +154,14 @@ export function parseClaudeCodeRuntimeModel(
   model?: string | null,
   credentialSource?: string | null,
 ): ParsedClaudeCodeRuntimeModel {
-  void credentialSource
   const modelId = normalizeClaudeCodeModelId(model)
+  const source = typeof credentialSource === 'string' && CLAUDE_CODE_CREDENTIAL_SOURCES.has(credentialSource)
+    ? credentialSource as ClaudeCodeCredentialSource
+    : credentialSource === 'claude-config'
+      ? CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE
+    : CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE
   return {
-    credentialSource: CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
+    credentialSource: source,
     ...(modelId ? { modelId } : {}),
     runtimeModelId: claudeCodeRuntimeModelId(modelId),
   }
@@ -167,7 +191,12 @@ export function claudeCodeSdkModelFromRuntimeModel(
 ): string | undefined {
   const modelId = normalizeClaudeCodeModelId(model)
   if (!modelId) return CLAUDE_CODE_MODEL_BY_ID.get(CLAUDE_CODE_DEFAULT_MODEL_ID)?.sdkModel
-  return CLAUDE_CODE_MODEL_BY_ID.get(modelId)?.sdkModel
+  if (modelId === CLAUDE_CODE_CONFIGURED_MODEL_ID) return undefined
+  return CLAUDE_CODE_MODEL_BY_ID.get(modelId)?.sdkModel ?? modelId
+}
+
+export function claudeCodeUsesNativeConfigurationDefaults(model?: string | null): boolean {
+  return normalizeClaudeCodeModelId(model) === CLAUDE_CODE_CONFIGURED_MODEL_ID
 }
 
 function claudeCodeIntelligenceLevelFromInput(
@@ -193,6 +222,7 @@ export function supportedIntelligenceLevelsForClaudeCodeRuntimeModel(
   if (!isClaudeCodeRuntimeModel(runtimeModelId)) return [CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL]
   const modelId = parseClaudeCodeRuntimeModel(runtimeModelId).modelId ?? CLAUDE_CODE_DEFAULT_MODEL_ID
   const definition = CLAUDE_CODE_MODEL_BY_ID.get(modelId)
+  if (!definition) return [...CLAUDE_CODE_REASONING_LEVELS, 'max']
   const levels = definition?.supportedIntelligenceLevels ?? CLAUDE_CODE_REASONING_LEVELS
   return definition?.supportsThinkingOff === false
     ? levels.filter((level) => level !== 'off')
@@ -239,6 +269,8 @@ export function clampClaudeCodeSpeedForRuntimeModel(
   speed?: string | null,
 ): PiCodexSpeed {
   const parsed = parsePiCodexSpeed(speed)
+  const modelId = parseClaudeCodeRuntimeModel(runtimeModelId).modelId
+  if (modelId && !CLAUDE_CODE_MODEL_BY_ID.has(modelId)) return parsed
   if (parsed === 'fast' && !supportsClaudeCodePrioritySpeedForRuntimeModel(runtimeModelId)) {
     return PI_CODEX_DEFAULT_SPEED
   }

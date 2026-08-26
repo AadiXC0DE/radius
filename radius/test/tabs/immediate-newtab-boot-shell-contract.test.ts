@@ -199,6 +199,8 @@ test('boot shell renders the settled composer replica: model pill, effort indica
   assert.match(boot, /readNewtabPresentationSeedFromUrl/)
   assert.match(boot, /readStagedNewtabPresentationSeed/)
   assert.match(boot, /readCachedNewtabPresentationSeed/)
+  assert.match(boot, /selectNewtabPresentationSeed/)
+  assert.match(boot, /clearStagedNewtabPresentationSeed/)
   assert.match(boot, /stripNewtabPresentationSeedFromUrl/)
   // Geometry mirrors useInputFrameHeightVar so the composer/logo land on the
   // app's measured positions, not the CSS fallback constants.

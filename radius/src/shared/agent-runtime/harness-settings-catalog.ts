@@ -17,6 +17,8 @@ export type AgentHarnessSettingsField = {
 
 export type AgentHarnessSettingsSetupLane = {
   id: string
+  /** Stable source stamped into each new chat using this lane. */
+  credentialSource?: string
   label: string
   description?: string
   logo?: PiInferenceProviderLogo
@@ -268,6 +270,7 @@ function normalizeSetupLane(
 
   return {
     id: requiredString(value.id, 'setupLanes.id', sourceLabel),
+    ...(optionalString(value.credentialSource) ? { credentialSource: optionalString(value.credentialSource) } : {}),
     label: requiredString(value.label, 'setupLanes.label', sourceLabel),
     ...(optionalString(value.description) ? { description: optionalString(value.description) } : {}),
     ...(optionalString(value.logo) ? { logo: optionalString(value.logo) as PiInferenceProviderLogo } : {}),

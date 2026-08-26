@@ -3,6 +3,7 @@ import type {
   BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
+import modelPickerResolver from '@inspector/chat-core/model-picker'
 import { permissionModeFromAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
@@ -109,14 +110,20 @@ export function isPlanModeAvailableForRuntimeModel(runtimeModelId?: string | nul
 }
 
 export type ModelOption = {
+  id: string
   modelId: string
   runtimeModelId: string
+  canonicalModelId?: string
+  resolvedModelId?: string
+  alias?: boolean
   label: string
   description?: string
   thinking?: boolean
   supportsImages?: boolean
   supportsPrioritySpeed?: boolean
   rank?: string
+  available?: boolean
+  hidden?: boolean
   disabled?: boolean
 }
 export type IntelligenceOption = PiCodexIntelligenceLevel
@@ -133,14 +140,20 @@ function modelIdFromRuntimeModelId(runtimeModelId: string): string {
 
 export function newtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
   return modelsForProvider(provider).map((model) => ({
+    id: model.id,
     modelId: modelIdFromRuntimeModelId(model.id),
     runtimeModelId: model.id,
+    canonicalModelId: model.canonicalModelId,
+    resolvedModelId: model.resolvedModelId,
+    alias: model.alias,
     label: model.label,
     description: model.description ?? '',
     thinking: model.thinking,
     supportsImages: true,
     supportsPrioritySpeed: model.supportsPrioritySpeed,
     rank: model.rank,
+    available: model.available,
+    hidden: model.hidden,
     disabled: model.disabled,
   }))
 }
@@ -148,6 +161,7 @@ export function newtabModelOptions(provider: BrowserShellRuntimeProvider): reado
 function fallbackNewtabModelOption(provider: BrowserShellRuntimeProvider): ModelOption {
   const runtimeModelId = defaultModelForProvider(provider)
   return {
+    id: runtimeModelId,
     modelId: modelIdFromRuntimeModelId(runtimeModelId),
     runtimeModelId,
     label: runtimeModelId,
@@ -186,31 +200,33 @@ export function newtabRuntimeModelId(
   seedRuntimeModelId?: string | null,
 ): string {
   const models = newtabModelOptions(provider)
-  const isOffered = (candidate?: string | null): candidate is string =>
-    Boolean(candidate && models.some((model) => model.runtimeModelId === candidate))
-  if (isOffered(selectedRuntimeModelId)) return selectedRuntimeModelId
-  if (isOffered(seedRuntimeModelId)) return seedRuntimeModelId
-  return defaultModelForProvider(provider)
+  const seedModelId = seedRuntimeModelId && models.some((model) => model.id === seedRuntimeModelId)
+    ? seedRuntimeModelId
+    : defaultModelForProvider(provider)
+  return modelPickerResolver.resolveModelPicker({
+    models,
+    presentationPolicy: runtimeCatalogForProvider(provider)?.presentationPolicy,
+    selectedModelId: selectedRuntimeModelId,
+    defaultModelId: seedModelId,
+  }).selectedModelId ?? defaultModelForProvider(provider)
 }
 
 export function primaryNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
   const models = newtabModelOptions(provider)
-  const defaultRuntimeModelId = defaultModelForProvider(provider)
-  const defaultModel = models.find((model) => model.runtimeModelId === defaultRuntimeModelId)
-  const featured = models
-    .filter((model) => model.rank === 'Default' || model.rank === 'Featured')
-  const primary = featured.length > 0 ? featured : models.slice(0, 2)
-  return defaultModel
-    ? [defaultModel, ...primary.filter((model) => model.runtimeModelId !== defaultModel.runtimeModelId)]
-    : primary
+  return modelPickerResolver.resolveModelPicker({
+    models,
+    presentationPolicy: runtimeCatalogForProvider(provider)?.presentationPolicy,
+    defaultModelId: defaultModelForProvider(provider),
+  }).primaryModels
 }
 
 export function otherNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
-  const primaryModels = new Set(
-    primaryNewtabModelOptions(provider).map((model) => model.runtimeModelId),
-  )
-  return newtabModelOptions(provider)
-    .filter((model) => !primaryModels.has(model.runtimeModelId))
+  const models = newtabModelOptions(provider)
+  return modelPickerResolver.resolveModelPicker({
+    models,
+    presentationPolicy: runtimeCatalogForProvider(provider)?.presentationPolicy,
+    defaultModelId: defaultModelForProvider(provider),
+  }).overflowModels
 }
 
 export function fastNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
@@ -224,6 +240,7 @@ export function compactModelLabel(label: string): string {
 
 export function intelligenceLabelForId(id: IntelligenceOption): string {
   if (id === 'max') return 'Max'
+  if (id === 'ultra') return 'Ultra'
   return INTELLIGENCE_OPTIONS.find((option) => option.id === id)?.label ?? 'Extra High'
 }
 
