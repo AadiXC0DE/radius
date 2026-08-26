@@ -972,12 +972,12 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
     const shouldShowHeaderDivider = isActive;
     const shouldShowFooterDivider = !isActive && hasFollowingContent;
     return (<div data-streaming-style-part="worked-disclosure" className={clsx('pb-2', shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80')}>
-      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={() => setOpen((prev) => !prev)}>
+      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={() => setOpen((prev) => !prev)}>
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>
           <ChevronRight className={clsx('size-4 shrink-0 text-current opacity-70 transition-transform duration-200', open && 'rotate-90')} strokeWidth={1.8}/>
-        </button>) : (<div data-streaming-style-part="worked-disclosure-status" className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+        </button>) : (<div data-streaming-style-part="worked-disclosure-status" className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-500 dark:text-neutral-500">
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>

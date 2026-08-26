@@ -207,7 +207,7 @@ export function createAssistantMarkdownComponents(options) {
             const { className, children, ...rest } = props || {};
             const isInline = !className || !className.includes('language-');
             const baseClassName = isInline
-                ? 'rounded bg-neutral-200 px-1 py-0.5 font-mono text-[0.9em] dark:bg-neutral-800/60'
+                ? 'rounded bg-neutral-100 px-1 py-0.5 font-mono text-[0.9em] dark:bg-neutral-800/60'
                 : 'block overflow-x-auto rounded bg-neutral-200 p-3 font-mono text-[0.9em] dark:bg-neutral-800/60';
             const combinedClassName = [className, baseClassName].filter(Boolean).join(' ');
             if (isInline && options?.inlineCodeRenderer) {
@@ -259,7 +259,7 @@ export function createAssistantMarkdownComponents(options) {
             {children}
           </AssistantFileLink>);
             }
-            return (<a href={normalizedHref} className="break-words text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
+            return (<a href={normalizedHref} className="break-words text-(--chat-browser-link) underline hover:opacity-85" target="_blank" rel="noopener noreferrer" {...rest}>
           {children}
         </a>);
         },

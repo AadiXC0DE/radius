@@ -32,9 +32,36 @@ test('interleaved exploration keeps the compact Codex-style activity rows', asyn
   assert.match(source, /activityIconForDetail\(latestDetail\)/)
   assert.match(source, /data-streaming-style-part="interleaved-button"/)
   assert.match(source, /data-streaming-style-part="interleaved-title"/)
-  assert.match(source, /text-neutral-400/)
+  assert.match(
+    source,
+    /group\/collapsed-tool-activity[^']*text-neutral-500[^']*dark:text-neutral-500/,
+    'tool activity should be darker in light mode without changing its dark-mode color',
+  )
   assert.doesNotMatch(source, /if \(hasTools\) return isActive \? 'Exploring' : 'Explored'/)
   assert.doesNotMatch(source, /text-\[color-mix\(in_srgb,var\(--browser-chrome-icon-hover\)_47%,transparent\)\]/)
+})
+
+test('worked activity, inline code, and links use the selected palette without changing block surfaces', async () => {
+  const transcript = await readFile(join(chatUiRoot, 'shells/ChatScrollableTranscript.tsx'), 'utf8')
+  const markdown = await readFile(join(chatUiRoot, 'markdown/MarkdownMessage.tsx'), 'utf8')
+  const markdownHelpers = await readFile(join(chatUiRoot, 'helpers/markdownHelpers.tsx'), 'utf8')
+  const assistantMarkdown = await readFile(join(chatUiRoot, 'markdown/assistantMarkdownComponents.tsx'), 'utf8')
+
+  assert.match(
+    transcript,
+    /worked-disclosure-button[\s\S]*?text-neutral-500[\s\S]*?dark:text-neutral-500/,
+    'Worked should use neutral-500 in light and retain neutral-500 in dark mode',
+  )
+  for (const source of [markdown, markdownHelpers]) {
+    assert.match(source, /bg-neutral-100 dark:bg-neutral-800\/60/)
+    assert.match(source, /bg-neutral-200 dark:bg-neutral-800\/60[^']*block/)
+  }
+  assert.match(assistantMarkdown, /isInline[\s\S]*?bg-neutral-100[^']*dark:bg-neutral-800\/60/)
+  assert.match(assistantMarkdown, /: 'block[^']*bg-neutral-200[^']*dark:bg-neutral-800\/60'/)
+  for (const source of [markdown, assistantMarkdown]) {
+    assert.match(source, /text-\(--chat-browser-link\) underline hover:opacity-85/)
+    assert.doesNotMatch(source, /text-blue-600[^"']*underline/)
+  }
 })
 
 test('interleaved groups with no title and no details render nothing (no bare icon flash)', async () => {
