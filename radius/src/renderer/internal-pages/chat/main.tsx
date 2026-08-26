@@ -3280,6 +3280,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
           ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+          quoteAttachments: queued.quoteAttachments,
           ...(tabAttachments.length ? { tabAttachments } : {}),
         })
       },

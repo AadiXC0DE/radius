@@ -2085,6 +2085,7 @@ export function installChatCommandBridge(
         text: queued.prepared.text,
         ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
         imageAttachments: nativeSteerImageAttachments(queued.prepared.body),
+        quoteAttachments: queued.quoteAttachments,
       }, queued)
     } catch (error) {
       browserShellQueuedMessagesStore.requeueFront(queued)

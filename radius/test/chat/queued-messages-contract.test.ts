@@ -177,10 +177,18 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.ok(reservationIndex > queueSteerIndex, 'queue drain is reserved before queue-steer mutates the queue')
   assert.ok(removalIndex > reservationIndex, 'selected entry is removed only after the drain reservation')
   assert.ok(steerIndex > removalIndex, 'steer starts after the queue is safely reserved')
+  const queueSteerSource = bridgeSource.slice(queueSteerIndex, bridgeSource.indexOf('const commandHandlers:', queueSteerIndex))
+  assert.match(
+    queueSteerSource,
+    /return handleSteerCommand\(\{[\s\S]*?quoteAttachments: queued\.quoteAttachments,/,
+  )
+  assert.match(
+    pageSource,
+    /type: 'steer',\s*\n\s*chatId: resolvedChatId,[\s\S]*?quoteAttachments: queued\.quoteAttachments,/,
+  )
   assert.match(bridgeSource, /const settleQueueSteerReservation = \(\): void => \{[\s\S]*?\.endSteerReservation\([\s\S]*?\.requestDrain\(/)
   assert.match(bridgeSource, /restoreFallbackQueuedMessage\(\)[\s\S]*?return \{ handled: true \}/)
   assert.match(bridgeSource, /injectUserMessage\([\s\S]*?settleQueueSteerReservation\(\)/)
-  const queueSteerSource = bridgeSource.slice(queueSteerIndex, bridgeSource.indexOf('const commandHandlers:', queueSteerIndex))
   assert.doesNotMatch(queueSteerSource, /browserShellQueuedMessagesStore\.beginDrain\(/)
 
   // An explicit per-message model pick survives leaving the queue: the queue
