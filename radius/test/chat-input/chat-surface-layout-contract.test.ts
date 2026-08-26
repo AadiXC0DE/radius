@@ -108,15 +108,20 @@ test('attachment icon tiles use the same opaque surface in every chat theme', as
     /bg-\[var\(--chat-attachment-icon-bg,#fff\)\]/,
     'all attachment types should resolve their leading tile through one semantic token',
   )
-  assert.equal(
-    cssSource.match(/--chat-attachment-icon-bg: #ffffff;/g)?.length,
-    1,
-    'the browser shell light theme should keep attachment icon tiles white',
+  assert.match(
+    cssSource,
+    /:root \{[\s\S]*?--chat-attachment-icon-bg: #ffffff;/,
+    'the browser shell light root should keep attachment icon tiles white',
   )
-  assert.equal(
-    cssSource.match(/--chat-attachment-icon-bg: #000000;/g)?.length,
-    2,
-    'the browser shell dark and private themes should keep attachment icon tiles absolute black',
+  assert.match(
+    cssSource,
+    /:root\.dark \{[\s\S]*?--chat-attachment-icon-bg: #000000;/,
+    'the authoritative dark root should keep attachment icon tiles absolute black',
+  )
+  assert.match(
+    cssSource,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\) \{[\s\S]*?--chat-attachment-icon-bg: #000000;/,
+    'the private host palette should keep side-chat attachment icon tiles absolute black',
   )
   assert.match(
     themeSource,
