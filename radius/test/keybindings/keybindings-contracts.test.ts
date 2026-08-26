@@ -273,6 +273,7 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   assert.equal(isShortcutRemappable(getShortcut('tabs.new')!), true)
   assert.equal(isShortcutRemappable(getShortcut('nav.stop')!), false)
   assert.equal(getDefaultConflictPolicy(getShortcut('tabs.new')!), 'radius-first')
+  assert.equal(getDefaultConflictPolicy(getShortcut('page.find')!), 'website-first')
   assert.equal(getDefaultConflictPolicy(getShortcut('page.find-next')!), 'website-first')
   assert.equal(getDefaultConflictPolicy(getShortcut('page.find-prev')!), 'website-first')
 })

@@ -415,6 +415,9 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Find in Page',
     description: 'Find text in the active page.',
     category: 'edit',
+    // Let document-style web apps use their own find UI before Radius falls
+    // back to the browser find panel.
+    defaultConflictPolicy: 'website-first',
     menu: { menuId: 'edit', order: 30 },
   },
   {
