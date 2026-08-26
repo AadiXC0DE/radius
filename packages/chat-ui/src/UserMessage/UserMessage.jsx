@@ -1,12 +1,12 @@
 import * as React from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Globe2, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Globe2, LetterText as TextInitial, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
 import { Button, cn } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { FileAttachmentCard } from '../components/FileAttachmentCard';
 import { ModelSelector } from '../composer/ModelSelector';
 import { PageReferenceCard } from '../components/PageReferenceCard';
-import { QuoteReferenceCard } from '../components/QuoteReferenceCard';
+import { middleTruncateText, QuoteReferenceCard } from '../components/QuoteReferenceCard';
 import { ProviderSelector } from '../composer/ProviderSelector';
 import { TipTapEditor } from '../composer/TipTapEditor';
 import { copyTextToClipboard } from '../helpers/copyTextToClipboard';
@@ -16,6 +16,7 @@ const READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX = 24;
 const COLLAPSED_SENT_MESSAGE_LINE_COUNT = 20;
 const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX = READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX * COLLAPSED_SENT_MESSAGE_LINE_COUNT;
 const defaultResolveAttachmentUrl = (attachment) => attachment.dataUrl ?? attachment.absolutePath ?? '';
+const EMPTY_QUOTE_ATTACHMENTS = [];
 const SENT_ATTACHMENT_STACK_LAYOUTS = [
     { right: 0, top: 38, rotate: 0, scale: 1, opacity: 1 },
     { right: -8, top: 19, rotate: 3, scale: 0.92, opacity: 1 },
@@ -61,8 +62,10 @@ function SentAttachmentCard({ item, className, }) {
         </span>
       </span>
     </>);
-    if (item.kind === 'file') {
-        return (<FileAttachmentCard title={item.title} subtitle={item.subtitle} icon={<FileText className="h-5 w-5" strokeWidth={1.8}/>} elevation="sent" className={className}/>);
+    if (item.kind === 'file' || item.kind === 'quote') {
+        return (<FileAttachmentCard title={item.title} subtitle={item.subtitle} icon={item.kind === 'quote'
+                ? <TextInitial className="h-4 w-4" strokeWidth={1.6}/>
+                : <FileText className="h-5 w-5" strokeWidth={1.8}/>} elevation="sent" className={className}/>);
     }
     return (<>
       {isImage ? (<button type="button" className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95', className)} data-prevent-edit="true" onClick={(event) => {
@@ -98,7 +101,7 @@ function SentAttachmentPreview({ items, }) {
     }
     const visibleItems = items.slice(0, 3);
     const seeAllTop = visibleItems.length === 2 ? 6 : 0;
-    return (<div className="relative mb-2.5 h-[116px] w-[232px] max-w-full">
+    return (<div data-sent-attachment-stack="true" className="relative mb-2.5 h-[116px] w-[232px] max-w-full">
       <button type="button" className="absolute right-2 inline-flex h-5 items-center gap-1 rounded-[7px] px-1 text-[10px] font-medium uppercase leading-none text-neutral-400 transition-colors hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-500 dark:hover:text-neutral-300 dark:focus-visible:ring-neutral-700" style={{ top: seeAllTop }} data-prevent-edit="true" aria-expanded={false} onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -114,7 +117,7 @@ function SentAttachmentPreview({ items, }) {
             const isHoveredBehindCard = index > 0 && hoveredStackItemId === item.id;
             const rotate = isHoveredBehindCard ? layout.rotate + 3 : layout.rotate;
             const translateY = isHoveredBehindCard ? -3 : 0;
-            return (<div key={item.id} className="absolute w-[184px] transition-transform duration-150 ease-out" onMouseEnter={() => setHoveredStackItemId(item.id)} onMouseLeave={() => setHoveredStackItemId(null)} style={{
+            return (<div key={item.id} data-sent-attachment-item={item.kind} className="absolute w-[184px] transition-transform duration-150 ease-out" onMouseEnter={() => setHoveredStackItemId(item.id)} onMouseLeave={() => setHoveredStackItemId(null)} style={{
                     right: layout.right,
                     top: layout.top,
                     zIndex,
@@ -145,7 +148,7 @@ function htmlToPlainText(html) {
     return (container.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 export const UserMessage = (props) => {
-    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], quoteAttachments = [], sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
+    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], quoteAttachments = EMPTY_QUOTE_ATTACHMENTS, sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
     const { containerRef, editorRef, providerOptions, providerConnectionStatus, refreshConnectionStatus, modelOptions, provider, setProvider, model, setModel, isEditing, handleStartEditing, draftText, setDraftText, draftHTML, setDraftHTML, activeExistingAttachments, handleRemoveExistingAttachment, newAttachments, handleRemoveAttachment, hasAnyAttachments, isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop, sendDisabled, handleSubmitAttempt, showResubmitDialog, handleResubmitDialogAction, resubmitSkipConfirmation, handleResubmitSkipChange, handleRequestConsoleLogs, handleEditorKeyDown, shouldShowToolbar, shortProviderText, } = useUserMessageState(props);
     const hasEndAdornment = Boolean(endAdornment);
     const isInlineStart = visualStyle === 'inline-start';
@@ -174,8 +177,15 @@ export const UserMessage = (props) => {
     const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]';
     const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing;
     const hasPageReferences = pageReferences.length > 0;
-    const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences);
+    const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly
+        && (hasAnyAttachments || hasPageReferences || quoteAttachments.length > 0);
     const sentAttachmentPreviewItems = React.useMemo(() => [
+        ...quoteAttachments.map((attachment) => ({
+            id: attachment.id,
+            kind: 'quote',
+            title: middleTruncateText(attachment.text),
+            subtitle: 'Selected Text',
+        })),
         ...pageReferences.map((reference) => ({
             id: reference.id,
             kind: 'page',
@@ -203,7 +213,7 @@ export const UserMessage = (props) => {
                 subtitle: isImage ? 'Image attachment' : 'File attachment',
             };
         }),
-    ], [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl]);
+    ], [activeExistingAttachments, newAttachments, pageReferences, quoteAttachments, resolveAttachmentUrl]);
     const sentAttachmentPreviewKey = `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`;
     // Collapse long sent messages; the editor owns measurement (it owns the DOM) and
     // reports overflow back here so we only keep the show-more affordance as policy.
@@ -267,10 +277,6 @@ export const UserMessage = (props) => {
                 }
             }
             : undefined} role={isReadOnlyClickable ? 'button' : undefined} tabIndex={isReadOnlyClickable ? 0 : undefined}>
-        {isInlineReadOnly && quoteAttachments.length > 0 ? (<div className="mb-2 mr-0.5 flex max-w-full justify-end gap-2 overflow-x-auto">
-            {quoteAttachments.map((attachment) => (<QuoteReferenceCard key={attachment.id} text={attachment.text}/>))}
-          </div>) : null}
-
         {shouldRenderReadOnlyAttachmentPreview ? (<SentAttachmentPreview key={sentAttachmentPreviewKey} items={sentAttachmentPreviewItems}/>) : null}
 
         <div ref={containerRef} className={containerClasses} data-chat-user-message-bubble={isInlineStart ? 'true' : undefined} onDragEnter={isEditing ? handleDragEnter : undefined} onDragOver={isEditing ? handleDragOver : undefined} onDragLeave={isEditing ? handleDragLeave : undefined} onDrop={isEditing ? handleDrop : undefined}>

@@ -8,6 +8,7 @@ import {
   Copy,
   FileText,
   Globe2,
+  LetterText as TextInitial,
   Maximize2,
   MousePointer2,
   Pencil,
@@ -21,7 +22,7 @@ import { ImagePreviewModal } from '../components/ImagePreviewModal'
 import { FileAttachmentCard } from '../components/FileAttachmentCard'
 import { ModelSelector } from '../composer/ModelSelector'
 import { PageReferenceCard } from '../components/PageReferenceCard'
-import { QuoteReferenceCard } from '../components/QuoteReferenceCard'
+import { middleTruncateText, QuoteReferenceCard } from '../components/QuoteReferenceCard'
 import { ProviderSelector } from '../composer/ProviderSelector'
 import { TipTapEditor } from '../composer/TipTapEditor'
 import { copyTextToClipboard } from '../helpers/copyTextToClipboard'
@@ -37,9 +38,10 @@ const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX =
 
 const defaultResolveAttachmentUrl = (attachment: ExistingAttachmentEntry): string =>
   attachment.dataUrl ?? attachment.absolutePath ?? ''
+const EMPTY_QUOTE_ATTACHMENTS: NonNullable<UserMessageProps['quoteAttachments']> = []
 
 type SentAttachmentPreviewItem = {
-  kind: 'image' | 'file' | 'page'
+  kind: 'image' | 'file' | 'page' | 'quote'
   id: string
   src?: string
   title: string
@@ -126,12 +128,14 @@ function SentAttachmentCard({
     </>
   )
 
-  if (item.kind === 'file') {
+  if (item.kind === 'file' || item.kind === 'quote') {
     return (
       <FileAttachmentCard
         title={item.title}
         subtitle={item.subtitle}
-        icon={<FileText className="h-5 w-5" strokeWidth={1.8} />}
+        icon={item.kind === 'quote'
+          ? <TextInitial className="h-4 w-4" strokeWidth={1.6} />
+          : <FileText className="h-5 w-5" strokeWidth={1.8} />}
         elevation="sent"
         className={className}
       />
@@ -221,7 +225,10 @@ function SentAttachmentPreview({
   const seeAllTop = visibleItems.length === 2 ? 6 : 0
 
   return (
-    <div className="relative mb-2.5 h-[116px] w-[232px] max-w-full">
+    <div
+      data-sent-attachment-stack="true"
+      className="relative mb-2.5 h-[116px] w-[232px] max-w-full"
+    >
       <button
         type="button"
         className="absolute right-2 inline-flex h-5 items-center gap-1 rounded-[7px] px-1 text-[10px] font-medium uppercase leading-none text-neutral-400 transition-colors hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-500 dark:hover:text-neutral-300 dark:focus-visible:ring-neutral-700"
@@ -247,6 +254,7 @@ function SentAttachmentPreview({
           return (
             <div
               key={item.id}
+              data-sent-attachment-item={item.kind}
               className="absolute w-[184px] transition-transform duration-150 ease-out"
               onMouseEnter={() => setHoveredStackItemId(item.id)}
               onMouseLeave={() => setHoveredStackItemId(null)}
@@ -298,7 +306,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     isScreenshotSelectorActive,
     consoleLogs,
     pageReferences = [],
-    quoteAttachments = [],
+    quoteAttachments = EMPTY_QUOTE_ATTACHMENTS,
     sentAt,
     copyText,
     getCopyText,
@@ -387,9 +395,16 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]'
   const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing
   const hasPageReferences = pageReferences.length > 0
-  const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences)
+  const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly
+    && (hasAnyAttachments || hasPageReferences || quoteAttachments.length > 0)
   const sentAttachmentPreviewItems = React.useMemo<SentAttachmentPreviewItem[]>(
     () => [
+      ...quoteAttachments.map((attachment) => ({
+        id: attachment.id,
+        kind: 'quote' as const,
+        title: middleTruncateText(attachment.text),
+        subtitle: 'Selected Text',
+      })),
       ...pageReferences.map((reference) => ({
         id: reference.id,
         kind: 'page' as const,
@@ -418,7 +433,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
         }
       }),
     ],
-    [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl],
+    [activeExistingAttachments, newAttachments, pageReferences, quoteAttachments, resolveAttachmentUrl],
   )
   const sentAttachmentPreviewKey =
     `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`
@@ -526,14 +541,6 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
         role={isReadOnlyClickable ? 'button' : undefined}
         tabIndex={isReadOnlyClickable ? 0 : undefined}
       >
-        {isInlineReadOnly && quoteAttachments.length > 0 ? (
-          <div className="mb-2 mr-0.5 flex max-w-full justify-end gap-2 overflow-x-auto">
-            {quoteAttachments.map((attachment) => (
-              <QuoteReferenceCard key={attachment.id} text={attachment.text} />
-            ))}
-          </div>
-        ) : null}
-
         {shouldRenderReadOnlyAttachmentPreview ? (
           <SentAttachmentPreview
             key={sentAttachmentPreviewKey}

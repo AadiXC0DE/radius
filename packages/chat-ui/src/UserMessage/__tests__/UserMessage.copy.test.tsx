@@ -208,10 +208,39 @@ describe('UserMessage copy button', () => {
     })
 
     const bubble = container.querySelector<HTMLElement>('[data-chat-user-message-bubble="true"]')
+    const quoteCard = Array.from(container.querySelectorAll<HTMLElement>('div'))
+      .find((element) => element.textContent?.includes('the selected passage')
+        && element.classList.contains('group/reference'))
     expect(container.textContent).toContain('Selected Text')
     expect(container.textContent).toContain('the selected passage')
+    expect(quoteCard?.className).toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
+    expect(quoteCard?.className).toContain('ring-black/[0.03]')
     expect(bubble?.textContent).toContain('Explain this')
     expect(bubble?.textContent).not.toContain('the selected passage')
+  })
+
+  it('stacks sent selected text with screenshot attachments', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="Explain these"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          quoteAttachments={[{ id: 'quote-1', text: 'the selected passage' }]}
+          attachments={[{ id: 'capture-1', originalName: 'screenshot.png' }]}
+          resolveAttachmentUrl={() => 'data:image/png;base64,preview'}
+        />,
+      )
+    })
+
+    const stack = container.querySelector<HTMLElement>('[data-sent-attachment-stack="true"]')
+    expect(stack).not.toBeNull()
+    expect(stack?.querySelector('[data-sent-attachment-item="quote"]')).not.toBeNull()
+    expect(stack?.querySelector('[data-sent-attachment-item="image"]')).not.toBeNull()
+    expect(stack?.textContent).toContain('Selected Text')
+    expect(stack?.textContent).toContain('screenshot.png')
   })
 
   it('renders sent website references outside the read-only bubble', async () => {
