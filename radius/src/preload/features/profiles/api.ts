@@ -6,6 +6,7 @@ import {
   PROFILE_CREATE_CHANNEL,
   PROFILE_CONSUME_IMPORTED_TABS_CHANNEL,
   PROFILE_CURRENT_CHANNEL,
+  PROFILE_CURRENT_SYNC_CHANNEL,
   PROFILE_IMPORT_BROWSER_CHANNEL,
   PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL,
   PROFILE_IMPORT_BROWSER_RUN_CHANNEL,
@@ -25,6 +26,9 @@ export const profilesApi: BrowserShellProfilesApi = {
   },
   getCurrentProfile() {
     return ipcRenderer.invoke(PROFILE_CURRENT_CHANNEL)
+  },
+  getCurrentProfileSync() {
+    return ipcRenderer.sendSync(PROFILE_CURRENT_SYNC_CHANNEL)
   },
   createProfile(input) {
     return ipcRenderer.invoke(PROFILE_CREATE_CHANNEL, input)

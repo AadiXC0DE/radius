@@ -5,6 +5,11 @@
 @import '@inspector/brand/css/base.css';
 @import '@inspector/brand/css/radius.css';
 
+/* Radius owns theme selection at the document root, including forced-dark
+   private windows. Keep Tailwind's dark utilities on that same authority
+   instead of the operating-system media query. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Tailwind v4's autoscan only walks the current Vite root by default.
    The app renderer build roots at `radius/`, but internal-page extension
    builds root at `src/renderer/internal-pages/<page>`. Without the Radius
