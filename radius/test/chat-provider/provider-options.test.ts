@@ -517,6 +517,18 @@ test('chat composer toolbar controls share the same hover surface', async () => 
   assert.doesNotMatch(providerSource, /text-sm/)
 })
 
+test('composer model trigger uses semantic chat foreground tokens', async () => {
+  const modelSource = await readFile(
+    join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ModelSelector.tsx'),
+    'utf8',
+  )
+
+  assert.match(modelSource, /selected-model-label truncate text-\[var\(--chat-input-text\)\]/)
+  assert.match(modelSource, /selected-intelligence-label shrink-0 text-\[var\(--chat-toolbar-icon\)\]/)
+  assert.match(modelSource, /ChevronDown className="size-3 flex-shrink-0 text-\[var\(--chat-toolbar-icon\)\]"/)
+  assert.doesNotMatch(modelSource, /selected-model-label truncate text-neutral-800 dark:text-neutral-100/)
+})
+
 test('composer runtime picker groups models by harness and keeps runtime chips adjacent', async () => {
   const [
     modelSource,

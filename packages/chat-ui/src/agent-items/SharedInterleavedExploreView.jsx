@@ -802,15 +802,15 @@ function CommandShellPanel({ detail, active, commandInfo: providedCommandInfo, f
             window.setTimeout(() => setCopied(false), 1200);
         }).catch(() => { });
     }, [copyText]);
-    return (<div data-streaming-style-part="interleaved-command-shell" className={clsx('relative overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300', !flush && 'mt-1')}>
+    return (<div data-streaming-style-part="interleaved-command-shell" className={clsx('relative overflow-hidden rounded-lg bg-(--chat-surface-elevated) px-3 pb-8 pt-2 text-(--browser-chrome-icon)', !flush && 'mt-1')}>
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <span>Shell</span>
-        <button type="button" aria-label="Copy command output" className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100" onClick={copyCommandOutput}>
+        <button type="button" aria-label="Copy command output" className="inline-flex size-6 items-center justify-center rounded-md text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text) focus-visible:outline-none" onClick={copyCommandOutput}>
           {copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
         </button>
       </div>
-      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
-      <div data-streaming-style-part="interleaved-command-status" className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-(--chat-message-text)">{shellText}</pre>
+      <div data-streaming-style-part="interleaved-command-status" className="absolute bottom-2 right-3 text-sm leading-5 text-(--browser-chrome-icon)">
         {statusText}
       </div>
     </div>);

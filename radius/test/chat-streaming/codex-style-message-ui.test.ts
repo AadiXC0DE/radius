@@ -45,3 +45,50 @@ test('interleaved groups with no title and no details render nothing (no bare ic
     'empty unclassified groups render the Thinking shimmer while reasoning is live, otherwise nothing — never a bare activity icon',
   )
 })
+
+test('assistant transcript text uses the semantic foreground in every render path', async () => {
+  const [sharedAssistant, memoizedMarkdown, markdown, citationAwareAssistant] = await Promise.all([
+    readFile(join(chatUiRoot, 'agent-items/SharedAssistantTextView.tsx'), 'utf8'),
+    readFile(join(chatUiRoot, 'markdown/MemoizedMarkdownMessage.tsx'), 'utf8'),
+    readFile(join(chatUiRoot, 'markdown/MarkdownMessage.tsx'), 'utf8'),
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/features/chat/components/citation-aware-assistant-text.tsx',
+      ),
+      'utf8',
+    ),
+  ])
+
+  for (const source of [sharedAssistant, memoizedMarkdown, markdown, citationAwareAssistant]) {
+    assert.match(source, /text-\(--chat-message-text\)/)
+    assert.doesNotMatch(source, /text-neutral-900 dark:text-neutral-100/)
+  }
+})
+
+test('expanded shell subevents use semantic surfaces and foregrounds', async () => {
+  const source = await readFile(
+    join(chatUiRoot, 'agent-items/SharedInterleavedExploreView.tsx'),
+    'utf8',
+  )
+  const panel = source.slice(source.indexOf('function CommandShellPanel'))
+
+  assert.match(panel, /bg-\(--chat-surface-elevated\)/)
+  assert.match(panel, /text-\(--chat-message-text\)/)
+  assert.match(panel, /text-\(--browser-chrome-icon\)/)
+  assert.doesNotMatch(panel, /bg-neutral-100/)
+  assert.doesNotMatch(panel, /dark:bg-neutral-800\/80/)
+})
+
+test('assistant inline and block code use the semantic muted surface', async () => {
+  const [assistantComponents, markdown, compactHelpers] = await Promise.all([
+    readFile(join(chatUiRoot, 'markdown/assistantMarkdownComponents.tsx'), 'utf8'),
+    readFile(join(chatUiRoot, 'markdown/MarkdownMessage.tsx'), 'utf8'),
+    readFile(join(chatUiRoot, 'helpers/markdownHelpers.tsx'), 'utf8'),
+  ])
+
+  for (const source of [assistantComponents, markdown, compactHelpers]) {
+    assert.match(source, /bg-\(--chat-surface-muted\)/)
+    assert.doesNotMatch(source, /bg-neutral-200/)
+  }
+})

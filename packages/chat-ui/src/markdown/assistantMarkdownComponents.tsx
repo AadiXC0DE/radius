@@ -282,8 +282,8 @@ export function createAssistantMarkdownComponents(options?: {
       const { className, children, ...rest } = props || {}
       const isInline = !className || !className.includes('language-')
       const baseClassName = isInline
-        ? 'rounded bg-neutral-200 px-1 py-0.5 font-mono text-[0.9em] dark:bg-neutral-800/60'
-        : 'block overflow-x-auto rounded bg-neutral-200 p-3 font-mono text-[0.9em] dark:bg-neutral-800/60'
+        ? 'rounded bg-(--chat-surface-muted) px-1 py-0.5 font-mono text-[0.9em]'
+        : 'block overflow-x-auto rounded bg-(--chat-surface-muted) p-3 font-mono text-[0.9em]'
       const combinedClassName = [className, baseClassName].filter(Boolean).join(' ')
 
       if (isInline && options?.inlineCodeRenderer) {

@@ -1132,6 +1132,7 @@ import { registerProductAnalyticsHandlers } from '@main/lib/product-analytics'
 import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
+import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
 
 const BROWSER_SHELL_APP_NAME = 'Radius'
 app.setName(BROWSER_SHELL_APP_NAME)
@@ -1148,8 +1149,8 @@ const RADIUS_CONTENT_WEB_PREFERENCES_BASE = 'enableBlinkFeatures=WebBluetooth,AI
 const RADIUS_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'
 const RADIUS_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'
 
-function radiusContentWebPreferencesForNewTab(): string {
-  const paneBackground = nativeTheme.shouldUseDarkColors
+function radiusContentWebPreferencesForNewTab(window: BrowserWindow): string {
+  const paneBackground = getNativeAppearanceForWindow(window) === 'dark'
     ? RADIUS_CONTENT_PANE_BACKGROUND_DARK
     : RADIUS_CONTENT_PANE_BACKGROUND_LIGHT
   return `${RADIUS_CONTENT_WEB_PREFERENCES_BASE},backgroundColor=${paneBackground}`
@@ -1941,7 +1942,7 @@ function createNativeBlankBrowserTab(
     resultMode: 'details',
     title: DEFAULT_CHAT_CHROME_TITLE,
     url: targetUrl,
-    webPreferences: radiusContentWebPreferencesForNewTab(),
+    webPreferences: radiusContentWebPreferencesForNewTab(window),
   })
   const targetTabId = nativeTabHandleId(created ?? undefined)
   return targetTabId > 0 ? { cause, targetTabId } : null
@@ -1999,7 +2000,7 @@ function createNativeBlankBrowserTabs(
     resultMode: 'webContentsHandleIds',
     title: DEFAULT_CHAT_CHROME_TITLE,
     url: targetUrl,
-    webPreferences: radiusContentWebPreferencesForNewTab(),
+    webPreferences: radiusContentWebPreferencesForNewTab(window),
   })
   const createdTabIds = Array.isArray(created)
     ? created.filter((id): id is number => Number.isInteger(id) && id > 0)
@@ -2040,7 +2041,7 @@ function populateNativeGettingStartedTabGroup(window: BrowserWindow): boolean {
       partition: profile.partition,
       preloadPath: getContentViewKeybindingsPreloadPath(),
       url,
-      webPreferences: radiusContentWebPreferencesForNewTab(),
+      webPreferences: radiusContentWebPreferencesForNewTab(window),
     })
     const tabId = Number(created?.id)
     if (!Number.isInteger(tabId) || tabId <= 0) {

@@ -22,7 +22,7 @@ export const MemoizedMarkdownMessage = React.memo(function MemoizedMarkdownMessa
             ? 'text-sm leading-relaxed text-(--chat-message-text)'
             : variant === 'compact'
                 ? 'text-xs leading-relaxed text-neutral-800 dark:text-neutral-200'
-                : 'text-sm leading-relaxed text-neutral-900 dark:text-neutral-100', className)}>
+                : 'text-sm leading-relaxed text-(--chat-message-text)', className)}>
         <Streamdown mode="streaming" components={mergedComponents} remarkPlugins={remarkPlugins} rehypePlugins={(isStreaming ? streamingRehypePlugins : settledRehypePlugins)} isAnimating={isStreaming} parseIncompleteMarkdown={isStreaming} controls={false}>
           {normalizedText}
         </Streamdown>
