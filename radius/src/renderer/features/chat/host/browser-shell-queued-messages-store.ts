@@ -383,6 +383,7 @@ export function enqueuePageChatMessage(
         ...(message.clientMessageId ? { clientMessageId: message.clientMessageId } : {}),
         ...(message.htmlContent ? { htmlContent: message.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+        ...(message.quoteAttachments?.length ? { quoteAttachments: message.quoteAttachments } : {}),
       },
       body: {
         ...(message.mentionContexts?.length ? { mentionContexts: message.mentionContexts } : {}),

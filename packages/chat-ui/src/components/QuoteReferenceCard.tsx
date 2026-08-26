@@ -1,5 +1,6 @@
 'use client'
 
+import * as React from 'react'
 import { LetterText as TextInitial, X } from 'lucide-react'
 
 type QuoteReferenceCardProps = {

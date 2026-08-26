@@ -20,6 +20,7 @@ import { steerActiveBrowserShellChatTurn } from '../../transport/browser-shell-c
 import { webMessageBuilder } from '../../transport/web-message-builder'
 import { BrowserShellStreamingSessionService } from '../browser-shell-streaming-session'
 import { nativeSteerImageAttachments } from '../chat-steer-policy'
+import { buildChatQuoteContext } from '../chat-surface-quote-attachments'
 import {
   clearBrowserShellChatContext,
   setBrowserShellChatContext,
@@ -374,7 +375,8 @@ function useBoundChatSession(
   const resubmitMessage = React.useCallback(
     async ({ messageIndex, combinedMessage, metadata, body }: ResubmitMessageRequest) => {
       // 1. Validate the request: reject empty submissions and out-of-range indices.
-      const trimmed = combinedMessage.trim()
+      const quoteContext = buildChatQuoteContext(metadata?.quoteAttachments ?? [])
+      const trimmed = [combinedMessage.trim(), quoteContext].filter(Boolean).join('\n\n')
       if (!trimmed && !metadata?.attachments?.length && !metadata?.imageAttachments?.length) return
 
       const snapshot = baseSession.messages
@@ -393,7 +395,7 @@ function useBoundChatSession(
 
       // 4. Send.
       await baseSession.sendMessageWithPreflight(
-        buildResubmitMessageInput({ combinedMessage, metadata }),
+        buildResubmitMessageInput({ combinedMessage: trimmed, metadata }),
         {
           ...mergedForPreflight,
           baseMessages,

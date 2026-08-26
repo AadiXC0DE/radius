@@ -21,6 +21,7 @@ import { ImagePreviewModal } from '../components/ImagePreviewModal'
 import { FileAttachmentCard } from '../components/FileAttachmentCard'
 import { ModelSelector } from '../composer/ModelSelector'
 import { PageReferenceCard } from '../components/PageReferenceCard'
+import { QuoteReferenceCard } from '../components/QuoteReferenceCard'
 import { ProviderSelector } from '../composer/ProviderSelector'
 import { TipTapEditor } from '../composer/TipTapEditor'
 import { copyTextToClipboard } from '../helpers/copyTextToClipboard'
@@ -131,6 +132,7 @@ function SentAttachmentCard({
         title={item.title}
         subtitle={item.subtitle}
         icon={<FileText className="h-5 w-5" strokeWidth={1.8} />}
+        elevation="sent"
         className={className}
       />
     )
@@ -296,6 +298,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     isScreenshotSelectorActive,
     consoleLogs,
     pageReferences = [],
+    quoteAttachments = [],
     sentAt,
     copyText,
     getCopyText,
@@ -523,6 +526,14 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
         role={isReadOnlyClickable ? 'button' : undefined}
         tabIndex={isReadOnlyClickable ? 0 : undefined}
       >
+        {isInlineReadOnly && quoteAttachments.length > 0 ? (
+          <div className="mb-2 mr-0.5 flex max-w-full justify-end gap-2 overflow-x-auto">
+            {quoteAttachments.map((attachment) => (
+              <QuoteReferenceCard key={attachment.id} text={attachment.text} />
+            ))}
+          </div>
+        ) : null}
+
         {shouldRenderReadOnlyAttachmentPreview ? (
           <SentAttachmentPreview
             key={sentAttachmentPreviewKey}
@@ -550,6 +561,14 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               hasEndAdornment && 'pr-8',
             )}
           >
+            {!isInlineReadOnly && quoteAttachments.length > 0 ? (
+              <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
+                {quoteAttachments.map((attachment) => (
+                  <QuoteReferenceCard key={attachment.id} text={attachment.text} />
+                ))}
+              </div>
+            ) : null}
+
             {hasPageReferences && !shouldRenderReadOnlyAttachmentPreview ? (
               <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
                 {pageReferences.map((reference) => (

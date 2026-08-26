@@ -1,4 +1,5 @@
 'use client';
+import * as React from 'react';
 import { LetterText as TextInitial, X } from 'lucide-react';
 const MAX_DISPLAY_TEXT_LENGTH = 20;
 export function middleTruncateText(text) {

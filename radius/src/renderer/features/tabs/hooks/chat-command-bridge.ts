@@ -146,9 +146,10 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       hasHtmlContent: Boolean(command.htmlContent),
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
+      quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
-      isResubmit: Boolean(command.resubmit),
-      resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
+      isResubmit: command.type === 'send' && Boolean(command.resubmit),
+      resubmitMessageIndex: command.type === 'send' ? command.resubmit?.messageIndex ?? null : null,
       runtimeProvider: command.runtime?.provider ?? null,
       runtimeModel: command.runtime?.model ?? null,
       runtimeRevision: command.runtime?.revision ?? null,
@@ -413,6 +414,9 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
         : {}),
       ...(toChatAttachments(message.imageAttachments)
         ? { imageAttachments: toChatAttachments(message.imageAttachments) }
+        : {}),
+      ...(toQuoteAttachments(message.quoteAttachments)
+        ? { quoteAttachments: toQuoteAttachments(message.quoteAttachments) }
         : {}),
       ...(toTabAttachments(message.tabAttachments)
         ? { tabAttachments: toTabAttachments(message.tabAttachments) }
@@ -1565,6 +1569,7 @@ export function installChatCommandBridge(
         htmlContent: command.htmlContent,
         mentionContexts: command.mentionContexts,
         imageAttachments: command.imageAttachments,
+        quoteAttachments: command.quoteAttachments,
         tabAttachments: command.tabAttachments,
         ...(command.runtime ? { runtime: session.context.runtime } : {}),
       })
@@ -1626,6 +1631,7 @@ export function installChatCommandBridge(
           turnId: activeTurnId,
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+          ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
         },
       })
       settleQueueSteerReservation()
@@ -1707,6 +1713,7 @@ export function installChatCommandBridge(
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
       imageAttachmentMetadataCount: imageAttachmentMetadata.length,
+      quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
     })
     updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, { inputValue: '' })
@@ -1720,6 +1727,7 @@ export function installChatCommandBridge(
         ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
         ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+        ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
       },
     }
     const options = {
