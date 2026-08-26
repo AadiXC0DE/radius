@@ -152,10 +152,7 @@ export type WorkspaceCreateActiveTabOptions = Pick<
 
 export type WorkspacePromoteActiveTabOptions = {
   cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
-  group?: BrowserShellElectronWebContentsTabGroupOptions
-  metadata?: unknown
   placement?: BrowserShellElectronWebContentsPlacement
-  workspaceGroupId?: string
 }
 
 /**
@@ -201,7 +198,7 @@ export type WorkspaceNativeCapabilities = {
   promoteActiveTab?: (
     tabId: number,
     options: Required<Pick<WorkspacePromoteActiveTabOptions, 'cause'>> &
-      Pick<WorkspacePromoteActiveTabOptions, 'group' | 'metadata' | 'placement'>,
+      Pick<WorkspacePromoteActiveTabOptions, 'placement'>,
   ) => WorkspaceNativeCreateResult
   activateTab?: (
     tabId: number,
@@ -1081,8 +1078,6 @@ export class TabWorkspaceModel {
     const before = this.pending
     const nativeResult = promoteActiveTab(tabId, {
       cause,
-      ...(options.group ? { group: options.group } : {}),
-      ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
       placement: options.placement,
     })
     const committedNativeSnapshot = nativeResult.snapshot ??
@@ -1091,37 +1086,24 @@ export class TabWorkspaceModel {
     if (!committedIds || !committedIds.includes(tabId)) {
       throw new Error('workspace warm promotion committed without authoritative tab order')
     }
-    const statesById = committedNativeSnapshot
-      ? new Map(committedNativeSnapshot.states.map((state) => [state.id, state]))
-      : new Map(before.statesById)
-    if (!committedNativeSnapshot) {
-      for (const [existingTabId, state] of statesById) {
-        if (!state || typeof state !== 'object') continue
-        statesById.set(existingTabId, {
-          ...(state as Record<string, unknown>),
-          highlighted: existingTabId === tabId,
-        })
-      }
-      const nativeGroupId = options.group?.groupId
-      const promotedState = nativeResult.state && typeof nativeResult.state === 'object'
-        ? nativeResult.state as Record<string, unknown>
-        : {}
-      statesById.set(tabId, {
-        ...promotedState,
-        highlighted: true,
-        pinned: false,
-        groupId: typeof nativeGroupId === 'number' ? nativeGroupId : -1,
+    const statesById = new Map(before.statesById)
+    for (const [existingTabId, state] of statesById) {
+      if (!state || typeof state !== 'object') continue
+      statesById.set(existingTabId, {
+        ...(state as Record<string, unknown>),
+        highlighted: existingTabId === tabId,
       })
     }
-    let groups = committedNativeSnapshot
-      ? projectGroupsFromCommittedSnapshot(committedNativeSnapshot, before.groups)
-      : before.groups
-    if (!committedNativeSnapshot && options.workspaceGroupId) {
-      groups = addTabToGroupModel(groups, tabId, options.workspaceGroupId)
-    }
-    const splits = committedNativeSnapshot
-      ? cloneTabSlotsState(committedNativeSnapshot.layout as TabSlotsState)
-      : tabSlotsFromTabIds(committedIds, tabId, before.splits)
+    const promotedState = nativeResult.state && typeof nativeResult.state === 'object'
+      ? nativeResult.state as Record<string, unknown>
+      : {}
+    statesById.set(tabId, {
+      ...promotedState,
+      highlighted: true,
+      pinned: false,
+      groupId: -1,
+    })
+    const splits = tabSlotsFromTabIds(committedIds, tabId, before.splits)
     this.foldNativeCommit({
       revision: Math.max(nativeResult.acceptedRevision, committedNativeSnapshot?.revision ?? 0),
       layoutRevision: Math.max(
@@ -1132,7 +1114,7 @@ export class TabWorkspaceModel {
       statesById,
       activeTabId: tabId,
       cause,
-    }, { groups, splits })
+    }, { splits })
     return { nativeResult, snapshot: this.pending, tabId }
   }
 

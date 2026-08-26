@@ -7002,10 +7002,7 @@ export function useContentViewRuntime(options: {
     handle: WebContentsHandle,
     options: {
       focus?: ActiveGuestFocusMode
-      group?: BrowserShellElectronWebContentsTabGroupOptions
-      metadata?: unknown
       placement?: BrowserShellElectronWebContentsPlacement
-      workspaceGroupId?: string
     } = {},
   ) => {
     const adoptStartedAtMs = window.performance.now()
@@ -7015,10 +7012,7 @@ export function useContentViewRuntime(options: {
         source: 'radius',
         label: 'runtime.adopt-warm-newtab',
       },
-      group: options.group,
-      metadata: options.metadata,
       placement: options.placement,
-      workspaceGroupId: options.workspaceGroupId,
     })
     if (!promoteOutcome) {
       throw new Error('workspace warm promotion is unavailable')
@@ -7452,13 +7446,8 @@ export function useContentViewRuntime(options: {
       rawValue?: string,
       options: {
         focus?: ActiveGuestFocusMode
-        group?: BrowserShellElectronWebContentsTabGroupOptions
         placement?: BrowserShellElectronWebContentsPlacement
         source?: string
-        tabExtras?: BrowserShellTabExtras
-        workspaceGroupId?: string
-        onTabPrepared?: (tabId: number) => void
-        onTabPrepareRollback?: (tabId: number) => void
         onAccepted?: () => void
         onOutcome?: (outcome: ActiveTabOpenOutcome) => void
       } = {},
@@ -7477,33 +7466,14 @@ export function useContentViewRuntime(options: {
       })
 
       if (keeper) {
-        let preparedTabId: number | null = null
-        let preparedCommitted = false
         try {
-          const adopted = await keeper.adopt({
+          if (await keeper.adopt({
             onReserved: acceptOwnership,
-            adoptSurface: (handle) => {
-              preparedTabId = handle.id
-              options.onTabPrepared?.(handle.id)
-              const finalTabMetadata = options.workspaceGroupId
-                ? browserShellMetadataWithTabExtras(
-                    manager.observedState(handle)?.metadata,
-                    options.tabExtras,
-                    false,
-                    options.workspaceGroupId,
-                  )
-                : undefined
-              return adoptWarmNewtabSurfaceNow(handle, {
-                focus: options.focus,
-                group: options.group,
-                metadata: finalTabMetadata,
-                placement: options.placement,
-                workspaceGroupId: options.workspaceGroupId,
-              })
-            },
-          })
-          if (adopted) {
-            preparedCommitted = true
+            adoptSurface: (handle) => adoptWarmNewtabSurfaceNow(handle, {
+              focus: options.focus,
+              placement: options.placement,
+            }),
+          })) {
             const tabId = activeTabIdRef.current
             options.onOutcome?.('adopted')
             recordBenchmarkEvent('warmNewtab.createOrAdopt.complete', {
@@ -7515,10 +7485,6 @@ export function useContentViewRuntime(options: {
           }
         } catch (error) {
           console.warn('[browser-shell] warm newtab adopt threw; using cold path', error)
-        } finally {
-          if (preparedTabId !== null && !preparedCommitted) {
-            options.onTabPrepareRollback?.(preparedTabId)
-          }
         }
       }
 
@@ -7528,12 +7494,8 @@ export function useContentViewRuntime(options: {
       acceptOwnership()
       const tabId = await createActiveTab(rawValue, {
         focus: options.focus,
-        group: options.group,
         placement: options.placement,
-        tabExtras: options.tabExtras,
-        workspaceGroupId: options.workspaceGroupId,
       })
-      if (tabId !== null) options.onTabPrepared?.(tabId)
       options.onOutcome?.('created')
       recordBenchmarkEvent('warmNewtab.createOrAdopt.complete', {
         outcome: 'created',
@@ -9841,8 +9803,7 @@ export function useContentViewRuntime(options: {
     groupId: string,
     rawValue?: string,
     options: {
-      onTabPrepared?: (tabId: number) => void
-      onTabPrepareRollback?: (tabId: number) => void
+      onTabCreated?: (tabId: number) => void
       tabExtras?: BrowserShellTabExtras
     } = {},
   ): Promise<number | null> => {
@@ -9908,17 +9869,17 @@ export function useContentViewRuntime(options: {
     // creation. Do not bind a focus request to the temporary pre-group cell:
     // suppress all creation-time focus and issue one request below, after the
     // authoritative group/layout mutation has committed.
-    const createResult = await createOrAdoptActiveTab(rawValue, {
-      source: 'runtime.add-tab-to-group-right',
+    // Grouped creation, including Command+N and pinned project groups, follows
+    // the production cold-create architecture. Do not consume the experimental
+    // warm-newtab keeper here: create the final native group membership and
+    // project metadata atomically, then focus from the bound-ready signal.
+    const tabId = await createActiveTab(rawValue, {
       focus: 'preserve',
       group: destination.group,
       placement,
       tabExtras: options.tabExtras,
       workspaceGroupId: destination.workspaceGroupId,
-      onTabPrepared: options.onTabPrepared,
-      onTabPrepareRollback: options.onTabPrepareRollback,
     })
-    const tabId = createResult.tabId
     if (tabId === null) {
       logSidebarDragDebug('runtime:add-tab-to-group-right:create-null', {
         groupId,
@@ -9926,6 +9887,7 @@ export function useContentViewRuntime(options: {
       })
       return null
     }
+    options.onTabCreated?.(tabId)
     logSidebarDragDebug('runtime:add-tab-to-group-right:created', {
       groupId,
       handlesAfterCreate: summarizeTabHandlesForGroupDebug(manager, [...group.tabIds, tabId]),
@@ -9954,10 +9916,7 @@ export function useContentViewRuntime(options: {
     refreshTabPresentation({}, tabId)
     cancelActiveAddressBarForTabLifecycle('grouped-tab-stable-focus')
     const targetHandle = manager.list().find((handle) => handle.id === tabId) ?? null
-    if (
-      createResult.outcome === 'created' &&
-      (rawValue?.trim() ?? '') === ''
-    ) {
+    if ((rawValue?.trim() ?? '') === '') {
       createdChatFocusAwaitingObservedUrlRef.current.add(tabId)
     }
     scheduleActiveContentViewFocus({
@@ -9971,7 +9930,7 @@ export function useContentViewRuntime(options: {
       targetUrl: targetHandle?.url ?? rawValue ?? null,
     })
     return tabId
-  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, createOrAdoptActiveTab, foldWorkspaceSplits, latestPinnedTabIds, manager, refreshTabPresentation, scheduleActiveContentViewFocus, stageActiveTabCursor, workspaceModel])
+  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, createActiveTab, foldWorkspaceSplits, latestPinnedTabIds, manager, refreshTabPresentation, scheduleActiveContentViewFocus, stageActiveTabCursor, workspaceModel])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     const result = await createOrAdoptActiveTab(rawValue, { source: 'runtime.add-tab' })

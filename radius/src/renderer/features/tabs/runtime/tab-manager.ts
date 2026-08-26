@@ -1362,77 +1362,27 @@ export class TabManager {
     handle: WebContentsHandle,
     options: {
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
-      group?: BrowserShellElectronWebContentsTabGroupOptions
-      metadata?: unknown
       placement?: BrowserShellElectronWebContentsPlacement
     } = {},
-  ): {
-    acceptedRevision: number
-    acceptedLayoutRevision: number
-    ids?: readonly number[]
-    index: number
-    snapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot
-  } {
+  ): { acceptedRevision: number; acceptedLayoutRevision: number; ids?: readonly number[]; index: number } {
     const promoteDetachedTab = getWebContentsNamespace().promoteDetachedTab
     if (typeof promoteDetachedTab !== 'function') {
       throw new Error('[tab-manager] promoteDetachedTab fork API is not available')
     }
-    // The radius-core surface instance was stamped at detached creation. A
-    // grouped promotion may additionally stamp the final persistent group /
-    // project identity, but that write is inside the same suppressed native
-    // transaction as promotion and grouping.
+    // No adopt-time metadata write: the radius-core surface instance was stamped
+    // at create (createDetachedWarmNewtabSurface), so the promote stays ONE
+    // native operation emitting ONE current-window event with final state.
     const targetIndex = localPlacementIndex(options.placement, this.tabs, this.tabs.length)
     const nativePromoteStartedAtMs = window.performance.now()
-    const cause = options.cause ?? { source: 'radius', label: 'tab-manager.adopt-warm-newtab' }
-    const anchor = this.tabs[0] ?? null
-    const groupedPromotion = options.group !== undefined
-    // The workspace model that invoked this method folds the compact result.
-    // Do not route this through applyNativeTabTransaction(): its generic
-    // callback would fold the same revision re-entrantly before the prepared
-    // handle has been attached to the manager.
-    const transactionResult = groupedPromotion && anchor
-      ? getWebContentsNamespace().applyTabTransaction({
-          source: 'radius',
-          label: 'tab-manager.adopt-warm-newtab-finalized',
-          cause,
-          operations: [{
-            type: 'promoteDetachedTab',
-            tab: handle,
-            anchor,
-            placement: options.placement,
-            active: true,
-          }, ...(options.metadata !== undefined ? [{
-            type: 'setTabMetadata' as const,
-            tab: handle,
-            metadata: options.metadata,
-          }] : []), {
-            type: 'groupTabs',
-            tabs: [handle],
-            options: options.group,
-            ref: 'finalGroup',
-          }],
-        })
-      : null
-    const directResult = transactionResult
-      ? null
-      : promoteDetachedTab(handle, {
-          active: true,
-          index: targetIndex,
-          cause,
-        })
-    const snapshot = transactionResult?.snapshot
-    const state = transactionResult
-      ? {
-          ids: snapshot?.ids ?? [],
-          revision: transactionResult.acceptedRevision,
-          layoutRevision: transactionResult.acceptedLayoutRevision,
-        }
-      : directResult!.state
+    const { state } = promoteDetachedTab(handle, {
+      active: true,
+      index: targetIndex,
+      cause: options.cause ?? { source: 'radius', label: 'tab-manager.adopt-warm-newtab' },
+    })
     recordBenchmarkDuration('tabManager.adoptWarmNewtabSurface.nativePromote', nativePromoteStartedAtMs, {
       tabCountBefore: this.tabs.length,
       tabId: handle.id,
       targetIndex,
-      transaction: transactionResult !== null,
     })
     // No warm-create option needs reverting here: the surface's silence is
     // the fork-internal audioSuppressedUntilPresented flag (cleared inside
@@ -1452,7 +1402,6 @@ export class TabManager {
     const index = nativeIndex >= 0 ? nativeIndex : this.tabs.length
     const attachStartedAtMs = window.performance.now()
     const warmObservedState = this.detachedWarmObservedStates.get(handle)
-    const committedObservedState = snapshot?.states.find((candidate) => candidate.id === handle.id)
     this.detachedWarmObservedStates.delete(handle)
     this.attach(handle, {
       active: true,
@@ -1461,7 +1410,6 @@ export class TabManager {
       seedFromNative: false,
       initialObservedState: {
         ...warmObservedState,
-        ...committedObservedState,
         highlighted: true,
         materialized: true,
       },
@@ -1478,7 +1426,6 @@ export class TabManager {
       acceptedLayoutRevision: Number(state.layoutRevision ?? 0) || 0,
       ids: Array.isArray(state.ids) ? state.ids : undefined,
       index,
-      ...(snapshot ? { snapshot } : {}),
     }
   }
 

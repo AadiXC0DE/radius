@@ -132,7 +132,7 @@ test('runtime installs the singleton keeper gated on fork API + chat newtab targ
   assert.match(effect, /\[enabled, initialUrl, manager, newtabPresentationSeed, webContentsReady\]/)
 })
 
-test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T', () => {
+test('ordinary ungrouped New Tab may consume warm surface while grouped creation stays cold', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const coordinator = sliceBetween(
     source,
@@ -158,8 +158,8 @@ test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T'
     'const addTabToGroupRight = React.useCallback',
     'const addTab = React.useCallback',
   )
-  assert.match(groupedAdd, /createOrAdoptActiveTab\(rawValue, \{/)
-  assert.match(groupedAdd, /source: 'runtime\.add-tab-to-group-right'/)
+  assert.match(groupedAdd, /createActiveTab\(rawValue, \{/)
+  assert.doesNotMatch(groupedAdd, /createOrAdoptActiveTab|keeper\.adopt|warmNewtab/)
   assert.match(groupedAdd, /focus: 'preserve'/)
   assert.match(groupedAdd, /placement,/)
   assert.match(groupedAdd, /activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId/)
@@ -216,7 +216,7 @@ test('warm surface is created detached+hidden at the REAL newtab URL with tab pa
   assert.match(create, /getContentViewKeybindingsPreloadPath/)
 })
 
-test('adoption keeps presentation writes inside one native promotion transaction', () => {
+test('adoption is one atomic native promote: no adopt-time unmute or metadata writes', () => {
   const source = readRepoFile('src/renderer/features/tabs/runtime/tab-manager.ts')
   const adopt = sliceBetween(source, 'adoptWarmNewtabSurface(', 'splitWithNewTab(')
   assert.match(adopt, /getWebContentsNamespace\(\)\.promoteDetachedTab/)
@@ -227,14 +227,13 @@ test('adoption keeps presentation writes inside one native promotion transaction
   assert.match(adopt, /seedFromNative: false/)
   assert.match(adopt, /detachedWarmObservedStates\.get\(handle\)/)
   assert.doesNotMatch(adopt, /foldNativeSnapshotOrder/)
-  // Presentation state (audio suppression clear + highlight), persistent tab
-  // identity, and final group membership commit before the one canonical
-  // window event. There must be no follow-up imperative writes.
+  // ONE native operation: presentation state (audio suppression clear +
+  // highlight) is committed inside the promote before its single window
+  // event; the renderer must not issue follow-up native writes that could
+  // race the event's state capture.
   assert.doesNotMatch(adopt, /setAudioMuted/)
   assert.doesNotMatch(adopt, /muted:\s*(?:true|false)/)
-  assert.match(adopt, /applyTabTransaction\(\{[\s\S]*type: 'promoteDetachedTab'/)
-  assert.match(adopt, /type: 'setTabMetadata' as const/)
-  assert.match(adopt, /type: 'groupTabs'/)
+  assert.doesNotMatch(adopt, /metadata:/)
 })
 
 test('fork keeps prewarm audio suppression internal until native presentation', () => {

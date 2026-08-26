@@ -1315,15 +1315,6 @@ declare global {
         ref?: string
       }
     | {
-        type: 'promoteDetachedTab'
-        tab: BrowserShellElectronWebContentsTabTransactionRef
-        anchor: BrowserShellElectronWebContentsTabTransactionRef
-        placement?: BrowserShellElectronWebContentsPlacement
-        active?: boolean
-        pinned?: boolean
-        destroyOnRollback?: boolean
-      }
-    | {
         type: 'setTabMetadata'
         tab: BrowserShellElectronWebContentsTabTransactionRef
         metadata: unknown

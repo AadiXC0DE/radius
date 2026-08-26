@@ -2087,11 +2087,9 @@ export function TabsContextProvider({
       const project = projectsById[group.projectId]
       if (project) {
         const workspace = projectToWorkspaceTabDescriptor(project)
-        // The warm surface already has a stable native id. Seed its project
-        // presentation before the single native promote+group transaction
-        // makes it visible, so the active snapshot bridge never publishes a
-        // transient default workspace. Cold fallback uses the same callback
-        // immediately after its atomic native create.
+        // Grouped chat creation intentionally uses the production cold-create
+        // path. Final project metadata is part of native creation, and this
+        // callback attaches the matching Radius project record afterward.
         return runtime.addTabToGroupRight(groupId, undefined, {
           tabExtras: {
             projectPath: workspace.rootPath,
@@ -2101,18 +2099,15 @@ export function TabsContextProvider({
             workspaceId: workspace.workspaceId,
             sourceProjectPath: workspace.sourceProjectPath,
           },
-          onTabPrepared: (tabId) => {
+          onTabCreated: (tabId) => {
             attachWorkspaceToBrowserTab(tabId, workspace)
-          },
-          onTabPrepareRollback: (tabId) => {
-            detachProjectFromBrowserTab(tabId)
           },
         })
       }
     }
     const tabId = await runtime.addTabToGroupRight(groupId)
     return tabId
-  }, [attachWorkspaceToBrowserTab, detachProjectFromBrowserTab, projectsById, removeBrowserTab, runtime])
+  }, [attachWorkspaceToBrowserTab, projectsById, removeBrowserTab, runtime])
 
   const addTabInActiveGroup = React.useCallback(async () => {
     if (activeTabGroup) {
