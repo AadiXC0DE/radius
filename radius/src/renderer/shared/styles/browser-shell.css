@@ -214,6 +214,7 @@
   --chat-browser-status-info-ring: rgba(37, 99, 235, 0.32);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-attachment-card-bg: #f0f1f1;
   --chat-attachment-icon-bg: #ffffff;
   --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
@@ -859,6 +860,7 @@
   --chat-browser-status-info-ring: rgba(96, 165, 250, 0.36);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-attachment-card-bg: #222222;
   --chat-attachment-icon-bg: #000000;
   --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
@@ -1009,6 +1011,7 @@
   --chat-user-bubble-text: var(--theme-fg-primary);
   --chat-surface-elevated: var(--private-panel);
   --chat-surface-muted: rgba(213, 204, 255, 0.08);
+  --chat-attachment-card-bg: #211f2b;
   --chat-attachment-icon-bg: #000000;
   --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--private-border);

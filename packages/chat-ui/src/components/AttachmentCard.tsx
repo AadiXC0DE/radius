@@ -48,7 +48,7 @@ export function AttachmentCard({
       ? 'shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]'
       : 'shadow-none dark:shadow-none'
   const rootClassName = classNames(
-    'group/reference relative flex w-[220px] max-w-full shrink-0 items-center gap-3 rounded-2xl bg-[var(--chat-surface-muted,#f5f5f5)] px-3 py-2 text-left',
+    'group/reference relative flex w-[220px] max-w-full shrink-0 items-center gap-3 rounded-2xl bg-[var(--chat-attachment-card-bg,#f5f5f5)] px-3 py-2 text-left',
     elevationClassName,
     onActivate && 'transition-colors hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-neutral-700',
     className,

@@ -96,7 +96,7 @@ const chatBrowserThemePath = join(
   '../../../packages/ui/src/chat-browser-theme.ts',
 )
 
-test('attachment icon tiles use the same opaque surface in every chat theme', async () => {
+test('attachment cards and icon tiles use opaque surfaces in every chat theme', async () => {
   const [cardSource, cssSource, themeSource] = await Promise.all([
     readFile(attachmentCardPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
@@ -105,33 +105,43 @@ test('attachment icon tiles use the same opaque surface in every chat theme', as
 
   assert.match(
     cardSource,
+    /bg-\[var\(--chat-attachment-card-bg,#f5f5f5\)\]/,
+    'all attachment types should resolve their outer card through one opaque semantic token',
+  )
+  assert.doesNotMatch(
+    cardSource,
+    /bg-\[var\(--chat-surface-muted,#f5f5f5\)\]/,
+    'attachment cards should not reuse the translucent muted overlay token',
+  )
+  assert.match(
+    cardSource,
     /bg-\[var\(--chat-attachment-icon-bg,#fff\)\]/,
     'all attachment types should resolve their leading tile through one semantic token',
   )
   assert.match(
     cssSource,
-    /:root \{[\s\S]*?--chat-attachment-icon-bg: #ffffff;/,
-    'the browser shell light root should keep attachment icon tiles white',
+    /:root \{[\s\S]*?--chat-attachment-card-bg: #f0f1f1;[\s\S]*?--chat-attachment-icon-bg: #ffffff;/,
+    'the browser shell light root should keep attachment cards opaque and icon tiles white',
   )
   assert.match(
     cssSource,
-    /:root\.dark \{[\s\S]*?--chat-attachment-icon-bg: #000000;/,
-    'the authoritative dark root should keep attachment icon tiles absolute black',
+    /:root\.dark \{[\s\S]*?--chat-attachment-card-bg: #222222;[\s\S]*?--chat-attachment-icon-bg: #000000;/,
+    'the authoritative dark root should keep attachment cards opaque and icon tiles absolute black',
   )
   assert.match(
     cssSource,
-    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\) \{[\s\S]*?--chat-attachment-icon-bg: #000000;/,
-    'the private host palette should keep side-chat attachment icon tiles absolute black',
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\) \{[\s\S]*?--chat-attachment-card-bg: #211f2b;[\s\S]*?--chat-attachment-icon-bg: #000000;/,
+    'the private host palette should keep side-chat attachment cards opaque and icon tiles absolute black',
   )
   assert.match(
     themeSource,
-    /light:[\s\S]*?'--chat-attachment-icon-bg': '#ffffff'/,
-    'the reusable light chat theme should define the same white tile',
+    /light:[\s\S]*?'--chat-attachment-card-bg': '#f0f1f1'[\s\S]*?'--chat-attachment-icon-bg': '#ffffff'/,
+    'the reusable light chat theme should define the same opaque card and white tile',
   )
   assert.match(
     themeSource,
-    /dark:[\s\S]*?'--chat-attachment-icon-bg': '#000000'/,
-    'the reusable dark chat theme should define the same absolute-black tile',
+    /dark:[\s\S]*?'--chat-attachment-card-bg': '#222222'[\s\S]*?'--chat-attachment-icon-bg': '#000000'/,
+    'the reusable dark chat theme should define the same opaque card and absolute-black tile',
   )
 })
 
