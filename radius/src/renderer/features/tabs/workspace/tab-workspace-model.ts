@@ -150,6 +150,11 @@ export type WorkspaceCreateActiveTabOptions = Pick<
   workspaceGroupId?: string
 }
 
+export type WorkspacePromoteActiveTabOptions = {
+  cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+  placement?: BrowserShellElectronWebContentsPlacement
+}
+
 /**
  * The model's only doorway to native state (spec §2: outputs are fork
  * semantic commands). `applyTransaction` must fold its committed reply
@@ -192,7 +197,8 @@ export type WorkspaceNativeCapabilities = {
   ) => Promise<WorkspaceNativeCreateResult>
   promoteActiveTab?: (
     tabId: number,
-    cause: BrowserShellElectronWebContentsCurrentWindowOperationCause,
+    options: Required<Pick<WorkspacePromoteActiveTabOptions, 'cause'>> &
+      Pick<WorkspacePromoteActiveTabOptions, 'placement'>,
   ) => WorkspaceNativeCreateResult
   activateTab?: (
     tabId: number,
@@ -1009,15 +1015,19 @@ export class TabWorkspaceModel {
   /** Promote one prewarmed detached WebContents into the active tab strip. */
   promoteActiveTab(
     tabId: number,
-    cause: BrowserShellElectronWebContentsCurrentWindowOperationCause = {
-      source: 'radius',
-      label: 'workspace.promote-active-tab',
-    },
+    options: WorkspacePromoteActiveTabOptions = {},
   ): WorkspaceCreateOutcome | null {
     const promoteActiveTab = this.native?.promoteActiveTab
     if (!promoteActiveTab) return null
+    const cause = options.cause ?? {
+      source: 'radius' as const,
+      label: 'workspace.promote-active-tab',
+    }
     const before = this.pending
-    const nativeResult = promoteActiveTab(tabId, cause)
+    const nativeResult = promoteActiveTab(tabId, {
+      cause,
+      placement: options.placement,
+    })
     const committedNativeSnapshot = nativeResult.snapshot ??
       (!nativeResult.ids ? this.native?.readNativeSnapshot() : undefined)
     const committedIds = nativeResult.ids ?? committedNativeSnapshot?.ids

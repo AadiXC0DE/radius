@@ -241,7 +241,7 @@ test('sidebar tabs activate on pointer down before entering visual drag state', 
   const selectTabSource = source.slice(selectTabStart, selectTabEnd)
   assert.match(
     selectTabSource,
-    /presentTabSelection\(tabId\)[\s\S]*setActiveTab\(tabId, options\)/,
+    /presentTabSelection\(tabId\)[\s\S]*setActiveTab\(tabId, \{ \.\.\.options, forceFocus: true \}\)/,
     'sidebar pointer activation should paint the selected row before native activation',
   )
   assert.match(source, /if \(element\.dataset\.active !== next\) element\.dataset\.active = next/)

@@ -202,7 +202,11 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
    * reset ACK happened while hidden, so this path contains no timer or page
    * round trip.
    */
-  async adopt(options: { onReserved?: () => void } = {}): Promise<boolean> {
+  async adopt(options: {
+    onReserved?: () => void
+    /** Override presentation for this adoption (for example, group placement). */
+    adoptSurface?: (handle: H) => void
+  } = {}): Promise<boolean> {
     const record = this.record
     if (this.disposed || !record || !record.prepared || !record.adoptId || record.handle.isDestroyed) {
       // Correct any stale readiness (e.g. the hidden renderer died between
@@ -228,7 +232,7 @@ export class WarmNewtabSurfaceKeeper<H extends WarmNewtabSurfaceHandle> {
     this.cleanupRecord(record)
     let adopted = false
     try {
-      this.options.adoptSurface(record.handle)
+      ;(options.adoptSurface ?? this.options.adoptSurface)(record.handle)
       this.commitRecord(record)
       adopted = true
     } catch (error) {

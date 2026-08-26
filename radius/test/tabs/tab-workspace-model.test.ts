@@ -1202,15 +1202,19 @@ test('createActiveTab folds compact native identity into order, active state, an
 
 test('promoteActiveTab folds a warm detached tab as an active compact create', () => {
   const model = new TabWorkspaceModel()
+  let promoteOptions: unknown = null
   model.bindNativeCapabilities({
-    promoteActiveTab: () => ({
-      tabId: 4,
-      acceptedRevision: 6,
-      acceptedLayoutRevision: 2,
-      ids: [1, 4],
-      index: 1,
-      state: { groupId: -1, pinned: false, highlighted: true },
-    }),
+    promoteActiveTab: (_tabId, options) => {
+      promoteOptions = options
+      return {
+        tabId: 4,
+        acceptedRevision: 6,
+        acceptedLayoutRevision: 2,
+        ids: [1, 4],
+        index: 1,
+        state: { groupId: -1, pinned: false, highlighted: true },
+      }
+    },
     readNativeSnapshot: () => ({
       revision: 6,
       layoutRevision: 2,
@@ -1228,8 +1232,12 @@ test('promoteActiveTab folds a warm detached tab as an active compact create', (
     statesById: new Map([[1, { highlighted: true, groupId: -1, pinned: false }]]),
   })
 
-  const outcome = model.promoteActiveTab(4)
+  const outcome = model.promoteActiveTab(4, { placement: { index: 1 } })
   assert.ok(outcome)
+  assert.deepEqual(promoteOptions, {
+    cause: { source: 'radius', label: 'workspace.promote-active-tab' },
+    placement: { index: 1 },
+  })
   assert.deepEqual(outcome.snapshot.orderedTabIds, [1, 4])
   assert.equal(outcome.snapshot.activeTabId, 4)
   assert.equal((outcome.snapshot.statesById.get(1) as { highlighted?: boolean }).highlighted, false)

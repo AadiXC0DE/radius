@@ -1360,7 +1360,10 @@ export class TabManager {
    */
   adoptWarmNewtabSurface(
     handle: WebContentsHandle,
-    options: { cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause } = {},
+    options: {
+      cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      placement?: BrowserShellElectronWebContentsPlacement
+    } = {},
   ): { acceptedRevision: number; acceptedLayoutRevision: number; ids?: readonly number[]; index: number } {
     const promoteDetachedTab = getWebContentsNamespace().promoteDetachedTab
     if (typeof promoteDetachedTab !== 'function') {
@@ -1369,14 +1372,17 @@ export class TabManager {
     // No adopt-time metadata write: the radius-core surface instance was stamped
     // at create (createDetachedWarmNewtabSurface), so the promote stays ONE
     // native operation emitting ONE current-window event with final state.
+    const targetIndex = localPlacementIndex(options.placement, this.tabs, this.tabs.length)
     const nativePromoteStartedAtMs = window.performance.now()
     const { state } = promoteDetachedTab(handle, {
       active: true,
+      index: targetIndex,
       cause: options.cause ?? { source: 'radius', label: 'tab-manager.adopt-warm-newtab' },
     })
     recordBenchmarkDuration('tabManager.adoptWarmNewtabSurface.nativePromote', nativePromoteStartedAtMs, {
       tabCountBefore: this.tabs.length,
       tabId: handle.id,
+      targetIndex,
     })
     // No warm-create option needs reverting here: the surface's silence is
     // the fork-internal audioSuppressedUntilPresented flag (cleared inside

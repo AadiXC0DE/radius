@@ -94,10 +94,13 @@ function getCachedPreviewForWebContents(webContentsId: number, rawUrl: string | 
  * Renders the body of a split cell: the live `<contentview>` when a
  * webContents is bound, otherwise an empty pane-background surface.
  *
- * Sole owner of the bound `<contentview>` element handoff: the
- * `onBound` callback forwards into the active-contentview registry
- * via `cell.bindContentView`. Cell-level state for "the bound
- * element" was retired in the derive-not-sync pass.
+ * Sole owner of the bound `<contentview>` element handoff. `onBound`
+ * publishes the element as soon as the native bind has selected its new
+ * webContents identity; focus routing gates on that bound identity.
+ * `onBoundReady` is only a diagnostic acknowledgement and may be cancelled
+ * by an intervening layout commit, so registry correctness must not depend
+ * on it. Cell-level state for "the bound element" was retired in the
+ * derive-not-sync pass.
  */
 export function BrowserCellContent() {
   const cell = useBrowserCell()
@@ -195,6 +198,7 @@ function ContentViewportPane({
   autoCloseWindowOnEmpty = false,
 }: ContentViewportPaneProps) {
   const boundContentViewRef = React.useRef<ContentViewElement | null>(null)
+  const boundContentViewReadyRef = React.useRef(false)
   const cursorTargetCleanupRef = React.useRef<(() => void) | null>(null)
   const hidePreviewTimeoutRef = React.useRef<number | null>(null)
   const previewImageRef = React.useRef<HTMLImageElement | null>(null)
@@ -296,7 +300,7 @@ function ContentViewportPane({
 
   React.useEffect(() => {
     const element = boundContentViewRef.current
-    if (element) bind(element)
+    if (element && boundContentViewReadyRef.current) bind(element)
     return () => bind(null)
   }, [bind])
 
@@ -328,6 +332,7 @@ function ContentViewportPane({
     clearPendingPreviewHide()
     const latestDebugState = latestDebugStateRef.current
     boundContentViewRef.current = null
+    boundContentViewReadyRef.current = false
     cursorTargetCleanupRef.current?.()
     cursorTargetCleanupRef.current = null
     logBrowserCellDebug('pane-unmount', {
@@ -344,6 +349,13 @@ function ContentViewportPane({
         onBound={(element) => {
           cursorTargetCleanupRef.current?.()
           boundContentViewRef.current = element
+          boundContentViewReadyRef.current = true
+          // bindWebContents has synchronously selected the new native guest by
+          // this callback. Publish the element now so the active-focus runtime
+          // can perform the native ownership handoff. onBoundReady is a
+          // diagnostic promise acknowledgement and is intentionally not the
+          // ownership boundary: React may cancel it during a group/layout
+          // transaction even though the native bind remains valid.
           bind(element)
           cursorTargetCleanupRef.current = registerBrowserHarnessCursorTarget(webContents.id, element)
           logBrowserCellDebug('content-viewport:on-bound', {
@@ -356,6 +368,9 @@ function ContentViewportPane({
           scheduleFallbackPreviewHide()
         }}
         onBoundReady={(element) => {
+          if (boundContentViewRef.current !== element) return
+          boundContentViewReadyRef.current = true
+          bind(element)
           focusBoundTerminalContentView(element)
         }}
         onNativeRetainedPreviewHidden={handleNativeRetainedPreviewHidden}
