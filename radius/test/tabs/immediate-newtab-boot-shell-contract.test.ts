@@ -197,6 +197,7 @@ test('boot shell renders the settled composer replica: model pill, effort indica
   assert.match(bootShell, /presentationSeed\?\.runtime\.intelligenceLabel/)
   assert.match(bootShell, /presentationSeed\?\.profile\.colorHex/)
   assert.match(boot, /readNewtabPresentationSeedFromUrl/)
+  assert.match(boot, /readStagedNewtabPresentationSeed/)
   assert.match(boot, /readCachedNewtabPresentationSeed/)
   assert.match(boot, /stripNewtabPresentationSeedFromUrl/)
   // Geometry mirrors useInputFrameHeightVar so the composer/logo land on the

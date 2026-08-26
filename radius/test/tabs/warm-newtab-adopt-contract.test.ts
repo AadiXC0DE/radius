@@ -83,7 +83,7 @@ test('main warm promotion is exact-ID, single-owner, and has no renderer timeout
   assert.match(handoff, /promoteDetachedWebContents\?\.\(webContentsId/)
   assert.match(handoff, /if \(result\?\.promoted === true\) return true/)
   assert.match(handoff, /WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL/)
-  assert.doesNotMatch(handoff, /setTimeout/)
+  assertNotIncludes(handoff, 'setTimeout')
   assert.doesNotMatch(handoff, /createNativeBlankBrowserTabs/)
   assert.doesNotMatch(source, /warmAdoptRequestId/)
 
@@ -98,9 +98,15 @@ test('main warm promotion is exact-ID, single-owner, and has no renderer timeout
   assert.match(handlers, /webContentsId: payload\?\.ready === true && Number\.isInteger\(payload\?\.webContentsId\)/)
   assert.doesNotMatch(handlers, /ADOPT_RESULT|payload\.outcome/)
   assert.match(handlers, /parseNewtabPresentationSeed\(payload\?\.presentationSeed\)/)
+  assert.match(handlers, /WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL/)
+  assert.match(
+    handlers,
+    /WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL[\s\S]*ready: false,[\s\S]*webContentsId: null,[\s\S]*presentationSeed/,
+  )
+  assert.match(handlers, /event\.returnValue = true/)
   // A reloading/destroyed shell drops its stale readiness.
-  assert.match(handlers, /sender\.once\('destroyed'/)
-  assert.match(handlers, /did-start-navigation/)
+  assert.match(source, /sender\.once\('destroyed'/)
+  assert.match(source, /did-start-navigation/)
 })
 
 // ---------------------------------------------------------------------------
@@ -431,6 +437,8 @@ test('preload exposes the generation-aware warm-surface bridge and env opt-in', 
   const preload = readRepoFile('src/preload/lib/browser-shell.ts')
   assert.match(preload, /warmNewtabSurface: \{/)
   assert.match(preload, /isDisabled: \(\) => isWarmNewtabSurfaceDisabled\(process\.env\)/)
+  assert.match(preload, /stagePresentationSeedSync/)
+  assert.match(preload, /ipcRenderer\.sendSync\([\s\S]*WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL/)
   assert.match(preload, /notifyAvailability/)
   assert.match(preload, /WarmNewtabAvailabilityPayload/)
   assert.match(preload, /onPromotionRejected/)
@@ -438,6 +446,19 @@ test('preload exposes the generation-aware warm-surface bridge and env opt-in', 
   assert.doesNotMatch(preload, /notifyAdoptResult|onAdoptRequest/)
   assert.match(preload, /onBurstStarted/)
   assert.match(preload, /onBurstSettled/)
+
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const optimisticRuntimePatch = sliceBetween(
+    runtime,
+    'const applyOptimisticNewtabRuntimePatch',
+    'const setDefaultChatPermissions',
+  )
+  assertOrder(optimisticRuntimePatch, [
+    'currentNewtabPresentationSeedRef.current = optimisticPresentationSeed',
+    'stagePresentationSeedSync',
+    'staleKeeper.dispose()',
+    'notifyAvailability',
+  ], 'optimistic runtime defaults reach main before stale warm-surface cleanup')
 
   const main = readRepoFile('src/main/index.ts')
   const settle = sliceBetween(

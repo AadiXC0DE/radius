@@ -45,6 +45,63 @@ test('settings preferences store hydrates synchronously from the boot seed', asy
   assert.equal(selection.intelligenceLevel, 'high')
 })
 
+test('a tab creation seed outranks a stale synchronous settings snapshot until the host snapshot arrives', async () => {
+  const {
+    initialNewtabGlobalSnapshotFromSources,
+    shouldApplyLocalSettingsRuntimeSnapshot,
+  } = await import('../../src/renderer/internal-pages/newtab/use-newtab-snapshot.ts')
+  const { settingsPreferencesSnapshotFromPreferences } = await import(
+    '../../src/renderer/features/settings/state/settings-preferences-store.ts'
+  )
+  const { createNewtabPresentationSeed } = await import(
+    '../../src/shared/internal-pages/newtab-presentation-seed.ts'
+  )
+
+  const staleSettings = settingsPreferencesSnapshotFromPreferences({
+    radiusChatDefaults: {
+      model: 'codex-bridge/gpt-5.4',
+      intelligenceLevel: 'high',
+      permissions: 'auto',
+    },
+  })
+  const seededSelection = {
+    ...staleSettings.declaredChatDefaults,
+  }
+  const presentationSeed = createNewtabPresentationSeed({
+    profile: {
+      id: 'profile:permission-race',
+      colorId: 'blue',
+      colorHex: '#0a84ff',
+      offTheRecord: false,
+    },
+    runtime: {
+      selection: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.4',
+        intelligenceLevel: 'high',
+        speed: 'standard',
+        agentExecutionMode: 'project',
+        permissionMode: 'auto-approve',
+        chatMode: 'agent',
+      },
+      modelLabel: 'GPT-5.4',
+      intelligenceLabel: 'High',
+      intelligenceBars: 3,
+      showIntelligence: true,
+    },
+  })
+
+  assert.equal(seededSelection.permissions, 'auto')
+  assert.equal(
+    initialNewtabGlobalSnapshotFromSources(staleSettings, presentationSeed)
+      .defaultRuntimeSelection.permissionMode,
+    'auto-approve',
+  )
+  assert.equal(shouldApplyLocalSettingsRuntimeSnapshot(true, true, false), false)
+  assert.equal(shouldApplyLocalSettingsRuntimeSnapshot(true, false, false), true)
+  assert.equal(shouldApplyLocalSettingsRuntimeSnapshot(true, false, true), false)
+})
+
 test('optimistic permission defaults immediately advance the next-tab seed and reject stale replies', async () => {
   const { settingsPreferencesStore } = await import(
     '../../src/renderer/features/settings/state/settings-preferences-store.ts'

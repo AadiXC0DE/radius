@@ -23,6 +23,7 @@ import { parseChatPageUrl } from '@shared/chat/chat-url'
 import {
   cacheNewtabPresentationSeed,
   readCachedNewtabPresentationSeed,
+  readStagedNewtabPresentationSeed,
   readNewtabPresentationSeedFromUrl,
   stripNewtabPresentationSeedFromUrl,
   type NewtabPresentationSeed,
@@ -83,11 +84,16 @@ try {
 }
 
 const urlPresentationSeed = readNewtabPresentationSeedFromUrl(window.location.href)
-if (urlPresentationSeed) {
-  cacheNewtabPresentationSeed(presentationSeedStorage, urlPresentationSeed)
-}
-const presentationSeed = urlPresentationSeed
+const stagedPresentationSeed = readStagedNewtabPresentationSeed(
+  presentationSeedStorage,
+  { profileId: urlPresentationSeed?.profile.id },
+)
+const presentationSeed = stagedPresentationSeed
+  ?? urlPresentationSeed
   ?? readCachedNewtabPresentationSeed(presentationSeedStorage)
+if (presentationSeed) {
+  cacheNewtabPresentationSeed(presentationSeedStorage, presentationSeed)
+}
 ;(window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed })
   .__radiusNewtabPresentationSeed = presentationSeed ?? undefined
 

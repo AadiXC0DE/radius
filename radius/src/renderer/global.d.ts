@@ -2016,6 +2016,7 @@ declare global {
       getContentViewKeybindingsPreloadPath: () => string
       warmNewtabSurface?: {
         isDisabled?: () => boolean
+        stagePresentationSeedSync?: (presentationSeed: NewtabPresentationSeed) => boolean
         notifyAvailability?: (payload: {
           ready: boolean
           webContentsId?: number
