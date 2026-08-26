@@ -451,6 +451,11 @@ static CGKeyCode KeyCodeForChar(char c) {
   }
 }
 
+static CGKeyCode KeyCodeForName(const char* name) {
+  if (strcmp(name, "tab") == 0) return 48;
+  return KeyCodeForChar(name[0]);
+}
+
 static void PostKey(CGEventSourceRef source, CGKeyCode keyCode, bool down, CGEventFlags flags) {
   CGEventRef event = CGEventCreateKeyboardEvent(source, keyCode, down);
   if (!event) exit(3);
@@ -541,7 +546,7 @@ int main(int argc, char** argv) {
     usleep(50000);
     PostMouse(source, kCGEventLeftMouseUp, point, 1);
   } else if (strcmp(argv[1], "shortcut") == 0 && argc >= 4) {
-    CGKeyCode keyCode = KeyCodeForChar(argv[2][0]);
+    CGKeyCode keyCode = KeyCodeForName(argv[2]);
     if (keyCode == UINT16_MAX) return 6;
     CGEventFlags flags = FlagsForName(argv[3]);
     PostShortcut(source, keyCode, flags);
@@ -1047,6 +1052,30 @@ if (process.platform !== 'darwin') {
         ['open'],
         'an unhandled Cmd+F should open Radius Find in Page exactly once',
       )
+
+      await activateRadius(nativeInput.binaryPath, electronPid)
+      runNativeInput(nativeInput.binaryPath, ['shortcut', 'tab', 'ctrl'])
+      const activeAfterFirstFindTabSwitch = await waitForValue(
+        () => hostClient.evaluate(`(() => {
+          const active = window.__browserShellBenchmark.snapshot().find((entry) => entry.active);
+          return active?.tabId ?? null;
+        })()`),
+        (activeTabId) => Number.isInteger(activeTabId) && activeTabId !== tabId,
+        'first Ctrl+Tab after native Find in Page',
+      )
+      debugContext.activeAfterFirstFindTabSwitch = activeAfterFirstFindTabSwitch
+
+      await activateRadius(nativeInput.binaryPath, electronPid)
+      runNativeInput(nativeInput.binaryPath, ['shortcut', 'tab', 'ctrl'])
+      await waitForValue(
+        () => hostClient.evaluate(`(() => {
+          const active = window.__browserShellBenchmark.snapshot().find((entry) => entry.active);
+          return active?.tabId ?? null;
+        })()`),
+        (activeTabId) => activeTabId === tabId,
+        'second Ctrl+Tab after native Find in Page',
+      )
+
       await hostClient.evaluate(`(() => {
         void window.browserShell.hideFindInPage({ sessionId: 'browser-shell-find' });
         window.__shortcutFindCommandEvents = [];

@@ -631,6 +631,14 @@ bool HideImpl(NSString* sessionId, bool animated = true) {
   BSFindInPageSession* session = FindSessions()[sessionId];
   if (!session) return false;
 
+  // The panel becomes key so its text field can use AppKit's field editor.
+  // Return key-window ownership immediately when closing; otherwise Electron
+  // temporarily reports no focused BrowserWindow during the exit animation.
+  if (session.panel.isKeyWindow && session.sourceWindow &&
+      session.sourceWindow.isVisible && NSApp.isActive) {
+    [session.sourceWindow makeKeyWindow];
+  }
+
   void (^finish)(void) = ^{
     if (session.sourceWindow) {
       [session.sourceWindow removeChildWindow:session.panel];
