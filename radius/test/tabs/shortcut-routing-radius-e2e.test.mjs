@@ -1,4 +1,4 @@
-/* global process */
+/* global process, URL */
 
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
@@ -801,11 +801,11 @@ function isRadiusHostTarget(target, vitePort) {
 }
 
 if (process.platform !== 'darwin') {
-  test('Radius routes native edit shortcuts into tabs and page popups', {
+  test('Radius routes native shortcuts across internal pages, web tabs, and page popups', {
     skip: 'macOS native shortcut regression only',
   }, () => {})
 } else {
-  test('Radius routes native edit shortcuts into tabs and page popups', {
+  test('Radius routes native shortcuts across internal pages, web tabs, and page popups', {
     timeout: 240_000,
   }, async () => {
     const electronPath = discoverElectronPath()
@@ -839,6 +839,66 @@ if (process.platform !== 'darwin') {
         'Radius Electron process',
       )
       debugContext.electronPid = electronPid
+
+      await hostClient.evaluate(`(() => {
+        window.__shortcutFindCommandEvents = [];
+        window.addEventListener('browser-shell:find-command', (event) => {
+          window.__shortcutFindCommandEvents.push(event.detail?.command || null);
+        });
+      })()`)
+      const initialSnapshot = await waitForValue(
+        () => hostClient.evaluate('window.__browserShellBenchmark.snapshot()'),
+        (snapshot) => Array.isArray(snapshot) && snapshot.some((entry) => (
+          entry.active && String(entry.url).startsWith('radius://chat/')
+        )),
+        'active Radius chat page',
+      )
+      const chatTab = initialSnapshot.find((entry) => (
+        entry.active && String(entry.url).startsWith('radius://chat/')
+      ))
+      const chatTabId = chatTab?.tabId
+      assert.equal(typeof chatTabId, 'number', 'Radius should start with an active chat page')
+      debugContext.chatTabId = chatTabId
+      await waitForValue(
+        () => collectGuestDiagnostics(hostClient, chatTabId, `(() => ({
+          readyState: document.readyState,
+          hasApp: Boolean(document.getElementById('app')),
+        }))()`),
+        (state) => state?.readyState === 'complete' && state?.hasApp === true,
+        'Radius chat page',
+      )
+      debugContext.chatPagePoint = await trustedGuestClick(
+        hostClient,
+        chatTabId,
+        '#app',
+        nativeInput.binaryPath,
+        electronPid,
+      )
+      await waitForValue(
+        () => collectGuestDiagnostics(
+          hostClient,
+          chatTabId,
+          '({ documentHasFocus: document.hasFocus() })',
+        ),
+        (state) => state?.documentHasFocus === true,
+        'focused Radius chat page',
+      )
+      await activateRadius(nativeInput.binaryPath, electronPid)
+      runNativeInput(nativeInput.binaryPath, ['shortcut', 'f', 'cmd'])
+      const chatFindCommands = await waitForValue(
+        () => hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
+        (events) => Array.isArray(events) && events.length > 0,
+        'Radius Find in Page fallback for chat Cmd+F',
+      )
+      assert.deepEqual(
+        chatFindCommands,
+        ['open'],
+        'Cmd+F on a Radius chat page should open Radius Find in Page exactly once',
+      )
+      await hostClient.evaluate(`(() => {
+        void window.browserShell.hideFindInPage({ sessionId: 'browser-shell-find' });
+        window.__shortcutFindCommandEvents = [];
+      })()`)
 
       const opened = await hostClient.evaluate(
         `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
@@ -950,12 +1010,6 @@ if (process.platform !== 'darwin') {
       documentState = await readFixtureState(hostClient, tabId)
       assert.equal(documentState.documentValue, 'edited', 'Cmd+Shift+Z should reach a Figma-like document surface')
       assert.equal(documentState.documentRedoCount, 1)
-      await hostClient.evaluate(`(() => {
-        window.__shortcutFindCommandEvents = [];
-        window.addEventListener('browser-shell:find-command', (event) => {
-          window.__shortcutFindCommandEvents.push(event.detail?.command || null);
-        });
-      })()`)
       await sendDocumentShortcut('f')
       await sendDocumentShortcut('f', 'ctrl')
       const mainState = await readFixtureState(hostClient, tabId)

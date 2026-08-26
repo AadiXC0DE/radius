@@ -368,3 +368,17 @@ test('website shortcut fallback listens on both ContentView IPC surfaces', async
   assert.match(contentViewportSource, /webContents\.addEventListener\?\.\('ipc-message', handleIpcMessage\)/)
   assert.match(contentViewportSource, /webContents\.removeEventListener\?\.\('ipc-message', handleIpcMessage\)/)
 })
+
+test('Radius internal pages participate in website shortcut fallback', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const preloadSource = readFileSync(
+    resolve(repoRoot, 'src/preload/contentview-keybindings.ts'),
+    'utf8',
+  )
+
+  assert.doesNotMatch(preloadSource, /location\.protocol === 'radius:'/)
+  assert.match(preloadSource, /location\.protocol === 'chrome:'/)
+  assert.match(preloadSource, /location\.protocol === 'devtools:'/)
+})
