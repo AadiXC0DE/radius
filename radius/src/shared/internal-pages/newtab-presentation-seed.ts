@@ -8,6 +8,9 @@ import type { PiCodexIntelligenceLevel, PiCodexSpeed } from '@shared/pi/codex-ru
 
 export const NEWTAB_PRESENTATION_SEED_QUERY_PARAM = 'radiusPresentationSeed'
 export const NEWTAB_PRESENTATION_SEED_STORAGE_KEY = 'radius:newtab-presentation-seed:v1'
+export const NEWTAB_STAGED_PRESENTATION_SEED_STORAGE_KEY =
+  'radius:newtab-staged-presentation-seed:v1'
+export const NEWTAB_STAGED_PRESENTATION_SEED_MAX_AGE_MS = 5_000
 export const NEWTAB_PRESENTATION_COLOR_QUERY_PARAM = 'radiusColorHex'
 export const NEWTAB_PRESENTATION_PRIVATE_QUERY_PARAM = 'radiusOffTheRecord'
 
@@ -34,6 +37,12 @@ export type NewtabPresentationSeedInput = Omit<NewtabPresentationSeed, 'schemaVe
 export interface NewtabPresentationSeedStorage {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
+  removeItem?(key: string): void
+}
+
+interface StagedNewtabPresentationSeedRecord {
+  stagedAtMs: number
+  seed: NewtabPresentationSeed
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -222,4 +231,88 @@ export function readCachedNewtabPresentationSeed(
   } catch {
     return null
   }
+}
+
+function clearStorageKey(
+  storage: NewtabPresentationSeedStorage,
+  key: string,
+): void {
+  try {
+    if (typeof storage.removeItem === 'function') {
+      storage.removeItem(key)
+    } else {
+      storage.setItem(key, '')
+    }
+  } catch {
+    // Storage can become unavailable in private/locked-down contexts.
+  }
+}
+
+/**
+ * Synchronously stages a just-selected default for the next chat tab. This is
+ * intentionally short-lived: it only bridges the page -> host -> main IPC
+ * window before the canonical persisted setting and host seed catch up.
+ */
+export function stageNewtabPresentationSeed(
+  storage: NewtabPresentationSeedStorage | null | undefined,
+  seed: NewtabPresentationSeed,
+  stagedAtMs = Date.now(),
+): void {
+  if (!storage) return
+  try {
+    const record: StagedNewtabPresentationSeedRecord = { stagedAtMs, seed }
+    storage.setItem(NEWTAB_STAGED_PRESENTATION_SEED_STORAGE_KEY, JSON.stringify(record))
+  } catch {
+    // The ordinary host/main seed path remains the fallback.
+  }
+}
+
+export function readStagedNewtabPresentationSeed(
+  storage: NewtabPresentationSeedStorage | null | undefined,
+  options: {
+    profileId?: string | null
+    nowMs?: number
+    maxAgeMs?: number
+  } = {},
+): NewtabPresentationSeed | null {
+  if (!storage) return null
+  try {
+    const raw = storage.getItem(NEWTAB_STAGED_PRESENTATION_SEED_STORAGE_KEY)
+    if (!raw) return null
+    const record = JSON.parse(raw) as Partial<StagedNewtabPresentationSeedRecord>
+    const stagedAtMs = Number(record.stagedAtMs)
+    const nowMs = options.nowMs ?? Date.now()
+    const maxAgeMs = options.maxAgeMs ?? NEWTAB_STAGED_PRESENTATION_SEED_MAX_AGE_MS
+    const ageMs = nowMs - stagedAtMs
+    const seed = parseNewtabPresentationSeed(record.seed)
+    if (
+      !Number.isFinite(stagedAtMs)
+      || ageMs < 0
+      || ageMs > maxAgeMs
+      || !seed
+      || (options.profileId && seed.profile.id !== options.profileId)
+    ) {
+      clearStorageKey(storage, NEWTAB_STAGED_PRESENTATION_SEED_STORAGE_KEY)
+      return null
+    }
+    return seed
+  } catch {
+    clearStorageKey(storage, NEWTAB_STAGED_PRESENTATION_SEED_STORAGE_KEY)
+    return null
+  }
+}
+
+export function clearStagedNewtabPresentationSeed(
+  storage: NewtabPresentationSeedStorage | null | undefined,
+  expectedGeneration?: string | null,
+): boolean {
+  if (!storage) return false
+  if (expectedGeneration) {
+    const staged = readStagedNewtabPresentationSeed(storage, {
+      maxAgeMs: Number.POSITIVE_INFINITY,
+    })
+    if (!staged || staged.generation !== expectedGeneration) return false
+  }
+  clearStorageKey(storage, NEWTAB_STAGED_PRESENTATION_SEED_STORAGE_KEY)
+  return true
 }

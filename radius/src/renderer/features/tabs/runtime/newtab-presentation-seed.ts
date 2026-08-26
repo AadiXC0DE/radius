@@ -1,4 +1,5 @@
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import {
@@ -65,10 +66,12 @@ export function newtabPresentationSeedWithRuntimePatch(
 export function buildNewtabPresentationSeed(
   profile: BrowserShellProfileRecord,
   settingsPreferences: SettingsPreferencesSnapshot,
+  agentAuthStatuses?: BrowserShellAgentAuthStatuses | null,
 ): NewtabPresentationSeed {
   const profileColor = resolveProfileColor(profile)
   const selection = resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
     agentExecutionMode: 'project',
+    agentAuthStatuses,
   })
 
   return createNewtabPresentationSeed({

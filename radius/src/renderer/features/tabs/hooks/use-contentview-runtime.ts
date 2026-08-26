@@ -4913,6 +4913,15 @@ export function useContentViewRuntime(options: {
       : null
     currentNewtabPresentationSeedRef.current = optimisticPresentationSeed
 
+    // Cmd+T is owned by main and can run before an asynchronous renderer IPC
+    // sent later in this event reaches it. Publish the new seed synchronously
+    // so the immediately following tab cannot be created with stale defaults.
+    if (optimisticPresentationSeed) {
+      window.browserShell.warmNewtabSurface?.stagePresentationSeedSync?.(
+        optimisticPresentationSeed,
+      )
+    }
+
     // A waiting warm surface was prepared from the previous generation.
     // Withdraw it synchronously so native or renderer Cmd+T cannot promote it;
     // React refills the keeper from the optimistic snapshot off the hot path.

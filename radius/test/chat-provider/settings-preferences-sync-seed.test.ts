@@ -45,43 +45,98 @@ test('settings preferences store hydrates synchronously from the boot seed', asy
   assert.equal(selection.intelligenceLevel, 'high')
 })
 
-test('optimistic permission defaults immediately advance the next-tab seed and reject stale replies', async () => {
-  const { settingsPreferencesStore } = await import(
+test('a tab creation seed outranks a stale synchronous settings snapshot until the host snapshot arrives', async () => {
+  const {
+    initialNewtabGlobalSnapshotFromSources,
+    shouldApplyLocalSettingsRuntimeSnapshot,
+  } = await import('../../src/renderer/internal-pages/newtab/use-newtab-snapshot.ts')
+  const { settingsPreferencesSnapshotFromPreferences } = await import(
     '../../src/renderer/features/settings/state/settings-preferences-store.ts'
-  )
-  const { resolveInitialRuntimeSelection } = await import(
-    '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
   )
   const { createNewtabPresentationSeed } = await import(
     '../../src/shared/internal-pages/newtab-presentation-seed.ts'
   )
-  const buildSeed = () => {
-    const selection = resolveInitialRuntimeSelection(
-      settingsPreferencesStore.getSnapshot().declaredChatDefaults,
-      { agentExecutionMode: 'project' },
-    )
-    return createNewtabPresentationSeed({
-      profile: {
-        id: 'profile:test',
-        colorId: 'blue',
-        colorHex: '#0a84ff',
-        offTheRecord: false,
-      },
-      runtime: {
-        selection,
-        modelLabel: selection.model,
-        intelligenceLabel: selection.intelligenceLevel,
-        intelligenceBars: 3,
-        showIntelligence: true,
-      },
-    })
+
+  const staleSettings = settingsPreferencesSnapshotFromPreferences({
+    radiusChatDefaults: {
+      model: 'codex-bridge/gpt-5.4',
+      intelligenceLevel: 'high',
+      permissions: 'auto',
+    },
+  })
+  const seededSelection = {
+    ...staleSettings.declaredChatDefaults,
   }
+  const presentationSeed = createNewtabPresentationSeed({
+    profile: {
+      id: 'profile:permission-race',
+      colorId: 'blue',
+      colorHex: '#0a84ff',
+      offTheRecord: false,
+    },
+    runtime: {
+      selection: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.4',
+        intelligenceLevel: 'high',
+        speed: 'standard',
+        agentExecutionMode: 'project',
+        permissionMode: 'auto-approve',
+        chatMode: 'agent',
+      },
+      modelLabel: 'GPT-5.4',
+      intelligenceLabel: 'High',
+      intelligenceBars: 3,
+      showIntelligence: true,
+    },
+  })
+
+  assert.equal(seededSelection.permissions, 'auto')
+  assert.equal(
+    initialNewtabGlobalSnapshotFromSources(staleSettings, presentationSeed)
+      .defaultRuntimeSelection.permissionMode,
+    'auto-approve',
+  )
+  assert.equal(shouldApplyLocalSettingsRuntimeSnapshot(true, true, false), false)
+  assert.equal(shouldApplyLocalSettingsRuntimeSnapshot(true, false, false), true)
+  assert.equal(shouldApplyLocalSettingsRuntimeSnapshot(true, false, true), false)
+})
+
+test('optimistic permission defaults immediately advance the next-tab seed and reject stale replies', async () => {
+  const { settingsPreferencesStore } = await import(
+    '../../src/renderer/features/settings/state/settings-preferences-store.ts'
+  )
+  const { buildNewtabPresentationSeed } = await import(
+    '../../src/renderer/features/tabs/runtime/newtab-presentation-seed.ts'
+  )
+  const profile = {
+    id: 'profile:test',
+    name: 'Test',
+    avatar: '',
+    partition: 'persist:test',
+    createdAtMs: 1,
+    color: 'blue',
+  }
+  const buildSeed = (agentAuthStatuses?: Parameters<typeof buildNewtabPresentationSeed>[2]) =>
+    buildNewtabPresentationSeed(
+      profile,
+      settingsPreferencesStore.getSnapshot(),
+      agentAuthStatuses,
+    )
   const persistedDefaults = {
     model: 'claude-code/fable-5',
     intelligenceLevel: 'high',
   }
 
   const before = buildSeed()
+  const connectedProviderSeed = buildSeed({
+    'claude-code': { connected: false },
+    'codex-bridge': { connected: true },
+    'cursor': { connected: false },
+  } as never)
+  assert.equal(connectedProviderSeed.runtime.selection.provider, 'codex-bridge')
+  assert.equal(connectedProviderSeed.runtime.selection.model, 'codex-bridge/gpt-5.5')
+  assert.notEqual(connectedProviderSeed.generation, before.generation)
   const firstMutation = settingsPreferencesStore.optimisticallySetDefaultChatPermissions('full')
   const afterFirstPick = settingsPreferencesStore.getSnapshot()
   const firstSeed = buildSeed()

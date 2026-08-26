@@ -73,6 +73,7 @@ test('optimistic new tab permissions survive stale snapshots until the setting m
 test('new tab permission choices persist through the shared Settings default', async () => {
   const [
     newtabSource,
+    internalPageSource,
     hostSource,
     settingsStoreSource,
     preloadSource,
@@ -80,6 +81,7 @@ test('new tab permission choices persist through the shared Settings default', a
     settingsRouterSource,
   ] = await Promise.all([
     readSource('src/renderer/internal-pages/newtab/NewTab.tsx'),
+    readSource('src/renderer/internal-pages/chat/main.tsx'),
     readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
     readSource('src/renderer/features/settings/state/settings-preferences-store.ts'),
     readSource('src/preload/lib/browser-shell.ts'),
@@ -98,6 +100,10 @@ test('new tab permission choices persist through the shared Settings default', a
   assert.match(
     hostSource,
     /applyOptimisticNewtabRuntimePatch[\s\S]*currentNewtabPresentationSeedRef\.current = optimisticPresentationSeed[\s\S]*staleKeeper\.dispose\(\)[\s\S]*ready: false/,
+  )
+  assert.match(
+    internalPageSource,
+    /stageNextTabRuntimeDefaults\(runtimePatch\)[\s\S]*type: 'set-default-chat-permissions'/,
   )
   assert.match(
     hostSource,
@@ -148,7 +154,15 @@ test('new tab effort choices persist through the shared Settings default and war
   assert.match(newtabSource, /sendNewtabSetDefaultChatEffort\(post, effort\)/)
   assert.match(
     internalPageSource,
-    /if \(!resolvedChatId\) \{[\s\S]*type: 'set-default-chat-effort'[\s\S]*effort: runtimePatch\.intelligenceLevel/,
+    /shouldPersistChatRuntimeDefault\(\s*resolvedChatId,\s*isStartSurface,\s*\)/,
+  )
+  assert.match(
+    internalPageSource,
+    /if \(shouldUpdateSharedRuntimeDefaults\) \{[\s\S]*type: 'set-default-chat-effort'[\s\S]*effort: runtimePatch\.intelligenceLevel[\s\S]*if \(!resolvedChatId\) return[\s\S]*type: 'select-runtime'/,
+  )
+  assert.match(
+    internalPageSource,
+    /stageNextTabRuntimeDefaults\(runtimePatch\)[\s\S]*type: 'set-default-chat-effort'/,
   )
   assert.match(commandSource, /post\('newtab:set-default-chat-effort', \{ effort \}\)/)
   assert.match(capabilitiesSource, /"newtab:set-default-chat-effort"/)
@@ -184,7 +198,7 @@ test('start-surface permission choices update defaults while conversation choice
   assert.doesNotMatch(hostSurfaceSource, /handlePermissionModeChange[\s\S]{0,700}setDefaultChatPermissions/)
   assert.match(
     internalPageSource,
-    /if \(!resolvedChatId\) \{[\s\S]*type: 'set-default-chat-permissions'[\s\S]*return[\s\S]*type: 'select-runtime'/,
+    /if \(shouldUpdateSharedRuntimeDefaults\) \{[\s\S]*type: 'set-default-chat-permissions'[\s\S]*if \(!resolvedChatId\) return[\s\S]*type: 'select-runtime'/,
   )
   assert.match(
     commandBridgeSource,

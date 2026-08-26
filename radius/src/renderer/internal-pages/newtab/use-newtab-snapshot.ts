@@ -87,6 +87,32 @@ const NO_PROJECT_ATTACHMENT: NewtabTabSnapshot['projectAttachment'] = {
   projectLabel: null,
 }
 
+export function initialNewtabGlobalSnapshotFromSources(
+  settingsPreferences: SettingsPreferencesSnapshot,
+  presentationSeed?: NewtabPresentationSeed | null,
+): NewtabGlobalSnapshot {
+  const settingsRuntimeSnapshot = runtimeGlobalSnapshotFromSettings(settingsPreferences)
+  return {
+    ...EMPTY_GLOBAL,
+    ...(settingsPreferences.hydrated ? settingsRuntimeSnapshot : {}),
+    // The URL seed is captured by the host at tab creation time. A new
+    // renderer can synchronously read the previous persisted settings while
+    // the user's latest default mutation is still crossing IPC, so the seed
+    // must win until the host pushes its canonical global snapshot.
+    ...(presentationSeed
+      ? { defaultRuntimeSelection: presentationSeed.runtime.selection }
+      : {}),
+  }
+}
+
+export function shouldApplyLocalSettingsRuntimeSnapshot(
+  settingsHydrated: boolean,
+  hasPresentationSeed: boolean,
+  hostGlobalApplied: boolean,
+): boolean {
+  return settingsHydrated && !hasPresentationSeed && !hostGlobalApplied
+}
+
 export function parseProjectAttachmentFromQuery(
   info: ProjectAttachmentSource,
 ): NewtabTabSnapshot['projectAttachment'] {
@@ -113,13 +139,9 @@ export function useNewtabSnapshot(
     () => runtimeGlobalSnapshotFromSettings(settingsPreferences),
     [settingsPreferences],
   )
-  const [global, setGlobalState] = React.useState<NewtabGlobalSnapshot>(() => ({
-    ...EMPTY_GLOBAL,
-    ...(presentationSeed
-      ? { defaultRuntimeSelection: presentationSeed.runtime.selection }
-      : {}),
-    ...(settingsPreferences.hydrated ? settingsRuntimeSnapshot : {}),
-  }))
+  const [global, setGlobalState] = React.useState<NewtabGlobalSnapshot>(() =>
+    initialNewtabGlobalSnapshotFromSources(settingsPreferences, presentationSeed),
+  )
   // True once a real source's values are actually IN `global`. Until then it
   // holds the module-scope fallbacks in EMPTY_GLOBAL, and painting composer
   // identity (default model/effort/permissions) from those shows values the
@@ -133,7 +155,7 @@ export function useNewtabSnapshot(
     () => settingsPreferences.hydrated || Boolean(presentationSeed),
   )
   const [authoritativeSettingsApplied, setAuthoritativeSettingsApplied] = React.useState(
-    () => settingsPreferences.hydrated,
+    () => settingsPreferences.hydrated && !presentationSeed,
   )
   const [hostGlobalApplied, setHostGlobalApplied] = React.useState(false)
   const runtimeDefaultsReady = settingsApplied || hostGlobalApplied
@@ -161,7 +183,14 @@ export function useNewtabSnapshot(
   }, [])
 
   React.useEffect(() => {
-    if (!settingsPreferences.hydrated) return
+    // A seeded tab must not let a stale renderer-local settings read replace
+    // the exact defaults captured by its creator. Once the host snapshot is
+    // installed it remains the authority for subsequent live changes.
+    if (!shouldApplyLocalSettingsRuntimeSnapshot(
+      settingsPreferences.hydrated,
+      Boolean(presentationSeed),
+      hostGlobalApplied,
+    )) return
     setGlobalState((prev) => {
       const next = {
         ...prev,
@@ -172,7 +201,7 @@ export function useNewtabSnapshot(
     })
     setSettingsApplied(true)
     setAuthoritativeSettingsApplied(true)
-  }, [settingsPreferences.hydrated, settingsRuntimeSnapshot])
+  }, [hostGlobalApplied, presentationSeed, settingsPreferences.hydrated, settingsRuntimeSnapshot])
 
   /**
    * TipTap's suggestion plugin captures `slashCommandSuggestion.items`

@@ -24,6 +24,13 @@
 /** Renderer -> main: warm surface availability for the sending window. */
 export const WARM_NEWTAB_AVAILABILITY_CHANNEL = 'browser-shell:warm-newtab:availability'
 
+/**
+ * Renderer -> main (sync): retire any prepared surface and publish the exact
+ * presentation seed that the next native Cmd+T must consume.
+ */
+export const WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL =
+  'browser-shell:warm-newtab:stage-presentation-seed'
+
 /** Main -> shell renderer: native promotion failed; discard this warm record. */
 export const WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL = 'browser-shell:warm-newtab:promotion-rejected'
 
@@ -58,6 +65,10 @@ export interface WarmNewtabAvailabilityPayload {
   ready: boolean
   webContentsId?: number
   presentationSeed?: NewtabPresentationSeed
+}
+
+export interface WarmNewtabStagePresentationSeedPayload {
+  presentationSeed: NewtabPresentationSeed
 }
 
 export interface WarmNewtabPromotionRejectedPayload {

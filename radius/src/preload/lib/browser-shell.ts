@@ -120,11 +120,13 @@ import {
   WARM_NEWTAB_BURST_STARTED_CHANNEL,
   WARM_NEWTAB_BURST_SETTLED_CHANNEL,
   WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL,
+  WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
   type WarmNewtabAvailabilityPayload,
   type WarmNewtabBurstStartedPayload,
   type WarmNewtabBurstSettledPayload,
   type WarmNewtabPromotionRejectedPayload,
+  type WarmNewtabStagePresentationSeedPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL,
@@ -1766,6 +1768,16 @@ export const browserShell = {
   // @shared/tabs/warm-newtab-surface for the protocol.
   warmNewtabSurface: {
     isDisabled: () => isWarmNewtabSurfaceDisabled(process.env),
+    stagePresentationSeedSync: (presentationSeed: NewtabPresentationSeed) => {
+      try {
+        return ipcRenderer.sendSync(
+          WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
+          { presentationSeed } satisfies WarmNewtabStagePresentationSeedPayload,
+        ) === true
+      } catch {
+        return false
+      }
+    },
     notifyAvailability: (payload: WarmNewtabAvailabilityPayload) => {
       ipcRenderer.send(WARM_NEWTAB_AVAILABILITY_CHANNEL, payload)
     },

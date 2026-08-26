@@ -30,9 +30,15 @@ import {
   type NewtabProjectGitRequestMetadata,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import { shouldPersistChatRuntimeDefault } from '@shared/internal-pages/chat-runtime-default-routing'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
-import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
+import {
+  clearStagedNewtabPresentationSeed,
+  readStagedNewtabPresentationSeed,
+  stageNewtabPresentationSeed,
+  type NewtabPresentationSeed,
+} from '@shared/internal-pages/newtab-presentation-seed'
 import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
@@ -76,6 +82,7 @@ import {
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
+import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
   useStaleResumeGate,
   type StaleResumeGate,
@@ -275,6 +282,15 @@ const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const BOOTSTRAP_PRESENTATION_SEED = (
   window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed }
 ).__radiusNewtabPresentationSeed ?? null
+
+function getPresentationSeedStorage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
 const DEFAULT_INTERNAL_CHAT_ACCENT = BOOTSTRAP_PRESENTATION_SEED?.profile.colorHex ?? '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 // Long enough for slow turn starts (model spin-up, permission prompts); a
@@ -1413,6 +1429,26 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const overrideRevision = localRuntimeOverride.revision ?? -1
     return overrideRevision > snapshotRevision ? localRuntimeOverride : snapshotRuntime
   }, [defaultRuntime, localRuntimeOverride, snapshot?.runtime])
+  const stageNextTabRuntimeDefaults = React.useCallback((
+    patch: Partial<BrowserShellRuntimeSelection>,
+  ) => {
+    if (!BOOTSTRAP_PRESENTATION_SEED) return
+    const presentationSeed = newtabPresentationSeedWithRuntimePatch(
+      BOOTSTRAP_PRESENTATION_SEED,
+      { ...runtime, ...patch },
+    )
+    stageNewtabPresentationSeed(getPresentationSeedStorage(), presentationSeed)
+  }, [runtime])
+  React.useEffect(() => {
+    if (!runtimeDefaultsAuthoritative) return
+    const storage = getPresentationSeedStorage()
+    const stagedSeed = readStagedNewtabPresentationSeed(storage, {
+      profileId: BOOTSTRAP_PRESENTATION_SEED?.profile.id,
+    })
+    if (!stagedSeed) return
+    if (!runtimeSelectionValuesEqual(stagedSeed.runtime.selection, defaultRuntime)) return
+    clearStagedNewtabPresentationSeed(storage, stagedSeed.generation)
+  }, [defaultRuntime, runtimeDefaultsAuthoritative])
   React.useEffect(() => {
     const snapshotRuntime = snapshot?.runtime
     if (!snapshotRuntime) return
@@ -1704,6 +1740,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !isStreaming
     && !visibleError
     && !pendingPermissionSurface.pendingPermissionItem
+  )
+  const shouldUpdateSharedRuntimeDefaults = shouldPersistChatRuntimeDefault(
+    resolvedChatId,
+    isStartSurface,
   )
   const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
@@ -2950,19 +2990,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
     }
     applyOptimisticRuntimePatch(runtimePatch, 'intelligence')
-    if (!resolvedChatId) {
+    if (shouldUpdateSharedRuntimeDefaults) {
+      stageNextTabRuntimeDefaults(runtimePatch)
       postChatCommand({
         type: 'set-default-chat-effort',
         effort: runtimePatch.intelligenceLevel,
       })
-      return
     }
+    // A blank start surface can already own a conversation id. Preserve its
+    // current draft selection as well as the shared default for future tabs.
+    if (!resolvedChatId) return
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model, shouldUpdateSharedRuntimeDefaults, stageNextTabRuntimeDefaults])
 
   const handleSpeedChange = React.useCallback((nextSpeed: string) => {
     if (!isPiCodexSpeed(nextSpeed)) return
@@ -2982,19 +3025,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!isBrowserShellPermissionMode(nextPermissionMode)) return
     const runtimePatch = { permissionMode: nextPermissionMode }
     applyOptimisticRuntimePatch(runtimePatch, 'permissions')
-    if (!resolvedChatId) {
+    if (shouldUpdateSharedRuntimeDefaults) {
+      stageNextTabRuntimeDefaults(runtimePatch)
       postChatCommand({
         type: 'set-default-chat-permissions',
         permissionMode: nextPermissionMode,
       })
-      return
     }
+    // Keep a pre-bound blank conversation aligned with the default it changed.
+    if (!resolvedChatId) return
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, shouldUpdateSharedRuntimeDefaults, stageNextTabRuntimeDefaults])
 
   const handleChatModeChange = React.useCallback((nextMode: string) => {
     if (nextMode !== 'agent' && nextMode !== 'plan') return

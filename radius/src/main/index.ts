@@ -656,11 +656,13 @@ import {
   WARM_NEWTAB_BURST_STARTED_CHANNEL,
   WARM_NEWTAB_BURST_SETTLED_CHANNEL,
   WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL,
+  WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
   type WarmNewtabAvailabilityPayload,
   type WarmNewtabBurstStartedPayload,
   type WarmNewtabBurstSettledPayload,
   type WarmNewtabPromotionRejectedPayload,
+  type WarmNewtabStagePresentationSeedPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   OPEN_URL_IN_TAB_EVENT,
@@ -817,6 +819,7 @@ import { scheduleHarnessModelCatalogRefresh } from '@main/features/settings/harn
 import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
+  listRuntimeManagedAgentRuntimeCatalogs,
   onAgentHarnessRegistryChanged,
   respondToRuntimeManagedAgentPermission,
   respondToRuntimeManagedAgentPlan,
@@ -863,7 +866,10 @@ import {
   type NativeNuxWindowData,
 } from '@main/features/settings/native-settings-bridge'
 import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
-import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
+import type {
+  BrowserShellAgentAuthStatus,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
@@ -1817,6 +1823,24 @@ type WarmNewtabRendererState = {
 
 const warmNewtabStateByShellWebContentsId = new Map<number, WarmNewtabRendererState>()
 const warmNewtabCleanupInstalledShellWebContentsIds = new Set<number>()
+
+function ensureWarmNewtabRendererStateCleanup(sender: WebContents): void {
+  if (warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) return
+  warmNewtabCleanupInstalledShellWebContentsIds.add(sender.id)
+  const clear = (): void => {
+    warmNewtabStateByShellWebContentsId.delete(sender.id)
+  }
+  // A destroyed or reloading shell has no keeper listening anymore; a stale
+  // ready state or presentation seed must not survive that renderer.
+  sender.once('destroyed', () => {
+    warmNewtabCleanupInstalledShellWebContentsIds.delete(sender.id)
+    clear()
+  })
+  sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) clear()
+  })
+}
+
 function registerWarmNewtabSurfaceHandlers(): void {
   ipcMain.on(WARM_NEWTAB_AVAILABILITY_CHANNEL, (event, payload: WarmNewtabAvailabilityPayload) => {
     const sender = event.sender
@@ -1831,22 +1855,30 @@ function registerWarmNewtabSurfaceHandlers(): void {
         : null,
       presentationSeed,
     })
-    if (!warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) {
-      warmNewtabCleanupInstalledShellWebContentsIds.add(sender.id)
-      const clear = (): void => {
-        warmNewtabStateByShellWebContentsId.delete(sender.id)
-      }
-      // A destroyed or reloading shell has no keeper listening anymore; a
-      // stale 'ready' would swallow a Cmd+T until the safety timer fires.
-      sender.once('destroyed', () => {
-        warmNewtabCleanupInstalledShellWebContentsIds.delete(sender.id)
-        clear()
-      })
-      sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) clear()
-      })
-    }
+    ensureWarmNewtabRendererStateCleanup(sender)
   })
+
+  ipcMain.on(
+    WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
+    (event, payload: WarmNewtabStagePresentationSeedPayload) => {
+      const presentationSeed = parseNewtabPresentationSeed(payload?.presentationSeed)
+      if (!presentationSeed) {
+        event.returnValue = false
+        return
+      }
+      // This sync, memory-only update closes the narrow race where the user
+      // changes a default and immediately presses Cmd+T before the ordinary
+      // availability IPC reaches main. Retire the old prepared surface at the
+      // same time so it cannot present the previous permission/effort value.
+      warmNewtabStateByShellWebContentsId.set(event.sender.id, {
+        ready: false,
+        webContentsId: null,
+        presentationSeed,
+      })
+      ensureWarmNewtabRendererStateCleanup(event.sender)
+      event.returnValue = true
+    },
+  )
 }
 
 let newTabShortcutBurstSequence = 0
@@ -2384,6 +2416,32 @@ function nativeNuxAgentAuthOptions(): NonNullable<NativeNuxWindowData['agentAuth
   return options
 }
 
+const NATIVE_NUX_HARNESS_AUTH_PROVIDERS = [
+  { agentId: 'cursor', authProvider: 'cursor' },
+  { agentId: 'codex', authProvider: 'codex-bridge' },
+  { agentId: 'claude', authProvider: 'claude-code' },
+] as const satisfies ReadonlyArray<{
+  agentId: NativeNuxHarnessAgentId
+  authProvider: 'cursor' | 'codex-bridge' | 'claude-code'
+}>
+
+function nativeNuxHasExplicitHarnessAuth(status: BrowserShellAgentAuthStatus | undefined): boolean {
+  return status?.connected === true
+    && (status.credentialType === 'oauth' || status.credentialType === 'api-key')
+}
+
+async function nativeNuxAuthenticatedHarnesses(): Promise<NativeNuxHarnessAgentId[]> {
+  try {
+    const statuses = await getAgentAuthStatuses()
+    return NATIVE_NUX_HARNESS_AUTH_PROVIDERS
+      .filter(({ authProvider }) => nativeNuxHasExplicitHarnessAuth(statuses[authProvider]))
+      .map(({ agentId }) => agentId)
+  } catch (error) {
+    console.warn('[browser-shell:nux] failed to resolve authenticated harnesses:', error)
+    return []
+  }
+}
+
 type NativeNuxContentBlockingPrefsPatch = {
   enabled?: boolean
   blockAds?: boolean
@@ -2743,10 +2801,27 @@ function nativeNuxHarnessSetupForProvider(providerId: string): NativeNuxHarnessS
   }
 }
 
+function nativeNuxHarnessAgentIdForProvider(providerId: string): NativeNuxHarnessAgentId | null {
+  const runtimeProvider = nativeNuxHarnessSetupForProvider(providerId)?.provider
+  if (runtimeProvider === 'cursor') return 'cursor'
+  if (runtimeProvider === 'codex-bridge') return 'codex'
+  if (runtimeProvider === 'claude-code') return 'claude'
+  return null
+}
+
 function nativeNuxProviderLabel(providerId: string): string {
   const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
   if (harnessSetup) return harnessSetup.label
   return getPiInferenceProviderDefinition(providerId as PiInferenceProviderId).shortLabel
+}
+
+function nativeNuxDefaultChatModelForProvider(providerId: string): string | null {
+  const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
+  if (!harnessSetup) return null
+  const catalog = listRuntimeManagedAgentRuntimeCatalogs({
+    preferences: getNativeSettingsPreferences(),
+  })[harnessSetup.provider]
+  return catalog?.defaultModel?.trim() || null
 }
 
 function setNativeNuxHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
@@ -2781,14 +2856,20 @@ function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBr
 }
 
 function finishNativeNuxProviderConnection(providerId: string): void {
-  void providerId
-  broadcastSettingsPreferencesUpdated()
+  const defaultChatModel = nativeNuxDefaultChatModelForProvider(providerId)
+  if (defaultChatModel) {
+    setNativeDefaultChatModel(defaultChatModel)
+  } else {
+    broadcastSettingsPreferencesUpdated()
+  }
   resetIdlePiSessions()
   emitAgentAuthChanged()
 
   const bridge = createMacNativeSettingsBridge()
+  const authenticatedHarness = nativeNuxHarnessAgentIdForProvider(providerId)
   const updated = bridge.updateNuxWindow({
     phase: 'privacy',
+    ...(authenticatedHarness ? { authenticatedHarnesses: [authenticatedHarness] } : {}),
     assets: nativeNuxAssets(),
   })
   if (updated) {
@@ -2811,9 +2892,11 @@ async function showNativeNuxProviderConnectionError(
     defaultId: 0,
     cancelId: 0,
   })
+  const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
   bridge.updateNuxWindow({
     phase: 'subscription',
     agentAuthOptions: nativeNuxAgentAuthOptions(),
+    authenticatedHarnesses,
     assets: nativeNuxAssets(),
   })
 }
@@ -3297,9 +3380,11 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         mode: 'nux',
         ...(discovered ? { discovered } : {}),
       })
+      const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
       bridge.updateNuxWindow({
         phase: 'subscription',
         agentAuthOptions: nativeNuxAgentAuthOptions(),
+        authenticatedHarnesses,
         assets: nativeNuxAssets(),
       })
     } finally {

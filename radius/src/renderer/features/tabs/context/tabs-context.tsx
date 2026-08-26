@@ -28,6 +28,7 @@ import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { buildNewtabPresentationSeed } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
+import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-agent-auth-statuses'
 import {
   browserHostTabFromBrowserTab,
   useActiveTabHostSync,
@@ -1463,11 +1464,12 @@ export function TabsContextProvider({
 }) {
   const currentProfile = useCurrentProfile()
   const settingsPreferences = useSettingsPreferencesSnapshot()
+  const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
   const newtabPresentationSeed = React.useMemo(
     () => currentProfile
-      ? buildNewtabPresentationSeed(currentProfile, settingsPreferences)
+      ? buildNewtabPresentationSeed(currentProfile, settingsPreferences, agentAuthStatuses)
       : null,
-    [currentProfile, settingsPreferences],
+    [agentAuthStatuses, currentProfile, settingsPreferences],
   )
   const importedRestoreSnapshot = React.useMemo(
     () => importedTabsSnapshotToTabSessionSnapshot(currentProfile?.pendingImportedTabsSnapshot),
@@ -2187,7 +2189,12 @@ export function TabsContextProvider({
     runtime.activeWebContents,
     activeTabExtras?.projectPath,
   )
-  useNewtabSnapshotBridge(runtime.activeWebContents, activeTabExtras, activeTabGroup?.id ?? null)
+  useNewtabSnapshotBridge(
+    runtime.activeWebContents,
+    activeTabExtras,
+    activeTabGroup?.id ?? null,
+    agentAuthStatuses,
+  )
 
   useTabSwitcher({
     tabs: runtime.browser.tabs,

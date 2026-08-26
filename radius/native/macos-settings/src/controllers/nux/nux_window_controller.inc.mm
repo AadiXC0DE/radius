@@ -485,6 +485,113 @@ static NSRect RadiusNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
 
 @end
 
+@interface RadiusNuxDismissibleScrimView : ModalScrimView
+@property(nonatomic, weak) id dismissalTarget;
+@property(nonatomic, assign) SEL dismissalAction;
+@end
+
+@implementation RadiusNuxDismissibleScrimView
+
+- (void)mouseDown:(NSEvent*)event {
+  (void)event;
+  if (!self.dismissalTarget || !self.dismissalAction) return;
+  [NSApp sendAction:self.dismissalAction to:self.dismissalTarget from:self];
+}
+
+@end
+
+@interface RadiusNuxDestructiveActionButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, assign) BOOL hoveringAction;
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                       target:(id)target
+                       action:(SEL)action;
+@end
+
+@implementation RadiusNuxDestructiveActionButton
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                       target:(id)target
+                       action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.title = title ?: @"";
+    self.target = target;
+    self.action = action;
+    self.bordered = NO;
+    self.focusRingType = NSFocusRingTypeNone;
+    self.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 8.0;
+    [self setButtonType:NSButtonTypeMomentaryChange];
+    [self updateAppearance];
+  }
+  return self;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  self.hoveringAction = YES;
+  [self updateAppearance];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hoveringAction = NO;
+  [self updateAppearance];
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+  [super setHighlighted:highlighted];
+  [self updateAppearance];
+}
+
+- (void)updateAppearance {
+  NSColor* backgroundColor = HexColor(0xFDEBEC);
+  NSColor* titleColor = HexColor(0xC43C47);
+  if (self.highlighted) {
+    backgroundColor = HexColor(0xA92F39);
+    titleColor = NSColor.whiteColor;
+  } else if (self.hoveringAction) {
+    backgroundColor = HexColor(0xC43C47);
+    titleColor = NSColor.whiteColor;
+  }
+
+  self.layer.backgroundColor = backgroundColor.CGColor;
+  self.contentTintColor = titleColor;
+  SettingsApplyButtonTitleColor(self, titleColor);
+}
+
+@end
+
 @interface RadiusNuxNavigationArrowButton : NSButton
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, strong) NSImage* arrowImage;
@@ -1604,6 +1711,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, weak) RadiusNuxNavigationArrowButton* navigationForwardButton;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusNuxSubscriptionOptionButton*>* subscriptionOptionButtons;
 @property(nonatomic, copy) NSString* selectedSubscriptionProvider;
+@property(nonatomic, copy) NSString* pendingSubscriptionProvider;
 @property(nonatomic, copy) NSString* selectedApiKeyProvider;
 @property(nonatomic, copy) NSString* subscriptionDeviceCode;
 @property(nonatomic, copy) NSString* subscriptionDeviceCodeUrl;
@@ -1612,6 +1720,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSButton* subscriptionNextButton;
 @property(nonatomic, strong) ModalScrimView* subscriptionDeviceCodeOverlay;
 @property(nonatomic, strong) FlippedView* subscriptionDeviceCodeModal;
+@property(nonatomic, strong) ModalScrimView* skipSubscriptionOverlay;
+@property(nonatomic, strong) FlippedView* skipSubscriptionModal;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusNuxDefaultBrowserOptionButton*>* privacyOptionButtons;
 @property(nonatomic, copy) NSString* selectedPrivacyChoice;
 @property(nonatomic, strong) NSButton* privacyNextButton;
@@ -1668,6 +1778,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (NSImage*)cachedImageForPath:(NSString*)path;
 - (NSImage*)cachedAccountAssetImage:(NSString*)fileName;
 - (NSDictionary*)agentAuthOptionsDictionary;
+- (BOOL)isSubscriptionProviderAuthenticated:(NSString*)providerId;
+- (BOOL)hasAuthenticatedSubscriptionSelection;
 - (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider;
 - (void)preloadImagePaths:(NSArray<NSString*>*)paths;
 - (void)preloadConfiguredNuxImages;
@@ -1696,6 +1808,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)refreshBottomNavigationState;
 - (BOOL)shouldShowBottomNavigation;
 - (NSButton*)activeForwardActionButton;
+- (BOOL)handleDismissModalKeyEquivalent:(NSEvent*)event;
 - (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event;
 - (void)connectAuthFieldKeyViewLoop;
@@ -1730,6 +1843,10 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)selectSubscriptionProviderId:(NSString*)providerId;
 - (void)updateSubscriptionNextButtonState;
 - (void)skipSubscription:(id)sender;
+- (void)showSkipSubscriptionConfirmation;
+- (void)hideSkipSubscriptionConfirmationAnimated:(BOOL)animated;
+- (void)dismissSkipSubscriptionConfirmation:(id)sender;
+- (void)confirmSkipSubscription:(id)sender;
 - (void)showApiKeyModalForSelectedProvider;
 - (void)hideApiKeyModalAnimated:(BOOL)animated;
 - (void)clearSubscriptionOptionHoverStates;
@@ -1788,6 +1905,21 @@ static BOOL RadiusNuxIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   return event.keyCode == 36 || event.keyCode == 76;
 }
 
+static BOOL RadiusNuxIsPlainEscapeKeyEvent(NSEvent* event) {
+  if (!event || event.type != NSEventTypeKeyDown) return NO;
+  if (event.isARepeat) return NO;
+  if (RadiusNuxKeyEventHasDisallowedNavigationModifiers(event)) return NO;
+  return event.keyCode == 53;
+}
+
+static BOOL RadiusNuxButtonUsesPrimaryReturn(NSButton* button) {
+  NSString* keyEquivalent = button.keyEquivalent ?: @"";
+  return [keyEquivalent isEqualToString:@"\r"]
+    || [keyEquivalent isEqualToString:@"\n"]
+    || [keyEquivalent isEqualToString:@"\003"]
+    || [button.title containsString:@"↩"];
+}
+
 static NSInteger RadiusNuxHorizontalArrowDirectionForKeyEvent(NSEvent* event) {
   if (!event || event.type != NSEventTypeKeyDown) return 0;
   if (event.isARepeat) return 0;
@@ -1827,7 +1959,7 @@ static BOOL RadiusNuxViewTreeIsVisibleForPrimaryReturn(NSView* view, NSWindow* w
 
 static BOOL RadiusNuxButtonIsActionablePrimaryReturnButton(NSButton* button, NSWindow* window) {
   if (!button || !button.enabled || !button.action) return NO;
-  if (![button.title containsString:@"↩"]) return NO;
+  if (!RadiusNuxButtonUsesPrimaryReturn(button)) return NO;
   return RadiusNuxViewTreeIsVisibleForPrimaryReturn(button, window);
 }
 
@@ -1904,7 +2036,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
 
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
-  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+  if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
@@ -1915,7 +2048,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
-  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+  if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
@@ -1926,7 +2060,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)keyDown:(NSEvent*)event {
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
-  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+  if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
@@ -2586,6 +2721,23 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   return [optionsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)optionsValue : @{};
 }
 
+- (BOOL)isSubscriptionProviderAuthenticated:(NSString*)providerId {
+  NSString* normalizedProviderId = providerId ?: @"";
+  if (normalizedProviderId.length == 0) return NO;
+  NSArray* authenticatedHarnesses = NativeArray(DictionaryValue(self.configuration, @"authenticatedHarnesses"));
+  for (id value in authenticatedHarnesses) {
+    if ([value isKindOfClass:NSString.class] && [(NSString*)value isEqualToString:normalizedProviderId]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+- (BOOL)hasAuthenticatedSubscriptionSelection {
+  NSString* selectedProvider = self.selectedSubscriptionProvider ?: @"";
+  return selectedProvider.length > 0 && [self isSubscriptionProviderAuthenticated:selectedProvider];
+}
+
 - (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider {
   NSString* providerId = NativeString(DictionaryValue(provider, @"provider"), @"");
   NSArray* options = NativeArray(DictionaryValue([self agentAuthOptionsDictionary], providerId));
@@ -2623,6 +2775,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   id agentAuthOptionsValue = DictionaryValue(data, @"agentAuthOptions");
   if ([agentAuthOptionsValue isKindOfClass:NSDictionary.class]) {
     merged[@"agentAuthOptions"] = agentAuthOptionsValue;
+  }
+  id authenticatedHarnessesValue = DictionaryValue(data, @"authenticatedHarnesses");
+  if ([authenticatedHarnessesValue isKindOfClass:NSArray.class]) {
+    merged[@"authenticatedHarnesses"] = authenticatedHarnessesValue;
   }
   self.configuration = merged;
   [self registerDisplayFontFromAssets];
@@ -3090,7 +3246,15 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   if (![view isKindOfClass:NSButton.class]) return nil;
   NSButton* button = (NSButton*)view;
-  return [button.title containsString:@"↩"] ? button : nil;
+  return RadiusNuxButtonUsesPrimaryReturn(button) ? button : nil;
+}
+
+- (BOOL)handleDismissModalKeyEquivalent:(NSEvent*)event {
+  if (!RadiusNuxIsPlainEscapeKeyEvent(event)) return NO;
+  if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+  if (!self.skipSubscriptionOverlay || self.skipSubscriptionOverlay.hidden || self.skipSubscriptionOverlay.alphaValue <= 0.01) return NO;
+  [self dismissSkipSubscriptionConfirmation:nil];
+  return YES;
 }
 
 - (NSButton*)activeForwardActionButton {
@@ -3099,7 +3263,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     return self.embeddedImportForwardActionButton ?: [self visiblePrimaryReturnButtonInView:self.embeddedImportContentView];
   }
   if ([phase isEqualToString:@"subscription"]) {
-    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.skipSubscriptionOverlay];
+    if (!modalButton) {
+      modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    }
     return modalButton ?: self.subscriptionNextButton;
   }
   if ([phase isEqualToString:@"privacy"]) {
@@ -3229,7 +3396,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   if ([view isKindOfClass:NSButton.class]) {
     NSButton* button = (NSButton*)view;
-    if (button.enabled && button.action && [button.title containsString:@"↩"]) {
+    if (button.enabled && button.action && RadiusNuxButtonUsesPrimaryReturn(button)) {
       [keyViews addObject:view];
     }
   }
@@ -3305,6 +3472,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     NSButton* importForwardButton = [self activeForwardActionButton];
     if (importForwardButton) return importForwardButton.enabled;
     return self.subscriptionSceneReached && self.embeddedImportContentView == nil;
+  }
+  if ([phase isEqualToString:@"subscription"]) {
+    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.skipSubscriptionOverlay];
+    if (!modalButton) {
+      modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    }
+    return modalButton ? modalButton.enabled : [self hasAuthenticatedSubscriptionSelection];
   }
   NSButton* actionButton = [self activeForwardActionButton];
   if (actionButton) return actionButton.enabled;
@@ -4278,9 +4452,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.subscriptionDeviceCode = code ?: @"";
   self.subscriptionDeviceCodeUrl = url ?: @"";
   self.subscriptionDeviceCodeProvider = provider ?: @"";
-  if (self.subscriptionDeviceCodeProvider.length > 0) {
-    self.selectedSubscriptionProvider = self.subscriptionDeviceCodeProvider;
-  }
 }
 
 - (void)copySubscriptionDeviceCode:(id)sender {
@@ -4457,11 +4628,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)renderSubscriptionScene {
   self.subscriptionSceneReached = YES;
+  [self hideSkipSubscriptionConfirmationAnimated:NO];
   [self.apiKeyOverlay removeFromSuperview];
   self.apiKeyOverlay = nil;
   self.apiKeyModal = nil;
   self.apiKeyField = nil;
   self.apiKeyErrorLabel = nil;
+  self.pendingSubscriptionProvider = @"";
   [self hideSubscriptionDeviceCodeModalAnimated:NO];
 
   FlippedView* scene = [self sceneContainerForPhase:@"subscription"
@@ -4526,9 +4699,22 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     if (providerId.length > 0) [providerIds addObject:providerId];
   }
   NSString* selectedProvider = self.selectedSubscriptionProvider;
-  if (selectedProvider.length > 0 && ![providerIds containsObject:selectedProvider]) {
+  if (
+    selectedProvider.length > 0
+    && (![providerIds containsObject:selectedProvider] || ![self isSubscriptionProviderAuthenticated:selectedProvider])
+  ) {
     self.selectedSubscriptionProvider = @"";
     selectedProvider = @"";
+  }
+  if (selectedProvider.length == 0) {
+    for (NSDictionary<NSString*, NSString*>* provider in providers) {
+      NSString* providerId = provider[@"provider"] ?: @"";
+      if ([self isSubscriptionProviderAuthenticated:providerId]) {
+        self.selectedSubscriptionProvider = providerId;
+        selectedProvider = providerId;
+        break;
+      }
+    }
   }
   self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
 
@@ -4598,7 +4784,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   const CGFloat skipButtonWidth = 76.0;
   NSButton* skipButton = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(skipSubscription:)];
-  skipButton.frame = NSMakeRect(NSMinX(nextButton.frame) - 12.0 - skipButtonWidth, 482.0, skipButtonWidth, 38.0);
+  skipButton.frame = NSMakeRect(34.0, 482.0, skipButtonWidth, 38.0);
   RadiusNuxStyleSecondaryFilledActionButton(skipButton);
   [card addSubview:skipButton];
 
@@ -4611,6 +4797,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)renderPrivacyScene {
+  [self hideSkipSubscriptionConfirmationAnimated:NO];
   [self.apiKeyOverlay removeFromSuperview];
   self.apiKeyOverlay = nil;
   self.apiKeyModal = nil;
@@ -5309,7 +5496,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     return;
   }
   if ([phase isEqualToString:@"subscription"]) {
-    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.skipSubscriptionOverlay];
+    if (!modalButton) {
+      modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    }
     if (modalButton) {
       [modalButton performClick:sender];
       [self refreshBottomNavigationState];
@@ -5649,7 +5839,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)selectSubscriptionProviderId:(NSString*)providerId {
   NSString* normalizedProviderId = providerId ?: @"";
-  if (normalizedProviderId.length > 0 && !self.subscriptionOptionButtons[normalizedProviderId]) {
+  if (
+    normalizedProviderId.length > 0
+    && (!self.subscriptionOptionButtons[normalizedProviderId] || ![self isSubscriptionProviderAuthenticated:normalizedProviderId])
+  ) {
     normalizedProviderId = @"";
   }
 
@@ -5663,8 +5856,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)updateSubscriptionNextButtonState {
   if (!self.subscriptionNextButton) return;
-  NSString* selectedProvider = self.selectedSubscriptionProvider ?: @"";
-  BOOL hasSelection = selectedProvider.length > 0;
+  BOOL hasSelection = [self hasAuthenticatedSubscriptionSelection];
   self.subscriptionNextButton.enabled = hasSelection;
   self.subscriptionNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
   [self refreshBottomNavigationState];
@@ -5675,7 +5867,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([sender respondsToSelector:@selector(identifier)]) {
     provider = [(NSButton*)sender identifier] ?: @"";
   }
-  [self selectSubscriptionProviderId:provider];
+  if (provider.length == 0 || !self.subscriptionOptionButtons[provider]) return;
+  self.pendingSubscriptionProvider = provider;
   [self showAuthMethodModalForSelectedProvider];
 }
 
@@ -5703,6 +5896,134 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)skipSubscription:(id)sender {
   (void)sender;
+  [self showSkipSubscriptionConfirmation];
+}
+
+- (void)showSkipSubscriptionConfirmation {
+  [self.skipSubscriptionOverlay removeFromSuperview];
+
+  NSView* parentView = self.currentSceneContainer ?: self.sceneView;
+  if (!parentView) return;
+  [self clearSubscriptionOptionHoverStates];
+
+  RadiusNuxDismissibleScrimView* overlay = [[RadiusNuxDismissibleScrimView alloc] initWithFrame:parentView.bounds];
+  overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  overlay.wantsLayer = YES;
+  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
+  overlay.alphaValue = 0.0;
+  overlay.dismissalTarget = self;
+  overlay.dismissalAction = @selector(dismissSkipSubscriptionConfirmation:);
+  [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+  self.skipSubscriptionOverlay = overlay;
+
+  const CGFloat modalWidth = 500.0;
+  const CGFloat modalHeight = 220.0;
+  FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
+                                                            floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
+                                                            modalWidth,
+                                                            modalHeight)];
+  modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  modal.wantsLayer = YES;
+  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  modal.layer.cornerRadius = 14.0;
+  modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
+  modal.layer.shadowOpacity = 1.0;
+  modal.layer.shadowRadius = 22.0;
+  modal.layer.shadowOffset = NSMakeSize(0.0, -8.0);
+  modal.alphaValue = 0.0;
+  [overlay addSubview:modal];
+  self.skipSubscriptionModal = modal;
+
+  NSTextField* title = RadiusNuxLabel(@"A provider is required for AI features",
+    NSMakeRect(28.0, 28.0, modalWidth - 56.0, 28.0),
+    RadiusNuxSansFont(21.0, NSFontWeightSemibold),
+    HexColor(0x242629),
+    NSTextAlignmentLeft);
+  title.maximumNumberOfLines = 1;
+  [modal addSubview:title];
+
+  NSString* bodyText = @"Without one, chat and agent features won't work. Setup usually takes less than a minute.";
+  NSTextField* body = [NSTextField wrappingLabelWithString:bodyText];
+  body.frame = NSMakeRect(28.0, 67.0, modalWidth - 56.0, 48.0);
+  body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
+  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  body.lineBreakMode = NSLineBreakByWordWrapping;
+  [modal addSubview:body];
+
+  const CGFloat buttonGap = 12.0;
+  const CGFloat skipButtonWidth = 190.0;
+  const CGFloat chooseProviderButtonWidth = 176.0;
+  const CGFloat buttonGroupWidth = skipButtonWidth + buttonGap + chooseProviderButtonWidth;
+  const CGFloat buttonX = modalWidth - 28.0 - buttonGroupWidth;
+  const CGFloat buttonY = modalHeight - 70.0;
+  RadiusNuxDestructiveActionButton* skipButton = [[RadiusNuxDestructiveActionButton alloc]
+    initWithFrame:NSMakeRect(buttonX, buttonY, skipButtonWidth, 42.0)
+            title:@"Continue without AI"
+           target:self
+           action:@selector(confirmSkipSubscription:)];
+  [modal addSubview:skipButton];
+
+  NSButton* chooseProviderButton = [NSButton buttonWithTitle:@"Choose a provider"
+                                                      target:self
+                                                      action:@selector(dismissSkipSubscriptionConfirmation:)];
+  chooseProviderButton.frame = NSMakeRect(buttonX + skipButtonWidth + buttonGap, buttonY, chooseProviderButtonWidth, 42.0);
+  chooseProviderButton.keyEquivalent = @"\r";
+  chooseProviderButton.keyEquivalentModifierMask = 0;
+  chooseProviderButton.bordered = NO;
+  chooseProviderButton.focusRingType = NSFocusRingTypeNone;
+  chooseProviderButton.font = RadiusNuxSansFont(15.0, NSFontWeightSemibold);
+  chooseProviderButton.wantsLayer = YES;
+  chooseProviderButton.layer.cornerRadius = 8.0;
+  chooseProviderButton.layer.backgroundColor = NSColor.blackColor.CGColor;
+  chooseProviderButton.contentTintColor = NSColor.whiteColor;
+  [modal addSubview:chooseProviderButton];
+
+  [self refreshBottomNavigationState];
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.18;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+      overlay.animator.alphaValue = 1.0;
+      modal.animator.alphaValue = 1.0;
+    }
+    completionHandler:nil];
+}
+
+- (void)hideSkipSubscriptionConfirmationAnimated:(BOOL)animated {
+  ModalScrimView* overlay = self.skipSubscriptionOverlay;
+  if (!overlay) return;
+
+  void (^removeOverlay)(void) = ^{
+    [overlay removeFromSuperview];
+    if (self.skipSubscriptionOverlay == overlay) {
+      self.skipSubscriptionOverlay = nil;
+      self.skipSubscriptionModal = nil;
+      [self refreshBottomNavigationState];
+    }
+  };
+
+  if (!animated) {
+    removeOverlay();
+    return;
+  }
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.14;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+      overlay.animator.alphaValue = 0.0;
+    }
+    completionHandler:removeOverlay];
+}
+
+- (void)dismissSkipSubscriptionConfirmation:(id)sender {
+  (void)sender;
+  [self hideSkipSubscriptionConfirmationAnimated:YES];
+}
+
+- (void)confirmSkipSubscription:(id)sender {
+  (void)sender;
+  [self hideSkipSubscriptionConfirmationAnimated:NO];
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
   [self renderPrivacyScene];
 }
@@ -5817,7 +6138,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)chooseSelectedAgentAccountAuth:(id)sender {
   (void)sender;
-  NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.selectedSubscriptionProvider);
+  NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.pendingSubscriptionProvider);
   if (accountProvider.length == 0) return;
   [self setAgentAccountLoginBusy:YES];
   EmitNuxActionPayload(@{
@@ -5827,7 +6148,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)showAuthMethodModalForSelectedProvider {
-  NSString* agent = self.selectedSubscriptionProvider ?: @"";
+  NSString* agent = self.pendingSubscriptionProvider ?: @"";
   if (agent.length == 0) return;
 
   NSString* apiKeyProvider = RadiusNuxApiKeyProviderForAgent(agent);
@@ -6107,7 +6428,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)cancelApiKeyModal:(id)sender {
   (void)sender;
   if (self.agentAccountLoginBusy) {
-    NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.selectedSubscriptionProvider);
+    NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.pendingSubscriptionProvider);
     [self setAgentAccountLoginBusy:NO];
     if (accountProvider.length > 0) {
       EmitNuxActionPayload(@{
@@ -6117,6 +6438,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }
   }
   [self hideApiKeyModalAnimated:YES];
+  self.pendingSubscriptionProvider = @"";
 }
 
 - (void)submitApiKeyModal:(id)sender {
