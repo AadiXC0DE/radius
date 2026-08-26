@@ -1,6 +1,7 @@
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
+  ChatQuoteAttachment,
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
@@ -86,6 +87,7 @@ export interface NewtabStartChatPayload {
   mentionContexts?: MentionContextDescriptor[]
   htmlContent?: string
   imageAttachments?: ChatAttachment[]
+  quoteAttachments?: ChatQuoteAttachment[]
   /** Stable idempotency key and optimistic-transcript reconciliation id. */
   clientMessageId?: string
   /** Plain-text bubble label before attachment transport notes are appended. */

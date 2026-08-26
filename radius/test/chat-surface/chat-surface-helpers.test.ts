@@ -79,6 +79,23 @@ test('buildUserMessageEntries surfaces htmlContent metadata when present', () =>
   assert.equal(entries[0].text, '<p>hello</p>')
 })
 
+test('buildUserMessageEntries preserves selected-text chips and hides transport context', () => {
+  const entries = buildUserMessageEntries([{
+    id: 'quote-user',
+    role: 'user',
+    parts: [{
+      type: 'text',
+      text: 'What does this mean?\n\n<selected_text_context>\nselected context\n</selected_text_context>',
+    }],
+    metadata: {
+      quoteAttachments: [{ id: 'quote-1', text: 'selected context' }],
+    },
+  }])
+
+  assert.equal(entries[0]?.text, 'What does this mean?')
+  assert.deepEqual(entries[0]?.quoteAttachments, [{ id: 'quote-1', text: 'selected context' }])
+})
+
 test('buildUserMessageEntries surfaces page reference metadata when present', () => {
   const entries = buildUserMessageEntries([
     {

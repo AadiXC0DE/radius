@@ -8,7 +8,7 @@
 import type * as React from 'react'
 
 import type { PageReferenceLike } from '@inspector/chat-ui'
-import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
+import type { ChatAttachment, ChatMessage, ChatQuoteAttachment } from '@inspector/contracts'
 import type {
   AgentEventItem,
   AgentPlanProposal,
@@ -44,6 +44,7 @@ export interface UserMessageEntry {
   sentAt?: number
   attachments?: ChatAttachment[]
   imageAttachments: ChatAttachment[]
+  quoteAttachments?: ChatQuoteAttachment[]
   pageReferences?: PageReferenceLike[]
 }
 
@@ -154,6 +155,32 @@ function getMessageImageAttachments(message: ChatMessage): ChatAttachment[] {
   return getMessageAttachments(message)
 }
 
+function getMessageQuoteAttachments(message: ChatMessage): ChatQuoteAttachment[] {
+  const attachments = message.metadata?.quoteAttachments
+  if (!Array.isArray(attachments)) return []
+  return attachments.flatMap((attachment): ChatQuoteAttachment[] => {
+    if (!attachment || typeof attachment !== 'object') return []
+    const record = attachment as Partial<ChatQuoteAttachment>
+    return typeof record.id === 'string' && typeof record.text === 'string'
+      ? [{ id: record.id, text: record.text }]
+      : []
+  })
+}
+
+function getMessageDisplayText(message: ChatMessage, quotes: readonly ChatQuoteAttachment[]): string {
+  const htmlContent = getMessageHtmlContent(message)
+  if (htmlContent) return htmlContent
+
+  let text = extractTextFromParts(message.parts)
+  for (const quote of quotes) {
+    text = text.replace(
+      `<selected_text_context>\n${quote.text}\n</selected_text_context>`,
+      '',
+    )
+  }
+  return text.trim() || (quotes.length > 0 ? 'Selected text' : '')
+}
+
 function snapshotPageReference(reference: PageReferenceLike): PageReferenceLike {
   return { ...reference }
 }
@@ -231,6 +258,17 @@ function areImageAttachmentsEqual(
   })
 }
 
+function areQuoteAttachmentsEqual(
+  left: readonly ChatQuoteAttachment[],
+  right: readonly ChatQuoteAttachment[],
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return left.every((attachment, index) => (
+    attachment.id === right[index]?.id && attachment.text === right[index]?.text
+  ))
+}
+
 function shouldReuseUserMessageEntry(
   message: ChatMessage,
   previousEntry: UserMessageEntry,
@@ -244,6 +282,7 @@ function shouldReuseUserMessageEntry(
   const modelId = getMessageModelId(message)
   const sentAt = getMessageSentAt(message)
   const attachments = getMessageAttachments(message)
+  const quoteAttachments = getMessageQuoteAttachments(message)
   const pageReferences = getMessagePageReferences(message)
 
   if (
@@ -258,12 +297,13 @@ function shouldReuseUserMessageEntry(
     || previousEntry.modelId !== modelId
     || previousEntry.sentAt !== sentAt
     || !areImageAttachmentsEqual(previousEntry.attachments ?? previousEntry.imageAttachments, attachments)
+    || !areQuoteAttachmentsEqual(previousEntry.quoteAttachments ?? [], quoteAttachments)
     || !arePageReferencesEqual(previousEntry.pageReferences ?? [], pageReferences)
   ) {
     return false
   }
 
-  return previousEntry.text === (htmlContent ?? extractTextFromParts(message.parts))
+  return previousEntry.text === getMessageDisplayText(message, quoteAttachments)
 }
 
 function createUserMessageEntry(
@@ -272,9 +312,10 @@ function createUserMessageEntry(
   turnIndex: number,
   turnId: string | undefined,
 ): UserMessageEntry {
-  const text = extractTextFromParts(message.parts)
   const htmlContent = getMessageHtmlContent(message)
   const attachments = getMessageAttachments(message)
+  const quoteAttachments = getMessageQuoteAttachments(message)
+  const text = getMessageDisplayText(message, quoteAttachments)
 
   return {
     key: message.id,
@@ -290,6 +331,7 @@ function createUserMessageEntry(
     sentAt: getMessageSentAt(message),
     attachments,
     imageAttachments: getMessageImageAttachments(message),
+    quoteAttachments,
     pageReferences: getMessagePageReferences(message).map(snapshotPageReference),
   }
 }

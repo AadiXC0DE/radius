@@ -54,6 +54,40 @@ describe('ChatInput runtime controls', () => {
     vi.restoreAllMocks()
   })
 
+  it('submits a selected-text attachment with an empty editor on Enter', async () => {
+    const onSendWithContent = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value=""
+          onChange={() => {}}
+          attachments={{
+            items: [{
+              id: 'quote-1',
+              kind: 'quote',
+              title: 'selected context',
+              countsForSubmit: true,
+            }],
+          }}
+          editor={{ onSendWithContent }}
+        />,
+      )
+    })
+
+    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat input"]')
+    expect(input).not.toBeNull()
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+
+    expect(onSendWithContent).toHaveBeenCalledWith({ text: '', html: '' })
+  })
+
   it('cycles from Extra High to Max only when the selected model advertises Max', async () => {
     const onIntelligenceChange = vi.fn()
 

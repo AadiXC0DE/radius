@@ -667,6 +667,7 @@ function pendingMessageToEntry(
     modelId: message.modelId,
     sentAt: message.createdAt,
     imageAttachments: message.imageAttachments,
+    quoteAttachments: message.quoteAttachments,
   }
 }
 
@@ -2202,6 +2203,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
+          quoteAttachments: quoteAttachmentsForSend,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2238,6 +2240,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
       })
       return true
@@ -2281,6 +2284,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
+          quoteAttachments: quoteAttachmentsForSend,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2306,6 +2310,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(htmlContent ? { htmlContent } : {}),
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
         ...(options.resubmit ? { resubmit: options.resubmit } : {}),
       })
@@ -2694,6 +2699,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         htmlContent: content.html.trim() ? content.html : undefined,
         createdAt: Date.now(),
         imageAttachments: imageAttachmentMetadata,
+        quoteAttachments: [...quoteAttachments],
         providerId: sendRuntime.provider,
         modelId: sendRuntime.model,
         delivery: 'steer',
@@ -2710,6 +2716,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(content.html.trim() ? { htmlContent: content.html } : {}),
       ...(mentionContexts.length ? { mentionContexts } : {}),
       ...(liveAttachments.length ? { imageAttachments: liveAttachments } : {}),
+      ...(quoteAttachments.length ? { quoteAttachments: [...quoteAttachments] } : {}),
       ...(tabAttachments.length ? { tabAttachments } : {}),
     })
     updateDraft('')
@@ -3277,6 +3284,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
           ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+          quoteAttachments: queued.quoteAttachments,
           ...(tabAttachments.length ? { tabAttachments } : {}),
         })
       },
@@ -3544,6 +3552,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       const submitted = await submitText(payload.combinedMessage, {
         htmlContent: payload.metadata?.htmlContent,
         attachments: resubmitAttachments,
+        quoteAttachments: payload.metadata?.quoteAttachments,
         mentionContexts: payload.body.mentionContexts as MentionContextDescriptor[] | undefined,
         includeComposerAttachments: false,
         clearComposerOnSend: false,

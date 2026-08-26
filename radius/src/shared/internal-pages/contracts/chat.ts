@@ -245,6 +245,7 @@ export type ChatPageCommand =
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
+      quoteAttachments?: BrowserShellChatQuoteAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
       resubmit?: {
         messageIndex: number
@@ -259,6 +260,7 @@ export type ChatPageCommand =
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
+      quoteAttachments?: BrowserShellChatQuoteAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
   | {

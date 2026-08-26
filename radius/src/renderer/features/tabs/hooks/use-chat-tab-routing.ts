@@ -24,6 +24,7 @@ import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/histor
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
+  ChatQuoteAttachment,
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import {
@@ -106,6 +107,7 @@ export interface OpenChatInCurrentTabOptions {
     htmlContent?: string
     mentionContexts?: MentionContextDescriptor[]
     imageAttachments?: ChatAttachment[]
+    quoteAttachments?: ChatQuoteAttachment[]
     tabAttachments?: BrowserTabAttachmentDescriptor[]
   }
 }

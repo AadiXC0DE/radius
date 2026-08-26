@@ -1,4 +1,4 @@
-import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
+import type { ChatAttachment, ChatMessage, ChatQuoteAttachment } from '@inspector/contracts'
 
 export type PendingUserMessage = {
   clientMessageId: string
@@ -6,6 +6,7 @@ export type PendingUserMessage = {
   htmlContent?: string
   createdAt: number
   imageAttachments: ChatAttachment[]
+  quoteAttachments?: ChatQuoteAttachment[]
   providerId?: string
   modelId?: string
   /**
