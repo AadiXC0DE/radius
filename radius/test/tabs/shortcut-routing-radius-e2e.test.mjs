@@ -703,7 +703,10 @@ function shortcutFixtureHtml({ popup }) {
       <h1>${title}</h1>
       <label for="editor">${popup ? 'Password' : 'Editor'}</label>
       <input id="editor" type="${inputType}" value="${inputValue}" autocomplete="off">
-      ${popup ? '' : '<div id="document-surface" tabindex="0">Figma-like document surface</div>'}
+      ${popup ? '' : `
+        <div id="document-surface" tabindex="0">Figma-like document surface</div>
+        <textarea id="figma-text-editor">edited text</textarea>
+      `}
       ${popupButton}
       <pre id="events"></pre>
     </main>
@@ -716,6 +719,8 @@ function shortcutFixtureHtml({ popup }) {
         documentUndoCount: 0,
         documentRedoCount: 0,
         documentValue: 'edited',
+        textUndoCount: 0,
+        textRedoCount: 0,
       };
       const editor = document.getElementById('editor');
       const events = document.getElementById('events');
@@ -746,6 +751,16 @@ function shortcutFixtureHtml({ popup }) {
           } else {
             window.shortcutFixture.documentUndoCount += 1;
             window.shortcutFixture.documentValue = 'original';
+          }
+        }
+        if (document.activeElement?.id === 'figma-text-editor' && event.metaKey && key === 'z') {
+          event.preventDefault();
+          if (event.shiftKey) {
+            window.shortcutFixture.textRedoCount += 1;
+            event.target.value = 'custom redo';
+          } else {
+            window.shortcutFixture.textUndoCount += 1;
+            event.target.value = 'custom undo';
           }
         }
       }, true);
@@ -791,6 +806,9 @@ function fixtureStateScript() {
       pasteWithoutFormattingCount: window.shortcutFixture?.pasteWithoutFormattingCount || 0,
       selectionStart: editor?.selectionStart ?? null,
       selectionEnd: editor?.selectionEnd ?? null,
+      textEditorValue: document.getElementById('figma-text-editor')?.value ?? null,
+      textRedoCount: window.shortcutFixture?.textRedoCount || 0,
+      textUndoCount: window.shortcutFixture?.textUndoCount || 0,
       value: editor?.value ?? null,
     };
   })()`
@@ -1027,6 +1045,53 @@ if (process.platform !== 'darwin') {
       documentState = await readFixtureState(hostClient, tabId)
       assert.equal(documentState.documentValue, 'edited', 'Cmd+Shift+Z should reach a Figma-like document surface')
       assert.equal(documentState.documentRedoCount, 1)
+
+      await trustedGuestClick(
+        hostClient,
+        tabId,
+        '#figma-text-editor',
+        nativeInput.binaryPath,
+        electronPid,
+      )
+      await sendShortcut(
+        hostClient,
+        tabId,
+        'figma-text-editor',
+        nativeInput.binaryPath,
+        electronPid,
+        'z',
+      )
+      let textEditorState = await readFixtureState(hostClient, tabId)
+      assert.equal(
+        textEditorState.textEditorValue,
+        'custom undo',
+        'Cmd+Z should reach a Figma-like custom handler inside editable text',
+      )
+      assert.equal(textEditorState.textUndoCount, 1)
+      await sendShortcut(
+        hostClient,
+        tabId,
+        'figma-text-editor',
+        nativeInput.binaryPath,
+        electronPid,
+        'z',
+        'cmd-shift',
+      )
+      textEditorState = await readFixtureState(hostClient, tabId)
+      assert.equal(
+        textEditorState.textEditorValue,
+        'custom redo',
+        'Cmd+Shift+Z should reach a Figma-like custom handler inside editable text',
+      )
+      assert.equal(textEditorState.textRedoCount, 1)
+
+      await trustedGuestClick(
+        hostClient,
+        tabId,
+        '#document-surface',
+        nativeInput.binaryPath,
+        electronPid,
+      )
       await sendDocumentShortcut('f')
       await sendDocumentShortcut('f', 'ctrl')
       const mainState = await readFixtureState(hostClient, tabId)
