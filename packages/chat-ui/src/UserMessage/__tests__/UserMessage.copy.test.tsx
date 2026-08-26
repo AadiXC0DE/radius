@@ -222,6 +222,27 @@ describe('UserMessage copy button', () => {
     expect(bubble?.textContent).not.toContain('the selected passage')
   })
 
+  it('preserves the full sent selected text in the truncated card tooltip', async () => {
+    const selectedText = 'the complete selected passage should remain available in the tooltip'
+
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="Explain this"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          quoteAttachments={[{ id: 'quote-1', text: selectedText }]}
+        />,
+      )
+    })
+
+    const title = container.querySelector<HTMLElement>('[data-attachment-card-title="true"]')
+    expect(title?.textContent).not.toBe(selectedText)
+    expect(title?.getAttribute('title')).toBe(selectedText)
+  })
+
   it('stacks sent selected text with screenshot attachments', async () => {
     await act(async () => {
       root.render(

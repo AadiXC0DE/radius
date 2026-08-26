@@ -56,7 +56,7 @@ function SentAttachmentCard({ item, className, }) {
                     ? (<span className="h-5 w-5 rounded-[4px] bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
                     : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true"/>;
     return (<>
-      <AttachmentCard title={item.title} subtitle={item.subtitle} subtitleAttribute={item.subtitle} leading={thumbnail} elevation="sent" className={className} preventMessageEdit onActivate={isImage
+      <AttachmentCard title={item.title} titleAttribute={item.titleAttribute} subtitle={item.subtitle} subtitleAttribute={item.subtitle} leading={thumbnail} elevation="sent" className={className} preventMessageEdit onActivate={isImage
             ? (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -170,6 +170,7 @@ export const UserMessage = (props) => {
             id: attachment.id,
             kind: 'quote',
             title: middleTruncateText(attachment.text),
+            titleAttribute: attachment.text,
             subtitle: 'Selected Text',
         })),
         ...pageReferences.map((reference) => ({

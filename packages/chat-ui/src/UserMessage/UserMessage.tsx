@@ -47,6 +47,7 @@ type SentAttachmentPreviewItem = {
   id: string
   src?: string
   title: string
+  titleAttribute?: string
   subtitle: string
 }
 
@@ -117,6 +118,7 @@ function SentAttachmentCard({
     <>
       <AttachmentCard
         title={item.title}
+        titleAttribute={item.titleAttribute}
         subtitle={item.subtitle}
         subtitleAttribute={item.subtitle}
         leading={thumbnail}
@@ -362,6 +364,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
         id: attachment.id,
         kind: 'quote' as const,
         title: middleTruncateText(attachment.text),
+        titleAttribute: attachment.text,
         subtitle: 'Selected Text',
       })),
       ...pageReferences.map((reference) => ({
