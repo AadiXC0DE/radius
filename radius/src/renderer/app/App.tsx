@@ -1028,14 +1028,11 @@ function AppShell() {
 function AppShortcuts({ children }: { children: React.ReactNode }) {
   const { profiles, openProfileWindow, currentProfile } = useProfiles()
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const { toggle: toggleTheme } = useAppearance({
-    forceTheme: privateBrowsing ? 'dark' : undefined,
-  })
+  const { toggle: toggleTheme } = useAppearance()
 
   const handlers = useMemo(() => {
-    const map: Partial<Record<BrowserShortcutId, () => void>> = {
-      'theme.toggle': () => toggleTheme(),
-    }
+    const map: Partial<Record<BrowserShortcutId, () => void>> = {}
+    if (!privateBrowsing) map['theme.toggle'] = () => toggleTheme()
     for (let n = 1; n <= 9; n++) {
       const id = `profiles.switch-${n}` as BrowserShortcutId
       map[id] = () => {
@@ -1045,7 +1042,7 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
       }
     }
     return map
-  }, [openProfileWindow, profiles, toggleTheme])
+  }, [openProfileWindow, privateBrowsing, profiles, toggleTheme])
 
   return (
     <BrowserShortcutsProvider handlers={handlers}>
@@ -1065,10 +1062,19 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
   )
 }
 
+function WindowAppearanceProvider({ children }: { children: React.ReactNode }) {
+  const currentProfile = useCurrentProfile()
+  return (
+    <AppearanceProvider mode={currentProfile?.offTheRecord === true ? 'private' : 'standard'}>
+      {children}
+    </AppearanceProvider>
+  )
+}
+
 export default function App() {
   return (
-    <AppearanceProvider>
-      <ProfilesProvider>
+    <ProfilesProvider>
+      <WindowAppearanceProvider>
         <BrowserShellChatHostProvider>
           <ChatConversationsProvider>
             <ChatPanelProvider>
@@ -1080,7 +1086,7 @@ export default function App() {
             </ChatPanelProvider>
           </ChatConversationsProvider>
         </BrowserShellChatHostProvider>
-      </ProfilesProvider>
-    </AppearanceProvider>
+      </WindowAppearanceProvider>
+    </ProfilesProvider>
   )
 }
