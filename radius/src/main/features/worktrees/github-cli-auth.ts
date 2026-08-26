@@ -71,6 +71,7 @@ export async function resolveGitHubCliRuntime(
   env?: NodeJS.ProcessEnv,
 ): Promise<GitHubCliRuntime | null> {
   const shellEnv = env ? { ...env } : await getShellEnhancedProcessEnv()
+  if (shellEnv.RADIUS_GITHUB_CLI_TEST_MODE === 'missing') return null
   const sanitized = githubCliEnvironment(shellEnv)
   const executablePath = await executableOnPath('gh', sanitized)
   return executablePath ? { env: sanitized, executablePath } : null

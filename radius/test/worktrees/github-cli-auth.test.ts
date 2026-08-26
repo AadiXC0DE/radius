@@ -113,3 +113,16 @@ test('GitHub CLI availability uses the supplied PATH', async () => {
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('GitHub CLI availability can be disabled for the recovery-flow dev command', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'radius-gh-auth-disabled-'))
+  try {
+    createFakeGitHubCli(directory)
+    assert.equal(await resolveGitHubCliRuntime({
+      PATH: directory,
+      RADIUS_GITHUB_CLI_TEST_MODE: 'missing',
+    }), null)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
