@@ -42,7 +42,7 @@ const StreamingAssistantMarkdown = React.memo(
         text={text}
         id={segmentId}
         isStreaming={isStreaming}
-        className="text-(--chat-message-text)"
+        className="text-neutral-900 dark:text-neutral-100"
         components={components}
       />
     )

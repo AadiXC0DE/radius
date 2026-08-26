@@ -5,7 +5,11 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { AppearanceProvider } from '../../src/renderer/shared/hooks/use-appearance.ts'
+import {
+  AppearanceProvider,
+  useAppearance,
+  type EffectiveTheme,
+} from '../../src/renderer/shared/hooks/use-appearance.ts'
 import {
   applyInternalPageAppearance,
   applyInternalPagePrivateState,
@@ -19,7 +23,7 @@ function installGlobal(name: string, value: unknown): void {
   })
 }
 
-test('private appearance remains dark while global appearance changes', async () => {
+test('a private provider makes the authoritative document appearance dark', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'https://radius.test/',
   })
@@ -29,30 +33,30 @@ test('private appearance remains dark while global appearance changes', async ()
   const previousActEnvironment = (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: unknown }
   ).IS_REACT_ACT_ENVIRONMENT
-
-  let settingsListener: ((preferences: Record<string, unknown>) => void) | null = null
-  const globalLight = {
+  const lightAppearance = {
     appearanceSnapshot: {
       preference: 'light',
       resolvedTheme: 'light',
       revision: 1,
     },
   }
+  let settingsListener: ((preferences: Record<string, unknown>) => void) | null = null
+  let consumerTheme: EffectiveTheme | null = null
+
   Object.defineProperty(dom.window, 'browserShell', {
     configurable: true,
     value: {
-      getSettingsPreferencesSync: () => globalLight,
-      getSettingsPreferences: async () => globalLight,
+      getSettingsPreferencesSync: () => lightAppearance,
+      getSettingsPreferences: async () => lightAppearance,
       onSettingsPreferencesUpdated: (listener: (preferences: Record<string, unknown>) => void) => {
         settingsListener = listener
         return () => {
           settingsListener = null
         }
       },
-      updateSettingsPreferences: async () => globalLight,
+      updateSettingsPreferences: async () => lightAppearance,
     },
   })
-
   installGlobal('window', dom.window)
   installGlobal('document', dom.window.document)
   installGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -62,18 +66,32 @@ test('private appearance remains dark while global appearance changes', async ()
   ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true
 
+  function PrivateAppearanceConsumer(): null {
+    consumerTheme = useAppearance().effectiveTheme
+    return null
+  }
+
   const rootElement = dom.window.document.getElementById('root')
   assert.ok(rootElement)
   const root = createRoot(rootElement)
 
   try {
     await act(async () => {
-      root.render(React.createElement(AppearanceProvider, { mode: 'private' }, null))
+      root.render(
+        React.createElement(
+          AppearanceProvider,
+          { mode: 'private' },
+          React.createElement(PrivateAppearanceConsumer),
+        ),
+      )
     })
 
+    // PR #634 left forced dark visible only to a consumer while its provider
+    // committed the global light snapshot to <html>. Private mode must instead
+    // make the provider snapshot and authoritative document state agree.
+    assert.equal(consumerTheme, 'dark')
     assert.equal(dom.window.document.documentElement.dataset.theme, 'dark')
     assert.equal(dom.window.document.documentElement.classList.contains('dark'), true)
-    assert.ok(settingsListener)
 
     await act(async () => {
       settingsListener?.({
@@ -84,15 +102,14 @@ test('private appearance remains dark while global appearance changes', async ()
         },
       })
     })
-
+    assert.equal(consumerTheme, 'dark')
     assert.equal(dom.window.document.documentElement.dataset.theme, 'dark')
     assert.equal(dom.window.document.documentElement.dataset.themePreference, 'system')
     assert.equal(dom.window.document.documentElement.classList.contains('dark'), true)
-
+  } finally {
     await act(async () => {
       root.unmount()
     })
-  } finally {
     if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window
     else installGlobal('window', previousWindow)
     if (previousDocument === undefined) delete (globalThis as { document?: unknown }).document
@@ -113,9 +130,9 @@ test('private appearance remains dark while global appearance changes', async ()
   }
 })
 
-test('private internal pages reject a light host appearance', () => {
+test('a private internal page rejects a later light host snapshot', () => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
-    url: 'radius://chat/',
+    url: 'https://radius.test/',
   })
   const previousWindow = globalThis.window
   const previousDocument = globalThis.document

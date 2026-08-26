@@ -8,7 +8,7 @@ const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdown({ text, segmentId, isStreaming, components, }) {
     if (!text)
         return null;
-    return (<MemoizedMarkdownMessage text={text} id={segmentId} isStreaming={isStreaming} className="text-(--chat-message-text)" components={components}/>);
+    return (<MemoizedMarkdownMessage text={text} id={segmentId} isStreaming={isStreaming} className="text-neutral-900 dark:text-neutral-100" components={components}/>);
 }, (prev, next) => prev.text === next.text
     && prev.segmentId === next.segmentId
     && prev.isStreaming === next.isStreaming

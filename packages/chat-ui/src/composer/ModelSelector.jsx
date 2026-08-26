@@ -760,22 +760,22 @@ export function ModelSelector({ value, options, groups, presentationPolicy, defa
             focusWithoutScrolling(buttonRef.current);
             setOpen((previous) => !previous);
         }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${open
-            ? 'bg-[var(--chat-surface-muted)]'
-            : 'hover:bg-[var(--chat-surface-muted)]'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model" aria-describedby={tooltipId} aria-keyshortcuts={MODEL_SELECTOR_SHORTCUT_ARIA}>
+            ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
+            : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model" aria-describedby={tooltipId} aria-keyshortcuts={MODEL_SELECTOR_SHORTCUT_ARIA}>
         {combinedSettingsMenu ? (<>
-            {fastSpeedEnabled && !compact ? (<Zap className="size-3.5 flex-shrink-0 fill-current text-[var(--chat-toolbar-icon)]"/>) : null}
+            {fastSpeedEnabled && !compact ? (<Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>) : null}
             <span className="flex min-w-0 items-baseline gap-1 truncate">
-              <span className="selected-model-label truncate text-[var(--chat-input-text)]">
+              <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
                 {selectedModelLabel}
               </span>
-              {selectedIntelligence && !compact ? (<span className="selected-intelligence-label shrink-0 text-[var(--chat-toolbar-icon)]">
+              {selectedIntelligence && !compact ? (<span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
                   {selectedIntelligence.label}
                 </span>) : null}
             </span>
-          </>) : (<span className="truncate text-[var(--chat-input-text)]">
+          </>) : (<span className="truncate text-neutral-800 dark:text-neutral-100">
             {compact ? selectedModelLabel : selected?.label ?? value}
           </span>)}
-        <ChevronDown className="size-3 flex-shrink-0 text-[var(--chat-toolbar-icon)]"/>
+        <ChevronDown className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>
       </button>
       <ModelSelectorButtonTooltip id={tooltipId}/>
 

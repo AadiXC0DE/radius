@@ -102,7 +102,7 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /<div\s+ref=\{inputFrameRef\}\s+data-chat-input-frame=""\s+className=\{inputFrameClassName\}\s+style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/s,
+    /<div\s+ref=\{inputFrameRef\}\s+data-chat-input-frame=""\s+className=\{inputFrameClassName\}\s+style=\{inputFrameStyle\}/s,
     'fullscreen input frame should keep the data hook and move above the bottom dock',
   )
   assert.match(
@@ -164,17 +164,17 @@ test('fullscreen composer backing fades in above the card and covers through the
 
   assert.match(
     cssSource,
-    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% - 2rem\);[^}]*max-width:\s*48rem;[^}]*var\(--chat-canvas, #fffefe\) 16px,[^}]*var\(--chat-canvas, #fffefe\) 100%/s,
-    'fullscreen frame backing should fade into the active semantic canvas through the footer',
+    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% - 2rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
+    'fullscreen frame backing should fade in across the top gap and remain opaque through the footer',
   )
-  assert.doesNotMatch(
+  assert.match(
     cssSource,
-    /\[data-chat-input-frame\]::before[\s\S]{0,500}#000000/,
-    'fullscreen frame backing must not paint a hardcoded black mat over a private canvas',
+    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before,[\s\S]*:root\[data-theme='dark'\] \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*linear-gradient\(to bottom, transparent 0, #000000 16px, #000000 100%\);/s,
+    'fullscreen frame backing should match the dark page canvas',
   )
 })
 
-test('fullscreen chat uses the semantic canvas with the lighter composer surface', async () => {
+test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
   const [shellSource, helpersSource, cssSource] = await Promise.all([
     readFile(chatPageShellPath, 'utf8'),
     readFile(chatSurfaceHelpersPath, 'utf8'),
@@ -183,8 +183,8 @@ test('fullscreen chat uses the semantic canvas with the lighter composer surface
 
   assert.match(
     shellSource,
-    /className=\{`relative h-full w-full overflow-hidden bg-\[var\(--chat-canvas\)\]/,
-    'ChatPageShell should use the resolved standard or private canvas token',
+    /className=\{`relative h-full w-full overflow-hidden bg-\[#fffefe\] dark:bg-\[#000000\]/,
+    'ChatPageShell should use a black dark-mode canvas',
   )
   assert.match(
     helpersSource,
@@ -219,7 +219,7 @@ test('chat surface fullscreen bottom dock bumps input and transcript instead of 
   )
   assert.match(
     source,
-    /style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/,
+    /const inputFrameStyle:[\s\S]*?isFullscreen[\s\S]*?bottom: activeBottomDockHeight,[\s\S]*?transition: bottomDockResizing \? 'none' : undefined/,
     'composer frame should move up by the terminal dock height',
   )
   assert.match(
@@ -322,7 +322,7 @@ test('project diff drawer is a shared browser-cell right dock', async () => {
   )
   assert.match(
     splitCellSource,
-    /const tabExtras = tabExtrasById\[leaf\.tabId\][\s\S]*projectPath=\{attachedProjectPath\}/,
+    /const tabExtras = React\.useSyncExternalStore\([\s\S]*browserShellTabExtrasStore\.getExtras\(leaf\.tabId\)[\s\S]*projectPath=\{attachedProjectPath\}/,
     'diff dock project context should come from the attached tab extras',
   )
   assert.match(
@@ -509,7 +509,7 @@ test('fullscreen chat branch shortcut copies the branch and bumps the toast', as
   )
   assert.match(
     branchSource,
-    /window\.browserShell\.projectGit\.status\(\{ projectPath \}\)/,
+    /projectGitClient\.status\(\{ projectPath \}\)/,
     'copy branch should refresh status when the current branch has not loaded yet',
   )
   assert.match(

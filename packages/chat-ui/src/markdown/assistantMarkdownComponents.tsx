@@ -30,7 +30,7 @@ function formatCodeBytes(bytes: number): string {
 
 const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console'])
 const BLOCK_COPY_BUTTON_CLASS =
-  'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-(--browser-chrome-icon) opacity-0 transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text) focus-visible:opacity-100 focus-visible:outline-none'
+  'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100'
 
 export interface AssistantMarkdownFileLink {
   filePath: string
@@ -132,12 +132,12 @@ function SharedCodeBlock({
   const displayCode = expanded ? code : capped.text
 
   return (
-    <div className="group/code relative my-2 overflow-hidden rounded-[14px] bg-(--chat-surface-elevated) px-3 pb-4 pt-2 text-(--browser-chrome-icon)">
+    <div className="group/code relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">{displayName || language || 'Code'}</span>
           {badge ? (
-            <span className="shrink-0 text-[11px] leading-4 text-(--browser-chrome-icon)">
+            <span className="shrink-0 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
               {badge}
             </span>
           ) : null}
@@ -146,7 +146,7 @@ function SharedCodeBlock({
           {capped.truncated ? (
             <button
               type="button"
-              className="shrink-0 cursor-pointer rounded px-1 text-[11px] leading-4 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text)"
+              className="shrink-0 cursor-pointer rounded px-1 text-[11px] leading-4 text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100"
               onClick={(event) => {
                 event.stopPropagation()
                 setExpanded((value) => !value)
@@ -193,7 +193,7 @@ function ShellMarkdownBlock({ code }: { code: string }) {
   const shellCopy = useBlockCopy(copyText)
 
   return (
-    <div className="group/shell relative my-2 overflow-hidden rounded-[14px] bg-(--chat-surface-elevated) px-3 pb-4 pt-2 text-(--browser-chrome-icon)">
+    <div className="group/shell relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <span>Shell</span>
         <button
@@ -205,7 +205,7 @@ function ShellMarkdownBlock({ code }: { code: string }) {
           {shellCopy.copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
         </button>
       </div>
-      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-(--chat-message-text)">{shellText}</pre>
+      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
     </div>
   )
 }
@@ -282,8 +282,8 @@ export function createAssistantMarkdownComponents(options?: {
       const { className, children, ...rest } = props || {}
       const isInline = !className || !className.includes('language-')
       const baseClassName = isInline
-        ? 'rounded bg-(--chat-surface-muted) px-1 py-0.5 font-mono text-[0.9em]'
-        : 'block overflow-x-auto rounded bg-(--chat-surface-muted) p-3 font-mono text-[0.9em]'
+        ? 'rounded bg-neutral-100 px-1 py-0.5 font-mono text-[0.9em] dark:bg-neutral-800/60'
+        : 'block overflow-x-auto rounded bg-neutral-200 p-3 font-mono text-[0.9em] dark:bg-neutral-800/60'
       const combinedClassName = [className, baseClassName].filter(Boolean).join(' ')
 
       if (isInline && options?.inlineCodeRenderer) {
@@ -370,13 +370,13 @@ export function createAssistantMarkdownComponents(options?: {
     blockquote(props: any) {
       return (
         <blockquote
-          className="my-2 border-l-4 border-(--chat-surface-border) pl-4 italic text-(--browser-chrome-icon)"
+          className="my-2 border-l-4 border-neutral-300 pl-4 italic text-neutral-700 dark:border-neutral-700 dark:text-neutral-300"
           {...props}
         />
       )
     },
     hr(props: any) {
-      return <hr className="my-4 border-(--chat-surface-border)" {...props} />
+      return <hr className="my-4 border-neutral-300 dark:border-neutral-700" {...props} />
     },
     img(props: any) {
       const { src, alt, ...rest } = props
@@ -395,7 +395,7 @@ export function createAssistantMarkdownComponents(options?: {
     },
     table(props: any) {
       return (
-        <div className="my-4 overflow-hidden rounded-md border-[0.5px] border-(--chat-surface-border)">
+        <div className="my-4 overflow-hidden rounded-md border-[0.5px] border-neutral-300 dark:border-neutral-700">
           <div className="overflow-x-auto">
             <table className="min-w-full border-separate border-spacing-0" {...props} />
           </div>
@@ -403,7 +403,7 @@ export function createAssistantMarkdownComponents(options?: {
       )
     },
     thead(props: any) {
-      return <thead className="bg-(--chat-surface-muted)" {...props} />
+      return <thead className="bg-neutral-100 dark:bg-neutral-800" {...props} />
     },
     tbody(props: any) {
       return <tbody className="[&_tr:last-child_td]:border-b-0" {...props} />
@@ -414,7 +414,7 @@ export function createAssistantMarkdownComponents(options?: {
     th(props: any) {
       return (
         <th
-          className="border-b-[0.5px] border-r-[0.5px] border-(--chat-surface-border) px-4 py-2 text-left font-semibold first:border-l-0 last:border-r-0"
+          className="border-b-[0.5px] border-r-[0.5px] border-neutral-300 px-4 py-2 text-left font-semibold first:border-l-0 last:border-r-0 dark:border-neutral-700"
           {...props}
         />
       )
@@ -422,7 +422,7 @@ export function createAssistantMarkdownComponents(options?: {
     td(props: any) {
       return (
         <td
-          className="border-b-[0.5px] border-r-[0.5px] border-(--chat-surface-border) px-4 py-2 first:border-l-0 last:border-r-0"
+          className="border-b-[0.5px] border-r-[0.5px] border-neutral-300 px-4 py-2 first:border-l-0 last:border-r-0 dark:border-neutral-700"
           {...props}
         />
       )

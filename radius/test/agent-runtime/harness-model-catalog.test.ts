@@ -30,6 +30,7 @@ import {
   clampCodexBridgeIntelligenceLevelForRuntimeModel,
   codexReasoningEffortFromIntelligenceLevel,
   intelligenceOptionsForCodexBridgeRuntimeModel,
+  supportsCodexBridgePrioritySpeedForRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 
 const noopDependencies: CodexRuntimeExtensionDependencies = {
@@ -57,27 +58,52 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.equal(catalog?.defaultModel, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
   assert.deepEqual(catalog?.composerControls, { intelligence: true, speed: true })
   assert.deepEqual(catalog?.models.map((model) => model.id), [
-    'codex-bridge/gpt-5.5',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
-    'codex-bridge/gpt-5.4',
     'codex-bridge/gpt-5.6-luna',
+    'codex-bridge/gpt-5.5',
+    'codex-bridge/gpt-5.4',
     'codex-bridge/gpt-5.4-mini',
     'codex-bridge/gpt-5.3-codex',
     'codex-bridge/gpt-5.2',
   ])
   assert.equal(catalog?.models[0]?.rank, 'Default')
+  assert.equal(catalog?.models[0]?.providerDefault, true)
   assert.equal(catalog?.models.some((model) => model.label === 'Use config.toml model'), false)
   assert.ok(catalog?.models.every((model) => model.credentialSource === CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE))
-  assert.deepEqual(catalog?.models[1]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+  assert.ok(catalog?.models.every((model) => model.supportedThinkingLevels?.includes('off')))
+  assert.ok(catalog?.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
+  assert.deepEqual(catalog?.models[0]?.supportedThinkingLevels, ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
   assert.deepEqual(agentHarnessModelPresentationPolicy(CODEX_BRIDGE_PROVIDER_ID), {
     maxPrimaryModels: 3,
     primaryCanonicalModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
   })
-  assert.deepEqual(catalog?.models.slice(1, 3).map((model) => model.canonicalModelId), [
+  assert.deepEqual(catalog?.models.slice(0, 3).map((model) => model.canonicalModelId), [
     'gpt-5.6-sol',
     'gpt-5.6-terra',
+    'gpt-5.6-luna',
   ])
+})
+
+test('Codex fast mode follows the supported model catalog', () => {
+  for (const modelId of [
+    'codex-bridge/gpt-5.6-sol',
+    'codex-bridge/gpt-5.6-terra',
+    'codex-bridge/gpt-5.6-luna',
+    'codex-bridge/gpt-5.5',
+    'codex-bridge/gpt-5.4',
+  ]) {
+    assert.equal(supportsCodexBridgePrioritySpeedForRuntimeModel(modelId), true, modelId)
+  }
+
+  assert.equal(
+    supportsCodexBridgePrioritySpeedForRuntimeModel('codex-bridge/gpt-5.4-mini'),
+    false,
+  )
+  assert.equal(
+    supportsCodexBridgePrioritySpeedForRuntimeModel('codex-bridge/gpt-5.3-codex-spark'),
+    false,
+  )
 })
 
 test('Codex harness model catalog follows the active CLI or API-key setup lane', async () => {
@@ -94,11 +120,11 @@ test('Codex harness model catalog follows the active CLI or API-key setup lane',
     agentHarnessActiveSetupLanes: { codex: 'codex-api-key' },
   })
   assert.deepEqual(apiKeyCatalog.models.map((model) => model.id), [
-    'codex-bridge/gpt-5.5',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
-    'codex-bridge/gpt-5.4',
     'codex-bridge/gpt-5.6-luna',
+    'codex-bridge/gpt-5.5',
+    'codex-bridge/gpt-5.4',
     'codex-bridge/gpt-5.4-mini',
     'codex-bridge/gpt-5.3-codex',
     'codex-bridge/gpt-5.2',

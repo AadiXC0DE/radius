@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { fetchCodexBridgeModelCatalog } from '../../src/main/lib/codex/model-catalog.ts'
+import { AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION } from '../../src/shared/agent-runtime/harness-model-catalog.ts'
 import { createCodexBridgeModelCatalog } from '../../src/shared/codex/codex-bridge-model-catalog.ts'
 import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
@@ -103,7 +104,7 @@ test('Codex model discovery paginates and returns the actual API-key lane models
     assert.equal(clientEnv?.AZURE_RADIUS_KEY, 'encrypted-secret')
     assert.equal(clientEnv?.OPENAI_API_KEY, undefined)
     assert.equal(catalog.credentialSource, CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE)
-    assert.equal(catalog.schemaVersion, 2)
+    assert.equal(catalog.schemaVersion, AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION)
     assert.match(catalog.cacheFingerprint ?? '', /^[a-f0-9]{24}$/)
     assert.equal(catalog.defaultModel, 'codex-bridge/gpt-5.6-sol')
     assert.equal(catalog.nativeConfigDefaultModel, 'codex-bridge/gpt-5.6-sol')
@@ -206,11 +207,11 @@ test('Codex API-key discovery failures leave the source-specific static catalog 
   })
   assert.equal(fallback.defaultModel, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
   assert.deepEqual(fallback.models.map((model) => model.id), [
-    'codex-bridge/gpt-5.5',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
-    'codex-bridge/gpt-5.4',
     'codex-bridge/gpt-5.6-luna',
+    'codex-bridge/gpt-5.5',
+    'codex-bridge/gpt-5.4',
     'codex-bridge/gpt-5.4-mini',
     'codex-bridge/gpt-5.3-codex',
     'codex-bridge/gpt-5.2',

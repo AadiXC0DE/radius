@@ -31,7 +31,6 @@ test('appearance preference resolves system, explicit themes, and shortcut toggl
   assert.equal(resolveEffectiveTheme('system', false), 'light')
   assert.equal(resolveEffectiveTheme('dark', false), 'dark')
   assert.equal(resolveEffectiveTheme('light', true), 'light')
-
   const globalLight = {
     preference: 'light' as const,
     resolvedTheme: 'light' as const,
@@ -42,16 +41,6 @@ test('appearance preference resolves system, explicit themes, and shortcut toggl
     ...globalLight,
     resolvedTheme: 'dark',
   })
-  assert.equal(resolveAppearanceSnapshotForMode({
-    preference: 'system',
-    resolvedTheme: 'light',
-    revision: 2,
-  }, 'private').resolvedTheme, 'dark')
-  assert.equal(resolveAppearanceSnapshotForMode({
-    preference: 'dark',
-    resolvedTheme: 'dark',
-    revision: 3,
-  }, 'private').resolvedTheme, 'dark')
 
   assert.equal(nextThemePreferenceForToggle('dark'), 'light')
   assert.equal(nextThemePreferenceForToggle('light'), 'dark')
@@ -133,13 +122,13 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(app, /ActivePageTintFrameSync enabled=\{!isStandaloneWindow && !isSidebar && !privateBrowsing\}/)
   assert.match(app, /const \{ profiles, openProfileWindow, currentProfile \} = useProfiles\(\)/)
   assert.match(app, /mode=\{currentProfile\?\.offTheRecord === true \? 'private' : 'standard'\}/)
-  assert.match(app, /if \(!privateBrowsing\) map\['theme\.toggle'\]/)
   assert.doesNotMatch(app, /forceTheme/)
   assert.match(profilesContext, /getCurrentProfileSync\(\)\?\.profile/)
   assert.match(profileActions, /window\.browserShell\.profiles\.getCurrentProfileSync\(\)/)
   assert.match(profilePreload, /ipcRenderer\.sendSync\(PROFILE_CURRENT_SYNC_CHANNEL\)/)
   assert.match(profileIpc, /ipcMain\.on\(PROFILE_CURRENT_SYNC_CHANNEL/)
-  assert.match(profileIpc, /event\.returnValue = currentProfileContext\(event\.sender\)/)
+  assert.match(main, /getNativeAppearanceForWindow\(window\) === 'dark'/)
+  assert.match(styles, /@custom-variant dark \(&:where\(\.dark, \.dark \*\)\);/)
 
   assert.match(main, /initializeAppearanceController\(\)/)
   assert.match(main, /onAppearanceSnapshotChanged/)
@@ -395,9 +384,6 @@ test('internal pages receive theme and private profile state', () => {
   const appearanceRegistry = source('src/renderer/shared/appearance/internal-page-appearance-registry.ts')
   const profileBridge = source('src/renderer/features/tabs/hooks/use-profile-color-bridge.ts')
   const theme = source('src/renderer/lib/internal-pages/theme.ts')
-  const boot = source('src/renderer/internal-pages/chat/boot.ts')
-  const bootShell = source('src/renderer/internal-pages/chat/boot-shell.ts')
-  const chatPageShell = source('../packages/chat-ui/src/shells/ChatPageShell.tsx')
   const chatPage = source('src/renderer/internal-pages/chat/main.tsx')
   const newtabAccent = source('src/renderer/internal-pages/newtab/use-newtab-accent-sync.ts')
   const haloColor = source('src/renderer/internal-pages/newtab/helpers/halo-color.ts')
@@ -425,12 +411,6 @@ test('internal pages receive theme and private profile state', () => {
   assert.match(theme, /persistInternalPageAppearance/)
   assert.match(theme, /radius:internal-page:appearance:v1/)
   assert.match(theme, /dataset\.privateBrowsing/)
-  assert.match(boot, /applyInternalPagePrivateState\(presentationSeed\?\.profile\.offTheRecord === true\)/)
-  assert.match(bootShell, /bg-\[var\(--chat-canvas\)\]/)
-  assert.doesNotMatch(bootShell, /\bdark:/)
-  assert.match(chatPageShell, /bg-\[var\(--chat-canvas\)\]/)
-  assert.match(chatPageShell, /chat-page-glow--primary/)
-  assert.doesNotMatch(chatPageShell, /\bdark:/)
   assert.match(chatPage, /profiles:updated/)
   assert.match(chatPage, /applyInternalPagePrivateState/)
   assert.match(chatPage, /persistInternalPageAppearance\(\{ colorHex \}\)/)
