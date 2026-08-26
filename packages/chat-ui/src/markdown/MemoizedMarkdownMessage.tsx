@@ -57,7 +57,7 @@ export const MemoizedMarkdownMessage = React.memo(
             ? 'text-sm leading-relaxed text-(--chat-message-text)'
             : variant === 'compact'
               ? 'text-xs leading-relaxed text-neutral-800 dark:text-neutral-200'
-              : 'text-sm leading-relaxed text-(--chat-message-text)',
+              : 'text-sm leading-relaxed text-neutral-900 dark:text-neutral-100',
           className,
         )}
       >

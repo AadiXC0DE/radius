@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, type WebContents } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 
 import type {
   BrowserShellProfileRecord,
@@ -33,7 +33,6 @@ import {
   PROFILE_CREATE_CHANNEL,
   PROFILE_CONSUME_IMPORTED_TABS_CHANNEL,
   PROFILE_CURRENT_CHANNEL,
-  PROFILE_CURRENT_SYNC_CHANNEL,
   PROFILE_IMPORT_BROWSER_CHANNEL,
   PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL,
   PROFILE_IMPORT_BROWSER_RUN_CHANNEL,
@@ -54,15 +53,6 @@ type RegisterProfileIpcDeps = {
 }
 
 export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
-  const currentProfileContext = (sender: WebContents): CurrentProfileContext => {
-    const window = BrowserWindow.fromWebContents(sender)
-    const profileId = window ? getProfileWindowManager().getWindowProfileId(window.id) : null
-    const profile = profileId
-      ? getProfileRegistry().getProfile(profileId) ?? getPrivateBrowsingProfile(profileId)
-      : null
-    return { profile: deps.decorateProfile?.(profile) ?? profile }
-  }
-
   ipcMain.handle(PROFILE_LIST_CHANNEL, (): BrowserShellProfileRecord[] => {
     return getProfileRegistry()
       .listProfiles()
@@ -70,11 +60,12 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
   })
 
   ipcMain.handle(PROFILE_CURRENT_CHANNEL, (event): CurrentProfileContext => {
-    return currentProfileContext(event.sender)
-  })
-
-  ipcMain.on(PROFILE_CURRENT_SYNC_CHANNEL, (event) => {
-    event.returnValue = currentProfileContext(event.sender)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const profileId = window ? getProfileWindowManager().getWindowProfileId(window.id) : null
+    const profile = profileId
+      ? getProfileRegistry().getProfile(profileId) ?? getPrivateBrowsingProfile(profileId)
+      : null
+    return { profile: deps.decorateProfile?.(profile) ?? profile }
   })
 
   ipcMain.handle(PROFILE_CREATE_CHANNEL, async (_event, input?: CreateProfileInput): Promise<BrowserShellProfileRecord> => {

@@ -38,7 +38,10 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   const { tabs } = runtime.browser
   const { setTabDisplayMetadata } = runtime
   const currentProfile = useCurrentProfile()
-  const { effectiveTheme } = useAppearance()
+  const privateBrowsing = currentProfile?.offTheRecord === true
+  const { effectiveTheme } = useAppearance({
+    forceTheme: privateBrowsing ? 'dark' : undefined,
+  })
   const faviconBadgeColor = React.useMemo(
     () => resolveProfileColor(currentProfile).hex,
     [currentProfile],

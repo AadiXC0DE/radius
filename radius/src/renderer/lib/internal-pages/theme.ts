@@ -13,15 +13,6 @@ type InternalPageStoredAppearance = {
 
 let latestAppearanceRevision = -1
 let latestInternalPageTheme: InternalPageTheme | null = null
-let latestRequestedTheme: InternalPageTheme | null = null
-let privateBrowsing = false
-
-export function resolveInternalPageTheme(
-  requestedTheme: InternalPageTheme,
-  offTheRecord: boolean,
-): InternalPageTheme {
-  return offTheRecord ? 'dark' : requestedTheme
-}
 
 function readStoredAppearance(): InternalPageStoredAppearance {
   if (typeof window === 'undefined') return {}
@@ -58,24 +49,20 @@ export function applyInternalPageTheme(theme: InternalPageTheme): void {
 
 export function applyInternalPageAppearance(value: unknown): boolean {
   const snapshot = parseAppearanceSnapshot(value)
-  const effectiveTheme = snapshot
-    ? resolveInternalPageTheme(snapshot.resolvedTheme, privateBrowsing)
-    : null
   if (
     !snapshot
     || snapshot.revision < latestAppearanceRevision
     || (
       snapshot.revision === latestAppearanceRevision
-      && effectiveTheme === latestInternalPageTheme
+      && snapshot.resolvedTheme === latestInternalPageTheme
     )
   ) return false
   latestAppearanceRevision = snapshot.revision
-  latestRequestedTheme = snapshot.resolvedTheme
-  latestInternalPageTheme = effectiveTheme
+  latestInternalPageTheme = snapshot.resolvedTheme
   const root = document.documentElement
   root.dataset.themeSwitching = 'true'
   root.dataset.appearanceRevision = String(snapshot.revision)
-  applyInternalPageTheme(effectiveTheme)
+  applyInternalPageTheme(snapshot.resolvedTheme)
   persistInternalPageAppearance({ revision: snapshot.revision })
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -88,18 +75,8 @@ export function applyInternalPageAppearance(value: unknown): boolean {
 }
 
 export function applyInternalPagePrivateState(offTheRecord: boolean): void {
-  privateBrowsing = offTheRecord
   document.documentElement.dataset.privateBrowsing = offTheRecord ? 'true' : 'false'
   persistInternalPageAppearance({ offTheRecord })
-  const effectiveTheme = latestRequestedTheme
-    ? resolveInternalPageTheme(latestRequestedTheme, offTheRecord)
-    : offTheRecord
-      ? 'dark'
-      : null
-  if (effectiveTheme && effectiveTheme !== latestInternalPageTheme) {
-    latestInternalPageTheme = effectiveTheme
-    applyInternalPageTheme(effectiveTheme)
-  }
 }
 
 export function registerInternalPageThemeBootstrap(): void {

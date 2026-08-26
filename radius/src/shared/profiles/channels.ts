@@ -1,6 +1,5 @@
 export const PROFILE_LIST_CHANNEL = 'browser-shell:profiles:list'
 export const PROFILE_CURRENT_CHANNEL = 'browser-shell:profiles:current'
-export const PROFILE_CURRENT_SYNC_CHANNEL = 'browser-shell:profiles:current-sync'
 export const PROFILE_CREATE_CHANNEL = 'browser-shell:profiles:create'
 export const PROFILE_IMPORT_CHANNEL = 'browser-shell:profiles:import'
 export const PROFILE_IMPORT_BROWSER_CHANNEL = 'browser-shell:profiles:import-browser'

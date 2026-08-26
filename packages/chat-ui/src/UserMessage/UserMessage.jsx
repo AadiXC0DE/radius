@@ -170,7 +170,7 @@ export const UserMessage = (props) => {
         : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]', isDragOver && 'border-[rgb(96_165_250)]');
     const toolbarButtonClassName = 'size-8 text-(--chat-toolbar-icon) hover:bg-transparent hover:text-(--chat-toolbar-icon-hover) transition-none';
     const sendButtonClassName = 'size-8 rounded-full bg-(--chat-input-send-bg) text-(--chat-input-send-fg) hover:bg-(--chat-input-send-bg-hover) transition-none';
-    const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text)';
+    const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200';
     const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]';
     const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing;
     const hasPageReferences = pageReferences.length > 0;
@@ -305,7 +305,7 @@ export const UserMessage = (props) => {
                 : 'text-(--chat-inline-bubble-text)')
             : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)')}/>
 
-            {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--chat-surface-border)" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {
+            {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 setIsSentMessageExpanded((expanded) => !expanded);
@@ -355,7 +355,7 @@ export const UserMessage = (props) => {
               </div>)}
           </div>
         </div>
-        {isInlineReadOnly ? (<div className="pointer-events-none flex h-6 w-fit max-w-[min(100%,36rem)] items-center justify-end gap-1 px-2 pt-1 text-xs text-(--browser-chrome-icon) opacity-0 transition-opacity duration-150 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100" data-prevent-edit="true">
+        {isInlineReadOnly ? (<div className="pointer-events-none flex h-6 w-fit max-w-[min(100%,36rem)] items-center justify-end gap-1 px-2 pt-1 text-xs text-neutral-400 opacity-0 transition-opacity duration-150 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100 dark:text-neutral-500" data-prevent-edit="true">
             {sentTimeLabel ? (<span className="mr-1">
                 {sentTimeLabel}
               </span>) : null}
