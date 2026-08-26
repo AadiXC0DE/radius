@@ -148,7 +148,11 @@ test('new tab effort choices persist through the shared Settings default and war
   assert.match(newtabSource, /sendNewtabSetDefaultChatEffort\(post, effort\)/)
   assert.match(
     internalPageSource,
-    /if \(!resolvedChatId\) \{[\s\S]*type: 'set-default-chat-effort'[\s\S]*effort: runtimePatch\.intelligenceLevel/,
+    /shouldPersistChatRuntimeDefault\(\s*resolvedChatId,\s*isStartSurface,\s*\)/,
+  )
+  assert.match(
+    internalPageSource,
+    /if \(shouldUpdateSharedRuntimeDefaults\) \{[\s\S]*type: 'set-default-chat-effort'[\s\S]*effort: runtimePatch\.intelligenceLevel[\s\S]*if \(!resolvedChatId\) return[\s\S]*type: 'select-runtime'/,
   )
   assert.match(commandSource, /post\('newtab:set-default-chat-effort', \{ effort \}\)/)
   assert.match(capabilitiesSource, /"newtab:set-default-chat-effort"/)
@@ -184,7 +188,7 @@ test('start-surface permission choices update defaults while conversation choice
   assert.doesNotMatch(hostSurfaceSource, /handlePermissionModeChange[\s\S]{0,700}setDefaultChatPermissions/)
   assert.match(
     internalPageSource,
-    /if \(!resolvedChatId\) \{[\s\S]*type: 'set-default-chat-permissions'[\s\S]*return[\s\S]*type: 'select-runtime'/,
+    /if \(shouldUpdateSharedRuntimeDefaults\) \{[\s\S]*type: 'set-default-chat-permissions'[\s\S]*if \(!resolvedChatId\) return[\s\S]*type: 'select-runtime'/,
   )
   assert.match(
     commandBridgeSource,

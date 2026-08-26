@@ -30,6 +30,7 @@ import {
   type NewtabProjectGitRequestMetadata,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import { shouldPersistChatRuntimeDefault } from '@shared/internal-pages/chat-runtime-default-routing'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
@@ -1701,6 +1702,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !visibleError
     && !pendingPermissionSurface.pendingPermissionItem
   )
+  const shouldUpdateSharedRuntimeDefaults = shouldPersistChatRuntimeDefault(
+    resolvedChatId,
+    isStartSurface,
+  )
   const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
   const attachedRecentProject = React.useMemo(
@@ -2939,19 +2944,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
     }
     applyOptimisticRuntimePatch(runtimePatch, 'intelligence')
-    if (!resolvedChatId) {
+    if (shouldUpdateSharedRuntimeDefaults) {
       postChatCommand({
         type: 'set-default-chat-effort',
         effort: runtimePatch.intelligenceLevel,
       })
-      return
     }
+    // A blank start surface can already own a conversation id. Preserve its
+    // current draft selection as well as the shared default for future tabs.
+    if (!resolvedChatId) return
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model, shouldUpdateSharedRuntimeDefaults])
 
   const handleSpeedChange = React.useCallback((nextSpeed: string) => {
     if (!isPiCodexSpeed(nextSpeed)) return
@@ -2971,19 +2978,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!isBrowserShellPermissionMode(nextPermissionMode)) return
     const runtimePatch = { permissionMode: nextPermissionMode }
     applyOptimisticRuntimePatch(runtimePatch, 'permissions')
-    if (!resolvedChatId) {
+    if (shouldUpdateSharedRuntimeDefaults) {
       postChatCommand({
         type: 'set-default-chat-permissions',
         permissionMode: nextPermissionMode,
       })
-      return
     }
+    // Keep a pre-bound blank conversation aligned with the default it changed.
+    if (!resolvedChatId) return
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, shouldUpdateSharedRuntimeDefaults])
 
   const handleChatModeChange = React.useCallback((nextMode: string) => {
     if (nextMode !== 'agent' && nextMode !== 'plan') return
