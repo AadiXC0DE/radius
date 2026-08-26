@@ -1322,7 +1322,7 @@ export function SharedInterleavedExploreView({
   const thinkingShimmer = (
     <div
       data-streaming-style-part="interleaved-thinking-inline"
-      className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+      className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 dark:text-neutral-500"
     >
       <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
         Thinking
@@ -1354,7 +1354,7 @@ export function SharedInterleavedExploreView({
   const fileChangeTitleDetail = collapsedFileChangeTitleDetail
   const summaryIsInteractive = isExpandable || Boolean(fallbackSummaryFilePath && openInEditor)
   const summaryClassName = clsx(
-    'group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500',
+    'group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-500 transition-colors focus-visible:outline-none dark:text-neutral-500',
     summaryIsInteractive
       ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
       : 'cursor-default',

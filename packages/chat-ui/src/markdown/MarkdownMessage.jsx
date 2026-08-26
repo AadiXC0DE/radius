@@ -41,10 +41,10 @@ function createDefaultComponents(variant) {
             : '[&:not(:first-child)]:mt-2.5';
     const inlineCodeClass = variant === 'thinking'
         ? 'px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[0.9em] font-mono not-italic'
-        : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono px-1 py-0.5';
+        : 'rounded bg-neutral-100 dark:bg-neutral-800/60 text-[0.9em] font-mono px-1 py-0.5';
     const codeBlockClass = variant === 'thinking'
         ? 'rounded bg-neutral-100/60 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-2 my-1 overflow-x-auto not-italic'
-        : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto';
+        : 'rounded bg-neutral-100 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto';
     return {
         p({ node, children, ...props }) {
             const firstChild = node?.children?.[0];
