@@ -275,6 +275,7 @@ function githubHttpsHostnameForRemoteSyncFailure(
 export async function promptNativeWorktreeRemoteSyncRecovery(
   parent: BrowserWindow | undefined,
   response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
+  options: { githubLoginFailureDetail?: string } = {},
 ): Promise<WorktreeRemoteSyncRecoveryDecision> {
   const remote = response.remote?.trim() || 'origin'
   const requestedRef = response.requestedRef?.trim() || `${remote}/HEAD`
@@ -283,11 +284,17 @@ export async function promptNativeWorktreeRemoteSyncRecovery(
     : `${remote}/${requestedRef}`
   const localFallbackRef = response.localFallbackRef?.trim() || null
   const githubHostname = githubHttpsHostnameForRemoteSyncFailure(response)
-  const detail = githubHostname
+  const detail = githubHostname && options.githubLoginFailureDetail
+    ? options.githubLoginFailureDetail
+    : githubHostname
     ? `Radius needs GitHub access to update ${displayRef} before creating this worktree.`
     : `Check your connection, then try updating ${displayRef} again.`
   const decision = await showWorktreeNativeDialogDecision(parent, {
-    title: githubHostname ? 'Connect GitHub to continue' : `Couldn’t update ${displayRef}`,
+    title: githubHostname && options.githubLoginFailureDetail
+      ? 'GitHub wasn’t connected'
+      : githubHostname
+        ? 'Connect GitHub to continue'
+        : `Couldn’t update ${displayRef}`,
     detail,
     technicalDetails: `Git reported: ${conciseGitError(response.error)}`,
     primaryLabel: githubHostname ? 'Connect GitHub' : 'Try Again',

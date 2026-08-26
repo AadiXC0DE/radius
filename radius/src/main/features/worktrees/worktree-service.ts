@@ -40,6 +40,12 @@ const WORKTREES_METADATA_FILE = 'worktrees.json'
 const WORKTREE_ARCHIVE_VERSION = 1
 const WORKTREE_KEEP_COUNT = 10
 const NEWBORN_PROTECTION_MS = 10 * 60 * 1000
+const GITHUB_TOKEN_ENVIRONMENT_KEYS = [
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITHUB_ENTERPRISE_TOKEN',
+] as const
 
 type GitResult = {
   stdout: string
@@ -172,6 +178,69 @@ function git(cwd: string, args: string[], options: GitOptions = {}): Promise<Git
       child.stdin?.end(options.input)
     }
   })
+}
+
+function hasGitHubTokenEnvironment(env: NodeJS.ProcessEnv): boolean {
+  return GITHUB_TOKEN_ENVIRONMENT_KEYS.some((key) => Boolean(env[key]))
+}
+
+function withoutGitHubTokenEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized = { ...env }
+  for (const key of GITHUB_TOKEN_ENVIRONMENT_KEYS) delete sanitized[key]
+  return sanitized
+}
+
+function isGitHubHttpsRemote(remoteUrl: string): boolean {
+  try {
+    const url = new URL(remoteUrl)
+    const hostname = url.hostname.toLowerCase()
+    return url.protocol === 'https:' && (
+      hostname === 'github.com' ||
+      hostname.endsWith('.github.com') ||
+      hostname.endsWith('.ghe.com')
+    )
+  } catch {
+    return false
+  }
+}
+
+function isGitAuthenticationFailure(error: unknown): boolean {
+  const output = error instanceof WorktreeGitError
+    ? error.output.toLowerCase()
+    : getErrorMessage(error).toLowerCase()
+  return [
+    'authentication failed',
+    'could not read username',
+    'invalid username',
+    'invalid token',
+    'password authentication',
+    'repository not found',
+    'http basic: access denied',
+  ].some((message) => output.includes(message)) || /\b(?:401|403)\b/.test(output)
+}
+
+async function gitWithGitHubCredentialFallback(
+  cwd: string,
+  args: string[],
+  remoteUrl: string,
+): Promise<{ result: GitResult; usedStoredCredentials: boolean }> {
+  try {
+    return { result: await git(cwd, args), usedStoredCredentials: false }
+  } catch (error) {
+    if (
+      !isGitHubHttpsRemote(remoteUrl) ||
+      !hasGitHubTokenEnvironment(process.env) ||
+      !isGitAuthenticationFailure(error)
+    ) {
+      throw error
+    }
+    return {
+      result: await git(cwd, args, {
+        env: withoutGitHubTokenEnvironment(process.env),
+      }),
+      usedStoredCredentials: true,
+    }
+  }
 }
 
 function worktreesRoot(): string {
@@ -425,15 +494,22 @@ async function syncConfiguredRemote(
   configuredRemote: string,
 ): Promise<{ defaultBranch: string | null; exists: boolean; name: string }> {
   const name = configuredRemote.trim() || 'origin'
+  let remoteUrl = ''
   try {
-    await git(gitRoot, ['remote', 'get-url', name])
+    const result = await git(gitRoot, ['remote', 'get-url', name])
+    remoteUrl = result.stdout.trim()
   } catch {
     const { stdout } = await git(gitRoot, ['remote'])
     if (stdout.trim()) throw new Error(`Configured Git remote "${name}" was not found.`)
     return { defaultBranch: null, exists: false, name }
   }
 
-  const { stdout: remoteHeadOutput } = await git(gitRoot, ['ls-remote', '--symref', name, 'HEAD'])
+  const remoteHead = await gitWithGitHubCredentialFallback(
+    gitRoot,
+    ['ls-remote', '--symref', name, 'HEAD'],
+    remoteUrl,
+  )
+  const remoteHeadOutput = remoteHead.result.stdout
   const defaultBranch = remoteHeadOutput
     .split('\n')
     .map((line) => /^ref:\s+refs\/heads\/(.+)\s+HEAD$/.exec(line)?.[1]?.trim() ?? '')
@@ -445,7 +521,9 @@ async function syncConfiguredRemote(
     '--no-tags',
     name,
     `+refs/heads/*:refs/remotes/${name}/*`,
-  ])
+  ], remoteHead.usedStoredCredentials
+    ? { env: withoutGitHubTokenEnvironment(process.env) }
+    : undefined)
   return { defaultBranch, exists: true, name }
 }
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -61,6 +62,11 @@ function commitAll(repoPath: string, message: string): string {
   git(repoPath, ['add', '.'])
   git(repoPath, ['commit', '-m', message, '--no-gpg-sign'])
   return git(repoPath, ['rev-parse', 'HEAD']).trim()
+}
+
+function restoreEnvironmentVariable(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name]
+  else process.env[name] = value
 }
 
 async function withRadiusHome<T>(prefix: string, action: (radiusHome: string) => Promise<T>): Promise<T> {
@@ -337,6 +343,93 @@ test('configured branch creation fetches and uses the latest remote commit witho
       rmSync(remotePath, { recursive: true, force: true })
       rmSync(seedPath, { recursive: true, force: true })
       rmSync(cloneParent, { recursive: true, force: true })
+    }
+  })
+})
+
+test('GitHub remote sync retries stored credentials when an environment token is rejected', async () => {
+  await withRadiusHome('github-token-fallback', async () => {
+    const repoPath = createRepo('github-token-fallback')
+    const wrapperPath = mkdtempSync(path.join(tmpdir(), 'radius-git-wrapper-'))
+    const gitLogPath = path.join(wrapperPath, 'calls.log')
+    const gitWrapperPath = path.join(wrapperPath, 'git')
+    const realGitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+    const previousEnvironment = {
+      GH_TOKEN: process.env.GH_TOKEN,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+      GH_ENTERPRISE_TOKEN: process.env.GH_ENTERPRISE_TOKEN,
+      GITHUB_ENTERPRISE_TOKEN: process.env.GITHUB_ENTERPRISE_TOKEN,
+      PATH: process.env.PATH,
+      RADIUS_TEST_GIT_LOG: process.env.RADIUS_TEST_GIT_LOG,
+      RADIUS_TEST_REAL_GIT: process.env.RADIUS_TEST_REAL_GIT,
+      RADIUS_TEST_REMOTE_COMMIT: process.env.RADIUS_TEST_REMOTE_COMMIT,
+    }
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'remote branch\n')
+      const remoteCommit = commitAll(repoPath, 'remote commit')
+      git(repoPath, ['branch', '-M', 'main'])
+      git(repoPath, ['remote', 'add', 'origin', 'https://github.com/example/private.git'])
+      writeRepoFile(repoPath, '.radius/settings.local.toml', [
+        'version = 1',
+        '[git]',
+        'base_ref = "main"',
+        'remote = "origin"',
+        '',
+      ].join('\n'))
+      writeFileSync(gitWrapperPath, `#!/bin/sh
+case " $* " in
+  *" ls-remote --symref origin HEAD "*)
+    if [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GITHUB_ENTERPRISE_TOKEN:-}" ]; then
+      printf 'ls-remote:token\\n' >> "$RADIUS_TEST_GIT_LOG"
+      printf 'remote: Invalid username or token.\\n' >&2
+      exit 128
+    fi
+    printf 'ls-remote:stored\\n' >> "$RADIUS_TEST_GIT_LOG"
+    printf 'ref: refs/heads/main\\tHEAD\\n%s\\tHEAD\\n' "$RADIUS_TEST_REMOTE_COMMIT"
+    exit 0
+    ;;
+  *" fetch --prune --no-tags origin "*)
+    if [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GITHUB_ENTERPRISE_TOKEN:-}" ]; then
+      printf 'fetch:token\\n' >> "$RADIUS_TEST_GIT_LOG"
+      exit 128
+    fi
+    printf 'fetch:stored\\n' >> "$RADIUS_TEST_GIT_LOG"
+    exec "$RADIUS_TEST_REAL_GIT" -C "$2" update-ref refs/remotes/origin/main "$RADIUS_TEST_REMOTE_COMMIT"
+    ;;
+esac
+exec "$RADIUS_TEST_REAL_GIT" "$@"
+`, 'utf8')
+      chmodSync(gitWrapperPath, 0o755)
+
+      process.env.PATH = `${wrapperPath}:${previousEnvironment.PATH ?? ''}`
+      process.env.GH_TOKEN = 'expired-token'
+      delete process.env.GITHUB_TOKEN
+      delete process.env.GH_ENTERPRISE_TOKEN
+      delete process.env.GITHUB_ENTERPRISE_TOKEN
+      process.env.RADIUS_TEST_GIT_LOG = gitLogPath
+      process.env.RADIUS_TEST_REAL_GIT = realGitPath
+      process.env.RADIUS_TEST_REMOTE_COMMIT = remoteCommit
+
+      const response = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Stored Credential Fallback',
+      })
+
+      assert.equal(response.success, true)
+      if (!response.success) return
+      assert.equal(response.workspace.worktree?.startingRef, 'origin/main')
+      assert.equal(git(response.workspace.rootPath, ['rev-parse', 'HEAD']).trim(), remoteCommit)
+      assert.deepEqual(readFileSync(gitLogPath, 'utf8').trim().split('\n'), [
+        'ls-remote:token',
+        'ls-remote:stored',
+        'fetch:stored',
+      ])
+    } finally {
+      for (const [name, value] of Object.entries(previousEnvironment)) {
+        restoreEnvironmentVariable(name, value)
+      }
+      rmSync(repoPath, { recursive: true, force: true })
+      rmSync(wrapperPath, { recursive: true, force: true })
     }
   })
 })

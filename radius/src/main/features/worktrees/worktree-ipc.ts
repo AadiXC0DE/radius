@@ -57,26 +57,40 @@ type GitHubLoginTerminalResult =
   | { success: true; markerPath: string; terminalId: string }
   | { success: false; error: string }
 
+type GitHubLoginWaitResult = 'connected' | 'failed' | 'interrupted' | 'timed-out'
+
+const GH_WITHOUT_TOKEN_ENV = [
+  'env',
+  '-u GH_TOKEN',
+  '-u GITHUB_TOKEN',
+  '-u GH_ENTERPRISE_TOKEN',
+  '-u GITHUB_ENTERPRISE_TOKEN',
+].join(' ')
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function waitForGitHubLogin(result: Extract<GitHubLoginTerminalResult, { success: true }>): Promise<boolean> {
+async function waitForGitHubLogin(
+  result: Extract<GitHubLoginTerminalResult, { success: true }>,
+): Promise<GitHubLoginWaitResult> {
   const deadline = Date.now() + 15 * 60 * 1_000
   try {
     while (Date.now() < deadline) {
       try {
         return (await readFile(result.markerPath, 'utf8')).trim() === '0'
+          ? 'connected'
+          : 'failed'
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'failed'
       }
 
       const terminal = browserShellTerminalService.list()
         .find((snapshot) => snapshot.id === result.terminalId)
-      if (!terminal || terminal.state === 'exited' || terminal.state === 'failed') return false
+      if (!terminal || terminal.state === 'exited' || terminal.state === 'failed') return 'interrupted'
       await delay(250)
     }
-    return false
+    return 'timed-out'
   } finally {
     await unlink(result.markerPath).catch(() => undefined)
   }
@@ -114,7 +128,7 @@ function openGitHubLoginTerminal(
   const command = [
     '__radius_git_auth_status=127',
     'if command -v gh >/dev/null 2>&1; then',
-    `  gh auth login --hostname ${hostname} --git-protocol https --web && gh auth setup-git --hostname ${hostname}`,
+    `  ${GH_WITHOUT_TOKEN_ENV} gh auth login --hostname ${hostname} --git-protocol https --web && ${GH_WITHOUT_TOKEN_ENV} gh auth setup-git --hostname ${hostname}`,
     '  __radius_git_auth_status=$?',
     'else',
     '  printf "\\nGitHub CLI is not installed. Opening installation instructions.\\n"',
@@ -149,8 +163,12 @@ async function createWorktreeWithRemoteSyncRecovery(
   options: WorktreeHandlerOptions,
 ): Promise<BrowserShellCreateWorktreeResponse> {
   let response = await createRadiusWorktree(request)
+  let githubLoginFailureDetail: string | undefined
   while (!response.success && response.errorType === 'remote-sync-failed') {
-    const recovery = await promptNativeWorktreeRemoteSyncRecovery(parent, response)
+    const recovery = await promptNativeWorktreeRemoteSyncRecovery(parent, response, {
+      githubLoginFailureDetail,
+    })
+    githubLoginFailureDetail = undefined
     if (recovery.action === 'cancel') {
       return { success: false, error: 'Create cancelled.', errorType: 'cancelled' }
     }
@@ -159,8 +177,14 @@ async function createWorktreeWithRemoteSyncRecovery(
       if (!opened.success) {
         return { success: false, error: opened.error, errorType: 'git-command-failed' }
       }
-      if (!await waitForGitHubLogin(opened)) {
-        return { success: false, error: 'GitHub connection was not completed.', errorType: 'cancelled' }
+      const loginResult = await waitForGitHubLogin(opened)
+      if (loginResult !== 'connected') {
+        githubLoginFailureDetail = loginResult === 'timed-out'
+          ? 'GitHub connection timed out. Check the GitHub Login tab, then try again.'
+          : loginResult === 'interrupted'
+            ? 'The GitHub Login terminal closed before the connection finished.'
+            : 'GitHub CLI did not finish connecting. Check the GitHub Login tab, then try again.'
+        continue
       }
       response = await createRadiusWorktree(request)
       continue
