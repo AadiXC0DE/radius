@@ -21,8 +21,8 @@ export function AttachmentCard({ title, subtitle, leading, elevation = 'default'
           {title}
         </span>
         {subtitle ? (<span data-attachment-card-subtitle="true" className={classNames('block truncate text-sm text-neutral-500 dark:text-neutral-400', subtitleClassName)} title={subtitleAttribute}>
-          {subtitle}
-        </span>) : null}
+            {subtitle}
+          </span>) : null}
       </span>
 
       {onRemove ? (<button type="button" onClick={(event) => {
