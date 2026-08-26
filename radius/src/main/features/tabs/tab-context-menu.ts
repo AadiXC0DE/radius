@@ -162,10 +162,6 @@ export function registerTabContextMenuHandlers(): void {
             label: 'Open as Split',
             click: () => resolveAction('open-as-split'),
           })
-          items.push({
-            label: 'Duplicate',
-            click: () => resolveAction('duplicate-tab'),
-          })
           pushSeparatorIfNeeded(items)
           items.push({
             label: 'New Group with Tab',

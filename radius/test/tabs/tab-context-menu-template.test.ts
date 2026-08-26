@@ -24,7 +24,6 @@ test('tab context menu keeps the requested item order', () => {
   assertLabelsAppearInOrder([
     'Chat With This Tab',
     'Open as Split',
-    'Duplicate',
     'New Group with Tab',
     'Move to Group',
     'Move to Window',
@@ -36,6 +35,10 @@ test('tab context menu keeps the requested item order', () => {
     'Close Other Tabs',
     'Close Tabs Below',
   ])
+})
+
+test('tab context menu does not offer duplicate', () => {
+  assert.doesNotMatch(source, /label: 'Duplicate'/)
 })
 
 test('legacy tab and group menu labels are removed', () => {

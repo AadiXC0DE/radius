@@ -1052,12 +1052,14 @@ import {
   connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
+  setNativeDefaultChatEffort,
   setNativeDefaultChatPermissions,
   setNativeDefaultChatModel,
   shutdownSettingsRouter,
   updateNativeSettingsAppearance,
 } from '@main/features/settings/settings-router'
 import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-permission-settings'
+import { isPiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import {
   getNativeSettingsPreferences,
   type NativeSettingsPreferences,
@@ -5521,6 +5523,11 @@ function registerSettingsHandlers(): void {
   ipcMain.handle('browser-shell:settings:set-default-chat-model', (_event, model) => {
     if (typeof model !== 'string') return getSettingsPreferencesPayload()
     setNativeDefaultChatModel(model)
+    return getSettingsPreferencesPayload()
+  })
+
+  ipcMain.handle('browser-shell:settings:set-default-chat-effort', (_event, effort) => {
+    if (isPiCodexIntelligenceLevel(effort)) setNativeDefaultChatEffort(effort)
     return getSettingsPreferencesPayload()
   })
 

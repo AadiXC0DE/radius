@@ -21,7 +21,6 @@ import {
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
 import {
-  createNewtabPresentationSeed,
   withNewtabPresentationSeed,
   type NewtabPresentationSeed,
 } from '@shared/internal-pages/newtab-presentation-seed'
@@ -31,6 +30,7 @@ import {
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-permission-settings'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { NativeActiveTabCloseCommittedPayload } from '@shared/tabs/native-active-close'
 import {
   captureActiveTabThumbnail,
@@ -85,6 +85,7 @@ import {
 import { presentAcceptedSidebarTabClose } from '@renderer/features/tabs/lib/sidebar-close-presentation'
 import { installRadiusCoreSurfaceHostApiBridge } from '@renderer/features/radius-core-surfaces/host-api-bridge'
 import { settingsPreferencesStore } from '@renderer/features/settings/state/settings-preferences-store'
+import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
   createActiveContentViewRegistry,
   type ActiveContentViewRegistry,
@@ -4759,28 +4760,12 @@ export function useContentViewRuntime(options: {
     return status
   }, [])
 
-  const setDefaultChatPermissions = React.useCallback((permissionMode: BrowserShellPermissionMode) => {
-    const permissions = agentPermissionSettingFromPermissionMode(permissionMode)
-    if (!permissions) return Promise.resolve({})
-
-    // Publish the renderer-owned default before crossing IPC. A tab created in
-    // the same event turn therefore receives the selected generation without
-    // waiting for settings persistence or a React render.
-    const mutationId = settingsPreferencesStore
-      .optimisticallySetDefaultChatPermissions(permissions)
-
+  const applyOptimisticNewtabRuntimePatch = React.useCallback((
+    patch: Parameters<typeof newtabPresentationSeedWithRuntimePatch>[1],
+  ) => {
     const currentPresentationSeed = currentNewtabPresentationSeedRef.current
     const optimisticPresentationSeed = currentPresentationSeed
-      ? createNewtabPresentationSeed({
-          profile: currentPresentationSeed.profile,
-          runtime: {
-            ...currentPresentationSeed.runtime,
-            selection: {
-              ...currentPresentationSeed.runtime.selection,
-              permissionMode,
-            },
-          },
-        })
+      ? newtabPresentationSeedWithRuntimePatch(currentPresentationSeed, patch)
       : null
     currentNewtabPresentationSeedRef.current = optimisticPresentationSeed
 
@@ -4798,6 +4783,18 @@ export function useContentViewRuntime(options: {
         ? { presentationSeed: optimisticPresentationSeed }
         : {}),
     })
+  }, [])
+
+  const setDefaultChatPermissions = React.useCallback((permissionMode: BrowserShellPermissionMode) => {
+    const permissions = agentPermissionSettingFromPermissionMode(permissionMode)
+    if (!permissions) return Promise.resolve({})
+
+    // Publish the renderer-owned default before crossing IPC. A tab created in
+    // the same event turn therefore receives the selected generation without
+    // waiting for settings persistence or a React render.
+    const mutationId = settingsPreferencesStore
+      .optimisticallySetDefaultChatPermissions(permissions)
+    applyOptimisticNewtabRuntimePatch({ permissionMode })
 
     return window.browserShell.setDefaultChatPermissions(permissionMode)
       .then((preferences) => {
@@ -4811,7 +4808,22 @@ export function useContentViewRuntime(options: {
         settingsPreferencesStore.rollbackDefaultChatPermissions(mutationId)
         throw error
       })
-  }, [])
+  }, [applyOptimisticNewtabRuntimePatch])
+
+  const setDefaultChatEffort = React.useCallback((effort: PiCodexIntelligenceLevel) => {
+    const mutationId = settingsPreferencesStore.optimisticallySetDefaultChatEffort(effort)
+    applyOptimisticNewtabRuntimePatch({ intelligenceLevel: effort })
+
+    return window.browserShell.setDefaultChatEffort(effort)
+      .then((preferences) => {
+        settingsPreferencesStore.reconcileDefaultChatEffort(mutationId, preferences)
+        return preferences
+      })
+      .catch((error: unknown) => {
+        settingsPreferencesStore.rollbackDefaultChatEffort(mutationId)
+        throw error
+      })
+  }, [applyOptimisticNewtabRuntimePatch])
 
   const buildNewtabCommands = React.useCallback(
     (activeWebContents: WebContentsHandle) =>
@@ -4856,6 +4868,7 @@ export function useContentViewRuntime(options: {
         onSelectRecentProject: dispatchNewtabSelectRecentProject,
         onDefaultBrowserStatusRequest: getCachedDefaultBrowserStatus,
         onSetDefaultBrowser: setDefaultBrowserAndRefreshStatus,
+        onSetDefaultChatEffort: setDefaultChatEffort,
         onSetDefaultChatPermissions: setDefaultChatPermissions,
         onReady: (request) => {
           readyNewtabIdsRef.current.add(request.browserTabId)
@@ -4868,6 +4881,7 @@ export function useContentViewRuntime(options: {
       getCachedDefaultBrowserStatus,
       openUrlInActiveTab,
       setDefaultBrowserAndRefreshStatus,
+      setDefaultChatEffort,
       setDefaultChatPermissions,
     ],
   )
@@ -10895,6 +10909,7 @@ export function useContentViewRuntime(options: {
     setAutoPipEnabled,
     openAdvancedSettings,
     runFocusedTerminalShortcut,
+    setDefaultChatEffort,
     setDefaultChatPermissions,
   }), [
     renderedActiveTabId,
@@ -10960,6 +10975,7 @@ export function useContentViewRuntime(options: {
     restoreRecentlyClosedEntry,
     returnTabTearOutToDockedReplica,
     runFocusedTerminalShortcut,
+    setDefaultChatEffort,
     setDefaultChatPermissions,
     setAdsBlocked,
     setAutoPipEnabled,
