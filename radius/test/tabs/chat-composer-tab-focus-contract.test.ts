@@ -7,6 +7,7 @@ function source(relativePath: string): string {
 }
 
 const runtimeSource = source('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+const tabManagerSource = source('src/renderer/features/tabs/runtime/tab-manager.ts')
 const tabsBarSource = source('src/renderer/features/tabs/components/tabs-bar.tsx')
 const tabsContextSource = source('src/renderer/features/tabs/context/tabs-context.tsx')
 const chatPageSource = source('src/renderer/internal-pages/chat/main.tsx')
@@ -33,7 +34,7 @@ test('chat tab activation owns native guest and composer focus as one operation'
 test('grouped blank-tab creation requests composer focus without changing normal new-tab focus', () => {
   assert.match(
     runtimeSource,
-    /const createResult = await createOrAdoptActiveTab\(rawValue, \{\s*source: 'runtime\.add-tab-to-group-right',\s*focus: 'preserve',\s*placement,/s,
+    /const destination = workspaceModel\.resolveNewTabGroupDestination\(groupId, placement\)[\s\S]*const createResult = await createOrAdoptActiveTab\(rawValue, \{\s*source: 'runtime\.add-tab-to-group-right',\s*focus: 'preserve',\s*group: destination\.group,[\s\S]*placement,[\s\S]*workspaceGroupId: destination\.workspaceGroupId/s,
   )
   assert.match(
     runtimeSource,
@@ -45,11 +46,31 @@ test('grouped blank-tab creation requests composer focus without changing normal
   )
   assert.match(
     runtimeSource,
-    /keeper\.adopt\(\{[\s\S]*adoptSurface: \(handle\) => adoptWarmNewtabSurfaceNow\(handle, \{[\s\S]*focus: options\.focus,[\s\S]*placement: options\.placement/,
+    /keeper\.adopt\(\{[\s\S]*adoptSurface: \(handle\) => \{[\s\S]*options\.onTabPrepared\?\.\(handle\.id\)[\s\S]*adoptWarmNewtabSurfaceNow\(handle, \{[\s\S]*focus: options\.focus,[\s\S]*group: options\.group,[\s\S]*placement: options\.placement/,
   )
   assert.match(
     tabsContextSource,
-    /const tabId = await runtime\.addTabToGroupRight\(groupId\)[\s\S]*attachWorkspaceToBrowserTab\([\s\S]*projectToWorkspaceTabDescriptor\(project\)/,
+    /const workspace = projectToWorkspaceTabDescriptor\(project\)[\s\S]*runtime\.addTabToGroupRight\(groupId, undefined, \{[\s\S]*onTabPrepared: \(tabId\) => \{[\s\S]*attachWorkspaceToBrowserTab\(tabId, workspace\)/,
+  )
+  assert.doesNotMatch(
+    runtimeSource,
+    /runtime:add-tab-to-group-right:created[\s\S]*addTabToGroup\(tabId, groupId/,
+    'final group membership must be part of create/promotion, not a follow-up transaction',
+  )
+  assert.match(
+    tabManagerSource,
+    /applyTabTransaction\(\{[\s\S]*type: 'promoteDetachedTab'[\s\S]*type: 'groupTabs'[\s\S]*ref: 'finalGroup'/,
+    'warm grouped creation must publish promotion and final group membership as one native transaction',
+  )
+  assert.match(
+    tabManagerSource,
+    /type: 'setTabMetadata' as const,[\s\S]*type: 'groupTabs'/,
+    'persistent group/project identity must be stamped before the final grouped snapshot',
+  )
+  assert.match(
+    runtimeSource,
+    /resolveNewTabGroupDestination\(groupId, placement\)/,
+    'empty and pinned groups must provide their final section placement to native creation',
   )
   assert.match(
     runtimeSource,
@@ -108,6 +129,10 @@ test('restored split windows focus only the native active chat leaf', () => {
 test('performance suite covers every chat composer focus route with guest-side assertions', () => {
   assert.match(benchmarkSource, /--probe-chat-focus/)
   assert.match(benchmarkSource, /command-n-grouped-chat-create/)
+  assert.match(
+    benchmarkSource,
+    /Group creation publishes its canonical native snapshot asynchronously[\s\S]*requestAnimationFrame\(\(\) => requestAnimationFrame\(resolve\)\)/,
+  )
   assert.match(benchmarkSource, /ctrl-tab-conversation-commit/)
   assert.match(benchmarkSource, /click-conversation-tab/)
   assert.match(benchmarkSource, /reclick-active-conversation-tab/)

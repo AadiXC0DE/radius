@@ -2086,23 +2086,33 @@ export function TabsContextProvider({
     if (group?.projectId) {
       const project = projectsById[group.projectId]
       if (project) {
-        // Command+N in a project group should consume the same prepared chat
-        // surface as any other grouped blank tab. Attach project identity
-        // after the native group adoption; the canonical chat snapshot bridge
-        // delivers it to the already-hydrated page without a cold navigation.
-        const tabId = await runtime.addTabToGroupRight(groupId)
-        if (tabId !== null) {
-          attachWorkspaceToBrowserTab(
-            tabId,
-            projectToWorkspaceTabDescriptor(project),
-          )
-        }
-        return tabId
+        const workspace = projectToWorkspaceTabDescriptor(project)
+        // The warm surface already has a stable native id. Seed its project
+        // presentation before the single native promote+group transaction
+        // makes it visible, so the active snapshot bridge never publishes a
+        // transient default workspace. Cold fallback uses the same callback
+        // immediately after its atomic native create.
+        return runtime.addTabToGroupRight(groupId, undefined, {
+          tabExtras: {
+            projectPath: workspace.rootPath,
+            projectLabel: workspace.label,
+            persistenceRootPath: workspace.rootPath,
+            workspaceKind: workspace.kind,
+            workspaceId: workspace.workspaceId,
+            sourceProjectPath: workspace.sourceProjectPath,
+          },
+          onTabPrepared: (tabId) => {
+            attachWorkspaceToBrowserTab(tabId, workspace)
+          },
+          onTabPrepareRollback: (tabId) => {
+            detachProjectFromBrowserTab(tabId)
+          },
+        })
       }
     }
     const tabId = await runtime.addTabToGroupRight(groupId)
     return tabId
-  }, [attachWorkspaceToBrowserTab, projectsById, removeBrowserTab, runtime])
+  }, [attachWorkspaceToBrowserTab, detachProjectFromBrowserTab, projectsById, removeBrowserTab, runtime])
 
   const addTabInActiveGroup = React.useCallback(async () => {
     if (activeTabGroup) {

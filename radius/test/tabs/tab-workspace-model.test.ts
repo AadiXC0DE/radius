@@ -1244,6 +1244,136 @@ test('promoteActiveTab folds a warm detached tab as an active compact create', (
   assert.equal((outcome.snapshot.statesById.get(4) as { highlighted?: boolean }).highlighted, true)
 })
 
+test('new-tab destination joins a live group with final metadata and member index', () => {
+  const model = new TabWorkspaceModel()
+  const target = group({
+    id: 'group-a',
+    name: 'Pinned work',
+    nativeGroupId: 17,
+    pinned: true,
+    tabIds: [1, 2],
+  })
+  model.bindNativeCapabilities({
+    resolveLiveNativeGroupId: () => 17,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({ revision: 1, layoutRevision: 1, ids: [1, 2], activeTabId: 2 })
+  model.foldWorkspaceChange({ groups: [target] })
+
+  const destination = model.resolveNewTabGroupDestination(target.id)
+  assert.ok(destination)
+  assert.equal(destination.workspaceGroupId, target.id)
+  assert.equal(destination.group.groupId, 17)
+  assert.equal(destination.group.index, 2)
+  assert.equal(destination.group.title, 'Pinned work')
+  assert.equal(
+    ((destination.group.metadata as { radius?: { group?: { pinned?: boolean } } })
+      .radius?.group?.pinned),
+    true,
+  )
+})
+
+test('new-tab destination materializes an empty pinned project group in its section slot', () => {
+  const model = new TabWorkspaceModel()
+  const existing = group({ id: 'group-a', nativeGroupId: 8, pinned: true, tabIds: [1] })
+  const target = group({
+    id: 'project-chat:p1',
+    name: 'Project One',
+    kind: 'project-chat',
+    projectId: 'p1',
+    pinned: true,
+    tabIds: [],
+  })
+  model.bindNativeCapabilities({
+    resolveLiveNativeGroupId: (candidate) =>
+      typeof candidate === 'string' || candidate.id === target.id ? null : 8,
+    readNativeSnapshot: () => ({
+      revision: 1,
+      layoutRevision: 1,
+      ids: [1],
+      states: [{ id: 1, groupId: 8, highlighted: true, pinned: false }],
+      groups: [{ id: 8, groupId: 8, index: 0, collapsed: false, color: 'blue' }],
+    } as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot),
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({ revision: 1, layoutRevision: 1, ids: [1], activeTabId: 1 })
+  model.foldWorkspaceChange({ groups: [existing, target] })
+
+  const destination = model.resolveNewTabGroupDestination(target.id, { index: 0 })
+  assert.ok(destination)
+  assert.equal(destination.group.groupId, undefined)
+  assert.deepEqual(destination.group.groupPlacement, { index: 0 })
+  assert.equal(destination.group.title, 'Project One')
+  const metadata = destination.group.metadata as {
+    radius?: { group?: { id?: string; pinned?: boolean; projectId?: string } }
+  }
+  assert.equal(metadata.radius?.group?.id, target.id)
+  assert.equal(metadata.radius?.group?.pinned, true)
+  assert.equal(metadata.radius?.group?.projectId, 'p1')
+})
+
+test('promoteActiveTab folds the finalized native group snapshot in the promotion generation', () => {
+  const model = new TabWorkspaceModel()
+  const target = group({ id: 'group-a', name: 'Group A', nativeGroupId: 17, tabIds: [1] })
+  const committedSnapshot = {
+    revision: 6,
+    layoutRevision: 2,
+    ids: [1, 4],
+    activeTabId: 4,
+    states: [
+      { id: 1, groupId: 17, pinned: false, highlighted: false },
+      { id: 4, groupId: 17, pinned: false, highlighted: true },
+    ],
+    groups: [{
+      id: 17,
+      groupId: 17,
+      index: 0,
+      collapsed: false,
+      color: 'blue',
+      title: 'Group A',
+      metadata: { radius: { group: { id: 'group-a', name: 'Group A', createdAt: 1 } } },
+    }],
+    layout: {
+      focusedCellId: 'cell-4',
+      slots: [
+        { id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } },
+        { id: 'slot-4', root: { kind: 'leaf', id: 'cell-4', tabId: 4 } },
+      ],
+    },
+  } as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  let receivedOptions: unknown = null
+  model.bindNativeCapabilities({
+    promoteActiveTab: (_tabId, options) => {
+      receivedOptions = options
+      return {
+        tabId: 4,
+        acceptedRevision: 6,
+        acceptedLayoutRevision: 2,
+        snapshot: committedSnapshot,
+        ids: committedSnapshot.ids,
+        index: 1,
+      }
+    },
+    resolveLiveNativeGroupId: () => 17,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({ revision: 5, layoutRevision: 1, ids: [1], activeTabId: 1 })
+  model.foldWorkspaceChange({ groups: [target] })
+
+  const destination = model.resolveNewTabGroupDestination(target.id)
+  assert.ok(destination)
+  const outcome = model.promoteActiveTab(4, destination)
+  assert.ok(outcome)
+  assert.deepEqual(receivedOptions, {
+    cause: { source: 'radius', label: 'workspace.promote-active-tab' },
+    group: destination.group,
+    placement: undefined,
+  })
+  assert.deepEqual(outcome.snapshot.groups[0].tabIds, [1, 4])
+  assert.equal(
+    (outcome.snapshot.statesById.get(4) as { groupId?: number }).groupId,
+    17,
+  )
+  assert.equal(outcome.snapshot.splits.focusedCellId, 'cell-4')
+})
+
 test('closeActiveTab decides last-tab replacement in the model', async () => {
   const model = new TabWorkspaceModel()
   const events: string[] = []
