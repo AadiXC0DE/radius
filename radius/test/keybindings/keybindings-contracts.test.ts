@@ -354,3 +354,17 @@ test('terminal toggle keeps command-j as a small macOS alias', async () => {
   assert.match(shortcutSource, /process\.platform === 'darwin'/)
   assert.match(shortcutSource, /dispatchShortcut\('terminal\.toggle'\)/)
 })
+
+test('website shortcut fallback listens on both ContentView IPC surfaces', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const contentViewportSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/contentview/components/content-viewport.tsx'),
+    'utf8',
+  )
+
+  assert.match(contentViewportSource, /element\.addEventListener\('ipc-message', handleIpcMessage\)/)
+  assert.match(contentViewportSource, /webContents\.addEventListener\?\.\('ipc-message', handleIpcMessage\)/)
+  assert.match(contentViewportSource, /webContents\.removeEventListener\?\.\('ipc-message', handleIpcMessage\)/)
+})

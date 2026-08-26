@@ -703,6 +703,7 @@ function shortcutFixtureHtml({ popup }) {
     <script>
       window.shortcutFixture = {
         events: [],
+        consumeFind: true,
         findCount: 0,
         pasteWithoutFormattingCount: 0,
         documentUndoCount: 0,
@@ -724,8 +725,8 @@ function shortcutFixtureHtml({ popup }) {
       document.addEventListener('keydown', (event) => {
         const key = String(event.key || '').toLowerCase();
         if ((event.metaKey || event.ctrlKey) && key === 'f') {
-          event.preventDefault();
           window.shortcutFixture.findCount += 1;
+          if (window.shortcutFixture.consumeFind) event.preventDefault();
         }
         if (event.metaKey && event.shiftKey && key === 'v') {
           window.shortcutFixture.pasteWithoutFormattingCount += 1;
@@ -949,11 +950,37 @@ if (process.platform !== 'darwin') {
       documentState = await readFixtureState(hostClient, tabId)
       assert.equal(documentState.documentValue, 'edited', 'Cmd+Shift+Z should reach a Figma-like document surface')
       assert.equal(documentState.documentRedoCount, 1)
+      await hostClient.evaluate(`(() => {
+        window.__shortcutFindCommandEvents = [];
+        window.addEventListener('browser-shell:find-command', (event) => {
+          window.__shortcutFindCommandEvents.push(event.detail?.command || null);
+        });
+      })()`)
       await sendDocumentShortcut('f')
       await sendDocumentShortcut('f', 'ctrl')
       const mainState = await readFixtureState(hostClient, tabId)
       debugContext.mainState = mainState
       assert.equal(mainState.findCount, 2, 'Cmd+F and Ctrl+F should be website-first')
+      assert.deepEqual(
+        await hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
+        [],
+        'website-consumed Cmd+F and Ctrl+F should not open Radius Find in Page',
+      )
+      await collectGuestDiagnostics(hostClient, tabId, `(() => {
+        window.shortcutFixture.consumeFind = false;
+        return true;
+      })()`)
+      await sendDocumentShortcut('f')
+      const fallbackFindCommands = await waitForValue(
+        () => hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
+        (events) => Array.isArray(events) && events.length > 0,
+        'Radius Find in Page fallback for an unhandled Cmd+F',
+      )
+      assert.deepEqual(
+        fallbackFindCommands,
+        ['open'],
+        'an unhandled Cmd+F should open Radius Find in Page exactly once',
+      )
 
       const targetsBeforePopup = await fetchJson(`http://127.0.0.1:${cdpPort}/json/list`)
       const targetIdsBeforePopup = new Set(targetsBeforePopup.map((target) => target.id))

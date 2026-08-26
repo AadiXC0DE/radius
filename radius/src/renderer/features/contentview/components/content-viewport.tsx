@@ -980,8 +980,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         )
       }
       element.addEventListener('ipc-message', handleIpcMessage)
+      webContents.addEventListener?.('ipc-message', handleIpcMessage)
       return () => {
         element.removeEventListener('ipc-message', handleIpcMessage)
+        webContents.removeEventListener?.('ipc-message', handleIpcMessage)
       }
     }, [element, webContents])
 
