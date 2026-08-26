@@ -23,6 +23,7 @@ import {
   clampCodexBridgeIntelligenceLevelForRuntimeModel,
   codexReasoningEffortFromIntelligenceLevel,
   intelligenceOptionsForCodexBridgeRuntimeModel,
+  supportsCodexBridgePrioritySpeedForRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 
 const noopDependencies: CodexRuntimeExtensionDependencies = {
@@ -55,12 +56,46 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
     model.id === 'codex-bridge/gpt-5.6-sol' && model.label === 'GPT-5.6 Sol'
   )))
   assert.equal(catalog?.models.some((model) => model.id === 'codex-bridge/gpt-5.6-radius'), false)
-  assert.ok(catalog?.models.some((model) => model.label === 'GPT-5.5' && model.rank === 'Default'))
-  assert.ok(catalog?.models.some((model) => model.label === 'GPT-5.4' && model.rank === 'Featured'))
+  assert.deepEqual(
+    catalog?.models
+      .filter((model) => model.rank === 'Default' || model.rank === 'Featured')
+      .map((model) => [model.label, model.rank]),
+    [
+      ['GPT-5.6 Sol', 'Default'],
+      ['GPT-5.6 Terra', 'Featured'],
+      ['GPT-5.6 Luna', 'Featured'],
+    ],
+  )
+  assert.equal(catalog?.models.find((model) => model.label === 'GPT-5.5')?.rank, undefined)
+  assert.equal(catalog?.models.find((model) => model.label === 'GPT-5.4')?.rank, undefined)
+  assert.ok(catalog?.models
+    .filter((model) => model.id.startsWith('codex-bridge/gpt-5.6-'))
+    .every((model) => model.supportsPrioritySpeed === true))
   assert.equal(catalog?.models.some((model) => model.label === 'Codex config'), false)
   assert.ok(catalog?.models.every((model) => model.credentialSource === CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE))
   assert.ok(catalog?.models.every((model) => model.supportedThinkingLevels?.includes('off')))
   assert.ok(catalog?.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
+})
+
+test('Codex fast mode follows the supported model catalog', () => {
+  for (const modelId of [
+    'codex-bridge/gpt-5.6-sol',
+    'codex-bridge/gpt-5.6-terra',
+    'codex-bridge/gpt-5.6-luna',
+    'codex-bridge/gpt-5.5',
+    'codex-bridge/gpt-5.4',
+  ]) {
+    assert.equal(supportsCodexBridgePrioritySpeedForRuntimeModel(modelId), true, modelId)
+  }
+
+  assert.equal(
+    supportsCodexBridgePrioritySpeedForRuntimeModel('codex-bridge/gpt-5.4-mini'),
+    false,
+  )
+  assert.equal(
+    supportsCodexBridgePrioritySpeedForRuntimeModel('codex-bridge/gpt-5.3-codex-spark'),
+    false,
+  )
 })
 
 test('Codex harness model catalog follows the active OAuth or API-key setup lane', async () => {

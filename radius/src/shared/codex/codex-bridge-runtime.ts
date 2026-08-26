@@ -10,7 +10,7 @@ import {
 } from '../pi/codex-runtime-settings.ts'
 
 export const CODEX_BRIDGE_PROVIDER_ID = 'codex-bridge' as const
-export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.5' as const
+export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.6-sol' as const
 export const CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID =
   `${CODEX_BRIDGE_PROVIDER_ID}/${CODEX_BRIDGE_DEFAULT_MODEL_ID}` as const
 export const CODEX_BRIDGE_PRIORITY_SERVICE_TIER = 'priority' as const
@@ -50,6 +50,9 @@ const CODEX_BRIDGE_REASONING_LEVELS: readonly PiCodexIntelligenceLevel[] = [
   'xhigh',
 ]
 const CODEX_BRIDGE_PRIORITY_MODEL_IDS = new Set([
+  'gpt-5.6-sol',
+  'gpt-5.6-terra',
+  'gpt-5.6-luna',
   'gpt-5.5',
   'gpt-5.4',
 ])
