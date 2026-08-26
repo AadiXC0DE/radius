@@ -275,18 +275,18 @@ function ModelChangeDivider({
       data-chat-model-change-event="true"
       className={clsx(
         visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3',
-        'flex items-center gap-3 text-[13px] leading-none text-neutral-500 dark:text-neutral-400',
+        'flex items-center gap-3 text-[13px] leading-none text-(--browser-chrome-icon)',
       )}
       aria-label={`Model changed from ${event.fromModelLabel} to ${event.toModelLabel}`}
     >
-      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800" />
+      <div className="h-px min-w-0 flex-1 bg-(--chat-surface-border)" />
       <div className="flex shrink-0 items-center gap-1.5">
         <Box className="size-4" strokeWidth={1.75} aria-hidden="true" />
         <span>
           Model changed from {event.fromModelLabel} to {event.toModelLabel}.
         </span>
       </div>
-      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800" />
+      <div className="h-px min-w-0 flex-1 bg-(--chat-surface-border)" />
     </div>
   )
 }
@@ -522,7 +522,7 @@ const AgentRunCopyButton: React.FC<{
       data-chat-agent-run-actions-current={isMostRecentMessage ? 'true' : undefined}
       className={clsx(
         visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
-        'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-neutral-400 transition-opacity duration-150 dark:text-neutral-500',
+        'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-(--browser-chrome-icon) transition-opacity duration-150',
         dimmedClasses,
         {
           'opacity-100 pointer-events-auto': showCopyButton && isMostRecentMessage,
@@ -1527,7 +1527,7 @@ const WorkedActivityDisclosure: React.FC<{
       data-streaming-style-part="worked-disclosure"
       className={clsx(
         'pb-2',
-        shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80',
+        shouldShowFooterDivider && 'border-b border-(--chat-surface-border)',
       )}
     >
       {isInteractive ? (
@@ -1535,7 +1535,7 @@ const WorkedActivityDisclosure: React.FC<{
           type="button"
           data-streaming-style-part="worked-disclosure-button"
           aria-expanded={open}
-          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
+          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
           onClick={() => setOpen((prev) => !prev)}
         >
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
@@ -1552,7 +1552,7 @@ const WorkedActivityDisclosure: React.FC<{
       ) : (
         <div
           data-streaming-style-part="worked-disclosure-status"
-          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-(--browser-chrome-icon)"
         >
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
@@ -1563,7 +1563,7 @@ const WorkedActivityDisclosure: React.FC<{
       {shouldShowHeaderDivider && (
         <div
           data-streaming-style-part="worked-disclosure-divider"
-          className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"
+          className="mt-2 border-t border-(--chat-surface-border)"
         />
       )}
 
@@ -3649,7 +3649,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                           className={clsx(
                             renderWindowSpacerHeight > 0 && 'relative shrink-0 overflow-hidden',
                             renderWindowSpacerHeight <= 0 && (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2'),
-                            'text-xs leading-5 text-neutral-400 dark:text-neutral-500',
+                            'text-xs leading-5 text-(--browser-chrome-icon)',
                           )}
                           style={renderWindowSpacerHeight > 0
                             ? { height: renderWindowSpacerHeight }

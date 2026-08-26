@@ -32,9 +32,52 @@ test('interleaved exploration keeps the compact Codex-style activity rows', asyn
   assert.match(source, /activityIconForDetail\(latestDetail\)/)
   assert.match(source, /data-streaming-style-part="interleaved-button"/)
   assert.match(source, /data-streaming-style-part="interleaved-title"/)
-  assert.match(source, /text-neutral-400/)
+  assert.match(source, /text-\(--browser-chrome-icon\)/)
   assert.doesNotMatch(source, /if \(hasTools\) return isActive \? 'Exploring' : 'Explored'/)
   assert.doesNotMatch(source, /text-\[color-mix\(in_srgb,var\(--browser-chrome-icon-hover\)_47%,transparent\)\]/)
+})
+
+test('worked and tool activity hover states use semantic chat foregrounds', async () => {
+  const [transcript, interleaved] = await Promise.all([
+    readFile(join(chatUiRoot, 'shells/ChatScrollableTranscript.tsx'), 'utf8'),
+    readFile(join(chatUiRoot, 'agent-items/SharedInterleavedExploreView.tsx'), 'utf8'),
+  ])
+  const workedDisclosure = transcript.slice(
+    transcript.indexOf('const WorkedActivityDisclosure'),
+    transcript.indexOf('interface AgentItemContentShellProps'),
+  )
+  const interleavedSummary = interleaved.slice(
+    interleaved.indexOf('const summaryClassName'),
+    interleaved.indexOf('const fileChangeTitleIsRunning'),
+  )
+
+  for (const source of [workedDisclosure, interleavedSummary]) {
+    assert.match(source, /text-\(--browser-chrome-icon\)/)
+    assert.match(source, /hover:text-\(--chat-message-text\)/)
+    assert.doesNotMatch(source, /hover:text-neutral-/)
+    assert.doesNotMatch(source, /dark:hover:/)
+  }
+})
+
+test('Radius dark utilities follow the resolved window theme instead of the OS media query', async () => {
+  const [styles, internalTheme, appearanceHook] = await Promise.all([
+    readFile(
+      join(import.meta.dirname, '../../src/renderer/shared/styles/browser-shell.css'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../src/renderer/lib/internal-pages/theme.ts'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../src/renderer/shared/hooks/use-appearance.ts'),
+      'utf8',
+    ),
+  ])
+
+  assert.match(styles, /@custom-variant dark \(&:is\(\.dark, \.dark \*\)\);/)
+  assert.match(internalTheme, /classList\.toggle\('dark', theme === 'dark'\)/)
+  assert.match(appearanceHook, /classList\.toggle\('dark', snapshot\.resolvedTheme === 'dark'\)/)
 })
 
 test('interleaved groups with no title and no details render nothing (no bare icon flash)', async () => {

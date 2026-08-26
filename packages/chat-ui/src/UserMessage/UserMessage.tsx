@@ -380,7 +380,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const sendButtonClassName =
     'size-8 rounded-full bg-(--chat-input-send-bg) text-(--chat-input-send-fg) hover:bg-(--chat-input-send-bg-hover) transition-none'
   const inlineActionButtonClassName =
-    'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
+    'inline-flex size-6 items-center justify-center rounded-[9px] text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text)'
   const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]'
   const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing
   const hasPageReferences = pageReferences.length > 0
@@ -647,7 +647,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
             {isInlineReadOnly && canExpandSentMessage ? (
               <button
                 type="button"
-                className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700"
+                className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--chat-surface-border)"
                 data-prevent-edit="true"
                 aria-expanded={isSentMessageExpanded}
                 onClick={(event) => {
@@ -750,7 +750,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
         </div>
         {isInlineReadOnly ? (
           <div
-            className="pointer-events-none flex h-6 w-fit max-w-[min(100%,36rem)] items-center justify-end gap-1 px-2 pt-1 text-xs text-neutral-400 opacity-0 transition-opacity duration-150 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100 dark:text-neutral-500"
+            className="pointer-events-none flex h-6 w-fit max-w-[min(100%,36rem)] items-center justify-end gap-1 px-2 pt-1 text-xs text-(--browser-chrome-icon) opacity-0 transition-opacity duration-150 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100"
             data-prevent-edit="true"
           >
             {sentTimeLabel ? (

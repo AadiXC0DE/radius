@@ -5,6 +5,12 @@
 @import '@inspector/brand/css/base.css';
 @import '@inspector/brand/css/radius.css';
 
+/* Radius resolves appearance per window and mirrors that result onto the
+   document's `.dark` class. Incognito is always dark even when macOS is
+   light, so Tailwind's dark utilities must follow Radius rather than the
+   system `prefers-color-scheme` media query. */
+@custom-variant dark (&:is(.dark, .dark *));
+
 /* Tailwind v4's autoscan only walks the current Vite root by default.
    The app renderer build roots at `radius/`, but internal-page extension
    builds root at `src/renderer/internal-pages/<page>`. Without the Radius

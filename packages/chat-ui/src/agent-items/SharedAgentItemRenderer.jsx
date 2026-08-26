@@ -49,7 +49,7 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, radiusRenderer
             case 'error':
                 return <SharedErrorNoticeView item={item}/>;
             case 'log':
-                return (<pre className="overflow-x-auto rounded-md bg-neutral-100 px-2 py-1 text-[11px] leading-snug text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                return (<pre className="overflow-x-auto rounded-md bg-(--chat-surface-muted) px-2 py-1 text-[11px] leading-snug text-(--chat-message-text)">
           {item.text}
         </pre>);
             case 'interleaved-explore':

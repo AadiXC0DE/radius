@@ -74,15 +74,15 @@ const DEFAULT_DEFERRED_AGENT_BATCH_DELAY_MS = 80;
 const DEFAULT_DEFERRED_AGENT_PLACEHOLDER_MIN_HEIGHT = '18rem';
 const DEFAULT_SUSPENDED_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem';
 function ModelChangeDivider({ event, visualStyle, }) {
-    return (<div data-chat-model-change-event="true" className={clsx(visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3', 'flex items-center gap-3 text-[13px] leading-none text-neutral-500 dark:text-neutral-400')} aria-label={`Model changed from ${event.fromModelLabel} to ${event.toModelLabel}`}>
-      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800"/>
+    return (<div data-chat-model-change-event="true" className={clsx(visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3', 'flex items-center gap-3 text-[13px] leading-none text-(--browser-chrome-icon)')} aria-label={`Model changed from ${event.fromModelLabel} to ${event.toModelLabel}`}>
+      <div className="h-px min-w-0 flex-1 bg-(--chat-surface-border)"/>
       <div className="flex shrink-0 items-center gap-1.5">
         <Box className="size-4" strokeWidth={1.75} aria-hidden="true"/>
         <span>
           Model changed from {event.fromModelLabel} to {event.toModelLabel}.
         </span>
       </div>
-      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800"/>
+      <div className="h-px min-w-0 flex-1 bg-(--chat-surface-border)"/>
     </div>);
 }
 function parseTimestampMs(value) {
@@ -242,7 +242,7 @@ const AgentRunCopyButton = ({ itemKey, responseText, dimmedClasses, dimmedStyle,
     const showCopyButton = !isPendingPlaceholder && !isActiveMostRecentMessage && responseText.length > 0;
     if (suppressCopyResponseButton)
         return null;
-    return (<div data-chat-agent-run-actions="true" data-chat-agent-run-actions-current={isMostRecentMessage ? 'true' : undefined} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-neutral-400 transition-opacity duration-150 dark:text-neutral-500', dimmedClasses, {
+    return (<div data-chat-agent-run-actions="true" data-chat-agent-run-actions-current={isMostRecentMessage ? 'true' : undefined} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-(--browser-chrome-icon) transition-opacity duration-150', dimmedClasses, {
             'opacity-100 pointer-events-auto': showCopyButton && isMostRecentMessage,
             'opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100': showCopyButton && !isMostRecentMessage,
             'opacity-0 pointer-events-none': !showCopyButton,
@@ -971,19 +971,19 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
     const bodyVisible = isActive || open;
     const shouldShowHeaderDivider = isActive;
     const shouldShowFooterDivider = !isActive && hasFollowingContent;
-    return (<div data-streaming-style-part="worked-disclosure" className={clsx('pb-2', shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80')}>
-      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={() => setOpen((prev) => !prev)}>
+    return (<div data-streaming-style-part="worked-disclosure" className={clsx('pb-2', shouldShowFooterDivider && 'border-b border-(--chat-surface-border)')}>
+      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen((prev) => !prev)}>
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>
           <ChevronRight className={clsx('size-4 shrink-0 text-current opacity-70 transition-transform duration-200', open && 'rotate-90')} strokeWidth={1.8}/>
-        </button>) : (<div data-streaming-style-part="worked-disclosure-status" className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+        </button>) : (<div data-streaming-style-part="worked-disclosure-status" className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-(--browser-chrome-icon)">
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>
         </div>)}
 
-      {shouldShowHeaderDivider && (<div data-streaming-style-part="worked-disclosure-divider" className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"/>)}
+      {shouldShowHeaderDivider && (<div data-streaming-style-part="worked-disclosure-divider" className="mt-2 border-t border-(--chat-surface-border)"/>)}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer
             (shared toggle); pinned segments — steer bubbles and their steering
@@ -2443,7 +2443,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     <div className={visualStyle === 'inline-start'
                 ? 'mx-auto w-full max-w-3xl'
                 : 'px-1 -mr-2 w-[calc(100%+8px)]'}>
-                      {hiddenTurnGroupCount > 0 ? (<div data-chat-transcript-render-window="true" data-chat-transcript-hidden-turn-group-count={hiddenTurnGroupCount} data-chat-transcript-render-window-spacer-height={renderWindowSpacerHeight || undefined} className={clsx(renderWindowSpacerHeight > 0 && 'relative shrink-0 overflow-hidden', renderWindowSpacerHeight <= 0 && (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2'), 'text-xs leading-5 text-neutral-400 dark:text-neutral-500')} style={renderWindowSpacerHeight > 0
+                      {hiddenTurnGroupCount > 0 ? (<div data-chat-transcript-render-window="true" data-chat-transcript-hidden-turn-group-count={hiddenTurnGroupCount} data-chat-transcript-render-window-spacer-height={renderWindowSpacerHeight || undefined} className={clsx(renderWindowSpacerHeight > 0 && 'relative shrink-0 overflow-hidden', renderWindowSpacerHeight <= 0 && (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2'), 'text-xs leading-5 text-(--browser-chrome-icon)')} style={renderWindowSpacerHeight > 0
                     ? { height: renderWindowSpacerHeight }
                     : undefined}>
                           <div className={clsx(renderWindowSpacerHeight > 0 && 'absolute left-0 right-0 top-0', renderWindowSpacerHeight > 0
