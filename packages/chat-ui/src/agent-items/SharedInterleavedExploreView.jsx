@@ -492,8 +492,8 @@ function WorkDetailContent({ detail, active, fileNameMode = 'button', }) {
         return (<>
         <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
         <FileNameLink detail={detail} mode={fileNameMode}/>
-        {typeof detail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 tabular-nums dark:text-emerald-400">+{detail.plus}</span>) : null}
-        {typeof detail.minus === 'number' ? (<span className="shrink-0 text-red-500 tabular-nums dark:text-red-400">-{detail.minus}</span>) : null}
+        {typeof detail.plus === 'number' ? (<span className="shrink-0 text-(--chat-browser-status-success) tabular-nums">+{detail.plus}</span>) : null}
+        {typeof detail.minus === 'number' ? (<span className="shrink-0 text-(--chat-browser-status-danger) tabular-nums">-{detail.minus}</span>) : null}
       </>);
     }
     return (<>
@@ -651,28 +651,28 @@ function BrowserHarnessDisclosure({ detail, active }) {
         <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
       </button>
 
-      {open && (<div data-streaming-style-part="interleaved-browser-harness-payload" className="relative mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+      {open && (<div data-streaming-style-part="interleaved-browser-harness-payload" className="relative mt-1 overflow-hidden rounded-lg bg-(--chat-surface-elevated) px-3 pb-8 pt-2 text-(--browser-chrome-icon)">
           <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
             <span>{payload.toolName}</span>
-            <button type="button" aria-label="Copy browser harness payload" className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100" onClick={copyPayload}>
+            <button type="button" aria-label="Copy browser harness payload" className="inline-flex size-6 items-center justify-center rounded-md text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text) focus-visible:outline-none" onClick={copyPayload}>
               {copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
             </button>
           </div>
 
           {payload.code ? (<div className="mb-3">
-              <div className="mb-1 text-xs uppercase text-neutral-500 dark:text-neutral-400">JavaScript</div>
-              <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100">{payload.code}</pre>
+              <div className="mb-1 text-xs uppercase text-(--browser-chrome-icon)">JavaScript</div>
+              <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-(--chat-surface-muted) p-2 font-mono text-[13px] leading-5 text-(--chat-message-text)">{payload.code}</pre>
             </div>) : null}
 
           {payload.summary.length > 0 ? (<div className="mb-3 space-y-1 text-sm leading-5">
-              {payload.summary.map((line) => (<div key={line} className="truncate text-neutral-600 dark:text-neutral-300" title={line}>
+              {payload.summary.map((line) => (<div key={line} className="truncate text-(--browser-chrome-icon)" title={line}>
                   {line}
                 </div>))}
             </div>) : null}
 
-          <div className="mb-1 text-xs uppercase text-neutral-500 dark:text-neutral-400">Payload</div>
-          <CappedPre text={payload.visibleJson} className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100"/>
-          <div data-streaming-style-part="interleaved-browser-harness-status" className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+          <div className="mb-1 text-xs uppercase text-(--browser-chrome-icon)">Payload</div>
+          <CappedPre text={payload.visibleJson} className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-(--chat-surface-muted) p-2 font-mono text-[13px] leading-5 text-(--chat-message-text)"/>
+          <div data-streaming-style-part="interleaved-browser-harness-status" className="absolute bottom-2 right-3 text-sm leading-5 text-(--browser-chrome-icon)">
             {statusText}
           </div>
         </div>)}
@@ -689,8 +689,8 @@ function MemoryReadDisclosure({ detail, active }) {
         <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
       </button>
 
-      {open && (<div data-streaming-style-part="interleaved-memory-content" className="mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 py-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
-          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{content || 'No content'}</pre>
+      {open && (<div data-streaming-style-part="interleaved-memory-content" className="mt-1 overflow-hidden rounded-lg bg-(--chat-surface-elevated) px-3 py-2 text-(--browser-chrome-icon)">
+          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-(--chat-message-text)">{content || 'No content'}</pre>
         </div>)}
     </div>);
 }
@@ -802,15 +802,15 @@ function CommandShellPanel({ detail, active, commandInfo: providedCommandInfo, f
             window.setTimeout(() => setCopied(false), 1200);
         }).catch(() => { });
     }, [copyText]);
-    return (<div data-streaming-style-part="interleaved-command-shell" className={clsx('relative overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300', !flush && 'mt-1')}>
+    return (<div data-streaming-style-part="interleaved-command-shell" className={clsx('relative overflow-hidden rounded-lg bg-(--chat-surface-elevated) px-3 pb-8 pt-2 text-(--browser-chrome-icon)', !flush && 'mt-1')}>
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <span>Shell</span>
-        <button type="button" aria-label="Copy command output" className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100" onClick={copyCommandOutput}>
+        <button type="button" aria-label="Copy command output" className="inline-flex size-6 items-center justify-center rounded-md text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text) focus-visible:outline-none" onClick={copyCommandOutput}>
           {copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
         </button>
       </div>
-      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
-      <div data-streaming-style-part="interleaved-command-status" className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-(--chat-message-text)">{shellText}</pre>
+      <div data-streaming-style-part="interleaved-command-status" className="absolute bottom-2 right-3 text-sm leading-5 text-(--browser-chrome-icon)">
         {statusText}
       </div>
     </div>);
@@ -906,7 +906,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
     // the actual reasoning text is never rendered, and the line vanishes once
     // the reasoning completes (no persisted "Thought" trace).
-    const thinkingShimmer = (<div data-streaming-style-part="interleaved-thinking-inline" className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+    const thinkingShimmer = (<div data-streaming-style-part="interleaved-thinking-inline" className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-(--browser-chrome-icon)">
       <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
         Thinking
       </span>
@@ -933,8 +933,8 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail;
     const fileChangeTitleDetail = collapsedFileChangeTitleDetail;
     const summaryIsInteractive = isExpandable || Boolean(fallbackSummaryFilePath && openInEditor);
-    const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500', summaryIsInteractive
-        ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
+    const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-(--browser-chrome-icon) transition-colors focus-visible:outline-none', summaryIsInteractive
+        ? 'cursor-pointer cursor-interaction hover:text-(--chat-message-text)'
         : 'cursor-default');
     const fileChangeTitleIsRunning = fileChangeTitleDetail
         ? isDetailActive(fileChangeTitleDetail, isActive, true)
@@ -947,7 +947,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
       <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
-      <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
+      <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-(--chat-message-text)')} style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
       </span>

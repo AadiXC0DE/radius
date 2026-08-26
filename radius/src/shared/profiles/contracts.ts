@@ -20,6 +20,7 @@ export type ProfileSwitcherMenuResult =
 export type BrowserShellProfilesApi = {
   listProfiles: () => Promise<BrowserShellProfileRecord[]>
   getCurrentProfile: () => Promise<CurrentProfileContext>
+  getCurrentProfileSync: () => CurrentProfileContext | null
   createProfile: (input?: CreateProfileInput) => Promise<BrowserShellProfileRecord>
   discoverBrowserImports: () => Promise<DiscoverBrowserImportsResult>
   importBrowserProfile: (input: ImportBrowserProfileInput) => Promise<BrowserShellProfileRecord>

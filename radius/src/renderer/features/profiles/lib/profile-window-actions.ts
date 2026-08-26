@@ -19,6 +19,14 @@ export function getCurrentProfile(): Promise<CurrentProfileContext> {
   return window.browserShell.profiles.getCurrentProfile()
 }
 
+export function getCurrentProfileSync(): CurrentProfileContext | null {
+  try {
+    return window.browserShell.profiles.getCurrentProfileSync()
+  } catch {
+    return null
+  }
+}
+
 export function createProfile(input?: CreateProfileInput): Promise<BrowserShellProfileRecord> {
   return window.browserShell.profiles.createProfile(input)
 }

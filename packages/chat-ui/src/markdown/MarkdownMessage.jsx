@@ -41,10 +41,10 @@ function createDefaultComponents(variant) {
             : '[&:not(:first-child)]:mt-2.5';
     const inlineCodeClass = variant === 'thinking'
         ? 'px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[0.9em] font-mono not-italic'
-        : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono px-1 py-0.5';
+        : 'rounded bg-(--chat-surface-muted) text-[0.9em] font-mono px-1 py-0.5';
     const codeBlockClass = variant === 'thinking'
         ? 'rounded bg-neutral-100/60 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-2 my-1 overflow-x-auto not-italic'
-        : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto';
+        : 'rounded bg-(--chat-surface-muted) text-[0.9em] font-mono block p-3 my-2 overflow-x-auto';
     return {
         p({ node, children, ...props }) {
             const firstChild = node?.children?.[0];
@@ -113,7 +113,7 @@ export function MarkdownMessage({ text, variant = 'assistant', className, compon
             ? 'text-sm leading-relaxed text-(--chat-message-text)'
             : variant === 'compact'
                 ? 'text-xs leading-relaxed text-neutral-800 dark:text-neutral-200'
-                : 'text-sm leading-relaxed text-neutral-900 dark:text-neutral-100', className)}>
+                : 'text-sm leading-relaxed text-(--chat-message-text)', className)}>
       <Streamdown mode="streaming" components={mergedComponents} remarkPlugins={[remarkGfm]} rehypePlugins={(isStreaming ? STREAMING_REHYPE_PLUGINS : SETTLED_REHYPE_PLUGINS)} isAnimating={isStreaming} parseIncompleteMarkdown={isStreaming} controls={false}>
         {normalizedText}
       </Streamdown>

@@ -5,6 +5,7 @@ import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import {
   createProfile,
   getCurrentProfile,
+  getCurrentProfileSync,
   listProfiles,
   onProfilesUpdated,
   openProfileWindow,
@@ -55,9 +56,15 @@ function createDefaultProfileFallback(): BrowserShellProfileRecord {
 }
 
 export function ProfilesProvider({ children }: { children: React.ReactNode }) {
-  const [ready, setReady] = React.useState(false)
-  const [currentProfile, setCurrentProfile] = React.useState<BrowserShellProfileRecord | null>(null)
-  const [profiles, setProfiles] = React.useState<BrowserShellProfileRecord[]>([])
+  const initialProfile = React.useMemo(
+    () => getCurrentProfileSync()?.profile ?? null,
+    [],
+  )
+  const [ready, setReady] = React.useState(initialProfile !== null)
+  const [currentProfile, setCurrentProfile] = React.useState<BrowserShellProfileRecord | null>(initialProfile)
+  const [profiles, setProfiles] = React.useState<BrowserShellProfileRecord[]>(
+    initialProfile ? [initialProfile] : [],
+  )
 
   const refreshProfiles = React.useCallback(async () => {
     const [currentResult, profilesResult] = await Promise.allSettled([
