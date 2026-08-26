@@ -3,11 +3,11 @@
 import * as React from 'react'
 import { X } from 'lucide-react'
 
-export type AttachmentCardElevation = 'default' | 'sent'
+export type AttachmentCardElevation = 'default' | 'subtle' | 'sent'
 
 type AttachmentCardProps = {
   title: string
-  subtitle: React.ReactNode
+  subtitle?: React.ReactNode
   leading: React.ReactNode
   elevation?: AttachmentCardElevation
   className?: string
@@ -44,9 +44,11 @@ export function AttachmentCard({
 }: AttachmentCardProps) {
   const elevationClassName = elevation === 'sent'
     ? 'shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] dark:shadow-[0_2px_8px_rgba(15,23,42,0.13)] dark:ring-white/[0.05]'
-    : 'shadow-none'
+    : elevation === 'subtle'
+      ? 'shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]'
+      : 'shadow-none dark:shadow-none'
   const rootClassName = classNames(
-    'group/reference relative flex w-[220px] max-w-full shrink-0 items-center gap-3 rounded-2xl bg-neutral-100 px-3 py-2 text-left dark:bg-neutral-800',
+    'group/reference relative flex w-[220px] max-w-full shrink-0 items-center gap-3 rounded-2xl bg-[var(--chat-surface-muted,#f5f5f5)] px-3 py-2 text-left',
     elevationClassName,
     onActivate && 'transition-colors hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-neutral-700',
     className,
@@ -56,7 +58,7 @@ export function AttachmentCard({
       <span
         data-attachment-card-leading="true"
         className={classNames(
-          'relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white text-neutral-500 shadow-sm dark:bg-neutral-900 dark:text-neutral-300',
+          'relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--chat-surface-elevated,#fff)] text-neutral-500 shadow-sm dark:text-neutral-300',
           leadingClassName,
         )}
       >
@@ -71,16 +73,18 @@ export function AttachmentCard({
         >
           {title}
         </span>
-        <span
-          data-attachment-card-subtitle="true"
-          className={classNames(
-            'block truncate text-sm text-neutral-500 dark:text-neutral-400',
-            subtitleClassName,
-          )}
-          title={subtitleAttribute}
-        >
-          {subtitle}
-        </span>
+        {subtitle ? (
+          <span
+            data-attachment-card-subtitle="true"
+            className={classNames(
+              'block truncate text-sm text-neutral-500 dark:text-neutral-400',
+              subtitleClassName,
+            )}
+            title={subtitleAttribute}
+          >
+            {subtitle}
+          </span>
+        ) : null}
       </span>
 
       {onRemove ? (
