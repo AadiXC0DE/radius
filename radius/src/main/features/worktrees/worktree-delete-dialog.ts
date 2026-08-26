@@ -28,7 +28,7 @@ interface WorktreeNativeDialogOptions {
 }
 
 export type WorktreeRemoteSyncRecoveryDecision =
-  | { action: 'retry' | 'continue' | 'cancel' }
+  | { action: 'retry' | 'continue' | 'cancel' | 'install-github-cli' }
   | { action: 'github-login'; hostname: string }
 
 interface WorktreeNativeInputDialogOptions extends WorktreeNativeDialogOptions {
@@ -275,7 +275,10 @@ function githubHttpsHostnameForRemoteSyncFailure(
 export async function promptNativeWorktreeRemoteSyncRecovery(
   parent: BrowserWindow | undefined,
   response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
-  options: { githubLoginFailureDetail?: string } = {},
+  options: {
+    githubCliAvailable?: boolean
+    githubLoginFailureDetail?: string
+  } = {},
 ): Promise<WorktreeRemoteSyncRecoveryDecision> {
   const remote = response.remote?.trim() || 'origin'
   const requestedRef = response.requestedRef?.trim() || `${remote}/HEAD`
@@ -284,26 +287,38 @@ export async function promptNativeWorktreeRemoteSyncRecovery(
     : `${remote}/${requestedRef}`
   const localFallbackRef = response.localFallbackRef?.trim() || null
   const githubHostname = githubHttpsHostnameForRemoteSyncFailure(response)
-  const detail = githubHostname && options.githubLoginFailureDetail
+  const githubCliRequired = Boolean(githubHostname) && options.githubCliAvailable === false
+  const detail = githubCliRequired
+    ? 'Radius uses GitHub CLI to connect your account and update this branch. Install GitHub CLI, then try again.'
+    : githubHostname && options.githubLoginFailureDetail
     ? options.githubLoginFailureDetail
     : githubHostname
     ? `Radius needs GitHub access to update ${displayRef} before creating this worktree.`
     : `Check your connection, then try updating ${displayRef} again.`
   const decision = await showWorktreeNativeDialogDecision(parent, {
-    title: githubHostname && options.githubLoginFailureDetail
+    title: githubCliRequired
+      ? 'GitHub CLI required'
+      : githubHostname && options.githubLoginFailureDetail
       ? 'GitHub wasn’t connected'
       : githubHostname
         ? 'Connect GitHub to continue'
         : `Couldn’t update ${displayRef}`,
     detail,
     technicalDetails: `Git reported: ${conciseGitError(response.error)}`,
-    primaryLabel: githubHostname ? 'Connect GitHub' : 'Try Again',
+    primaryLabel: githubCliRequired
+      ? 'Install GitHub CLI'
+      : githubHostname
+        ? 'Connect GitHub'
+        : 'Try Again',
     primaryKind: 'primary',
     ...(localFallbackRef ? {
       secondaryLabel: 'Use Local State',
       secondaryHelp: `${localFallbackRef} may be out of date and may not include newer changes from GitHub.`,
     } : {}),
   })
+  if (decision === 'accept' && githubCliRequired) {
+    return { action: 'install-github-cli' }
+  }
   if (decision === 'accept' && githubHostname) {
     return { action: 'github-login', hostname: githubHostname }
   }
