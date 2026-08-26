@@ -485,6 +485,21 @@ static NSRect RadiusNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
 
 @end
 
+@interface RadiusNuxDismissibleScrimView : ModalScrimView
+@property(nonatomic, weak) id dismissalTarget;
+@property(nonatomic, assign) SEL dismissalAction;
+@end
+
+@implementation RadiusNuxDismissibleScrimView
+
+- (void)mouseDown:(NSEvent*)event {
+  (void)event;
+  if (!self.dismissalTarget || !self.dismissalAction) return;
+  [NSApp sendAction:self.dismissalAction to:self.dismissalTarget from:self];
+}
+
+@end
+
 @interface RadiusNuxDestructiveActionButton : NSButton
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, assign) BOOL hoveringAction;
@@ -5891,11 +5906,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (!parentView) return;
   [self clearSubscriptionOptionHoverStates];
 
-  ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
+  RadiusNuxDismissibleScrimView* overlay = [[RadiusNuxDismissibleScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   overlay.wantsLayer = YES;
   overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
   overlay.alphaValue = 0.0;
+  overlay.dismissalTarget = self;
+  overlay.dismissalAction = @selector(dismissSkipSubscriptionConfirmation:);
   [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
   self.skipSubscriptionOverlay = overlay;
 
@@ -5934,16 +5951,16 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [modal addSubview:body];
 
   const CGFloat buttonGap = 12.0;
-  const CGFloat skipButtonWidth = 150.0;
+  const CGFloat skipButtonWidth = 190.0;
   const CGFloat chooseProviderButtonWidth = 176.0;
   const CGFloat buttonGroupWidth = skipButtonWidth + buttonGap + chooseProviderButtonWidth;
   const CGFloat buttonX = modalWidth - 28.0 - buttonGroupWidth;
   const CGFloat buttonY = modalHeight - 70.0;
   RadiusNuxDestructiveActionButton* skipButton = [[RadiusNuxDestructiveActionButton alloc]
     initWithFrame:NSMakeRect(buttonX, buttonY, skipButtonWidth, 42.0)
-    title:@"Continue without AI"
-    target:self
-    action:@selector(confirmSkipSubscription:)];
+            title:@"Continue without AI"
+           target:self
+           action:@selector(confirmSkipSubscription:)];
   [modal addSubview:skipButton];
 
   NSButton* chooseProviderButton = [NSButton buttonWithTitle:@"Choose a provider"
