@@ -1028,11 +1028,14 @@ function AppShell() {
 function AppShortcuts({ children }: { children: React.ReactNode }) {
   const { profiles, openProfileWindow, currentProfile } = useProfiles()
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const { toggle: toggleTheme } = useAppearance()
+  const { toggle: toggleTheme } = useAppearance({
+    forceTheme: privateBrowsing ? 'dark' : undefined,
+  })
 
   const handlers = useMemo(() => {
-    const map: Partial<Record<BrowserShortcutId, () => void>> = {}
-    if (!privateBrowsing) map['theme.toggle'] = () => toggleTheme()
+    const map: Partial<Record<BrowserShortcutId, () => void>> = {
+      'theme.toggle': () => toggleTheme(),
+    }
     for (let n = 1; n <= 9; n++) {
       const id = `profiles.switch-${n}` as BrowserShortcutId
       map[id] = () => {
@@ -1042,7 +1045,7 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
       }
     }
     return map
-  }, [openProfileWindow, privateBrowsing, profiles, toggleTheme])
+  }, [openProfileWindow, profiles, toggleTheme])
 
   return (
     <BrowserShortcutsProvider handlers={handlers}>
@@ -1062,19 +1065,10 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
   )
 }
 
-function WindowAppearanceProvider({ children }: { children: React.ReactNode }) {
-  const currentProfile = useCurrentProfile()
-  return (
-    <AppearanceProvider mode={currentProfile?.offTheRecord === true ? 'private' : 'standard'}>
-      {children}
-    </AppearanceProvider>
-  )
-}
-
 export default function App() {
   return (
-    <ProfilesProvider>
-      <WindowAppearanceProvider>
+    <AppearanceProvider>
+      <ProfilesProvider>
         <BrowserShellChatHostProvider>
           <ChatConversationsProvider>
             <ChatPanelProvider>
@@ -1086,7 +1080,7 @@ export default function App() {
             </ChatPanelProvider>
           </ChatConversationsProvider>
         </BrowserShellChatHostProvider>
-      </WindowAppearanceProvider>
-    </ProfilesProvider>
+      </ProfilesProvider>
+    </AppearanceProvider>
   )
 }

@@ -64,11 +64,11 @@ test('main-process Cmd+T creates tabs at the real newtab URL with no deferred ma
   assert.match(burstCreate, /lazyBrowserTabs: true/)
 
   // Pre-paint pane background is plumbed through webPreferences.
-  assert.match(singleCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(window\)/)
-  assert.match(burstCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(window\)/)
+  assert.match(singleCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(\)/)
+  assert.match(burstCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(\)/)
   assert.match(source, /const RADIUS_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'/)
   assert.match(source, /const RADIUS_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'/)
-  assert.match(source, /getNativeAppearanceForWindow\(window\) === 'dark'/)
+  assert.match(source, /nativeTheme\.shouldUseDarkColors/)
 })
 
 test('renderer active newtab creates load the target immediately with no stamp', () => {

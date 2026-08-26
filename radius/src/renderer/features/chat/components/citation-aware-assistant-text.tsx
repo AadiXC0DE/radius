@@ -28,7 +28,7 @@ export interface CitationAwareAssistantTextProps {
 const CITATION_PROBE = /\[src:\d+\]/
 
 const defaultFallbackRenderer = (text: string): React.ReactNode => (
-  <div className="text-sm leading-relaxed text-(--chat-message-text) whitespace-pre-wrap">
+  <div className="text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-wrap">
     {text}
   </div>
 )
@@ -44,7 +44,7 @@ export const CitationAwareAssistantText: React.FC<CitationAwareAssistantTextProp
   }
   return (
     <div
-      className="text-sm leading-relaxed text-(--chat-message-text) whitespace-pre-wrap"
+      className="text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-wrap"
       data-streaming-style-part="assistant-text-with-citations"
     >
       {hydrateCitationsInText(text, sources)}

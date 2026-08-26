@@ -69,7 +69,13 @@ export function useChatInternalPageBridge({
 }) {
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const { appearanceSnapshot } = useAppearance()
+  const { appearanceSnapshot, effectiveTheme } = useAppearance({
+    forceTheme: privateBrowsing ? 'dark' : undefined,
+  })
+  const internalAppearanceSnapshot = React.useMemo(() => ({
+    ...appearanceSnapshot,
+    resolvedTheme: effectiveTheme,
+  }), [appearanceSnapshot, effectiveTheme])
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
     [currentProfile],
@@ -89,7 +95,8 @@ export function useChatInternalPageBridge({
 
   React.useLayoutEffect(() => registerInternalPageAppearanceSurface(
     activeWebContents as InternalPageThemeWebContents | null,
-  ), [activeWebContents])
+    { forceTheme: privateBrowsing ? 'dark' : undefined },
+  ), [activeWebContents, privateBrowsing])
 
   // Profile state is independent from the synchronous appearance registry.
   React.useEffect(() => {
@@ -101,7 +108,7 @@ export function useChatInternalPageBridge({
     const unsubscribe = subscribeToNewtabReady(({ browserTabId }) => {
       const wc = activeWebContents as AppearanceWebContents
       if (!wc || wc.id !== browserTabId) return
-      postLatestAppearanceToInternalPage(wc)
+      postLatestAppearanceToInternalPage(wc, privateBrowsing ? 'dark' : undefined)
       postProfileStateToInternalPage(wc, profilePayload)
     })
     return unsubscribe
@@ -140,7 +147,7 @@ export function useChatInternalPageBridge({
     pendingSeedImageAttachmentsByBrowserTabId: host.pendingSeedImageAttachmentsByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId: host.pendingSeedMentionContextsByBrowserTabId,
     conversationFaviconStatusById: host.conversationFaviconStatusById,
-    appearanceSnapshot,
+    appearanceSnapshot: internalAppearanceSnapshot,
     profilePayload,
     currentProfileId: currentProfile?.id ?? null,
     browserTabs,
