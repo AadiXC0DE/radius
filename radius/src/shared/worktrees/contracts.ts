@@ -22,12 +22,14 @@ export type BrowserShellWorktreeSetupStatus =
 export type BrowserShellWorktreeStartingState = 'head' | 'working-tree'
 
 export type BrowserShellCreateWorktreeErrorType =
+  | 'cancelled'
   | 'invalid-label'
   | 'duplicate-label'
   | 'invalid-source'
   | 'not-git-repository'
   | 'invalid-starting-ref'
   | 'path-conflict'
+  | 'remote-sync-failed'
   | 'git-command-failed'
 
 export type BrowserShellRenameWorktreeErrorType =
@@ -108,15 +110,14 @@ export type BrowserShellCreateWorktreeResponse =
       success: false
       error: string
       errorType: BrowserShellCreateWorktreeErrorType
+      remote?: string
+      remoteHttpsHostname?: string | null
+      requestedRef?: string | null
+      localFallbackRef?: string | null
     }
 
 export type BrowserShellCreateWorktreeWithDialogResponse =
-  | BrowserShellCreateWorktreeResponse
-  | {
-      success: false
-      error: string
-      errorType: 'cancelled'
-    }
+  BrowserShellCreateWorktreeResponse
 
 export interface BrowserShellDeleteWorktreeRequest {
   workspaceId?: string | null

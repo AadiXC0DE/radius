@@ -6142,7 +6142,7 @@ app.whenReady().then(async () => {
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()
   registerProjectSettingsHandlers()
-  registerWorktreeHandlers()
+  registerWorktreeHandlers({ openUrlInTab: sendOpenUrlInTab })
   registerRecentWorkspaceHandlers()
   // Re-broadcast recent workspaces whenever a worktree is marked deleting,
   // removed, or restored as failed, since those transitions change the merged
