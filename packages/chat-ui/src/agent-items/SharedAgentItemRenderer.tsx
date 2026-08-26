@@ -192,23 +192,23 @@ function SharedErrorNoticeView({ item }: { item: Extract<AgentEventItem, { kind:
       {open && (
         <div
           data-streaming-style-part="agent-error-payload"
-          className="relative mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300"
+          className="relative mt-1 overflow-hidden rounded-lg bg-(--chat-surface-elevated) px-3 pb-8 pt-2 text-(--browser-chrome-icon)"
         >
           <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
             <span>Payload</span>
             <button
               type="button"
               aria-label="Copy error payload"
-              className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100"
+              className="inline-flex size-6 items-center justify-center rounded-md text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text) focus-visible:outline-none"
               onClick={copyPayload}
             >
               {copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
             </button>
           </div>
-          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100">{payload}</pre>
+          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-(--chat-surface-muted) p-2 font-mono text-[13px] leading-5 text-(--chat-message-text)">{payload}</pre>
           <div
             data-streaming-style-part="agent-error-status"
-            className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400"
+            className="absolute bottom-2 right-3 text-sm leading-5 text-(--browser-chrome-icon)"
           >
             Failed
           </div>

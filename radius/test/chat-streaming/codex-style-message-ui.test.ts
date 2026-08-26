@@ -91,4 +91,51 @@ test('assistant inline and block code use the semantic muted surface', async () 
     assert.match(source, /bg-\(--chat-surface-muted\)/)
     assert.doesNotMatch(source, /bg-neutral-200/)
   }
+
+  const richBlocks = assistantComponents.slice(
+    assistantComponents.indexOf('function SharedCodeBlock'),
+    assistantComponents.indexOf('function textFromReactNode'),
+  )
+  assert.match(richBlocks, /bg-\(--chat-surface-elevated\)/)
+  assert.match(richBlocks, /text-\(--chat-message-text\)/)
+  assert.doesNotMatch(richBlocks, /bg-neutral-100/)
+  assert.doesNotMatch(richBlocks, /dark:bg-neutral-800\/80/)
+
+  const tableComponents = assistantComponents.slice(assistantComponents.indexOf('table(props'))
+  assert.match(tableComponents, /border-\(--chat-surface-border\)/)
+  assert.match(tableComponents, /bg-\(--chat-surface-muted\)/)
+  assert.doesNotMatch(tableComponents, /bg-neutral-100/)
+})
+
+test('file change summaries use semantic surfaces in private transcripts', async () => {
+  const source = await readFile(join(chatUiRoot, 'shells/ChatScrollableTranscript.tsx'), 'utf8')
+  const card = source.slice(
+    source.indexOf('const FileChangesSummaryCard'),
+    source.indexOf('const TranscriptModelChangeEvent'),
+  )
+
+  assert.match(card, /bg-\(--chat-surface-elevated\)/)
+  assert.match(card, /bg-\(--chat-surface-muted\)/)
+  assert.match(card, /border-\(--chat-surface-border\)/)
+  assert.match(card, /text-\(--chat-message-text\)/)
+  assert.doesNotMatch(card, /bg-white/)
+})
+
+test('expanded errors and search results use semantic private surfaces', async () => {
+  const [agentRenderer, webSearch] = await Promise.all([
+    readFile(join(chatUiRoot, 'agent-items/SharedAgentItemRenderer.tsx'), 'utf8'),
+    readFile(join(chatUiRoot, 'tools/WebSearch/Presentation.tsx'), 'utf8'),
+  ])
+  const errorPayload = agentRenderer.slice(
+    agentRenderer.indexOf('function SharedErrorNoticeView'),
+    agentRenderer.indexOf('function formatErrorEventPayload'),
+  )
+
+  for (const source of [errorPayload, webSearch]) {
+    assert.match(source, /bg-\(--chat-surface-elevated\)/)
+    assert.match(source, /bg-\(--chat-surface-muted\)/)
+    assert.match(source, /text-\(--chat-message-text\)/)
+    assert.doesNotMatch(source, /bg-white/)
+    assert.doesNotMatch(source, /bg-neutral-100/)
+  }
 })

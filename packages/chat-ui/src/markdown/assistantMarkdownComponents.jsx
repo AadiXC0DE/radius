@@ -26,7 +26,7 @@ function formatCodeBytes(bytes) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console']);
-const BLOCK_COPY_BUTTON_CLASS = 'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100';
+const BLOCK_COPY_BUTTON_CLASS = 'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-(--browser-chrome-icon) opacity-0 transition-colors hover:bg-(--chat-surface-muted) hover:text-(--chat-message-text) focus-visible:opacity-100 focus-visible:outline-none';
 export function isShellCodeLanguage(language) {
     return SHELL_CODE_LANGUAGES.has((language ?? '').trim().toLowerCase());
 }
@@ -116,16 +116,16 @@ function SharedCodeBlock({ code, language, displayName, badge, }) {
     // Cap the mounted text for large code blocks; Copy still copies full `code`.
     const capped = React.useMemo(() => capOutputForDisplay(code, ASSISTANT_CODE_BLOCK_DISPLAY_CAP), [code]);
     const displayCode = expanded ? code : capped.text;
-    return (<div className="group/code relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+    return (<div className="group/code relative my-2 overflow-hidden rounded-[14px] bg-(--chat-surface-elevated) px-3 pb-4 pt-2 text-(--browser-chrome-icon)">
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">{displayName || language || 'Code'}</span>
-          {badge ? (<span className="shrink-0 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
+          {badge ? (<span className="shrink-0 text-[11px] leading-4 text-(--browser-chrome-icon)">
               {badge}
             </span>) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {capped.truncated ? (<button type="button" className="shrink-0 cursor-pointer rounded px-1 text-[11px] leading-4 text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100" onClick={(event) => {
+          {capped.truncated ? (<button type="button" className="shrink-0 cursor-pointer rounded px-1 text-[11px] leading-4 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text)" onClick={(event) => {
                 event.stopPropagation();
                 setExpanded((value) => !value);
             }}>
@@ -154,14 +154,14 @@ function ShellMarkdownBlock({ code }) {
     const shellText = React.useMemo(() => formatShellCommandSnippet(code), [code]);
     const copyText = React.useMemo(() => formatShellCommandCopyText(code), [code]);
     const shellCopy = useBlockCopy(copyText);
-    return (<div className="group/shell relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+    return (<div className="group/shell relative my-2 overflow-hidden rounded-[14px] bg-(--chat-surface-elevated) px-3 pb-4 pt-2 text-(--browser-chrome-icon)">
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <span>Shell</span>
         <button type="button" aria-label="Copy shell commands" className={`${BLOCK_COPY_BUTTON_CLASS} group-hover/shell:opacity-100`} onClick={shellCopy.copy}>
           {shellCopy.copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
         </button>
       </div>
-      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
+      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-(--chat-message-text)">{shellText}</pre>
     </div>);
 }
 function textFromReactNode(node) {
@@ -259,15 +259,15 @@ export function createAssistantMarkdownComponents(options) {
             {children}
           </AssistantFileLink>);
             }
-            return (<a href={normalizedHref} className="break-words text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
+            return (<a href={normalizedHref} className="break-words text-(--chat-browser-link) underline hover:opacity-85" target="_blank" rel="noopener noreferrer" {...rest}>
           {children}
         </a>);
         },
         blockquote(props) {
-            return (<blockquote className="my-2 border-l-4 border-neutral-300 pl-4 italic text-neutral-700 dark:border-neutral-700 dark:text-neutral-300" {...props}/>);
+            return (<blockquote className="my-2 border-l-4 border-(--chat-surface-border) pl-4 italic text-(--browser-chrome-icon)" {...props}/>);
         },
         hr(props) {
-            return <hr className="my-4 border-neutral-300 dark:border-neutral-700" {...props}/>;
+            return <hr className="my-4 border-(--chat-surface-border)" {...props}/>;
         },
         img(props) {
             const { src, alt, ...rest } = props;
@@ -276,14 +276,14 @@ export function createAssistantMarkdownComponents(options) {
             return (<img src={src} alt={alt} className="my-2 h-auto max-w-full rounded" loading="lazy" decoding="async" {...rest}/>);
         },
         table(props) {
-            return (<div className="my-4 overflow-hidden rounded-md border-[0.5px] border-neutral-300 dark:border-neutral-700">
+            return (<div className="my-4 overflow-hidden rounded-md border-[0.5px] border-(--chat-surface-border)">
           <div className="overflow-x-auto">
             <table className="min-w-full border-separate border-spacing-0" {...props}/>
           </div>
         </div>);
         },
         thead(props) {
-            return <thead className="bg-neutral-100 dark:bg-neutral-800" {...props}/>;
+            return <thead className="bg-(--chat-surface-muted)" {...props}/>;
         },
         tbody(props) {
             return <tbody className="[&_tr:last-child_td]:border-b-0" {...props}/>;
@@ -292,10 +292,10 @@ export function createAssistantMarkdownComponents(options) {
             return <tr {...props}/>;
         },
         th(props) {
-            return (<th className="border-b-[0.5px] border-r-[0.5px] border-neutral-300 px-4 py-2 text-left font-semibold first:border-l-0 last:border-r-0 dark:border-neutral-700" {...props}/>);
+            return (<th className="border-b-[0.5px] border-r-[0.5px] border-(--chat-surface-border) px-4 py-2 text-left font-semibold first:border-l-0 last:border-r-0" {...props}/>);
         },
         td(props) {
-            return (<td className="border-b-[0.5px] border-r-[0.5px] border-neutral-300 px-4 py-2 first:border-l-0 last:border-r-0 dark:border-neutral-700" {...props}/>);
+            return (<td className="border-b-[0.5px] border-r-[0.5px] border-(--chat-surface-border) px-4 py-2 first:border-l-0 last:border-r-0" {...props}/>);
         },
         ul(props) {
             return <ul className="my-1 ml-6 list-outside list-disc space-y-0.5" {...props}/>;
