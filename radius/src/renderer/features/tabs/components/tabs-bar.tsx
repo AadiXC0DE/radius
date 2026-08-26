@@ -2461,7 +2461,7 @@ export const TabsBar = memo(function TabsBar() {
 
   const handleSelectTab = useCallback(
     (tabId: number, options?: BrowserTabSelectionOptions) => {
-      void setActiveTab(tabId, options)
+      void setActiveTab(tabId, { ...options, forceFocus: true })
     },
     [setActiveTab],
   )

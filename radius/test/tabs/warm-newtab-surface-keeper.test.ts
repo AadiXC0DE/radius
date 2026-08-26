@@ -287,6 +287,21 @@ test('adopt reserves and promotes synchronously without a press-time page round 
   )
 })
 
+test('adopt can override presentation for one placement-aware request', async () => {
+  const harness = createHarness()
+  harness.keeper.ensureWarmSurface()
+  harness.runIdle()
+  const surface = harness.handles[0]
+  prepare(surface)
+
+  const placementAwareAdoptions: FakeSurfaceHandle[] = []
+  assert.equal(await harness.keeper.adopt({
+    adoptSurface: (handle) => placementAwareAdoptions.push(handle),
+  }), true)
+  assert.deepEqual(placementAwareAdoptions, [surface])
+  assert.deepEqual(harness.adopted, [])
+})
+
 test('replacement prewarm waits until the owning native burst settles', async () => {
   const harness = createHarness()
   harness.keeper.ensureWarmSurface()

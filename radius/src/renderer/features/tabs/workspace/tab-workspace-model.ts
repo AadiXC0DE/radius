@@ -150,6 +150,11 @@ export type WorkspaceCreateActiveTabOptions = Pick<
   workspaceGroupId?: string
 }
 
+export type WorkspacePromoteActiveTabOptions = {
+  cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+  placement?: BrowserShellElectronWebContentsPlacement
+}
+
 /**
  * The model's only doorway to native state (spec §2: outputs are fork
  * semantic commands). `applyTransaction` must fold its committed reply
@@ -192,7 +197,8 @@ export type WorkspaceNativeCapabilities = {
   ) => Promise<WorkspaceNativeCreateResult>
   promoteActiveTab?: (
     tabId: number,
-    cause: BrowserShellElectronWebContentsCurrentWindowOperationCause,
+    options: Required<Pick<WorkspacePromoteActiveTabOptions, 'cause'>> &
+      Pick<WorkspacePromoteActiveTabOptions, 'placement'>,
   ) => WorkspaceNativeCreateResult
   activateTab?: (
     tabId: number,
@@ -224,6 +230,11 @@ export type WorkspaceNativeCreateResult = {
   index?: number
   state?: unknown
   timing?: BrowserShellElectronWebContentsCreateActiveTabResult['timing']
+}
+
+export type WorkspaceNewTabGroupDestination = {
+  group: BrowserShellElectronWebContentsTabGroupOptions
+  workspaceGroupId: string
 }
 
 export type WorkspaceCloseOutcome = {
@@ -1006,18 +1017,69 @@ export class TabWorkspaceModel {
     }
   }
 
+  /**
+   * Resolve the complete native destination for a new member of a Radius
+   * group. Live groups are joined by native id; preserved empty groups are
+   * materialized by the same create/promote transaction with their durable
+   * identity, section placement, and pinned-group metadata already applied.
+   */
+  resolveNewTabGroupDestination(
+    groupId: string,
+    placement?: BrowserShellElectronWebContentsPlacement,
+  ): WorkspaceNewTabGroupDestination | null {
+    const groups = this.pending.groups
+    const group = groups.find((candidate) => candidate.id === groupId)
+    if (!group) return null
+    let nativeGroupId = this.native?.resolveLiveNativeGroupId(group) ?? null
+    if ((nativeGroupId === null || nativeGroupId <= 0) && this.native?.readNativeSnapshot) {
+      nativeGroupId = nativeGroupIdForRecordIdentity(this.native.readNativeSnapshot(), groupId)
+    }
+    const color = group.color && group.color !== 'grey' ? group.color : undefined
+    const common = {
+      collapsed: group.collapsed,
+      ...nativeTabGroupTitleProperties(group, groups),
+      ...(color ? { color } : {}),
+    }
+    if (nativeGroupId !== null && nativeGroupId > 0) {
+      return {
+        workspaceGroupId: groupId,
+        group: {
+          ...common,
+          groupId: nativeGroupId,
+          index: group.tabIds.length,
+        },
+      }
+    }
+    const groupPlacementIndex = placementIndexForGroup(this.pending, group, groups)
+    return {
+      workspaceGroupId: groupId,
+      group: {
+        ...common,
+        ...(placement !== undefined
+          ? { groupPlacement: placement }
+          : groupPlacementIndex !== undefined
+            ? { groupPlacement: { index: groupPlacementIndex } }
+            : {}),
+      },
+    }
+  }
+
   /** Promote one prewarmed detached WebContents into the active tab strip. */
   promoteActiveTab(
     tabId: number,
-    cause: BrowserShellElectronWebContentsCurrentWindowOperationCause = {
-      source: 'radius',
-      label: 'workspace.promote-active-tab',
-    },
+    options: WorkspacePromoteActiveTabOptions = {},
   ): WorkspaceCreateOutcome | null {
     const promoteActiveTab = this.native?.promoteActiveTab
     if (!promoteActiveTab) return null
+    const cause = options.cause ?? {
+      source: 'radius' as const,
+      label: 'workspace.promote-active-tab',
+    }
     const before = this.pending
-    const nativeResult = promoteActiveTab(tabId, cause)
+    const nativeResult = promoteActiveTab(tabId, {
+      cause,
+      placement: options.placement,
+    })
     const committedNativeSnapshot = nativeResult.snapshot ??
       (!nativeResult.ids ? this.native?.readNativeSnapshot() : undefined)
     const committedIds = nativeResult.ids ?? committedNativeSnapshot?.ids

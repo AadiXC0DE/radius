@@ -51,6 +51,8 @@ export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
   const listeners = new Set<ActiveContentViewListener>()
   let activeCellId: string | null = null
   let lastEmitted: ContentViewElement | null = null
+  let lastEmittedCellId: string | null = null
+  let lastEmittedWebContentsId: number | undefined
   let deferredNotificationCellId: string | null = null
 
   function resolveActive(): ContentViewElement | null {
@@ -59,8 +61,20 @@ export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
 
   function emitIfChanged(): void {
     const next = resolveActive()
-    if (next === lastEmitted) return
+    const nextWebContentsId = next?.getBoundWebContentsId?.()
+    // A visible tab switch commonly reuses one <contentview> DOM element and
+    // atomically rebinds it to a different native WebContents. Element-only
+    // dedupe suppresses that transition and strands pending focus requests.
+    // Treat cell and native binding identity as part of the signal while
+    // still deduping the later onBoundReady acknowledgement for the same bind.
+    if (
+      next === lastEmitted &&
+      activeCellId === lastEmittedCellId &&
+      nextWebContentsId === lastEmittedWebContentsId
+    ) return
     lastEmitted = next
+    lastEmittedCellId = activeCellId
+    lastEmittedWebContentsId = nextWebContentsId
     for (const listener of listeners) {
       try {
         listener(next)

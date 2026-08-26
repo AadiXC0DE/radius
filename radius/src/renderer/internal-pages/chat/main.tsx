@@ -851,26 +851,29 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const focusChatInput = React.useCallback(() => {
     cancelTerminalFocus()
+    // Treat focus as a durable intent. A host message can beat React/editor
+    // hydration on a cold surface; handleEditorReady consumes the same intent
+    // once the real ProseMirror node exists.
+    pendingChatInputFocusRef.current = true
     if (omnibarFocusLeaseRef.current.isActive()) {
-      pendingChatInputFocusRef.current = true
       return
     }
-    pendingChatInputFocusRef.current = false
-    const focusInput = () => {
-      if (omnibarFocusLeaseRef.current.isActive()) {
-        pendingChatInputFocusRef.current = true
-        return
-      }
-      const editor = editorRef.current as BrowserShellRichEditorHandle | null
-      editor?.commands?.focus?.('end')
-      editor?.view?.focus?.()
-      editor?.view?.dom?.focus?.()
-      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')?.focus()
+    const editor = editorRef.current as BrowserShellRichEditorHandle | null
+    const editorDom = editor?.view?.dom ??
+      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ??
+      null
+    if (!editor && !editorDom) return
+
+    editor?.commands?.focus?.('end')
+    editor?.view?.focus?.()
+    editorDom?.focus()
+    const activeElement = document.activeElement
+    if (
+      editorDom &&
+      (activeElement === editorDom || (activeElement instanceof Node && editorDom.contains(activeElement)))
+    ) {
+      pendingChatInputFocusRef.current = false
     }
-    window.requestAnimationFrame(() => {
-      focusInput()
-      window.setTimeout(focusInput, 0)
-    })
   }, [cancelTerminalFocus])
 
   const closeMenuRef = useLatestValue(closeMenu)
@@ -2877,7 +2880,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
     completePrelaunchComposerHandoff()
-    if (didAutoFocusComposerRef.current || isTerminalOpen) return
+    if (isTerminalOpen) return
+    if (didAutoFocusComposerRef.current && !pendingChatInputFocusRef.current) return
     didAutoFocusComposerRef.current = true
     focusChatInput()
   }, [completePrelaunchComposerHandoff, focusChatInput, isTerminalOpen])
