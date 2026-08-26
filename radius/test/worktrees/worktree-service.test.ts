@@ -16,6 +16,7 @@ import test from 'node:test'
 
 import {
   _clearNewbornWorktreeProtectionsForTests,
+  _resetGitHubAuthTestFailureForTests,
   archiveRadiusWorktreeForHistory,
   cleanupRadiusWorktrees,
   createRadiusWorktree,
@@ -430,6 +431,45 @@ exec "$RADIUS_TEST_REAL_GIT" "$@"
       }
       rmSync(repoPath, { recursive: true, force: true })
       rmSync(wrapperPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('GitHub auth recovery dev mode deterministically injects one remote failure', async () => {
+  await withRadiusHome('github-auth-test-mode', async () => {
+    const repoPath = createRepo('github-auth-test-mode')
+    const previousMode = process.env.RADIUS_GITHUB_CLI_TEST_MODE
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'cached branch\n')
+      const cachedCommit = commitAll(repoPath, 'cached commit')
+      git(repoPath, ['branch', '-M', 'main'])
+      git(repoPath, ['remote', 'add', 'origin', 'https://github.com/example/private.git'])
+      git(repoPath, ['update-ref', 'refs/remotes/origin/main', cachedCommit])
+      writeRepoFile(repoPath, '.radius/settings.local.toml', [
+        'version = 1',
+        '[git]',
+        'base_ref = "main"',
+        'remote = "origin"',
+        '',
+      ].join('\n'))
+      process.env.RADIUS_GITHUB_CLI_TEST_MODE = 'missing'
+      _resetGitHubAuthTestFailureForTests()
+
+      const response = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Injected GitHub Failure',
+      })
+
+      assert.equal(response.success, false)
+      if (response.success) return
+      assert.equal(response.errorType, 'remote-sync-failed')
+      assert.equal(response.remoteHttpsHostname, 'github.com')
+      assert.equal(response.localFallbackRef, 'origin/main')
+      assert.match(response.error, /Invalid username or token/)
+    } finally {
+      restoreEnvironmentVariable('RADIUS_GITHUB_CLI_TEST_MODE', previousMode)
+      _resetGitHubAuthTestFailureForTests()
+      rmSync(repoPath, { recursive: true, force: true })
     }
   })
 })

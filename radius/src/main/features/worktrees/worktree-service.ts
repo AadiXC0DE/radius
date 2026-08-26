@@ -118,9 +118,14 @@ class WorktreeGitError extends Error {
 }
 
 const newbornWorktreePaths = new Map<string, number>()
+let githubAuthTestFailureInjected = false
 
 export function _clearNewbornWorktreeProtectionsForTests(): void {
   newbornWorktreePaths.clear()
+}
+
+export function _resetGitHubAuthTestFailureForTests(): void {
+  githubAuthTestFailureInjected = false
 }
 
 // Worktree status transitions (deleting/removed/failed) change the merged
@@ -202,6 +207,22 @@ function isGitHubHttpsRemote(remoteUrl: string): boolean {
   } catch {
     return false
   }
+}
+
+function injectGitHubAuthFailureForDevTest(remoteUrl: string): void {
+  const mode = process.env.RADIUS_GITHUB_CLI_TEST_MODE
+  if (
+    githubAuthTestFailureInjected ||
+    (mode !== 'connect' && mode !== 'missing') ||
+    !isGitHubHttpsRemote(remoteUrl)
+  ) return
+  githubAuthTestFailureInjected = true
+  throw new WorktreeGitError(
+    'Injected GitHub authentication failure for Radius recovery-flow testing.',
+    '',
+    'remote: Invalid username or token. Password authentication is not supported for Git operations.',
+    128,
+  )
 }
 
 function isGitAuthenticationFailure(error: unknown): boolean {
@@ -503,6 +524,8 @@ async function syncConfiguredRemote(
     if (stdout.trim()) throw new Error(`Configured Git remote "${name}" was not found.`)
     return { defaultBranch: null, exists: false, name }
   }
+
+  injectGitHubAuthFailureForDevTest(remoteUrl)
 
   const remoteHead = await gitWithGitHubCredentialFallback(
     gitRoot,

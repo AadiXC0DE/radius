@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain } from 'electron'
+import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 
 import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import {

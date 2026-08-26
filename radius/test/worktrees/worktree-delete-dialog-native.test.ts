@@ -64,6 +64,7 @@ test('worktree create/delete dialogs use an AppKit overlay above content views',
   assert.match(dialogSource, /Install GitHub CLI/)
   assert.match(dialogSource, /Use Local State/)
   assert.match(ipcSource, /confirmNativeWorktreeDelete/)
+  assert.match(ipcSource, /import \{ encodeWindowId \}/)
   assert.match(ipcSource, /promptNativeWorktreeCreate/)
   assert.match(ipcSource, /createWorktreeWithRemoteSyncRecovery/)
   assert.match(ipcSource, /resolveGitHubCliRuntime/)
