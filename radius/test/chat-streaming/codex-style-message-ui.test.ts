@@ -41,10 +41,11 @@ test('interleaved exploration keeps the compact Codex-style activity rows', asyn
   assert.doesNotMatch(source, /text-\[color-mix\(in_srgb,var\(--browser-chrome-icon-hover\)_47%,transparent\)\]/)
 })
 
-test('worked activity and inline code use the selected light palette without changing dark mode', async () => {
+test('worked activity, inline code, and links use the selected palette without changing block surfaces', async () => {
   const transcript = await readFile(join(chatUiRoot, 'shells/ChatScrollableTranscript.tsx'), 'utf8')
   const markdown = await readFile(join(chatUiRoot, 'markdown/MarkdownMessage.tsx'), 'utf8')
   const markdownHelpers = await readFile(join(chatUiRoot, 'helpers/markdownHelpers.tsx'), 'utf8')
+  const assistantMarkdown = await readFile(join(chatUiRoot, 'markdown/assistantMarkdownComponents.tsx'), 'utf8')
 
   assert.match(
     transcript,
@@ -53,7 +54,13 @@ test('worked activity and inline code use the selected light palette without cha
   )
   for (const source of [markdown, markdownHelpers]) {
     assert.match(source, /bg-neutral-100 dark:bg-neutral-800\/60/)
-    assert.doesNotMatch(source, /bg-neutral-200 dark:bg-neutral-800\/60/)
+    assert.match(source, /bg-neutral-200 dark:bg-neutral-800\/60[^']*block/)
+  }
+  assert.match(assistantMarkdown, /isInline[\s\S]*?bg-neutral-100[^']*dark:bg-neutral-800\/60/)
+  assert.match(assistantMarkdown, /: 'block[^']*bg-neutral-200[^']*dark:bg-neutral-800\/60'/)
+  for (const source of [markdown, assistantMarkdown]) {
+    assert.match(source, /text-\(--chat-browser-link\) underline hover:opacity-85/)
+    assert.doesNotMatch(source, /text-blue-600[^"']*underline/)
   }
 })
 

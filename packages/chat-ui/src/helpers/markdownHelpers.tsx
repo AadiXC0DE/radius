@@ -188,7 +188,7 @@ export function createCompactMarkdownComponents(
       const isInline = !className || !className.includes('language-')
       const baseClassName = isInline
         ? 'rounded bg-neutral-100 dark:bg-neutral-800/60 text-[0.9em] font-mono px-1 py-0.5'
-        : 'rounded bg-neutral-100 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-2 my-1.5 overflow-x-auto'
+        : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-2 my-1.5 overflow-x-auto'
       const combinedClassName = [className, baseClassName].filter(Boolean).join(' ')
 
       if (isInline && options?.inlineCodeRenderer) {
