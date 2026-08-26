@@ -43,6 +43,8 @@ export interface BrowserShellFrameContextValue {
   getWebContentsById: (
     tabId: number | null | undefined,
   ) => WebContentsHandle | null
+  /** Resolve the contentview currently responsible for page keyboard focus. */
+  getContentViewElement: () => ContentViewElement | null
 
   /** Forward bind/unbind to the active-contentview registry. */
   bindContentView: (

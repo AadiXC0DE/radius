@@ -70,6 +70,7 @@ interface BrowserTopBarProps {
   canGoForward: boolean
   onSubmit: (value: string) => void
   webContents?: WebContentsHandle | null
+  getContentViewElement?: () => ContentViewElement | null
   onReload: (options?: { bypassCache?: boolean }) => void
   goBack: () => void
   goForward: () => void
@@ -146,6 +147,7 @@ export default function BrowserTopBar({
   canGoForward,
   onSubmit,
   webContents,
+  getContentViewElement,
   onReload,
   goBack,
   goForward,
@@ -382,6 +384,7 @@ export default function BrowserTopBar({
               pageZoomIndicator={pageZoomIndicator}
               onSubmit={onSubmit}
               webContents={webContents}
+              getContentViewElement={getContentViewElement}
               onReload={reloadAddressBar}
               pendingPermission={pendingPermission}
               registerPermissionAnchor={registerPermissionAnchor}
