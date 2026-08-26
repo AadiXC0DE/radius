@@ -432,7 +432,10 @@ test('Electron fork exposes queued active create and close current-window primit
   assert.match(closeActive, /releaseQueueSlot\(\)/)
   assert.match(closeActive, /return webContents\.closeTabs\(\[activeHandle\]/)
   assert.match(source, /closeFastIfNoBeforeUnload native API is not available/)
-  assert.match(mojo, /CloseFastIfNoBeforeUnload\(int32 wc_id, string cause_json,\s*int32 activate_wc_id,\s*string restore_token\)/)
+  assert.match(
+    mojo,
+    /CloseFastIfNoBeforeUnload\(int32 wc_id, string cause_json,\s*int32 activate_wc_id,\s*string restore_token,\s*bool has_expected_revision,\s*uint64 expected_revision\)/,
+  )
   assert.doesNotMatch(mojo, /\[Sync\]\s+CloseFastIfNoBeforeUnload/)
   assert.match(service, /WebContentsHolder::CloseFastIfNoBeforeUnload/)
   assert.match(service, /WebContentsHolder::StashForRestore\(wc_id, restore_token\)/)
