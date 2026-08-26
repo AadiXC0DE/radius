@@ -30,6 +30,7 @@ import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 
 type AppearanceWebContents = (InternalPageThemeWebContents & ProfileStateWebContents) | null
 
@@ -44,6 +45,7 @@ export function useChatInternalPageBridge({
   getWebContentsById,
   focusContentViewGuestForTab,
   setPopoverPreviewTabId,
+  setDefaultChatEffort,
   setDefaultChatPermissions,
 }: {
   activeTab: BrowserTab | null
@@ -62,17 +64,12 @@ export function useChatInternalPageBridge({
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   focusContentViewGuestForTab: (tabId: number) => boolean
   setPopoverPreviewTabId: (tabId: number | null) => void
+  setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<unknown>
   setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown>
 }) {
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const { appearanceSnapshot, effectiveTheme } = useAppearance({
-    forceTheme: privateBrowsing ? 'dark' : undefined,
-  })
-  const internalAppearanceSnapshot = React.useMemo(() => ({
-    ...appearanceSnapshot,
-    resolvedTheme: effectiveTheme,
-  }), [appearanceSnapshot, effectiveTheme])
+  const { appearanceSnapshot } = useAppearance()
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
     [currentProfile],
@@ -92,8 +89,7 @@ export function useChatInternalPageBridge({
 
   React.useLayoutEffect(() => registerInternalPageAppearanceSurface(
     activeWebContents as InternalPageThemeWebContents | null,
-    { forceTheme: privateBrowsing ? 'dark' : undefined },
-  ), [activeWebContents, privateBrowsing])
+  ), [activeWebContents])
 
   // Profile state is independent from the synchronous appearance registry.
   React.useEffect(() => {
@@ -105,7 +101,7 @@ export function useChatInternalPageBridge({
     const unsubscribe = subscribeToNewtabReady(({ browserTabId }) => {
       const wc = activeWebContents as AppearanceWebContents
       if (!wc || wc.id !== browserTabId) return
-      postLatestAppearanceToInternalPage(wc, privateBrowsing ? 'dark' : undefined)
+      postLatestAppearanceToInternalPage(wc)
       postProfileStateToInternalPage(wc, profilePayload)
     })
     return unsubscribe
@@ -136,6 +132,7 @@ export function useChatInternalPageBridge({
     updateConversationLabel: host.updateConversationLabel,
     updateConversationInputState: host.updateConversationInputState,
     setPopoverPreviewTabId,
+    setDefaultChatEffort,
     setDefaultChatPermissions,
     clearPendingSeedForBrowserTab: host.clearPendingSeedForBrowserTab,
     pendingSeedByBrowserTabId: host.pendingSeedByBrowserTabId,
@@ -143,7 +140,7 @@ export function useChatInternalPageBridge({
     pendingSeedImageAttachmentsByBrowserTabId: host.pendingSeedImageAttachmentsByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId: host.pendingSeedMentionContextsByBrowserTabId,
     conversationFaviconStatusById: host.conversationFaviconStatusById,
-    appearanceSnapshot: internalAppearanceSnapshot,
+    appearanceSnapshot,
     profilePayload,
     currentProfileId: currentProfile?.id ?? null,
     browserTabs,

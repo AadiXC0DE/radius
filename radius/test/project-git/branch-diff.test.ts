@@ -106,6 +106,42 @@ test('enumerateBranchDiff reports an added (untracked) working-tree file', async
   }
 })
 
+test('enumerateBranchDiff reports untracked files inside new directories', async () => {
+  const dir = makeTempRepo('added-directory')
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'kept.txt': 'still here\n' }, 'init')
+    mkdirSync(join(dir, 'new-dir/nested'), { recursive: true })
+    writeFileSync(join(dir, 'new-dir/nested/file.txt'), 'inside directory\n')
+
+    const response = await enumerateBranchDiff(dir)
+    assert.equal(response.success, true)
+    if (response.success) {
+      assert.deepEqual(response.files.map((file) => file.path), ['new-dir/nested/file.txt'])
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('enumerateBranchDiff returns diff-too-large when changed files exceed maxFiles', async () => {
+  const dir = makeTempRepo('max-files')
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'base.txt': 'base\n' }, 'init')
+    writeFileSync(join(dir, 'a.txt'), 'a\n')
+    writeFileSync(join(dir, 'b.txt'), 'b\n')
+
+    const response = await enumerateBranchDiff(dir, null, 'unstaged', { maxFiles: 1 })
+    assert.equal(response.success, false)
+    if (response.success) return
+    assert.equal(response.errorType, 'diff-too-large')
+    assert.deepEqual(response.files, [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('enumerateBranchDiff counts large untracked text stats without allowing body render', async () => {
   const dir = makeTempRepo('large-untracked')
   try {
@@ -1261,7 +1297,7 @@ test('enumerateBranchDiff ships patch hunk stats that match what Pierre will ren
     // An edit on line 1 -> the single hunk starts at the top: no leading chip.
     writeFileSync(join(dir, 'top-hunk.txt'), 'first changed\nsecond\nthird\nfourth\n')
 
-    const enumerated = await enumerateBranchDiff(dir, null, 'unstaged')
+    const enumerated = await enumerateBranchDiff(dir, null, 'unstaged', { includeHunkStats: true })
     assert.equal(enumerated.success, true)
     if (!enumerated.success) return
 
@@ -1308,6 +1344,22 @@ test('enumerateBranchDiff ships patch hunk stats that match what Pierre will ren
         `${file.path} separatorCount`,
       )
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('enumerateBranchDiff omits patch hunk stats by default', async () => {
+  const dir = makeTempRepo('hunk-stats-default')
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'file.txt': 'one\ntwo\nthree\n' }, 'init')
+    writeFileSync(join(dir, 'file.txt'), 'one\nTWO\nthree\n')
+
+    const enumerated = await enumerateBranchDiff(dir, null, 'unstaged')
+    assert.equal(enumerated.success, true)
+    if (!enumerated.success) return
+    assert.equal(enumerated.files[0]?.patchHunkStats, null)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

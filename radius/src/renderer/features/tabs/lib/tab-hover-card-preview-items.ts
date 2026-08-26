@@ -67,12 +67,13 @@ function buildProjectGitDiffPreviewItem(tab: TabHoverCardPreviewTab | null | und
 function buildChatPreviewItem(tab: TabHoverCardPreviewTab | null | undefined): TabHoverCardPreviewItem | null {
   if (!isChatPageUrl(tab?.url)) return null
 
-  const hoverPreviewText = tab?.hoverPreviewText?.trim() ?? ''
+  const branchName = tab?.hoverPreviewText?.trim() ?? ''
 
   return {
     title: getBrowserTabChromeTitle(tab, 'New Chat'),
     url: tab?.url || '',
-    host: hoverPreviewText,
+    host: branchName,
+    ...(branchName ? { hostIconName: 'git-branch' } : {}),
   }
 }
 

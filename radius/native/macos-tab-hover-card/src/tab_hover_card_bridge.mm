@@ -40,7 +40,8 @@
 //                                   faviconDataUri?: string,
 //                                   items?: Array<{ title: string,
 //                                                   host?: string,
-//                                                   symbolName?: string }>,
+//                                                   symbolName?: string,
+//                                                   hostIconName?: string }>,
 //                                   showChatAction?: bool,
 //                                   showBookmarkAction?: bool,
 //                                   pinned?: bool,
@@ -190,6 +191,10 @@ NSArray<NSDictionary*>* PreviewItemsFromPayload(NSDictionary* payload,
           [item[@"host"] isKindOfClass:[NSString class]] ? item[@"host"] : @"";
       NSString* symbolName =
           [item[@"symbolName"] isKindOfClass:[NSString class]] ? item[@"symbolName"] : @"";
+      NSString* hostIconName =
+          [item[@"hostIconName"] isKindOfClass:[NSString class]]
+              ? item[@"hostIconName"]
+              : @"";
       NSDictionary* diffStats =
           [item[@"diffStats"] isKindOfClass:[NSDictionary class]]
               ? item[@"diffStats"]
@@ -206,6 +211,7 @@ NSArray<NSDictionary*>* PreviewItemsFromPayload(NSDictionary* payload,
       NSInteger deletions = MAX(0, deletionsNumber ? [deletionsNumber integerValue] : 0);
       BOOL hasDiffStats = additions > 0 || deletions > 0;
       if (title.length == 0 && host.length == 0 && symbolName.length == 0 &&
+          hostIconName.length == 0 &&
           !hasDiffStats) continue;
       NSMutableDictionary* normalizedItem = [@{
         @"title" : hasDiffStats ? title : (title.length > 0 ? title : @"New Tab"),
@@ -213,6 +219,9 @@ NSArray<NSDictionary*>* PreviewItemsFromPayload(NSDictionary* payload,
       } mutableCopy];
       if (symbolName.length > 0) {
         normalizedItem[@"symbolName"] = symbolName;
+      }
+      if (hostIconName.length > 0) {
+        normalizedItem[@"hostIconName"] = hostIconName;
       }
       if (hasDiffStats) {
         normalizedItem[@"diffStats"] = @{
@@ -355,6 +364,51 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
   // center stretches to fill the card body.
   image.capInsets = NSEdgeInsetsMake(radius, radius, radius, radius);
   image.resizingMode = NSImageResizingModeStretch;
+  return image;
+}
+
+// Native rendering of Lucide's `GitBranch` icon, which Radius uses for branch
+// labels in its React surfaces. Keeping the same 24-unit geometry here makes
+// the native hover card visually match those controls instead of substituting
+// the forked-arrow shape from SF Symbols.
+static NSImage* GitBranchTemplateImage() {
+  NSImage* image = [NSImage
+      imageWithSize:NSMakeSize(12.0, 12.0)
+             flipped:NO
+      drawingHandler:^BOOL(NSRect dstRect) {
+        const CGFloat scale = MIN(NSWidth(dstRect), NSHeight(dstRect)) / 24.0;
+        const CGFloat originX = NSMinX(dstRect) +
+                                (NSWidth(dstRect) - 24.0 * scale) / 2.0;
+        const CGFloat originY = NSMinY(dstRect) +
+                                (NSHeight(dstRect) - 24.0 * scale) / 2.0;
+        auto point = [&](CGFloat x, CGFloat y) {
+          return NSMakePoint(originX + x * scale,
+                             originY + (24.0 - y) * scale);
+        };
+
+        NSBezierPath* strokes = [NSBezierPath bezierPath];
+        strokes.lineWidth = 1.8 * scale;
+        strokes.lineCapStyle = NSLineCapStyleRound;
+        strokes.lineJoinStyle = NSLineJoinStyleRound;
+
+        [strokes moveToPoint:point(6.0, 3.0)];
+        [strokes lineToPoint:point(6.0, 15.0)];
+        [strokes appendBezierPathWithOvalInRect:NSMakeRect(
+            originX + 15.0 * scale, originY + 15.0 * scale,
+            6.0 * scale, 6.0 * scale)];
+        [strokes appendBezierPathWithOvalInRect:NSMakeRect(
+            originX + 3.0 * scale, originY + 3.0 * scale,
+            6.0 * scale, 6.0 * scale)];
+        [strokes moveToPoint:point(18.0, 9.0)];
+        [strokes curveToPoint:point(9.0, 18.0)
+                controlPoint1:point(18.0, 13.9706)
+                controlPoint2:point(13.9706, 18.0)];
+
+        [NSColor.blackColor setStroke];
+        [strokes stroke];
+        return YES;
+      }];
+  [image setTemplate:YES];
   return image;
 }
 
@@ -894,6 +948,10 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
 
     NSString* itemSymbolName =
         [item[@"symbolName"] isKindOfClass:[NSString class]] ? item[@"symbolName"] : @"";
+    NSString* itemHostIconName =
+        [item[@"hostIconName"] isKindOfClass:[NSString class]]
+            ? item[@"hostIconName"]
+            : @"";
     NSDictionary* itemDiffStats =
         [item[@"diffStats"] isKindOfClass:[NSDictionary class]]
             ? item[@"diffStats"]
@@ -1027,9 +1085,29 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
 
     cursorY += naturalTitleHeight + kTitleHostGap;
 
+    CGFloat hostTextX = rowTextX;
+    CGFloat hostTextWidth = rowTextWidth;
+    if ([itemHostIconName isEqualToString:@"git-branch"]) {
+      NSImage* hostIconImage = GitBranchTemplateImage();
+      if (hostIconImage) {
+        const CGFloat kHostIconSize = 12.0;
+        const CGFloat kHostIconGap = 4.0;
+        NSImageView* hostIcon = [[NSImageView alloc]
+            initWithFrame:NSMakeRect(hostTextX, cursorY + 1.0,
+                                      kHostIconSize, kHostIconSize)];
+        hostIcon.imageScaling = NSImageScaleNone;
+        hostIcon.imageAlignment = NSImageAlignCenter;
+        hostIcon.image = hostIconImage;
+        hostIcon.contentTintColor = kHostTextColor(self);
+        [self addSubview:hostIcon];
+        hostTextX += kHostIconSize + kHostIconGap;
+        hostTextWidth = MAX(0.0, rowTextWidth - kHostIconSize - kHostIconGap);
+      }
+    }
+
     NSTextField* host = [[NSTextField alloc]
-        initWithFrame:NSMakeRect(rowTextX, cursorY,
-                                  rowTextWidth,
+        initWithFrame:NSMakeRect(hostTextX, cursorY,
+                                  hostTextWidth,
                                   kHostHeight)];
     host.editable = NO;
     host.bezeled = NO;

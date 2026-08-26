@@ -22,11 +22,13 @@ import type {
   TabSlotView,
 } from '@renderer/features/tabs/lib/tab-slots'
 import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
+import { buildSidebarGroupSectionMap } from '@renderer/features/tabs/lib/sidebar-sections'
 import { applyBenchmarkPermissionPolicy } from '@renderer/features/tabs/lib/benchmark-permission-policy'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { buildNewtabPresentationSeed } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
+import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-agent-auth-statuses'
 import {
   browserHostTabFromBrowserTab,
   useActiveTabHostSync,
@@ -112,7 +114,6 @@ import { isRadiusCoreSurfaceUrl } from '@shared/radius-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import {
-  focusContentViewGuest,
   focusContentViewGuestForTab as focusBoundContentViewGuestForTab,
 } from '@renderer/features/tabs/lib/active-guest-focus'
 import {
@@ -573,9 +574,12 @@ function useBrowserShellBenchmarkBridge(
         return benchmarkTabSnapshots(runtimeRef.current)
       },
 
-      focusTab: async (tabId) => {
-        await runtimeRef.current.switchTab(tabId)
-        await benchmarkSleep(40)
+      focusTab: async (tabId, options) => {
+        await runtimeRef.current.switchTab(tabId, {
+          forceFocus: options?.forceFocus,
+          focusedCellId: options?.focusedCellId,
+        })
+        await benchmarkSleep(Math.max(0, Number(options?.settleMs ?? 40)))
         return benchmarkTabSnapshots(runtimeRef.current)
       },
 
@@ -1460,11 +1464,12 @@ export function TabsContextProvider({
 }) {
   const currentProfile = useCurrentProfile()
   const settingsPreferences = useSettingsPreferencesSnapshot()
+  const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
   const newtabPresentationSeed = React.useMemo(
     () => currentProfile
-      ? buildNewtabPresentationSeed(currentProfile, settingsPreferences)
+      ? buildNewtabPresentationSeed(currentProfile, settingsPreferences, agentAuthStatuses)
       : null,
-    [currentProfile, settingsPreferences],
+    [agentAuthStatuses, currentProfile, settingsPreferences],
   )
   const importedRestoreSnapshot = React.useMemo(
     () => importedTabsSnapshotToTabSessionSnapshot(currentProfile?.pendingImportedTabsSnapshot),
@@ -1962,14 +1967,6 @@ export function TabsContextProvider({
     runtime,
   ])
 
-  const openWorkspaceTab = React.useCallback(async (
-    workspace: WorkspaceTabDescriptor,
-    options: OpenWorkspaceTabOptions = {},
-  ): Promise<number | null> => {
-    const result = await openWorkspaceTabWithProjectGroup(workspace, options)
-    return result?.tabId ?? null
-  }, [openWorkspaceTabWithProjectGroup])
-
   const openCreatedWorktreeTab = React.useCallback(
     (workspace: WorkspaceTabDescriptor, options?: WorktreeWorkspaceOpenOptions) =>
       openWorkspaceTabWithProjectGroup(workspace, {
@@ -2091,12 +2088,28 @@ export function TabsContextProvider({
     if (group?.projectId) {
       const project = projectsById[group.projectId]
       if (project) {
-        return openWorkspaceTab(projectToWorkspaceTabDescriptor(project), { activate: true })
+        const workspace = projectToWorkspaceTabDescriptor(project)
+        // Grouped chat creation intentionally uses the production cold-create
+        // path. Final project metadata is part of native creation, and this
+        // callback attaches the matching Radius project record afterward.
+        return runtime.addTabToGroupRight(groupId, undefined, {
+          tabExtras: {
+            projectPath: workspace.rootPath,
+            projectLabel: workspace.label,
+            persistenceRootPath: workspace.rootPath,
+            workspaceKind: workspace.kind,
+            workspaceId: workspace.workspaceId,
+            sourceProjectPath: workspace.sourceProjectPath,
+          },
+          onTabCreated: (tabId) => {
+            attachWorkspaceToBrowserTab(tabId, workspace)
+          },
+        })
       }
     }
     const tabId = await runtime.addTabToGroupRight(groupId)
     return tabId
-  }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
+  }, [attachWorkspaceToBrowserTab, projectsById, removeBrowserTab, runtime])
 
   const addTabInActiveGroup = React.useCallback(async () => {
     if (activeTabGroup) {
@@ -2155,6 +2168,7 @@ export function TabsContextProvider({
       tabId,
     ),
     setPopoverPreviewTabId,
+    setDefaultChatEffort: runtime.setDefaultChatEffort,
     setDefaultChatPermissions: runtime.setDefaultChatPermissions,
   })
   useChatPageVisibilityStateBridge({
@@ -2175,7 +2189,12 @@ export function TabsContextProvider({
     runtime.activeWebContents,
     activeTabExtras?.projectPath,
   )
-  useNewtabSnapshotBridge(runtime.activeWebContents, activeTabExtras, activeTabGroup?.id ?? null)
+  useNewtabSnapshotBridge(
+    runtime.activeWebContents,
+    activeTabExtras,
+    activeTabGroup?.id ?? null,
+    agentAuthStatuses,
+  )
 
   useTabSwitcher({
     tabs: runtime.browser.tabs,
@@ -2301,6 +2320,15 @@ export function TabsContextProvider({
     if (!activeTabGroup) return
     void addTabInActiveGroup()
   })
+  useBrowserShortcut('worktrees.new', () => {
+    if (!activeTabGroup) return
+    const projectSection = buildSidebarGroupSectionMap({
+      groups: runtime.tabGroups,
+      projectsById,
+    }).get(activeTabGroup.id)
+    if (!projectSection) return
+    createWorktreeFromProjectSection(projectSection)
+  })
   useBrowserShortcut('tabs.close', () => {
     const startedAtMs = window.performance.now()
     recordBenchmarkEvent('shortcut.tabs.close.received', {
@@ -2358,35 +2386,12 @@ export function TabsContextProvider({
     dispatchNewtabAttachProject({ browserTabId: activeTab.tabId })
   })
   // Cmd+E lands here (globalShortcut) no matter which surface holds key
-  // focus — address bar, native omnibar, or the guest page. The chat page's
-  // own listeners can't see those keys, so hand key focus to the guest and
-  // ask the page to focus its composer. `newtab:focus-input` (not the raw
-  // shortcut trigger channel) is what the chat surface allowlists.
+  // focus. Reuse the same native-guest + DOM-composer operation that tab
+  // activation uses instead of maintaining a second shortcut-only path.
   useBrowserShortcut('chat.focus-composer', () => {
-    if (!activeTab || !runtime.activeWebContents) return
+    if (!activeTab) return
     if (!isNewtabUrl(activeTab.url) && parseChatPageUrl(activeTab.url) === null) return
-    const wc = runtime.activeWebContents as NewtabHostWebContents
-    const targetTabId = activeTab.tabId
-    // focusGuest can fail transiently (contentview not registered or bound
-    // yet right after a tab switch), so retry on the same short ladder the
-    // runtime uses for active-guest focus, re-asking the page each attempt.
-    // Bail once the guest took focus or the user moved to another tab.
-    let settled = false
-    const attempt = () => {
-      if (settled) return
-      const element = runtime.getContentViewElement()
-      const boundTabId = element?.getBoundWebContentsId?.()
-      if (boundTabId !== undefined && boundTabId !== targetTabId) {
-        settled = true
-        return
-      }
-      const focusedGuest = focusContentViewGuest(element)
-      fanOutInternalPageMessage(wc, 'newtab:focus-input', {})
-      if (focusedGuest) settled = true
-    }
-    for (const delayMs of [0, 50, 150]) {
-      window.setTimeout(attempt, delayMs)
-    }
+    runtime.focusActiveTabSurface('chat-composer')
   })
   useBrowserShortcut('tabs.reload', () => {
     runtime.reload()

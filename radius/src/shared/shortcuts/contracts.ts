@@ -87,6 +87,8 @@ export type BrowserShortcutId =
   | 'tabs.move-right'
   | 'tabs.split'
   | 'tabs.search'
+  // Worktrees
+  | 'worktrees.new'
   // Sidebar
   | 'sidebar.toggle'
   // Terminal
@@ -237,6 +239,13 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     accelerator: 'CommandOrControl+N',
     label: 'New Tab in Group',
     description: 'Create a new tab in the active tab group.',
+    category: 'file',
+  },
+  {
+    id: 'worktrees.new',
+    accelerator: 'CommandOrControl+Alt+N',
+    label: 'New Worktree',
+    description: 'Create a worktree for the project containing the active tab.',
     category: 'file',
   },
   {

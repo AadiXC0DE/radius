@@ -332,6 +332,7 @@ export function useProjectGitDiffData({
   const [hasStartedLoad, setHasStartedLoad] = React.useState(false)
   const requestIdRef = React.useRef(0)
   const branchRequestIdRef = React.useRef(0)
+  const activeBranchEnumerateRequestIdRef = React.useRef<string | null>(null)
   const isDiffReloadingRef = React.useRef(false)
   const reloadAgainAfterCurrentRef = React.useRef(false)
   const loadDiffRef = React.useRef<(() => Promise<void>) | null>(null)
@@ -405,6 +406,13 @@ export function useProjectGitDiffData({
   React.useEffect(() => {
     requestedTargetRef.current = requestedTarget
   }, [requestedTarget])
+
+  const cancelActiveBranchEnumerate = React.useCallback(() => {
+    const requestId = activeBranchEnumerateRequestIdRef.current
+    if (!requestId) return
+    activeBranchEnumerateRequestIdRef.current = null
+    void window.browserShell?.projectGit?.branchDiffCancel?.({ requestId }).catch(() => {})
+  }, [])
 
   React.useEffect(() => {
     stateRef.current = state
@@ -615,9 +623,10 @@ export function useProjectGitDiffData({
   }
 
   React.useEffect(() => () => {
+    cancelActiveBranchEnumerate()
     clearFileBodyBatch('Diff panel unmounted.')
     clearPendingAutomaticLoadCommits()
-  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits])
+  }, [cancelActiveBranchEnumerate, clearFileBodyBatch, clearPendingAutomaticLoadCommits])
 
   const loadDiff = React.useCallback(async () => {
     if (!projectPath) {
@@ -627,6 +636,13 @@ export function useProjectGitDiffData({
 
     const target = requestedTarget
     const requestId = ++requestIdRef.current
+    cancelActiveBranchEnumerate()
+    const branchEnumerateRequestId = target.kind === 'turn'
+      ? null
+      : `project-git-diff-${requestId}-${Date.now()}`
+    if (branchEnumerateRequestId) {
+      activeBranchEnumerateRequestIdRef.current = branchEnumerateRequestId
+    }
     isDiffReloadingRef.current = true
     reloadAgainAfterCurrentRef.current = false
     clearFileBodyBatch()
@@ -696,6 +712,8 @@ export function useProjectGitDiffData({
           projectPath: target.projectPath,
           mode: target.mode,
           baseBranch: target.baseBranch,
+          requestId: branchEnumerateRequestId ?? undefined,
+          includeHunkStats: false,
         })
       if (requestId !== requestIdRef.current || !diffTargetsEqual(target, requestedTargetRef.current)) return
 
@@ -759,6 +777,12 @@ export function useProjectGitDiffData({
       })
       setState((current) => commitSummaryException(current, target, error, requestId))
     } finally {
+      if (
+        branchEnumerateRequestId &&
+        activeBranchEnumerateRequestIdRef.current === branchEnumerateRequestId
+      ) {
+        activeBranchEnumerateRequestIdRef.current = null
+      }
       if (requestId === requestIdRef.current) {
         isDiffReloadingRef.current = false
         if (reloadAgainAfterCurrentRef.current) {
@@ -768,6 +792,7 @@ export function useProjectGitDiffData({
       }
     }
   }, [
+    cancelActiveBranchEnumerate,
     clearFileBodyBatch,
     clearPendingAutomaticLoadCommits,
     normalizedTurnFallbackSignature,
@@ -961,6 +986,7 @@ export function useProjectGitDiffData({
     if (turnDiffActive) return
     if (!projectPath) return
     const target = createDiffTarget(projectPath, 'branch', branchName)
+    cancelActiveBranchEnumerate()
     const requestId = ++requestIdRef.current
     clearFileBodyBatch()
     clearPendingAutomaticLoadCommits()
@@ -969,11 +995,12 @@ export function useProjectGitDiffData({
     autoLoadActiveKeysRef.current = new Set()
     setState((current) => beginLoadingState(current, target, requestId))
     setRequestedBaseBranch({ projectPath, branch: branchName })
-  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, projectPath, turnDiffActive])
+  }, [cancelActiveBranchEnumerate, clearFileBodyBatch, clearPendingAutomaticLoadCommits, projectPath, turnDiffActive])
 
   const selectDiffMode = React.useCallback((mode: ProjectGitDiffMode | 'last-turn') => {
     if (mode === 'last-turn') {
       if (!hasJournalTurnIdentity && !fallbackTurnScopeId) return
+      cancelActiveBranchEnumerate()
       const target: DiffTarget = {
         kind: 'turn',
         projectPath,
@@ -998,6 +1025,7 @@ export function useProjectGitDiffData({
       mode,
       mode === 'branch' ? selectedBaseBranch : null,
     )
+    cancelActiveBranchEnumerate()
     const requestId = ++requestIdRef.current
     clearFileBodyBatch()
     clearPendingAutomaticLoadCommits()
@@ -1008,7 +1036,7 @@ export function useProjectGitDiffData({
     const activeTurnScopeId = hasJournalTurnIdentity ? inputTurnId : fallbackTurnScopeId
     if (activeTurnScopeId) setClearedTurnScopeId(activeTurnScopeId)
     setSelectedDiffMode(mode)
-  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, fallbackTurnScopeId, hasJournalTurnIdentity, inputConversationId, inputTurnId, projectPath, selectedBaseBranch])
+  }, [cancelActiveBranchEnumerate, clearFileBodyBatch, clearPendingAutomaticLoadCommits, fallbackTurnScopeId, hasJournalTurnIdentity, inputConversationId, inputTurnId, projectPath, selectedBaseBranch])
 
   const drainAutoLoadQueueRef = React.useRef<() => void>(() => undefined)
   const startFileLoad = React.useCallback((fileKey: string, target: FileEntry, automatic: boolean) => {

@@ -103,6 +103,18 @@ const PROJECT_GIT_IPC_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/project-git/project-git-ipc.ts'),
   'utf8',
 )
+const PROJECT_GIT_BACKGROUND_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/lib/project-git/project-git-background.ts'),
+  'utf8',
+)
+const PROJECT_GIT_WORKER_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/lib/project-git/project-git-worker.ts'),
+  'utf8',
+)
+const PROJECT_GIT_PREWARM_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/hooks/use-project-git-diff-prewarm.ts'),
+  'utf8',
+)
 const PRELOAD_SOURCE = readFileSync(
   join(process.cwd(), 'src/preload/lib/browser-shell.ts'),
   'utf8',
@@ -124,6 +136,22 @@ const SETTINGS_SNAPSHOT_SOURCE = readFileSync(
   'utf8',
 )
 const NATIVE_SETTINGS_SOURCE = readSourceTree(join(process.cwd(), 'native/macos-settings/src'))
+const ELECTRON_VITE_SOURCE = readFileSync(
+  join(process.cwd(), 'electron.vite.config.ts'),
+  'utf8',
+)
+const RADIUS_CORE_CAPABILITIES_SOURCE = readFileSync(
+  join(process.cwd(), 'src/shared/radius-core-surfaces/capabilities.ts'),
+  'utf8',
+)
+const CORONA_API_SOURCE = readFileSync(
+  join(process.cwd(), 'src/shared/radius-core-surfaces/corona-api.ts'),
+  'utf8',
+)
+const BROWSER_SHELL_SHIM_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/radius-core-surfaces/browser-shell-shim.ts'),
+  'utf8',
+)
 
 test('diff panel enables staged and unstaged scope options', () => {
   assert.match(PANEL_CONTROLS_SOURCE, /\{ value: 'staged', label: 'Staged' \}/)
@@ -597,6 +625,36 @@ test('project-git exposes a batched file-body IPC while preserving single-file A
   assert.match(BRANCH_DIFF_SOURCE, /export async function readBranchDiffFiles/)
   assert.match(BRANCH_DIFF_SOURCE, /FILE_BODY_BATCH_CONCURRENCY = 4/)
   assert.match(BRANCH_DIFF_SOURCE, /readBranchDiffFile\(.*readBranchDiffFiles/s)
+})
+
+test('project-git enumerate is cancellable and runs in a utility process', () => {
+  assert.match(CONTRACTS_SOURCE, /PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL/)
+  assert.match(CONTRACTS_SOURCE, /ProjectGitBranchDiffCancelRequest/)
+  assert.match(CONTRACTS_SOURCE, /ProjectGitBranchDiffCancelResponse/)
+  assert.match(CONTRACTS_SOURCE, /diff-too-large/)
+  assert.match(CONTRACTS_SOURCE, /diff-cancelled/)
+  assert.match(CONTRACTS_SOURCE, /diff-timeout/)
+  assert.match(CONTRACTS_SOURCE, /diff-worker-unavailable/)
+  assert.match(PRELOAD_SOURCE, /branchDiffCancel/)
+  assert.match(GLOBAL_SOURCE, /branchDiffCancel/)
+  assert.match(RADIUS_CORE_CAPABILITIES_SOURCE, /projectGit\.branchDiffCancel/)
+  assert.match(CORONA_API_SOURCE, /branchDiffCancel: 'projectGit\.branchDiffCancel'/)
+  assert.match(BROWSER_SHELL_SHIM_SOURCE, /projectGit\.branchDiffCancel/)
+  assert.match(PROJECT_GIT_IPC_SOURCE, /PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL/)
+  assert.match(PROJECT_GIT_IPC_SOURCE, /enumerateBranchDiffInBackground/)
+  assert.match(PROJECT_GIT_IPC_SOURCE, /summarizeBranchDiffPathsInBackground/)
+  assert.match(PROJECT_GIT_BACKGROUND_SOURCE, /utilityProcess\.fork/)
+  assert.match(PROJECT_GIT_BACKGROUND_SOURCE, /PROJECT_GIT_WORKER_TIMEOUT_MS = 20_000/)
+  assert.match(PROJECT_GIT_BACKGROUND_SOURCE, /cancelBranchDiffInBackground/)
+  assert.match(PROJECT_GIT_WORKER_SOURCE, /enumerateBranchDiff/)
+  assert.match(ELECTRON_VITE_SOURCE, /'project-git-worker'/)
+})
+
+test('project-git prewarm uses cheap cancellable enumeration', () => {
+  assert.match(PROJECT_GIT_PREWARM_SOURCE, /includeHunkStats:\s*false/)
+  assert.match(PROJECT_GIT_PREWARM_SOURCE, /branchDiffCancel/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /branchDiffCancel/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /includeHunkStats:\s*false/)
 })
 
 test('project-git exposes incremental path-summary IPC for cached diff rows', () => {

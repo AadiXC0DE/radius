@@ -306,7 +306,11 @@ test('runtime addTab uses active-create snapshot projection instead of immediate
   assert.match(addTab, /createOrAdoptActiveTab\(rawValue, \{ source: 'runtime\.add-tab' \}\)/)
   assert.match(addTab, /return result\.tabId/)
   assert.doesNotMatch(addTab, /createTab\(rawValue, true\)/)
-  assert.match(runtimeAddTabToGroupRight, /createActiveTab\(undefined, \{ placement \}\)/)
+  assert.match(runtimeAddTabToGroupRight, /createActiveTab\(rawValue, \{/)
+  assert.doesNotMatch(runtimeAddTabToGroupRight, /createOrAdoptActiveTab|warmNewtab/)
+  assert.match(runtimeAddTabToGroupRight, /focus: 'preserve'/)
+  assert.match(runtimeAddTabToGroupRight, /placement,/)
+  assert.match(runtimeAddTabToGroupRight, /scheduleActiveContentViewFocus\(\{[\s\S]*targetTabId: tabId/)
   assert.doesNotMatch(runtimeAddTabToGroupRight, /createTab\(undefined, true/)
   assert.match(runtimeAddTabToRight, /createActiveTab\(undefined, \{[\s\S]*placement: \{ after: source \}/)
   assert.doesNotMatch(runtimeAddTabToRight, /createTab\(undefined, true/)
@@ -329,7 +333,10 @@ test('runtime addTab uses active-create snapshot projection instead of immediate
   assert.doesNotMatch(contextAddTab, /removeBrowserTab/)
   assert.match(contextAddTabToRight, /return runtime\.addTabToRight\(tabId\)/)
   assert.doesNotMatch(contextAddTabToRight, /removeBrowserTab/)
-  assert.doesNotMatch(contextAddTabToGroupRight, /if \(tabId !== null\) removeBrowserTab\(tabId\)/)
+  const blankGroupedAdd = contextAddTabToGroupRight.slice(
+    contextAddTabToGroupRight.indexOf('const group = runtime.tabGroups.find'),
+  )
+  assert.doesNotMatch(blankGroupedAdd, /if \(tabId !== null\) removeBrowserTab\(tabId\)/)
 })
 
 test('Electron fork exposes queued active create and close current-window primitives', () => {
@@ -425,7 +432,10 @@ test('Electron fork exposes queued active create and close current-window primit
   assert.match(closeActive, /releaseQueueSlot\(\)/)
   assert.match(closeActive, /return webContents\.closeTabs\(\[activeHandle\]/)
   assert.match(source, /closeFastIfNoBeforeUnload native API is not available/)
-  assert.match(mojo, /CloseFastIfNoBeforeUnload\(int32 wc_id, string cause_json,\s*int32 activate_wc_id,\s*string restore_token\)/)
+  assert.match(
+    mojo,
+    /CloseFastIfNoBeforeUnload\(int32 wc_id, string cause_json,\s*int32 activate_wc_id,\s*string restore_token,\s*bool has_expected_revision,\s*uint64 expected_revision\)/,
+  )
   assert.doesNotMatch(mojo, /\[Sync\]\s+CloseFastIfNoBeforeUnload/)
   assert.match(service, /WebContentsHolder::CloseFastIfNoBeforeUnload/)
   assert.match(service, /WebContentsHolder::StashForRestore\(wc_id, restore_token\)/)

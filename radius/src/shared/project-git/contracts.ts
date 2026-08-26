@@ -4,6 +4,7 @@ export const PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL = 'browser-shell:pro
 export const PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL = 'browser-shell:project-git:commit-and-checkout-branch'
 export const PROJECT_GIT_BRANCH_DIFF_CHANNEL = 'browser-shell:project-git:branch-diff'
 export const PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL = 'browser-shell:project-git:branch-diff-enumerate'
+export const PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL = 'browser-shell:project-git:branch-diff-cancel'
 export const PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL = 'browser-shell:project-git:branch-diff-path-summary'
 export const PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL = 'browser-shell:project-git:branch-diff-file'
 export const PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL = 'browser-shell:project-git:branch-diff-files'
@@ -168,6 +169,10 @@ export type ProjectGitErrorType =
   | 'branch-already-exists'
   | 'branch-not-found'
   | 'blocked-by-working-tree-changes'
+  | 'diff-cancelled'
+  | 'diff-timeout'
+  | 'diff-too-large'
+  | 'diff-worker-unavailable'
   | 'failed-to-stash-changes'
   | 'git-command-failed'
   | 'invalid-branch-name'
@@ -179,7 +184,27 @@ export interface ProjectGitBranchDiffEnumerateRequest {
   projectPath: string
   baseBranch?: string | null
   mode?: ProjectGitDiffMode
+  requestId?: string
+  maxFiles?: number
+  includeHunkStats?: boolean
 }
+
+export interface ProjectGitBranchDiffCancelRequest {
+  requestId: string
+}
+
+export type ProjectGitBranchDiffCancelResponse =
+  | {
+      success: true
+      requestId: string
+      cancelled: boolean
+    }
+  | {
+      success: false
+      requestId: string
+      cancelled: false
+      error: string
+    }
 
 export type ProjectGitBranchDiffStatus = 'added' | 'modified' | 'deleted'
 export type ProjectGitDiffMode = 'branch' | 'staged' | 'unstaged'

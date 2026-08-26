@@ -160,6 +160,11 @@ test('Radius multitab benchmark bridge is gated behind the test bridge flag', ()
   assert.match(tabsContextSource, /openBlankTabs/)
   assert.match(tabsContextSource, /runShortcut/)
   assert.match(tabsContextSource, /focusTab/)
+  assert.match(
+    tabsContextSource,
+    /runtimeRef\.current\.switchTab\(tabId, \{[\s\S]*forceFocus: options\?\.forceFocus/,
+    'benchmark focusTab must exercise the same forced activation used by Ctrl+Tab commits',
+  )
   assert.match(tabsContextSource, /attachProjectToNewtab/)
   assert.match(tabsContextSource, /attachProjectToBrowserTabAndGroupRef/)
   assert.match(tabsContextSource, /detachProjectFromBrowserTabAndGroupRef/)

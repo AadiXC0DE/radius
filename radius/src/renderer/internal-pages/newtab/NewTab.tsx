@@ -57,6 +57,7 @@ import {
   sendNewtabRestoreArchivedProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
+  sendNewtabSetDefaultChatEffort,
   sendNewtabSetDefaultChatPermissions,
   sendNewtabStartChat,
   type NewtabArchivedProject,
@@ -538,6 +539,14 @@ export default function NewTab() {
     if (!permissionPickMatchesSetting(permissionPick, global.permissions)) return
     setPermissionPick(null)
   }, [global.permissions, permissionPick])
+  React.useEffect(() => {
+    if (intelligenceLevel === null) return
+    const declaredEffort = clampIntelligenceForModelId(
+      runtimeModelId,
+      defaultRuntimeSelection.intelligenceLevel,
+    )
+    if (intelligenceLevel === declaredEffort) setIntelligenceLevel(null)
+  }, [defaultRuntimeSelection.intelligenceLevel, intelligenceLevel, runtimeModelId])
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -1043,8 +1052,11 @@ export default function NewTab() {
     closeMenu()
   }, [closeMenu])
   const selectIntelligence = React.useCallback((next: string) => {
-    withMenuClose(setIntelligenceLevel, closeMenu)(clampIntelligenceForModelId(runtimeModelId, next))
-  }, [closeMenu, runtimeModelId])
+    const effort = clampIntelligenceForModelId(runtimeModelId, next)
+    setIntelligenceLevel(effort)
+    closeMenu()
+    sendNewtabSetDefaultChatEffort(post, effort)
+  }, [closeMenu, post, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
     withMenuClose(setSpeed, closeMenu)(clampSpeedForModelId(runtimeModelId, next))
   }, [closeMenu, runtimeModelId])

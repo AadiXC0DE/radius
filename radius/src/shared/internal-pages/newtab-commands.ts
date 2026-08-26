@@ -1,10 +1,12 @@
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
+  ChatQuoteAttachment,
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.ts'
+import type { PiCodexIntelligenceLevel } from '../pi/codex-runtime-settings.ts'
 import { parseRadiusCoreSurfaceUrl } from '../radius-core-surfaces'
 import type {
   BrowserShellWorktreeOrigin,
@@ -85,6 +87,7 @@ export interface NewtabStartChatPayload {
   mentionContexts?: MentionContextDescriptor[]
   htmlContent?: string
   imageAttachments?: ChatAttachment[]
+  quoteAttachments?: ChatQuoteAttachment[]
   /** Stable idempotency key and optimistic-transcript reconciliation id. */
   clientMessageId?: string
   /** Plain-text bubble label before attachment transport notes are appended. */
@@ -124,6 +127,10 @@ type NewtabSetDefaultBrowserPost = (
 type NewtabSetDefaultChatPermissionsPost = (
   channel: 'newtab:set-default-chat-permissions',
   payload: { permissionMode: BrowserShellPermissionMode }
+) => void
+type NewtabSetDefaultChatEffortPost = (
+  channel: 'newtab:set-default-chat-effort',
+  payload: { effort: PiCodexIntelligenceLevel }
 ) => void
 type NewtabSelectRecentProjectPost = (
   channel: 'newtab:select-recent-project',
@@ -434,6 +441,13 @@ export function sendNewtabSetDefaultChatPermissions(
   permissionMode: BrowserShellPermissionMode,
 ): void {
   post('newtab:set-default-chat-permissions', { permissionMode })
+}
+
+export function sendNewtabSetDefaultChatEffort(
+  post: NewtabSetDefaultChatEffortPost,
+  effort: PiCodexIntelligenceLevel,
+): void {
+  post('newtab:set-default-chat-effort', { effort })
 }
 
 export function sendNewtabAttachFiles(post: NewtabAttachFilesPost): void {

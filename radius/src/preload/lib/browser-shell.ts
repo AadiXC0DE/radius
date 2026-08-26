@@ -120,13 +120,17 @@ import {
   WARM_NEWTAB_BURST_STARTED_CHANNEL,
   WARM_NEWTAB_BURST_SETTLED_CHANNEL,
   WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL,
+  WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
   type WarmNewtabAvailabilityPayload,
   type WarmNewtabBurstStartedPayload,
   type WarmNewtabBurstSettledPayload,
   type WarmNewtabPromotionRejectedPayload,
+  type WarmNewtabStagePresentationSeedPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
+  WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL,
+  WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import {
@@ -419,6 +423,7 @@ import {
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
   CHAT_CONVERSATIONS_UPSERT_CHANNEL,
@@ -466,6 +471,7 @@ import {
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
@@ -483,6 +489,8 @@ import {
   type ProjectGitChangedEvent,
   type ProjectGitBranchDiffEnumerateRequest,
   type ProjectGitBranchDiffEnumerateResponse,
+  type ProjectGitBranchDiffCancelRequest,
+  type ProjectGitBranchDiffCancelResponse,
   type ProjectGitBranchDiffPathSummaryRequest,
   type ProjectGitBranchDiffPathSummaryResponse,
   type ProjectGitBranchDiffFileRequest,
@@ -1760,6 +1768,16 @@ export const browserShell = {
   // @shared/tabs/warm-newtab-surface for the protocol.
   warmNewtabSurface: {
     isDisabled: () => isWarmNewtabSurfaceDisabled(process.env),
+    stagePresentationSeedSync: (presentationSeed: NewtabPresentationSeed) => {
+      try {
+        return ipcRenderer.sendSync(
+          WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
+          { presentationSeed } satisfies WarmNewtabStagePresentationSeedPayload,
+        ) === true
+      } catch {
+        return false
+      }
+    },
     notifyAvailability: (payload: WarmNewtabAvailabilityPayload) => {
       ipcRenderer.send(WARM_NEWTAB_AVAILABILITY_CHANNEL, payload)
     },
@@ -1916,6 +1934,9 @@ export const browserShell = {
   setDefaultChatModel: (model: string) => {
     return ipcRenderer.invoke('browser-shell:settings:set-default-chat-model', model) as Promise<Record<string, unknown>>
   },
+  setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => {
+    return ipcRenderer.invoke('browser-shell:settings:set-default-chat-effort', effort) as Promise<Record<string, unknown>>
+  },
   setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => {
     return ipcRenderer.invoke(
       'browser-shell:settings:set-default-chat-permissions',
@@ -1927,6 +1948,18 @@ export const browserShell = {
       WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
       visible,
     ) as Promise<boolean>
+  },
+  getWindowFullscreenState: () => {
+    return ipcRenderer.invoke(WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL) as Promise<boolean>
+  },
+  onWindowFullscreenChanged: (callback: (fullscreen: boolean) => void) => {
+    const handler = (_event: IpcRendererEvent, fullscreen: boolean) => {
+      callback(fullscreen)
+    }
+    ipcRenderer.on(WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL, handler)
+    }
   },
   onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => {
     const handler = (_event: IpcRendererEvent, preferences: Record<string, unknown>) => {
@@ -2880,6 +2913,12 @@ export const browserShell = {
         PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
         request,
       ) as Promise<ProjectGitBranchDiffEnumerateResponse>
+    },
+    branchDiffCancel: (request: ProjectGitBranchDiffCancelRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL,
+        request,
+      ) as Promise<ProjectGitBranchDiffCancelResponse>
     },
     branchDiffPathSummary: (request: ProjectGitBranchDiffPathSummaryRequest) => {
       return ipcRenderer.invoke(

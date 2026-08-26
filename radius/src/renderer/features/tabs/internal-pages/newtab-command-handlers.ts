@@ -34,6 +34,7 @@ import {
   extractDisplayTextFromPayload,
   extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
+  extractQuoteAttachmentsFromPayload,
   extractRuntimeFromPayload,
   extractTabAttachmentsFromPayload,
   markUrlHandledOnce,
@@ -44,6 +45,10 @@ import {
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import {
+  isPiCodexIntelligenceLevel,
+  type PiCodexIntelligenceLevel,
+} from '@shared/pi/codex-runtime-settings'
 import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
@@ -102,6 +107,7 @@ interface NewtabCommandCallbacks {
   }) => void
   onDefaultBrowserStatusRequest: () => Promise<DefaultBrowserStatus> | DefaultBrowserStatus
   onSetDefaultBrowser: () => Promise<SetDefaultBrowserResponse> | SetDefaultBrowserResponse
+  onSetDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<unknown> | unknown
   onSetDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown> | unknown
   onReady: (request: { browserTabId: number }) => void
 }
@@ -305,6 +311,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:select-recent-project',
   'newtab:default-browser-status-request',
   'newtab:set-default-browser',
+  'newtab:set-default-chat-effort',
   'newtab:set-default-chat-permissions',
   'newtab:ready',
 ] as const
@@ -337,6 +344,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onSelectRecentProject,
     onDefaultBrowserStatusRequest,
     onSetDefaultBrowser,
+    onSetDefaultChatEffort,
     onSetDefaultChatPermissions,
     onReady,
   } = callbacks
@@ -422,6 +430,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
       const clientMessageId = extractClientMessageIdFromPayload(rawPagePayload)
       const displayText = extractDisplayTextFromPayload(rawPagePayload)
+      const quoteAttachments = extractQuoteAttachmentsFromPayload(rawPagePayload)
       const tabAttachments = extractTabAttachmentsFromPayload(rawPagePayload)
       if (clientMessageId) {
         const handledIds = state.handledStartChatClientMessageIds ?? new Set<string>()
@@ -469,6 +478,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         imageAttachments,
         ...(clientMessageId ? { clientMessageId } : {}),
         ...(displayText ? { displayText } : {}),
+        ...(quoteAttachments?.length ? { quoteAttachments } : {}),
         ...(tabAttachments?.length ? { tabAttachments } : {}),
       })
     }
@@ -668,6 +678,15 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     })
   }
 
+  const handleSetDefaultChatEffort = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    if (!isPiCodexIntelligenceLevel(payload.effort)) return
+    if (shouldSkipDuplicateMessage('newtab:set-default-chat-effort', payload)) return
+    void Promise.resolve(onSetDefaultChatEffort(payload.effort)).catch((error: unknown) => {
+      console.warn('[browser-shell] failed to set default chat effort', error)
+    })
+  }
+
   const messageHandlersByChannel: Record<PageMessageChannel, (payload: unknown) => void> = {
     'chat:open-url': handleOpenUrl,
     'chat:open-url-in-split': handleOpenUrlInSplit,
@@ -695,6 +714,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:select-recent-project': handleSelectRecentProject,
     'newtab:default-browser-status-request': handleDefaultBrowserStatusRequest,
     'newtab:set-default-browser': handleSetDefaultBrowser,
+    'newtab:set-default-chat-effort': handleSetDefaultChatEffort,
     'newtab:set-default-chat-permissions': handleSetDefaultChatPermissions,
     'newtab:ready': handleReady,
   }

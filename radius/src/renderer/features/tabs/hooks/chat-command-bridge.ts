@@ -39,6 +39,10 @@ import type {
 } from '@shared/chat/contracts'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import {
+  isPiCodexIntelligenceLevel,
+  type PiCodexIntelligenceLevel,
+} from '@shared/pi/codex-runtime-settings'
+import {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
   resolveInitialRuntimeSelection,
@@ -76,7 +80,6 @@ import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-sel
 import { enqueueChatSurfaceQuoteAttachment } from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
-import { buildChatHoverPreviewText } from '@renderer/features/tabs/lib/chat-hover-preview-text'
 import {
   postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
@@ -143,9 +146,10 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       hasHtmlContent: Boolean(command.htmlContent),
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
+      quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
-      isResubmit: Boolean(command.resubmit),
-      resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
+      isResubmit: command.type === 'send' && Boolean(command.resubmit),
+      resubmitMessageIndex: command.type === 'send' ? command.resubmit?.messageIndex ?? null : null,
       runtimeProvider: command.runtime?.provider ?? null,
       runtimeModel: command.runtime?.model ?? null,
       runtimeRevision: command.runtime?.revision ?? null,
@@ -178,6 +182,13 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       parsed: true,
       type: command.type,
       model: command.model,
+    }
+  }
+  if (command.type === 'set-default-chat-effort') {
+    return {
+      parsed: true,
+      type: command.type,
+      effort: command.effort,
     }
   }
   if (command.type === 'set-default-chat-permissions') {
@@ -404,6 +415,9 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       ...(toChatAttachments(message.imageAttachments)
         ? { imageAttachments: toChatAttachments(message.imageAttachments) }
         : {}),
+      ...(toQuoteAttachments(message.quoteAttachments)
+        ? { quoteAttachments: toQuoteAttachments(message.quoteAttachments) }
+        : {}),
       ...(toTabAttachments(message.tabAttachments)
         ? { tabAttachments: toTabAttachments(message.tabAttachments) }
         : {}),
@@ -480,6 +494,10 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     const model = typeof message.model === 'string' ? message.model.trim() : ''
     if (!model) return null
     return { type, model }
+  }
+  if (type === 'set-default-chat-effort') {
+    if (!isPiCodexIntelligenceLevel(message.effort)) return null
+    return { type, effort: message.effort }
   }
   if (type === 'set-default-chat-permissions') {
     if (!isBrowserShellPermissionMode(message.permissionMode)) return null
@@ -731,6 +749,7 @@ export interface ChatCommandBridgeDeps {
   updateConversationLabel: ChatHost['updateConversationLabel']
   updateConversationInputState: ChatHost['updateConversationInputState']
   setPopoverPreviewTabId: (tabId: number | null) => void
+  setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<unknown>
   setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<unknown>
   clearPendingSeedForBrowserTab: ChatHost['clearPendingSeedForBrowserTab']
   pendingSeedByBrowserTabId: ChatHost['pendingSeedByBrowserTabId']
@@ -833,14 +852,6 @@ export function installChatCommandBridge(
       : null
     const isStreaming = sessionState?.isStreaming ?? radiusTurnSnapshot?.isStreaming ?? storedFaviconStatus === 'streaming'
     const faviconStatus = syncConversationFaviconStatus(chatId, isStreaming, storedFaviconStatus)
-    const hoverPreviewText = buildChatHoverPreviewText({
-      messages,
-      agentRuns: radiusTurnSnapshot?.agentRuns ?? [],
-      isStreaming,
-    })
-    if (chatId) {
-      setConversationHoverPreviewText(chatId, hoverPreviewText)
-    }
     const endMessage =
       radiusTurnSnapshot?.end && !radiusTurnSnapshot.end.ok
         ? radiusTurnSnapshot.end.message ?? null
@@ -848,6 +859,12 @@ export function installChatCommandBridge(
     const extras = getBrowserTabExtras(selected?.browserTabId ?? activeTab?.tabId ?? -1)
     const project = buildProjectSnapshot(context, extras)
     const git = buildGitSnapshot(project.projectPath)
+    if (chatId) {
+      // Chat tab detail cards show stable workspace context. Tool activity is
+      // already visible in the conversation, while the checked-out branch is
+      // the useful at-a-glance identity when sweeping across chat tabs.
+      setConversationHoverPreviewText(chatId, git.currentBranch)
+    }
     const pendingActiveTurnIndex = resolvePendingReplacementIndex(sessionState?.lifecycle)
     const payload: ChatPageSnapshot = {
       route: {
@@ -1552,6 +1569,7 @@ export function installChatCommandBridge(
         htmlContent: command.htmlContent,
         mentionContexts: command.mentionContexts,
         imageAttachments: command.imageAttachments,
+        quoteAttachments: command.quoteAttachments,
         tabAttachments: command.tabAttachments,
         ...(command.runtime ? { runtime: session.context.runtime } : {}),
       })
@@ -1613,6 +1631,7 @@ export function installChatCommandBridge(
           turnId: activeTurnId,
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+          ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
         },
       })
       settleQueueSteerReservation()
@@ -1694,6 +1713,7 @@ export function installChatCommandBridge(
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
       imageAttachmentMetadataCount: imageAttachmentMetadata.length,
+      quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
     })
     updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, { inputValue: '' })
@@ -1707,6 +1727,7 @@ export function installChatCommandBridge(
         ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
         ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+        ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
       },
     }
     const options = {
@@ -2064,6 +2085,7 @@ export function installChatCommandBridge(
         text: queued.prepared.text,
         ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
         imageAttachments: nativeSteerImageAttachments(queued.prepared.body),
+        quoteAttachments: queued.quoteAttachments,
       }, queued)
     } catch (error) {
       browserShellQueuedMessagesStore.requeueFront(queued)
@@ -2299,6 +2321,15 @@ export function installChatCommandBridge(
       void window.browserShell.setDefaultChatModel(command.model).catch((error) => {
         warnChatSendDebug('chat-bridge:set-default-chat-model-failed', {
           model: command.model,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+      return { handled: true }
+    },
+    'set-default-chat-effort': (command) => {
+      void getDeps().setDefaultChatEffort(command.effort).catch((error) => {
+        warnChatSendDebug('chat-bridge:set-default-chat-effort-failed', {
+          effort: command.effort,
           message: error instanceof Error ? error.message : String(error),
         })
       })

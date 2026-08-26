@@ -64,11 +64,11 @@ test('main-process Cmd+T creates tabs at the real newtab URL with no deferred ma
   assert.match(burstCreate, /lazyBrowserTabs: true/)
 
   // Pre-paint pane background is plumbed through webPreferences.
-  assert.match(singleCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(\)/)
-  assert.match(burstCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(\)/)
+  assert.match(singleCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(window\)/)
+  assert.match(burstCreate, /webPreferences: radiusContentWebPreferencesForNewTab\(window\)/)
   assert.match(source, /const RADIUS_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'/)
   assert.match(source, /const RADIUS_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'/)
-  assert.match(source, /nativeTheme\.shouldUseDarkColors/)
+  assert.match(source, /getNativeAppearanceForWindow\(window\) === 'dark'/)
 })
 
 test('renderer active newtab creates load the target immediately with no stamp', () => {
@@ -197,6 +197,7 @@ test('boot shell renders the settled composer replica: model pill, effort indica
   assert.match(bootShell, /presentationSeed\?\.runtime\.intelligenceLabel/)
   assert.match(bootShell, /presentationSeed\?\.profile\.colorHex/)
   assert.match(boot, /readNewtabPresentationSeedFromUrl/)
+  assert.match(boot, /readStagedNewtabPresentationSeed/)
   assert.match(boot, /readCachedNewtabPresentationSeed/)
   assert.match(boot, /stripNewtabPresentationSeedFromUrl/)
   // Geometry mirrors useInputFrameHeightVar so the composer/logo land on the

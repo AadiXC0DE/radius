@@ -32,6 +32,7 @@ import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import {
@@ -40,7 +41,6 @@ import {
 } from '@renderer/features/tabs/state/recent-projects-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
-import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-agent-auth-statuses'
 import {
   postGlobalSnapshotToNewtabPage,
   postTabSnapshotToNewtabPage,
@@ -142,7 +142,10 @@ function usePushSnapshotOnChange<TPayload>(
  * object-build work when no newtab is bound so the bridge is inert
  * outside its actual context.
  */
-function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
+function useGlobalSnapshot(
+  active: boolean,
+  agentAuthStatuses: BrowserShellAgentAuthStatuses | null,
+): NewtabGlobalSnapshot | null {
   const skillsState = React.useSyncExternalStore(
     skillsStore.subscribe,
     skillsStore.getSnapshot,
@@ -159,8 +162,6 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
     archivedProjectsStore.getSnapshot,
   )
   const settingsPreferences = useSettingsPreferencesSnapshot()
-  const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
-
   return React.useMemo<NewtabGlobalSnapshot | null>(
     () => active
       ? {
@@ -193,6 +194,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
           // payload); the deps below re-resolve on catalog or toml updates.
           defaultRuntimeSelection: resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
             agentExecutionMode: 'project',
+            agentAuthStatuses,
           }),
           ...(settingsPreferences.declaredChatDefaults?.permissions
             ? { permissions: settingsPreferences.declaredChatDefaults.permissions }
@@ -253,9 +255,10 @@ export function useNewtabSnapshotBridge(
   activeWebContents: WebContentsHandle | null,
   activeTabExtras: BrowserShellTabExtras | null,
   workspaceGroupId: string | null,
+  agentAuthStatuses: BrowserShellAgentAuthStatuses | null,
 ): void {
   const active = activeWebContents !== null
-  const globalSnapshot = useGlobalSnapshot(active)
+  const globalSnapshot = useGlobalSnapshot(active, agentAuthStatuses)
   const tabSnapshot = useTabSnapshot(active, activeWebContents, activeTabExtras, workspaceGroupId)
 
   usePushSnapshotOnChange(activeWebContents, globalSnapshot, postGlobalSnapshotToNewtabPage)

@@ -21,6 +21,9 @@ const GIT_STATUS_MAX_BUFFER_BYTES = 16 * 1024 * 1024
 // cache. Tripping this budget used to silently reroute enumeration onto the
 // in-process isomorphic-git walk, which is exactly the slow path we must avoid.
 const GIT_DIFF_TIMEOUT_MS = 30_000
+const GIT_ENUMERATE_TIMEOUT_MS = 20_000
+const GIT_ENUMERATE_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+const GIT_ENUMERATE_HUNK_MAX_BUFFER_BYTES = 8 * 1024 * 1024
 const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024
 const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
 const alternateObjectDirsCache = new Map<string, Promise<string[]>>()
@@ -286,6 +289,11 @@ export type DiffWalkerSource =
   | { kind: 'stage' }
   | { kind: 'workdir' }
 
+export interface NativeDiffEnumerateOptions {
+  includeHunkStats?: boolean
+  pathFilter?: Set<string> | null
+}
+
 interface TreeEntry {
   path: string
   oid: string
@@ -477,12 +485,14 @@ export async function enumerateDiffWalk({
   right,
   scopePrefix = null,
   pathFilter = null,
+  includeHunkStats = false,
 }: {
   dir: string
   left: DiffWalkerSource
   right: DiffWalkerSource
   scopePrefix?: string | null
   pathFilter?: Set<string> | null
+  includeHunkStats?: boolean
 }): Promise<BranchDiffWalkEntry[]> {
   if (left.kind === 'tree' && right.kind === 'tree') {
     try {
@@ -492,6 +502,7 @@ export async function enumerateDiffWalk({
         rightRef: right.ref,
         scopePrefix,
         pathFilter,
+        includeHunkStats,
       })
     } catch {
       return enumerateTreePairDiff({
@@ -638,10 +649,12 @@ export async function enumerateDiffWalk({
 export function enumerateNativeStagedDiff(
   dir: string,
   scopePrefix: string | null = null,
+  options: NativeDiffEnumerateOptions = {},
 ): Promise<BranchDiffWalkEntry[]> {
   return enumerateGitDiffCommand({
     dir,
     scopePrefix,
+    ...options,
     rawPrefixArgs: ['diff', '--cached'],
     numstatPrefixArgs: ['diff', '--cached'],
     includeUntracked: false,
@@ -652,10 +665,12 @@ export function enumerateNativeStagedDiff(
 export function enumerateNativeUnstagedDiff(
   dir: string,
   scopePrefix: string | null = null,
+  options: NativeDiffEnumerateOptions = {},
 ): Promise<BranchDiffWalkEntry[]> {
   return enumerateGitDiffCommand({
     dir,
     scopePrefix,
+    ...options,
     rawPrefixArgs: ['diff'],
     numstatPrefixArgs: ['diff'],
     includeUntracked: true,
@@ -667,10 +682,12 @@ export function enumerateNativeWorkdirDiffAgainstRef(
   dir: string,
   ref: string,
   scopePrefix: string | null = null,
+  options: NativeDiffEnumerateOptions = {},
 ): Promise<BranchDiffWalkEntry[]> {
   return enumerateGitDiffCommand({
     dir,
     scopePrefix,
+    ...options,
     rawPrefixArgs: ['diff', ref],
     numstatPrefixArgs: ['diff', ref],
     includeUntracked: true,
@@ -684,18 +701,25 @@ function toWalkerSource(source: DiffWalkerSource) {
   return git.WORKDIR()
 }
 
+function makeGitPathArgs(scopePrefix: string | null, pathFilter: Set<string> | null): string[] {
+  if (pathFilter && pathFilter.size > 0) return ['--', ...Array.from(pathFilter)]
+  return ['--', ...(scopePrefix ? [scopePrefix] : [])]
+}
+
 async function enumerateRawGitDiff({
   dir,
   leftRef,
   rightRef,
   scopePrefix = null,
   pathFilter = null,
+  includeHunkStats = false,
 }: {
   dir: string
   leftRef: string
   rightRef: string
   scopePrefix?: string | null
   pathFilter?: Set<string> | null
+  includeHunkStats?: boolean
 }): Promise<BranchDiffWalkEntry[]> {
   const startedAt = performance.now()
   traceProjectGit('raw-diff:start', {
@@ -704,6 +728,7 @@ async function enumerateRawGitDiff({
     pathFilterSize: pathFilter?.size ?? 0,
   })
 
+  const pathArgs = makeGitPathArgs(scopePrefix, pathFilter)
   const [rawDiff, numstat, patchText] = await Promise.all([
     readGitOutput(dir, [
       'diff',
@@ -713,9 +738,8 @@ async function enumerateRawGitDiff({
       '--abbrev=40',
       leftRef,
       rightRef,
-      '--',
-      ...(scopePrefix ? [scopePrefix] : []),
-    ], GIT_DIFF_OUTPUT_OPTIONS),
+      ...pathArgs,
+    ], GIT_ENUMERATE_OUTPUT_OPTIONS),
     readGitOutput(dir, [
       'diff',
       '--numstat',
@@ -723,10 +747,11 @@ async function enumerateRawGitDiff({
       '--no-renames',
       leftRef,
       rightRef,
-      '--',
-      ...(scopePrefix ? [scopePrefix] : []),
-    ], GIT_DIFF_OUTPUT_OPTIONS),
-    readEnumeratePatchText(dir, ['diff', leftRef, rightRef], scopePrefix),
+      ...pathArgs,
+    ], GIT_ENUMERATE_OUTPUT_OPTIONS),
+    includeHunkStats
+      ? readEnumeratePatchText(dir, ['diff', leftRef, rightRef], scopePrefix, pathFilter)
+      : Promise.resolve(''),
   ])
   const statsByPath = parseNumstatStats(numstat)
   const entries = parseRawGitDiffEntries(
@@ -747,6 +772,8 @@ async function enumerateRawGitDiff({
 async function enumerateGitDiffCommand({
   dir,
   scopePrefix,
+  pathFilter = null,
+  includeHunkStats = false,
   rawPrefixArgs,
   numstatPrefixArgs,
   includeUntracked,
@@ -754,15 +781,23 @@ async function enumerateGitDiffCommand({
 }: {
   dir: string
   scopePrefix: string | null
+  pathFilter?: Set<string> | null
+  includeHunkStats?: boolean
   rawPrefixArgs: string[]
   numstatPrefixArgs: string[]
   includeUntracked: boolean
   traceName: string
 }): Promise<BranchDiffWalkEntry[]> {
   const startedAt = performance.now()
-  traceProjectGit(`${traceName}:start`, { dir, scopePrefix, includeUntracked })
+  traceProjectGit(`${traceName}:start`, {
+    dir,
+    scopePrefix,
+    includeUntracked,
+    includeHunkStats,
+    pathFilterSize: pathFilter?.size ?? 0,
+  })
 
-  const pathArgs = ['--', ...(scopePrefix ? [scopePrefix] : [])]
+  const pathArgs = makeGitPathArgs(scopePrefix, pathFilter)
   const [rawDiff, numstat, porcelainStatus, patchText] = await Promise.all([
     readGitOutput(dir, [
       ...rawPrefixArgs,
@@ -771,16 +806,18 @@ async function enumerateGitDiffCommand({
       '--no-renames',
       '--abbrev=40',
       ...pathArgs,
-    ], GIT_DIFF_OUTPUT_OPTIONS),
+    ], GIT_ENUMERATE_OUTPUT_OPTIONS),
     readGitOutput(dir, [
       ...numstatPrefixArgs,
       '--numstat',
       '-z',
       '--no-renames',
       ...pathArgs,
-    ], GIT_DIFF_OUTPUT_OPTIONS),
-    includeUntracked ? readPorcelainStatus(dir, GIT_DIFF_OUTPUT_OPTIONS) : Promise.resolve(''),
-    readEnumeratePatchText(dir, numstatPrefixArgs, scopePrefix),
+    ], GIT_ENUMERATE_OUTPUT_OPTIONS),
+    includeUntracked ? readPorcelainStatus(dir, GIT_ENUMERATE_OUTPUT_OPTIONS, pathArgs.slice(1)) : Promise.resolve(''),
+    includeHunkStats
+      ? readEnumeratePatchText(dir, numstatPrefixArgs, scopePrefix, pathFilter)
+      : Promise.resolve(''),
   ])
 
   const statsByPath = parseNumstatStats(numstat)
@@ -788,15 +825,16 @@ async function enumerateGitDiffCommand({
     rawDiff,
     statsByPath,
     scopePrefix,
-    null,
+    pathFilter,
     parsePatchHunkStats(patchText, statsByPath),
   )
 
   if (includeUntracked) {
-    for (const untrackedEntry of parseUntrackedPorcelainEntries(porcelainStatus, scopePrefix)) {
-      if (!entries.some((entry) => entry.path === untrackedEntry.path)) {
-        entries.push(untrackedEntry)
-      }
+    const seenPaths = new Set(entries.map(entry => entry.path))
+    for (const untrackedEntry of parseUntrackedPorcelainEntries(porcelainStatus, scopePrefix, pathFilter)) {
+      if (seenPaths.has(untrackedEntry.path)) continue
+      entries.push(untrackedEntry)
+      seenPaths.add(untrackedEntry.path)
     }
   }
 
@@ -857,6 +895,7 @@ function readEnumeratePatchText(
   dir: string,
   diffPrefixArgs: string[],
   scopePrefix: string | null,
+  pathFilter: Set<string> | null = null,
 ): Promise<string> {
   return readGitOutput(dir, [
     '-c',
@@ -865,9 +904,8 @@ function readEnumeratePatchText(
     '--unified=3',
     '--no-color',
     '--no-renames',
-    '--',
-    ...(scopePrefix ? [scopePrefix] : []),
-  ], GIT_DIFF_OUTPUT_OPTIONS).catch(() => '')
+    ...makeGitPathArgs(scopePrefix, pathFilter),
+  ], GIT_ENUMERATE_HUNK_OUTPUT_OPTIONS).catch(() => '')
 }
 
 const HUNK_HEADER_LINE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
@@ -961,6 +999,7 @@ function parseNumstatStats(numstat: string): Map<string, DiffLineStats> {
 function parseUntrackedPorcelainEntries(
   porcelainStatus: string,
   scopePrefix: string | null,
+  pathFilter: Set<string> | null,
 ): BranchDiffWalkEntry[] {
   const entries: BranchDiffWalkEntry[] = []
   const records = porcelainStatus.split('\0').filter(Boolean)
@@ -975,7 +1014,7 @@ function parseUntrackedPorcelainEntries(
     }
 
     if (code !== '??') continue
-    if (!shouldIncludeDiffPath(filepath, scopePrefix, null)) continue
+    if (!shouldIncludeDiffPath(filepath, scopePrefix, pathFilter)) continue
     entries.push({
       path: filepath,
       status: 'added',
@@ -1262,6 +1301,7 @@ function shouldVisitFilteredPath(filepath: string, pathFilter: Set<string> | nul
   const prefix = `${filepath}/`
   for (const target of pathFilter) {
     if (target.startsWith(prefix)) return true
+    if (filepath.startsWith(`${target}/`)) return true
   }
   return false
 }
@@ -1390,7 +1430,7 @@ export async function listWorkdirChangedPaths(
   scopePrefix: string | null = null,
 ): Promise<{ paths: Set<string>; totalPathCount: number }> {
   const changed = new Set<string>()
-  const status = await readPorcelainStatus(dir)
+  const status = await readPorcelainStatus(dir, undefined, scopePrefix ? [scopePrefix] : [])
   const records = status.split('\0').filter(Boolean)
 
   for (let index = 0; index < records.length; index += 1) {
@@ -1408,8 +1448,18 @@ export async function listWorkdirChangedPaths(
   return { paths: changed, totalPathCount: changed.size }
 }
 
-function readPorcelainStatus(dir: string, options?: GitOutputOptions): Promise<string> {
-  return readGitOutput(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], options)
+function readPorcelainStatus(
+  dir: string,
+  options?: GitOutputOptions,
+  pathspecs: string[] = [],
+): Promise<string> {
+  return readGitOutput(dir, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--untracked-files=all',
+    ...(pathspecs.length > 0 ? ['--', ...pathspecs] : []),
+  ], options)
 }
 
 interface GitOutputOptions {
@@ -1420,6 +1470,16 @@ interface GitOutputOptions {
 const GIT_DIFF_OUTPUT_OPTIONS: GitOutputOptions = {
   timeoutMs: GIT_DIFF_TIMEOUT_MS,
   maxBufferBytes: GIT_DIFF_MAX_BUFFER_BYTES,
+}
+
+const GIT_ENUMERATE_OUTPUT_OPTIONS: GitOutputOptions = {
+  timeoutMs: GIT_ENUMERATE_TIMEOUT_MS,
+  maxBufferBytes: GIT_ENUMERATE_MAX_BUFFER_BYTES,
+}
+
+const GIT_ENUMERATE_HUNK_OUTPUT_OPTIONS: GitOutputOptions = {
+  timeoutMs: GIT_ENUMERATE_TIMEOUT_MS,
+  maxBufferBytes: GIT_ENUMERATE_HUNK_MAX_BUFFER_BYTES,
 }
 
 /**

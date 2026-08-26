@@ -70,8 +70,8 @@ const COMPOSER_MAX_HEIGHT_PX = 208
 // plus `block` because a raw textarea is inline-block by default.
 const COMPOSER_EDITOR_CLASS =
   'app-selection-surface chat-input-scroll block w-full bg-transparent px-1 py-2.5 text-[15px] '
-  + 'text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 '
-  + 'dark:placeholder:text-neutral-500 resize-none overflow-y-auto'
+  + 'text-[var(--chat-input-text)] placeholder:text-[var(--chat-input-placeholder)] focus:outline-none '
+  + 'resize-none overflow-y-auto'
 
 // Mirrors the non-minimal containerClasses in ChatInput.tsx.
 const COMPOSER_CARD_CLASS =
@@ -126,7 +126,7 @@ const CHEVRON_DOWN_SMALL_ICON = lucideSvg(
   '<path d="m6 9 6 6 6-6"/>',
   12,
   2,
-  'size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500',
+  'size-3 flex-shrink-0 text-[var(--chat-toolbar-icon)]',
 )
 
 // The Radius logo mark is masked from the canonical Figma export.
@@ -162,8 +162,8 @@ function modelSelectorMarkup(label: string): string {
   return (
     `<div class="min-w-0 shrink-0"><div class="group relative min-w-0">`
     + `<button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Select model" `
-    + `class="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800">`
-    + `<span class="truncate text-neutral-800 dark:text-neutral-100">${safeLabel}</span>`
+    + `class="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none hover:bg-[var(--chat-surface-muted)]">`
+    + `<span class="truncate text-[var(--chat-input-text)]">${safeLabel}</span>`
     + CHEVRON_DOWN_SMALL_ICON
     + `</button></div></div>`
   )
@@ -178,7 +178,7 @@ function effortIndicatorMarkup(label: string, bars: number): string {
   return (
     `<div class="group relative shrink-0">`
     + `<button type="button" aria-label="Adjust thinking level: ${safeLabel}" style="background-color:transparent" `
-    + `class="inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent">`
+    + `class="inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent">`
     + `<span class="inline-flex min-w-0 items-center gap-2">`
     + `<span class="flex shrink-0 items-center justify-center h-4 w-[22px] text-current opacity-75">${effortIndicatorIconMarkup(bars)}</span>`
     + `<span class="chat-input-thinking-level-label-slot">`
@@ -260,10 +260,10 @@ function bootShellMarkup(
 
   // ChatSurfaceLayout (fullscreen) inside ChatPageShell (contentWidth="full").
   return (
-    `<div class="relative h-full w-full overflow-hidden bg-[#fffefe] dark:bg-[#000000]">`
+    `<div class="relative h-full w-full overflow-hidden bg-[var(--chat-canvas)] text-[var(--theme-fg-primary)]">`
     + `<div class="pointer-events-none absolute inset-0">`
-    + `<div class="absolute left-1/2 top-1/2 h-136 w-136 -translate-x-[65%] -translate-y-[20%] rounded-full bg-[radial-gradient(circle,var(--chat-page-glow-primary-start,rgba(255,191,211,0.04))_0%,var(--chat-page-glow-primary-mid,rgba(255,191,211,0.01))_38%,transparent_72%)] blur-2xl dark:bg-[radial-gradient(circle,var(--chat-page-glow-primary-start-dark,var(--chat-page-glow-primary-start,rgba(181,120,255,0.18)))_0%,var(--chat-page-glow-primary-mid-dark,var(--chat-page-glow-primary-mid,rgba(181,120,255,0.05)))_40%,transparent_72%)]"></div>`
-    + `<div class="absolute left-1/2 top-1/2 h-120 w-120 translate-x-[5%] translate-y-[2%] rounded-full bg-[radial-gradient(circle,var(--chat-page-glow-secondary-start,rgba(255,224,230,0.05))_0%,var(--chat-page-glow-secondary-mid,rgba(255,224,230,0.01))_42%,transparent_72%)] blur-3xl dark:bg-[radial-gradient(circle,var(--chat-page-glow-secondary-start-dark,var(--chat-page-glow-secondary-start,rgba(255,214,240,0.12)))_0%,var(--chat-page-glow-secondary-mid-dark,var(--chat-page-glow-secondary-mid,rgba(255,214,240,0.04)))_42%,transparent_72%)]"></div>`
+    + `<div class="internal-chat-boot-glow internal-chat-boot-glow--primary absolute left-1/2 top-1/2 h-136 w-136 -translate-x-[65%] -translate-y-[20%] rounded-full blur-2xl"></div>`
+    + `<div class="internal-chat-boot-glow internal-chat-boot-glow--secondary absolute left-1/2 top-1/2 h-120 w-120 translate-x-[5%] translate-y-[2%] rounded-full blur-3xl"></div>`
     + `</div>`
     + `<div class="relative z-10 h-full pt-0"><div class="relative flex h-full w-full flex-col"><div class="min-h-0 flex-1">`
     + `<div data-browser-shell-chat-presentation="fullscreen" data-radius-boot-surface="" class="relative flex h-full min-h-0 flex-col ${surfaceClass}" `

@@ -6,6 +6,7 @@ import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
@@ -21,6 +22,8 @@ import {
   PROJECT_GIT_WATCH_CHANGES_CHANNEL,
   type ProjectGitBranchDiffEnumerateRequest,
   type ProjectGitBranchDiffEnumerateResponse,
+  type ProjectGitBranchDiffCancelRequest,
+  type ProjectGitBranchDiffCancelResponse,
   type ProjectGitBranchDiffPathSummaryRequest,
   type ProjectGitBranchDiffPathSummaryResponse,
   type ProjectGitBranchDiffFileRequest,
@@ -52,7 +55,12 @@ import {
   getProjectGitStatus,
   openProjectGitFile,
 } from './project-git.ts'
-import { enumerateBranchDiff, readBranchDiffFile, readBranchDiffFiles, summarizeBranchDiffPaths } from './branch-diff.ts'
+import { readBranchDiffFile, readBranchDiffFiles } from './branch-diff.ts'
+import {
+  cancelBranchDiffInBackground,
+  enumerateBranchDiffInBackground,
+  summarizeBranchDiffPathsInBackground,
+} from './project-git-background.ts'
 import { enumerateTurnDiff, readTurnDiffFiles, type TurnDiffDataSource } from './turn-diff.ts'
 import {
   onProjectGitChanged,
@@ -118,7 +126,7 @@ export function registerProjectGitHandlers(): void {
         mode: request?.mode ?? 'branch',
       })
       try {
-        const response = await enumerateBranchDiff(request?.projectPath ?? '', request?.baseBranch ?? null, request?.mode ?? 'branch')
+        const response = await enumerateBranchDiffInBackground(request ?? { projectPath: '' })
         logDiffRestoreDebug('branch-diff-enumerate:success', {
           projectPath: response.projectPath,
           success: response.success,
@@ -139,14 +147,14 @@ export function registerProjectGitHandlers(): void {
     },
   )
   ipcMain.handle(
+    PROJECT_GIT_BRANCH_DIFF_CANCEL_CHANNEL,
+    (_event, request: ProjectGitBranchDiffCancelRequest): ProjectGitBranchDiffCancelResponse =>
+      cancelBranchDiffInBackground(request?.requestId ?? ''),
+  )
+  ipcMain.handle(
     PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
     (_event, request: ProjectGitBranchDiffPathSummaryRequest): Promise<ProjectGitBranchDiffPathSummaryResponse> =>
-      summarizeBranchDiffPaths(
-        request?.projectPath ?? '',
-        Array.isArray(request?.paths) ? request.paths : [],
-        request?.baseBranch ?? null,
-        request?.mode ?? 'branch',
-      ),
+      summarizeBranchDiffPathsInBackground(request ?? { projectPath: '', paths: [] }),
   )
   ipcMain.handle(
     PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,

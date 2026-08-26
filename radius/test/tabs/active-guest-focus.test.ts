@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   focusContentViewGuest,
   focusContentViewGuestForTab,
+  resolveActiveGuestFocusMode,
   shouldFocusActiveGuest,
 } from '../../src/renderer/features/tabs/lib/active-guest-focus.ts'
 
@@ -47,9 +48,35 @@ test('active guest focus policy skips chat/newtab input surfaces but focuses ter
   }), false)
   assert.equal(shouldFocusActiveGuest({
     activeTabId: 1,
+    focusMode: 'chat-composer',
+    targetTabId: 1,
+    targetUrl: 'radius://chat/?id=chat-123',
+  }), true)
+  assert.equal(shouldFocusActiveGuest({
+    activeTabId: 1,
+    focusMode: 'chat-composer',
+    targetTabId: 1,
+    targetUrl: 'https://example.com/',
+  }), false)
+  assert.equal(shouldFocusActiveGuest({
+    activeTabId: 1,
     targetTabId: 1,
     targetUrl: 'radius://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t',
   }), true)
+})
+
+test('tab activation resolves chat pages to composite composer focus', () => {
+  assert.equal(resolveActiveGuestFocusMode(undefined, 'radius://chat/'), 'chat-composer')
+  assert.equal(
+    resolveActiveGuestFocusMode(undefined, 'radius://chat/?projectAttached=1'),
+    'chat-composer',
+  )
+  assert.equal(
+    resolveActiveGuestFocusMode(undefined, 'radius://chat/?id=chat-123'),
+    'chat-composer',
+  )
+  assert.equal(resolveActiveGuestFocusMode(undefined, 'https://example.com/'), 'page')
+  assert.equal(resolveActiveGuestFocusMode('preserve', 'radius://chat/'), 'preserve')
 })
 
 test('active guest focus helper calls the native focus primitive when available', () => {

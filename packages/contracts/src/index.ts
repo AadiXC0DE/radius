@@ -272,9 +272,15 @@ export interface ChatMessageMetadata {
   attachments?: ChatAttachment[]
   /** @deprecated Prefer `attachments`; retained while older chat UI paths are migrated. */
   imageAttachments?: ChatAttachment[]
+  quoteAttachments?: ChatQuoteAttachment[]
   checkpointRef?: string
   tokenUsage?: { inputTokens: number; outputTokens: number; cachedTokens?: number }
   [key: string]: unknown
+}
+
+export interface ChatQuoteAttachment {
+  id: string
+  text: string
 }
 
 export type ChatMessagePart =

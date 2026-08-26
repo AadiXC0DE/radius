@@ -21,7 +21,6 @@ import {
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
 import {
-  createNewtabPresentationSeed,
   withNewtabPresentationSeed,
   type NewtabPresentationSeed,
 } from '@shared/internal-pages/newtab-presentation-seed'
@@ -31,6 +30,7 @@ import {
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-permission-settings'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { NativeActiveTabCloseCommittedPayload } from '@shared/tabs/native-active-close'
 import {
   captureActiveTabThumbnail,
@@ -47,10 +47,15 @@ import {
 import { setTerminalTabDisplayState } from '@renderer/features/terminal/terminal-tab-display-store'
 import { pruneProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import {
+  browserShellMetadataWithTabExtras,
+  type BrowserShellTabExtras,
+} from '@renderer/features/tabs/state/tab-extras-store'
+import {
   archivedProjectsStore,
   recentProjectsStore,
 } from '@renderer/features/tabs/state/recent-projects-store'
 import {
+  fanOutInternalPageMessage,
   postAuthCompletedToNewtabPage,
   type NewtabHostWebContents,
 } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
@@ -85,6 +90,7 @@ import {
 import { presentAcceptedSidebarTabClose } from '@renderer/features/tabs/lib/sidebar-close-presentation'
 import { installRadiusCoreSurfaceHostApiBridge } from '@renderer/features/radius-core-surfaces/host-api-bridge'
 import { settingsPreferencesStore } from '@renderer/features/settings/state/settings-preferences-store'
+import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
   createActiveContentViewRegistry,
   type ActiveContentViewRegistry,
@@ -187,11 +193,15 @@ import {
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
   focusContentViewGuest,
+  resolveActiveGuestFocusMode,
   shouldFocusActiveGuest,
   type ActiveGuestFocusMode,
   type ActiveGuestFocusReason,
 } from '@renderer/features/tabs/lib/active-guest-focus'
-import { focusTerminalContentView } from '@renderer/features/tabs/lib/terminal-contentview-focus'
+import {
+  focusNativeContentView,
+  focusTerminalContentView,
+} from '@renderer/features/tabs/lib/terminal-contentview-focus'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 import type {
   BrowserTabDisplayMetadata,
@@ -1554,7 +1564,6 @@ const TEAR_OUT_IN_FLIGHT_CLEAR_MS = 15_000
 
 const SITE_DETAILS_SETTINGS_URL = 'radius://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
-const ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
 
 /** The warm newtab keeper's handle view: a tab handle + internal-page lane. */
 type WarmNewtabRuntimeHandle = WebContentsHandle & {
@@ -1565,6 +1574,15 @@ type WarmNewtabRuntimeHandle = WebContentsHandle & {
 }
 
 type ActiveTabOpenOutcome = 'adopted' | 'created'
+
+type ActiveGuestFocusRequest = {
+  focusMode: ActiveGuestFocusMode
+  reason: ActiveGuestFocusReason
+  requestId: number
+  targetCellId?: string | null
+  targetTabId?: number | null
+  targetUrl?: string | null
+}
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
   return {
@@ -2838,15 +2856,19 @@ export function useContentViewRuntime(options: {
     )
   }, [])
   const activeGuestFocusRequestIdRef = React.useRef(0)
-  const activeGuestFocusTimerIdsRef = React.useRef<number[]>([])
+  const pendingActiveGuestFocusRequestRef = React.useRef<ActiveGuestFocusRequest | null>(null)
+  const activeGuestFocusAttemptRequestIdRef = React.useRef<number | null>(null)
+  // A cold grouped-chat create presents/focuses the provisional active
+  // surface before its first observed URL notification. That notification is
+  // confirmation of the same create operation, not a second navigation focus
+  // intent. Consume the tab identity once instead of replaying the handoff.
+  const createdChatFocusAwaitingObservedUrlRef = React.useRef(new Set<number>())
   const blankTabAddressBarFocusRequestIdRef = React.useRef(0)
   const observedActiveTabUrlByIdRef = React.useRef(new Map<number, string>())
 
   const clearScheduledActiveGuestFocus = React.useCallback(() => {
-    for (const timerId of activeGuestFocusTimerIdsRef.current) {
-      window.clearTimeout(timerId)
-    }
-    activeGuestFocusTimerIdsRef.current = []
+    activeGuestFocusRequestIdRef.current += 1
+    pendingActiveGuestFocusRequestRef.current = null
   }, [])
 
   const clearScheduledBlankTabAddressBarFocus = React.useCallback(() => {
@@ -2862,49 +2884,137 @@ export function useContentViewRuntime(options: {
   }, [clearScheduledBlankTabAddressBarFocus])
 
   const tryFocusActiveContentView = React.useCallback(
-    (request: {
-      reason: ActiveGuestFocusReason
-      requestId: number
-      targetTabId?: number | null
-      targetUrl?: string | null
-    }) => {
-      if (request.requestId !== activeGuestFocusRequestIdRef.current) return false
-
-      const activeTabIdNow = activeTabIdRef.current
+    async (request: ActiveGuestFocusRequest): Promise<boolean> => {
       if (
-        typeof request.targetTabId === 'number' &&
-        activeTabIdNow !== request.targetTabId
-      ) {
+        request.requestId !== activeGuestFocusRequestIdRef.current ||
+        pendingActiveGuestFocusRequestRef.current !== request
+      ) return true
+
+      const targetIsCurrent = (): boolean => {
+        if (
+          request.requestId !== activeGuestFocusRequestIdRef.current ||
+          pendingActiveGuestFocusRequestRef.current !== request
+        ) return false
+
+        const activeTabIdNow = activeTabIdRef.current
+        if (
+          typeof request.targetTabId === 'number' &&
+          activeTabIdNow !== request.targetTabId
+        ) return false
+
+        if (
+          typeof request.targetCellId === 'string' &&
+          tabSlotsRef.current.focusedCellId !== request.targetCellId
+        ) return false
+
+        if (typeof request.targetCellId === 'string' && typeof request.targetTabId === 'number') {
+          const targetSlot = findSlotContainingCell(tabSlotsRef.current, request.targetCellId)
+          const targetLeaf = targetSlot ? findLeaf(targetSlot.root, request.targetCellId) : null
+          if (targetLeaf?.tabId !== request.targetTabId) return false
+        }
+
+        return true
+      }
+
+      if (!targetIsCurrent()) {
+        pendingActiveGuestFocusRequestRef.current = null
         recordBenchmarkEvent('activeGuestFocus.cancelled', {
-          activeTabId: activeTabIdNow,
+          activeTabId: activeTabIdRef.current,
+          focusedCellId: tabSlotsRef.current.focusedCellId,
+          focusMode: request.focusMode,
           reason: request.reason,
-          targetTabId: request.targetTabId,
+          targetCellId: request.targetCellId ?? null,
+          targetTabId: request.targetTabId ?? null,
           targetUrl: request.targetUrl ?? null,
         })
         return true
       }
 
-      const activeContentView = activeContentViewRegistry.getActive()
+      const activeContentView = typeof request.targetCellId === 'string'
+        ? activeContentViewRegistry.getCell(request.targetCellId)
+        : activeContentViewRegistry.getActive()
+      if (!activeContentView) return false
+
+      const boundWebContentsId = activeContentView.getBoundWebContentsId?.()
+      if (
+        typeof request.targetTabId === 'number' &&
+        boundWebContentsId !== undefined &&
+        boundWebContentsId !== request.targetTabId
+      ) return false
+
+      if (activeGuestFocusAttemptRequestIdRef.current === request.requestId) return false
+      activeGuestFocusAttemptRequestIdRef.current = request.requestId
       const focusStartedAtMs = window.performance.now()
-      const focusedGuest = focusTerminalContentView(
-        asTerminalFocusTarget(activeContentView),
-        request.targetUrl,
-        { expectedWebContentsId: request.targetTabId ?? activeTabIdNow },
-      ) || focusContentViewGuest(activeContentView)
-      recordBenchmarkDuration('activeGuestFocus.total', focusStartedAtMs, {
-        focusedGuest,
-        reason: request.reason,
-        targetTabId: request.targetTabId ?? null,
-      })
-      recordBenchmarkEvent('activeGuestFocus.attempt', {
-        activeTabId: activeTabIdNow,
-        focusedGuest,
-        hasContentView: Boolean(activeContentView),
-        reason: request.reason,
-        targetTabId: request.targetTabId ?? null,
-        targetUrl: request.targetUrl ?? null,
-      })
-      return focusedGuest
+      try {
+        if (!targetIsCurrent()) {
+          if (pendingActiveGuestFocusRequestRef.current === request) {
+            pendingActiveGuestFocusRequestRef.current = null
+          }
+          return true
+        }
+        const currentContentView = typeof request.targetCellId === 'string'
+          ? activeContentViewRegistry.getCell(request.targetCellId)
+          : activeContentViewRegistry.getActive()
+        if (currentContentView !== activeContentView) return false
+        const readyBoundWebContentsId = activeContentView.getBoundWebContentsId?.()
+        if (
+          typeof request.targetTabId === 'number' &&
+          readyBoundWebContentsId !== undefined &&
+          readyBoundWebContentsId !== request.targetTabId
+        ) return false
+
+        // Registry binding plus the native WebContents-id match is the
+        // readiness boundary for input ownership. Do not await the element's
+        // structural whenReady(): a reused contentview can already be bound
+        // and guest-ready while that creation-time promise remains pending.
+        // Terminal focus uses the same synchronous ownership handoff.
+        const focusedGuest = focusTerminalContentView(
+          asTerminalFocusTarget(activeContentView),
+          request.targetUrl,
+          { expectedWebContentsId: request.targetTabId ?? activeTabIdRef.current },
+        ) || focusNativeContentView(activeContentView)
+        let postedComposerFocus = false
+        if (request.focusMode === 'chat-composer') {
+          const targetHandle = typeof request.targetTabId === 'number'
+            ? managerRef.current?.list().find((handle) => handle.id === request.targetTabId) ?? null
+            : null
+          if (targetHandle && !targetHandle.isDestroyed) {
+            fanOutInternalPageMessage(
+              targetHandle as NewtabHostWebContents,
+              'newtab:focus-input',
+              {},
+            )
+            postedComposerFocus = true
+          }
+        }
+        if (pendingActiveGuestFocusRequestRef.current === request) {
+          pendingActiveGuestFocusRequestRef.current = null
+        }
+        recordBenchmarkDuration('activeGuestFocus.readyHandoff', focusStartedAtMs, {
+          focusMode: request.focusMode,
+          focusedGuest,
+          postedComposerFocus,
+          reason: request.reason,
+          targetCellId: request.targetCellId ?? null,
+          targetTabId: request.targetTabId ?? null,
+        })
+        recordBenchmarkEvent('activeGuestFocus.attempt', {
+          activeTabId: activeTabIdRef.current,
+          focusMode: request.focusMode,
+          focusedGuest,
+          hasContentView: true,
+          postedComposerFocus,
+          reason: request.reason,
+          targetCellId: request.targetCellId ?? null,
+          targetTabId: request.targetTabId ?? null,
+          targetUrl: request.targetUrl ?? null,
+        })
+        return true
+      } finally {
+        if (activeGuestFocusAttemptRequestIdRef.current === request.requestId) {
+          activeGuestFocusAttemptRequestIdRef.current = null
+        }
+      }
     },
     [activeContentViewRegistry],
   )
@@ -2913,47 +3023,68 @@ export function useContentViewRuntime(options: {
     (request: {
       focusMode?: ActiveGuestFocusMode
       reason: ActiveGuestFocusReason
+      targetCellId?: string | null
       targetTabId?: number | null
       targetUrl?: string | null
     }) => {
       const activeTabIdNow = activeTabIdRef.current
+      const focusMode = resolveActiveGuestFocusMode(request.focusMode, request.targetUrl)
+      const targetCellId = request.targetCellId === undefined
+        ? tabSlotsRef.current.focusedCellId
+        : request.targetCellId
       activeGuestFocusRequestIdRef.current += 1
       const requestId = activeGuestFocusRequestIdRef.current
-      clearScheduledActiveGuestFocus()
+      pendingActiveGuestFocusRequestRef.current = null
 
       if (!shouldFocusActiveGuest({
         activeTabId: activeTabIdNow,
-        focusMode: request.focusMode,
+        focusMode,
         targetTabId: request.targetTabId,
         targetUrl: request.targetUrl,
       })) {
         recordBenchmarkEvent('activeGuestFocus.skipped', {
           activeTabId: activeTabIdNow,
-          focusMode: request.focusMode ?? null,
+          focusMode,
           reason: request.reason,
+          targetCellId,
           targetTabId: request.targetTabId ?? null,
           targetUrl: request.targetUrl ?? null,
         })
         return
       }
 
-      for (const delayMs of ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS) {
-        const timerId = window.setTimeout(() => {
-          const completed = tryFocusActiveContentView({
-            reason: request.reason,
-            requestId,
-            targetTabId: request.targetTabId,
-            targetUrl: request.targetUrl,
-          })
-          if (completed) {
-            clearScheduledActiveGuestFocus()
-          }
-        }, delayMs)
-        activeGuestFocusTimerIdsRef.current.push(timerId)
+      const focusRequest: ActiveGuestFocusRequest = {
+        focusMode,
+        reason: request.reason,
+        requestId,
+        targetCellId,
+        targetTabId: request.targetTabId,
+        targetUrl: request.targetUrl,
       }
+      pendingActiveGuestFocusRequestRef.current = focusRequest
+      void tryFocusActiveContentView(focusRequest)
     },
-    [clearScheduledActiveGuestFocus, tryFocusActiveContentView],
+    [tryFocusActiveContentView],
   )
+
+  React.useEffect(() => activeContentViewRegistry.subscribeActiveChange((element) => {
+    if (!element) return
+    const request = pendingActiveGuestFocusRequestRef.current
+    if (request) void tryFocusActiveContentView(request)
+  }), [activeContentViewRegistry, tryFocusActiveContentView])
+
+  const focusActiveTabSurface = React.useCallback((focusMode: ActiveGuestFocusMode = 'page') => {
+    const targetTabId = activeTabIdRef.current
+    if (targetTabId === null) return
+    const targetHandle = managerRef.current?.list().find((handle) => handle.id === targetTabId) ?? null
+    if (!targetHandle || targetHandle.isDestroyed) return
+    scheduleActiveContentViewFocus({
+      focusMode,
+      reason: 'explicit-active-tab-focus',
+      targetTabId,
+      targetUrl: targetHandle.url,
+    })
+  }, [scheduleActiveContentViewFocus])
 
   React.useEffect(() => clearScheduledActiveGuestFocus, [clearScheduledActiveGuestFocus])
   React.useEffect(
@@ -4574,6 +4705,20 @@ export function useContentViewRuntime(options: {
         cause: { source: 'native', label: 'workspace.restore.adopt-native-handles' },
       })
       refreshTabPresentation({}, restoredActiveId)
+      const restoredActiveHandle = nativeWindowHandles.find(
+        (handle) => handle.id === restoredActiveId,
+      ) ?? null
+      if (
+        restoredActiveHandle &&
+        (isNewtabUrl(restoredActiveHandle.url) || isChatPageUrl(restoredActiveHandle.url))
+      ) {
+        scheduleActiveContentViewFocus({
+          focusMode: 'chat-composer',
+          reason: 'window-restore',
+          targetTabId: restoredActiveId,
+          targetUrl: restoredActiveHandle.url,
+        })
+      }
       logSidebarDragDebug('restore:adopt-native-handles:complete', {
         restoredActiveId,
         restoredIds: summarizeRuntimeTabIds(restoredIds),
@@ -4615,7 +4760,7 @@ export function useContentViewRuntime(options: {
       syncNativeHighlight: false,
     })
     return undefined
-  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, foldWorkspaceSplits, refreshTabPresentation, webContentsReady, workspaceModel, stageActiveTabCursor, foldWorkspaceGroups])
+  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, foldWorkspaceSplits, refreshTabPresentation, scheduleActiveContentViewFocus, webContentsReady, workspaceModel, stageActiveTabCursor, foldWorkspaceGroups])
 
   const promoteTabToFullscreenSlot = React.useCallback((tabId: number) => {
     const orderedTabIds = manager.list().map((handle) => handle.id)
@@ -4759,30 +4904,23 @@ export function useContentViewRuntime(options: {
     return status
   }, [])
 
-  const setDefaultChatPermissions = React.useCallback((permissionMode: BrowserShellPermissionMode) => {
-    const permissions = agentPermissionSettingFromPermissionMode(permissionMode)
-    if (!permissions) return Promise.resolve({})
-
-    // Publish the renderer-owned default before crossing IPC. A tab created in
-    // the same event turn therefore receives the selected generation without
-    // waiting for settings persistence or a React render.
-    const mutationId = settingsPreferencesStore
-      .optimisticallySetDefaultChatPermissions(permissions)
-
+  const applyOptimisticNewtabRuntimePatch = React.useCallback((
+    patch: Parameters<typeof newtabPresentationSeedWithRuntimePatch>[1],
+  ) => {
     const currentPresentationSeed = currentNewtabPresentationSeedRef.current
     const optimisticPresentationSeed = currentPresentationSeed
-      ? createNewtabPresentationSeed({
-          profile: currentPresentationSeed.profile,
-          runtime: {
-            ...currentPresentationSeed.runtime,
-            selection: {
-              ...currentPresentationSeed.runtime.selection,
-              permissionMode,
-            },
-          },
-        })
+      ? newtabPresentationSeedWithRuntimePatch(currentPresentationSeed, patch)
       : null
     currentNewtabPresentationSeedRef.current = optimisticPresentationSeed
+
+    // Cmd+T is owned by main and can run before an asynchronous renderer IPC
+    // sent later in this event reaches it. Publish the new seed synchronously
+    // so the immediately following tab cannot be created with stale defaults.
+    if (optimisticPresentationSeed) {
+      window.browserShell.warmNewtabSurface?.stagePresentationSeedSync?.(
+        optimisticPresentationSeed,
+      )
+    }
 
     // A waiting warm surface was prepared from the previous generation.
     // Withdraw it synchronously so native or renderer Cmd+T cannot promote it;
@@ -4798,6 +4936,18 @@ export function useContentViewRuntime(options: {
         ? { presentationSeed: optimisticPresentationSeed }
         : {}),
     })
+  }, [])
+
+  const setDefaultChatPermissions = React.useCallback((permissionMode: BrowserShellPermissionMode) => {
+    const permissions = agentPermissionSettingFromPermissionMode(permissionMode)
+    if (!permissions) return Promise.resolve({})
+
+    // Publish the renderer-owned default before crossing IPC. A tab created in
+    // the same event turn therefore receives the selected generation without
+    // waiting for settings persistence or a React render.
+    const mutationId = settingsPreferencesStore
+      .optimisticallySetDefaultChatPermissions(permissions)
+    applyOptimisticNewtabRuntimePatch({ permissionMode })
 
     return window.browserShell.setDefaultChatPermissions(permissionMode)
       .then((preferences) => {
@@ -4811,7 +4961,22 @@ export function useContentViewRuntime(options: {
         settingsPreferencesStore.rollbackDefaultChatPermissions(mutationId)
         throw error
       })
-  }, [])
+  }, [applyOptimisticNewtabRuntimePatch])
+
+  const setDefaultChatEffort = React.useCallback((effort: PiCodexIntelligenceLevel) => {
+    const mutationId = settingsPreferencesStore.optimisticallySetDefaultChatEffort(effort)
+    applyOptimisticNewtabRuntimePatch({ intelligenceLevel: effort })
+
+    return window.browserShell.setDefaultChatEffort(effort)
+      .then((preferences) => {
+        settingsPreferencesStore.reconcileDefaultChatEffort(mutationId, preferences)
+        return preferences
+      })
+      .catch((error: unknown) => {
+        settingsPreferencesStore.rollbackDefaultChatEffort(mutationId)
+        throw error
+      })
+  }, [applyOptimisticNewtabRuntimePatch])
 
   const buildNewtabCommands = React.useCallback(
     (activeWebContents: WebContentsHandle) =>
@@ -4856,6 +5021,7 @@ export function useContentViewRuntime(options: {
         onSelectRecentProject: dispatchNewtabSelectRecentProject,
         onDefaultBrowserStatusRequest: getCachedDefaultBrowserStatus,
         onSetDefaultBrowser: setDefaultBrowserAndRefreshStatus,
+        onSetDefaultChatEffort: setDefaultChatEffort,
         onSetDefaultChatPermissions: setDefaultChatPermissions,
         onReady: (request) => {
           readyNewtabIdsRef.current.add(request.browserTabId)
@@ -4868,6 +5034,7 @@ export function useContentViewRuntime(options: {
       getCachedDefaultBrowserStatus,
       openUrlInActiveTab,
       setDefaultBrowserAndRefreshStatus,
+      setDefaultChatEffort,
       setDefaultChatPermissions,
     ],
   )
@@ -6651,11 +6818,21 @@ export function useContentViewRuntime(options: {
       }
 
       if (observedUrlChanged) {
-        scheduleActiveContentViewFocus({
-          reason: 'observed-active-tab-navigation',
-          targetTabId: currentActiveTabId,
-          targetUrl: observedUrl,
-        })
+        const confirmsCreatedChatFocus =
+          createdChatFocusAwaitingObservedUrlRef.current.delete(currentActiveTabId) &&
+          resolveActiveGuestFocusMode(undefined, observedUrl) === 'chat-composer'
+        if (confirmsCreatedChatFocus) {
+          recordBenchmarkEvent('activeGuestFocus.observedCreateConfirmationSkipped', {
+            tabId: currentActiveTabId,
+            targetUrl: observedUrl,
+          })
+        } else {
+          scheduleActiveContentViewFocus({
+            reason: 'observed-active-tab-navigation',
+            targetTabId: currentActiveTabId,
+            targetUrl: observedUrl,
+          })
+        }
       }
     })
 
@@ -6830,12 +7007,21 @@ export function useContentViewRuntime(options: {
    * cold blank-tab creation share the same durable omnibox-focus intent after
    * native activation, so no timer can steal immediate typing into the guest.
    */
-  const adoptWarmNewtabSurfaceNow = React.useCallback((handle: WebContentsHandle) => {
+  const adoptWarmNewtabSurfaceNow = React.useCallback((
+    handle: WebContentsHandle,
+    options: {
+      focus?: ActiveGuestFocusMode
+      placement?: BrowserShellElectronWebContentsPlacement
+    } = {},
+  ) => {
     const adoptStartedAtMs = window.performance.now()
     clearAutoLastTabReplacement('tab-created')
     const promoteOutcome = workspaceModel.promoteActiveTab(handle.id, {
-      source: 'radius',
-      label: 'runtime.adopt-warm-newtab',
+      cause: {
+        source: 'radius',
+        label: 'runtime.adopt-warm-newtab',
+      },
+      placement: options.placement,
     })
     if (!promoteOutcome) {
       throw new Error('workspace warm promotion is unavailable')
@@ -6891,19 +7077,30 @@ export function useContentViewRuntime(options: {
     recordBenchmarkDuration('warmNewtab.adopt.projectionEnqueued', projectionEnqueueStartedAtMs, {
       tabId: handle.id,
     })
-    blankNewtabFocusTabIdRef.current = handle.id
-    scheduleBlankTabAddressBarFocus(handle.id, { traceId: 'warm-newtab-adopt' })
+    if (options.focus === 'chat-composer') {
+      cancelActiveAddressBarForTabLifecycle('warm-newtab-chat-composer')
+      scheduleActiveContentViewFocus({
+        focusMode: 'chat-composer',
+        reason: 'active-tab-create',
+        targetTabId: handle.id,
+        targetUrl: handle.url,
+      })
+    } else if (options.focus !== 'preserve') {
+      blankNewtabFocusTabIdRef.current = handle.id
+      scheduleBlankTabAddressBarFocus(handle.id, { traceId: 'warm-newtab-adopt' })
+    }
     recordBenchmarkDuration('warmNewtab.adopt.present', adoptStartedAtMs, {
       activeTabIdAfter: activeTabIdRef.current,
       tabId: handle.id,
     })
-  }, [clearAutoLastTabReplacement, workspaceModel, activeContentViewRegistry, manager, isLatestWorkspaceTabPinned, stageActiveTabCursor, foldWorkspaceSplits, scheduleBlankTabAddressBarFocus, foldWorkspaceGroups])
+  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, clearAutoLastTabReplacement, foldWorkspaceGroups, foldWorkspaceSplits, isLatestWorkspaceTabPinned, manager, scheduleActiveContentViewFocus, scheduleBlankTabAddressBarFocus, stageActiveTabCursor, workspaceModel])
 
   const createTab = React.useCallback(
     async (
       rawValue?: string,
       activate = true,
       options: {
+        focus?: ActiveGuestFocusMode
         placement?: BrowserShellElectronWebContentsPlacement
         group?: BrowserShellElectronWebContentsCreateTabGroup
         pinned?: boolean
@@ -6964,11 +7161,21 @@ export function useContentViewRuntime(options: {
         stageActiveTabCursor(wc.id)
       }
       refreshTabPresentation({}, activate ? wc.id : undefined)
-      if (activate && isBlankTabCreation) {
+      if (
+        activate &&
+        isBlankTabCreation &&
+        options.focus !== 'chat-composer' &&
+        options.focus !== 'preserve'
+      ) {
         scheduleBlankTabAddressBarFocus(wc.id)
       }
-      if (activate && !isBlankTabCreation) {
+      if (
+        activate &&
+        options.focus !== 'preserve' &&
+        (!isBlankTabCreation || options.focus === 'chat-composer')
+      ) {
         scheduleActiveContentViewFocus({
+          focusMode: options.focus,
           reason: 'active-tab-create',
           targetTabId: wc.id,
           targetUrl: loadTarget,
@@ -6984,9 +7191,12 @@ export function useContentViewRuntime(options: {
     async (
       rawValue?: string,
       options: {
+        focus?: ActiveGuestFocusMode
         placement?: BrowserShellElectronWebContentsPlacement
         group?: BrowserShellElectronWebContentsCreateTabGroup
         pinned?: boolean
+        tabExtras?: BrowserShellTabExtras
+        workspaceGroupId?: string
       } = {},
     ) => {
       if (!webContentsReady) return null
@@ -7004,9 +7214,17 @@ export function useContentViewRuntime(options: {
       // load path; a missed highlight gate leaves the selected tab blank.
       const isActiveBlankNewtabCreate = isBlankTabCreation
       const nativeLoadTarget = loadTarget
-      const newtabMetadata = isActiveBlankNewtabCreate
+      const baseNewtabMetadata = isActiveBlankNewtabCreate
         ? metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl(undefined, loadTarget)
         : undefined
+      const newtabMetadata = options.workspaceGroupId
+        ? browserShellMetadataWithTabExtras(
+            baseNewtabMetadata,
+            options.tabExtras,
+            false,
+            options.workspaceGroupId,
+          )
+        : baseNewtabMetadata
       const newtabInitialObservedState = isActiveBlankNewtabCreate
         ? {
             url: loadTarget,
@@ -7047,6 +7265,7 @@ export function useContentViewRuntime(options: {
         placement: options.placement,
         group: options.group,
         pinned: options.pinned,
+        workspaceGroupId: options.workspaceGroupId,
         ...(newtabMetadata !== undefined ? { metadata: newtabMetadata } : {}),
         ...(newtabInitialObservedState ? { initialObservedState: newtabInitialObservedState } : {}),
       })
@@ -7190,21 +7409,26 @@ export function useContentViewRuntime(options: {
         tabId: wc.id,
         traceId,
       })
-      if (isBlankTabCreation) {
+      if (
+        isBlankTabCreation &&
+        options.focus !== 'chat-composer' &&
+        options.focus !== 'preserve'
+      ) {
         scheduleBlankTabAddressBarFocus(wc.id, { traceId })
         recordBenchmarkEvent('createActiveTab.focusScheduled', {
           focusTarget: 'address-bar',
           tabId: wc.id,
           traceId,
         })
-      } else {
+      } else if (options.focus !== 'preserve') {
         scheduleActiveContentViewFocus({
+          focusMode: options.focus,
           reason: 'active-tab-create',
           targetTabId: wc.id,
           targetUrl: loadTarget,
         })
         recordBenchmarkEvent('createActiveTab.focusScheduled', {
-          focusTarget: 'content-view',
+          focusTarget: options.focus === 'chat-composer' ? 'chat-composer' : 'content-view',
           tabId: wc.id,
           targetUrl: loadTarget,
           traceId,
@@ -7230,6 +7454,8 @@ export function useContentViewRuntime(options: {
     async (
       rawValue?: string,
       options: {
+        focus?: ActiveGuestFocusMode
+        placement?: BrowserShellElectronWebContentsPlacement
         source?: string
         onAccepted?: () => void
         onOutcome?: (outcome: ActiveTabOpenOutcome) => void
@@ -7250,7 +7476,13 @@ export function useContentViewRuntime(options: {
 
       if (keeper) {
         try {
-          if (await keeper.adopt({ onReserved: acceptOwnership })) {
+          if (await keeper.adopt({
+            onReserved: acceptOwnership,
+            adoptSurface: (handle) => adoptWarmNewtabSurfaceNow(handle, {
+              focus: options.focus,
+              placement: options.placement,
+            }),
+          })) {
             const tabId = activeTabIdRef.current
             options.onOutcome?.('adopted')
             recordBenchmarkEvent('warmNewtab.createOrAdopt.complete', {
@@ -7269,7 +7501,10 @@ export function useContentViewRuntime(options: {
       // main-process Cmd+T safety timer must stand down once renderer fallback
       // has begun, even if WebContents creation itself is temporarily slow.
       acceptOwnership()
-      const tabId = await createActiveTab(rawValue)
+      const tabId = await createActiveTab(rawValue, {
+        focus: options.focus,
+        placement: options.placement,
+      })
       options.onOutcome?.('created')
       recordBenchmarkEvent('warmNewtab.createOrAdopt.complete', {
         outcome: 'created',
@@ -7278,7 +7513,7 @@ export function useContentViewRuntime(options: {
       })
       return { outcome: 'created', tabId }
     },
-    [createActiveTab],
+    [adoptWarmNewtabSurfaceNow, createActiveTab],
   )
 
   // Warm newtab surface keeper (blank-newtab primary path): one hidden, detached,
@@ -9044,17 +9279,6 @@ export function useContentViewRuntime(options: {
         return
       }
       const currentTargetLeaf = findLeaf(targetSlot.root, cellId)
-      if (
-        currentLayout.focusedCellId === cellId &&
-        activeTabIdRef.current === currentTargetLeaf?.tabId
-      ) {
-        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
-          activeTabId: activeTabIdRef.current,
-          cellId,
-          tabCount: handles.length,
-        })
-        return
-      }
       const targetTabId = currentTargetLeaf?.tabId ?? null
       if (targetTabId === null) {
         recordBenchmarkDuration('focusSplitCell.missingTargetTab', focusStartedAtMs, {
@@ -9072,13 +9296,38 @@ export function useContentViewRuntime(options: {
         targetHandle?.url ?? null,
         { expectedWebContentsId: targetTabId },
       ) || focusContentViewGuest(focusedContentView)
+      const focusMode = resolveActiveGuestFocusMode(undefined, targetHandle?.url)
+      let postedComposerFocus = false
+      if (focusMode === 'chat-composer' && targetHandle && !targetHandle.isDestroyed) {
+        fanOutInternalPageMessage(
+          targetHandle as NewtabHostWebContents,
+          'newtab:focus-input',
+          {},
+        )
+        postedComposerFocus = true
+      }
       recordBenchmarkEvent('focusSplitCell.focusGuest', {
         cellId,
+        focusMode,
         focusedGuest,
         hasContentView: Boolean(focusedContentView),
+        postedComposerFocus,
         tabCount: handles.length,
         tabId: targetTabId,
       })
+      if (
+        currentLayout.focusedCellId === cellId &&
+        activeTabIdRef.current === targetTabId
+      ) {
+        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
+          activeTabId: activeTabIdRef.current,
+          cellId,
+          focusedGuest,
+          postedComposerFocus,
+          tabCount: handles.length,
+        })
+        return
+      }
       if (!targetHandle) {
         recordBenchmarkDuration('focusSplitCell.missingTargetHandle', focusStartedAtMs, {
           cellId,
@@ -9249,16 +9498,22 @@ export function useContentViewRuntime(options: {
         timing: result.timing,
       }
     },
-    promoteActiveTab: (tabId, cause) => {
+    promoteActiveTab: (tabId, options) => {
       const handle = getWebContentsNamespace().fromId(tabId)
       if (!handle || handle.isDestroyed) {
         throw new Error('workspace warm promotion could not resolve its WebContents handle')
       }
-      const result = manager.adoptWarmNewtabSurface(handle, { cause })
+      const result = manager.adoptWarmNewtabSurface(handle, {
+        cause: options.cause,
+        ...(options.group ? { group: options.group } : {}),
+        ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
+        placement: options.placement,
+      })
       return {
         tabId,
         acceptedRevision: result.acceptedRevision,
         acceptedLayoutRevision: result.acceptedLayoutRevision,
+        snapshot: result.snapshot,
         ids: result.ids,
         index: result.index,
         state: manager.observedState(handle),
@@ -9556,6 +9811,10 @@ export function useContentViewRuntime(options: {
   const addTabToGroupRight = React.useCallback(async (
     groupId: string,
     rawValue?: string,
+    options: {
+      onTabCreated?: (tabId: number) => void
+      tabExtras?: BrowserShellTabExtras
+    } = {},
   ): Promise<number | null> => {
     const currentTabGroups = tabGroupsRef.current
     const group = currentTabGroups.find((candidate) => candidate.id === groupId)
@@ -9612,7 +9871,24 @@ export function useContentViewRuntime(options: {
       placement: summarizeTabPlacementForGroupDebug(placement),
     })
 
-    const tabId = await createActiveTab(rawValue, { placement })
+    const destination = workspaceModel.resolveNewTabGroupDestination(groupId, placement)
+    if (!destination) return null
+
+    // Grouping rewrites the workspace split/cell identity after native tab
+    // creation. Do not bind a focus request to the temporary pre-group cell:
+    // suppress all creation-time focus and issue one request below, after the
+    // authoritative group/layout mutation has committed.
+    // Grouped creation, including Command+N and pinned project groups, follows
+    // the production cold-create architecture. Do not consume the experimental
+    // warm-newtab keeper here: create the final native group membership and
+    // project metadata atomically, then focus from the bound-ready signal.
+    const tabId = await createActiveTab(rawValue, {
+      focus: 'preserve',
+      group: destination.group,
+      placement,
+      tabExtras: options.tabExtras,
+      workspaceGroupId: destination.workspaceGroupId,
+    })
     if (tabId === null) {
       logSidebarDragDebug('runtime:add-tab-to-group-right:create-null', {
         groupId,
@@ -9620,6 +9896,7 @@ export function useContentViewRuntime(options: {
       })
       return null
     }
+    options.onTabCreated?.(tabId)
     logSidebarDragDebug('runtime:add-tab-to-group-right:created', {
       groupId,
       handlesAfterCreate: summarizeTabHandlesForGroupDebug(manager, [...group.tabIds, tabId]),
@@ -9627,12 +9904,10 @@ export function useContentViewRuntime(options: {
       placement: summarizeTabPlacementForGroupDebug(placement),
       tabId,
     })
-    const addedToGroup = addTabToGroup(tabId, groupId, group.tabIds.length)
-    logSidebarDragDebug('runtime:add-tab-to-group-right:group-requested', {
-      addedToGroup,
+    logSidebarDragDebug('runtime:add-tab-to-group-right:group-committed', {
       groupId,
-      handlesAfterGroupRequest: summarizeTabHandlesForGroupDebug(manager, [...group.tabIds, tabId]),
-      nativeGroupsAfterGroupRequest: summarizeNativeTabGroupsForDebug(),
+      handlesAfterCommit: summarizeTabHandlesForGroupDebug(manager, [...group.tabIds, tabId]),
+      nativeGroupsAfterCommit: summarizeNativeTabGroupsForDebug(),
       tabId,
     })
     activeTabIdRef.current = tabId
@@ -9643,10 +9918,28 @@ export function useContentViewRuntime(options: {
       tabSlotsRef.current,
     ), tabId)
     tabSlotsRef.current = nextLayout
+    activeContentViewRegistry.setActiveCellId(nextLayout.focusedCellId, {
+      deferNotificationUntilBound: true,
+    })
     foldWorkspaceSplits(nextLayout)
     refreshTabPresentation({}, tabId)
+    cancelActiveAddressBarForTabLifecycle('grouped-tab-stable-focus')
+    const targetHandle = manager.list().find((handle) => handle.id === tabId) ?? null
+    if ((rawValue?.trim() ?? '') === '') {
+      createdChatFocusAwaitingObservedUrlRef.current.add(tabId)
+    }
+    scheduleActiveContentViewFocus({
+      focusMode: (rawValue?.trim() ?? '') === '' ? 'chat-composer' : undefined,
+      reason: 'active-tab-create',
+      // The grouped native transaction may replace the renderer's provisional
+      // split/cell id when its authoritative snapshot folds. Follow the active
+      // cell for this tab and gate the handoff on bound WebContents identity.
+      targetCellId: null,
+      targetTabId: tabId,
+      targetUrl: targetHandle?.url ?? rawValue ?? null,
+    })
     return tabId
-  }, [manager, createActiveTab, addTabToGroup, latestPinnedTabIds, stageActiveTabCursor, foldWorkspaceSplits, refreshTabPresentation])
+  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, createActiveTab, foldWorkspaceSplits, latestPinnedTabIds, manager, refreshTabPresentation, scheduleActiveContentViewFocus, stageActiveTabCursor, workspaceModel])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     const result = await createOrAdoptActiveTab(rawValue, { source: 'runtime.add-tab' })
@@ -10836,6 +11129,7 @@ export function useContentViewRuntime(options: {
     duplicateTab,
     switchTab,
     switchToAdjacentTabSlot,
+    focusActiveTabSurface,
     closeTab,
     closeActiveTab,
     closeOtherTabs,
@@ -10895,6 +11189,7 @@ export function useContentViewRuntime(options: {
     setAutoPipEnabled,
     openAdvancedSettings,
     runFocusedTerminalShortcut,
+    setDefaultChatEffort,
     setDefaultChatPermissions,
   }), [
     renderedActiveTabId,
@@ -10931,6 +11226,7 @@ export function useContentViewRuntime(options: {
     discardTabTearOutPrime,
     duplicateTab,
     editingTabGroupId,
+    focusActiveTabSurface,
     focusSplitCell,
     getActiveTabId,
     getAdsBlocked,
@@ -10960,6 +11256,7 @@ export function useContentViewRuntime(options: {
     restoreRecentlyClosedEntry,
     returnTabTearOutToDockedReplica,
     runFocusedTerminalShortcut,
+    setDefaultChatEffort,
     setDefaultChatPermissions,
     setAdsBlocked,
     setAutoPipEnabled,

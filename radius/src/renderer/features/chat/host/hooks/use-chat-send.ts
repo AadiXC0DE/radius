@@ -288,10 +288,16 @@ export function useChatSend(options: UseChatSendOptions): {
       const attachedChatPages = opts.resolveAttachedChatPages?.(pageReferences) ?? []
 
       const trimmedHtmlContent = sendOptions.htmlContent?.trim() || undefined
-      const messageMetadata = (attachmentMetadata.length > 0 || pageReferences.length > 0 || trimmedHtmlContent)
+      const messageMetadata = (
+        attachmentMetadata.length > 0
+        || quoteAttachments.length > 0
+        || pageReferences.length > 0
+        || trimmedHtmlContent
+      )
         ? {
             ...(attachmentMetadata.length > 0 ? { attachments: attachmentMetadata } : {}),
             ...(imageAttachmentMetadata.length > 0 ? { imageAttachments: imageAttachmentMetadata } : {}),
+            ...(quoteAttachments.length > 0 ? { quoteAttachments: [...quoteAttachments] } : {}),
             ...(pageReferences.length > 0 ? { pageReferences } : {}),
             ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
           }

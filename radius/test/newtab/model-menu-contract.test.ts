@@ -157,7 +157,7 @@ test('newtab first paint keeps the bundled agent identity internal', async () =>
   assert.doesNotMatch(hookSource, /defaultChatAgent/)
   assert.doesNotMatch(hookSource, /defaultInferenceProvider/)
   assert.match(snapshotBridgeSource, /useSettingsPreferencesSnapshot/)
-  assert.match(snapshotBridgeSource, /defaultRuntimeSelection: resolveInitialRuntimeSelection\(settingsPreferences\.declaredChatDefaults/)
+  assert.match(snapshotBridgeSource, /defaultRuntimeSelection: resolveInitialRuntimeSelection\(settingsPreferences\.declaredChatDefaults,[\s\S]*?agentAuthStatuses/)
   assert.doesNotMatch(snapshotBridgeSource, /defaultChatAgent/)
   assert.doesNotMatch(snapshotBridgeSource, /defaultInferenceProvider/)
   assert.doesNotMatch(snapshotBridgeSource, /DEFAULT_AGENT_FALLBACK/)

@@ -376,6 +376,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       status: 'projectGit.status',
       branchDiff: 'projectGit.branchDiff',
       branchDiffEnumerate: 'projectGit.branchDiffEnumerate',
+      branchDiffCancel: 'projectGit.branchDiffCancel',
       branchDiffPathSummary: 'projectGit.branchDiffPathSummary',
       branchDiffFile: 'projectGit.branchDiffFile',
       branchDiffFiles: 'projectGit.branchDiffFiles',

@@ -1,4 +1,4 @@
-import type { AppearanceSnapshot, ResolvedTheme } from '@shared/appearance/contracts'
+import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 
 export type InternalPageAppearanceSurface = {
   id: number
@@ -9,26 +9,8 @@ export type InternalPageAppearanceSurface = {
   sendToInternalPage?: (channel: string, payload?: unknown) => void
 }
 
-type AppearanceSurfaceRegistration = {
-  forceTheme?: ResolvedTheme
-  surface: InternalPageAppearanceSurface
-}
-
-const registrations = new Map<number, AppearanceSurfaceRegistration>()
+const registrations = new Map<number, InternalPageAppearanceSurface>()
 let latestAppearanceSnapshot: AppearanceSnapshot | null = null
-
-function snapshotForRegistration(
-  snapshot: AppearanceSnapshot,
-  registration: AppearanceSurfaceRegistration,
-): AppearanceSnapshot {
-  if (!registration.forceTheme || registration.forceTheme === snapshot.resolvedTheme) {
-    return snapshot
-  }
-  return {
-    ...snapshot,
-    resolvedTheme: registration.forceTheme,
-  }
-}
 
 export function postAppearanceToInternalPage(
   surface: InternalPageAppearanceSurface | null,
@@ -42,39 +24,27 @@ export function postAppearanceToInternalPage(
 
 export function commitAppearanceToRegisteredInternalPages(snapshot: AppearanceSnapshot): void {
   latestAppearanceSnapshot = snapshot
-  for (const registration of registrations.values()) {
-    postAppearanceToInternalPage(
-      registration.surface,
-      snapshotForRegistration(snapshot, registration),
-    )
+  for (const surface of registrations.values()) {
+    postAppearanceToInternalPage(surface, snapshot)
   }
 }
 
 export function postLatestAppearanceToInternalPage(
   surface: InternalPageAppearanceSurface | null,
-  forceTheme?: ResolvedTheme,
 ): void {
   if (!surface || !latestAppearanceSnapshot) return
-  postAppearanceToInternalPage(
-    surface,
-    snapshotForRegistration(latestAppearanceSnapshot, { surface, forceTheme }),
-  )
+  postAppearanceToInternalPage(surface, latestAppearanceSnapshot)
 }
 
 export function registerInternalPageAppearanceSurface(
   surface: InternalPageAppearanceSurface | null,
-  options: { forceTheme?: ResolvedTheme } = {},
 ): () => void {
   if (!surface) return () => {}
-  const registration = { surface, forceTheme: options.forceTheme }
-  registrations.set(surface.id, registration)
+  registrations.set(surface.id, surface)
   if (latestAppearanceSnapshot) {
-    postAppearanceToInternalPage(
-      surface,
-      snapshotForRegistration(latestAppearanceSnapshot, registration),
-    )
+    postAppearanceToInternalPage(surface, latestAppearanceSnapshot)
   }
   return () => {
-    if (registrations.get(surface.id) === registration) registrations.delete(surface.id)
+    if (registrations.get(surface.id) === surface) registrations.delete(surface.id)
   }
 }

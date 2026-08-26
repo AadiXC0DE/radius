@@ -4,6 +4,7 @@ import type {
 } from '@shared/contracts/native-autocomplete'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
+import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -306,6 +307,8 @@ import type {
 import type {
   ProjectGitBranchDiffEnumerateRequest,
   ProjectGitBranchDiffEnumerateResponse,
+  ProjectGitBranchDiffCancelRequest,
+  ProjectGitBranchDiffCancelResponse,
   ProjectGitBranchDiffPathSummaryRequest,
   ProjectGitBranchDiffPathSummaryResponse,
   ProjectGitBranchDiffFileRequest,
@@ -853,7 +856,11 @@ declare global {
     ) => Promise<BrowserShellBenchmarkOpenTabSetResponse>
     openBlankTabs: (count: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     runShortcut: (id: BrowserShortcutId, count?: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
-    focusTab: (tabId: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    focusTab: (tabId: number, options?: {
+      forceFocus?: boolean
+      focusedCellId?: string | null
+      settleMs?: number
+    }) => Promise<BrowserShellBenchmarkTabSnapshot[]>
     tabGroups: () => BrowserShellBenchmarkTabGroupSnapshot[]
     createGroupWithTab: (tabId: number, options?: {
       name?: string
@@ -2013,6 +2020,7 @@ declare global {
       getContentViewKeybindingsPreloadPath: () => string
       warmNewtabSurface?: {
         isDisabled?: () => boolean
+        stagePresentationSeedSync?: (presentationSeed: NewtabPresentationSeed) => boolean
         notifyAvailability?: (payload: {
           ready: boolean
           webContentsId?: number
@@ -2067,8 +2075,11 @@ declare global {
       getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setDefaultChatModel: (model: string) => Promise<Record<string, unknown>>
+      setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<Record<string, unknown>>
       setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
+      getWindowFullscreenState: () => Promise<boolean>
+      onWindowFullscreenChanged: (callback: (fullscreen: boolean) => void) => () => void
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
@@ -2447,6 +2458,9 @@ declare global {
         branchDiffEnumerate: (
           request: ProjectGitBranchDiffEnumerateRequest,
         ) => Promise<ProjectGitBranchDiffEnumerateResponse>
+        branchDiffCancel: (
+          request: ProjectGitBranchDiffCancelRequest,
+        ) => Promise<ProjectGitBranchDiffCancelResponse>
         branchDiffPathSummary: (
           request: ProjectGitBranchDiffPathSummaryRequest,
         ) => Promise<ProjectGitBranchDiffPathSummaryResponse>

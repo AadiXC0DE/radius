@@ -11,6 +11,7 @@ import type {
 } from '@shared/worktrees/contracts'
 import {
   getNativeWorktreeDeleteDialogBridge,
+  type WorktreeDeleteDialogDecision,
   type WorktreeCreateDialogPayload,
   type WorktreeDeleteDialogPayload,
 } from './native-worktree-delete-dialog-bridge'
@@ -20,8 +21,15 @@ interface WorktreeNativeDialogOptions {
   detail: string
   primaryLabel: string
   primaryKind?: 'danger' | 'primary'
+  secondaryLabel?: string
+  secondaryHelp?: string
+  technicalDetails?: string
   cancelLabel?: string
 }
+
+export type WorktreeRemoteSyncRecoveryDecision =
+  | { action: 'retry' | 'continue' | 'cancel' | 'install-github-cli' }
+  | { action: 'github-login'; hostname: string }
 
 interface WorktreeNativeInputDialogOptions extends WorktreeNativeDialogOptions {
   defaultValue: string
@@ -61,6 +69,9 @@ function worktreeDialogPayload(options: WorktreeNativeDialogOptions): WorktreeDe
     detail: options.detail,
     primaryLabel: options.primaryLabel,
     primaryKind: options.primaryKind ?? 'primary',
+    ...(options.secondaryLabel ? { secondaryLabel: options.secondaryLabel } : {}),
+    ...(options.secondaryHelp ? { secondaryHelp: options.secondaryHelp } : {}),
+    ...(options.technicalDetails ? { technicalDetails: options.technicalDetails } : {}),
     ...(options.cancelLabel ? { cancelLabel: options.cancelLabel } : {}),
     appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   }
@@ -77,22 +88,29 @@ function worktreeInputDialogPayload(options: WorktreeNativeInputDialogOptions): 
 async function showElectronFallbackDialog(
   parent: BrowserWindow | undefined,
   options: WorktreeNativeDialogOptions,
-): Promise<boolean> {
+): Promise<WorktreeDeleteDialogDecision> {
   const hasCancel = Boolean(options.cancelLabel)
-  const buttons = hasCancel
-    ? [options.cancelLabel ?? 'Cancel', options.primaryLabel]
-    : [options.primaryLabel]
+  const hasSecondary = Boolean(options.secondaryLabel)
+  const actions: Array<{ decision: WorktreeDeleteDialogDecision; label: string }> = [
+    ...(hasCancel ? [{ decision: 'cancel' as const, label: options.cancelLabel ?? 'Cancel' }] : []),
+    ...(hasSecondary ? [{ decision: 'secondary' as const, label: options.secondaryLabel ?? '' }] : []),
+    { decision: 'accept', label: options.primaryLabel },
+  ]
+  const primaryIndex = actions.length - 1
   const response = await dialog.showMessageBox(parent, {
     type: options.primaryKind === 'danger' ? 'warning' : 'none',
     title: options.title,
     message: options.title,
-    detail: options.detail,
-    buttons,
-    defaultId: hasCancel ? 0 : 0,
-    cancelId: hasCancel ? 0 : 0,
+    detail: [
+      options.detail,
+      options.technicalDetails ? `See details:\n${options.technicalDetails}` : '',
+    ].filter(Boolean).join('\n\n'),
+    buttons: actions.map((action) => action.label),
+    defaultId: hasCancel ? 0 : primaryIndex,
+    cancelId: hasCancel ? 0 : -1,
     noLink: true,
   })
-  return hasCancel ? response.response === 1 : true
+  return actions[response.response]?.decision ?? (hasCancel ? 'cancel' : 'dismiss')
 }
 
 async function showElectronFallbackUnavailableDialog(
@@ -142,10 +160,10 @@ async function showMacOsInputFallbackDialog(
   }
 }
 
-async function showWorktreeNativeDialog(
+async function showWorktreeNativeDialogDecision(
   parent: BrowserWindow | undefined,
   options: WorktreeNativeDialogOptions,
-): Promise<boolean> {
+): Promise<WorktreeDeleteDialogDecision> {
   const bridge = getNativeWorktreeDeleteDialogBridge()
   if (!parent || parent.isDestroyed() || !bridge.isAvailable()) {
     return showElectronFallbackDialog(parent, options)
@@ -156,7 +174,14 @@ async function showWorktreeNativeDialog(
     parent.getNativeWindowHandle(),
     worktreeDialogPayload(options),
   )
-  return decision === 'accept'
+  return decision
+}
+
+async function showWorktreeNativeDialog(
+  parent: BrowserWindow | undefined,
+  options: WorktreeNativeDialogOptions,
+): Promise<boolean> {
+  return await showWorktreeNativeDialogDecision(parent, options) === 'accept'
 }
 
 async function showWorktreeNativeInputDialog(
@@ -217,6 +242,89 @@ export async function showNativeWorktreeCreateError(
     primaryLabel: 'OK',
     primaryKind: 'primary',
   })
+}
+
+function conciseGitError(error: string): string {
+  return error
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && !line.startsWith('Command failed:'))
+    ?? 'Git could not reach the configured remote.'
+}
+
+function githubHttpsHostnameForRemoteSyncFailure(
+  response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
+): string | null {
+  const hostname = response.remoteHttpsHostname?.trim().toLowerCase()
+  if (!hostname) return null
+  const isGitHub = hostname === 'github.com' || hostname.endsWith('.github.com') || hostname.endsWith('.ghe.com')
+  if (!isGitHub) return null
+  const error = response.error.toLowerCase()
+  const authenticationFailure = [
+    'authentication failed',
+    'could not read username',
+    'invalid username',
+    'invalid token',
+    'password authentication',
+    'repository not found',
+    'http basic: access denied',
+  ].some((message) => error.includes(message)) || /\b(?:401|403)\b/.test(error)
+  return authenticationFailure ? hostname : null
+}
+
+export async function promptNativeWorktreeRemoteSyncRecovery(
+  parent: BrowserWindow | undefined,
+  response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
+  options: {
+    githubCliAvailable?: boolean
+    githubLoginFailureDetail?: string
+  } = {},
+): Promise<WorktreeRemoteSyncRecoveryDecision> {
+  const remote = response.remote?.trim() || 'origin'
+  const requestedRef = response.requestedRef?.trim() || `${remote}/HEAD`
+  const displayRef = requestedRef.startsWith(`${remote}/`) || requestedRef.startsWith('refs/')
+    ? requestedRef
+    : `${remote}/${requestedRef}`
+  const localFallbackRef = response.localFallbackRef?.trim() || null
+  const githubHostname = githubHttpsHostnameForRemoteSyncFailure(response)
+  const githubCliRequired = Boolean(githubHostname) && options.githubCliAvailable === false
+  const detail = githubCliRequired
+    ? 'Radius uses GitHub CLI to connect your account and update this branch. Install GitHub CLI, then try again.'
+    : githubHostname && options.githubLoginFailureDetail
+    ? options.githubLoginFailureDetail
+    : githubHostname
+    ? `Radius needs GitHub access to update ${displayRef} before creating this worktree.`
+    : `Check your connection, then try updating ${displayRef} again.`
+  const decision = await showWorktreeNativeDialogDecision(parent, {
+    title: githubCliRequired
+      ? 'GitHub CLI required'
+      : githubHostname && options.githubLoginFailureDetail
+      ? 'GitHub wasn’t connected'
+      : githubHostname
+        ? 'Connect GitHub to continue'
+        : `Couldn’t update ${displayRef}`,
+    detail,
+    technicalDetails: `Git reported: ${conciseGitError(response.error)}`,
+    primaryLabel: githubCliRequired
+      ? 'Install GitHub CLI'
+      : githubHostname
+        ? 'Connect GitHub'
+        : 'Try Again',
+    primaryKind: 'primary',
+    ...(localFallbackRef ? {
+      secondaryLabel: 'Use Local State',
+      secondaryHelp: `${localFallbackRef} may be out of date and may not include newer changes from GitHub.`,
+    } : {}),
+  })
+  if (decision === 'accept' && githubCliRequired) {
+    return { action: 'install-github-cli' }
+  }
+  if (decision === 'accept' && githubHostname) {
+    return { action: 'github-login', hostname: githubHostname }
+  }
+  if (decision === 'accept') return { action: 'retry' }
+  if (decision === 'secondary') return { action: 'continue' }
+  return { action: 'cancel' }
 }
 
 export async function showNativeWorktreeDeleteError(

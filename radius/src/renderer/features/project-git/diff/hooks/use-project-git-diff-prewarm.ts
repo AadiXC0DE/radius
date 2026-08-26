@@ -2,10 +2,9 @@
  * Pre-warms the project diff as soon as a project is attached to a tab,
  * before the diff dock is ever opened: starts a project-git change watch
  * (which enables the main-process enumerate cache) and enumerates the
- * default diff target, re-enumerating when the project changes. By the time
- * the user opens the dock, enumerate is a warm cache hit and every row's
- * height is already exact from the enumerate-time patch hunk stats — the
- * file list paints in one frame instead of after a spinner.
+ * default diff target, re-enumerating when the project changes. Prewarm keeps
+ * this work deliberately cheap: it warms the changed-file list without
+ * enumerate-time patch hunk stats, leaving exact body shape to lazy file loads.
  *
  * Cost controls: re-enumerates are debounced well past the watcher's own
  * coalescing window, and deferred entirely while the window is hidden (one
@@ -27,7 +26,8 @@ export interface ProjectGitPrewarmApi {
   watchChanges: (request: { projectPath: string }) => Promise<{ success: boolean; watchId?: string | null }>
   unwatchChanges: (request: { watchId: string }) => void
   onChanged: (callback: (event: ProjectGitChangedEvent) => void) => () => void
-  enumerate: (projectPath: string) => void
+  enumerate: (projectPath: string, requestId?: string) => void
+  cancel?: (requestId: string) => void
   /** When provided, re-enumerates are deferred while hidden. */
   isHidden?: () => boolean
   /** Subscribe to become-visible moments; returns an unsubscribe. */
@@ -86,6 +86,13 @@ function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => voi
   let watchId: string | null = null
   let reenumerateTimer: ReturnType<typeof setTimeout> | null = null
   let pendingWhileHidden = false
+  let activeRequestId: string | null = null
+
+  const cancelActiveRequest = () => {
+    if (!activeRequestId) return
+    api.cancel?.(activeRequestId)
+    activeRequestId = null
+  }
 
   const enumerateNowOrWhenVisible = () => {
     if (disposed) return
@@ -94,7 +101,9 @@ function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => voi
       return
     }
     pendingWhileHidden = false
-    api.enumerate(projectPath)
+    cancelActiveRequest()
+    activeRequestId = `project-git-prewarm-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    api.enumerate(projectPath, activeRequestId)
   }
 
   const stopVisibilityListener = api.onVisible?.(() => {
@@ -134,6 +143,7 @@ function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => voi
     }
     stopChangeListener()
     stopVisibilityListener?.()
+    cancelActiveRequest()
     if (watchId) {
       api.unwatchChanges({ watchId })
       watchId = null
@@ -150,10 +160,18 @@ function makeBrowserShellPrewarmApi(): ProjectGitPrewarmApi | null {
       void projectGit.unwatchChanges(request)
     },
     onChanged: (callback) => projectGit.onChanged(callback),
-    enumerate: (targetProjectPath) => {
+    enumerate: (targetProjectPath, requestId) => {
       void projectGit
-        .branchDiffEnumerate({ projectPath: targetProjectPath, mode: PREWARM_DIFF_MODE })
+        .branchDiffEnumerate({
+          projectPath: targetProjectPath,
+          mode: PREWARM_DIFF_MODE,
+          requestId,
+          includeHunkStats: false,
+        })
         .catch(() => {})
+    },
+    cancel: (requestId) => {
+      void projectGit.branchDiffCancel({ requestId }).catch(() => {})
     },
     isHidden: () => document.visibilityState === 'hidden',
     onVisible: (callback) => {

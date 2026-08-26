@@ -40,6 +40,23 @@ function passingCommand(nativeAckP95Ms: number, frameP95Ms: number) {
   }
 }
 
+const passingChatFocus = {
+  correctnessFailures: 0,
+  scenarioNames: [
+    'command-n-grouped-chat-create',
+    'ctrl-tab-conversation-commit',
+    'click-conversation-tab',
+    'reclick-active-conversation-tab',
+    'rapid-chat-focus-handoff',
+    'split-chat-cell-1',
+    'split-chat-cell-2',
+  ],
+  focusLatencyP95Ms: 24,
+  readyHandoffP95Ms: 1,
+  frameP95Ms: 18,
+  frameP99Ms: 24,
+}
+
 function passingResults() {
   const freshMatrix = DEFAULT_TAB_COUNTS.map((tabCount) => ({
     id: `mutation-${tabCount}`,
@@ -77,6 +94,7 @@ function passingResults() {
         frameP95Ms: 12,
         frameP99Ms: 18,
       },
+      chatFocus: { ...passingChatFocus },
     },
     {
       id: 'focus-cold',
@@ -90,6 +108,7 @@ function passingResults() {
         frameP95Ms: 13,
         frameP99Ms: 19,
       },
+      chatFocus: { ...passingChatFocus },
     },
     {
       id: 'blocked-close',
@@ -156,6 +175,8 @@ test('tab-mutation runtime regression plan contains the complete real matrix and
   )
   assert.ok(plan.find((scenario) => scenario.id === 'focus-warm')?.args.includes('--enable-warm-newtab'))
   assert.ok(plan.find((scenario) => scenario.id === 'focus-cold')?.args.includes('--disable-warm-newtab'))
+  assert.ok(plan.find((scenario) => scenario.id === 'focus-warm')?.args.includes('--probe-chat-focus'))
+  assert.ok(plan.find((scenario) => scenario.id === 'focus-cold')?.args.includes('--probe-chat-focus'))
   assert.equal(DEFAULT_RUN_COUNT, 5)
 })
 
@@ -238,6 +259,20 @@ test('five-run aggregation reports variance and outliers while gating the p95 ru
 
 test('tab-mutation runtime regression accepts a complete passing result', () => {
   assert.deepEqual(evaluateTabMutationRegression(passingResults()), [])
+})
+
+test('tab-mutation runtime regression gates every chat-focus route', () => {
+  const results = passingResults()
+  const focus = results.find((result) => result.id === 'focus-cold')
+  assert.ok(focus && 'chatFocus' in focus)
+  focus.chatFocus.scenarioNames = focus.chatFocus.scenarioNames.filter(
+    (scenarioName) => scenarioName !== 'ctrl-tab-conversation-commit',
+  )
+  focus.chatFocus.correctnessFailures = 1
+
+  const failures = evaluateTabMutationRegression(results)
+  assert.ok(failures.includes('focus-cold.chatFocus.correctnessFailures must be 0'))
+  assert.ok(failures.includes('focus-cold.chatFocus missing ctrl-tab-conversation-commit'))
 })
 
 test('recently closed restore validates lifecycle identity policy instead of requiring a stale tab id', () => {

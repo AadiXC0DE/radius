@@ -853,6 +853,7 @@ function AppShell() {
   const isSidebar = tabLayout === 'sidebar'
   const focusModeTabsOverlayEnabled = useFocusModeTabsOverlayGate()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [windowFullscreen, setWindowFullscreen] = useState(false)
   const chatPanel = useChatPanelSurfaceState()
   const chatPanelOpen = chatPanel.mode !== 'closed'
   const isPwaWindow = windowContext.mode === 'pwa'
@@ -900,6 +901,26 @@ function AppShell() {
     )
   }, [isPwaWindow, isSidebar, isStandaloneWindow, sidebarCollapsed])
 
+  useEffect(() => {
+    let disposed = false
+    let observedFullscreenChange = false
+    const unsubscribe = window.browserShell.onWindowFullscreenChanged((fullscreen) => {
+      observedFullscreenChange = true
+      if (!disposed) setWindowFullscreen(fullscreen)
+    })
+
+    void window.browserShell.getWindowFullscreenState()
+      .then((fullscreen) => {
+        if (!disposed && !observedFullscreenChange) setWindowFullscreen(fullscreen)
+      })
+      .catch(() => {})
+
+    return () => {
+      disposed = true
+      unsubscribe()
+    }
+  }, [])
+
   // CRITICAL: keep `<BrowserFrame />` (which owns the native
   // `<contentview>` element) at a STABLE position in the JSX tree
   // regardless of layout. The native NSView attached to the DOM
@@ -923,6 +944,7 @@ function AppShell() {
         data-macos-titlebar-spacing={macOSTitlebarSpacing}
         data-private-browsing={privateBrowsing ? 'true' : 'false'}
         data-tab-layout={isStandaloneWindow ? 'top' : tabLayout}
+        data-window-fullscreen={windowFullscreen ? 'true' : 'false'}
         data-sidebar-collapsed={
           !isStandaloneWindow && isSidebar && sidebarCollapsed ? 'true' : 'false'
         }
@@ -1006,14 +1028,11 @@ function AppShell() {
 function AppShortcuts({ children }: { children: React.ReactNode }) {
   const { profiles, openProfileWindow, currentProfile } = useProfiles()
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const { toggle: toggleTheme } = useAppearance({
-    forceTheme: privateBrowsing ? 'dark' : undefined,
-  })
+  const { toggle: toggleTheme } = useAppearance()
 
   const handlers = useMemo(() => {
-    const map: Partial<Record<BrowserShortcutId, () => void>> = {
-      'theme.toggle': () => toggleTheme(),
-    }
+    const map: Partial<Record<BrowserShortcutId, () => void>> = {}
+    if (!privateBrowsing) map['theme.toggle'] = () => toggleTheme()
     for (let n = 1; n <= 9; n++) {
       const id = `profiles.switch-${n}` as BrowserShortcutId
       map[id] = () => {
@@ -1023,7 +1042,7 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
       }
     }
     return map
-  }, [openProfileWindow, profiles, toggleTheme])
+  }, [openProfileWindow, privateBrowsing, profiles, toggleTheme])
 
   return (
     <BrowserShortcutsProvider handlers={handlers}>
@@ -1043,10 +1062,19 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
   )
 }
 
+function WindowAppearanceProvider({ children }: { children: React.ReactNode }) {
+  const currentProfile = useCurrentProfile()
+  return (
+    <AppearanceProvider mode={currentProfile?.offTheRecord === true ? 'private' : 'standard'}>
+      {children}
+    </AppearanceProvider>
+  )
+}
+
 export default function App() {
   return (
-    <AppearanceProvider>
-      <ProfilesProvider>
+    <ProfilesProvider>
+      <WindowAppearanceProvider>
         <BrowserShellChatHostProvider>
           <ChatConversationsProvider>
             <ChatPanelProvider>
@@ -1058,7 +1086,7 @@ export default function App() {
             </ChatPanelProvider>
           </ChatConversationsProvider>
         </BrowserShellChatHostProvider>
-      </ProfilesProvider>
-    </AppearanceProvider>
+      </WindowAppearanceProvider>
+    </ProfilesProvider>
   )
 }

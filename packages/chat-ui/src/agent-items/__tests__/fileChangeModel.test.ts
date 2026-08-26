@@ -52,4 +52,71 @@ describe('describeFileChange', () => {
       minus: 3,
     })
   })
+
+  it('resolves a project-relative file path against its absolute project path', () => {
+    expect(describeFileChange({
+      projectPath: '/Users/test/Documents/Radius/2026-08-24-make-a-test-md-file',
+      args: { path: 'Documents/Radius/2026-08-24-make-a-test-md-file/test.md' },
+      success: {
+        path: 'Documents/Radius/2026-08-24-make-a-test-md-file/test.md',
+        kind: 'add',
+        linesAdded: 3,
+        linesRemoved: 0,
+      },
+    })).toMatchObject({
+      path: '/Users/test/Documents/Radius/2026-08-24-make-a-test-md-file/test.md',
+      fileName: 'test.md',
+      verb: 'created',
+      plus: 3,
+      minus: 0,
+    })
+  })
+
+  it('keeps an absolute file path unchanged when project context is present', () => {
+    expect(describeFileChange({
+      projectPath: '/Users/test/Documents/Radius/example-project',
+      args: { path: '/Users/test/Documents/Radius/example-project/test.md' },
+      success: {},
+    }).path).toBe('/Users/test/Documents/Radius/example-project/test.md')
+  })
+
+  it('marks a multi-file summary path as aggregate display text', () => {
+    expect(describeFileChange({
+      args: { path: '5 files' },
+      success: {
+        path: '5 files',
+        files: [
+          { path: 'src/a.ts', kind: 'modify', linesAdded: 3, linesRemoved: 1 },
+          { path: 'src/b.ts', kind: 'add', linesAdded: 5, linesRemoved: 0 },
+        ],
+        linesAdded: 8,
+        linesRemoved: 1,
+      },
+    })).toMatchObject({
+      verb: 'edited',
+      path: '5 files',
+      fileName: '5 files',
+      isMultiFile: true,
+      plus: 8,
+      minus: 1,
+    })
+  })
+
+  it('marks an empty snapshot summary path as aggregate display text', () => {
+    expect(describeFileChange({
+      args: { path: '0 files' },
+      success: {
+        path: '0 files',
+        files: [],
+        linesAdded: 0,
+        linesRemoved: 0,
+      },
+    })).toMatchObject({
+      path: '0 files',
+      fileName: '0 files',
+      isMultiFile: true,
+      plus: 0,
+      minus: 0,
+    })
+  })
 })

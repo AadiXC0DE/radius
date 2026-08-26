@@ -275,18 +275,18 @@ function ModelChangeDivider({
       data-chat-model-change-event="true"
       className={clsx(
         visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3',
-        'flex items-center gap-3 text-[13px] leading-none text-neutral-500 dark:text-neutral-400',
+        'flex items-center gap-3 text-[13px] leading-none text-(--browser-chrome-icon)',
       )}
       aria-label={`Model changed from ${event.fromModelLabel} to ${event.toModelLabel}`}
     >
-      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800" />
+      <div className="h-px min-w-0 flex-1 bg-(--chat-surface-border)" />
       <div className="flex shrink-0 items-center gap-1.5">
         <Box className="size-4" strokeWidth={1.75} aria-hidden="true" />
         <span>
           Model changed from {event.fromModelLabel} to {event.toModelLabel}.
         </span>
       </div>
-      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800" />
+      <div className="h-px min-w-0 flex-1 bg-(--chat-surface-border)" />
     </div>
   )
 }
@@ -522,7 +522,7 @@ const AgentRunCopyButton: React.FC<{
       data-chat-agent-run-actions-current={isMostRecentMessage ? 'true' : undefined}
       className={clsx(
         visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
-        'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-neutral-400 transition-opacity duration-150 dark:text-neutral-500',
+        'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-(--browser-chrome-icon) transition-opacity duration-150',
         dimmedClasses,
         {
           'opacity-100 pointer-events-auto': showCopyButton && isMostRecentMessage,
@@ -1317,12 +1317,12 @@ const FileChangesSummaryCard: React.FC<{
   const renderFileRow = (file: ChatFileChangeSummaryFile, showDivider: boolean) => (
     <div
       key={`${file.projectPath ?? ''}\0${file.path}`}
-      className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}
+      className={clsx(showDivider && 'border-b border-(--chat-surface-border)')}
     >
       <button
         type="button"
         data-streaming-style-part="files-changed-row"
-        className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5"
+        className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-(--chat-message-text) transition-colors hover:bg-(--chat-surface-muted) disabled:cursor-default disabled:hover:bg-transparent"
         disabled={reviewDisabled}
         onClick={() => handleReviewFile(file)}
         aria-label={`Review changes in ${file.path}`}
@@ -1341,11 +1341,11 @@ const FileChangesSummaryCard: React.FC<{
   return (
     <div
       data-streaming-style-part="files-changed-summary"
-      className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"
+      className="overflow-hidden rounded-lg border border-(--chat-surface-border) bg-(--chat-surface-elevated) text-sm leading-5 text-(--chat-message-text) shadow-[var(--chat-surface-shadow)]"
     >
       <div
         data-streaming-style-part="files-changed-summary-header"
-        className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5"
+        className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-(--chat-surface-border) px-3 py-2 transition-colors hover:bg-(--chat-surface-muted)"
       >
         <button
           type="button"
@@ -1355,11 +1355,11 @@ const FileChangesSummaryCard: React.FC<{
           onClick={handleReview}
           aria-label="Review file changes"
         >
-          <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-neutral-50 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+          <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-(--chat-surface-muted) text-(--browser-chrome-icon)">
             <FileDiff className="size-5" strokeWidth={1.8} />
           </div>
           <div className="min-w-0">
-            <div data-streaming-style-part="files-changed-summary-total" className="truncate text-sm font-medium leading-5 text-neutral-900 dark:text-neutral-50">
+            <div data-streaming-style-part="files-changed-summary-total" className="truncate text-sm font-medium leading-5 text-(--chat-message-text)">
               {totalLabel}
             </div>
             <div className="text-sm leading-5">
@@ -1368,7 +1368,7 @@ const FileChangesSummaryCard: React.FC<{
                   <span className="group-hover/files-changed-header:hidden">
                     <FileDeltaText additions={additions} deletions={deletions} />
                   </span>
-                  <span className="hidden items-center gap-1 text-neutral-500 group-hover/files-changed-header:inline-flex dark:text-neutral-400">
+                  <span className="hidden items-center gap-1 text-(--browser-chrome-icon) group-hover/files-changed-header:inline-flex">
                     <span>Review changes</span>
                     <ArrowUpRight className="size-3.5" strokeWidth={1.8} />
                   </span>
@@ -1379,11 +1379,11 @@ const FileChangesSummaryCard: React.FC<{
             </div>
           </div>
         </button>
-        <div className="flex shrink-0 items-center gap-4 text-neutral-900 dark:text-neutral-100">
+        <div className="flex shrink-0 items-center gap-4 text-(--chat-message-text)">
           <button
             type="button"
             data-streaming-style-part="files-changed-review"
-            className="inline-flex min-h-7 items-center rounded-lg border border-neutral-200 bg-white px-2.5 text-sm leading-5 text-current shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-35 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900"
+            className="inline-flex min-h-7 items-center rounded-lg border border-(--chat-surface-border) bg-(--chat-surface-elevated) px-2.5 text-sm leading-5 text-current transition-colors hover:bg-(--chat-surface-muted) disabled:cursor-not-allowed disabled:opacity-35"
             disabled={reviewDisabled}
             onClick={handleReview}
             aria-label="Review file changes"
@@ -1416,7 +1416,7 @@ const FileChangesSummaryCard: React.FC<{
               data-streaming-style-part="files-changed-more-toggle"
               aria-expanded={isFileListExpanded}
               aria-controls={isFileListExpanded ? overflowListId : undefined}
-              className="flex min-h-9 w-full min-w-0 items-center gap-2 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-600 transition-colors hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-300 dark:text-neutral-300 dark:hover:bg-white/5 dark:focus-visible:ring-neutral-700"
+              className="flex min-h-9 w-full min-w-0 items-center gap-2 border-none bg-transparent px-3 text-left text-sm leading-5 text-(--browser-chrome-icon) transition-colors hover:bg-(--chat-surface-muted) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--chat-surface-border)"
               onClick={() => setIsFileListExpanded((previous) => !previous)}
             >
               <span className="min-w-0 truncate">
@@ -1527,7 +1527,7 @@ const WorkedActivityDisclosure: React.FC<{
       data-streaming-style-part="worked-disclosure"
       className={clsx(
         'pb-2',
-        shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80',
+        shouldShowFooterDivider && 'border-b border-(--chat-surface-border)',
       )}
     >
       {isInteractive ? (
@@ -1535,7 +1535,7 @@ const WorkedActivityDisclosure: React.FC<{
           type="button"
           data-streaming-style-part="worked-disclosure-button"
           aria-expanded={open}
-          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
+          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
           onClick={() => setOpen((prev) => !prev)}
         >
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
@@ -1552,7 +1552,7 @@ const WorkedActivityDisclosure: React.FC<{
       ) : (
         <div
           data-streaming-style-part="worked-disclosure-status"
-          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-(--browser-chrome-icon)"
         >
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
@@ -1563,7 +1563,7 @@ const WorkedActivityDisclosure: React.FC<{
       {shouldShowHeaderDivider && (
         <div
           data-streaming-style-part="worked-disclosure-divider"
-          className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"
+          className="mt-2 border-t border-(--chat-surface-border)"
         />
       )}
 
@@ -3649,7 +3649,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                           className={clsx(
                             renderWindowSpacerHeight > 0 && 'relative shrink-0 overflow-hidden',
                             renderWindowSpacerHeight <= 0 && (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2'),
-                            'text-xs leading-5 text-neutral-400 dark:text-neutral-500',
+                            'text-xs leading-5 text-(--browser-chrome-icon)',
                           )}
                           style={renderWindowSpacerHeight > 0
                             ? { height: renderWindowSpacerHeight }

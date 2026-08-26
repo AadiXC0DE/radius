@@ -30,9 +30,15 @@ import {
   type NewtabProjectGitRequestMetadata,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import { shouldPersistChatRuntimeDefault } from '@shared/internal-pages/chat-runtime-default-routing'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
-import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
+import {
+  clearStagedNewtabPresentationSeed,
+  readStagedNewtabPresentationSeed,
+  stageNewtabPresentationSeed,
+  type NewtabPresentationSeed,
+} from '@shared/internal-pages/newtab-presentation-seed'
 import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
@@ -76,6 +82,7 @@ import {
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
+import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
   useStaleResumeGate,
   type StaleResumeGate,
@@ -275,6 +282,15 @@ const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const BOOTSTRAP_PRESENTATION_SEED = (
   window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed }
 ).__radiusNewtabPresentationSeed ?? null
+
+function getPresentationSeedStorage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
 const DEFAULT_INTERNAL_CHAT_ACCENT = BOOTSTRAP_PRESENTATION_SEED?.profile.colorHex ?? '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 // Long enough for slow turn starts (model spin-up, permission prompts); a
@@ -667,6 +683,7 @@ function pendingMessageToEntry(
     modelId: message.modelId,
     sentAt: message.createdAt,
     imageAttachments: message.imageAttachments,
+    quoteAttachments: message.quoteAttachments,
   }
 }
 
@@ -851,26 +868,29 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const focusChatInput = React.useCallback(() => {
     cancelTerminalFocus()
+    // Treat focus as a durable intent. A host message can beat React/editor
+    // hydration on a cold surface; handleEditorReady consumes the same intent
+    // once the real ProseMirror node exists.
+    pendingChatInputFocusRef.current = true
     if (omnibarFocusLeaseRef.current.isActive()) {
-      pendingChatInputFocusRef.current = true
       return
     }
-    pendingChatInputFocusRef.current = false
-    const focusInput = () => {
-      if (omnibarFocusLeaseRef.current.isActive()) {
-        pendingChatInputFocusRef.current = true
-        return
-      }
-      const editor = editorRef.current as BrowserShellRichEditorHandle | null
-      editor?.commands?.focus?.('end')
-      editor?.view?.focus?.()
-      editor?.view?.dom?.focus?.()
-      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')?.focus()
+    const editor = editorRef.current as BrowserShellRichEditorHandle | null
+    const editorDom = editor?.view?.dom ??
+      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ??
+      null
+    if (!editor && !editorDom) return
+
+    editor?.commands?.focus?.('end')
+    editor?.view?.focus?.()
+    editorDom?.focus()
+    const activeElement = document.activeElement
+    if (
+      editorDom &&
+      (activeElement === editorDom || (activeElement instanceof Node && editorDom.contains(activeElement)))
+    ) {
+      pendingChatInputFocusRef.current = false
     }
-    window.requestAnimationFrame(() => {
-      focusInput()
-      window.setTimeout(focusInput, 0)
-    })
   }, [cancelTerminalFocus])
 
   const closeMenuRef = useLatestValue(closeMenu)
@@ -1409,6 +1429,26 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const overrideRevision = localRuntimeOverride.revision ?? -1
     return overrideRevision > snapshotRevision ? localRuntimeOverride : snapshotRuntime
   }, [defaultRuntime, localRuntimeOverride, snapshot?.runtime])
+  const stageNextTabRuntimeDefaults = React.useCallback((
+    patch: Partial<BrowserShellRuntimeSelection>,
+  ) => {
+    if (!BOOTSTRAP_PRESENTATION_SEED) return
+    const presentationSeed = newtabPresentationSeedWithRuntimePatch(
+      BOOTSTRAP_PRESENTATION_SEED,
+      { ...runtime, ...patch },
+    )
+    stageNewtabPresentationSeed(getPresentationSeedStorage(), presentationSeed)
+  }, [runtime])
+  React.useEffect(() => {
+    if (!runtimeDefaultsAuthoritative) return
+    const storage = getPresentationSeedStorage()
+    const stagedSeed = readStagedNewtabPresentationSeed(storage, {
+      profileId: BOOTSTRAP_PRESENTATION_SEED?.profile.id,
+    })
+    if (!stagedSeed) return
+    if (!runtimeSelectionValuesEqual(stagedSeed.runtime.selection, defaultRuntime)) return
+    clearStagedNewtabPresentationSeed(storage, stagedSeed.generation)
+  }, [defaultRuntime, runtimeDefaultsAuthoritative])
   React.useEffect(() => {
     const snapshotRuntime = snapshot?.runtime
     if (!snapshotRuntime) return
@@ -1700,6 +1740,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !isStreaming
     && !visibleError
     && !pendingPermissionSurface.pendingPermissionItem
+  )
+  const shouldUpdateSharedRuntimeDefaults = shouldPersistChatRuntimeDefault(
+    resolvedChatId,
+    isStartSurface,
   )
   const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
@@ -2199,6 +2243,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
+          quoteAttachments: quoteAttachmentsForSend,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2235,6 +2280,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
       })
       return true
@@ -2278,6 +2324,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
+          quoteAttachments: quoteAttachmentsForSend,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2303,6 +2350,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(htmlContent ? { htmlContent } : {}),
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
         ...(options.resubmit ? { resubmit: options.resubmit } : {}),
       })
@@ -2691,6 +2739,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         htmlContent: content.html.trim() ? content.html : undefined,
         createdAt: Date.now(),
         imageAttachments: imageAttachmentMetadata,
+        quoteAttachments: [...quoteAttachments],
         providerId: sendRuntime.provider,
         modelId: sendRuntime.model,
         delivery: 'steer',
@@ -2707,6 +2756,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(content.html.trim() ? { htmlContent: content.html } : {}),
       ...(mentionContexts.length ? { mentionContexts } : {}),
       ...(liveAttachments.length ? { imageAttachments: liveAttachments } : {}),
+      ...(quoteAttachments.length ? { quoteAttachments: [...quoteAttachments] } : {}),
       ...(tabAttachments.length ? { tabAttachments } : {}),
     })
     updateDraft('')
@@ -2877,7 +2927,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
     completePrelaunchComposerHandoff()
-    if (didAutoFocusComposerRef.current || isTerminalOpen) return
+    if (isTerminalOpen) return
+    if (didAutoFocusComposerRef.current && !pendingChatInputFocusRef.current) return
     didAutoFocusComposerRef.current = true
     focusChatInput()
   }, [completePrelaunchComposerHandoff, focusChatInput, isTerminalOpen])
@@ -2939,13 +2990,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
     }
     applyOptimisticRuntimePatch(runtimePatch, 'intelligence')
+    if (shouldUpdateSharedRuntimeDefaults) {
+      stageNextTabRuntimeDefaults(runtimePatch)
+      postChatCommand({
+        type: 'set-default-chat-effort',
+        effort: runtimePatch.intelligenceLevel,
+      })
+    }
+    // A blank start surface can already own a conversation id. Preserve its
+    // current draft selection as well as the shared default for future tabs.
     if (!resolvedChatId) return
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model, shouldUpdateSharedRuntimeDefaults, stageNextTabRuntimeDefaults])
 
   const handleSpeedChange = React.useCallback((nextSpeed: string) => {
     if (!isPiCodexSpeed(nextSpeed)) return
@@ -2965,19 +3025,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!isBrowserShellPermissionMode(nextPermissionMode)) return
     const runtimePatch = { permissionMode: nextPermissionMode }
     applyOptimisticRuntimePatch(runtimePatch, 'permissions')
-    if (!resolvedChatId) {
+    if (shouldUpdateSharedRuntimeDefaults) {
+      stageNextTabRuntimeDefaults(runtimePatch)
       postChatCommand({
         type: 'set-default-chat-permissions',
         permissionMode: nextPermissionMode,
       })
-      return
     }
+    // Keep a pre-bound blank conversation aligned with the default it changed.
+    if (!resolvedChatId) return
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, shouldUpdateSharedRuntimeDefaults, stageNextTabRuntimeDefaults])
 
   const handleChatModeChange = React.useCallback((nextMode: string) => {
     if (nextMode !== 'agent' && nextMode !== 'plan') return
@@ -3267,6 +3329,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
           ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+          quoteAttachments: queued.quoteAttachments,
           ...(tabAttachments.length ? { tabAttachments } : {}),
         })
       },
@@ -3534,6 +3597,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       const submitted = await submitText(payload.combinedMessage, {
         htmlContent: payload.metadata?.htmlContent,
         attachments: resubmitAttachments,
+        quoteAttachments: payload.metadata?.quoteAttachments,
         mentionContexts: payload.body.mentionContexts as MentionContextDescriptor[] | undefined,
         includeComposerAttachments: false,
         clearComposerOnSend: false,

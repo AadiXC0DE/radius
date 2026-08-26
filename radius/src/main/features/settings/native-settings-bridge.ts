@@ -145,6 +145,7 @@ export type NativeNuxWindowData = {
   firstName?: string
   lastName?: string
   agentAuthOptions?: Partial<Record<NativeNuxHarnessAgentId, NativeNuxHarnessAuthOption[]>>
+  authenticatedHarnesses?: NativeNuxHarnessAgentId[]
   assets?: {
     sansRegularFontPath?: string
     sansMediumFontPath?: string
@@ -177,6 +178,7 @@ export type NativeNuxWindowUpdate = {
   firstName?: string
   lastName?: string
   agentAuthOptions?: NativeNuxWindowData['agentAuthOptions']
+  authenticatedHarnesses?: NativeNuxWindowData['authenticatedHarnesses']
   message?: string
   authMode?: NativeNuxAuthMode
   authStep?: NativeNuxAuthStep

@@ -656,11 +656,13 @@ import {
   WARM_NEWTAB_BURST_STARTED_CHANNEL,
   WARM_NEWTAB_BURST_SETTLED_CHANNEL,
   WARM_NEWTAB_PROMOTION_REJECTED_CHANNEL,
+  WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
   isWarmNewtabSurfaceDisabled,
   type WarmNewtabAvailabilityPayload,
   type WarmNewtabBurstStartedPayload,
   type WarmNewtabBurstSettledPayload,
   type WarmNewtabPromotionRejectedPayload,
+  type WarmNewtabStagePresentationSeedPayload,
 } from '@shared/tabs/warm-newtab-surface'
 import {
   OPEN_URL_IN_TAB_EVENT,
@@ -748,6 +750,7 @@ import {
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
 import {
+  WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
@@ -816,6 +819,7 @@ import { scheduleHarnessModelCatalogRefresh } from '@main/features/settings/harn
 import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
+  listRuntimeManagedAgentRuntimeCatalogs,
   onAgentHarnessRegistryChanged,
   respondToRuntimeManagedAgentPermission,
   respondToRuntimeManagedAgentPlan,
@@ -862,7 +866,10 @@ import {
   type NativeNuxWindowData,
 } from '@main/features/settings/native-settings-bridge'
 import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
-import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
+import type {
+  BrowserShellAgentAuthStatus,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
@@ -1047,12 +1054,14 @@ import {
   connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
+  setNativeDefaultChatEffort,
   setNativeDefaultChatPermissions,
   setNativeDefaultChatModel,
   shutdownSettingsRouter,
   updateNativeSettingsAppearance,
 } from '@main/features/settings/settings-router'
 import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-permission-settings'
+import { isPiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import {
   getNativeSettingsPreferences,
   type NativeSettingsPreferences,
@@ -1129,6 +1138,7 @@ import { registerProductAnalyticsHandlers } from '@main/lib/product-analytics'
 import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
+import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
 
 const BROWSER_SHELL_APP_NAME = 'Radius'
 app.setName(BROWSER_SHELL_APP_NAME)
@@ -1145,8 +1155,8 @@ const RADIUS_CONTENT_WEB_PREFERENCES_BASE = 'enableBlinkFeatures=WebBluetooth,AI
 const RADIUS_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'
 const RADIUS_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'
 
-function radiusContentWebPreferencesForNewTab(): string {
-  const paneBackground = nativeTheme.shouldUseDarkColors
+function radiusContentWebPreferencesForNewTab(window: BrowserWindow): string {
+  const paneBackground = getNativeAppearanceForWindow(window) === 'dark'
     ? RADIUS_CONTENT_PANE_BACKGROUND_DARK
     : RADIUS_CONTENT_PANE_BACKGROUND_LIGHT
   return `${RADIUS_CONTENT_WEB_PREFERENCES_BASE},backgroundColor=${paneBackground}`
@@ -1813,6 +1823,24 @@ type WarmNewtabRendererState = {
 
 const warmNewtabStateByShellWebContentsId = new Map<number, WarmNewtabRendererState>()
 const warmNewtabCleanupInstalledShellWebContentsIds = new Set<number>()
+
+function ensureWarmNewtabRendererStateCleanup(sender: WebContents): void {
+  if (warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) return
+  warmNewtabCleanupInstalledShellWebContentsIds.add(sender.id)
+  const clear = (): void => {
+    warmNewtabStateByShellWebContentsId.delete(sender.id)
+  }
+  // A destroyed or reloading shell has no keeper listening anymore; a stale
+  // ready state or presentation seed must not survive that renderer.
+  sender.once('destroyed', () => {
+    warmNewtabCleanupInstalledShellWebContentsIds.delete(sender.id)
+    clear()
+  })
+  sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) clear()
+  })
+}
+
 function registerWarmNewtabSurfaceHandlers(): void {
   ipcMain.on(WARM_NEWTAB_AVAILABILITY_CHANNEL, (event, payload: WarmNewtabAvailabilityPayload) => {
     const sender = event.sender
@@ -1827,22 +1855,30 @@ function registerWarmNewtabSurfaceHandlers(): void {
         : null,
       presentationSeed,
     })
-    if (!warmNewtabCleanupInstalledShellWebContentsIds.has(sender.id)) {
-      warmNewtabCleanupInstalledShellWebContentsIds.add(sender.id)
-      const clear = (): void => {
-        warmNewtabStateByShellWebContentsId.delete(sender.id)
-      }
-      // A destroyed or reloading shell has no keeper listening anymore; a
-      // stale 'ready' would swallow a Cmd+T until the safety timer fires.
-      sender.once('destroyed', () => {
-        warmNewtabCleanupInstalledShellWebContentsIds.delete(sender.id)
-        clear()
-      })
-      sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) clear()
-      })
-    }
+    ensureWarmNewtabRendererStateCleanup(sender)
   })
+
+  ipcMain.on(
+    WARM_NEWTAB_STAGE_PRESENTATION_SEED_CHANNEL,
+    (event, payload: WarmNewtabStagePresentationSeedPayload) => {
+      const presentationSeed = parseNewtabPresentationSeed(payload?.presentationSeed)
+      if (!presentationSeed) {
+        event.returnValue = false
+        return
+      }
+      // This sync, memory-only update closes the narrow race where the user
+      // changes a default and immediately presses Cmd+T before the ordinary
+      // availability IPC reaches main. Retire the old prepared surface at the
+      // same time so it cannot present the previous permission/effort value.
+      warmNewtabStateByShellWebContentsId.set(event.sender.id, {
+        ready: false,
+        webContentsId: null,
+        presentationSeed,
+      })
+      ensureWarmNewtabRendererStateCleanup(event.sender)
+      event.returnValue = true
+    },
+  )
 }
 
 let newTabShortcutBurstSequence = 0
@@ -1938,7 +1974,7 @@ function createNativeBlankBrowserTab(
     resultMode: 'details',
     title: DEFAULT_CHAT_CHROME_TITLE,
     url: targetUrl,
-    webPreferences: radiusContentWebPreferencesForNewTab(),
+    webPreferences: radiusContentWebPreferencesForNewTab(window),
   })
   const targetTabId = nativeTabHandleId(created ?? undefined)
   return targetTabId > 0 ? { cause, targetTabId } : null
@@ -1996,7 +2032,7 @@ function createNativeBlankBrowserTabs(
     resultMode: 'webContentsHandleIds',
     title: DEFAULT_CHAT_CHROME_TITLE,
     url: targetUrl,
-    webPreferences: radiusContentWebPreferencesForNewTab(),
+    webPreferences: radiusContentWebPreferencesForNewTab(window),
   })
   const createdTabIds = Array.isArray(created)
     ? created.filter((id): id is number => Number.isInteger(id) && id > 0)
@@ -2037,7 +2073,7 @@ function populateNativeGettingStartedTabGroup(window: BrowserWindow): boolean {
       partition: profile.partition,
       preloadPath: getContentViewKeybindingsPreloadPath(),
       url,
-      webPreferences: radiusContentWebPreferencesForNewTab(),
+      webPreferences: radiusContentWebPreferencesForNewTab(window),
     })
     const tabId = Number(created?.id)
     if (!Number.isInteger(tabId) || tabId <= 0) {
@@ -2378,6 +2414,32 @@ function nativeNuxAgentAuthOptions(): NonNullable<NativeNuxWindowData['agentAuth
   }
 
   return options
+}
+
+const NATIVE_NUX_HARNESS_AUTH_PROVIDERS = [
+  { agentId: 'cursor', authProvider: 'cursor' },
+  { agentId: 'codex', authProvider: 'codex-bridge' },
+  { agentId: 'claude', authProvider: 'claude-code' },
+] as const satisfies ReadonlyArray<{
+  agentId: NativeNuxHarnessAgentId
+  authProvider: 'cursor' | 'codex-bridge' | 'claude-code'
+}>
+
+function nativeNuxHasExplicitHarnessAuth(status: BrowserShellAgentAuthStatus | undefined): boolean {
+  return status?.connected === true
+    && (status.credentialType === 'oauth' || status.credentialType === 'api-key')
+}
+
+async function nativeNuxAuthenticatedHarnesses(): Promise<NativeNuxHarnessAgentId[]> {
+  try {
+    const statuses = await getAgentAuthStatuses()
+    return NATIVE_NUX_HARNESS_AUTH_PROVIDERS
+      .filter(({ authProvider }) => nativeNuxHasExplicitHarnessAuth(statuses[authProvider]))
+      .map(({ agentId }) => agentId)
+  } catch (error) {
+    console.warn('[browser-shell:nux] failed to resolve authenticated harnesses:', error)
+    return []
+  }
 }
 
 type NativeNuxContentBlockingPrefsPatch = {
@@ -2739,10 +2801,27 @@ function nativeNuxHarnessSetupForProvider(providerId: string): NativeNuxHarnessS
   }
 }
 
+function nativeNuxHarnessAgentIdForProvider(providerId: string): NativeNuxHarnessAgentId | null {
+  const runtimeProvider = nativeNuxHarnessSetupForProvider(providerId)?.provider
+  if (runtimeProvider === 'cursor') return 'cursor'
+  if (runtimeProvider === 'codex-bridge') return 'codex'
+  if (runtimeProvider === 'claude-code') return 'claude'
+  return null
+}
+
 function nativeNuxProviderLabel(providerId: string): string {
   const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
   if (harnessSetup) return harnessSetup.label
   return getPiInferenceProviderDefinition(providerId as PiInferenceProviderId).shortLabel
+}
+
+function nativeNuxDefaultChatModelForProvider(providerId: string): string | null {
+  const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
+  if (!harnessSetup) return null
+  const catalog = listRuntimeManagedAgentRuntimeCatalogs({
+    preferences: getNativeSettingsPreferences(),
+  })[harnessSetup.provider]
+  return catalog?.defaultModel?.trim() || null
 }
 
 function setNativeNuxHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
@@ -2777,14 +2856,20 @@ function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBr
 }
 
 function finishNativeNuxProviderConnection(providerId: string): void {
-  void providerId
-  broadcastSettingsPreferencesUpdated()
+  const defaultChatModel = nativeNuxDefaultChatModelForProvider(providerId)
+  if (defaultChatModel) {
+    setNativeDefaultChatModel(defaultChatModel)
+  } else {
+    broadcastSettingsPreferencesUpdated()
+  }
   resetIdlePiSessions()
   emitAgentAuthChanged()
 
   const bridge = createMacNativeSettingsBridge()
+  const authenticatedHarness = nativeNuxHarnessAgentIdForProvider(providerId)
   const updated = bridge.updateNuxWindow({
     phase: 'privacy',
+    ...(authenticatedHarness ? { authenticatedHarnesses: [authenticatedHarness] } : {}),
     assets: nativeNuxAssets(),
   })
   if (updated) {
@@ -2807,9 +2892,11 @@ async function showNativeNuxProviderConnectionError(
     defaultId: 0,
     cancelId: 0,
   })
+  const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
   bridge.updateNuxWindow({
     phase: 'subscription',
     agentAuthOptions: nativeNuxAgentAuthOptions(),
+    authenticatedHarnesses,
     assets: nativeNuxAssets(),
   })
 }
@@ -3293,9 +3380,11 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         mode: 'nux',
         ...(discovered ? { discovered } : {}),
       })
+      const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
       bridge.updateNuxWindow({
         phase: 'subscription',
         agentAuthOptions: nativeNuxAgentAuthOptions(),
+        authenticatedHarnesses,
         assets: nativeNuxAssets(),
       })
     } finally {
@@ -5466,6 +5555,11 @@ function registerSettingsHandlers(): void {
     return getSettingsPreferencesPayload()
   })
 
+  ipcMain.handle('browser-shell:settings:set-default-chat-effort', (_event, effort) => {
+    if (isPiCodexIntelligenceLevel(effort)) setNativeDefaultChatEffort(effort)
+    return getSettingsPreferencesPayload()
+  })
+
   ipcMain.handle('browser-shell:settings:set-default-chat-permissions', (_event, permissionMode) => {
     const setting = agentPermissionSettingFromPermissionMode(permissionMode)
     if (setting) setNativeDefaultChatPermissions(setting)
@@ -5800,6 +5894,10 @@ function registerExtensionInstallHandlers(): void {
 }
 
 function registerWindowControlHandlers(): void {
+  ipcMain.handle(WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL, (event) => {
+    return BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false
+  })
+
   ipcMain.handle(WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL, (event, visible) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return false
@@ -6130,7 +6228,7 @@ app.whenReady().then(async () => {
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()
   registerProjectSettingsHandlers()
-  registerWorktreeHandlers()
+  registerWorktreeHandlers({ openUrlInTab: sendOpenUrlInTab })
   registerRecentWorkspaceHandlers()
   // Re-broadcast recent workspaces whenever a worktree is marked deleting,
   // removed, or restored as failed, since those transitions change the merged

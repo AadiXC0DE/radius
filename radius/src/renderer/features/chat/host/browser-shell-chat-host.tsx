@@ -36,6 +36,7 @@ import {
   resolveRuntimeSelectionForConversation,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-agent-auth-statuses'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
@@ -742,14 +743,17 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   // Depending on the snapshot keeps runtime resolution live: a TOML edit
   // re-renders every message-free conversation that is still inheriting.
   const declaredChatDefaults = useSettingsPreferencesSnapshot().declaredChatDefaults
+  const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
 
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
     const status = conversationId
       ? stateRef.current.runtimeStatusByConversationId[conversationId] ?? 'inheriting'
       : 'inheriting'
-    return resolveRuntimeSelectionForConversation(patch, declaredChatDefaults, status)
-  }, [declaredChatDefaults])
+    return resolveRuntimeSelectionForConversation(patch, declaredChatDefaults, status, {
+      agentAuthStatuses,
+    })
+  }, [agentAuthStatuses, declaredChatDefaults])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string, browserTabId?: number | null) => {
     dispatch({ kind: 'dismissCurrentTab', conversationId, browserTabId })

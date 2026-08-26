@@ -123,11 +123,22 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 
 #pragma mark - Hover-tracking row view
 
-@interface DownloadRowView : NSView {
+static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
+  if (!ancestor) return NO;
+  for (NSView* current = view; current; current = current.superview) {
+    if (current == ancestor) return YES;
+  }
+  return NO;
+}
+
+@interface DownloadRowView : NSView <NSDraggingSource> {
   NSTrackingArea* _trackingArea;
+  NSPoint _mouseDownPoint;
+  BOOL _didStartDrag;
 }
 @property(nonatomic, assign) BOOL isHovered;
 @property(nonatomic, copy) NSString* downloadId;
+@property(nonatomic, copy) NSString* filePath;
 @property(nonatomic, assign) BOOL isOpenable;
 @property(nonatomic, assign) BOOL isActiveDownload;
 @property(nonatomic, assign) BOOL isPausedDownload;
@@ -178,6 +189,21 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   }
 }
 
+- (NSView*)hitTest:(NSPoint)point {
+  NSView* hitView = [super hitTest:point];
+  if (!hitView) return nil;
+
+  if (ViewIsDescendantOfView(hitView, self.showInFinderButton) ||
+      ViewIsDescendantOfView(hitView, self.pauseResumeButton) ||
+      ViewIsDescendantOfView(hitView, self.cancelButton)) {
+    return hitView;
+  }
+
+  // Treat labels and icons as part of the row so click and drag gestures are
+  // delivered to the same view. Interactive action buttons remain independent.
+  return self;
+}
+
 - (void)mouseEntered:(NSEvent*)event {
   self.isHovered = YES;
   [self setNeedsDisplay:YES];
@@ -198,10 +224,44 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   }
 }
 
+- (void)mouseDown:(NSEvent*)event {
+  _mouseDownPoint = [self convertPoint:event.locationInWindow fromView:nil];
+  _didStartDrag = NO;
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  if (_didStartDrag || self.filePath.length == 0 || !self.filePath.isAbsolutePath) return;
+
+  NSPoint currentPoint = [self convertPoint:event.locationInWindow fromView:nil];
+  CGFloat deltaX = currentPoint.x - _mouseDownPoint.x;
+  CGFloat deltaY = currentPoint.y - _mouseDownPoint.y;
+  if (deltaX * deltaX + deltaY * deltaY < 9.0) return;
+
+  BOOL isDirectory = NO;
+  if (![[NSFileManager defaultManager] fileExistsAtPath:self.filePath isDirectory:&isDirectory] || isDirectory) {
+    return;
+  }
+
+  NSURL* fileURL = [NSURL fileURLWithPath:self.filePath isDirectory:NO];
+  NSDraggingItem* draggingItem = [[NSDraggingItem alloc] initWithPasteboardWriter:fileURL];
+  NSImage* dragImage = self.fileIconView.image ?: [[NSWorkspace sharedWorkspace] iconForFile:self.filePath];
+  NSRect dragFrame = NSMakeRect(currentPoint.x - 16.0, currentPoint.y - 16.0, 32.0, 32.0);
+  [draggingItem setDraggingFrame:dragFrame contents:dragImage];
+
+  _didStartDrag = YES;
+  [self beginDraggingSessionWithItems:@[ draggingItem ] event:event source:self];
+}
+
 - (void)mouseUp:(NSEvent*)event {
+  if (_didStartDrag) return;
   if (self.isOpenable && self.downloadId) {
     EmitAction(@{ @"type": @"open", @"id": self.downloadId });
   }
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session
+  sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+  return NSDragOperationCopy;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -768,6 +828,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   for (NSDictionary* download in downloads) {
     NSString* downloadId = NativeString(download[@"id"], @"");
     NSString* filename = NativeString(download[@"filename"], @"Unknown file");
+    NSString* filePath = NativeString(download[@"filePath"], @"");
     NSString* secondaryText = NativeString(download[@"secondaryText"], @"");
     NSString* status = NativeString(download[@"status"], @"completed");
     NSString* fileIconDataUrl = NativeString(download[@"fileIconDataUrl"], @"");
@@ -784,6 +845,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     CGFloat rowWidth = panelWidth - rowInsetX * 2;
     DownloadRowView* row = [[DownloadRowView alloc] initWithFrame:NSMakeRect(rowInsetX, y, rowWidth, rowHeight)];
     row.downloadId = downloadId;
+    row.filePath = canOpen ? filePath : @"";
     row.isOpenable = canOpen;
     row.isActiveDownload = isActive;
     row.isPausedDownload = isPaused;
@@ -999,9 +1061,10 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 
     NSString* status = NativeString(dl[@"status"], @"");
     BOOL isActive = [status isEqualToString:@"progressing"] || [status isEqualToString:@"paused"];
-    BOOL canOpen = [status isEqualToString:@"completed"];
+    BOOL canOpen = NativeBool(dl[@"canOpen"], [status isEqualToString:@"completed"]);
     row.isActiveDownload = isActive;
     row.isOpenable = canOpen;
+    row.filePath = canOpen ? NativeString(dl[@"filePath"], @"") : @"";
   }
 }
 
@@ -1020,7 +1083,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   return [[NSImage alloc] initWithData:imageData];
 }
 
-- (void)addFallbackIconToRow:(NSView*)row atX:(CGFloat)x y:(CGFloat)y size:(CGFloat)size {
+- (void)addFallbackIconToRow:(DownloadRowView*)row atX:(CGFloat)x y:(CGFloat)y size:(CGFloat)size {
   if (@available(macOS 11.0, *)) {
     NSImage* icon = [NSImage imageWithSystemSymbolName:@"doc" accessibilityDescription:@"File"];
     if (icon) {
@@ -1028,6 +1091,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
       iconView.image = icon;
       iconView.contentTintColor = [NSColor secondaryLabelColor];
       [row addSubview:iconView];
+      row.fileIconView = iconView;
     }
   }
 }

@@ -174,6 +174,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'projectGit.status',
   'projectGit.branchDiff',
   'projectGit.branchDiffEnumerate',
+  'projectGit.branchDiffCancel',
   'projectGit.branchDiffPathSummary',
   'projectGit.branchDiffFile',
   'projectGit.branchDiffFiles',
