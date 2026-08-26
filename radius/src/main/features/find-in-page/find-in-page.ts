@@ -9,8 +9,16 @@ import {
   type FindInPageShowRequest,
   type FindInPageUpdateRequest,
 } from '@shared/find-in-page/contracts'
+import {
+  enterNativeBrowserSurface,
+  leaveNativeBrowserSurface,
+} from '@main/features/browser-surfaces/native-surface-coordinator'
 import { getNativeFindInPageBridge } from '@main/features/find-in-page/native-find-in-page-bridge'
 import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
+
+function getFindInPageSurfaceToken(sessionId: string): string {
+  return `find-in-page:${sessionId}`
+}
 
 export function registerFindInPageHandlers(): void {
   const bridge = getNativeFindInPageBridge()
@@ -24,14 +32,36 @@ export function registerFindInPageHandlers(): void {
       }
 
       const sender = event.sender
-      return bridge.showFindInPage(
+      const normalizedRequest = normalizeShowRequest(
+        request,
+        getNativeAppearanceForWindow(sourceWindow),
+      )
+      const sourceWindowId = sourceWindow.id
+      const surfaceToken = getFindInPageSurfaceToken(normalizedRequest.sessionId)
+      const shown = bridge.showFindInPage(
         sourceWindow.getNativeWindowHandle(),
-        normalizeShowRequest(request, getNativeAppearanceForWindow(sourceWindow)),
+        normalizedRequest,
         (payload) => {
           if (sender.isDestroyed()) return
           sender.send(FIND_IN_PAGE_EVENT_CHANNEL, payload)
         },
       )
+      if (!shown) return false
+
+      enterNativeBrowserSurface(sourceWindowId, {
+        kind: 'find-in-page',
+        token: surfaceToken,
+        close: () => {
+          bridge.hideFindInPage(normalizedRequest.sessionId)
+          if (!sender.isDestroyed()) {
+            sender.send(FIND_IN_PAGE_EVENT_CHANNEL, {
+              sessionId: normalizedRequest.sessionId,
+              action: 'close',
+            })
+          }
+        },
+      })
+      return true
     },
   )
 
@@ -45,9 +75,20 @@ export function registerFindInPageHandlers(): void {
 
   ipcMain.handle(
     FIND_IN_PAGE_HIDE_CHANNEL,
-    (_event, request: FindInPageHideRequest): boolean => {
+    (event, request: FindInPageHideRequest): boolean => {
       if (!bridge.isAvailable()) return false
-      return bridge.hideFindInPage(String(request?.sessionId ?? ''))
+      const sessionId = String(request?.sessionId ?? '')
+      const hidden = bridge.hideFindInPage(sessionId)
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (sourceWindow) {
+        leaveNativeBrowserSurface(
+          sourceWindow.id,
+          'find-in-page',
+          getFindInPageSurfaceToken(sessionId),
+          'explicit-hide',
+        )
+      }
+      return hidden
     },
   )
 }

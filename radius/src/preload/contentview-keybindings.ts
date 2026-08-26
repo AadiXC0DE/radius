@@ -44,14 +44,16 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
   return parts.join('+')
 }
 
-function isInternalPage(): boolean {
-  return location.protocol === 'radius:' ||
-    location.protocol === 'chrome:' ||
+function isBrowserOwnedInternalPage(): boolean {
+  return location.protocol === 'chrome:' ||
     location.protocol === 'devtools:'
 }
 
 document.addEventListener('keydown', (event) => {
-  if (isInternalPage()) return
+  // Radius pages are hosted in ContentViews and still need the host's
+  // website-first fallback path (for example, Cmd+F opening Radius Find).
+  // Keep Chromium and DevTools pages isolated from application shortcuts.
+  if (isBrowserOwnedInternalPage()) return
   const accelerator = acceleratorFromEvent(event)
   if (!accelerator) return
   window.setTimeout(() => {
