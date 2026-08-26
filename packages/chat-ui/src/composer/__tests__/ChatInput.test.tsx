@@ -131,7 +131,7 @@ describe('ChatInput runtime controls', () => {
       expect(card.querySelector('[data-attachment-card-leading="true"]')?.className)
         .toContain('h-10 w-10')
       expect(card.querySelector('[data-attachment-card-leading="true"]')?.className)
-        .toContain('bg-[var(--chat-surface-elevated,#fff)]')
+        .toContain('bg-[var(--chat-attachment-icon-bg,#fff)]')
       expect(card.querySelector('[data-attachment-card-title="true"]')?.className)
         .toContain('text-[15px]')
       expect(card.querySelector('[data-attachment-card-title="true"]')?.className)
@@ -186,7 +186,7 @@ describe('ChatInput runtime controls', () => {
       expect(pageCard.className).not.toContain('shadow-[0_1px_2px_rgba(15,23,42,0.06)]')
       expect(pageCard.hasAttribute('data-attachment-card')).toBe(true)
       expect(pageCard.querySelector('[data-attachment-card-leading="true"]')?.className)
-        .toContain('bg-[var(--chat-surface-elevated,#fff)]')
+        .toContain('bg-[var(--chat-attachment-icon-bg,#fff)]')
     }
   })
 

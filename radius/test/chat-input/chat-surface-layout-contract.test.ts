@@ -87,6 +87,48 @@ const chatInputJsPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/composer/ChatInput.jsx',
 )
+const attachmentCardPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/components/AttachmentCard.tsx',
+)
+const chatBrowserThemePath = join(
+  import.meta.dirname,
+  '../../../packages/ui/src/chat-browser-theme.ts',
+)
+
+test('attachment icon tiles use the same opaque surface in every chat theme', async () => {
+  const [cardSource, cssSource, themeSource] = await Promise.all([
+    readFile(attachmentCardPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatBrowserThemePath, 'utf8'),
+  ])
+
+  assert.match(
+    cardSource,
+    /bg-\[var\(--chat-attachment-icon-bg,#fff\)\]/,
+    'all attachment types should resolve their leading tile through one semantic token',
+  )
+  assert.equal(
+    cssSource.match(/--chat-attachment-icon-bg: #ffffff;/g)?.length,
+    1,
+    'the browser shell light theme should keep attachment icon tiles white',
+  )
+  assert.equal(
+    cssSource.match(/--chat-attachment-icon-bg: #000000;/g)?.length,
+    2,
+    'the browser shell dark and private themes should keep attachment icon tiles absolute black',
+  )
+  assert.match(
+    themeSource,
+    /light:[\s\S]*?'--chat-attachment-icon-bg': '#ffffff'/,
+    'the reusable light chat theme should define the same white tile',
+  )
+  assert.match(
+    themeSource,
+    /dark:[\s\S]*?'--chat-attachment-icon-bg': '#000000'/,
+    'the reusable dark chat theme should define the same absolute-black tile',
+  )
+})
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const [source, inputFrameHeightVarSource, cssSource] = await Promise.all([

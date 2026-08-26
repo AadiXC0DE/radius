@@ -58,7 +58,7 @@ export function AttachmentCard({
       <span
         data-attachment-card-leading="true"
         className={classNames(
-          'relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--chat-surface-elevated,#fff)] text-neutral-500 shadow-sm dark:text-neutral-300',
+          'relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--chat-attachment-icon-bg,#fff)] text-neutral-500 shadow-sm dark:text-neutral-300',
           leadingClassName,
         )}
       >
