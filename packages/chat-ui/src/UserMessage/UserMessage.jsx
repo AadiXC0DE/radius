@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Globe2, LetterText as TextInitial, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
 import { Button, cn } from '@inspector/ui';
+import { AttachmentCard } from '../components/AttachmentCard';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { FileAttachmentCard } from '../components/FileAttachmentCard';
@@ -16,6 +17,7 @@ const READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX = 24;
 const COLLAPSED_SENT_MESSAGE_LINE_COUNT = 20;
 const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX = READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX * COLLAPSED_SENT_MESSAGE_LINE_COUNT;
 const defaultResolveAttachmentUrl = (attachment) => attachment.dataUrl ?? attachment.absolutePath ?? '';
+const EMPTY_PAGE_REFERENCES = [];
 const EMPTY_QUOTE_ATTACHMENTS = [];
 const SENT_ATTACHMENT_STACK_LAYOUTS = [
     { right: 0, top: 38, rotate: 0, scale: 1, opacity: 1 },
@@ -46,37 +48,21 @@ function SentAttachmentCard({ item, className, }) {
     const isImage = item.kind === 'image';
     const thumbnail = isImage && item.src
         ? (<span className="h-full w-full bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
-        : item.src
-            ? (<span className="h-5 w-5 rounded-[4px] bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
-            : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true"/>;
-    const content = (<>
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
-        {thumbnail}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100" title={item.title}>
-          {item.title}
-        </span>
-        <span className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400" title={item.subtitle}>
-          {item.subtitle}
-        </span>
-      </span>
-    </>);
-    if (item.kind === 'file' || item.kind === 'quote') {
-        return (<FileAttachmentCard title={item.title} subtitle={item.subtitle} icon={item.kind === 'quote'
-                ? <TextInitial className="h-4 w-4" strokeWidth={1.6}/>
-                : <FileText className="h-5 w-5" strokeWidth={1.8}/>} elevation="sent" className={className}/>);
-    }
+        : item.kind === 'quote'
+            ? <TextInitial className="h-4 w-4 text-neutral-400 dark:text-neutral-500" strokeWidth={1.6}/>
+            : item.kind === 'file'
+                ? <FileText className="h-5 w-5" strokeWidth={1.8}/>
+                : item.src
+                    ? (<span className="h-5 w-5 rounded-[4px] bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
+                    : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true"/>;
     return (<>
-      {isImage ? (<button type="button" className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95', className)} data-prevent-edit="true" onClick={(event) => {
+      <AttachmentCard title={item.title} subtitle={item.subtitle} subtitleAttribute={item.subtitle} leading={thumbnail} elevation="sent" className={className} preventMessageEdit onActivate={isImage
+            ? (event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 setIsModalOpen(true);
-            }} aria-label={`Preview ${item.title}`}>
-          {content}
-        </button>) : (<div className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm dark:bg-neutral-800/95 dark:ring-white/[0.05]', className)} data-prevent-edit="true" aria-label={`Attached page ${item.title}`}>
-          {content}
-        </div>)}
+            }
+            : undefined} activateLabel={isImage ? `Preview ${item.title}` : undefined}/>
 
       {isImage && item.src ? (<ImagePreviewModal open={isModalOpen} src={item.src} alt={item.title} onClose={() => setIsModalOpen(false)}/>) : null}
     </>);
@@ -87,12 +73,12 @@ function SentAttachmentPreview({ items, }) {
     if (items.length === 0)
         return null;
     if (items.length === 1) {
-        return (<div className="mb-2 mr-0.5 flex w-[184px] max-w-full justify-end">
+        return (<div className="mb-2 mr-0.5 flex w-[220px] max-w-full justify-end">
         <SentAttachmentCard item={items[0]} className="w-full"/>
       </div>);
     }
     if (expanded) {
-        return (<div className="mb-2 grid w-[min(100%,384px)] grid-cols-2 gap-2 self-end">
+        return (<div className="mb-2 grid w-[min(100%,448px)] grid-cols-2 gap-2 self-end">
         {items.map((item, index) => {
                 const shouldRightStackOddItem = items.length % 2 === 1 && index === items.length - 1;
                 return (<SentAttachmentCard key={item.id} item={item} className={cn('w-full', shouldRightStackOddItem && 'col-start-2')}/>);
@@ -101,7 +87,7 @@ function SentAttachmentPreview({ items, }) {
     }
     const visibleItems = items.slice(0, 3);
     const seeAllTop = visibleItems.length === 2 ? 6 : 0;
-    return (<div data-sent-attachment-stack="true" className="relative mb-2.5 h-[116px] w-[232px] max-w-full">
+    return (<div data-sent-attachment-stack="true" className="relative mb-2.5 h-[116px] w-[268px] max-w-full">
       <button type="button" className="absolute right-2 inline-flex h-5 items-center gap-1 rounded-[7px] px-1 text-[10px] font-medium uppercase leading-none text-neutral-400 transition-colors hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-500 dark:hover:text-neutral-300 dark:focus-visible:ring-neutral-700" style={{ top: seeAllTop }} data-prevent-edit="true" aria-expanded={false} onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -117,7 +103,7 @@ function SentAttachmentPreview({ items, }) {
             const isHoveredBehindCard = index > 0 && hoveredStackItemId === item.id;
             const rotate = isHoveredBehindCard ? layout.rotate + 3 : layout.rotate;
             const translateY = isHoveredBehindCard ? -3 : 0;
-            return (<div key={item.id} data-sent-attachment-item={item.kind} className="absolute w-[184px] transition-transform duration-150 ease-out" onMouseEnter={() => setHoveredStackItemId(item.id)} onMouseLeave={() => setHoveredStackItemId(null)} style={{
+            return (<div key={item.id} data-sent-attachment-item={item.kind} className="absolute w-[220px] max-w-full transition-transform duration-150 ease-out" onMouseEnter={() => setHoveredStackItemId(item.id)} onMouseLeave={() => setHoveredStackItemId(null)} style={{
                     right: layout.right,
                     top: layout.top,
                     zIndex,
@@ -148,7 +134,7 @@ function htmlToPlainText(html) {
     return (container.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 export const UserMessage = (props) => {
-    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], quoteAttachments = EMPTY_QUOTE_ATTACHMENTS, sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
+    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = EMPTY_PAGE_REFERENCES, quoteAttachments = EMPTY_QUOTE_ATTACHMENTS, sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
     const { containerRef, editorRef, providerOptions, providerConnectionStatus, refreshConnectionStatus, modelOptions, provider, setProvider, model, setModel, isEditing, handleStartEditing, draftText, setDraftText, draftHTML, setDraftHTML, activeExistingAttachments, handleRemoveExistingAttachment, newAttachments, handleRemoveAttachment, hasAnyAttachments, isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop, sendDisabled, handleSubmitAttempt, showResubmitDialog, handleResubmitDialogAction, resubmitSkipConfirmation, handleResubmitSkipChange, handleRequestConsoleLogs, handleEditorKeyDown, shouldShowToolbar, shortProviderText, } = useUserMessageState(props);
     const hasEndAdornment = Boolean(endAdornment);
     const isInlineStart = visualStyle === 'inline-start';

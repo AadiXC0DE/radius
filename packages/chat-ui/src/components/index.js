@@ -1,4 +1,5 @@
 export { BoundedStreamView } from './BoundedStreamView';
+export { AttachmentCard } from './AttachmentCard';
 export { ChatBubble } from './ChatBubble';
 export { ContextUsageIndicator, ContextUsageIndicatorMini, } from './ContextUsageIndicator';
 export { GeneratingIndicator } from './GeneratingIndicator';

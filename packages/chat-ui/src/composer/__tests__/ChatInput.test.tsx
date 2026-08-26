@@ -88,6 +88,98 @@ describe('ChatInput runtime controls', () => {
     expect(onSendWithContent).toHaveBeenCalledWith({ text: '', html: '' })
   })
 
+  it('uses one roomier card primitive for selected text and image attachments', async () => {
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value=""
+          onChange={() => {}}
+          attachments={{
+            items: [
+              {
+                id: 'quote-1',
+                kind: 'quote',
+                title: 'selected context',
+              },
+              {
+                id: 'image-1',
+                kind: 'image',
+                alt: 'Screenshot.png',
+                previewUrl: 'data:image/png;base64,preview',
+              },
+            ],
+          }}
+        />,
+      )
+    })
+
+    const cards = Array.from(container.querySelectorAll<HTMLElement>('[data-attachment-card="true"]'))
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(card.className).toContain('w-[220px]')
+      expect(card.className).toContain('max-w-full')
+      expect(card.className).not.toContain('min-h-14')
+      expect(card.className).toContain('gap-3')
+      expect(card.className).toContain('rounded-2xl')
+      expect(card.className).toContain('px-3')
+      expect(card.className).toContain('py-2')
+      expect(card.className).toContain('shadow-none')
+      expect(card.className).not.toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
+      expect(card.querySelector('[data-attachment-card-leading="true"]')?.className)
+        .toContain('h-10 w-10')
+      expect(card.querySelector('[data-attachment-card-title="true"]')?.className)
+        .toContain('text-[15px]')
+      expect(card.querySelector('[data-attachment-card-title="true"]')?.className)
+        .not.toContain('leading-5')
+      expect(card.querySelector('[data-attachment-card-subtitle="true"]')?.className)
+        .toContain('text-sm')
+      expect(card.querySelector('[data-attachment-card-subtitle="true"]')?.className)
+        .not.toContain('leading-5')
+    }
+  })
+
+  it('uses the chat-reference geometry without shadows for side-chat page chips', async () => {
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value=""
+          onChange={() => {}}
+          attachments={{
+            items: [
+              {
+                id: 'page-1',
+                kind: 'page',
+                title: 'Radius Chat conversation',
+                subtitle: 'radius://chat/conversation-1',
+                icon: <span aria-hidden="true">R</span>,
+              },
+              {
+                id: 'page-2',
+                kind: 'page',
+                title: 'Docs',
+                subtitle: 'docs.example.com',
+                icon: <span aria-hidden="true">D</span>,
+              },
+            ],
+          }}
+        />,
+      )
+    })
+
+    const pageCards = Array.from(container.querySelectorAll<HTMLElement>('.group\\/reference'))
+    expect(pageCards).toHaveLength(2)
+    for (const pageCard of pageCards) {
+      expect(pageCard.className).toContain('w-[220px]')
+      expect(pageCard.className).toContain('max-w-full')
+      expect(pageCard.className).toContain('px-3')
+      expect(pageCard.className).toContain('py-2')
+      expect(pageCard.className).toContain('shadow-none')
+      expect(pageCard.className).toContain('dark:shadow-none')
+      expect(pageCard.className).not.toContain('shadow-[0_1px_2px_rgba(15,23,42,0.06)]')
+      expect(pageCard.hasAttribute('data-attachment-card')).toBe(false)
+    }
+  })
+
   it('cycles from Extra High to Max only when the selected model advertises Max', async () => {
     const onIntelligenceChange = vi.fn()
 

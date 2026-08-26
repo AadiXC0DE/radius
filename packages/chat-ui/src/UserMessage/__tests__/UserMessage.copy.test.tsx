@@ -188,6 +188,9 @@ describe('UserMessage copy button', () => {
         && element.classList.contains('group/reference'))
 
     expect(pastedTextCard).not.toBeNull()
+    expect(pastedTextCard?.className).toContain('w-[220px]')
+    expect(pastedTextCard?.className).toContain('max-w-full')
+    expect(pastedTextCard?.parentElement?.className).toContain('w-[220px]')
     expect(pastedTextCard?.className).toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
     expect(pastedTextCard?.className).toContain('ring-black/[0.03]')
     expect(pastedTextCard?.className).not.toContain('shadow-[0_1px_2px_rgba(15,23,42,0.06)]')
@@ -237,10 +240,82 @@ describe('UserMessage copy button', () => {
 
     const stack = container.querySelector<HTMLElement>('[data-sent-attachment-stack="true"]')
     expect(stack).not.toBeNull()
+    expect(stack?.className).toContain('w-[268px]')
     expect(stack?.querySelector('[data-sent-attachment-item="quote"]')).not.toBeNull()
     expect(stack?.querySelector('[data-sent-attachment-item="image"]')).not.toBeNull()
     expect(stack?.textContent).toContain('Selected Text')
     expect(stack?.textContent).toContain('screenshot.png')
+
+    const quoteCard = stack?.querySelector<HTMLElement>(
+      '[data-sent-attachment-item="quote"] [data-attachment-card="true"]',
+    )
+    const imageCard = stack?.querySelector<HTMLElement>(
+      '[data-sent-attachment-item="image"] [data-attachment-card="true"]',
+    )
+    for (const card of [quoteCard, imageCard]) {
+      expect(card?.className).toContain('w-[220px]')
+      expect(card?.className).toContain('max-w-full')
+      expect(card?.parentElement?.className).toContain('w-[220px]')
+      expect(card?.className).not.toContain('min-h-14')
+      expect(card?.className).toContain('gap-3')
+      expect(card?.className).toContain('rounded-2xl')
+      expect(card?.className).toContain('px-3')
+      expect(card?.className).toContain('py-2')
+      expect(card?.className).toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
+      expect(card?.querySelector('[data-attachment-card-leading="true"]')?.className)
+        .toContain('h-10 w-10')
+      expect(card?.querySelector('[data-attachment-card-title="true"]')?.className)
+        .toContain('text-[15px]')
+      expect(card?.querySelector('[data-attachment-card-title="true"]')?.className)
+        .not.toContain('leading-5')
+      expect(card?.querySelector('[data-attachment-card-subtitle="true"]')?.className)
+        .toContain('text-sm')
+      expect(card?.querySelector('[data-attachment-card-subtitle="true"]')?.className)
+        .not.toContain('leading-5')
+    }
+  })
+
+  it('uses the roomier shared chip in the composer for selected text and screenshots', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="Explain these"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          quoteAttachments={[{ id: 'quote-1', text: 'the selected passage' }]}
+          attachments={[{ id: 'capture-1', originalName: 'screenshot.png' }]}
+          resolveAttachmentUrl={() => 'data:image/png;base64,preview'}
+        />,
+      )
+    })
+
+    const cards = Array.from(container.querySelectorAll<HTMLElement>('[data-attachment-card="true"]'))
+    const quoteCard = cards.find((card) => card.textContent?.includes('Selected Text'))
+    const imageCard = cards.find((card) => card.textContent?.includes('Image attachment'))
+    expect(quoteCard).toBeDefined()
+    expect(imageCard).toBeDefined()
+
+    for (const card of [quoteCard, imageCard]) {
+      expect(card?.className).toContain('w-[220px]')
+      expect(card?.className).toContain('max-w-full')
+      expect(card?.className).not.toContain('min-h-14')
+      expect(card?.className).toContain('gap-3')
+      expect(card?.className).toContain('px-3')
+      expect(card?.className).toContain('py-2')
+      expect(card?.className).toContain('shadow-none')
+      expect(card?.className).not.toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
+      expect(card?.querySelector('[data-attachment-card-leading="true"]')?.className)
+        .toContain('h-10 w-10')
+      expect(card?.querySelector('[data-attachment-card-title="true"]')?.className)
+        .toContain('text-[15px]')
+      expect(card?.querySelector('[data-attachment-card-title="true"]')?.className)
+        .not.toContain('leading-5')
+      expect(card?.querySelector('[data-attachment-card-subtitle="true"]')?.className)
+        .toContain('text-sm')
+      expect(card?.querySelector('[data-attachment-card-subtitle="true"]')?.className)
+        .not.toContain('leading-5')
+    }
   })
 
   it('renders sent website references outside the read-only bubble', async () => {
@@ -320,13 +395,16 @@ describe('UserMessage copy button', () => {
       )
     })
 
-    const pageCard = container.querySelector<HTMLElement>(
-      '[aria-label="Attached page Radius Custom Functions"]',
-    )
+    const pageCard = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-attachment-card="true"]'),
+    ).find((card) => card.textContent?.includes('Radius Custom Functions'))
     const bubble = container.querySelector<HTMLElement>('[data-chat-user-message-bubble="true"]')
 
-    expect(pageCard).not.toBeNull()
+    expect(pageCard).toBeDefined()
     expect(pageCard?.textContent).toContain('Radius Custom Functions')
+    expect(pageCard?.className).toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
+    expect(pageCard?.className).toContain('ring-black/[0.03]')
+    expect(pageCard?.className).not.toContain('shadow-none')
     expect(bubble?.textContent).toContain('what is this')
     expect(bubble?.textContent).not.toContain('Radius Custom Functions')
   })

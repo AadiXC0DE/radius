@@ -17,6 +17,7 @@ import {
 
 import { Button, cn } from '@inspector/ui'
 
+import { AttachmentCard } from '../components/AttachmentCard'
 import { ImagePreviewCard } from '../components/ImagePreviewCard'
 import { ImagePreviewModal } from '../components/ImagePreviewModal'
 import { FileAttachmentCard } from '../components/FileAttachmentCard'
@@ -38,6 +39,7 @@ const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX =
 
 const defaultResolveAttachmentUrl = (attachment: ExistingAttachmentEntry): string =>
   attachment.dataUrl ?? attachment.absolutePath ?? ''
+const EMPTY_PAGE_REFERENCES: NonNullable<UserMessageProps['pageReferences']> = []
 const EMPTY_QUOTE_ATTACHMENTS: NonNullable<UserMessageProps['quoteAttachments']> = []
 
 type SentAttachmentPreviewItem = {
@@ -97,82 +99,39 @@ function SentAttachmentCard({
         style={{ backgroundImage: `url("${item.src}")` }}
       />
     )
-    : item.src
-      ? (
-        <span
-          className="h-5 w-5 rounded-[4px] bg-cover bg-center"
-          aria-hidden="true"
-          style={{ backgroundImage: `url("${item.src}")` }}
-        />
-      )
-      : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true" />
-  const content = (
-    <>
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
-        {thumbnail}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span
-          className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100"
-          title={item.title}
-        >
-          {item.title}
-        </span>
-        <span
-          className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400"
-          title={item.subtitle}
-        >
-          {item.subtitle}
-        </span>
-      </span>
-    </>
-  )
-
-  if (item.kind === 'file' || item.kind === 'quote') {
-    return (
-      <FileAttachmentCard
-        title={item.title}
-        subtitle={item.subtitle}
-        icon={item.kind === 'quote'
-          ? <TextInitial className="h-4 w-4" strokeWidth={1.6} />
-          : <FileText className="h-5 w-5" strokeWidth={1.8} />}
-        elevation="sent"
-        className={className}
-      />
-    )
-  }
+    : item.kind === 'quote'
+      ? <TextInitial className="h-4 w-4 text-neutral-400 dark:text-neutral-500" strokeWidth={1.6} />
+      : item.kind === 'file'
+        ? <FileText className="h-5 w-5" strokeWidth={1.8} />
+        : item.src
+          ? (
+            <span
+              className="h-5 w-5 rounded-[4px] bg-cover bg-center"
+              aria-hidden="true"
+              style={{ backgroundImage: `url("${item.src}")` }}
+            />
+          )
+          : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true" />
 
   return (
     <>
-      {isImage ? (
-        <button
-          type="button"
-          className={cn(
-            'flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95',
-            className,
-          )}
-          data-prevent-edit="true"
-          onClick={(event) => {
+      <AttachmentCard
+        title={item.title}
+        subtitle={item.subtitle}
+        subtitleAttribute={item.subtitle}
+        leading={thumbnail}
+        elevation="sent"
+        className={className}
+        preventMessageEdit
+        onActivate={isImage
+          ? (event) => {
             event.preventDefault()
             event.stopPropagation()
             setIsModalOpen(true)
-          }}
-          aria-label={`Preview ${item.title}`}
-        >
-          {content}
-        </button>
-      ) : (
-        <div
-          className={cn(
-            'flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm dark:bg-neutral-800/95 dark:ring-white/[0.05]',
-            className,
-          )}
-          data-prevent-edit="true"
-          aria-label={`Attached page ${item.title}`}
-        >
-          {content}
-        </div>
-      )}
+          }
+          : undefined}
+        activateLabel={isImage ? `Preview ${item.title}` : undefined}
+      />
 
       {isImage && item.src ? (
         <ImagePreviewModal
@@ -198,7 +157,7 @@ function SentAttachmentPreview({
 
   if (items.length === 1) {
     return (
-      <div className="mb-2 mr-0.5 flex w-[184px] max-w-full justify-end">
+      <div className="mb-2 mr-0.5 flex w-[220px] max-w-full justify-end">
         <SentAttachmentCard item={items[0]} className="w-full" />
       </div>
     )
@@ -206,7 +165,7 @@ function SentAttachmentPreview({
 
   if (expanded) {
     return (
-      <div className="mb-2 grid w-[min(100%,384px)] grid-cols-2 gap-2 self-end">
+      <div className="mb-2 grid w-[min(100%,448px)] grid-cols-2 gap-2 self-end">
         {items.map((item, index) => {
           const shouldRightStackOddItem = items.length % 2 === 1 && index === items.length - 1
           return (
@@ -227,7 +186,7 @@ function SentAttachmentPreview({
   return (
     <div
       data-sent-attachment-stack="true"
-      className="relative mb-2.5 h-[116px] w-[232px] max-w-full"
+      className="relative mb-2.5 h-[116px] w-[268px] max-w-full"
     >
       <button
         type="button"
@@ -255,7 +214,7 @@ function SentAttachmentPreview({
             <div
               key={item.id}
               data-sent-attachment-item={item.kind}
-              className="absolute w-[184px] transition-transform duration-150 ease-out"
+              className="absolute w-[220px] max-w-full transition-transform duration-150 ease-out"
               onMouseEnter={() => setHoveredStackItemId(item.id)}
               onMouseLeave={() => setHoveredStackItemId(null)}
               style={{
@@ -305,7 +264,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     onRequestScreenshotSelector,
     isScreenshotSelectorActive,
     consoleLogs,
-    pageReferences = [],
+    pageReferences = EMPTY_PAGE_REFERENCES,
     quoteAttachments = EMPTY_QUOTE_ATTACHMENTS,
     sentAt,
     copyText,

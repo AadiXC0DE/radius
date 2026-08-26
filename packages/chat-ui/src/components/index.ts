@@ -1,4 +1,5 @@
 export { BoundedStreamView, type BoundedStreamViewProps } from './BoundedStreamView'
+export { AttachmentCard, type AttachmentCardElevation } from './AttachmentCard'
 export { ChatBubble, type ChatBubbleRole } from './ChatBubble'
 export {
   ContextUsageIndicator,

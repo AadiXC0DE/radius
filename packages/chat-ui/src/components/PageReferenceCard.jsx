@@ -1,8 +1,11 @@
 'use client';
 import * as React from 'react';
 import { X } from 'lucide-react';
-export function PageReferenceCard({ title, subtitle, icon, onRemove, }) {
-    return (<div className="group/reference relative flex max-w-[220px] shrink-0 items-center gap-3 rounded-2xl bg-neutral-100 px-3 py-2 text-left shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:bg-neutral-800 dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]">
+export function PageReferenceCard({ title, subtitle, icon, elevation = 'subtle', onRemove, }) {
+    const elevationClassName = elevation === 'none'
+        ? 'shadow-none dark:shadow-none'
+        : 'shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]';
+    return (<div className={`group/reference relative flex w-[220px] max-w-full shrink-0 items-center gap-3 rounded-2xl bg-neutral-100 px-3 py-2 text-left dark:bg-neutral-800 ${elevationClassName}`}>
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm dark:bg-neutral-900">
         {icon}
       </div>
