@@ -287,6 +287,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @interface BSWorktreeDialogButton : NSButton
 @property(nonatomic, assign) BOOL hovering;
 @property(nonatomic, assign) CGFloat contentInsetX;
+@property(nonatomic, assign) BOOL showsDisclosureChevron;
+@property(nonatomic, assign) BOOL disclosureExpanded;
 @property(nonatomic, assign) CGFloat labelFontSize;
 @property(nonatomic, assign) NSFontWeight labelWeight;
 @property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
@@ -326,6 +328,16 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)setContentInsetX:(CGFloat)contentInsetX {
   _contentInsetX = contentInsetX;
   [self updateAppearance];
+}
+
+- (void)setShowsDisclosureChevron:(BOOL)showsDisclosureChevron {
+  _showsDisclosureChevron = showsDisclosureChevron;
+  [self setNeedsDisplay:YES];
+}
+
+- (void)setDisclosureExpanded:(BOOL)disclosureExpanded {
+  _disclosureExpanded = disclosureExpanded;
+  [self setNeedsDisplay:YES];
 }
 
 - (void)setLabelText:(NSString*)labelText {
@@ -404,6 +416,32 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
 }
 
+- (void)drawRect:(NSRect)dirtyRect {
+  [super drawRect:dirtyRect];
+  if (!self.showsDisclosureChevron) return;
+
+  CGFloat centerY = NSMidY(self.bounds);
+  NSBezierPath* chevron = [[NSBezierPath alloc] init];
+  if (self.disclosureExpanded) {
+    CGFloat down = self.isFlipped ? 1.0 : -1.0;
+    [chevron moveToPoint:NSMakePoint(9.0, centerY - down * 1.75)];
+    [chevron lineToPoint:NSMakePoint(12.0, centerY + down * 1.75)];
+    [chevron lineToPoint:NSMakePoint(15.0, centerY - down * 1.75)];
+  } else {
+    [chevron moveToPoint:NSMakePoint(10.25, centerY - 3.0)];
+    [chevron lineToPoint:NSMakePoint(13.75, centerY)];
+    [chevron lineToPoint:NSMakePoint(10.25, centerY + 3.0)];
+  }
+  chevron.lineWidth = 1.25;
+  chevron.lineCapStyle = NSLineCapStyleRound;
+  chevron.lineJoinStyle = NSLineJoinStyleRound;
+  NSColor* chevronColor = self.hovering && self.hoverTextColor
+                           ? self.hoverTextColor
+                           : self.normalTextColor;
+  [(chevronColor ?: NSColor.labelColor) setStroke];
+  [chevron stroke];
+}
+
 - (void)updateAppearance {
   if (!self.layer || !self.enabled) return;
   NSColor* fill = self.hovering && self.hoverFill ? self.hoverFill
@@ -430,6 +468,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
                            : self.normalBorderColor;
   self.layer.borderColor = (borderColor ?: NSColor.clearColor).CGColor;
   self.layer.borderWidth = borderColor ? 1.0 : 0.0;
+  [self setNeedsDisplay:YES];
 }
 
 @end
@@ -1115,8 +1154,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   }
   self.technicalDetailsExpanded = !self.technicalDetailsExpanded;
   self.technicalDetailsScrollView.hidden = !self.technicalDetailsExpanded;
-  self.technicalDetailsButton.labelText =
-    self.technicalDetailsExpanded ? @"⌄  See details" : @"›  See details";
+  self.technicalDetailsButton.disclosureExpanded =
+    self.technicalDetailsExpanded;
 
   CGFloat actionY = self.technicalDetailsExpanded
                       ? self.expandedActionY
@@ -1775,8 +1814,9 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     technicalDetailsButton.layer.cornerRadius = 6.0;
     technicalDetailsButton.focusRingType = NSFocusRingTypeNone;
     technicalDetailsButton.alignment = NSTextAlignmentLeft;
-    technicalDetailsButton.labelText = @"›  See details";
-    technicalDetailsButton.contentInsetX = 8.0;
+    technicalDetailsButton.labelText = @"See details";
+    technicalDetailsButton.contentInsetX = 22.0;
+    technicalDetailsButton.showsDisclosureChevron = YES;
     technicalDetailsButton.labelFontSize = 12.0;
     technicalDetailsButton.labelWeight = NSFontWeightMedium;
     technicalDetailsButton.normalFill = NSColor.clearColor;
