@@ -1341,7 +1341,7 @@ const FileChangesSummaryCard: React.FC<{
   return (
     <div
       data-streaming-style-part="files-changed-summary"
-      className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"
+      className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"
     >
       <div
         data-streaming-style-part="files-changed-summary-header"

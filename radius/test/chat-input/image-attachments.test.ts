@@ -237,11 +237,12 @@ test('browser-shell recording materialization keeps native files path-backed', a
 })
 
 test('video attachments render their thumbnail with a camera overlay and open a player', async () => {
-  const [attachmentSource, previewCardSource, previewModalSource, chatInputSource, newtabSource, mainAttachmentSource] = await Promise.all([
+  const [attachmentSource, previewCardSource, previewModalSource, chatInputSource, userMessageSource, newtabSource, mainAttachmentSource] = await Promise.all([
     readFile(join(repoRoot, 'radius/src/renderer/features/chat/input/browser-shell-image-attachments.ts'), 'utf8'),
     readFile(join(repoRoot, 'packages/chat-ui/src/components/ImagePreviewCard.tsx'), 'utf8'),
     readFile(join(repoRoot, 'packages/chat-ui/src/components/ImagePreviewModal.tsx'), 'utf8'),
     readFile(join(repoRoot, 'packages/chat-ui/src/composer/ChatInput.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'packages/chat-ui/src/UserMessage/UserMessage.tsx'), 'utf8'),
     readFile(join(repoRoot, 'radius/src/renderer/internal-pages/newtab/NewTab.tsx'), 'utf8'),
     readFile(join(repoRoot, 'radius/src/main/lib/chat/image-attachments.ts'), 'utf8'),
   ])
@@ -255,6 +256,11 @@ test('video attachments render their thumbnail with a camera overlay and open a 
   assert.match(previewModalSource, /<video[\s\S]*src=\{mediaSrc\}[\s\S]*controls/)
   assert.match(chatInputSource, /mediaKind=\{attachmentItem\.kind === 'video' \? 'video' : 'image'\}/)
   assert.match(chatInputSource, /mediaSrc=\{attachmentItem\.mediaUrl\}/)
+  assert.match(userMessageSource, /kind: isVideo \? 'video' as const/)
+  assert.match(userMessageSource, /src: isVideo \? attachment\.thumbnailDataUrl/)
+  assert.match(userMessageSource, /subtitle: isVideo \? 'Video attachment'/)
+  assert.match(userMessageSource, /mediaKind=\{isVideo \? 'video' : 'image'\}/)
+  assert.match(attachmentSource, /metadata\?\.attachments \?\? message\.metadata\?\.imageAttachments/)
   assert.match(newtabSource, /attachment\.dataUrl \?\? attachment\.thumbnailDataUrl/)
   assert.match(mainAttachmentSource, /nativeImage\.createThumbnailFromPath/)
 })

@@ -2033,6 +2033,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
     const summary = container.querySelector<HTMLElement>('[data-streaming-style-part="files-changed-summary"]')
     expect(summary).not.toBeNull()
+    expect(summary?.className).not.toMatch(/\bshadow-/)
     expect(summary?.textContent).toContain('Edited 1 file')
     expect(summary?.querySelector('[aria-label="8"]')).not.toBeNull()
     expect(summary?.querySelector('[aria-label="3"]')).not.toBeNull()

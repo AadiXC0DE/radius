@@ -742,7 +742,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                     ? () => { attachmentFeature.onRemove?.(attachmentItem.id); }
                     : undefined;
                 if (attachmentItem.kind === 'page') {
-                    return (<PageReferenceCard key={attachmentItem.id} title={attachmentItem.title ?? 'Page'} subtitle={attachmentItem.subtitle} icon={attachmentItem.icon} onRemove={removeHandler}/>);
+                    return (<PageReferenceCard key={attachmentItem.id} title={attachmentItem.title ?? 'Page'} subtitle={attachmentItem.subtitle} icon={attachmentItem.icon} elevation="none" onRemove={removeHandler}/>);
                 }
                 if (attachmentItem.kind === 'quote') {
                     return (<QuoteReferenceCard key={attachmentItem.id} text={attachmentItem.title ?? ''} onRemove={removeHandler}/>);

@@ -1270,6 +1270,7 @@ export function ChatInput({
                         title={attachmentItem.title ?? 'Page'}
                         subtitle={attachmentItem.subtitle}
                         icon={attachmentItem.icon}
+                        elevation="none"
                         onRemove={removeHandler}
                       />
                     )

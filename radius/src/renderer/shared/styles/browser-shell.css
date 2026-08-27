@@ -214,6 +214,8 @@
   --chat-browser-status-info-ring: rgba(37, 99, 235, 0.32);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-attachment-card-bg: #f0f1f1;
+  --chat-attachment-icon-bg: #ffffff;
   --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(15, 23, 42, 0.12);
@@ -858,6 +860,8 @@
   --chat-browser-status-info-ring: rgba(96, 165, 250, 0.36);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-attachment-card-bg: #222222;
+  --chat-attachment-icon-bg: #000000;
   --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(0, 0, 0, 0.38);
@@ -986,15 +990,15 @@
   --browser-bookmarks-bar-bg: var(--theme-surface-chrome);
   --browser-bookmarks-bar-border: rgba(213, 204, 255, 0.08);
 
-  --chat-input-send-bg: var(--private-accent);
-  --chat-input-send-trace: color-mix(in srgb, var(--private-accent) 48%, white);
+  --chat-input-send-bg: var(--profile-color, #7DAFEF);
+  --chat-input-send-trace: color-mix(in srgb, var(--chat-input-send-bg) 56%, white);
   --chat-browser-accent: var(--private-accent);
   --chat-browser-accent-strong: var(--private-accent-strong);
   --chat-browser-accent-foreground: #111019;
   --chat-browser-accent-soft: var(--private-accent-soft);
   --chat-browser-accent-border: rgba(185, 167, 255, 0.36);
   --chat-browser-link: #339CFF;
-  --chat-canvas: var(--pane-bg-solid);
+  --chat-canvas: #0F0F0F;
   --chat-canvas-scrim: color-mix(in srgb, var(--pane-bg-solid) 86%, transparent);
   --chat-message-bg: rgba(38, 35, 54, 0.96);
   --chat-message-border: rgba(213, 204, 255, 0.16);
@@ -1003,10 +1007,12 @@
   --chat-inline-bubble-border: var(--theme-border-default);
   --chat-inline-bubble-text: var(--theme-fg-primary);
   --chat-inline-bubble-shadow: 0 14px 34px rgba(0, 0, 0, 0.38);
-  --chat-user-bubble-bg: color-mix(in srgb, var(--private-accent) 18%, var(--chat-canvas));
+  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--chat-canvas));
   --chat-user-bubble-text: var(--theme-fg-primary);
   --chat-surface-elevated: var(--private-panel);
   --chat-surface-muted: rgba(213, 204, 255, 0.08);
+  --chat-attachment-card-bg: #222222;
+  --chat-attachment-icon-bg: #000000;
   --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--private-border);
   --chat-surface-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
@@ -1015,7 +1021,7 @@
   --chat-input-placeholder: var(--theme-fg-disabled);
   --chat-input-border: var(--private-border);
   --chat-input-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
-  --chat-input-send-fg: #111019;
+  --chat-input-send-fg: #ffffff;
   --chat-toolbar-icon-active-bg: var(--private-accent-soft);
   --chat-toolbar-icon-active-fg: #D5CCFF;
   --chat-tab-active-bg: rgba(38, 35, 54, 0.92);

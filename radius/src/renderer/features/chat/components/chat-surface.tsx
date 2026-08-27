@@ -113,7 +113,6 @@ import {
   getBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import {
   buildRadiusCoreProjectGitDiffPageUrl,
@@ -643,11 +642,9 @@ function ShellChatSurfaceControllerHost({
     () => resolveProfileColor(currentProfile),
     [currentProfile],
   )
-  const chatSubmitAccent =
-    profileColor.id === 'graphite' ? GRAPHITE_LOADER_FALLBACK : profileColor.hex
   const chatSurfaceStyle = React.useMemo(
-    () => buildChatSurfaceAccentStyle(chatSubmitAccent),
-    [chatSubmitAccent],
+    () => buildChatSurfaceAccentStyle(profileColor.hex),
+    [profileColor.hex],
   )
   const resolvedSurfaceId = surfaceId ?? (
     activeConversation.browserViewContext
