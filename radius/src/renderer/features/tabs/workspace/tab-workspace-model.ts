@@ -208,6 +208,9 @@ export type WorkspaceNativeCapabilities = {
   activateAdjacentTabSlot?: (
     direction: 'previous' | 'next',
   ) => BrowserShellElectronWebContentsActivateAdjacentTabSlotResult
+  activateTabSlot?: (
+    target: number | 'last',
+  ) => BrowserShellElectronWebContentsActivateTabSlotResult
   splitWithNewTab?: (
     anchorTabId: number,
     url: string,
@@ -261,6 +264,11 @@ export type WorkspaceActivationOutcome = {
 
 export type WorkspaceAdjacentActivationOutcome = {
   nativeResult: BrowserShellElectronWebContentsActivateAdjacentTabSlotResult
+  snapshot: WorkspaceSnapshot
+}
+
+export type WorkspaceTabSlotActivationOutcome = {
+  nativeResult: BrowserShellElectronWebContentsActivateTabSlotResult
   snapshot: WorkspaceSnapshot
 }
 
@@ -1170,6 +1178,36 @@ export class TabWorkspaceModel {
       return { nativeResult, snapshot: before }
     }
     const cause = { source: 'radius' as const, label: 'workspace.activate-adjacent-tab-slot' }
+    this.foldNativeCommit({
+      revision: nativeResult.acceptedRevision,
+      layoutRevision: nativeResult.acceptedLayoutRevision,
+      ids: before.orderedTabIds,
+      statesById: statesByIdAfterActivation(before.statesById, activeTabId),
+      activeTabId,
+      cause,
+    }, {
+      splits: splitsAfterActivation(before.splits, activeTabId, nativeResult.focusedCellId),
+    })
+    return { nativeResult, snapshot: this.pending }
+  }
+
+  /** Activate an indexed Chromium slot while retaining split focus identity. */
+  activateTabSlot(
+    target: number | 'last',
+  ): WorkspaceTabSlotActivationOutcome | null {
+    const activateTabSlot = this.native?.activateTabSlot
+    const before = this.pending
+    if (!activateTabSlot) return null
+    const nativeResult = activateTabSlot(target)
+    const activeTabId = nativeResult.activeTabId
+    if (
+      !nativeResult.success ||
+      activeTabId === null ||
+      !before.orderedTabIds.includes(activeTabId)
+    ) {
+      return { nativeResult, snapshot: before }
+    }
+    const cause = { source: 'radius' as const, label: 'workspace.activate-tab-slot' }
     this.foldNativeCommit({
       revision: nativeResult.acceptedRevision,
       layoutRevision: nativeResult.acceptedLayoutRevision,

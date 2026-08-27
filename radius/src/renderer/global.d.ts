@@ -1426,11 +1426,14 @@ declare global {
     acceptedLayoutRevision: number
   }
 
-  interface BrowserShellElectronWebContentsActivateAdjacentTabSlotResult
+  interface BrowserShellElectronWebContentsActivateTabSlotResult
     extends BrowserShellElectronWebContentsActivateTabResult {
     changed: boolean
     focusedCellId: string | null
   }
+
+  type BrowserShellElectronWebContentsActivateAdjacentTabSlotResult =
+    BrowserShellElectronWebContentsActivateTabSlotResult
 
   interface BrowserShellElectronWebContentsSplitTabWithNewTabResult {
     tab: ElectronWebContents
@@ -1700,6 +1703,9 @@ declare global {
     activateAdjacentTabSlot(
       direction: 'previous' | 'next',
     ): BrowserShellElectronWebContentsActivateAdjacentTabSlotResult
+    activateTabSlot(
+      target: number | 'last',
+    ): BrowserShellElectronWebContentsActivateTabSlotResult
     materializeTab(
       webContentsId: number,
     ): BrowserShellElectronWebContentsMaterializeTabResult

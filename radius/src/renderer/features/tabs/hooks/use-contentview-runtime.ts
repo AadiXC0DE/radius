@@ -119,8 +119,10 @@ import {
 } from '@renderer/features/tabs/lib/tab-slots'
 import {
   TabWorkspaceModel,
+  type WorkspaceAdjacentActivationOutcome,
   type WorkspaceLastTabDisposition,
   type WorkspaceSnapshot,
+  type WorkspaceTabSlotActivationOutcome,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
 import { TabAutomationAdapter } from '@renderer/features/tabs/automation/tab-automation-adapter'
 import {
@@ -7777,23 +7779,25 @@ export function useContentViewRuntime(options: {
     [manager, logTabSelectionDebug, workspaceModel, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, reconcileNativeWindowHandles, activeContentViewRegistry, foldWorkspaceSplits, stageActiveTabCursor],
   )
 
-  const switchToAdjacentTabSlot = React.useCallback((direction: -1 | 1) => {
-    const switchStartedAtMs = window.performance.now()
-    const activationOutcome = workspaceModel.activateAdjacentTabSlot(
-      direction < 0 ? 'previous' : 'next',
-    )
+  const commitTabSlotActivation = React.useCallback((
+    activationOutcome: WorkspaceAdjacentActivationOutcome | WorkspaceTabSlotActivationOutcome | null,
+    switchStartedAtMs: number,
+    benchmarkPrefix: 'switchAdjacentTabSlot' | 'switchIndexedTabSlot',
+    focusReason: ActiveGuestFocusReason,
+    detail: Record<string, unknown>,
+  ) => {
     const activation = activationOutcome?.nativeResult
-    recordBenchmarkDuration('switchAdjacentTabSlot.nativeActivation', switchStartedAtMs, {
+    recordBenchmarkDuration(`${benchmarkPrefix}.nativeActivation`, switchStartedAtMs, {
       activeTabId: activation?.activeTabId ?? null,
       acceptedRevision: activation?.acceptedRevision ?? null,
       changed: activation?.changed === true,
-      direction,
+      ...detail,
       focusedCellId: activation?.focusedCellId ?? null,
       success: activation?.success === true,
     })
     if (!activation?.success || activation.activeTabId === null || !activationOutcome) {
-      console.warn('[browser-shell] failed to activate adjacent native tab slot', {
-        direction,
+      console.warn('[browser-shell] failed to activate native tab slot', {
+        ...detail,
         error: activation?.error,
       })
       return
@@ -7804,8 +7808,8 @@ export function useContentViewRuntime(options: {
       ?? manager.list().find((handle) => handle.id === tabId)
       ?? null
     if (!targetHandle || targetHandle.isDestroyed) {
-      console.warn('[browser-shell] adjacent native tab slot returned an unavailable tab', {
-        direction,
+      console.warn('[browser-shell] native tab slot activation returned an unavailable tab', {
+        ...detail,
         tabId,
       })
       return
@@ -7821,10 +7825,10 @@ export function useContentViewRuntime(options: {
     )
 
     const requestedCellId = activation.focusedCellId
-    const nextLayout = benchmarkTime('switchAdjacentTabSlot.foldWorkspaceSplits.reducer', () => {
+    const nextLayout = benchmarkTime(`${benchmarkPrefix}.foldWorkspaceSplits.reducer`, () => {
       return activationOutcome.snapshot.splits
     }, {
-      direction,
+      ...detail,
       focusedCellId: requestedCellId,
       tabId,
       tabCount: manager.list().length,
@@ -7855,17 +7859,43 @@ export function useContentViewRuntime(options: {
     })
     scheduleActiveTabNavigationHistoryRefresh(targetHandle, tabId)
     scheduleActiveContentViewFocus({
-      reason: 'adjacent-slot-switch',
+      reason: focusReason,
       targetTabId: tabId,
       targetUrl: targetHandle.url,
     })
-    recordBenchmarkDuration('switchAdjacentTabSlot.total', switchStartedAtMs, {
-      direction,
+    recordBenchmarkDuration(`${benchmarkPrefix}.total`, switchStartedAtMs, {
+      ...detail,
       focusedCellId: nextLayout.focusedCellId,
       tabId,
       tabCount: manager.list().length,
     })
-  }, [workspaceModel, manager, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits])
+  }, [manager, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits])
+
+  const switchToAdjacentTabSlot = React.useCallback((direction: -1 | 1) => {
+    const switchStartedAtMs = window.performance.now()
+    const activationOutcome = workspaceModel.activateAdjacentTabSlot(
+      direction < 0 ? 'previous' : 'next',
+    )
+    commitTabSlotActivation(
+      activationOutcome,
+      switchStartedAtMs,
+      'switchAdjacentTabSlot',
+      'adjacent-slot-switch',
+      { direction },
+    )
+  }, [commitTabSlotActivation, workspaceModel])
+
+  const switchToTabSlot = React.useCallback((target: number | 'last') => {
+    const switchStartedAtMs = window.performance.now()
+    const activationOutcome = workspaceModel.activateTabSlot(target)
+    commitTabSlotActivation(
+      activationOutcome,
+      switchStartedAtMs,
+      'switchIndexedTabSlot',
+      'indexed-slot-switch',
+      { target },
+    )
+  }, [commitTabSlotActivation, workspaceModel])
 
   const recentlyClosedTabRequestForHandle = React.useCallback(
     (wc: WebContentsHandle, tabIndex: number): BrowserShellRecentlyClosedTabRecordRequest => {
@@ -9540,6 +9570,8 @@ export function useContentViewRuntime(options: {
     },
     activateAdjacentTabSlot: (direction) =>
       getWebContentsNamespace().activateAdjacentTabSlot(direction),
+    activateTabSlot: (target) =>
+      getWebContentsNamespace().activateTabSlot(target),
     splitWithNewTab: (anchorTabId, url, options) => {
       const anchor = manager.list().find((handle) => handle.id === anchorTabId) ?? null
       if (!anchor || anchor.isDestroyed) {
@@ -11129,6 +11161,7 @@ export function useContentViewRuntime(options: {
     duplicateTab,
     switchTab,
     switchToAdjacentTabSlot,
+    switchToTabSlot,
     focusActiveTabSurface,
     closeTab,
     closeActiveTab,
@@ -11275,6 +11308,7 @@ export function useContentViewRuntime(options: {
     subscribeContentViewChange,
     switchTab,
     switchToAdjacentTabSlot,
+    switchToTabSlot,
     renderedTabGroups,
     renderedTabGroupSections,
     tabSlotViewList,

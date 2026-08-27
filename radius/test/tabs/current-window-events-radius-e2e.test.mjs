@@ -1368,6 +1368,13 @@ function adjacentSlotShortcutSmokeScript() {
     const burst = await bridge.runShortcut('tabs.next', 4)
     const afterBurst = ns.getCurrentWindowSnapshot()
     const burstActive = burst.find((tab) => tab.active)?.tabId ?? null
+
+    const numberedFirst = await bridge.runShortcut('tabs.select-1')
+    const afterNumberedFirst = ns.getCurrentWindowSnapshot()
+    const numberedSecond = await bridge.runShortcut('tabs.select-2')
+    const numberedLast = await bridge.runShortcut('tabs.select-9')
+    const numberedUnavailable = await bridge.runShortcut('tabs.select-8')
+    const afterNumberedUnavailable = ns.getCurrentWindowSnapshot()
     const diagnostics = bridge.diagnostics()
     const nativeActivationDurations = diagnostics.events
       .filter((event) => event.name === 'switchAdjacentTabSlot.nativeActivation')
@@ -1375,6 +1382,10 @@ function adjacentSlotShortcutSmokeScript() {
       .filter((duration) => typeof duration === 'number')
     const totalDurations = diagnostics.events
       .filter((event) => event.name === 'switchAdjacentTabSlot.total')
+      .map((event) => event.durationMs)
+      .filter((duration) => typeof duration === 'number')
+    const indexedNativeActivationDurations = diagnostics.events
+      .filter((event) => event.name === 'switchIndexedTabSlot.nativeActivation')
       .map((event) => event.durationMs)
       .filter((duration) => typeof duration === 'number')
 
@@ -1390,7 +1401,15 @@ function adjacentSlotShortcutSmokeScript() {
       burstActive,
       burstNativeActive: afterBurst.activeTabId,
       burstFocusedCellId: afterBurst.layout.focusedCellId,
+      numberedFirstActive: numberedFirst.find((tab) => tab.active)?.tabId ?? null,
+      numberedFirstNativeActive: afterNumberedFirst.activeTabId,
+      numberedFirstFocusedCellId: afterNumberedFirst.layout.focusedCellId,
+      numberedSecondActive: numberedSecond.find((tab) => tab.active)?.tabId ?? null,
+      numberedLastActive: numberedLast.find((tab) => tab.active)?.tabId ?? null,
+      numberedUnavailableActive: numberedUnavailable.find((tab) => tab.active)?.tabId ?? null,
+      numberedUnavailableNativeActive: afterNumberedUnavailable.activeTabId,
       nativeActivationDurations,
+      indexedNativeActivationDurations,
       totalDurations,
       validation: afterBurst.validation,
       parity: ns.getCurrentWindowNativeTabModelParity(),
@@ -2312,7 +2331,7 @@ if (process.platform !== 'darwin') {
     }
   })
 
-  test('Radius Cmd+Shift+[/] traverses native slots and restores split focus during bursts', { timeout: 300_000 }, async () => {
+  test('Radius adjacent and Cmd+number shortcuts use native slots and restore split focus', { timeout: 300_000 }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'radius-adjacent-slot-shortcuts-e2e-'))
     await seedAuthenticatedRadiusProfile(userDataDir, 'adjacent_slot_shortcuts')
@@ -2343,9 +2362,18 @@ if (process.platform !== 'darwin') {
       assert.equal(result.previousFocusedCellId, result.secondCellId)
       assert.equal(result.burstActive, result.thirdId)
       assert.equal(result.burstNativeActive, result.thirdId)
+      assert.equal(result.numberedFirstActive, result.secondId)
+      assert.equal(result.numberedFirstNativeActive, result.secondId)
+      assert.equal(result.numberedFirstFocusedCellId, result.secondCellId)
+      assert.equal(result.numberedSecondActive, result.thirdId)
+      assert.equal(result.numberedLastActive, result.fourthId)
+      assert.equal(result.numberedUnavailableActive, result.fourthId)
+      assert.equal(result.numberedUnavailableNativeActive, result.fourthId)
       assert.equal(result.nativeActivationDurations.length, 5)
+      assert.equal(result.indexedNativeActivationDurations.length, 4)
       assert.equal(result.totalDurations.length, 5)
       assert.equal(result.nativeActivationDurations.every(Number.isFinite), true)
+      assert.equal(result.indexedNativeActivationDurations.every(Number.isFinite), true)
       assert.equal(result.totalDurations.every(Number.isFinite), true)
       assert.equal(result.validation.valid, true)
       assert.equal(result.parity.valid, true)

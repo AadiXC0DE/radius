@@ -268,6 +268,11 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
     'CommandOrControl+Shift+-',
   ])
   assert.equal(getDefaultShortcutAccelerator('page.zoom-reset', 'darwin'), 'CommandOrControl+0')
+  assert.equal(getDefaultShortcutAccelerator('tabs.select-1', 'darwin'), 'Command+1')
+  assert.equal(getDefaultShortcutAccelerator('tabs.select-8', 'darwin'), 'Command+8')
+  assert.equal(getDefaultShortcutAccelerator('tabs.select-9', 'darwin'), 'Command+9')
+  assert.equal(getDefaultShortcutAccelerator('tabs.select-1', 'linux'), null)
+  assert.equal(getDefaultShortcutAccelerator('tabs.select-1', 'win32'), null)
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'darwin'), null)
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'win32'), 'CommandOrControl+Shift+W')
   assert.equal(isShortcutRemappable(getShortcut('tabs.new')!), true)
