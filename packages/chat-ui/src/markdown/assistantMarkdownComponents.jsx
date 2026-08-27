@@ -3,6 +3,7 @@ import { Check, Copy } from 'lucide-react';
 import { CodeBlock } from './CodeBlock';
 import { FileTreeView, isFileTreeContent } from '../agent-items/FileTreeView';
 import { getSetiIconData } from '../agent-items/setiFileIcon';
+import { copyTextToClipboard } from '../helpers/copyTextToClipboard';
 import { parseCodeReferenceLanguage } from '../helpers/markdownHelpers';
 import { capOutputForDisplay } from '../tools/output-cap';
 // Large fenced code blocks in assistant messages (whole-file dumps, generated
@@ -95,9 +96,9 @@ function useBlockCopy(text) {
     const copyTimeoutRef = React.useRef(null);
     const copy = React.useCallback((event) => {
         event.stopPropagation();
-        if (typeof navigator === 'undefined' || !navigator.clipboard)
-            return;
-        void navigator.clipboard.writeText(text).then(() => {
+        void copyTextToClipboard(text).then((didCopy) => {
+            if (!didCopy)
+                return;
             setCopied(true);
             if (copyTimeoutRef.current) {
                 clearTimeout(copyTimeoutRef.current);
