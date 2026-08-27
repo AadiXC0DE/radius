@@ -674,6 +674,12 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // current editor exists and the caret is visible immediately even
   // when the field's stringValue is empty.
   [field selectText:nil];
+  [self primeInitialHighlightIfNeeded];
+  // Selecting a real menu item can move first-responder ownership back into
+  // NSMenu's tracking view. Restore the field editor after priming so the
+  // first result remains highlighted while typing starts immediately.
+  [menuWindow makeFirstResponder:field];
+  [field selectText:nil];
   // Move the selection to the end so we have a true insertion point
   // (selectText: selects all, which paints a selection range instead
   // of a blinking caret).
@@ -683,7 +689,6 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     [editor setSelectedRange:NSMakeRange(length, 0)];
   }
   [self installCaretBlinkKeepAlive];
-  [self primeInitialHighlightIfNeeded];
 }
 
 - (void)primeInitialHighlightIfNeeded {

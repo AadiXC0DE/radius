@@ -19,6 +19,7 @@ test('Cmd+Shift+A tab search keeps its search field while split-with-tab stays c
   assert.match(nativeSource, /fieldFrame\.size\.width = MAX\(0, availableWidth - kHorizontalInset \* 2\);/)
   assert.match(nativeSource, /NSWindow\* menuWindow = field\.window;[\s\S]*\[self\.headerView resizeSearchFieldToMenuWindow\];[\s\S]*\[menuWindow makeFirstResponder:field\];/)
   assert.match(nativeSource, /\[self primeInitialHighlightIfNeeded\];/)
+  assert.match(nativeSource, /\[self primeInitialHighlightIfNeeded\];[\s\S]*\[menuWindow makeFirstResponder:field\];[\s\S]*\[field selectText:nil\];/)
   assert.match(nativeSource, /if \(self\.didPrimeInitialHighlight\) return;/)
   assert.match(nativeSource, /objc_getAssociatedObject\(\s*menu\.highlightedItem, kTabSearchMenuPayloadKey\)/)
   assert.match(nativeSource, /NSSelectorFromString\(@"highlightItem:"\)/)
