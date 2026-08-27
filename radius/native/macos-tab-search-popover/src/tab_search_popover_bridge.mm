@@ -803,6 +803,33 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   }
 }
 
+- (BOOL)control:(NSControl*)control
+        textView:(NSTextView*)textView
+    doCommandBySelector:(SEL)commandSelector {
+  if (control != self.headerView.searchField) return NO;
+
+  // NSMenu's tracking loop can route Return and arrow keys directly through
+  // the field editor without passing them through our local event monitor.
+  // Own those editing commands here as well so Return always activates the
+  // highlighted tab and Up/Down never transfer focus away from search.
+  if (commandSelector == @selector(insertNewline:) ||
+      commandSelector == @selector(insertNewlineIgnoringFieldEditor:) ||
+      commandSelector == @selector(insertLineBreak:)) {
+    [self activateSelectedTab];
+    return YES;
+  }
+  if (commandSelector == @selector(moveDown:)) {
+    [self moveTabSelectionByDelta:1];
+    [self keepSearchFieldActive];
+    return YES;
+  }
+  if (commandSelector == @selector(moveUp:)) {
+    [self moveTabSelectionByDelta:-1];
+    [self keepSearchFieldActive];
+    return YES;
+  }
+  return NO;
+}
 
 - (void)controlTextDidChange:(NSNotification*)notification {
   NSString* query = [self.headerView.searchField.stringValue
@@ -1405,7 +1432,11 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     switch (event.keyCode) {
       case 36:  // Return
       case 76:  // Enter
-        return [strongHeader.helper activateSelectedTab] ? nil : event;
+        // Always swallow Return. If the selection disappeared between the
+        // key-down and activation, the correct behavior is a no-op — never
+        // NSSearchField's default action, which selects the search text.
+        [strongHeader.helper activateSelectedTab];
+        return nil;
       case 125:  // ArrowDown
         [strongHeader.helper moveTabSelectionByDelta:1];
         [strongHeader.helper keepSearchFieldActive];
