@@ -26,6 +26,7 @@ import {
 import type {
   BrowserShellChatCapabilities,
 } from '@shared/chat/capabilities'
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import {
   PI_RUNTIME_PROVIDER_ID,
   type BrowserShellPermissionMode,
@@ -33,10 +34,12 @@ import {
 } from '@shared/chat/contracts'
 import {
   CODEX_BRIDGE_PROVIDER_ID,
+  normalizeCodexBridgeModelDisplayLabel,
   normalizeCodexBridgeRuntimeModelAlias,
 } from '@shared/codex/codex-bridge-runtime'
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import {
+  claudeCodeCanonicalModelIdFromRuntimeModel,
   CLAUDE_CODE_PROVIDER_ID,
 } from '@shared/claude-code/claude-code-runtime'
 import { createClaudeCodeModelCatalog } from '@shared/claude-code/claude-code-model-catalog'
@@ -51,16 +54,25 @@ import {
   type AgentHarnessRuntimeCatalogsByProvider,
   type AgentHarnessRuntimeProviderRuntimeCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
+import { applyAgentHarnessModelPresentationPolicy } from '@shared/agent-runtime/harness-model-presentation-policy'
 import { debugHarnessSelection } from '../debug/harness-selection-debug-log'
 
 export type RuntimeProviderModel = {
   id: string
+  runtimeModelId?: string
+  canonicalModelId?: string
+  resolvedModelId?: string
+  providerModelId?: string
+  alias?: boolean
   label: string
   description?: string
   thinking?: boolean
   supportedThinkingLevels?: readonly string[]
   supportsPrioritySpeed?: boolean
   rank?: string
+  providerDefault?: boolean
+  available?: boolean
+  hidden?: boolean
   provider?: string
   credentialSource?: string
   disabled?: boolean
@@ -72,6 +84,8 @@ export type RuntimeProviderModelGroup = {
   credentialSource?: string
   label: string
   shortLabel: string
+  defaultModelId?: string
+  presentationPolicy?: AgentHarnessRuntimeProviderRuntimeCatalog['presentationPolicy']
   options: RuntimeProviderModel[]
 }
 
@@ -111,9 +125,9 @@ const PI_RUNTIME_PROVIDER_DATA: RuntimeProviderDataEntry = {
 export const DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CLAUDE_CODE_PROVIDER_ID
 
 const DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS: AgentHarnessRuntimeCatalogsByProvider = {
-  [CLAUDE_CODE_PROVIDER_ID]: createClaudeCodeModelCatalog(),
-  [CODEX_BRIDGE_PROVIDER_ID]: createCodexBridgeModelCatalog(),
-  [CURSOR_AGENT_PROVIDER_ID]: createCursorAgentModelCatalog(),
+  [CLAUDE_CODE_PROVIDER_ID]: applyAgentHarnessModelPresentationPolicy(createClaudeCodeModelCatalog()),
+  [CODEX_BRIDGE_PROVIDER_ID]: applyAgentHarnessModelPresentationPolicy(createCodexBridgeModelCatalog()),
+  [CURSOR_AGENT_PROVIDER_ID]: applyAgentHarnessModelPresentationPolicy(createCursorAgentModelCatalog()),
 }
 
 let agentHarnessRuntimeCatalogs: AgentHarnessRuntimeCatalogsByProvider =
@@ -180,6 +194,10 @@ function visibleRuntimeCatalogEntries(): AgentHarnessRuntimeProviderRuntimeCatal
     .filter((catalog) => catalog.provider !== PI_RUNTIME_PROVIDER_ID && catalog.models.length > 0)
 }
 
+function isSelectableRuntimeModel(model: AgentHarnessRuntimeProviderRuntimeCatalog['models'][number]): boolean {
+  return model.hidden !== true && model.available !== false
+}
+
 export function runtimeCatalogForProvider(
   provider?: BrowserShellRuntimeProvider | null,
 ): AgentHarnessRuntimeProviderRuntimeCatalog | undefined {
@@ -198,10 +216,33 @@ function modelCatalogForRuntimeModel(
   const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
   if (!normalizedModel) return undefined
   const exact = runtimeCatalogEntries()
-    .find((catalog) => catalog.models.some((option) => option.id === normalizedModel))
+    .find((catalog) => catalog.models.some((option) => (
+      option.id === normalizedModel && isSelectableRuntimeModel(option)
+    )))
   if (exact) return exact
   const provider = providerForRuntimeModel(normalizedModel)
   return provider ? modelCatalogForProvider(provider) : undefined
+}
+
+function selectableModelOptionForProvider(
+  provider: BrowserShellRuntimeProvider,
+  model?: string | null,
+): AgentHarnessRuntimeProviderRuntimeCatalog['models'][number] | undefined {
+  const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
+  const catalog = modelCatalogForProvider(provider)
+  if (!catalog || !normalizedModel) return undefined
+
+  const exact = catalog.models.find((option) => (
+    option.id === normalizedModel && isSelectableRuntimeModel(option)
+  ))
+  if (exact) return exact
+
+  if (provider !== CLAUDE_CODE_PROVIDER_ID) return undefined
+  const canonicalModelId = claudeCodeCanonicalModelIdFromRuntimeModel(normalizedModel)
+  if (!canonicalModelId) return undefined
+  return catalog.models.find((option) => (
+    option.canonicalModelId === canonicalModelId && isSelectableRuntimeModel(option)
+  ))
 }
 
 function unavailableHarnessRuntimeModel(model?: string | null): boolean {
@@ -214,16 +255,18 @@ function modelOptionForRuntimeModel(model: string | null | undefined): RuntimePr
   const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
   const catalog = modelCatalogForRuntimeModel(normalizedModel)
   if (!catalog || !normalizedModel) return undefined
-  return catalog.models.find((option) => option.id === normalizedModel)
+  return selectableModelOptionForProvider(catalog.provider, normalizedModel)
 }
 
 function modelsFromCatalog(provider: BrowserShellRuntimeProvider): RuntimeProviderModel[] | null {
   const catalog = modelCatalogForProvider(provider)
   if (!catalog) return null
-  return catalog.models.map((model) => ({
-    ...model,
-    provider,
-  }))
+  return catalog.models
+    .filter((model) => model.hidden !== true && model.available !== false)
+    .map((model) => ({
+      ...model,
+      provider,
+    }))
 }
 
 export function isRuntimeProvider(value: string): value is BrowserShellRuntimeProvider {
@@ -257,9 +300,7 @@ export function isRuntimeModelForProvider(
   model?: string | null,
 ): boolean {
   if (provider === PI_RUNTIME_PROVIDER_ID) return isPiCodexRuntimeModel(model)
-  const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
-  const catalog = modelCatalogForProvider(provider)
-  return Boolean(normalizedModel && catalog?.models.some((option) => option.id === normalizedModel))
+  return Boolean(selectableModelOptionForProvider(provider, model))
 }
 
 export function runtimeModelForProvider(
@@ -271,9 +312,7 @@ export function runtimeModelForProvider(
     return runtimeModelForDefaultPiInferenceProvider(model, defaultInferenceProvider)
   }
   const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
-  const candidate = normalizedModel && isRuntimeModelForProvider(provider, normalizedModel)
-    ? normalizedModel
-    : undefined
+  const candidate = selectableModelOptionForProvider(provider, normalizedModel)?.id
   return candidate ?? modelCatalogForProvider(provider)?.defaultModel ?? normalizedModel ?? defaultModelForProvider(provider)
 }
 
@@ -284,9 +323,9 @@ export function credentialSourceForRuntimeModel(
   const catalog = modelCatalogForProvider(provider)
   if (!catalog) return undefined
   const runtimeModel = runtimeModelForProvider(provider, model ?? catalog.defaultModel)
-  return catalog.models.find((option) => option.id === runtimeModel)?.credentialSource
-    ?? catalog.models.find((option) => option.id === catalog.defaultModel)?.credentialSource
-    ?? catalog.models[0]?.credentialSource
+  return catalog.models.find((option) => option.id === runtimeModel && isSelectableRuntimeModel(option))?.credentialSource
+    ?? catalog.models.find((option) => option.id === catalog.defaultModel && isSelectableRuntimeModel(option))?.credentialSource
+    ?? catalog.models.find(isSelectableRuntimeModel)?.credentialSource
 }
 
 export function capabilitiesForRuntimeProvider(
@@ -308,6 +347,53 @@ export function modelsForProvider(provider: BrowserShellRuntimeProvider): Runtim
 }
 
 /**
+ * Align the renderer's bootstrap catalog with the resolved label carried by a
+ * new-tab presentation seed. Internal chat pages do not have synchronous
+ * access to the host's discovered catalog, so without this overlay React's
+ * first render briefly falls back to the bundled label before the host
+ * snapshot arrives.
+ */
+export function applyRuntimeProviderPresentationSeed(
+  seed: NewtabPresentationSeed | null | undefined,
+): void {
+  if (!seed || seed.runtime.selection.provider === PI_RUNTIME_PROVIDER_ID) return
+  const provider = seed.runtime.selection.provider
+  const catalog = modelCatalogForProvider(provider)
+  const modelId = normalizeCodexBridgeRuntimeModelAlias(seed.runtime.selection.model)
+  const rawModelLabel = seed.runtime.modelLabel.trim()
+  const modelLabel = provider === CODEX_BRIDGE_PROVIDER_ID
+    ? normalizeCodexBridgeModelDisplayLabel(rawModelLabel)
+    : rawModelLabel
+  if (!catalog || !modelId || !modelLabel) return
+
+  const existingIndex = catalog.models.findIndex((model) => model.id === modelId)
+  const existingModel = existingIndex >= 0 ? catalog.models[existingIndex] : null
+  if (existingModel?.label === modelLabel) return
+
+  const seededModel = existingModel
+    ? { ...existingModel, label: modelLabel }
+    : {
+        id: modelId,
+        runtimeModelId: modelId.slice(modelId.indexOf('/') + 1),
+        label: modelLabel,
+        credentialSource: seed.runtime.selection.credentialSource,
+        available: true,
+      }
+  const models = [...catalog.models]
+  if (existingIndex >= 0) models[existingIndex] = seededModel
+  else models.push(seededModel)
+
+  agentHarnessRuntimeCatalogs = {
+    ...agentHarnessRuntimeCatalogs,
+    [provider]: {
+      ...catalog,
+      models,
+    },
+  }
+  notifyRuntimeProviderCatalogsChanged()
+}
+
+/**
  * The registered runtime provider whose current catalog contains the given
  * model, or null. Catalog membership (not id-prefix) so selections pointing at
  * models removed from the catalog fall back instead of being trusted.
@@ -316,8 +402,14 @@ export function enabledProviderForModel(model?: string | null): BrowserShellRunt
   const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
   if (!normalizedModel) return null
   const catalog = runtimeCatalogEntries()
-    .find((entry) => entry.models.some((option) => option.id === normalizedModel && !option.disabled))
-  return catalog?.provider ?? null
+    .find((entry) => entry.models.some((option) => (
+      option.id === normalizedModel && !option.disabled && isSelectableRuntimeModel(option)
+    )))
+  if (catalog) return catalog.provider
+  const provider = providerForRuntimeModel(normalizedModel)
+  return provider && selectableModelOptionForProvider(provider, normalizedModel)
+    ? provider
+    : null
 }
 
 export function modelsForPiInferenceProvider(provider: PiInferenceProviderId): RuntimeProviderModel[] {
@@ -374,6 +466,8 @@ export function runtimeModelGroupsForModel(
       provider: catalog.provider,
       label: catalog.label,
       shortLabel: catalog.shortLabel,
+      defaultModelId: catalog.defaultModel,
+      presentationPolicy: catalog.presentationPolicy,
       options: modelsForProvider(catalog.provider),
     }))
     .filter((group) => group.options.length > 0)
@@ -395,7 +489,13 @@ export function applyRuntimeProviderModelsFromSettingsPreferences(
   applyPiRuntimeModelOverridesFromSettingsPreferences(preferences)
   agentHarnessRuntimeCatalogs = {
     ...DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS,
-    ...agentHarnessRuntimeCatalogsFromSettingsPreferences(preferences),
+    ...Object.fromEntries(
+      Object.entries(agentHarnessRuntimeCatalogsFromSettingsPreferences(preferences))
+        .map(([provider, catalog]) => [
+          provider,
+          catalog ? applyAgentHarnessModelPresentationPolicy(catalog) : catalog,
+        ]),
+    ),
   }
   debugHarnessSelection('renderer:runtime-catalog-applied', {
     providerCount: Object.keys(agentHarnessRuntimeCatalogs).length,

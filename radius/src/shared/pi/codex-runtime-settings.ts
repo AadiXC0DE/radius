@@ -1,7 +1,7 @@
 export const PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL = 'xhigh'
 export const PI_CODEX_DEFAULT_SPEED = 'standard'
 
-export type PiCodexIntelligenceLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type PiCodexIntelligenceLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
 export type PiCodexSpeed = 'standard' | 'fast'
 
 export type PiCodexIntelligenceOption = {
@@ -37,12 +37,13 @@ export const PI_CODEX_SPEED_OPTIONS: readonly PiCodexSpeedOption[] = [
   },
 ] as const
 
-// `max` is a harness-specific level (currently Claude Opus 5), not a generic
-// Pi/Codex menu option. Keep it parseable in the shared runtime contract while
-// individual model catalogs decide whether to advertise it.
+// `max` and `ultra` are harness-specific levels, not generic Pi/Codex menu
+// options. Keep them parseable in the shared runtime contract while individual
+// model catalogs decide whether to advertise them.
 const PI_CODEX_INTELLIGENCE_LEVEL_IDS = new Set<PiCodexIntelligenceLevel>([
   ...PI_CODEX_INTELLIGENCE_OPTIONS.map((option) => option.id),
   'max',
+  'ultra',
 ])
 const PI_CODEX_SPEED_IDS = new Set(PI_CODEX_SPEED_OPTIONS.map((option) => option.id))
 
@@ -77,5 +78,6 @@ export function labelForPiCodexIntelligenceLevel(
 ): string {
   const parsed = parsePiCodexIntelligenceLevel(level)
   if (parsed === 'max') return 'Max'
+  if (parsed === 'ultra') return 'Ultra'
   return PI_CODEX_INTELLIGENCE_OPTIONS.find((option) => option.id === parsed)?.label ?? 'Extra High'
 }

@@ -156,6 +156,7 @@ export function createCursorAgentModelCatalog(
     harnessId: 'cursor',
     label: 'Cursor',
     shortLabel: 'Cursor',
+    credentialSource: CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
     brand: 'cursor',
     defaultModel: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
     chatModes: ['agent', 'plan'],

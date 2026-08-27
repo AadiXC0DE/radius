@@ -8,11 +8,94 @@ static const void* kChatMenuActionLabelKey = &kChatMenuActionLabelKey;
 static const void* kChatSecondaryPayloadKey = &kChatSecondaryPayloadKey;
 static const void* kChatSecondaryActionLabelKey = &kChatSecondaryActionLabelKey;
 static const void* kChatApiKeyFieldKey = &kChatApiKeyFieldKey;
+static const void* kChatApiKeySaveButtonKey = &kChatApiKeySaveButtonKey;
+static const void* kChatApiKeyRemoveButtonKey = &kChatApiKeyRemoveButtonKey;
+static const void* kChatApiKeySiblingButtonKey = &kChatApiKeySiblingButtonKey;
+static const void* kChatApiKeySaveSpinnerKey = &kChatApiKeySaveSpinnerKey;
+static const void* kChatApiKeyConfiguredMaskKey = &kChatApiKeyConfiguredMaskKey;
+static const void* kChatApiKeyRemovePayloadKey = &kChatApiKeyRemovePayloadKey;
+static const void* kChatAdvancedSetupHelpTitleKey = &kChatAdvancedSetupHelpTitleKey;
+static const void* kChatAdvancedSetupHelpTextKey = &kChatAdvancedSetupHelpTextKey;
+static const void* kChatAdvancedSetupHelpDocsURLKey = &kChatAdvancedSetupHelpDocsURLKey;
 static const void* kChatSetupLaneAgentIdKey = &kChatSetupLaneAgentIdKey;
 static const void* kChatSetupLaneRuntimeProviderKey = &kChatSetupLaneRuntimeProviderKey;
 static const void* kChatSetupLaneIdsKey = &kChatSetupLaneIdsKey;
 static NSString* const kChatProviderTableColumnIdentifier = @"provider";
 static NSString* const kChatProviderCellIdentifier = @"ChatProviderCell";
+static NSString* const kChatConfiguredApiKeyMaskValue = @"radius-configured-api-key-mask";
+static const CGFloat kChatApiKeyActionButtonGap = 0.0;
+
+static void ConfigureChatApiKeyField(NSSecureTextField* field, NSString* placeholder, BOOL hasConfiguredApiKey) {
+  field.placeholderString = placeholder;
+  field.font = [NSFont systemFontOfSize:13];
+  field.controlSize = NSControlSizeRegular;
+  field.bezelStyle = NSTextFieldRoundedBezel;
+  field.drawsBackground = YES;
+
+  // API keys routinely exceed the visible width. Keep the secure editor on
+  // one horizontally scrolling line so AppKit follows the insertion point
+  // instead of clipping the masked glyphs at the field edge.
+  field.cell.usesSingleLineMode = YES;
+  field.cell.wraps = NO;
+  field.cell.scrollable = YES;
+  field.cell.lineBreakMode = NSLineBreakByClipping;
+
+  if (hasConfiguredApiKey) {
+    // This is deliberately synthetic content, not the saved credential. Using
+    // secure-field content instead of placeholder text gives configured keys
+    // the normal dark masked appearance without loading the key into the UI.
+    field.stringValue = kChatConfiguredApiKeyMaskValue;
+    field.toolTip = @"An API key is configured. Enter a new key to replace it.";
+    objc_setAssociatedObject(field, kChatApiKeyConfiguredMaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+
+static NSString* ChatApiKeyReplacementAfterEditingConfiguredMask(NSString* value) {
+  NSString* mask = kChatConfiguredApiKeyMaskValue;
+  NSUInteger maskLength = mask.length;
+  NSUInteger valueLength = value.length;
+  NSUInteger prefixLength = 0;
+  while (prefixLength < maskLength && prefixLength < valueLength && [mask characterAtIndex:prefixLength] == [value characterAtIndex:prefixLength]) {
+    prefixLength++;
+  }
+
+  NSUInteger suffixLength = 0;
+  while (suffixLength < maskLength - prefixLength && suffixLength < valueLength - prefixLength && [mask characterAtIndex:maskLength - suffixLength - 1] == [value characterAtIndex:valueLength - suffixLength - 1]) {
+    suffixLength++;
+  }
+
+  return [value substringWithRange:NSMakeRange(prefixLength, valueLength - prefixLength - suffixLength)];
+}
+
+static void AttachChatApiKeyActionSpinner(NSButton* button) {
+  if (!button) return;
+  NSRect spinnerFrame = NSMakeRect(
+    floor((NSWidth(button.bounds) - 16.0) / 2.0), floor((NSHeight(button.bounds) - 16.0) / 2.0), 16.0, 16.0);
+  NSProgressIndicator* spinner = [[NSProgressIndicator alloc] initWithFrame:spinnerFrame];
+  spinner.style = NSProgressIndicatorStyleSpinning;
+  spinner.controlSize = NSControlSizeSmall;
+  spinner.indeterminate = YES;
+  spinner.displayedWhenStopped = NO;
+  spinner.hidden = YES;
+  spinner.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  [button addSubview:spinner];
+
+  objc_setAssociatedObject(button, kChatApiKeySaveSpinnerKey, spinner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void AttachChatApiKeyActionControls(NSSecureTextField* field, NSButton* saveButton, NSButton* removeButton) {
+  AttachChatApiKeyActionSpinner(saveButton);
+  AttachChatApiKeyActionSpinner(removeButton);
+
+  objc_setAssociatedObject(field, kChatApiKeySaveButtonKey, saveButton, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(field, kChatApiKeyRemoveButtonKey, removeButton, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(saveButton, kChatApiKeyFieldKey, field, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(saveButton, kChatApiKeySiblingButtonKey, removeButton, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (removeButton) {
+    objc_setAssociatedObject(removeButton, kChatApiKeyFieldKey, field, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(removeButton, kChatApiKeySiblingButtonKey, saveButton, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
 
 static NSString* ChatProviderSetupStatus(NSDictionary* agent) {
   NSString* setupStatus = NativeString(DictionaryValue(agent, @"setupStatus"), @"");
@@ -26,6 +109,11 @@ static NSString* ChatProviderSetupStatus(NSDictionary* agent) {
 
 static BOOL ChatProviderIsConfigured(NSDictionary* agent) {
   return [ChatProviderSetupStatus(agent) isEqualToString:@"configured"];
+}
+
+static BOOL ChatProviderHasConfiguredApiKey(NSDictionary* lane) {
+  NSString* credentialType = NativeString(DictionaryValue(lane, @"credentialType"), @"");
+  return [credentialType isEqualToString:@"api-key"] && ChatProviderIsConfigured(lane);
 }
 
 static BOOL ChatProviderIsConfiguring(NSDictionary* agent) {
@@ -791,13 +879,16 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     NSString* buttonLabel = NativeString(DictionaryValue(lane, @"buttonLabel"), @"");
     NSString* buttonAccessoryLabel = NativeString(DictionaryValue(lane, @"buttonAccessoryLabel"), @"");
     NSString* apiKeyPlaceholder = NativeString(DictionaryValue(lane, @"apiKeyPlaceholder"), @"API key");
+    BOOL hasConfiguredApiKey = ChatProviderHasConfiguredApiKey(lane);
     NSString* apiKeySaveButtonLabel = NativeString(DictionaryValue(lane, @"apiKeySaveButtonLabel"), @"Save");
     NSArray* detailRows = NativeArray(DictionaryValue(lane, @"detailRows")) ?: @[];
     NSDictionary* actionPayload = ActionPayloadForRow(lane);
     NSDictionary* buttonAccessoryPayload = NativeDictionary(DictionaryValue(lane, @"buttonAccessoryActionPayload"));
     NSDictionary* apiKeySavePayload = NativeDictionary(DictionaryValue(lane, @"apiKeySaveActionPayload"));
+    NSDictionary* apiKeyRemovePayload = NativeDictionary(DictionaryValue(lane, @"disconnectActionPayload"));
     id apiKeyEditableValue = DictionaryValue(lane, @"apiKeyEditable");
     BOOL apiKeyEditable = [apiKeyEditableValue respondsToSelector:@selector(boolValue)] && [apiKeyEditableValue boolValue] && apiKeySavePayload != nil;
+    BOOL showsApiKeyRemoveButton = hasConfiguredApiKey && apiKeyRemovePayload != nil;
     id buttonEnabledValue = DictionaryValue(lane, @"buttonEnabled");
     BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
     NSString* buttonStyle = NativeString(DictionaryValue(lane, @"buttonStyle"), @"secondary");
@@ -886,24 +977,40 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
         NativeString(DictionaryValue(apiKeySavePayload, @"harnessId"), @""),
         NativeString(DictionaryValue(apiKeySavePayload, @"setupLaneId"), @""));
       CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
-      CGFloat fieldWidth = MAX(80.0, innerWidth - saveButtonWidth - 10.0);
+      CGFloat removeButtonWidth = ChatProviderActionButtonWidth(@"Remove");
+      CGFloat buttonGroupWidth = saveButtonWidth + (showsApiKeyRemoveButton ? removeButtonWidth + kChatApiKeyActionButtonGap : 0.0);
+      CGFloat fieldWidth = MAX(80.0, innerWidth - buttonGroupWidth - 10.0);
       NSSecureTextField* apiKeyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(innerX, 98.0, fieldWidth, 28.0)];
-      apiKeyField.placeholderString = apiKeyPlaceholder;
-      apiKeyField.font = [NSFont systemFontOfSize:13];
-      apiKeyField.controlSize = NSControlSizeRegular;
-      apiKeyField.bezelStyle = NSTextFieldRoundedBezel;
-      apiKeyField.drawsBackground = YES;
+      ConfigureChatApiKeyField(apiKeyField, apiKeyPlaceholder, hasConfiguredApiKey);
+      apiKeyField.delegate = self;
       apiKeyField.target = self;
       apiKeyField.action = @selector(saveChatApiKeyFromTextField:);
       objc_setAssociatedObject(apiKeyField, kActionPayloadKey, apiKeySavePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(apiKeyField, kChatApiKeyRemovePayloadKey, apiKeyRemovePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       [card addSubview:apiKeyField];
 
+      CGFloat actionButtonX = innerX + fieldWidth + 10.0;
+      NSButton* removeButton = nil;
+      if (showsApiKeyRemoveButton) {
+        removeButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+        removeButton.frame = NSMakeRect(actionButtonX, 97.0, removeButtonWidth, 30.0);
+        [self applyChatButtonStyle:@"secondary" title:@"Remove" enabled:YES toButton:removeButton];
+        removeButton.action = @selector(removeChatApiKeyFromButton:);
+        if (@available(macOS 11.0, *)) {
+          removeButton.contentTintColor = [NSColor systemRedColor];
+          SettingsApplyButtonTitleColor(removeButton, [NSColor systemRedColor]);
+        }
+        objc_setAssociatedObject(removeButton, kActionPayloadKey, apiKeyRemovePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [card addSubview:removeButton];
+        actionButtonX += removeButtonWidth + kChatApiKeyActionButtonGap;
+      }
+
       NSButton* saveButton = [NSButton buttonWithTitle:@"" target:self action:nil];
-      saveButton.frame = NSMakeRect(innerX + fieldWidth + 10.0, 97.0, saveButtonWidth, 30.0);
+      saveButton.frame = NSMakeRect(actionButtonX, 97.0, saveButtonWidth, 30.0);
       [self applyChatButtonStyle:@"secondary" title:apiKeySaveButtonLabel enabled:YES toButton:saveButton];
       saveButton.action = @selector(saveChatApiKeyFromButton:);
       objc_setAssociatedObject(saveButton, kActionPayloadKey, apiKeySavePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      objc_setAssociatedObject(saveButton, kChatApiKeyFieldKey, apiKeyField, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      AttachChatApiKeyActionControls(apiKeyField, saveButton, removeButton);
       [card addSubview:saveButton];
     } else if (hasPrimaryButton && !showsPrimaryButtonBelowCard) {
       NSButton* button = [NSButton buttonWithTitle:@"" target:self action:nil];
@@ -923,8 +1030,8 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
       if (hasAccessoryButton) {
         NSButton* accessoryButton = [NSButton buttonWithTitle:@"" target:self action:nil];
         accessoryButton.frame = stacksButtons
-          ? NSMakeRect(innerX, actionY + 36.0, innerWidth, 28.0)
-          : NSMakeRect(buttonX + buttonWidth + 8.0, actionY, accessoryWidth, 28.0);
+                                  ? NSMakeRect(innerX, actionY + 36.0, innerWidth, 28.0)
+                                  : NSMakeRect(buttonX + buttonWidth + 8.0, actionY, accessoryWidth, 28.0);
         [self applyChatButtonStyle:@"secondary" title:buttonAccessoryLabel enabled:YES toButton:accessoryButton];
         objc_setAssociatedObject(accessoryButton, kActionPayloadKey, buttonAccessoryPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [card addSubview:accessoryButton];
@@ -945,23 +1052,41 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
       CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
       NSRect apiKeyFieldFrame = NSInsetRect(NSMakeRect(0.0, fieldY, width, 28.0), 3.0, 0.0);
       NSSecureTextField* apiKeyField = [[NSSecureTextField alloc] initWithFrame:apiKeyFieldFrame];
-      apiKeyField.placeholderString = apiKeyPlaceholder;
-      apiKeyField.font = [NSFont systemFontOfSize:13];
-      apiKeyField.controlSize = NSControlSizeRegular;
-      apiKeyField.bezelStyle = NSTextFieldRoundedBezel;
-      apiKeyField.drawsBackground = YES;
+      ConfigureChatApiKeyField(apiKeyField, apiKeyPlaceholder, hasConfiguredApiKey);
+      apiKeyField.delegate = self;
       apiKeyField.target = self;
       apiKeyField.action = @selector(saveChatApiKeyFromTextField:);
       objc_setAssociatedObject(apiKeyField, kActionPayloadKey, apiKeySavePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(apiKeyField, kChatApiKeyRemovePayloadKey, apiKeyRemovePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       [document addSubview:apiKeyField];
 
       CGFloat saveButtonY = fieldY + 36.0;
+      CGFloat removeButtonWidth = ChatProviderActionButtonWidth(@"Remove");
+      CGFloat saveButtonX = MAX(0.0, width - saveButtonWidth);
+      NSButton* removeButton = nil;
+      if (showsApiKeyRemoveButton) {
+        removeButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+        removeButton.frame = NSMakeRect(
+          MAX(0.0, saveButtonX - removeButtonWidth - kChatApiKeyActionButtonGap),
+          saveButtonY,
+          removeButtonWidth,
+          30.0);
+        [self applyChatButtonStyle:@"secondary" title:@"Remove" enabled:YES toButton:removeButton];
+        removeButton.action = @selector(removeChatApiKeyFromButton:);
+        if (@available(macOS 11.0, *)) {
+          removeButton.contentTintColor = [NSColor systemRedColor];
+          SettingsApplyButtonTitleColor(removeButton, [NSColor systemRedColor]);
+        }
+        objc_setAssociatedObject(removeButton, kActionPayloadKey, apiKeyRemovePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [document addSubview:removeButton];
+      }
+
       NSButton* saveButton = [NSButton buttonWithTitle:@"" target:self action:nil];
-      saveButton.frame = NSMakeRect(MAX(0.0, width - saveButtonWidth), saveButtonY, saveButtonWidth, 30.0);
+      saveButton.frame = NSMakeRect(saveButtonX, saveButtonY, saveButtonWidth, 30.0);
       [self applyChatButtonStyle:@"secondary" title:apiKeySaveButtonLabel enabled:YES toButton:saveButton];
       saveButton.action = @selector(saveChatApiKeyFromButton:);
       objc_setAssociatedObject(saveButton, kActionPayloadKey, apiKeySavePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      objc_setAssociatedObject(saveButton, kChatApiKeyFieldKey, apiKeyField, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      AttachChatApiKeyActionControls(apiKeyField, saveButton, removeButton);
       [document addSubview:saveButton];
       y = saveButtonY + 30.0;
     }
@@ -994,14 +1119,37 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   if (![self chatAdvancedSetupHasAction:advancedSetup]) return y;
 
   NSString* buttonLabel = NativeString(DictionaryValue(advancedSetup, @"buttonLabel"), @"");
+  NSString* label = NativeString(DictionaryValue(advancedSetup, @"label"), @"Advanced setup");
+  NSString* description = NativeString(DictionaryValue(advancedSetup, @"description"), @"");
+  NSString* docsURL = NativeString(DictionaryValue(advancedSetup, @"docsUrl"), @"");
   NSDictionary* actionPayload = ActionPayloadForRow(advancedSetup);
   CGFloat buttonWidth = ChatProviderActionButtonWidth(buttonLabel);
+  CGFloat buttonX = MAX(0.0, width - buttonWidth);
 
   NSButton* button = [NSButton buttonWithTitle:@"" target:self action:nil];
-  button.frame = NSMakeRect(MAX(0.0, width - buttonWidth), y, buttonWidth, 28.0);
+  button.frame = NSMakeRect(buttonX, y, buttonWidth, 28.0);
   [self applyChatButtonStyle:@"secondary" title:buttonLabel enabled:YES toButton:button];
   objc_setAssociatedObject(button, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [document addSubview:button];
+
+  if (description.length > 0) {
+    const CGFloat helpButtonSize = 24.0;
+    const CGFloat helpButtonGap = 4.0;
+    NSButton* helpButton = [NSButton buttonWithTitle:@"" target:self action:@selector(showChatAdvancedSetupHelp:)];
+    helpButton.frame = NSMakeRect(
+      MAX(0.0, buttonX - helpButtonSize - helpButtonGap), y + 2.0, helpButtonSize, helpButtonSize);
+    helpButton.bordered = NO;
+    helpButton.imagePosition = NSImageOnly;
+    helpButton.image = [NSImage imageWithSystemSymbolName:@"questionmark.circle" accessibilityDescription:@"About authentication settings"];
+    helpButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13.0 weight:NSFontWeightRegular];
+    helpButton.contentTintColor = [NSColor secondaryLabelColor];
+    helpButton.toolTip = @"About CLI authentication and configuration overrides";
+    helpButton.accessibilityLabel = @"About CLI authentication and configuration overrides";
+    objc_setAssociatedObject(helpButton, kChatAdvancedSetupHelpTitleKey, label, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    objc_setAssociatedObject(helpButton, kChatAdvancedSetupHelpTextKey, description, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    objc_setAssociatedObject(helpButton, kChatAdvancedSetupHelpDocsURLKey, docsURL, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [document addSubview:helpButton];
+  }
   return y + 34.0;
 }
 

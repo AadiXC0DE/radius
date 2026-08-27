@@ -182,7 +182,7 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /<div\s+ref=\{inputFrameRef\}\s+data-chat-input-frame=""\s+className=\{inputFrameClassName\}\s+style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/s,
+    /<div\s+ref=\{inputFrameRef\}\s+data-chat-input-frame=""\s+className=\{inputFrameClassName\}\s+style=\{inputFrameStyle\}/s,
     'fullscreen input frame should keep the data hook and move above the bottom dock',
   )
   assert.match(
@@ -299,7 +299,7 @@ test('chat surface fullscreen bottom dock bumps input and transcript instead of 
   )
   assert.match(
     source,
-    /style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/,
+    /const inputFrameStyle:[\s\S]*?isFullscreen[\s\S]*?bottom: activeBottomDockHeight,[\s\S]*?transition: bottomDockResizing \? 'none' : undefined/,
     'composer frame should move up by the terminal dock height',
   )
   assert.match(
@@ -402,7 +402,7 @@ test('project diff drawer is a shared browser-cell right dock', async () => {
   )
   assert.match(
     splitCellSource,
-    /const tabExtras = tabExtrasById\[leaf\.tabId\][\s\S]*projectPath=\{attachedProjectPath\}/,
+    /const tabExtras = React\.useSyncExternalStore\([\s\S]*browserShellTabExtrasStore\.getExtras\(leaf\.tabId\)[\s\S]*projectPath=\{attachedProjectPath\}/,
     'diff dock project context should come from the attached tab extras',
   )
   assert.match(
@@ -589,7 +589,7 @@ test('fullscreen chat branch shortcut copies the branch and bumps the toast', as
   )
   assert.match(
     branchSource,
-    /window\.browserShell\.projectGit\.status\(\{ projectPath \}\)/,
+    /projectGitClient\.status\(\{ projectPath \}\)/,
     'copy branch should refresh status when the current branch has not loaded yet',
   )
   assert.match(

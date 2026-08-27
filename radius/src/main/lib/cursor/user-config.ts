@@ -1,7 +1,7 @@
 import type { SDKModel } from '@cursor/sdk'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -36,20 +36,6 @@ export interface CursorApiKeyResolution {
   credentialSource: BrowserShellAgentCredentialSource
 }
 
-type CursorAuthRecord = {
-  apiKey: string
-}
-
-function isCursorAuthRecord(value: unknown): value is CursorAuthRecord {
-  return Boolean(
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    typeof (value as CursorAuthRecord).apiKey === 'string' &&
-    (value as CursorAuthRecord).apiKey.trim().length > 0,
-  )
-}
-
 function cursorAuthFilePath(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env.RADIUS_CURSOR_AGENT_AUTH_FILE?.trim()
   if (explicit) return explicit
@@ -57,35 +43,6 @@ function cursorAuthFilePath(env: NodeJS.ProcessEnv = process.env): string {
     || env.BROWSER_SHELL_USER_DATA_DIR?.trim()
     || join(homedir(), '.radius')
   return join(userDataPath, 'cursor-agent-auth.json')
-}
-
-async function readCursorAuthRecord(env: NodeJS.ProcessEnv = process.env): Promise<CursorAuthRecord | null> {
-  const filePath = cursorAuthFilePath(env)
-  let raw: string
-  try {
-    raw = await fs.readFile(filePath, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
-    throw error
-  }
-
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    return isCursorAuthRecord(parsed) ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-async function writeCursorAuthRecord(record: CursorAuthRecord, env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  const filePath = cursorAuthFilePath(env)
-  await fs.mkdir(dirname(filePath), { recursive: true })
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  await fs.writeFile(tempPath, `${JSON.stringify(record, null, 2)}\n`, {
-    mode: 0o600,
-  })
-  await fs.rename(tempPath, filePath)
-  await fs.chmod(filePath, 0o600).catch(() => {})
 }
 
 async function clearCursorAuthRecord(env: NodeJS.ProcessEnv = process.env): Promise<void> {
@@ -103,19 +60,19 @@ function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv): string | null {
 
 function cursorAuthDescription(source: BrowserShellAgentCredentialSource): string {
   if (source === 'environment') return 'Cursor Agent will read CURSOR_API_KEY from the environment.'
-  if (source === 'auth-file') return 'Cursor Agent will use the API key saved in its local auth file.'
+  if (source === 'secure-store') return 'Cursor Agent will use the API key encrypted by Radius.'
   return 'Save a Cursor API key to use the Cursor Agent harness.'
 }
 
 export async function resolveCursorApiKey(
+  secretValues: Record<string, string> = {},
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CursorApiKeyResolution | null> {
-  const stored = await readCursorAuthRecord(env)
-  const storedApiKey = stored?.apiKey.trim()
+  const storedApiKey = secretValues.apiKey?.trim()
   if (storedApiKey) {
     return {
       apiKey: storedApiKey,
-      credentialSource: 'auth-file',
+      credentialSource: 'secure-store',
     }
   }
   const envApiKey = nonEmptyEnv('CURSOR_API_KEY', env)
@@ -127,7 +84,7 @@ export async function resolveCursorApiKey(
     : null
 }
 
-export async function saveUserCursorApiKey(apiKey: string): Promise<void> {
+export async function validateUserCursorApiKey(apiKey: string): Promise<void> {
   const trimmedApiKey = apiKey.trim()
   if (!trimmedApiKey) {
     throw new Error('Paste a Cursor API key to continue.')
@@ -135,7 +92,6 @@ export async function saveUserCursorApiKey(apiKey: string): Promise<void> {
 
   const { Cursor } = await import('@cursor/sdk')
   await Cursor.me({ apiKey: trimmedApiKey })
-  await writeCursorAuthRecord({ apiKey: trimmedApiKey })
 }
 
 export async function clearUserCursorApiKey(): Promise<void> {
@@ -143,9 +99,10 @@ export async function clearUserCursorApiKey(): Promise<void> {
 }
 
 export async function getUserCursorConfigStatus(
+  secretValues: Record<string, string> = {},
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CursorUserConfigStatus> {
-  const resolved = await resolveCursorApiKey(env)
+  const resolved = await resolveCursorApiKey(secretValues, env)
   const credentialType: BrowserShellAgentCredentialType = resolved ? 'api-key' : 'none'
   const credentialSource: BrowserShellAgentCredentialSource = resolved?.credentialSource ?? 'none'
   return {
@@ -186,6 +143,7 @@ export async function fetchCursorAgentModelCatalog(
     harnessId: 'cursor',
     label: 'Cursor',
     shortLabel: 'Cursor',
+    credentialSource: CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
     defaultModel,
     chatModes: ['agent', 'plan'],
     composerControls: CURSOR_AGENT_COMPOSER_CONTROLS,

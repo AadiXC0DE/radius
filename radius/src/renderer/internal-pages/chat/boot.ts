@@ -22,9 +22,11 @@ import '@renderer/shared/styles/browser-shell.css'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import {
   cacheNewtabPresentationSeed,
+  clearStagedNewtabPresentationSeed,
   readCachedNewtabPresentationSeed,
   readStagedNewtabPresentationSeed,
   readNewtabPresentationSeedFromUrl,
+  selectNewtabPresentationSeed,
   stripNewtabPresentationSeedFromUrl,
   type NewtabPresentationSeed,
 } from '@shared/internal-pages/newtab-presentation-seed'
@@ -89,9 +91,16 @@ const stagedPresentationSeed = readStagedNewtabPresentationSeed(
   presentationSeedStorage,
   { profileId: urlPresentationSeed?.profile.id },
 )
-const presentationSeed = stagedPresentationSeed
-  ?? urlPresentationSeed
-  ?? readCachedNewtabPresentationSeed(presentationSeedStorage)
+const cachedPresentationSeed = readCachedNewtabPresentationSeed(presentationSeedStorage)
+const selectedPresentationSeed = selectNewtabPresentationSeed({
+  urlSeed: urlPresentationSeed,
+  stagedSeed: stagedPresentationSeed,
+  cachedSeed: cachedPresentationSeed,
+})
+const presentationSeed = selectedPresentationSeed.seed
+if (stagedPresentationSeed && selectedPresentationSeed.source === 'url') {
+  clearStagedNewtabPresentationSeed(presentationSeedStorage, stagedPresentationSeed.generation)
+}
 if (presentationSeed) {
   cacheNewtabPresentationSeed(presentationSeedStorage, presentationSeed)
 }

@@ -9,6 +9,7 @@ import {
   readCachedNewtabPresentationSeed,
   readNewtabPresentationSeedFromUrl,
   readStagedNewtabPresentationSeed,
+  selectNewtabPresentationSeed,
   stageNewtabPresentationSeed,
   stripNewtabPresentationSeedFromUrl,
   withNewtabPresentationSeed,
@@ -17,7 +18,10 @@ import {
 function makeSeed(options: {
   profileId?: string
   colorHex?: string
+  provider?: 'claude-code' | 'codex-bridge'
   model?: string
+  modelLabel?: string
+  intelligenceLevel?: 'low' | 'high'
   permissionMode?: 'ask' | 'auto-approve' | 'bypass'
 } = {}) {
   return createNewtabPresentationSeed({
@@ -29,15 +33,15 @@ function makeSeed(options: {
     },
     runtime: {
       selection: {
-        provider: 'claude-code',
+        provider: options.provider ?? 'claude-code',
         model: options.model ?? 'claude-code/opus',
-        intelligenceLevel: 'high',
+        intelligenceLevel: options.intelligenceLevel ?? 'high',
         speed: 'standard',
         agentExecutionMode: 'project',
         permissionMode: options.permissionMode ?? 'ask',
         chatMode: 'agent',
       },
-      modelLabel: 'Opus',
+      modelLabel: options.modelLabel ?? 'Opus',
       intelligenceLabel: 'High',
       intelligenceBars: 3,
       showIntelligence: true,
@@ -129,6 +133,48 @@ test('staged seeds expire and cannot cross profiles', () => {
   assert.equal(
     readStagedNewtabPresentationSeed(storage, { nowMs: 7_000 }),
     null,
+  )
+})
+
+test('a staged seed wins when it carries a newer runtime selection than the URL', () => {
+  const urlSeed = makeSeed({ model: 'claude-code/opus', modelLabel: 'Opus 5' })
+  const stagedSeed = makeSeed({ model: 'claude-code/sonnet', modelLabel: 'Sonnet 5' })
+
+  assert.deepEqual(
+    selectNewtabPresentationSeed({ urlSeed, stagedSeed }),
+    { seed: stagedSeed, source: 'staged' },
+  )
+})
+
+test('the URL seed wins when staged runtime identity matches but presentation metadata is stale', () => {
+  const urlSeed = makeSeed({
+    provider: 'codex-bridge',
+    model: 'codex-bridge/gpt-5.6-sol',
+    modelLabel: 'GPT-5.6 Sol (Azure)',
+  })
+  const stagedSeed = makeSeed({
+    provider: 'codex-bridge',
+    model: 'codex-bridge/gpt-5.6-sol',
+    modelLabel: 'GPT-5.6 Sol',
+  })
+
+  assert.deepEqual(
+    selectNewtabPresentationSeed({ urlSeed, stagedSeed }),
+    { seed: urlSeed, source: 'url' },
+  )
+})
+
+test('staged and cached seeds remain fallbacks when no URL seed is available', () => {
+  const stagedSeed = makeSeed({ model: 'claude-code/sonnet', modelLabel: 'Sonnet 5' })
+  const cachedSeed = makeSeed({ model: 'claude-code/opus', modelLabel: 'Opus 5' })
+
+  assert.deepEqual(
+    selectNewtabPresentationSeed({ stagedSeed, cachedSeed }),
+    { seed: stagedSeed, source: 'staged' },
+  )
+  assert.deepEqual(
+    selectNewtabPresentationSeed({ cachedSeed }),
+    { seed: cachedSeed, source: 'cache' },
   )
 })
 

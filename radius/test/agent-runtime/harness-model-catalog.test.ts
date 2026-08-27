@@ -13,11 +13,18 @@ import {
   parseAgentHarnessSettingsConfigSources,
 } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
 import {
+  AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
+  agentHarnessModelCatalogCacheKey,
+  agentHarnessModelCatalogCacheScope,
   normalizeAgentHarnessRuntimeCatalogs,
 } from '../../src/shared/agent-runtime/harness-model-catalog.ts'
 import {
+  agentHarnessModelPresentationPolicy,
+  applyAgentHarnessModelPresentationPolicy,
+} from '../../src/shared/agent-runtime/harness-model-presentation-policy.ts'
+import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
-  CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
   clampCodexBridgeIntelligenceLevelForRuntimeModel,
@@ -50,31 +57,32 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.equal(catalog?.provider, CODEX_BRIDGE_PROVIDER_ID)
   assert.equal(catalog?.defaultModel, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
   assert.deepEqual(catalog?.composerControls, { intelligence: true, speed: true })
-  assert.ok(catalog?.models.some((model) => model.id === CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID))
-  assert.ok(catalog?.models.some((model) => model.id === 'codex-bridge/gpt-5.5'))
-  assert.ok(catalog?.models.some((model) => (
-    model.id === 'codex-bridge/gpt-5.6-sol' && model.label === 'GPT-5.6 Sol'
-  )))
-  assert.equal(catalog?.models.some((model) => model.id === 'codex-bridge/gpt-5.6-radius'), false)
-  assert.deepEqual(
-    catalog?.models
-      .filter((model) => model.rank === 'Default' || model.rank === 'Featured')
-      .map((model) => [model.label, model.rank]),
-    [
-      ['GPT-5.6 Sol', 'Default'],
-      ['GPT-5.6 Terra', 'Featured'],
-      ['GPT-5.6 Luna', 'Featured'],
-    ],
-  )
-  assert.equal(catalog?.models.find((model) => model.label === 'GPT-5.5')?.rank, undefined)
-  assert.equal(catalog?.models.find((model) => model.label === 'GPT-5.4')?.rank, undefined)
-  assert.ok(catalog?.models
-    .filter((model) => model.id.startsWith('codex-bridge/gpt-5.6-'))
-    .every((model) => model.supportsPrioritySpeed === true))
-  assert.equal(catalog?.models.some((model) => model.label === 'Codex config'), false)
-  assert.ok(catalog?.models.every((model) => model.credentialSource === CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE))
+  assert.deepEqual(catalog?.models.map((model) => model.id), [
+    'codex-bridge/gpt-5.6-sol',
+    'codex-bridge/gpt-5.6-terra',
+    'codex-bridge/gpt-5.6-luna',
+    'codex-bridge/gpt-5.5',
+    'codex-bridge/gpt-5.4',
+    'codex-bridge/gpt-5.4-mini',
+    'codex-bridge/gpt-5.3-codex',
+    'codex-bridge/gpt-5.2',
+  ])
+  assert.equal(catalog?.models[0]?.rank, 'Default')
+  assert.equal(catalog?.models[0]?.providerDefault, true)
+  assert.equal(catalog?.models.some((model) => model.label === 'Use config.toml model'), false)
+  assert.ok(catalog?.models.every((model) => model.credentialSource === CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE))
   assert.ok(catalog?.models.every((model) => model.supportedThinkingLevels?.includes('off')))
   assert.ok(catalog?.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
+  assert.deepEqual(catalog?.models[0]?.supportedThinkingLevels, ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+  assert.deepEqual(agentHarnessModelPresentationPolicy(CODEX_BRIDGE_PROVIDER_ID), {
+    maxPrimaryModels: 3,
+    primaryCanonicalModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+  })
+  assert.deepEqual(catalog?.models.slice(0, 3).map((model) => model.canonicalModelId), [
+    'gpt-5.6-sol',
+    'gpt-5.6-terra',
+    'gpt-5.6-luna',
+  ])
 })
 
 test('Codex fast mode follows the supported model catalog', () => {
@@ -98,28 +106,47 @@ test('Codex fast mode follows the supported model catalog', () => {
   )
 })
 
-test('Codex harness model catalog follows the active OAuth or API-key setup lane', async () => {
+test('Codex harness model catalog follows the active CLI or API-key setup lane', async () => {
   const { createCodexBridgeModelCatalog } = await import('../../src/shared/codex/codex-bridge-model-catalog.ts')
   const sourceForLane = (lane: string) => createCodexBridgeModelCatalog({
     agentHarnessActiveSetupLanes: { codex: lane },
   }).models[0]?.credentialSource
 
-  assert.equal(sourceForLane('codex-cli'), CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE)
+  assert.equal(sourceForLane('codex-cli'), CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE)
   assert.equal(sourceForLane('codex-api-key'), CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE)
-  assert.equal(sourceForLane('codex-native-config'), CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE)
+  assert.equal(sourceForLane('codex-native-config'), CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE)
+
+  const apiKeyCatalog = createCodexBridgeModelCatalog({
+    agentHarnessActiveSetupLanes: { codex: 'codex-api-key' },
+  })
+  assert.deepEqual(apiKeyCatalog.models.map((model) => model.id), [
+    'codex-bridge/gpt-5.6-sol',
+    'codex-bridge/gpt-5.6-terra',
+    'codex-bridge/gpt-5.6-luna',
+    'codex-bridge/gpt-5.5',
+    'codex-bridge/gpt-5.4',
+    'codex-bridge/gpt-5.4-mini',
+    'codex-bridge/gpt-5.3-codex',
+    'codex-bridge/gpt-5.2',
+  ])
+  assert.ok(apiKeyCatalog.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
 })
 
 test('Codex harness reasoning levels treat minimal as thinking off', () => {
   assert.deepEqual(
     intelligenceOptionsForCodexBridgeRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
       .map((option) => option.id),
-    ['off', 'low', 'medium', 'high', 'xhigh'],
+    ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   )
   assert.equal(codexReasoningEffortFromIntelligenceLevel('off'), null)
   assert.equal(codexReasoningEffortFromIntelligenceLevel('minimal'), null)
   assert.equal(
     clampCodexBridgeIntelligenceLevelForRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'minimal'),
     'off',
+  )
+  assert.equal(
+    clampCodexBridgeIntelligenceLevelForRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'ultra'),
+    'ultra',
   )
 })
 
@@ -139,6 +166,8 @@ test('runtime extension registry exposes provider-keyed model catalogs', () => {
 test('runtime catalog normalization accepts third-party harness providers', () => {
   const catalogs = normalizeAgentHarnessRuntimeCatalogs({
     'acme-harness': {
+      schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
+      cacheFingerprint: 'config-v1',
       provider: 'acme-harness',
       harnessId: 'acme',
       label: 'Acme Harness',
@@ -148,17 +177,28 @@ test('runtime catalog normalization accepts third-party harness providers', () =
       composerControls: { intelligence: false, speed: true },
       capabilities: { images: true, attachments: true },
       permissions: { unsupportedModes: ['ask', 'ask', 'not-a-mode'] },
+      presentationPolicy: {
+        maxPrimaryModels: 1,
+        primaryCanonicalModelIds: ['untrusted-model'],
+      },
+      secretValues: { apiKey: 'catalog-secret' },
       models: [
         {
           id: 'acme-harness/fast',
           label: 'Fast',
+          runtimeModelId: 'fast',
+          canonicalModelId: 'acme-fast',
+          available: true,
           credentialSource: 'acme-api-key',
+          apiKey: 'model-secret',
         },
       ],
     },
   })
 
   assert.equal(catalogs['acme-harness']?.provider, 'acme-harness')
+  assert.equal(catalogs['acme-harness']?.schemaVersion, AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION)
+  assert.equal(catalogs['acme-harness']?.cacheFingerprint, 'config-v1')
   assert.equal(catalogs['acme-harness']?.harnessId, 'acme')
   assert.equal(catalogs['acme-harness']?.shortLabel, 'Acme')
   assert.deepEqual(catalogs['acme-harness']?.chatModes, ['agent', 'plan'])
@@ -167,6 +207,52 @@ test('runtime catalog normalization accepts third-party harness providers', () =
   // can declare unsupported permission modes without host code changes.
   assert.deepEqual(catalogs['acme-harness']?.permissions, { unsupportedModes: ['ask'] })
   assert.equal(catalogs['acme-harness']?.models[0]?.credentialSource, 'acme-api-key')
+  assert.equal(catalogs['acme-harness']?.models[0]?.runtimeModelId, 'fast')
+  assert.equal(catalogs['acme-harness']?.models[0]?.canonicalModelId, 'acme-fast')
+  assert.equal(catalogs['acme-harness']?.models[0]?.available, true)
+  assert.doesNotMatch(JSON.stringify(catalogs), /catalog-secret|model-secret/)
+  assert.equal(
+    applyAgentHarnessModelPresentationPolicy(catalogs['acme-harness']!).presentationPolicy,
+    undefined,
+  )
+})
+
+test('model catalog cache keys are versioned and configuration-specific', () => {
+  assert.equal(agentHarnessModelCatalogCacheScope('codex-bridge', 'codex-config'), 'codex-bridge:codex-config')
+  const first = agentHarnessModelCatalogCacheKey('codex-bridge', 'codex-config', 'config-a')
+  const second = agentHarnessModelCatalogCacheKey('codex-bridge', 'codex-config', 'config-b')
+  assert.match(first, new RegExp(`^v${AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION}:`))
+  assert.notEqual(first, second)
+})
+
+test('Radius reapplies its current presentation policy over cached provider metadata', () => {
+  const catalog = applyAgentHarnessModelPresentationPolicy({
+    provider: CODEX_BRIDGE_PROVIDER_ID,
+    label: 'Codex',
+    shortLabel: 'Codex',
+    defaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+    presentationPolicy: {
+      maxPrimaryModels: 1,
+      primaryCanonicalModelIds: ['stale-model'],
+    },
+    models: [
+      { id: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, label: 'GPT-5.6-Sol' },
+      { id: 'codex-bridge/gpt-5.4', label: 'gpt-5.4' },
+      { id: 'codex-bridge/gpt-5.4-mini', label: 'GPT-5.4-Mini' },
+      { id: 'codex-bridge/gpt-5.3-codex', label: 'gpt-5.3-codex' },
+    ],
+  })
+
+  assert.deepEqual(catalog.presentationPolicy, {
+    maxPrimaryModels: 3,
+    primaryCanonicalModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+  })
+  assert.deepEqual(catalog.models.map((model) => model.label), [
+    'GPT-5.6 Sol',
+    'GPT-5.4',
+    'GPT-5.4 Mini',
+    'GPT-5.3 Codex',
+  ])
 })
 
 test('runtime extension registry exposes runtime catalogs and derives model catalog alias', () => {
@@ -202,12 +288,14 @@ test('runtime extension registry exposes runtime catalogs and derives model cata
 
   assert.equal(runtimeCatalogs['acme-harness']?.label, 'Acme Harness')
   assert.equal(runtimeCatalogs['acme-harness']?.defaultModel, 'acme-harness/fast')
+  assert.equal(runtimeCatalogs['acme-harness']?.presentationPolicy, undefined)
   assert.equal(modelCatalogs['acme-harness']?.defaultModel, 'acme-harness/fast')
 })
 
-test('Codex harness settings config exposes OAuth and API-key setup lanes', () => {
+test('Codex harness settings config exposes CLI and API-key setup lanes', () => {
   const configs = parseAgentHarnessSettingsConfigSources(BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS)
   const codex = configs.find((config) => config.id === 'codex')
+  const claude = configs.find((config) => config.id === 'claude-code')
 
   assert.equal(codex?.runtimeProvider, CODEX_BRIDGE_PROVIDER_ID)
   assert.equal(codex?.label, 'Codex')
@@ -216,12 +304,18 @@ test('Codex harness settings config exposes OAuth and API-key setup lanes', () =
     codex?.setupLanes.map((lane) => lane.id),
     ['codex-cli', 'codex-api-key'],
   )
+  assert.deepEqual(codex?.setupLanes.map((lane) => lane.credentialSource), [
+    'codex-config',
+    'codex-api-key',
+  ])
   assert.equal(codex?.setupLanes[0]?.piProvider, undefined)
-  assert.equal(codex?.setupLanes[0]?.label, 'Codex OAuth')
-  assert.equal(codex?.setupLanes[0]?.description, 'Sign in to Codex with OAuth in an isolated Radius profile')
+  assert.equal(codex?.setupLanes[0]?.label, 'CLI')
+  assert.equal(codex?.setupLanes[0]?.description, 'Use your existing Codex login, config.toml, and provider environment')
+  assert.equal(codex?.setupLanes[0]?.credentialType, 'ambient')
   assert.equal(codex?.setupLanes[0]?.primaryActionId, 'codex.login')
-  assert.equal(codex?.setupLanes[0]?.primaryActionLabel, 'Sign in with OAuth')
-  assert.equal(codex?.setupLanes[1]?.label, 'API key')
+  assert.equal(codex?.setupLanes[0]?.primaryActionLabel, 'Sign in to Codex')
+  assert.equal(codex?.setupLanes[0]?.secondaryActionId, 'codex.openConfig')
+  assert.equal(codex?.setupLanes[1]?.label, 'API Key')
   assert.equal(codex?.setupLanes[1]?.credentialType, 'api-key')
   assert.equal(codex?.setupLanes[1]?.configTarget, undefined)
   assert.deepEqual(codex?.setupLanes[1]?.fields, [{
@@ -231,11 +325,15 @@ test('Codex harness settings config exposes OAuth and API-key setup lanes', () =
     saveButtonLabel: 'Save',
   }])
   assert.equal(codex?.advancedSetup?.file, 'config.toml')
-  assert.equal(codex?.advancedSetup?.actionId, 'codex.openConfig')
+  assert.equal(codex?.advancedSetup?.actionId, 'codex.openActiveConfig')
   assert.equal(codex?.advancedSetup?.actionLabel, 'Open config.toml')
-  assert.equal(codex?.advancedSetup?.label, 'Codex CLI config')
-  assert.ok(codex?.settings.includes('Isolated Radius Codex profiles'))
-  assert.ok(codex?.settings.includes('Optional Codex CLI config'))
+  assert.equal(codex?.advancedSetup?.label, 'Active Codex config')
+  assert.match(codex?.advancedSetup?.description ?? '', /CLI authentication.*config\.toml.*override/)
+  assert.equal(codex?.advancedSetup?.docsUrl, 'https://developers.openai.com/codex/config-reference')
+  assert.match(claude?.advancedSetup?.description ?? '', /CLI authentication.*settings\.json.*override/)
+  assert.equal(claude?.advancedSetup?.docsUrl, 'https://code.claude.com/docs/en/settings')
+  assert.ok(codex?.settings.includes('Existing Codex CLI setup'))
+  assert.ok(codex?.settings.includes('Radius-managed API key'))
   assert.ok(codex?.capabilities.includes('Browser tools'))
 })
 
@@ -257,6 +355,7 @@ advancedSetupLabel = "Acme config"
 advancedSetupFile = "config.json"
 advancedSetupActionId = "acme.openConfig"
 advancedSetupActionLabel = "Open config"
+advancedSetupDocsUrl = "https://docs.acme.test/config"
 models = []
 settings = []
 capabilities = []
@@ -286,6 +385,7 @@ inputSaveButtonLabel = "Save legacy"
 
   assert.equal(config.advancedSetup?.actionId, 'acme.openConfig')
   assert.equal(config.advancedSetup?.actionLabel, 'Open config')
+  assert.equal(config.advancedSetup?.docsUrl, 'https://docs.acme.test/config')
   assert.deepEqual(config.setupLanes[0]?.fields, [
     {
       id: 'apiKey',

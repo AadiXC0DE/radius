@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Brain, Check, ChevronDown, ChevronRight, Star, Zap } from 'lucide-react';
+import * as modelPickerResolver from '@inspector/chat-core/model-picker';
 const MODEL_SELECTOR_DROPDOWN_Z_INDEX = 50;
 const MODEL_SELECTOR_SUBMENU_Z_INDEX = 51;
 const MODEL_SELECTOR_TOOLTIP_Z_INDEX = 52;
@@ -57,16 +58,12 @@ function rectLikeFromElement(element) {
         return null;
     return rect;
 }
-function getPrimaryModelOptions(options) {
-    const ranked = options.filter((option) => option.rank === 'Default' || option.rank === 'Featured');
-    if (ranked.length > 0)
-        return ranked.slice(0, 2);
-    return options.slice(0, 2);
-}
 function flattenModelGroups(groups) {
     const entries = [];
     for (const group of groups) {
         for (const option of group.options) {
+            if (option.hidden === true || option.available === false)
+                continue;
             entries.push({
                 group,
                 option: {
@@ -86,31 +83,16 @@ function buildGroupedModelMenuRows(groups, entries) {
         const groupEntries = entries.filter((entry) => entry.group.id === group.id);
         if (groupEntries.length === 0)
             continue;
-        let defaultEnabledEntry;
-        let defaultEntry;
-        let firstEnabledEntry;
-        for (const entry of groupEntries) {
-            const { option } = entry;
-            if (!option.disabled && !firstEnabledEntry)
-                firstEnabledEntry = entry;
-            if (option.rank === 'Default') {
-                if (!defaultEntry)
-                    defaultEntry = entry;
-                if (!option.disabled && !defaultEnabledEntry)
-                    defaultEnabledEntry = entry;
-            }
-        }
-        const primaryEntry = defaultEnabledEntry ?? defaultEntry ?? firstEnabledEntry ?? groupEntries[0];
-        if (!primaryEntry)
-            continue;
-        const primaryEntryId = primaryEntry.option.id;
-        const primaryEntries = [
-            primaryEntry,
-            ...groupEntries.filter((entry) => {
-                const { id, rank } = entry.option;
-                return id !== primaryEntryId && rank === 'Featured';
-            }),
-        ];
+        const entriesById = new Map(groupEntries.map((entry) => [entry.option.id, entry]));
+        const resolution = modelPickerResolver.resolveModelPicker({
+            models: groupEntries.map((entry) => entry.option),
+            presentationPolicy: group.presentationPolicy,
+            defaultModelId: group.defaultModelId,
+        });
+        const primaryEntries = resolution.primaryModels.flatMap((model) => {
+            const entry = entriesById.get(model.id);
+            return entry ? [entry] : [];
+        });
         for (const entry of primaryEntries) {
             rows.push({
                 kind: 'model',
@@ -119,8 +101,10 @@ function buildGroupedModelMenuRows(groups, entries) {
                 index: rows.length,
             });
         }
-        const primaryEntryIds = new Set(primaryEntries.map((entry) => entry.option.id));
-        const moreEntries = groupEntries.filter((entry) => !primaryEntryIds.has(entry.option.id));
+        const moreEntries = resolution.overflowModels.flatMap((model) => {
+            const entry = entriesById.get(model.id);
+            return entry ? [entry] : [];
+        });
         if (moreEntries.length > 0) {
             rows.push({
                 kind: 'more',
@@ -152,6 +136,11 @@ function ModelSelectorButtonTooltip({ id }) {
       <span className="chat-input-runtime-tooltip-shortcut text-white/60">{MODEL_SELECTOR_SHORTCUT}</span>
     </div>);
 }
+function ModelSelectionIndicator({ selected }) {
+    return (<span aria-hidden="true" data-model-selection-indicator="" className="flex size-3.5 shrink-0 items-center justify-center">
+      {selected ? (<Check className="size-3.5 text-neutral-600 dark:text-neutral-300"/>) : null}
+    </span>);
+}
 function ModelDefaultStar({ label, isDefault, forceVisible, onClick, }) {
     return (<button type="button" aria-label={isDefault ? `${label} is the default model` : `Set ${label} as default model`} aria-pressed={isDefault} tabIndex={isDefault || forceVisible ? 0 : -1} title={isDefault ? 'Default model' : 'Set as default model'} onClick={onClick} className={`flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition hover:bg-black/5 hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-300 dark:text-neutral-500 dark:hover:bg-white/10 dark:hover:text-neutral-300 dark:focus-visible:ring-neutral-600 ${isDefault || forceVisible
             ? 'opacity-100'
@@ -159,7 +148,7 @@ function ModelDefaultStar({ label, isDefault, forceVisible, onClick, }) {
       <Star className={`size-3.5 ${isDefault ? 'fill-current text-neutral-500 dark:text-neutral-400' : ''}`} strokeWidth={1.9}/>
     </button>);
 }
-export function ModelSelector({ value, options, groups, defaultModel, disabled, onChange, onDefaultModelChange, onModelSelected, openDirection = 'up', menuBoundarySelector, onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
+export function ModelSelector({ value, options, groups, presentationPolicy, defaultModel, disabled, onChange, onDefaultModelChange, onModelSelected, openDirection = 'up', menuBoundarySelector, onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
     const [open, setOpen] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
     const [highlightedIndex, setHighlightedIndex] = React.useState(-1);
@@ -205,11 +194,20 @@ export function ModelSelector({ value, options, groups, defaultModel, disabled, 
     const activeGroupedMoreEntry = activeGroupedMoreRow && activeGroupedMoreEntryIndex !== null
         ? activeGroupedMoreRow.entries[activeGroupedMoreEntryIndex] ?? null
         : null;
-    const selectableOptions = useGroupedHarnessMenu ? groupedModelOptions : options;
+    const selectableOptions = useGroupedHarnessMenu
+        ? groupedModelOptions
+        : options.filter((option) => option.hidden !== true && option.available !== false);
     const effectiveDefaultModel = optimisticDefaultModel ?? defaultModel;
+    const flatModelResolution = React.useMemo(() => modelPickerResolver.resolveModelPicker({
+        models: options,
+        presentationPolicy,
+        selectedModelId: value,
+        defaultModelId: defaultModel,
+    }), [defaultModel, options, presentationPolicy, value]);
     const selected = React.useMemo(() => {
-        return selectableOptions.find((option) => option.id === value);
-    }, [selectableOptions, value]);
+        const selectedId = useGroupedHarnessMenu ? value : flatModelResolution.selectedModelId;
+        return selectableOptions.find((option) => option.id === selectedId);
+    }, [flatModelResolution.selectedModelId, selectableOptions, useGroupedHarnessMenu, value]);
     React.useEffect(() => {
         setOptimisticDefaultModel(null);
     }, [defaultModel]);
@@ -218,9 +216,8 @@ export function ModelSelector({ value, options, groups, defaultModel, disabled, 
     const combinedSettingsMenu = Boolean(intelligence || speed) && !useGroupedHarnessMenu;
     const selectedModelSupportsFastMode = selected?.supportsPrioritySpeed === true;
     const fastSpeedEnabled = speed?.value === 'fast' && selectedModelSupportsFastMode;
-    const primaryModelOptions = React.useMemo(() => getPrimaryModelOptions(options), [options]);
-    const primaryModelIds = React.useMemo(() => new Set(primaryModelOptions.map((option) => option.id)), [primaryModelOptions]);
-    const otherModelOptions = React.useMemo(() => options.filter((option) => !primaryModelIds.has(option.id)), [options, primaryModelIds]);
+    const primaryModelOptions = flatModelResolution.primaryModels;
+    const otherModelOptions = flatModelResolution.overflowModels;
     const filteredOptions = React.useMemo(() => {
         if (!searchQuery.trim())
             return selectableOptions;
@@ -872,10 +869,10 @@ export function ModelSelector({ value, options, groups, defaultModel, disabled, 
                                     : `text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === index ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
                                 <button type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-[9px] py-[5px] pl-3 pr-1 text-left disabled:cursor-not-allowed">
                                   <span className="inline-flex min-w-0 items-center gap-2">
-                                    {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
+                                    <ModelSelectionIndicator selected={selectedModel}/>
                                     <span className="truncate">{option.label}</span>
+                                    {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
                                   </span>
-                                  {selectedModel ? (<Check className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
                                 </button>
                                 {showDefaultControl ? (<ModelDefaultStar label={option.label} isDefault={defaultModelSelected} forceVisible={highlightedIndex === index} onClick={(event) => setDefaultModelOption(event, option)}/>) : null}
                               </div>);
@@ -1013,12 +1010,9 @@ export function ModelSelector({ value, options, groups, defaultModel, disabled, 
                                         });
                                     }} className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg py-0 pl-2.5 pr-1 text-left disabled:cursor-not-allowed">
                                       <span className="flex min-w-0 flex-1 items-center gap-2">
-                                        {row.option.icon ? (<span className={`flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400 ${row.option.disabled ? 'opacity-40' : ''}`}>
-                                            {row.option.icon}
-                                          </span>) : null}
+                                        <ModelSelectionIndicator selected={selectedModel}/>
                                         <span className="truncate text-left">{row.option.label}</span>
                                       </span>
-                                      {selectedModel ? (<Check className="size-3.5 text-neutral-600 dark:text-neutral-300"/>) : null}
                                     </button>
                                     {showDefaultControl ? (<ModelDefaultStar label={row.option.label} isDefault={defaultModelSelected} forceVisible={highlightedIndex === row.index} onClick={(event) => setDefaultModelOption(event, row.option, {
                                             provider: row.option.provider ?? group.id,
@@ -1083,12 +1077,9 @@ export function ModelSelector({ value, options, groups, defaultModel, disabled, 
                                     groupId: activeGroupedMoreRow.group.id,
                                 })} className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg py-0 pl-2.5 pr-1 text-left disabled:cursor-not-allowed">
                                   <span className="flex min-w-0 flex-1 items-center gap-2">
-                                    {entry.option.icon ? (<span className={`flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400 ${entry.option.disabled ? 'opacity-40' : ''}`}>
-                                        {entry.option.icon}
-                                      </span>) : null}
+                                    <ModelSelectionIndicator selected={selectedModel}/>
                                     <span className="truncate text-left">{entry.option.label}</span>
                                   </span>
-                                  {selectedModel ? (<Check className="size-3.5 shrink-0 text-neutral-600 dark:text-neutral-300"/>) : null}
                                 </button>
                                 {showDefaultControl ? (<ModelDefaultStar label={entry.option.label} isDefault={defaultModelSelected} forceVisible={activeMoreModel} onClick={(event) => setDefaultModelOption(event, entry.option, {
                                         provider: entry.option.provider ?? activeGroupedMoreRow.group.id,
@@ -1143,10 +1134,10 @@ export function ModelSelector({ value, options, groups, defaultModel, disabled, 
                                 : `text-neutral-700 dark:text-neutral-200 ${highlightedIndex === index ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
                             <button type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded py-[5px] pl-2 pr-1 text-left disabled:cursor-not-allowed">
                               <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <ModelSelectionIndicator selected={selectedModel}/>
                                 <span className="truncate text-left">{option.label}</span>
                                 {option.thinking ? (<Brain className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>) : null}
                               </span>
-                              {selectedModel ? (<Check className="size-3 flex-shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
                             </button>
                             {showDefaultControl ? (<ModelDefaultStar label={option.label} isDefault={defaultModelSelected} forceVisible={highlightedIndex === index} onClick={(event) => setDefaultModelOption(event, option)}/>) : null}
                           </div>);

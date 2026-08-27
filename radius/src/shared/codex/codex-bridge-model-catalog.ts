@@ -3,9 +3,11 @@ import type {
   AgentHarnessRuntimeModelOption,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '../agent-runtime/harness-model-catalog.ts'
+import { AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION } from '../agent-runtime/harness-model-catalog.ts'
 import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
   codexBridgeRuntimeModelId,
@@ -17,11 +19,11 @@ function recordFromUnknown(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function credentialSourceForPreferences(preferences?: Record<string, unknown> | null) {
+export function codexCredentialSourceForPreferences(preferences?: Record<string, unknown> | null) {
   const activeSetupLanes = recordFromUnknown(preferences?.agentHarnessActiveSetupLanes)
   const lane = activeSetupLanes?.codex
   if (lane === 'codex-api-key') return CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE
-  return CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE
+  return CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE
 }
 
 export const CODEX_BRIDGE_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls = {
@@ -29,39 +31,49 @@ export const CODEX_BRIDGE_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls
   speed: true,
 }
 
+function codexModelIdentity(modelId: string) {
+  return {
+    id: codexBridgeRuntimeModelId(modelId),
+    runtimeModelId: modelId,
+    providerModelId: modelId,
+    canonicalModelId: modelId,
+    alias: false,
+    available: true,
+  }
+}
+
 export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
   {
-    id: codexBridgeRuntimeModelId('gpt-5.6-sol'),
+    ...codexModelIdentity('gpt-5.6-sol'),
     label: 'GPT-5.6 Sol',
     description: 'Use GPT-5.6 Sol through the Codex app-server.',
     thinking: true,
-    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     supportsPrioritySpeed: true,
     rank: 'Default',
+    providerDefault: true,
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {
-    id: codexBridgeRuntimeModelId('gpt-5.6-terra'),
+    ...codexModelIdentity('gpt-5.6-terra'),
     label: 'GPT-5.6 Terra',
     description: 'Use GPT-5.6 Terra through the Codex app-server.',
     thinking: true,
-    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     supportsPrioritySpeed: true,
-    rank: 'Featured',
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {
-    id: codexBridgeRuntimeModelId('gpt-5.6-luna'),
+    ...codexModelIdentity('gpt-5.6-luna'),
     label: 'GPT-5.6 Luna',
     description: 'Use GPT-5.6 Luna through the Codex app-server.',
     thinking: true,
-    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
     supportsPrioritySpeed: true,
-    rank: 'Featured',
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {
-    id: codexBridgeRuntimeModelId('gpt-5.5'),
+    ...codexModelIdentity('gpt-5.5'),
     label: 'GPT-5.5',
     description: 'Use GPT-5.5 through the Codex app-server.',
     thinking: true,
@@ -70,7 +82,7 @@ export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOptio
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {
-    id: codexBridgeRuntimeModelId('gpt-5.4'),
+    ...codexModelIdentity('gpt-5.4'),
     label: 'GPT-5.4',
     description: 'Use GPT-5.4 through the Codex app-server.',
     thinking: true,
@@ -79,18 +91,27 @@ export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOptio
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {
-    id: codexBridgeRuntimeModelId('gpt-5.4-mini'),
-    label: 'GPT-5.4 mini',
-    description: 'Use the smaller GPT-5.4 Codex model for this chat.',
+    ...codexModelIdentity('gpt-5.4-mini'),
+    label: 'GPT-5.4 Mini',
+    description: 'Use GPT-5.4 Mini through the Codex app-server.',
     thinking: true,
     supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
     supportsPrioritySpeed: false,
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {
-    id: codexBridgeRuntimeModelId('gpt-5.3-codex-spark'),
-    label: 'GPT-5.3 Codex Spark',
-    description: 'Use the Codex Spark preview model for this chat.',
+    ...codexModelIdentity('gpt-5.3-codex'),
+    label: 'GPT-5.3 Codex',
+    description: 'Use GPT-5.3 Codex through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: false,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
+  {
+    ...codexModelIdentity('gpt-5.2'),
+    label: 'GPT-5.2',
+    description: 'Use GPT-5.2 through the Codex app-server.',
     thinking: true,
     supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
     supportsPrioritySpeed: false,
@@ -101,13 +122,16 @@ export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOptio
 export function createCodexBridgeModelCatalog(
   preferences?: Record<string, unknown> | null,
 ): AgentHarnessRuntimeProviderModelCatalog {
-  const credentialSource = credentialSourceForPreferences(preferences)
+  const credentialSource = codexCredentialSourceForPreferences(preferences)
   return {
+    schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
     provider: CODEX_BRIDGE_PROVIDER_ID,
     harnessId: 'codex',
     label: 'Codex',
     shortLabel: 'Codex',
     brand: 'openai',
+    credentialSource,
+    providerDefaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
     defaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
     chatModes: ['agent', 'plan'],
     composerControls: CODEX_BRIDGE_COMPOSER_CONTROLS,
@@ -118,9 +142,6 @@ export function createCodexBridgeModelCatalog(
       mcp: true,
       skills: true,
     },
-    models: CODEX_BRIDGE_HARNESS_MODELS.map((model) => ({
-      ...model,
-      credentialSource,
-    })),
+    models: CODEX_BRIDGE_HARNESS_MODELS.map((model) => ({ ...model, credentialSource })),
   }
 }

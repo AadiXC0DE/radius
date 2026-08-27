@@ -18,7 +18,11 @@ import { setAppearancePreference } from '@main/features/appearance/appearance-co
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
-import { cacheHarnessModelCatalog, clearCachedHarnessModelCatalog } from './harness-model-catalog-cache'
+import {
+  cacheHarnessModelCatalog,
+  clearCachedHarnessModelCatalog,
+  scheduleHarnessModelCatalogRefresh,
+} from './harness-model-catalog-cache'
 import {
   writeRadiusChatPermissions,
   writeRadiusDeclaredChatDefaults,
@@ -73,6 +77,7 @@ import {
   clearRuntimeManagedAgentSettings,
   ensureAgentHarnessUserExtensionRoot,
   executeRuntimeManagedAgentSettingsAction,
+  getAgentHarnessSetupLane,
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service.ts'
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
@@ -840,8 +845,6 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       console.info('[settings-router:api-key] save-agent-api-key start', {
         agent: action.agent,
         hasApiKey: action.apiKey.trim().length > 0,
-        apiKeyLength: action.apiKey.trim().length,
-        rawLength: action.apiKey.length,
       })
       await savePiProviderApiKey(parsePiInferenceProviderId(action.agent), action.apiKey)
       console.info('[settings-router:api-key] save-agent-api-key complete', {
@@ -854,6 +857,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       cancelHarnessOAuthFlowsForHarness(action.harnessId, action.setupLaneId)
       setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
       scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      scheduleHarnessModelCatalogRefresh()
       return
     }
     case 'submit-harness-settings': {
@@ -868,8 +872,6 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         setupLaneId: action.setupLaneId,
         hasValues: Boolean(action.values),
         hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
-        apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
-        rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
       })
       const result = await submitRuntimeManagedAgentSettings(action.provider, {
         setupLaneId: action.setupLaneId,
@@ -891,7 +893,10 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       await clearRuntimeManagedAgentSettings(action.provider, {
         setupLaneId: action.setupLaneId,
       })
-      clearCachedHarnessModelCatalog(action.provider)
+      clearCachedHarnessModelCatalog(
+        action.provider,
+        getAgentHarnessSetupLane(action.provider, action.setupLaneId)?.lane.credentialSource,
+      )
       emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
       return

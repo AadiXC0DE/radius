@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -30,6 +30,19 @@ export interface ClaudeCodeUserConfigStatus {
   authPath: string
 }
 
+type ClaudeCodeApiKeyValidationClient = {
+  models: {
+    list(
+      params?: { limit?: number },
+      options?: { timeout?: number; maxRetries?: number },
+    ): PromiseLike<unknown>
+  }
+}
+
+export type ClaudeCodeApiKeyValidationDependencies = {
+  createClient?: (apiKey: string) => ClaudeCodeApiKeyValidationClient
+}
+
 const CLAUDE_SETTINGS_TEMPLATE = `${JSON.stringify(
   {
     $schema: 'https://json.schemastore.org/claude-code-settings.json',
@@ -49,15 +62,22 @@ const ISOLATED_CLAUDE_ENV_VARS = [
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_CUSTOM_HEADERS',
+  'ANTHROPIC_VERTEX_PROJECT_ID',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  'AWS_DEFAULT_REGION',
+  'AWS_PROFILE',
+  'AWS_REGION',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'CLOUD_ML_REGION',
   'CLAUDE_CODE_OAUTH_TOKEN',
   'CLAUDE_CODE_USE_BEDROCK',
   'CLAUDE_CODE_USE_FOUNDRY',
   'CLAUDE_CODE_USE_VERTEX',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'GOOGLE_CLOUD_PROJECT',
 ] as const
-
-function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv): boolean {
-  return Boolean(env[name]?.trim())
-}
 
 async function pathExists(path: string): Promise<boolean> {
   try {
@@ -136,29 +156,6 @@ async function readJsonRecord(path: string): Promise<Record<string, unknown>> {
   }
 }
 
-/** Persist an Anthropic API key to the Radius-owned side file (API-key lane). */
-export async function saveUserClaudeCodeApiKey(
-  apiKey: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<string> {
-  const trimmed = apiKey.trim()
-  if (!trimmed) {
-    throw new Error('Paste an API key to continue.')
-  }
-  await ensureUserClaudeCodeHome(env)
-  const authPath = getUserClaudeCodeRadiusAuthPath(env)
-  const existing = await readJsonRecord(authPath)
-  await writeFile(authPath, `${JSON.stringify({ ...existing, ANTHROPIC_API_KEY: trimmed }, null, 2)}\n`, {
-    mode: 0o600,
-  })
-  try {
-    await chmod(authPath, 0o600)
-  } catch {
-    // Permissions are best-effort on non-POSIX filesystems.
-  }
-  return authPath
-}
-
 async function readRadiusApiKey(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   const record = await readJsonRecord(getUserClaudeCodeRadiusAuthPath(env))
   const value = record.ANTHROPIC_API_KEY
@@ -168,6 +165,40 @@ async function readRadiusApiKey(env: NodeJS.ProcessEnv = process.env): Promise<s
 /** Whether the Radius-owned API-key side file holds a key (cheap file read). */
 export async function hasUserClaudeCodeSavedApiKey(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   return (await readRadiusApiKey(env)) !== null
+}
+
+export async function clearUserClaudeCodeLegacyApiKey(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  try {
+    await unlink(getUserClaudeCodeRadiusAuthPath(env))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+  }
+}
+
+export async function validateUserClaudeCodeApiKey(
+  apiKey: string,
+  dependencies: ClaudeCodeApiKeyValidationDependencies = {},
+): Promise<void> {
+  const trimmedApiKey = apiKey.trim()
+  if (!trimmedApiKey) {
+    throw new Error('Paste an Anthropic API key to continue.')
+  }
+
+  const client = dependencies.createClient?.(trimmedApiKey)
+    ?? new (await import('@anthropic-ai/sdk')).default({ apiKey: trimmedApiKey })
+  try {
+    await client.models.list({ limit: 1 }, { timeout: 10_000, maxRetries: 0 })
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error
+      ? (error as { status?: unknown }).status
+      : undefined
+    if (status === 401) {
+      throw new Error('Anthropic rejected this API key. Check the key and try again.')
+    }
+    throw new Error('Could not verify the Anthropic API key. Check your connection and account access, then try again.')
+  }
 }
 
 interface ClaudeCliAuthStatus {
@@ -240,20 +271,20 @@ async function hasNativeOauthCredentialsFile(env: NodeJS.ProcessEnv = process.en
 
 export async function getUserClaudeCodeConfigStatus(
   env: NodeJS.ProcessEnv = process.env,
-  options: { allowApiKey?: boolean; allowOauth?: boolean } = {},
+  options: { allowApiKey?: boolean; allowOauth?: boolean; secretValues?: Record<string, string> } = {},
 ): Promise<ClaudeCodeUserConfigStatus> {
   const homePath = getUserClaudeCodeHome(env)
   const settingsPath = getUserClaudeCodeSettingsPath(env)
   const authPath = getUserClaudeCodeAuthPath(env)
 
-  if (options.allowApiKey !== false && nonEmptyEnv('ANTHROPIC_API_KEY', env)) {
+  if (options.allowApiKey !== false && options.secretValues?.apiKey?.trim()) {
     return {
       connected: true,
-      credentialSource: 'environment',
+      credentialSource: 'secure-store',
       credentialType: 'api-key',
-      description: 'Claude Code will read the API key from the environment and settings from the selected profile.',
+      description: 'Claude Code will use the encrypted Radius API key and settings from the selected profile.',
       providerLabel: 'Anthropic',
-      authLabel: 'Environment',
+      authLabel: 'API key',
       homePath,
       settingsPath,
       authPath,
@@ -339,14 +370,13 @@ export async function buildClaudeCodeEnv(args: {
   activeSetupLaneId?: string
   homeMode?: ClaudeCodeHomeMode
   disableExperimentalBetas?: boolean
+  secretValues?: Record<string, string>
 } = {}): Promise<NodeJS.ProcessEnv> {
   const sourceEnv = await getShellEnhancedProcessEnv(args.env ?? process.env)
   const homeMode = args.homeMode
     ?? (args.activeSetupLaneId === 'claude-api-key'
       ? 'radius-api-key'
-      : args.activeSetupLaneId === 'claude-native-config'
-        ? 'user'
-        : 'radius-oauth')
+      : 'user')
   const scopedEnv = scopeClaudeCodeEnvToHome(homeMode, sourceEnv)
   const env: NodeJS.ProcessEnv = {
     ...scopedEnv,
@@ -360,7 +390,7 @@ export async function buildClaudeCodeEnv(args: {
     return env
   }
   if (homeMode === 'radius-api-key') {
-    const apiKey = await readRadiusApiKey(scopedEnv)
+    const apiKey = args.secretValues?.apiKey?.trim() || await readRadiusApiKey(scopedEnv)
     if (apiKey) env.ANTHROPIC_API_KEY = apiKey
   }
   return env

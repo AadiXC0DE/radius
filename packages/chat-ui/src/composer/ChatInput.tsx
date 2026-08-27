@@ -1113,6 +1113,7 @@ export function ChatInput({
             value={modelValue}
             options={modelFeature.options}
             groups={modelFeature.groups}
+            presentationPolicy={modelFeature.presentationPolicy}
             defaultModel={modelFeature.defaultModel}
             intelligence={
               intelligenceFeature && !groupedModelPicker

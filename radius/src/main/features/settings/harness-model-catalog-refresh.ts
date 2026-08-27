@@ -1,11 +1,16 @@
 import type { RuntimeManagedAgentExtension } from '@main/lib/agent-runtime/extensions/types.ts'
-import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
+import {
+  agentHarnessModelCatalogCacheScope,
+  type AgentHarnessModelCatalogListInput,
+  type AgentHarnessRuntimeProviderModelCatalog,
+} from '@shared/agent-runtime/harness-model-catalog'
 
 export interface HarnessModelCatalogRefreshIo {
   listExtensions(): RuntimeManagedAgentExtension[]
   cacheCatalog(catalog: AgentHarnessRuntimeProviderModelCatalog): void
   warn(message: string, error: unknown): void
   now(): number
+  resolveInput?(extension: RuntimeManagedAgentExtension): Promise<AgentHarnessModelCatalogListInput & { credentialSource?: string }>
 }
 
 export interface HarnessModelCatalogRefresher {
@@ -15,7 +20,7 @@ export interface HarnessModelCatalogRefresher {
    * Record that `provider`'s catalog was just fetched through another path
    * (e.g. settings submit), so the next trigger doesn't refetch immediately.
    */
-  markFresh(provider: string): void
+  markFresh(provider: string, credentialSource?: string): void
 }
 
 /**
@@ -48,8 +53,11 @@ export function createHarnessModelCatalogRefresher(
   const freshUntilByProvider = new Map<string, number>()
 
   return {
-    markFresh(provider: string): void {
-      freshUntilByProvider.set(provider, io.now() + HARNESS_MODEL_CATALOG_FRESH_MS)
+    markFresh(provider: string, credentialSource?: string): void {
+      freshUntilByProvider.set(
+        agentHarnessModelCatalogCacheScope(provider, credentialSource),
+        io.now() + HARNESS_MODEL_CATALOG_FRESH_MS,
+      )
     },
     async refresh(): Promise<void> {
       const refreshes: Promise<void>[] = []
@@ -58,19 +66,24 @@ export function createHarnessModelCatalogRefresher(
         if (!fetchCatalog) continue
         const statusController = extension.settings?.status ?? extension.auth?.status
         if (!statusController) continue
-        if ((freshUntilByProvider.get(extension.provider) ?? 0) > io.now()) continue
+        const input = await io.resolveInput?.(extension) ?? {}
+        const refreshKey = agentHarnessModelCatalogCacheScope(extension.provider, input.credentialSource)
+        if ((freshUntilByProvider.get(refreshKey) ?? 0) > io.now()) continue
 
-        const inFlight = inFlightByProvider.get(extension.provider)
+        const inFlight = inFlightByProvider.get(refreshKey)
         if (inFlight) {
           refreshes.push(inFlight)
           continue
         }
 
         const refresh = (async () => {
-          const status = await statusController()
+          const status = await statusController({
+            setupLaneId: input.setupLaneId,
+            secretValues: input.secretValues,
+          })
           if (!status.connected) return
-          const catalog = await fetchCatalog()
-          freshUntilByProvider.set(extension.provider, io.now() + HARNESS_MODEL_CATALOG_FRESH_MS)
+          const catalog = await fetchCatalog(input)
+          freshUntilByProvider.set(refreshKey, io.now() + HARNESS_MODEL_CATALOG_FRESH_MS)
           io.cacheCatalog(catalog)
         })()
           .catch((error) => {
@@ -80,11 +93,11 @@ export function createHarnessModelCatalogRefresher(
             )
           })
           .finally(() => {
-            if (inFlightByProvider.get(extension.provider) === refresh) {
-              inFlightByProvider.delete(extension.provider)
+            if (inFlightByProvider.get(refreshKey) === refresh) {
+              inFlightByProvider.delete(refreshKey)
             }
           })
-        inFlightByProvider.set(extension.provider, refresh)
+        inFlightByProvider.set(refreshKey, refresh)
         refreshes.push(refresh)
       }
       await Promise.all(refreshes)

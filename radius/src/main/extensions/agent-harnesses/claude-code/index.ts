@@ -5,6 +5,7 @@ import {
   claudeCodeEffortFromIntelligenceLevel,
   claudeCodeFallbackModelFromRuntimeModel,
   claudeCodeFastModeFromSpeed,
+  claudeCodeUsesNativeConfigurationDefaults,
 } from '@shared/claude-code/claude-code-runtime'
 import { createClaudeCodeModelCatalog } from '@shared/claude-code/claude-code-model-catalog'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
@@ -32,8 +33,9 @@ export interface ClaudeCodeRuntimeExtensionDependencies {
   startTurn(input: RuntimeAgentTurnStartInput): Promise<void>
   abortTurn(requestId: string): Promise<void> | void
   steerTurn(input: RuntimeAgentTurnSteerInput): Promise<void> | void
-  getAuthStatus(setupLaneId?: string): Promise<ClaudeCodeUserConfigStatus>
+  getAuthStatus(setupLaneId?: string, secretValues?: Record<string, string>): Promise<ClaudeCodeUserConfigStatus>
   saveApiKey(apiKey: string, setupLaneId?: string): Promise<void>
+  clearApiKey?(setupLaneId?: string): Promise<void>
   runLogin(setupLaneId?: string, signal?: AbortSignal): Promise<void>
   openConfig(target: 'settings-file' | 'auth-file' | 'home', setupLaneId?: string): Promise<void>
   resumeBillsAgainstUsageLimits(): Promise<boolean>
@@ -45,8 +47,7 @@ export interface ClaudeCodeRuntimeConfiguration {
 
 function claudeCodeHomeModeForSetupLane(setupLaneId?: string): ClaudeCodeHomeMode {
   if (setupLaneId === 'claude-api-key') return 'radius-api-key'
-  if (setupLaneId === 'claude-native-config') return 'user'
-  return 'radius-oauth'
+  return 'user'
 }
 
 function radiusClaudeCodeDeveloperInstructions(): string {
@@ -87,15 +88,16 @@ export function createClaudeCodeRuntimeConfiguration(args: {
   const { request, cwd } = args
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd, args.extraWorkspaceRoots)
   const runtimeModel = request.context.runtime.model
+  const nativeConfigurationDefaults = claudeCodeUsesNativeConfigurationDefaults(runtimeModel)
   // Clamp before deriving effort: models with supportsThinkingOff=false (Fable 5)
   // must never emit thinking:{type:'disabled'} — the API rejects it.
   const intelligenceLevel = clampClaudeCodeIntelligenceLevelForRuntimeModel(
     runtimeModel,
     request.context.runtime.intelligenceLevel,
   )
-  const effort = claudeCodeEffortFromIntelligenceLevel(intelligenceLevel)
+  const effort = nativeConfigurationDefaults ? null : claudeCodeEffortFromIntelligenceLevel(intelligenceLevel)
   const speed = clampClaudeCodeSpeedForRuntimeModel(runtimeModel, request.context.runtime.speed)
-  const fallbackModel = claudeCodeFallbackModelFromRuntimeModel(runtimeModel)
+  const fallbackModel = nativeConfigurationDefaults ? undefined : claudeCodeFallbackModelFromRuntimeModel(runtimeModel)
 
   const options: Options = {
     cwd,
@@ -106,11 +108,15 @@ export function createClaudeCodeRuntimeConfiguration(args: {
       preset: 'claude_code',
       append: radiusClaudeCodeDeveloperInstructions(),
     },
-    ...(effort ? { effort } : { thinking: { type: 'disabled' } }),
+    ...(!nativeConfigurationDefaults
+      ? effort ? { effort } : { thinking: { type: 'disabled' } }
+      : {}),
     // ~30s AI one-liners on task_progress feed the live subagent/background labels.
     agentProgressSummaries: true,
     // Flag-settings layer: Radius's speed toggle is authoritative over user settings files.
-    settings: { fastMode: claudeCodeFastModeFromSpeed(speed) },
+    ...(!nativeConfigurationDefaults
+      ? { settings: { fastMode: claudeCodeFastModeFromSpeed(speed) } }
+      : {}),
     // The SDK requires this spawn-time acknowledgement before a live plan
     // session can restore the user's bypassPermissions mode after approval.
     ...(request.context.runtime.permissionMode === 'bypass'
@@ -135,7 +141,7 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     const { steerClaudeCodeRun } = await import('@main/lib/claude-code/session-manager.ts')
     steerClaudeCodeRun(input.requestId, input.message, input.images)
   },
-  getAuthStatus: async (setupLaneId) => {
+  getAuthStatus: async (setupLaneId, secretValues) => {
     const {
       getUserClaudeCodeConfigStatus,
       scopeClaudeCodeEnvToHome,
@@ -144,19 +150,23 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     return getUserClaudeCodeConfigStatus(
       scopeClaudeCodeEnvToHome(homeMode),
       homeMode === 'radius-api-key'
-        ? { allowOauth: false }
+        ? { allowOauth: false, secretValues }
         : homeMode === 'radius-oauth'
           ? { allowApiKey: false }
-          : {},
+          : { secretValues },
     )
   },
-  saveApiKey: async (apiKey, setupLaneId) => {
+  saveApiKey: async (apiKey) => {
+    const { validateUserClaudeCodeApiKey } = await import('../../../lib/claude-code/user-config.ts')
+    await validateUserClaudeCodeApiKey(apiKey)
+  },
+  clearApiKey: async (setupLaneId) => {
     const {
-      saveUserClaudeCodeApiKey,
+      clearUserClaudeCodeLegacyApiKey,
       scopeClaudeCodeEnvToHome,
     } = await import('../../../lib/claude-code/user-config.ts')
     const homeMode = claudeCodeHomeModeForSetupLane(setupLaneId)
-    await saveUserClaudeCodeApiKey(apiKey, scopeClaudeCodeEnvToHome(homeMode))
+    await clearUserClaudeCodeLegacyApiKey(scopeClaudeCodeEnvToHome(homeMode))
   },
   runLogin: async (setupLaneId, signal) => {
     const { ensureClaudeCodeExecutable } = await import('../../../lib/claude-code/binary.ts')
@@ -198,9 +208,13 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     // (it execs the bundled binary with an 8s timeout).
     const { getNativeSettingsPreferences } = await import('@main/features/settings/settings-preferences-store')
     const lane = getNativeSettingsPreferences().agentHarnessActiveSetupLanes['claude-code']
-    if (lane === 'claude-oauth') return true
     if (lane === 'claude-api-key') return false
     if (process.env.ANTHROPIC_API_KEY?.trim()) return false
+    if (
+      process.env.CLAUDE_CODE_USE_BEDROCK?.trim()
+      || process.env.CLAUDE_CODE_USE_FOUNDRY?.trim()
+      || process.env.CLAUDE_CODE_USE_VERTEX?.trim()
+    ) return false
     const { hasUserClaudeCodeSavedApiKey } = await import('../../../lib/claude-code/user-config.ts')
     if (await hasUserClaudeCodeSavedApiKey()) return false
     // No API key anywhere: a connected session is a subscription (OAuth) login.
@@ -236,16 +250,6 @@ function claudeCodeAuthStatusForSetupLane(
   status: ClaudeCodeUserConfigStatus,
   setupLaneId: string | undefined,
 ): RuntimeAgentAuthStatus {
-  if (setupLaneId === 'claude-oauth' && status.credentialType !== 'oauth') {
-    return {
-      connected: false,
-      credentialSource: 'none',
-      credentialType: 'oauth',
-      description: 'Run claude login to use your Claude subscription login.',
-      providerLabel: 'Claude',
-      authLabel: 'Needs login',
-    }
-  }
   if (setupLaneId === 'claude-api-key' && status.credentialType !== 'api-key') {
     return {
       connected: false,
@@ -263,6 +267,7 @@ function claudeCodeAuthStatusForSetupLane(
     description: status.description,
     providerLabel: status.providerLabel,
     authLabel: status.authLabel,
+    ...(setupLaneId === 'claude-api-key' && status.connected ? { canClear: true } : {}),
   }
 }
 
@@ -273,18 +278,24 @@ export function createClaudeCodeRuntimeExtension(
 ): RuntimeManagedAgentExtension {
   const settings: RuntimeAgentSettingsController = {
     status: async (input) => {
-      const status = await dependencies.getAuthStatus(input?.setupLaneId)
+      const status = await dependencies.getAuthStatus(input?.setupLaneId, input?.secretValues)
       return claudeCodeAuthStatusForSetupLane(status, input?.setupLaneId)
     },
     submit: async (input) => {
       if (input.setupLaneId !== 'claude-api-key') {
         throw new Error('Claude Code only supports API key submission from the API key setup lane.')
       }
-      const apiKey = input.values.apiKey
+      const apiKey = input.secretValues?.apiKey ?? input.values.apiKey
       if (typeof apiKey !== 'string') {
         throw new Error('Claude Code API key submission requires values.apiKey.')
       }
       await dependencies.saveApiKey(apiKey.trim(), input.setupLaneId)
+    },
+    clear: async (input) => {
+      if (input.setupLaneId !== 'claude-api-key') {
+        throw new Error('Claude Code only supports clearing the API key setup lane.')
+      }
+      await dependencies.clearApiKey?.(input.setupLaneId)
     },
     execute: async (input) => {
       switch (input.actionId) {
@@ -292,7 +303,7 @@ export function createClaudeCodeRuntimeExtension(
           await dependencies.runLogin(input.setupLaneId, input.signal)
           return
         case 'claude.openSettings':
-          await dependencies.openConfig('settings-file', 'claude-native-config')
+          await dependencies.openConfig('settings-file', 'claude-cli')
           return
         case 'claude.openActiveSettings':
           await dependencies.openConfig('settings-file', input.setupLaneId)
@@ -318,6 +329,10 @@ export function createClaudeCodeRuntimeExtension(
     },
     models: {
       list: (input = {}) => createClaudeCodeModelCatalog(input.preferences),
+      fetch: async (input = {}) => {
+        const { fetchClaudeCodeModelCatalog } = await import('../../../lib/claude-code/model-catalog.ts')
+        return await fetchClaudeCodeModelCatalog(input)
+      },
     },
     resume: {
       // Same defaults and env knobs as the Claude Code CLI's stale-session
@@ -335,8 +350,12 @@ export function createClaudeCodeRuntimeExtension(
       saveApiKey: async (input) => {
         return await settings.submit?.({
           setupLaneId: input.setupLaneId,
-          values: { apiKey: input.apiKey },
+          values: {},
+          secretValues: { apiKey: input.apiKey },
         })
+      },
+      clear: async (input) => {
+        await settings.clear?.(input)
       },
     },
     plan: {

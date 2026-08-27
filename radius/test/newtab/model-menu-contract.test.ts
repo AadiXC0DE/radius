@@ -124,7 +124,7 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
   )
 })
 
-test('newtab primary model menu includes the provider default model', async () => {
+test('newtab primary model menu honors developer order and caps the first layer at three', async () => {
   const controlSource = await readFile(
     join(
       import.meta.dirname,
@@ -133,9 +133,9 @@ test('newtab primary model menu includes the provider default model', async () =
     'utf8',
   )
 
-  assert.match(controlSource, /const defaultRuntimeModelId = defaultModelForProvider\(provider\)/)
   assert.match(controlSource, /modelsForProvider\(provider\)/)
-  assert.match(controlSource, /\[defaultModel, \.\.\.primary\.filter\(\(model\) => model\.runtimeModelId !== defaultModel\.runtimeModelId\)\]/)
+  assert.match(controlSource, /resolveModelPicker\(/)
+  assert.match(controlSource, /presentationPolicy: runtimeCatalogForProvider\(provider\)\?\.presentationPolicy/)
 })
 
 test('newtab first paint keeps the bundled agent identity internal', async () => {

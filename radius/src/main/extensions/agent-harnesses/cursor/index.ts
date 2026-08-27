@@ -20,10 +20,10 @@ export interface CursorRuntimeExtensionDependencies {
   startTurn(input: RuntimeAgentTurnStartInput): Promise<void>
   abortTurn(requestId: string): Promise<void> | void
   steerTurn(input: RuntimeAgentTurnSteerInput): Promise<void> | void
-  getAuthStatus(): Promise<CursorUserConfigStatus>
+  getAuthStatus(secretValues?: Record<string, string>): Promise<CursorUserConfigStatus>
   saveApiKey(apiKey: string): Promise<void>
   clearApiKey(): Promise<void>
-  resolveApiKey(): Promise<CursorApiKeyResolution | null>
+  resolveApiKey(secretValues?: Record<string, string>): Promise<CursorApiKeyResolution | null>
   fetchModelCatalog(apiKey: string): Promise<AgentHarnessRuntimeProviderModelCatalog>
 }
 
@@ -75,21 +75,21 @@ const defaultDependencies: CursorRuntimeExtensionDependencies = {
     const { steerCursorAgentRun } = await import('../../../lib/cursor/cursor-agent-runner.ts')
     steerCursorAgentRun(input.requestId)
   },
-  getAuthStatus: async () => {
+  getAuthStatus: async (secretValues) => {
     const { getUserCursorConfigStatus } = await import('../../../lib/cursor/user-config.ts')
-    return getUserCursorConfigStatus()
+    return getUserCursorConfigStatus(secretValues)
   },
   saveApiKey: async (apiKey) => {
-    const { saveUserCursorApiKey } = await import('../../../lib/cursor/user-config.ts')
-    await saveUserCursorApiKey(apiKey)
+    const { validateUserCursorApiKey } = await import('../../../lib/cursor/user-config.ts')
+    await validateUserCursorApiKey(apiKey)
   },
   clearApiKey: async () => {
     const { clearUserCursorApiKey } = await import('../../../lib/cursor/user-config.ts')
     await clearUserCursorApiKey()
   },
-  resolveApiKey: async () => {
+  resolveApiKey: async (secretValues) => {
     const { resolveCursorApiKey } = await import('../../../lib/cursor/user-config.ts')
-    return resolveCursorApiKey()
+    return resolveCursorApiKey(secretValues)
   },
   fetchModelCatalog: async (apiKey) => {
     const { fetchCursorAgentModelCatalog } = await import('../../../lib/cursor/user-config.ts')
@@ -119,18 +119,20 @@ export function createCursorRuntimeExtension(
   host?: Pick<AgentHarnessHostApi, 'requireCapability'>,
 ): RuntimeManagedAgentExtension {
   const settings: RuntimeAgentSettingsController = {
-    status: async () => {
-      const status = await dependencies.getAuthStatus()
+    status: async (input) => {
+      const status = await dependencies.getAuthStatus(input?.secretValues)
       return {
         ...status,
-        canClear: status.connected && status.credentialSource === 'auth-file',
+        canClear: status.connected && (
+          status.credentialSource === 'secure-store' || status.credentialSource === 'auth-file'
+        ),
       }
     },
     submit: async (input) => {
       if (input.setupLaneId !== 'cursor-api-key') {
         throw new Error('Cursor only supports API key submission from the API key setup lane.')
       }
-      const apiKeyValue = input.values.apiKey
+      const apiKeyValue = input.secretValues?.apiKey ?? input.values.apiKey
       if (typeof apiKeyValue !== 'string') {
         throw new Error('Cursor API key submission requires values.apiKey.')
       }
@@ -157,8 +159,8 @@ export function createCursorRuntimeExtension(
     },
     models: {
       list: (input = {}) => createCursorAgentModelCatalog(input.preferences),
-      fetch: async () => {
-        const resolved = await dependencies.resolveApiKey()
+      fetch: async (input = {}) => {
+        const resolved = await dependencies.resolveApiKey(input.secretValues)
         if (!resolved) {
           throw new Error('Cursor API key is not configured.')
         }
@@ -175,7 +177,8 @@ export function createCursorRuntimeExtension(
       saveApiKey: async (input) => {
         return await settings.submit?.({
           setupLaneId: input.setupLaneId,
-          values: { apiKey: input.apiKey },
+          values: {},
+          secretValues: { apiKey: input.apiKey },
         })
       },
       clear: async (input) => {

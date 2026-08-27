@@ -98,23 +98,6 @@ export type NativeNuxSubscriptionProvider =
   | 'openai-codex'
   | 'anthropic'
   | 'github-copilot'
-export type NativeNuxApiKeyProvider =
-  | 'codex-api-key'
-  | 'claude-api-key'
-  | 'cursor-api-key'
-  | 'anthropic'
-  | 'openai'
-  | 'deepseek'
-  | 'google'
-  | 'mistral'
-  | 'xai'
-  | 'openrouter'
-  | 'vercel-ai-gateway'
-  | 'zai'
-  | 'kimi-coding'
-  | 'moonshotai'
-  | 'minimax'
-
 export type NativeNuxAction =
   | { type: 'start-auth' }
   | { type: 'startup-animation-complete' }
@@ -123,9 +106,9 @@ export type NativeNuxAction =
   | { type: 'auth-verification-back' }
   | { type: 'auth-oauth'; mode: 'signup' | 'signin'; provider: 'GoogleOAuth' | 'GitHubOAuth'; email?: string }
   | { type: 'start-import' }
-  | { type: 'connect-subscription'; provider: NativeNuxSubscriptionProvider }
-  | { type: 'cancel-subscription-connect'; provider: NativeNuxSubscriptionProvider }
-  | { type: 'connect-api-key'; provider: NativeNuxApiKeyProvider; apiKey: string }
+  | { type: 'connect-harness'; harnessId: string; setupLaneId: string; apiKey?: string }
+  | { type: 'cancel-harness-connect'; harnessId: string; setupLaneId: string }
+  | { type: 'open-harness-docs'; url: string }
   | { type: 'open-device-code-url'; url: string }
   | { type: 'set-content-blocking'; enabled: boolean }
   | { type: 'set-default-browser' }
@@ -135,17 +118,32 @@ export type NativeNuxAction =
 
 export type NativeNuxAuthMode = 'signup' | 'signin'
 export type NativeNuxAuthStep = 'credentials' | 'verify-email'
-export type NativeNuxHarnessAgentId = 'cursor' | 'codex' | 'claude'
-export type NativeNuxHarnessAuthOption = {
+export type NativeNuxHarnessSetupLane = {
+  id: string
   credentialType: BrowserShellAgentCredentialType
+  label: string
+  description?: string
+  primaryActionLabel?: string
+  apiKeyPlaceholder?: string
+}
+
+export type NativeNuxHarness = {
+  id: string
+  label: string
+  logo: string
+  overview?: string
+  defaultSetupLane?: string
+  setupLanes: NativeNuxHarnessSetupLane[]
+  helpDescription?: string
+  docsUrl?: string
 }
 
 export type NativeNuxWindowData = {
   phase?: NativeNuxPhase
   firstName?: string
   lastName?: string
-  agentAuthOptions?: Partial<Record<NativeNuxHarnessAgentId, NativeNuxHarnessAuthOption[]>>
-  authenticatedHarnesses?: NativeNuxHarnessAgentId[]
+  agentHarnesses?: NativeNuxHarness[]
+  authenticatedHarnesses?: string[]
   assets?: {
     sansRegularFontPath?: string
     sansMediumFontPath?: string
@@ -177,8 +175,10 @@ export type NativeNuxWindowUpdate = {
   phase?: NativeNuxPhase
   firstName?: string
   lastName?: string
-  agentAuthOptions?: NativeNuxWindowData['agentAuthOptions']
+  agentHarnesses?: NativeNuxWindowData['agentHarnesses']
   authenticatedHarnesses?: NativeNuxWindowData['authenticatedHarnesses']
+  harnessConnectionBusy?: boolean
+  harnessConnectionError?: string
   message?: string
   authMode?: NativeNuxAuthMode
   authStep?: NativeNuxAuthStep
@@ -314,8 +314,6 @@ function logNativeSettingsApiKeyAction(action: NativeSettingsAction): void {
       type: action.type,
       agent: action.agent,
       hasApiKey: action.apiKey.trim().length > 0,
-      apiKeyLength: action.apiKey.trim().length,
-      rawLength: action.apiKey.length,
     })
     return
   }
@@ -332,8 +330,6 @@ function logNativeSettingsApiKeyAction(action: NativeSettingsAction): void {
     setupLaneId: action.setupLaneId,
     hasValues: Boolean(action.values),
     hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
-    apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
-    rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
   })
 }
 
@@ -347,42 +343,6 @@ function requiredString(value: unknown): string | null {
 
 function nativeNuxAuthMode(value: unknown): NativeNuxAuthMode {
   return value === 'signin' ? 'signin' : 'signup'
-}
-
-function nativeNuxSubscriptionProvider(value: unknown): NativeNuxSubscriptionProvider | null {
-  if (
-    value === 'codex-cli'
-    || value === 'claude-oauth'
-    || value === 'openai-codex'
-    || value === 'anthropic'
-    || value === 'github-copilot'
-  ) {
-    return value
-  }
-  return null
-}
-
-function nativeNuxApiKeyProvider(value: unknown): NativeNuxApiKeyProvider | null {
-  if (
-    value === 'codex-api-key'
-    || value === 'claude-api-key'
-    || value === 'cursor-api-key'
-    || value === 'anthropic'
-    || value === 'openai'
-    || value === 'deepseek'
-    || value === 'google'
-    || value === 'mistral'
-    || value === 'xai'
-    || value === 'openrouter'
-    || value === 'vercel-ai-gateway'
-    || value === 'zai'
-    || value === 'kimi-coding'
-    || value === 'moonshotai'
-    || value === 'minimax'
-  ) {
-    return value
-  }
-  return null
 }
 
 function parseNativeNuxAction(actionJson: string): NativeNuxAction {
@@ -446,32 +406,35 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
       }
     }
 
-    if (parsed.type === 'connect-subscription') {
-      const provider = nativeNuxSubscriptionProvider(parsed.provider)
-      if (!provider) return { type: 'close' }
+    if (parsed.type === 'connect-harness') {
+      const harnessId = requiredString(parsed.harnessId)
+      const setupLaneId = requiredString(parsed.setupLaneId)
+      if (!harnessId || !setupLaneId) return { type: 'close' }
       return {
-        type: 'connect-subscription',
-        provider,
+        type: 'connect-harness',
+        harnessId,
+        setupLaneId,
+        apiKey: optionalString(parsed.apiKey),
       }
     }
 
-    if (parsed.type === 'cancel-subscription-connect') {
-      const provider = nativeNuxSubscriptionProvider(parsed.provider)
-      if (!provider) return { type: 'close' }
+    if (parsed.type === 'cancel-harness-connect') {
+      const harnessId = requiredString(parsed.harnessId)
+      const setupLaneId = requiredString(parsed.setupLaneId)
+      if (!harnessId || !setupLaneId) return { type: 'close' }
       return {
-        type: 'cancel-subscription-connect',
-        provider,
+        type: 'cancel-harness-connect',
+        harnessId,
+        setupLaneId,
       }
     }
 
-    if (parsed.type === 'connect-api-key') {
-      const provider = nativeNuxApiKeyProvider(parsed.provider)
-      const apiKey = requiredString(parsed.apiKey)
-      if (!provider || !apiKey) return { type: 'close' }
+    if (parsed.type === 'open-harness-docs') {
+      const url = requiredString(parsed.url)
+      if (!url) return { type: 'close' }
       return {
-        type: 'connect-api-key',
-        provider,
-        apiKey,
+        type: 'open-harness-docs',
+        url,
       }
     }
 

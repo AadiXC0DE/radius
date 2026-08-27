@@ -222,6 +222,7 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 @property(nonatomic, assign) BOOL enabledState;
 @property(nonatomic, assign) BOOL secureEntry;
 @property(nonatomic, assign) BOOL revealsSecureText;
+@property(nonatomic, copy) NSString* secureContentLabel;
 @property(nonatomic, copy) void (^onRevealToggled)(BOOL revealsSecureText);
 - (instancetype)initWithFrame:(NSRect)frame placeholder:(NSString*)placeholder secure:(BOOL)secure;
 - (NSTextField*)activeInputField;
@@ -293,6 +294,9 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
     self.labelText = placeholder ?: @"";
     self.enabledState = YES;
     self.secureEntry = secure;
+    self.secureContentLabel = [self.labelText rangeOfString:@"key" options:NSCaseInsensitiveSearch].location == NSNotFound
+                                ? @"password"
+                                : @"API key";
     self.wantsLayer = YES;
     self.autoresizesSubviews = YES;
 
@@ -377,7 +381,8 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 - (void)updateRevealButtonAppearance {
   if (!self.revealButton) return;
   NSString* symbolName = self.revealsSecureText ? @"eye.slash" : @"eye";
-  NSString* label = self.revealsSecureText ? @"Hide password" : @"Show password";
+  NSString* visibilityAction = self.revealsSecureText ? @"Hide" : @"Show";
+  NSString* label = [NSString stringWithFormat:@"%@ %@", visibilityAction, self.secureContentLabel ?: @"password"];
   NSImage* image = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:label];
   NSImageSymbolConfiguration* configuration = [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightMedium];
   self.revealButton.image = [image imageWithSymbolConfiguration:configuration] ?: image;
@@ -615,6 +620,24 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 
 @end
 
+static NSImage* RadiusNuxTintedImage(NSImage* image, NSSize size, NSColor* color) {
+  if (!image || size.width <= 0.0 || size.height <= 0.0 || !color) return nil;
+
+  NSImage* tintedImage = [[NSImage alloc] initWithSize:size];
+  [tintedImage lockFocus];
+  NSRect imageRect = NSMakeRect(0.0, 0.0, size.width, size.height);
+  [color setFill];
+  NSRectFill(imageRect);
+  [image drawInRect:imageRect
+           fromRect:NSZeroRect
+          operation:NSCompositingOperationDestinationIn
+           fraction:1.0
+     respectFlipped:NO
+              hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+  [tintedImage unlockFocus];
+  return tintedImage;
+}
+
 @interface RadiusNuxAuthButton : NSButton
 @property(nonatomic, assign) BOOL nuxPrimary;
 @property(nonatomic, assign) BOOL hovered;
@@ -731,12 +754,20 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
     NSForegroundColorAttributeName : textColor,
   };
   NSString* title = self.title ?: @"";
+  NSRange returnGlyphRange = [title rangeOfString:@"↩" options:NSBackwardsSearch];
+  NSImage* trailingImage = returnGlyphRange.location == NSNotFound ? nil : self.image;
+  if (trailingImage) {
+    title = [title stringByReplacingCharactersInRange:returnGlyphRange withString:@""];
+    title = [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  }
   NSSize titleSize = [title sizeWithAttributes:textAttributes];
   CGFloat iconSize = self.providerIcon == RadiusNuxAuthProviderIconNone ? 0.0 : 16.0;
   CGFloat gap = iconSize > 0.0 ? 10.0 : 0.0;
-  CGFloat totalWidth = iconSize + gap + titleSize.width;
+  CGFloat trailingImageSize = trailingImage ? 14.0 : 0.0;
+  CGFloat trailingImageGap = trailingImage ? 5.0 : 0.0;
+  CGFloat totalWidth = iconSize + gap + titleSize.width + trailingImageGap + trailingImageSize;
   CGFloat x = floor((NSWidth(self.bounds) - totalWidth) / 2.0);
-  CGFloat centerY = floor((NSHeight(self.bounds) - MAX(iconSize, titleSize.height)) / 2.0);
+  CGFloat centerY = floor((NSHeight(self.bounds) - MAX(MAX(iconSize, titleSize.height), trailingImageSize)) / 2.0);
 
   if (self.providerIcon != RadiusNuxAuthProviderIconNone) {
     NSRect iconRect = NSMakeRect(x, floor((NSHeight(self.bounds) - iconSize) / 2.0), iconSize, iconSize);
@@ -755,6 +786,21 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 
   [title drawInRect:NSMakeRect(x, centerY, ceil(titleSize.width) + 2.0, ceil(titleSize.height) + 2.0)
      withAttributes:textAttributes];
+
+  if (trailingImage) {
+    NSColor* arrowColor = [textColor colorWithAlphaComponent:0.62];
+    NSImage* tintedImage = RadiusNuxTintedImage(trailingImage, NSMakeSize(trailingImageSize, trailingImageSize), arrowColor);
+    NSRect trailingImageRect = NSMakeRect(floor(x + titleSize.width + trailingImageGap),
+                                         floor((NSHeight(self.bounds) - trailingImageSize) / 2.0),
+                                         trailingImageSize,
+                                         trailingImageSize);
+    [tintedImage drawInRect:trailingImageRect
+                   fromRect:NSZeroRect
+                  operation:NSCompositingOperationSourceOver
+                   fraction:1.0
+             respectFlipped:YES
+                      hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+  }
 }
 
 @end

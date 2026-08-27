@@ -17,6 +17,8 @@ export type AgentHarnessSettingsField = {
 
 export type AgentHarnessSettingsSetupLane = {
   id: string
+  /** Stable source stamped into each new chat using this lane. */
+  credentialSource?: string
   label: string
   description?: string
   logo?: PiInferenceProviderLogo
@@ -36,6 +38,7 @@ export type AgentHarnessSettingsSetupLane = {
 export type AgentHarnessSettingsAdvancedSetup = {
   label: string
   description?: string
+  docsUrl?: string
   file: string
   configTarget?: AgentHarnessSettingsConfigTarget
   actionId?: string
@@ -268,6 +271,7 @@ function normalizeSetupLane(
 
   return {
     id: requiredString(value.id, 'setupLanes.id', sourceLabel),
+    ...(optionalString(value.credentialSource) ? { credentialSource: optionalString(value.credentialSource) } : {}),
     label: requiredString(value.label, 'setupLanes.label', sourceLabel),
     ...(optionalString(value.description) ? { description: optionalString(value.description) } : {}),
     ...(optionalString(value.logo) ? { logo: optionalString(value.logo) as PiInferenceProviderLogo } : {}),
@@ -292,12 +296,13 @@ function normalizeAdvancedSetup(
   const file = optionalString(root.advancedSetupFile)
   const label = optionalString(root.advancedSetupLabel)
   const description = optionalString(root.advancedSetupDescription)
+  const docsUrl = optionalString(root.advancedSetupDocsUrl)
   const configTarget = optionalConfigTarget(root.advancedSetupTarget, sourceLabel, 'advancedSetupTarget')
   const actionId = optionalString(root.advancedSetupActionId)
   const actionLabel = optionalString(root.advancedSetupActionLabel)
   const piProvider = optionalString(root.advancedSetupProvider)
 
-  if (!file && !label && !description && !configTarget && !actionId && !actionLabel && !piProvider) {
+  if (!file && !label && !description && !docsUrl && !configTarget && !actionId && !actionLabel && !piProvider) {
     return undefined
   }
   if (!file) {
@@ -310,6 +315,7 @@ function normalizeAdvancedSetup(
   return {
     label: label ?? 'Advanced setup',
     ...(description ? { description } : {}),
+    ...(docsUrl ? { docsUrl } : {}),
     file,
     ...(configTarget ? { configTarget } : {}),
     ...(actionId ? { actionId } : {}),
