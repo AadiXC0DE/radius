@@ -4,11 +4,17 @@ const MAX_CWD_OSC_BUFFER_CHARS = 4_096
 const MAX_COMMAND_OSC_BUFFER_CHARS = 512
 const MAX_TITLE_OSC_BUFFER_CHARS = 1_024
 const MAX_PROJECT_SCRIPT_OSC_BUFFER_CHARS = 1_024
+const MAX_STARTUP_INTEGRATION_STATUS_BUFFER_CHARS = 128
+export const CWD_INTEGRATION_ENV = 'RADIUS_CWD_INTEGRATION'
 const CWD_INTEGRATION_READY_PRINTF = "printf '\\033]777;radius-cwd-ready\\007'"
+const CWD_INTEGRATION_FAILED_PRINTF = "printf '\\033]777;radius-cwd-failed\\007'"
+const CWD_INTEGRATION_FAILURE_MESSAGE = '\r\nRadius terminal integration failed to initialize.\r\n'
 const OSC_ESCAPE = '\\x1b'
 const OSC_BEL = '\\x07'
 const OSC_TERMINATOR_PATTERN = new RegExp(`(?:${OSC_BEL}|${OSC_ESCAPE}\\\\)`)
-const CWD_INTEGRATION_READY_PATTERN = new RegExp(`${OSC_ESCAPE}\\]777;radius-cwd-ready${OSC_TERMINATOR_PATTERN.source}`)
+const CWD_INTEGRATION_STATUS_PATTERN = new RegExp(
+  `${OSC_ESCAPE}\\]777;radius-cwd-(ready|failed)${OSC_TERMINATOR_PATTERN.source}`,
+)
 const CWD_OSC_PATTERN = new RegExp(`${OSC_ESCAPE}\\]7;([^${OSC_BEL}${OSC_ESCAPE}]*)(?:${OSC_BEL}|${OSC_ESCAPE}\\\\)`, 'g')
 const COMMAND_OSC_PREFIX = '\x1b]777;radius-command:'
 const COMMAND_OSC_PATTERN = new RegExp(
@@ -33,58 +39,90 @@ export function createCwdIntegrationCommand(shellCommandPath: string): string | 
   const shellName = basename(shellCommandPath)
   if (shellName === 'zsh') {
     return shellCommand([
-      '__radius_emit_cwd() { printf \'\\033]7;file://%s%s\\007\' "${HOST:-localhost}" "$PWD"; }',
       '__radius_emit_command_start() { local cmd="${3:-$1}"; cmd="${cmd%%[[:space:]]*}"; cmd="${cmd##*/}"; printf \'\\033]777;radius-command:start;%s\\007\' "${cmd//[^a-zA-Z0-9_.-]/}"; }',
-      '__radius_emit_command_end() { printf \'\\033]777;radius-command:end\\007\'; __radius_emit_cwd; }',
+      '__radius_emit_command_end() { printf \'\\033]777;radius-command:end\\007\'; printf \'\\033]7;file://%s%s\\007\' "${HOST:-localhost}" "$PWD"; }',
+      'unfunction __radius_emit_cwd 2>/dev/null || true',
       'autoload -Uz add-zsh-hook 2>/dev/null',
+      'add-zsh-hook -d preexec __radius_emit_command_start 2>/dev/null || true',
+      'add-zsh-hook -d precmd __radius_emit_command_end 2>/dev/null || true',
       'add-zsh-hook preexec __radius_emit_command_start 2>/dev/null || {',
       '  case " ${preexec_functions[*]} " in *" __radius_emit_command_start "*) ;; *) preexec_functions+=(__radius_emit_command_start);; esac',
       '}',
       'add-zsh-hook precmd __radius_emit_command_end 2>/dev/null || {',
       '  case " ${precmd_functions[*]} " in *" __radius_emit_command_end "*) ;; *) precmd_functions+=(__radius_emit_command_end);; esac',
       '}',
-      '__radius_emit_command_end',
-      CWD_INTEGRATION_READY_PRINTF,
+      '__radius_integration_ok=1',
+      '(( $+functions[__radius_emit_command_start] )) || __radius_integration_ok=0',
+      '(( $+functions[__radius_emit_command_end] )) || __radius_integration_ok=0',
+      'case " ${preexec_functions[*]} " in *" __radius_emit_command_start "*) ;; *) __radius_integration_ok=0;; esac',
+      'case " ${precmd_functions[*]} " in *" __radius_emit_command_end "*) ;; *) __radius_integration_ok=0;; esac',
+      `if (( __radius_integration_ok )); then __radius_emit_command_end; ${CWD_INTEGRATION_READY_PRINTF}; else printf '\\033]777;radius-command:end\\007'; ${CWD_INTEGRATION_FAILED_PRINTF}; fi`,
+      'unset __radius_integration_ok',
     ])
   }
   if (shellName === 'bash') {
     return shellCommand([
-      '__radius_emit_cwd() { printf \'\\033]7;file://%s%s\\007\' "${HOSTNAME:-localhost}" "$PWD"; }',
-      '__radius_emit_command_start() { case "$BASH_COMMAND" in __radius_emit_command_start*|__radius_emit_command_end*|__radius_emit_cwd*|printf*radius-cwd-ready*) return;; esac; if [ "${__radius_command_running:-0}" != "1" ]; then __radius_command_running=1; local cmd="${BASH_COMMAND%%[[:space:]]*}"; cmd="${cmd##*/}"; printf \'\\033]777;radius-command:start;%s\\007\' "${cmd//[^a-zA-Z0-9_.-]/}"; fi; }',
-      '__radius_emit_command_end() { __radius_command_running=0; printf \'\\033]777;radius-command:end\\007\'; __radius_emit_cwd; }',
+      '__radius_emit_command_start() { case "$BASH_COMMAND" in __radius_emit_command_start*|__radius_emit_command_end*|printf*radius-cwd-*) return;; esac; if [ "${__radius_command_running:-0}" != "1" ]; then __radius_command_running=1; local cmd="${BASH_COMMAND%%[[:space:]]*}"; cmd="${cmd##*/}"; printf \'\\033]777;radius-command:start;%s\\007\' "${cmd//[^a-zA-Z0-9_.-]/}"; fi; }',
+      '__radius_emit_command_end() { __radius_command_running=0; printf \'\\033]777;radius-command:end\\007\'; printf \'\\033]7;file://%s%s\\007\' "${HOSTNAME:-localhost}" "$PWD"; }',
+      'unset -f __radius_emit_cwd 2>/dev/null || true',
       'case ";${PROMPT_COMMAND:-};" in *";__radius_emit_command_end;"*) ;; *) PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND;}__radius_emit_command_end";; esac',
       "trap '__radius_emit_command_start' DEBUG",
-      '__radius_emit_command_end',
-      CWD_INTEGRATION_READY_PRINTF,
+      '__radius_integration_ok=1',
+      'declare -F __radius_emit_command_start >/dev/null || __radius_integration_ok=0',
+      'declare -F __radius_emit_command_end >/dev/null || __radius_integration_ok=0',
+      'case ";${PROMPT_COMMAND:-};" in *";__radius_emit_command_end;"*) ;; *) __radius_integration_ok=0;; esac',
+      'case "$(trap -p DEBUG)" in *"__radius_emit_command_start"*) ;; *) __radius_integration_ok=0;; esac',
+      `if [ "$__radius_integration_ok" = "1" ]; then __radius_emit_command_end; ${CWD_INTEGRATION_READY_PRINTF}; else printf '\\033]777;radius-command:end\\007'; ${CWD_INTEGRATION_FAILED_PRINTF}; fi`,
+      'unset __radius_integration_ok',
     ])
   }
   if (shellName === 'fish') {
     return shellCommand([
-      'function __radius_emit_cwd; printf \'\\033]7;file://%s%s\\007\' (hostname) "$PWD"; end',
+      'functions --erase __radius_emit_command_start __radius_emit_command_end __radius_emit_cwd 2>/dev/null',
       'function __radius_emit_command_start --on-event fish_preexec; set -l cmd (string match -r \'^\\S+\' -- "$argv[1]"); set cmd (string replace -r \'^.*/\' \'\' -- "$cmd"); printf \'\\033]777;radius-command:start;%s\\007\' (string replace -ra \'[^a-zA-Z0-9_.-]\' \'\' -- "$cmd"); end',
-      'function __radius_emit_command_end --on-event fish_prompt; printf \'\\033]777;radius-command:end\\007\'; __radius_emit_cwd; end',
-      '__radius_emit_command_end',
-      CWD_INTEGRATION_READY_PRINTF,
+      'function __radius_emit_command_end --on-event fish_prompt; printf \'\\033]777;radius-command:end\\007\'; printf \'\\033]7;file://%s%s\\007\' (hostname) "$PWD"; end',
+      `if functions -q __radius_emit_command_start; and functions -q __radius_emit_command_end; __radius_emit_command_end; ${CWD_INTEGRATION_READY_PRINTF}; else; printf '\\033]777;radius-command:end\\007'; ${CWD_INTEGRATION_FAILED_PRINTF}; end`,
     ])
+  }
+  return null
+}
+
+export function createCwdIntegrationBootstrapCommand(shellCommandPath: string): string | null {
+  const shellName = basename(shellCommandPath)
+  if (shellName === 'zsh' || shellName === 'bash') {
+    return `eval "$${CWD_INTEGRATION_ENV}"; unset ${CWD_INTEGRATION_ENV}\r`
+  }
+  if (shellName === 'fish') {
+    return `eval "$${CWD_INTEGRATION_ENV}"; set -e ${CWD_INTEGRATION_ENV}\r`
   }
   return null
 }
 
 export class TerminalStartupIntegrationOutputFilter {
   private isFiltering = false
+  private statusBuffer = ''
 
   start(): void {
     this.isFiltering = true
+    this.statusBuffer = ''
   }
 
   removeSetupOutput(data: string): string {
     if (!this.isFiltering) return data
 
-    const readyMatch = CWD_INTEGRATION_READY_PATTERN.exec(data)
-    if (!readyMatch) return ''
+    const bufferedData = `${this.statusBuffer}${data}`
+    const statusMatch = CWD_INTEGRATION_STATUS_PATTERN.exec(bufferedData)
+    if (!statusMatch) {
+      this.statusBuffer = bufferedData.slice(-MAX_STARTUP_INTEGRATION_STATUS_BUFFER_CHARS)
+      return ''
+    }
 
     this.isFiltering = false
-    return data.slice(readyMatch.index + readyMatch[0].length)
+    this.statusBuffer = ''
+    const visibleData = bufferedData.slice(statusMatch.index + statusMatch[0].length)
+    return statusMatch[1] === 'failed'
+      ? `${CWD_INTEGRATION_FAILURE_MESSAGE}${visibleData}`
+      : visibleData
   }
 }
 

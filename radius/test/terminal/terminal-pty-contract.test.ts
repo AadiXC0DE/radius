@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 
 import {
+  CWD_INTEGRATION_ENV,
+  createCwdIntegrationBootstrapCommand,
+  createCwdIntegrationCommand,
   TerminalCommandOscTracker,
   TerminalCwdOscTracker,
   TerminalProjectScriptOscTracker,
+  TerminalStartupIntegrationOutputFilter,
   TerminalTitleOscTracker,
 } from '../../src/main/lib/terminal/terminal-cwd-integration.ts'
 
@@ -214,6 +219,123 @@ test('terminal session tracks shell cwd from OSC 7 state reports', async () => {
     /removeSetupOutput\(dataWithoutProjectScriptOsc\)/,
     'startup integration output should be filtered before replay and broadcast',
   )
+})
+
+test('terminal startup integration surfaces initialization failures after filtering setup output', () => {
+  const filter = new TerminalStartupIntegrationOutputFilter()
+  filter.start()
+
+  assert.equal(filter.removeSetupOutput('hidden setup output'), '')
+  assert.equal(
+    filter.removeSetupOutput('\x1b]777;radius-cwd-failed\x07prompt'),
+    '\r\nRadius terminal integration failed to initialize.\r\nprompt',
+  )
+})
+
+test('terminal startup integration recognizes ready markers split across PTY chunks', () => {
+  const filter = new TerminalStartupIntegrationOutputFilter()
+  filter.start()
+
+  assert.equal(filter.removeSetupOutput('hidden setup output\x1b]777;radius-cwd-'), '')
+  assert.equal(filter.removeSetupOutput('ready\x07prompt'), 'prompt')
+  assert.equal(filter.removeSetupOutput(' visible'), ' visible')
+})
+
+test('terminal startup integration recognizes failed markers split across PTY chunks', () => {
+  const filter = new TerminalStartupIntegrationOutputFilter()
+  filter.start()
+
+  assert.equal(filter.removeSetupOutput('hidden setup output\x1b]777;radius-cwd-fa'), '')
+  assert.equal(
+    filter.removeSetupOutput('iled\x07prompt'),
+    '\r\nRadius terminal integration failed to initialize.\r\nprompt',
+  )
+})
+
+const zshProbe = spawnSync('zsh', ['--version'], { encoding: 'utf8' })
+const bashProbe = spawnSync('bash', ['--version'], { encoding: 'utf8' })
+
+test('shell integrations emit cwd without calling a detachable helper', () => {
+  for (const shell of ['/bin/zsh', '/bin/bash', '/usr/bin/fish']) {
+    const integration = createCwdIntegrationCommand(shell)
+    assert.ok(integration)
+    assert.equal(
+      integration.match(/__radius_emit_cwd/g)?.length ?? 0,
+      1,
+      `${shell} should only mention the legacy cwd helper when erasing it`,
+    )
+  }
+})
+
+test('terminal startup sends shell integration through a short environment bootstrap', async () => {
+  const source = await readFile(sessionPath, 'utf8')
+
+  for (const shell of ['/bin/zsh', '/bin/bash', '/usr/bin/fish']) {
+    const bootstrap = createCwdIntegrationBootstrapCommand(shell)
+    assert.ok(bootstrap)
+    assert.ok(bootstrap.length < 100, `${shell} bootstrap should stay cheap for interactive line editors`)
+    assert.match(bootstrap, new RegExp(CWD_INTEGRATION_ENV))
+  }
+
+  assert.match(
+    source,
+    /\[CWD_INTEGRATION_ENV\]: cwdIntegrationCommand\.trimEnd\(\)/,
+    'the full integration should be inherited instead of typed through the interactive line editor',
+  )
+  assert.match(
+    source,
+    /pty\.write\(cwdIntegrationBootstrapCommand\)/,
+    'the PTY should receive only the short shell bootstrap command',
+  )
+})
+
+test('zsh terminal integration is idempotent and has no detachable cwd helper', {
+  skip: zshProbe.status !== 0,
+}, () => {
+  const integration = createCwdIntegrationCommand('/bin/zsh')
+  assert.ok(integration)
+
+  const result = spawnSync('zsh', ['-dfc', [
+    integration.trimEnd(),
+    integration.trimEnd(),
+    'unfunction __radius_emit_cwd 2>/dev/null || true',
+    '__radius_emit_command_end',
+    'typeset -p precmd_functions',
+    'typeset -p preexec_functions',
+  ].join('\n')], { encoding: 'utf8' })
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /command not found/)
+  assert.ok(result.stdout.includes('\x1b]777;radius-command:end\x07'))
+  assert.ok(result.stdout.includes('\x1b]7;file://'))
+
+  const precmdLine = result.stdout.split('\n').find((line) => line.includes('precmd_functions=')) ?? ''
+  const preexecLine = result.stdout.split('\n').find((line) => line.includes('preexec_functions=')) ?? ''
+  assert.equal(precmdLine.match(/__radius_emit_command_end/g)?.length, 1)
+  assert.equal(preexecLine.match(/__radius_emit_command_start/g)?.length, 1)
+})
+
+test('bash terminal integration is idempotent and has no detachable cwd helper', {
+  skip: bashProbe.status !== 0,
+}, () => {
+  const integration = createCwdIntegrationCommand('/bin/bash')
+  assert.ok(integration)
+
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-c', [
+    integration.trimEnd(),
+    integration.trimEnd(),
+    'unset -f __radius_emit_cwd 2>/dev/null || true',
+    '__radius_emit_command_end',
+    'declare -p PROMPT_COMMAND',
+  ].join('\n')], { encoding: 'utf8' })
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /command not found/)
+  assert.ok(result.stdout.includes('\x1b]777;radius-command:end\x07'))
+  assert.ok(result.stdout.includes('\x1b]7;file://'))
+
+  const promptCommandLine = result.stdout.split('\n').find((line) => line.includes('PROMPT_COMMAND=')) ?? ''
+  assert.equal(promptCommandLine.match(/__radius_emit_command_end/g)?.length, 1)
 })
 
 test('terminal session tracks active foreground commands from shell integration markers', async () => {
