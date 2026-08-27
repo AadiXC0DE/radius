@@ -23,6 +23,7 @@ import {
   resolveSidebarPinnedSectionAnchorMarginPx,
   resolveSidebarPinnedBoundaryClientRect,
   resolveSidebarPinnedDropZoneClientRect,
+  resolveVisibleSidebarPinnedGroupDropZoneClientRect,
   shouldCommitSidebarPinnedGroupDropOnRelease,
   shouldPreferSidebarPinnedGroupBottomDropTarget,
   shouldUseSidebarPinnedDropZoneRelease,
@@ -84,6 +85,51 @@ test('pinned group geometry cache cannot reuse a missing rect for mounted rows',
       hasRenderedPinnedGroupRows: true,
     }),
     true,
+  )
+})
+
+test('scrolled project groups only block drops inside their visible scroll viewport', () => {
+  const visibleGroupDropZone = resolveVisibleSidebarPinnedGroupDropZoneClientRect({
+    // Multiple project groups can leave the section spanning both far above
+    // and below the viewport after scrolling.
+    pinnedGroupsRect: rect(-240, 480),
+    scrollViewportRect: rect(166, 640),
+  })
+
+  assert.deepEqual(visibleGroupDropZone, rect(166, 480))
+  assert.equal(
+    isClientPointInsideSidebarPinnedDropZone(
+      { clientX: 80, clientY: 100 },
+      visibleGroupDropZone,
+      0,
+    ),
+    false,
+    'the clipped project section must not cover the fixed pinned tiles',
+  )
+  assert.equal(
+    isClientPointInsideSidebarPinnedDropZone(
+      { clientX: 80, clientY: 220 },
+      visibleGroupDropZone,
+      0,
+    ),
+    true,
+  )
+})
+
+test('fully scrolled-out project groups do not retain an invisible drop target', () => {
+  const visibleGroupDropZone = resolveVisibleSidebarPinnedGroupDropZoneClientRect({
+    pinnedGroupsRect: rect(-240, 120),
+    scrollViewportRect: rect(166, 640),
+  })
+
+  assert.deepEqual(visibleGroupDropZone, rect(166, 166))
+  assert.equal(
+    isClientPointInsideSidebarPinnedDropZone(
+      { clientX: 80, clientY: 166 },
+      visibleGroupDropZone,
+      SIDEBAR_PINNED_GROUP_DROP_ZONE_EXIT_SLOP_PX,
+    ),
+    false,
   )
 })
 
@@ -483,6 +529,47 @@ test('pinned boundary resolves above pinned groups when they exist', () => {
     right: pinnedGroupsRect.right,
     y: pinnedGroupsRect.top,
   })
+})
+
+test('empty pinned geometry stays anchored when pinned groups scroll behind the fixed section', () => {
+  const sectionRect = rect(64, 64)
+  const resolveGeometry = (scrollTop: number) => {
+    const pinnedGroupsRect = rect(92 - scrollTop, 172 - scrollTop)
+    const listRect = rect(180 - scrollTop, 420 - scrollTop)
+    return {
+      boundary: resolveSidebarPinnedBoundaryClientRect({
+        listRect,
+        pinnedGroupsRect,
+        pinnedTabSlotEntriesLength: 0,
+        sectionRect,
+      }),
+      zone: resolveSidebarPinnedDropZoneClientRect({
+        listRect,
+        pinnedGroupsRect,
+        pinnedTabSlotEntriesLength: 0,
+        sectionRect,
+        shouldCollapseSinglePinnedDragOut: false,
+      }),
+    }
+  }
+
+  const onceScrolledBehind = resolveGeometry(120)
+  const deeplyScrolled = resolveGeometry(300)
+
+  assert.deepEqual(onceScrolledBehind, {
+    boundary: {
+      left: sectionRect.left,
+      right: sectionRect.right,
+      y: sectionRect.bottom,
+    },
+    zone: {
+      bottom: sectionRect.bottom,
+      left: sectionRect.left,
+      right: sectionRect.right,
+      top: sectionRect.bottom - SIDEBAR_PINNED_EMPTY_DROP_ZONE_OUTSET_PX,
+    },
+  })
+  assert.deepEqual(deeplyScrolled, onceScrolledBehind)
 })
 
 test('pinned boundary clamps to sticky pinned section when normal rows scroll underneath', () => {
