@@ -44,6 +44,7 @@ function makeSeed(options: {
       modelLabel: options.modelLabel ?? 'Opus',
       intelligenceLabel: 'High',
       intelligenceBars: 3,
+      intelligenceTotalBars: 4,
       showIntelligence: true,
     },
   })
@@ -85,6 +86,12 @@ test('cached presentation seeds remain profile-partition local and reject tamper
     profile: { ...seed.profile, colorHex: '#EC9A7C' },
   }
   assert.equal(parseNewtabPresentationSeed(tampered), null)
+
+  const legacyFixedBarSeed = structuredClone(seed) as Partial<typeof seed> & {
+    runtime: Partial<typeof seed.runtime>
+  }
+  delete legacyFixedBarSeed.runtime.intelligenceTotalBars
+  assert.equal(parseNewtabPresentationSeed(legacyFixedBarSeed), null)
 })
 
 test('a short-lived staged seed bridges an immediate next-tab creation race', () => {

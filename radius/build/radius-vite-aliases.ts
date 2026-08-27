@@ -77,6 +77,7 @@ export function buildRadiusViteAliases(input: {
     { find: '@inspector/chat-core/agent/mcp', replacement: resolve(input.packagesDir, 'chat-core/src/agent/mcp.ts') },
     { find: '@inspector/chat-core/agent/shell-command-summary', replacement: resolve(input.packagesDir, 'chat-core/src/agent/shell-command-summary.ts') },
     { find: '@inspector/chat-core/model-picker', replacement: resolve(input.packagesDir, 'chat-core/src/modelPickerResolver.ts') },
+    { find: '@inspector/chat-core/thinking-level-indicator', replacement: resolve(input.packagesDir, 'chat-core/src/thinkingLevelIndicator.ts') },
     { find: '@inspector/chat-core', replacement: resolve(input.packagesDir, 'chat-core/src/index.ts') },
   )
 

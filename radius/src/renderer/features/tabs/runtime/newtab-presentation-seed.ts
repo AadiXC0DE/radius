@@ -7,6 +7,7 @@ import {
   type NewtabPresentationSeed,
 } from '@shared/internal-pages/newtab-presentation-seed'
 import type { SettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import thinkingLevelIndicator from '@inspector/chat-core/thinking-level-indicator'
 import {
   resolveBrowserShellRuntimeSelection,
   resolveInitialRuntimeSelection,
@@ -17,15 +18,7 @@ import {
   shouldShowIntelligenceControlForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 
-const INTELLIGENCE_BAR_COUNTS: Readonly<Record<string, number>> = {
-  off: 0,
-  minimal: 0,
-  low: 1,
-  medium: 2,
-  high: 3,
-  xhigh: 4,
-  max: 4,
-}
+const { thinkingLevelIndicatorState } = thinkingLevelIndicator
 
 function presentationRuntimeForSelection(
   selection: BrowserShellRuntimeSelection,
@@ -35,14 +28,16 @@ function presentationRuntimeForSelection(
   const intelligenceOptions = intelligenceOptionsForRuntimeModel(selection.model)
   const intelligenceLabel = intelligenceOptions
     .find((option) => option.id === selection.intelligenceLevel)?.label ?? selection.intelligenceLevel
-  const explicitBars = INTELLIGENCE_BAR_COUNTS[selection.intelligenceLevel.trim().toLowerCase()]
-  const optionIndex = intelligenceOptions.findIndex((option) => option.id === selection.intelligenceLevel)
-  const intelligenceBars = explicitBars ?? Math.max(1, optionIndex + 1)
+  const intelligenceIndicator = thinkingLevelIndicatorState(
+    selection.intelligenceLevel,
+    intelligenceOptions,
+  )
   return {
     selection,
     modelLabel,
     intelligenceLabel,
-    intelligenceBars,
+    intelligenceBars: intelligenceIndicator.filledBars,
+    intelligenceTotalBars: intelligenceIndicator.totalBars,
     showIntelligence: shouldShowIntelligenceControlForRuntimeModel(selection.model),
   }
 }
