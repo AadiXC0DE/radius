@@ -235,13 +235,24 @@ test('Radius reapplies its current presentation policy over cached provider meta
       maxPrimaryModels: 1,
       primaryCanonicalModelIds: ['stale-model'],
     },
-    models: [{ id: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, label: 'GPT-5.5' }],
+    models: [
+      { id: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, label: 'GPT-5.6-Sol' },
+      { id: 'codex-bridge/gpt-5.4', label: 'gpt-5.4' },
+      { id: 'codex-bridge/gpt-5.4-mini', label: 'GPT-5.4-Mini' },
+      { id: 'codex-bridge/gpt-5.3-codex', label: 'gpt-5.3-codex' },
+    ],
   })
 
   assert.deepEqual(catalog.presentationPolicy, {
     maxPrimaryModels: 3,
     primaryCanonicalModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
   })
+  assert.deepEqual(catalog.models.map((model) => model.label), [
+    'GPT-5.6 Sol',
+    'GPT-5.4',
+    'GPT-5.4 Mini',
+    'GPT-5.3 Codex',
+  ])
 })
 
 test('runtime extension registry exposes runtime catalogs and derives model catalog alias', () => {

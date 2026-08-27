@@ -38,6 +38,7 @@ const CODEX_BRIDGE_CREDENTIAL_SOURCES = new Set<string>([
 const CODEX_BRIDGE_RUNTIME_MODEL_PREFIX = `${CODEX_BRIDGE_PROVIDER_ID}/`
 const CODEX_BRIDGE_LEGACY_CONFIG_MODEL_ID = 'default'
 const CODEX_BRIDGE_LEGACY_SOL_MODEL_ID = 'gpt-5.6-radius'
+const CODEX_MODEL_DISPLAY_LABEL_PATTERN = /^gpt-(\d+(?:\.\d+)*)([^()]*)?(\s*\(.*\))?$/i
 const CODEX_BRIDGE_LEGACY_CREDENTIAL_SEGMENTS = new Set([
   'openai',
   'openai-codex',
@@ -80,6 +81,24 @@ export function normalizeCodexBridgeRuntimeModelAlias(value?: string | null): st
     return `${CODEX_BRIDGE_RUNTIME_MODEL_PREFIX}${CODEX_BRIDGE_SOL_MODEL_ID}`
   }
   return trimmed
+}
+
+export function normalizeCodexBridgeModelDisplayLabel(value: string): string {
+  const label = value.trim()
+  const match = CODEX_MODEL_DISPLAY_LABEL_PATTERN.exec(label)
+  if (!match) return label
+
+  const version = match[1]
+  const modelName = (match[2] ?? '')
+    .split(/[\s-]+/)
+    .filter(Boolean)
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1).toLowerCase()}`)
+    .join(' ')
+  const qualifier = match[3]?.trim()
+  return [
+    `GPT-${version}${modelName ? ` ${modelName}` : ''}`,
+    qualifier,
+  ].filter(Boolean).join(' ')
 }
 
 function normalizeCodexBridgeModelId(value?: string | null): string | undefined {

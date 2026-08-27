@@ -52,7 +52,7 @@ test('Codex model discovery paginates and returns the actual API-key lane models
                   {
                     id: 'gpt-5.6-terra',
                     model: 'gpt-5.6-terra',
-                    displayName: 'GPT-5.6 Terra (Azure)',
+                    displayName: 'GPT-5.6-Terra (Azure)',
                     description: 'Configured Azure Terra deployment',
                     hidden: false,
                     isDefault: true,
@@ -73,7 +73,7 @@ test('Codex model discovery paginates and returns the actual API-key lane models
                   {
                     id: 'gpt-5.6-sol',
                     model: 'gpt-5.6-sol',
-                    displayName: 'GPT-5.6 Sol (Azure)',
+                    displayName: 'GPT-5.6-Sol (Azure)',
                     hidden: false,
                     supportedReasoningEfforts: [
                       { reasoningEffort: 'high', description: 'High reasoning' },
@@ -84,7 +84,7 @@ test('Codex model discovery paginates and returns the actual API-key lane models
                 {
                   id: 'gpt-5.6-luna',
                   model: 'gpt-5.6-luna',
-                  displayName: 'GPT-5.6 Luna (Azure)',
+                  displayName: 'GPT-5.6-Luna (Azure)',
                   hidden: false,
                 },
                 { id: 'gpt-5.5', model: 'gpt-5.5', displayName: 'GPT-5.5', hidden: false },
@@ -121,8 +121,10 @@ test('Codex model discovery paginates and returns the actual API-key lane models
     assert.equal(catalog.models[0]?.rank, undefined)
     assert.equal(catalog.models[1]?.hidden, true)
     assert.equal(catalog.models[2]?.supportsPrioritySpeed, true)
+    assert.equal(catalog.models[2]?.label, 'GPT-5.6 Sol (Azure)')
     assert.deepEqual(catalog.models[2]?.supportedThinkingLevels, ['high', 'ultra'])
     assert.equal(catalog.models[2]?.rank, 'Default')
+    assert.equal(catalog.models[3]?.label, 'GPT-5.6 Luna (Azure)')
     assert.deepEqual(
       catalog.models
         .filter((model) => model.hidden !== true)
@@ -154,11 +156,15 @@ test('Codex CLI catalog comes from the active app-server configuration', async (
               {
                 id: 'gpt-5.6-luna',
                 model: 'gpt-5.6-luna',
-                displayName: 'GPT-5.6 Luna (Azure)',
+                displayName: 'GPT-5.6-Luna (Azure)',
                 description: 'Configured Azure Luna deployment',
                 isDefault: true,
               },
-              { id: 'gpt-5.5', model: 'gpt-5.5', displayName: 'GPT-5.5', hidden: false },
+              { id: 'gpt-5.5', model: 'gpt-5.5', displayName: 'gpt-5.5', hidden: false },
+              { id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'gpt-5.4', hidden: false },
+              { id: 'gpt-5.4-mini', model: 'gpt-5.4-mini', displayName: 'GPT-5.4-Mini', hidden: false },
+              { id: 'gpt-5.3-codex', model: 'gpt-5.3-codex', displayName: 'gpt-5.3-codex', hidden: false },
+              { id: 'gpt-5.2', model: 'gpt-5.2', displayName: 'gpt-5.2', hidden: false },
             ],
             nextCursor: null,
           }) as never,
@@ -175,6 +181,10 @@ test('Codex CLI catalog comes from the active app-server configuration', async (
     assert.deepEqual(catalog.models.map((model) => model.label), [
       'GPT-5.6 Luna (Azure)',
       'GPT-5.5',
+      'GPT-5.4',
+      'GPT-5.4 Mini',
+      'GPT-5.3 Codex',
+      'GPT-5.2',
     ])
     assert.equal(catalog.models[0]?.rank, undefined)
     assert.equal(catalog.models[1]?.rank, 'Default')

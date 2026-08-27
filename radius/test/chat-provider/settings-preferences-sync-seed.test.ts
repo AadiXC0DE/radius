@@ -270,7 +270,7 @@ test('the presentation seed supplies the discovered model label before the host 
         permissionMode: 'bypass',
         chatMode: 'agent',
       },
-      modelLabel: 'GPT-5.6 Sol (Azure)',
+      modelLabel: 'GPT-5.6-Sol (Azure)',
       intelligenceLabel: 'Medium',
       intelligenceBars: 2,
       showIntelligence: true,

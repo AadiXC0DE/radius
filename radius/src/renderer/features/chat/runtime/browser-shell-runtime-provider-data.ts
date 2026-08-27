@@ -34,6 +34,7 @@ import {
 } from '@shared/chat/contracts'
 import {
   CODEX_BRIDGE_PROVIDER_ID,
+  normalizeCodexBridgeModelDisplayLabel,
   normalizeCodexBridgeRuntimeModelAlias,
 } from '@shared/codex/codex-bridge-runtime'
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
@@ -359,7 +360,10 @@ export function applyRuntimeProviderPresentationSeed(
   const provider = seed.runtime.selection.provider
   const catalog = modelCatalogForProvider(provider)
   const modelId = normalizeCodexBridgeRuntimeModelAlias(seed.runtime.selection.model)
-  const modelLabel = seed.runtime.modelLabel.trim()
+  const rawModelLabel = seed.runtime.modelLabel.trim()
+  const modelLabel = provider === CODEX_BRIDGE_PROVIDER_ID
+    ? normalizeCodexBridgeModelDisplayLabel(rawModelLabel)
+    : rawModelLabel
   if (!catalog || !modelId || !modelLabel) return
 
   const existingIndex = catalog.models.findIndex((model) => model.id === modelId)

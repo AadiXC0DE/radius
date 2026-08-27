@@ -1,4 +1,8 @@
 import type { BrowserShellRuntimeProvider } from '../chat/contracts.ts'
+import {
+  CODEX_BRIDGE_PROVIDER_ID,
+  normalizeCodexBridgeModelDisplayLabel,
+} from '../codex/codex-bridge-runtime.ts'
 import type {
   AgentHarnessModelPresentationPolicy,
   AgentHarnessRuntimeProviderRuntimeCatalog,
@@ -33,12 +37,19 @@ export function applyAgentHarnessModelPresentationPolicy(
   catalog: AgentHarnessRuntimeProviderRuntimeCatalog,
 ): AgentHarnessRuntimeProviderRuntimeCatalog {
   const presentationPolicy = agentHarnessModelPresentationPolicy(catalog.provider)
+  const models = catalog.provider === CODEX_BRIDGE_PROVIDER_ID
+    ? catalog.models.map((model) => ({
+        ...model,
+        label: normalizeCodexBridgeModelDisplayLabel(model.label),
+      }))
+    : catalog.models
   if (!presentationPolicy) {
     const { presentationPolicy: _ignored, ...unconfiguredCatalog } = catalog
-    return unconfiguredCatalog
+    return { ...unconfiguredCatalog, models }
   }
   return {
     ...catalog,
     presentationPolicy,
+    models,
   }
 }

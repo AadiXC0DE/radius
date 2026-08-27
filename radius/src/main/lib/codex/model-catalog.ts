@@ -12,6 +12,7 @@ import {
 } from '@shared/codex/codex-bridge-model-catalog.ts'
 import {
   codexBridgeRuntimeModelId,
+  normalizeCodexBridgeModelDisplayLabel,
   type CodexBridgeCredentialSource,
 } from '@shared/codex/codex-bridge-runtime.ts'
 import { createAgentHarnessModelCatalogFingerprint } from '@main/lib/agent-runtime/model-catalog-fingerprint.ts'
@@ -98,7 +99,9 @@ function modelOption(
     ...(canonicalModelId ? { canonicalModelId } : {}),
     ...(resolvedModelId ? { resolvedModelId } : {}),
     alias: false,
-    label: stringFromUnknown(record.displayName) ?? runtimeModelId,
+    label: normalizeCodexBridgeModelDisplayLabel(
+      stringFromUnknown(record.displayName) ?? runtimeModelId,
+    ),
     ...(stringFromUnknown(record.description) ? { description: stringFromUnknown(record.description) } : {}),
     thinking: Boolean(levels?.length),
     ...(levels ? { supportedThinkingLevels: levels } : {}),
