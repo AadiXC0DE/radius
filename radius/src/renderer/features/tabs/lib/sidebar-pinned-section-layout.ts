@@ -45,6 +45,30 @@ export function isSidebarPinnedGroupDropGeometryCacheValid(input: {
   return input.hasCachedGroupDropZoneRect === input.hasRenderedPinnedGroupRows
 }
 
+export function resolveVisibleSidebarPinnedGroupDropZoneClientRect({
+  pinnedGroupsRect,
+  scrollViewportRect,
+}: {
+  pinnedGroupsRect: SidebarPinnedDropZoneRect | null
+  scrollViewportRect: SidebarPinnedDropZoneRect | null
+}): SidebarPinnedDropZoneRect | null {
+  if (!pinnedGroupsRect) return null
+  if (!scrollViewportRect) return pinnedGroupsRect
+
+  const left = Math.max(pinnedGroupsRect.left, scrollViewportRect.left)
+  const right = Math.max(
+    left,
+    Math.min(pinnedGroupsRect.right, scrollViewportRect.right),
+  )
+  const top = Math.max(pinnedGroupsRect.top, scrollViewportRect.top)
+  const bottom = Math.max(
+    top,
+    Math.min(pinnedGroupsRect.bottom, scrollViewportRect.bottom),
+  )
+
+  return { bottom, left, right, top }
+}
+
 export type SidebarPinnedTargetClientRect = {
   height: number
   left: number
@@ -185,6 +209,33 @@ type SidebarPinnedDropZoneInput = {
   shouldCollapseSinglePinnedDragOut: boolean
 }
 
+function resolveSidebarEmptyPinnedDropVerticalBounds({
+  nextContentTop,
+  pinnedGroupsRect,
+  sectionRect,
+}: {
+  nextContentTop: number
+  pinnedGroupsRect: SidebarPinnedDropZoneRect | null
+  sectionRect: SidebarPinnedDropZoneRect | null
+}): Pick<SidebarPinnedDropZoneRect, 'bottom' | 'top'> {
+  const rawTop = nextContentTop - SIDEBAR_PINNED_EMPTY_DROP_ZONE_OUTSET_PX
+  const rawBottom = pinnedGroupsRect
+    ? nextContentTop
+    : nextContentTop + SIDEBAR_PINNED_EMPTY_DROP_ZONE_LIST_OVERLAP_PX
+  // The next-content anchor lives inside the scrolling surface while the
+  // pinned section does not. Once that content scrolls behind the pinned
+  // section, translate the whole empty drop band down to the fixed section
+  // edge so its hit target and preview rect stay in viewport coordinates.
+  const clampedOffsetY = sectionRect
+    ? Math.max(0, sectionRect.bottom - rawBottom)
+    : 0
+
+  return {
+    bottom: rawBottom + clampedOffsetY,
+    top: rawTop + clampedOffsetY,
+  }
+}
+
 export function resolveSidebarPinnedDropZoneClientRect({
   listRect,
   pinnedGroupsRect,
@@ -200,19 +251,22 @@ export function resolveSidebarPinnedDropZoneClientRect({
   const left = anchorRect.left
   const right = anchorRect.right
   const nextContentTop = pinnedGroupsRect?.top ?? listRect?.top ?? anchorRect.top
+  const emptyDropBounds = resolveSidebarEmptyPinnedDropVerticalBounds({
+    nextContentTop,
+    pinnedGroupsRect,
+    sectionRect,
+  })
   const top = hasVisiblePinnedDropTiles
     ? sectionRect?.top ?? anchorRect.top
     : Math.min(
         sectionRect?.top ?? anchorRect.top,
-        nextContentTop - SIDEBAR_PINNED_EMPTY_DROP_ZONE_OUTSET_PX,
+        emptyDropBounds.top,
       )
   const bottom = Math.max(
     sectionRect?.bottom ?? top,
     hasVisiblePinnedDropTiles
       ? sectionRect?.bottom ?? top
-      : pinnedGroupsRect
-        ? nextContentTop
-        : nextContentTop + SIDEBAR_PINNED_EMPTY_DROP_ZONE_LIST_OVERLAP_PX,
+      : emptyDropBounds.bottom,
   )
 
   return {
@@ -241,12 +295,14 @@ export function resolveSidebarPinnedBoundaryClientRect({
   const nextContentTop = pinnedGroupsRect?.top ?? listRect?.top ?? sectionRect?.bottom ?? anchorRect.top
   const hasVisiblePinnedDropTiles =
     pinnedTabSlotEntriesLength > 0 && !shouldCollapseSinglePinnedDragOut
-  const emptyDropBoundary = pinnedGroupsRect
-    ? nextContentTop
-    : nextContentTop + SIDEBAR_PINNED_EMPTY_DROP_ZONE_LIST_OVERLAP_PX
+  const emptyDropBounds = resolveSidebarEmptyPinnedDropVerticalBounds({
+    nextContentTop,
+    pinnedGroupsRect,
+    sectionRect,
+  })
   const stickySectionBottom = hasVisiblePinnedDropTiles
     ? (sectionRect ? Math.max(sectionRect.bottom, nextContentTop) : nextContentTop)
-    : emptyDropBoundary
+    : emptyDropBounds.bottom
 
   return {
     left: anchorRect.left,
@@ -277,7 +333,7 @@ export function isClientPointInsideSidebarPinnedDropZone(
   rect: SidebarPinnedDropZoneRect | null,
   slopPx = SIDEBAR_PINNED_DROP_ZONE_HIT_SLOP_PX,
 ): boolean {
-  if (!rect) return false
+  if (!rect || rect.bottom <= rect.top || rect.right <= rect.left) return false
   return (
     point.clientX >= rect.left &&
     point.clientX <= rect.right &&
