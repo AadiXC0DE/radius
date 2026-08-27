@@ -51,6 +51,19 @@ static const void* kTabSearchMenuPayloadKey = &kTabSearchMenuPayloadKey;
 
 namespace {
 
+constexpr CGFloat kTabSearchHorizontalInset = 5.0;
+constexpr CGFloat kTabSearchVerticalInset = 2.0;
+constexpr CGFloat kTabSearchFieldHeight = 28.0;
+constexpr CGFloat kTabRowHeight = 24.0;
+constexpr CGFloat kTabRowLeadingInset = 12.0;
+constexpr CGFloat kTabRowTrailingInset = 12.0;
+constexpr CGFloat kTabRowIconSize = 16.0;
+// NSTextField labels have a small intrinsic leading inset; a 6pt frame gap
+// produces an optical 8pt gap and aligns titles with stock NSMenu rows.
+constexpr CGFloat kTabRowIconTextGap = 6.0;
+constexpr CGFloat kTabRowSelectionHorizontalInset = 5.0;
+constexpr CGFloat kTabRowSelectionVerticalInset = 1.5;
+
 NSString* GetStringArgument(napi_env env, napi_value value) {
   size_t length = 0;
   if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) {
@@ -197,6 +210,7 @@ NSImage* FallbackFaviconImage() {
                               accessibilityDescription:nil];
     if (image) {
       image.size = NSMakeSize(16, 16);
+      [image setTemplate:YES];
       return image;
     }
   }
@@ -347,6 +361,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)didSelectHistory:(NSMenuItem*)sender;
 - (void)didSelectBookmarks:(NSMenuItem*)sender;
 - (void)focusSearchField;
+- (void)keepSearchFieldActive;
 - (void)selectTabItem:(nullable NSMenuItem*)item;
 - (void)selectFirstVisibleTabItem;
 - (void)moveTabSelectionByDelta:(NSInteger)delta;
@@ -364,22 +379,22 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @implementation BSTabSearchHeaderView
 
 + (instancetype)headerWithWidth:(CGFloat)width helper:(BSTabSearchMenuHelper*)helper {
-  // Tight horizontal AND vertical insets so the search-field bezel
-  // hugs the menu's visible edges — NSMenu adds a small intrinsic
-  // margin around custom views and a few pt above the first item, so
-  // dropping our own padding doesn't clip the bezel.
-  const CGFloat kHorizontalInset = 4.0;
-  const CGFloat kVerticalInset = 0.0;
-  const CGFloat kFieldHeight = 28.0;
-  const CGFloat kHeight = kFieldHeight + kVerticalInset * 2;
+  // Give the search pill a balanced 5pt horizontal / 2pt vertical frame.
+  // The menu contributes its own outer chrome, so this keeps the field roomy
+  // without making the header feel detached from the results below it.
+  const CGFloat kHeight =
+      kTabSearchFieldHeight + kTabSearchVerticalInset * 2;
   BSTabSearchHeaderView* header =
       [[self alloc] initWithFrame:NSMakeRect(0, 0, width, kHeight)];
   header.helper = helper;
+  header.autoresizingMask = NSViewWidthSizable;
 
   NSSearchField* field = [[NSSearchField alloc]
-      initWithFrame:NSMakeRect(kHorizontalInset, kVerticalInset,
-                                MAX(0, width - kHorizontalInset * 2),
-                                kFieldHeight)];
+      initWithFrame:NSMakeRect(kTabSearchHorizontalInset,
+                                kTabSearchVerticalInset,
+                                MAX(0, width -
+                                           kTabSearchHorizontalInset * 2),
+                                kTabSearchFieldHeight)];
   field.placeholderString = @"Search tabs (⇧⌘A)…";
   field.font = [NSFont systemFontOfSize:13];
   field.bezelStyle = NSTextFieldRoundedBezel;
@@ -409,7 +424,6 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   NSView* contentView = window.contentView;
   if (!window || !contentView || !self.searchField) return;
 
-  const CGFloat kHorizontalInset = 4.0;
   NSRect frameInContent = [self convertRect:self.bounds toView:contentView];
   CGFloat availableWidth =
       NSWidth(contentView.bounds) - NSMinX(frameInContent);
@@ -420,8 +434,9 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   self.frame = headerFrame;
 
   NSRect fieldFrame = self.searchField.frame;
-  fieldFrame.origin.x = kHorizontalInset;
-  fieldFrame.size.width = MAX(0, availableWidth - kHorizontalInset * 2);
+  fieldFrame.origin.x = kTabSearchHorizontalInset;
+  fieldFrame.size.width =
+      MAX(0, availableWidth - kTabSearchHorizontalInset * 2);
   self.searchField.frame = fieldFrame;
 }
 
@@ -432,63 +447,57 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 + (instancetype)itemViewWithEntry:(BSTabSearchEntry*)entry
                             width:(CGFloat)width
                            helper:(BSTabSearchMenuHelper*)helper {
-  // Match the system NSMenu item height so neighboring system items
-  // (search field, section header) line up cleanly.
-  const CGFloat kHeight = 22.0;
-  const CGFloat kIconSize = 16.0;
-  const CGFloat kLeftPadding = 12.0;
-  const CGFloat kIconTextGap = 8.0;
-  const CGFloat kRightPadding = 12.0;
-
   BSTabSearchTabItemView* view =
-      [[self alloc] initWithFrame:NSMakeRect(0, 0, width, kHeight)];
+      [[self alloc] initWithFrame:NSMakeRect(0, 0, width, kTabRowHeight)];
   view.helper = helper;
   view.wantsLayer = YES;
+  view.autoresizingMask = NSViewWidthSizable;
 
-  // Selection layer sits underneath the icon/title.
+  // A 21pt selection capsule inside a 24pt row gives the title and icon a
+  // true optical center while preserving the compact density of a macOS menu.
   CALayer* hl = [CALayer layer];
-  hl.cornerRadius = 4.0;
+  hl.cornerRadius = 5.0;
   if (@available(macOS 10.15, *)) {
     hl.cornerCurve = kCACornerCurveContinuous;
   }
   hl.backgroundColor = [NSColor.clearColor CGColor];
-  hl.frame = NSInsetRect(view.bounds, 4.0, 1.0);
+  hl.actions = @{ @"backgroundColor" : [NSNull null] };
+  hl.frame = NSInsetRect(view.bounds, kTabRowSelectionHorizontalInset,
+                         kTabRowSelectionVerticalInset);
   hl.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
   [view.layer addSublayer:hl];
   view.highlightLayer = hl;
 
   // Favicon (16pt, leading).
   NSImageView* iconView = [[NSImageView alloc]
-      initWithFrame:NSMakeRect(kLeftPadding,
-                               (kHeight - kIconSize) / 2.0,
-                               kIconSize, kIconSize)];
+      initWithFrame:NSMakeRect(kTabRowLeadingInset,
+                               (kTabRowHeight - kTabRowIconSize) / 2.0,
+                               kTabRowIconSize, kTabRowIconSize)];
   iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
   iconView.image = entry.favicon ?: FallbackFaviconImage();
-  if (!entry.favicon) {
+  if (!entry.favicon || iconView.image.isTemplate) {
     iconView.contentTintColor = NSColor.tertiaryLabelColor;
   }
   [view addSubview:iconView];
   view.iconView = iconView;
 
   // Title fills middle.
-  const CGFloat titleX = kLeftPadding + kIconSize + kIconTextGap;
-  const CGFloat titleRight = kRightPadding;
-  NSTextField* title = [[NSTextField alloc]
-      initWithFrame:NSMakeRect(titleX, 0,
-                                MAX(0, width - titleX - titleRight),
-                                kHeight)];
-  title.editable = NO;
-  title.bezeled = NO;
-  title.drawsBackground = NO;
-  title.selectable = NO;
-  title.font = [NSFont systemFontOfSize:13];
+  const CGFloat titleX = kTabRowLeadingInset + kTabRowIconSize +
+                         kTabRowIconTextGap;
+  NSTextField* title = [NSTextField labelWithString:
+      entry.title.length > 0
+          ? entry.title
+          : (entry.host.length > 0 ? entry.host : entry.url)];
+  title.font = [NSFont menuFontOfSize:0];
   title.textColor = NSColor.labelColor;
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.cell.usesSingleLineMode = YES;
   title.alignment = NSTextAlignmentLeft;
-  title.stringValue = entry.title.length > 0
-                          ? entry.title
-                          : (entry.host.length > 0 ? entry.host : entry.url);
+  [title sizeToFit];
+  CGFloat titleHeight = ceil(NSHeight(title.frame));
+  title.frame = NSMakeRect(
+      titleX, round((kTabRowHeight - titleHeight) / 2.0),
+      MAX(0, width - titleX - kTabRowTrailingInset), titleHeight);
   title.autoresizingMask = NSViewWidthSizable;
   [view addSubview:title];
   view.titleLabel = title;
@@ -697,11 +706,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // item highlighting). The caret-blink keep-alive timer below is
   // sufficient to keep the field editor's insertion point visible.
   [self.headerView resizeSearchFieldToMenuWindow];
-  [menuWindow makeFirstResponder:field];
-  // Force the field editor into the cell. selectText: ensures the
-  // current editor exists and the caret is visible immediately even
-  // when the field's stringValue is empty.
-  [field selectText:nil];
+  [self keepSearchFieldActive];
   [self selectFirstVisibleTabItem];
   // Move the selection to the end so we have a true insertion point
   // (selectText: selects all, which paints a selection range instead
@@ -712,6 +717,28 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     [editor setSelectedRange:NSMakeRange(length, 0)];
   }
   [self installCaretBlinkKeepAlive];
+}
+
+- (void)keepSearchFieldActive {
+  NSSearchField* field = self.headerView.searchField;
+  NSWindow* menuWindow = field.window;
+  if (!field || !menuWindow) return;
+
+  NSText* editor = field.currentEditor;
+  NSRange selection = editor
+                          ? editor.selectedRange
+                          : NSMakeRange(field.stringValue.length, 0);
+  if (menuWindow.firstResponder != editor) {
+    [menuWindow makeFirstResponder:field];
+    [field selectText:nil];
+    editor = field.currentEditor;
+  }
+  if (!editor) return;
+
+  NSUInteger length = editor.string.length;
+  NSUInteger location = MIN(selection.location, length);
+  NSUInteger rangeLength = MIN(selection.length, length - location);
+  [editor setSelectedRange:NSMakeRange(location, rangeLength)];
 }
 
 - (void)installCaretBlinkKeepAlive {
@@ -965,33 +992,23 @@ NSMenuItem* BuildSectionHeaderItem(NSString* title, CGFloat width) {
   // reserve a fixed left-side image column (~22pt) even when no image
   // is set, which pushes the header text further right than we want
   // for a small-caps section label.
-  const CGFloat kLabelHeight = 18.0;
-  // Extra breathing room ABOVE the section label, separating it from
-  // the search field row above. Container is non-flipped (y=0 at the
-  // bottom, higher y is higher on screen), so we keep the label at
-  // y=0 and grow the container upward — the empty space ends up at
-  // high y, which is visually above the label / below the search
-  // field.
-  const CGFloat kTopPadding = 2.0;
-  const CGFloat kHeight = kLabelHeight + kTopPadding;
-  const CGFloat kLeftIndent = 12.0;
+  const CGFloat kHeight = 21.0;
+  const CGFloat kLeftIndent = kTabRowLeadingInset;
   NSView* container =
       [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, kHeight)];
-  NSTextField* label = [[NSTextField alloc]
-      initWithFrame:NSMakeRect(kLeftIndent, 0,
-                                MAX(0, width - kLeftIndent - 8.0),
-                                kLabelHeight)];
-  label.editable = NO;
-  label.bezeled = NO;
-  label.drawsBackground = NO;
-  label.selectable = NO;
+  container.autoresizingMask = NSViewWidthSizable;
+  NSTextField* label = [NSTextField labelWithString:title];
   label.font = [NSFont systemFontOfSize:10
                                   weight:NSFontWeightSemibold];
   label.textColor = NSColor.tertiaryLabelColor;
   label.lineBreakMode = NSLineBreakByTruncatingTail;
   label.cell.usesSingleLineMode = YES;
   label.alignment = NSTextAlignmentLeft;
-  label.stringValue = title;
+  [label sizeToFit];
+  CGFloat labelHeight = ceil(NSHeight(label.frame));
+  label.frame = NSMakeRect(
+      kLeftIndent, round((kHeight - labelHeight) / 2.0) - 1.0,
+      MAX(0, width - kLeftIndent - kTabRowTrailingInset), labelHeight);
   label.autoresizingMask = NSViewWidthSizable;
   [container addSubview:label];
 
@@ -1391,12 +1408,16 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
         return [strongHeader.helper activateSelectedTab] ? nil : event;
       case 125:  // ArrowDown
         [strongHeader.helper moveTabSelectionByDelta:1];
+        [strongHeader.helper keepSearchFieldActive];
         return nil;
       case 126:  // ArrowUp
         [strongHeader.helper moveTabSelectionByDelta:-1];
+        [strongHeader.helper keepSearchFieldActive];
         return nil;
       case 123:  // ArrowLeft
       case 124:  // ArrowRight
+        [strongHeader.helper keepSearchFieldActive];
+        editor = strongHeader.searchField.currentEditor;
         if (editor) {
           [editor keyDown:event];
           return nil;
@@ -1409,6 +1430,8 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     }
     NSString* characters = event.charactersIgnoringModifiers;
     if (characters.length == 0) return event;
+    [strongHeader.helper keepSearchFieldActive];
+    editor = strongHeader.searchField.currentEditor;
     if (editor) {
       [editor keyDown:event];
     } else {
