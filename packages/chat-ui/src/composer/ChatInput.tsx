@@ -37,6 +37,7 @@ import { QueuedMessagesPanel } from './QueuedMessagesPanel'
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel'
 import { getEditorTextWithMarkdownLinks } from './pastedLinks'
 import { TipTapEditor } from './TipTapEditor'
+import thinkingLevelIndicator from '@inspector/chat-core/thinking-level-indicator'
 import type {
   ChatInputAttachmentsFeature,
   ChatInputAttachmentItem,
@@ -56,6 +57,11 @@ import type {
   ChatInputSpeedFeature,
   ChatInputToolbarAction,
 } from './composerTypes'
+
+const {
+  isThinkingOffValue,
+  thinkingLevelIndicatorState,
+} = thinkingLevelIndicator
 
 type ChatInputProps = {
   value: string
@@ -125,17 +131,6 @@ function renderToolbarAction(action?: ChatInputToolbarAction) {
   )
 }
 
-const THINKING_LEVEL_BAR_COUNTS: Record<string, number> = {
-  off: 0,
-  minimal: 0,
-  low: 1,
-  medium: 2,
-  high: 3,
-  xhigh: 4,
-  max: 4,
-}
-const THINKING_LEVEL_TOTAL_BARS = 4
-
 function isThinkingLevelShortcut(event: KeyboardEvent) {
   return (
     !event.defaultPrevented
@@ -188,47 +183,38 @@ function composerHistoryNow(): number {
   return typeof performance === 'undefined' ? Date.now() : performance.now()
 }
 
-function thinkingLevelBarCount(
-  value: string,
-  options: ReadonlyArray<{ id: string; disabled?: boolean }>,
-) {
-  const normalizedValue = value.trim().toLowerCase()
-  const explicitCount = THINKING_LEVEL_BAR_COUNTS[normalizedValue]
-  if (explicitCount !== undefined) return explicitCount
-
-  const enabledOptions = options.filter((option) => !option.disabled)
-  const optionIndex = enabledOptions.findIndex((option) => option.id === value)
-  return Math.max(1, optionIndex + 1)
-}
-
-function isThinkingOffValue(value: string): boolean {
-  const normalizedValue = value.trim().toLowerCase()
-  return normalizedValue === 'off' || normalizedValue === 'minimal'
-}
-
 function ThinkingLevelIndicatorIcon({
-  bars,
+  filledBars,
+  totalBars,
   className,
 }: {
-  bars: number
+  filledBars: number
+  totalBars: number
   className?: string
 }) {
-  const filledBars = Math.max(0, Math.min(THINKING_LEVEL_TOTAL_BARS, bars))
+  const normalizedTotalBars = Math.max(1, Math.floor(totalBars))
+  const normalizedFilledBars = Math.max(0, Math.min(normalizedTotalBars, filledBars))
+  const indicatorWidth = normalizedTotalBars * 3 + (normalizedTotalBars - 1) * 2 + 4
   return (
     <span
       aria-hidden="true"
-      className={cn('inline-flex h-4 w-[22px] items-end justify-center gap-[2px]', className)}
+      className={cn('inline-flex h-4 items-end justify-center gap-[2px]', className)}
+      style={{ width: `${indicatorWidth}px` }}
     >
-      {Array.from({ length: THINKING_LEVEL_TOTAL_BARS }).map((_, index) => (
+      {Array.from({ length: normalizedTotalBars }).map((_, index) => (
         <span
           key={index}
           className={cn(
             'w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out',
-            index < filledBars
+            index < normalizedFilledBars
               ? 'bg-[var(--chat-input-send-bg)] opacity-100'
               : 'bg-[var(--chat-toolbar-icon)] opacity-25',
           )}
-          style={{ height: `${5 + index * 3}px` }}
+          style={{
+            height: `${normalizedTotalBars === 1
+              ? 14
+              : Math.round(5 + (index * 9) / (normalizedTotalBars - 1))}px`,
+          }}
         />
       ))}
     </span>
@@ -452,7 +438,7 @@ function RuntimeOptionSelector({
             className={cn(
               'flex shrink-0 items-center justify-center',
               indicatorPresentation
-                ? 'h-4 w-[22px] text-current opacity-75'
+                ? 'h-4 text-current opacity-75'
                 : 'size-3.5 text-neutral-400 dark:text-neutral-500',
             )}
           >
@@ -704,6 +690,9 @@ export function ChatInput({
     speedFeature,
     speedFeature ? speedFeature.value ?? speedFeature.defaultValue ?? speedFeature.options[0]?.id ?? '' : null,
   )
+  const thinkingLevelIndicator = intelligenceFeature
+    ? thinkingLevelIndicatorState(intelligenceValue, intelligenceFeature.options)
+    : null
   const [isEditorFocused, setIsEditorFocused] = React.useState(false)
   const [shortProviderText, setShortProviderText] = React.useState(true)
   const [hideElementPicker, setHideElementPicker] = React.useState(false)
@@ -1161,7 +1150,8 @@ export function ChatInput({
           options={intelligenceFeature.options}
           icon={(
             <ThinkingLevelIndicatorIcon
-              bars={thinkingLevelBarCount(intelligenceValue, intelligenceFeature.options)}
+              filledBars={thinkingLevelIndicator?.filledBars ?? 0}
+              totalBars={thinkingLevelIndicator?.totalBars ?? 1}
             />
           )}
           title="Adjust thinking level"

@@ -17,6 +17,8 @@ import { QueuedMessagesPanel } from './QueuedMessagesPanel';
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
 import { getEditorTextWithMarkdownLinks } from './pastedLinks';
 import { TipTapEditor } from './TipTapEditor';
+import thinkingLevelIndicator from '@inspector/chat-core/thinking-level-indicator';
+const { isThinkingOffValue, thinkingLevelIndicatorState, } = thinkingLevelIndicator;
 function getProviderIcon(provider) {
     switch (provider) {
         case 'Cursor Agent':
@@ -41,16 +43,6 @@ function renderToolbarAction(action) {
       {action.icon}
     </Button>);
 }
-const THINKING_LEVEL_BAR_COUNTS = {
-    off: 0,
-    minimal: 0,
-    low: 1,
-    medium: 2,
-    high: 3,
-    xhigh: 4,
-    max: 4,
-};
-const THINKING_LEVEL_TOTAL_BARS = 4;
 function isThinkingLevelShortcut(event) {
     return (!event.defaultPrevented
         && !event.isComposing
@@ -88,25 +80,18 @@ function isRedoShortcut(event) {
 function composerHistoryNow() {
     return typeof performance === 'undefined' ? Date.now() : performance.now();
 }
-function thinkingLevelBarCount(value, options) {
-    const normalizedValue = value.trim().toLowerCase();
-    const explicitCount = THINKING_LEVEL_BAR_COUNTS[normalizedValue];
-    if (explicitCount !== undefined)
-        return explicitCount;
-    const enabledOptions = options.filter((option) => !option.disabled);
-    const optionIndex = enabledOptions.findIndex((option) => option.id === value);
-    return Math.max(1, optionIndex + 1);
-}
-function isThinkingOffValue(value) {
-    const normalizedValue = value.trim().toLowerCase();
-    return normalizedValue === 'off' || normalizedValue === 'minimal';
-}
-function ThinkingLevelIndicatorIcon({ bars, className, }) {
-    const filledBars = Math.max(0, Math.min(THINKING_LEVEL_TOTAL_BARS, bars));
-    return (<span aria-hidden="true" className={cn('inline-flex h-4 w-[22px] items-end justify-center gap-[2px]', className)}>
-      {Array.from({ length: THINKING_LEVEL_TOTAL_BARS }).map((_, index) => (<span key={index} className={cn('w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out', index < filledBars
+function ThinkingLevelIndicatorIcon({ filledBars, totalBars, className, }) {
+    const normalizedTotalBars = Math.max(1, Math.floor(totalBars));
+    const normalizedFilledBars = Math.max(0, Math.min(normalizedTotalBars, filledBars));
+    const indicatorWidth = normalizedTotalBars * 3 + (normalizedTotalBars - 1) * 2 + 4;
+    return (<span aria-hidden="true" className={cn('inline-flex h-4 items-end justify-center gap-[2px]', className)} style={{ width: `${indicatorWidth}px` }}>
+      {Array.from({ length: normalizedTotalBars }).map((_, index) => (<span key={index} className={cn('w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out', index < normalizedFilledBars
                 ? 'bg-[var(--chat-input-send-bg)] opacity-100'
-                : 'bg-[var(--chat-toolbar-icon)] opacity-25')} style={{ height: `${5 + index * 3}px` }}/>))}
+                : 'bg-[var(--chat-toolbar-icon)] opacity-25')} style={{
+                height: `${normalizedTotalBars === 1
+                    ? 14
+                    : Math.round(5 + (index * 9) / (normalizedTotalBars - 1))}px`,
+            }}/>))}
     </span>);
 }
 function nextSpeedToggleValue(value, options) {
@@ -226,7 +211,7 @@ function RuntimeOptionSelector({ value, options, icon, title, disabled, compact,
             : 'h-8 gap-1.5 rounded-full px-2 text-[13px] leading-[18px] text-neutral-700 hover:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] dark:text-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-800', open && !cycleInteraction && 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800', disabled && 'cursor-not-allowed opacity-50')} aria-haspopup={cycleInteraction ? undefined : 'menu'} aria-expanded={cycleInteraction ? undefined : open} aria-label={cycleInteraction ? `${title}: ${selected.label}` : title} aria-describedby={cycleInteraction ? tooltipId : undefined} title={cycleInteraction ? undefined : title}>
       <span className={cn('inline-flex min-w-0 items-center', showIcon && showSelectedLabel && (cycleInteraction ? 'gap-2' : 'gap-1.5'))}>
         {showIcon ? (<span className={cn('flex shrink-0 items-center justify-center', indicatorPresentation
-                ? 'h-4 w-[22px] text-current opacity-75'
+                ? 'h-4 text-current opacity-75'
                 : 'size-3.5 text-neutral-400 dark:text-neutral-500')}>
             {icon}
           </span>) : null}
@@ -345,6 +330,9 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         ? intelligenceFeature.value ?? intelligenceFeature.defaultValue ?? intelligenceFeature.options[0]?.id ?? ''
         : null);
     const [speedValue, setSpeedValue] = useFeatureMirroredValue(speedFeature, speedFeature ? speedFeature.value ?? speedFeature.defaultValue ?? speedFeature.options[0]?.id ?? '' : null);
+    const thinkingLevelIndicator = intelligenceFeature
+        ? thinkingLevelIndicatorState(intelligenceValue, intelligenceFeature.options)
+        : null;
     const [isEditorFocused, setIsEditorFocused] = React.useState(false);
     const [shortProviderText, setShortProviderText] = React.useState(true);
     const [hideElementPicker, setHideElementPicker] = React.useState(false);
@@ -704,7 +692,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                 : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onDefaultModelChange={modelFeature.onDefaultModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
         </div>) : null}
       {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed}/>) : null}
-      {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon bars={thinkingLevelBarCount(intelligenceValue, intelligenceFeature.options)}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}
+      {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon filledBars={thinkingLevelIndicator?.filledBars ?? 0} totalBars={thinkingLevelIndicator?.totalBars ?? 1}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}
       {contextUsageFeature ? (<ContextUsageIndicatorMini contextState={contextUsageFeature.contextState} className="shrink-0"/>) : null}
     </>);
     return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>

@@ -28,6 +28,7 @@ export interface NewtabPresentationSeed {
     modelLabel: string
     intelligenceLabel: string
     intelligenceBars: number
+    intelligenceTotalBars: number
     showIntelligence: boolean
   }
 }
@@ -111,6 +112,7 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
   const modelLabel = readString(value.runtime.modelLabel)
   const intelligenceLabel = readString(value.runtime.intelligenceLabel)
   const intelligenceBars = Number(value.runtime.intelligenceBars)
+  const intelligenceTotalBars = Number(value.runtime.intelligenceTotalBars)
   if (
     !profileId ||
     !colorId ||
@@ -118,10 +120,13 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
     !selection ||
     !modelLabel ||
     !intelligenceLabel ||
-    !Number.isInteger(intelligenceBars)
+    !Number.isInteger(intelligenceBars) ||
+    !Number.isInteger(intelligenceTotalBars) ||
+    intelligenceTotalBars < 1
   ) {
     return null
   }
+  const normalizedIntelligenceTotalBars = Math.min(12, intelligenceTotalBars)
 
   return {
     profile: {
@@ -134,7 +139,8 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
       selection,
       modelLabel,
       intelligenceLabel,
-      intelligenceBars: Math.max(0, Math.min(4, intelligenceBars)),
+      intelligenceBars: Math.max(0, Math.min(normalizedIntelligenceTotalBars, intelligenceBars)),
+      intelligenceTotalBars: normalizedIntelligenceTotalBars,
       showIntelligence: value.runtime.showIntelligence !== false,
     },
   }
