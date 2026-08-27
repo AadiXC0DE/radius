@@ -342,6 +342,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong, nullable) NSMenuItem* emptyStateItem;
 @property(nonatomic, strong, nullable) BSTabSearchHeaderView* headerView;
 @property(nonatomic, strong, nullable) NSTimer* caretBlinkTimer;
+@property(nonatomic, weak, nullable) NSTextView* observedFieldEditor;
 @property(nonatomic, strong, nullable) NSMenuItem* selectedTabItem;
 @property(nonatomic, assign) BOOL searchEnabled;
 @property(nonatomic, assign) NSUInteger defaultVisibleOpenTabCount;
@@ -362,6 +363,8 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)didSelectBookmarks:(NSMenuItem*)sender;
 - (void)focusSearchField;
 - (void)keepSearchFieldActive;
+- (void)observeFieldEditor:(NSTextView*)editor;
+- (void)fieldEditorSelectionDidChange:(NSNotification*)notification;
 - (void)selectTabItem:(nullable NSMenuItem*)item;
 - (void)selectFirstVisibleTabItem;
 - (void)moveTabSelectionByDelta:(NSInteger)delta;
@@ -372,8 +375,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 
 @interface BSTabSearchHeaderView : NSView
 @property(nonatomic, strong) NSSearchField* searchField;
+@property(nonatomic, strong, nullable) NSView* insertionIndicator;
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
 - (void)resizeSearchFieldToMenuWindow;
+- (void)updateInsertionIndicator;
+- (void)hideInsertionIndicator;
 @end
 
 @implementation BSTabSearchHeaderView
@@ -416,6 +422,24 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   field.autoresizingMask = NSViewWidthSizable;
   [header addSubview:field];
   header.searchField = field;
+
+  NSView* indicator = nil;
+  if (@available(macOS 14.0, *)) {
+    NSTextInsertionIndicator* systemIndicator =
+        [[NSTextInsertionIndicator alloc] initWithFrame:NSZeroRect];
+    systemIndicator.displayMode =
+        NSTextInsertionIndicatorDisplayModeAutomatic;
+    systemIndicator.automaticModeOptions =
+        NSTextInsertionIndicatorAutomaticModeOptionsShowWhileTracking;
+    indicator = systemIndicator;
+  } else {
+    indicator = [[NSView alloc] initWithFrame:NSZeroRect];
+    indicator.wantsLayer = YES;
+    indicator.layer.backgroundColor = NSColor.controlTextColor.CGColor;
+  }
+  indicator.hidden = YES;
+  [field addSubview:indicator positioned:NSWindowAbove relativeTo:nil];
+  header.insertionIndicator = indicator;
   return header;
 }
 
@@ -438,6 +462,60 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   fieldFrame.size.width =
       MAX(0, availableWidth - kTabSearchHorizontalInset * 2);
   self.searchField.frame = fieldFrame;
+  [self updateInsertionIndicator];
+}
+
+- (void)updateInsertionIndicator {
+  NSView* indicator = self.insertionIndicator;
+  NSSearchField* field = self.searchField;
+  NSTextView* editor = [field.currentEditor isKindOfClass:[NSTextView class]]
+                           ? (NSTextView*)field.currentEditor
+                           : nil;
+  NSRange selection = editor.selectedRange;
+  if (!indicator || !editor || selection.location == NSNotFound ||
+      selection.length > 0 || !field.window) {
+    indicator.hidden = YES;
+    return;
+  }
+
+  // The field editor belongs to the menu window rather than the search
+  // field. Ask it for the real insertion geometry in screen coordinates,
+  // then project that point back into the search field for the explicit
+  // system insertion indicator.
+  NSUInteger textLength = editor.string.length;
+  NSUInteger location = MIN(selection.location, textLength);
+  BOOL atEnd = location == textLength;
+  NSRange geometryRange = NSMakeRange(location, 0);
+  if (textLength > 0) {
+    geometryRange = atEnd ? NSMakeRange(textLength - 1, 1)
+                          : NSMakeRange(location, 1);
+  }
+  NSRect screenRect =
+      [editor firstRectForCharacterRange:geometryRange actualRange:NULL];
+  NSRect windowRect = [field.window convertRectFromScreen:screenRect];
+  NSRect localRect = [field convertRect:windowRect fromView:nil];
+  CGFloat caretX = atEnd && textLength > 0 ? NSMaxX(localRect)
+                                           : NSMinX(localRect);
+  CGFloat caretHeight = MIN(MAX(NSHeight(localRect), 14.0),
+                            MAX(14.0, NSHeight(field.bounds) - 8.0));
+  CGFloat scale = MAX(1.0, field.window.backingScaleFactor);
+  caretX = round(caretX * scale) / scale;
+  CGFloat caretY = round(((NSHeight(field.bounds) - caretHeight) / 2.0) *
+                         scale) /
+                   scale;
+
+  editor.insertionPointColor = NSColor.clearColor;
+  indicator.frame = NSMakeRect(caretX, caretY, 1.0, caretHeight);
+  indicator.hidden = NO;
+  if (@available(macOS 14.0, *)) {
+    NSTextInsertionIndicator* systemIndicator =
+        (NSTextInsertionIndicator*)indicator;
+    systemIndicator.displayMode = NSTextInsertionIndicatorDisplayModeAutomatic;
+  }
+}
+
+- (void)hideInsertionIndicator {
+  self.insertionIndicator.hidden = YES;
 }
 
 @end
@@ -716,6 +794,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     NSUInteger length = editor.string.length;
     [editor setSelectedRange:NSMakeRange(length, 0)];
   }
+  [self.headerView updateInsertionIndicator];
   [self installCaretBlinkKeepAlive];
 }
 
@@ -735,42 +814,61 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   }
   if (!editor) return;
 
+  if ([editor isKindOfClass:[NSTextView class]]) {
+    [self observeFieldEditor:(NSTextView*)editor];
+  }
+
   NSUInteger length = editor.string.length;
   NSUInteger location = MIN(selection.location, length);
   NSUInteger rangeLength = MIN(selection.length, length - location);
   [editor setSelectedRange:NSMakeRange(location, rangeLength)];
+  [self.headerView updateInsertionIndicator];
+}
+
+- (void)observeFieldEditor:(NSTextView*)editor {
+  if (self.observedFieldEditor == editor) return;
+  if (self.observedFieldEditor) {
+    [[NSNotificationCenter defaultCenter]
+        removeObserver:self
+                  name:NSTextViewDidChangeSelectionNotification
+                object:self.observedFieldEditor];
+  }
+  self.observedFieldEditor = editor;
+  [[NSNotificationCenter defaultCenter]
+      addObserver:self
+         selector:@selector(fieldEditorSelectionDidChange:)
+             name:NSTextViewDidChangeSelectionNotification
+           object:editor];
+}
+
+- (void)fieldEditorSelectionDidChange:(NSNotification*)notification {
+  [self.headerView updateInsertionIndicator];
 }
 
 - (void)installCaretBlinkKeepAlive {
-  // NSText's built-in insertion-point timer is scheduled in
-  // NSDefaultRunLoopMode, but NSMenu pumps the runloop in
-  // NSEventTrackingRunLoopMode while it's tracking — so the caret
-  // stops blinking after its first paint. Run our own timer in the
-  // tracking mode that calls -updateInsertionPointStateAndRestartTimer:
-  // every blink interval. That public API both repaints the caret
-  // and re-schedules NSText's internal timer, which net-effect keeps
-  // the caret blinking the whole time the menu is up.
   [self.caretBlinkTimer invalidate];
+  self.caretBlinkTimer = nil;
+  if (@available(macOS 14.0, *)) {
+    // NSTextInsertionIndicator owns its blink cycle and explicitly remains
+    // visible while NSMenu pumps its event-tracking runloop mode.
+    [self.headerView updateInsertionIndicator];
+    return;
+  }
+
+  // macOS 13 has no NSTextInsertionIndicator. Blink the fallback view on
+  // both runloop modes so it remains active while NSMenu tracks events.
+  __block BOOL caretVisible = YES;
   self.caretBlinkTimer = [NSTimer timerWithTimeInterval:0.5
                                                  repeats:YES
                                                    block:^(NSTimer* _Nonnull t) {
-    NSSearchField* f = self.headerView.searchField;
-    if (!f) {
+    BSTabSearchHeaderView* header = self.headerView;
+    if (!header) {
       [t invalidate];
       return;
     }
-    NSText* editor = f.currentEditor;
-    if (![editor isKindOfClass:[NSTextView class]]) return;
-    NSTextView* tv = (NSTextView*)editor;
-    // Toggle the visible state explicitly so we don't depend on
-    // NSText's internal timer, which never ticks under NSMenu.
-    static BOOL on = YES;
-    on = !on;
-    [tv updateInsertionPointStateAndRestartTimer:NO];
-    [tv setNeedsDisplay:YES];
-    if (on) {
-      [tv updateInsertionPointStateAndRestartTimer:YES];
-    }
+    caretVisible = !caretVisible;
+    [header updateInsertionIndicator];
+    header.insertionIndicator.hidden = !caretVisible;
   }];
   [[NSRunLoop currentRunLoop] addTimer:self.caretBlinkTimer
                                forMode:NSEventTrackingRunLoopMode];
@@ -781,6 +879,14 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)menuDidClose:(NSMenu*)menu {
   [self.caretBlinkTimer invalidate];
   self.caretBlinkTimer = nil;
+  [self.headerView hideInsertionIndicator];
+  if (self.observedFieldEditor) {
+    [[NSNotificationCenter defaultCenter]
+        removeObserver:self
+                  name:NSTextViewDidChangeSelectionNotification
+                object:self.observedFieldEditor];
+    self.observedFieldEditor = nil;
+  }
   // Clear any lingering preview state on the renderer side so the
   // React tab strip doesn't keep showing a hovered tab after the
   // menu's gone.
@@ -862,6 +968,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   self.showAllOpenTabsItem.hidden = showAllHidden;
   self.emptyStateItem.hidden = !hasQuery || visibleCount > 0;
   [self selectFirstVisibleTabItem];
+  [self.headerView updateInsertionIndicator];
 }
 
 @end
