@@ -164,6 +164,81 @@ describe('UserMessage copy button', () => {
     expect(bubble?.textContent).not.toContain('screenshot.png')
   })
 
+  it('renders sent videos with the composer thumbnail treatment and sent chip elevation', async () => {
+    const thumbnailDataUrl = 'data:image/jpeg;base64,video-thumbnail'
+    const mediaUrl = 'blob:sent-video'
+
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="review this recording"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[{
+            id: 'recording-1',
+            attachmentKind: 'video',
+            originalName: 'Screen Recording.mov',
+            mimeType: 'video/quicktime',
+            thumbnailDataUrl,
+          }]}
+          resolveAttachmentUrl={() => mediaUrl}
+        />,
+      )
+    })
+
+    const previewButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview Screen Recording.mov"]',
+    )
+    const card = previewButton?.closest<HTMLElement>('[data-attachment-card="true"]')
+    const thumbnail = previewButton?.querySelector<HTMLImageElement>('img')
+
+    expect(previewButton).not.toBeNull()
+    expect(previewButton?.textContent).toContain('Video attachment')
+    expect(thumbnail?.getAttribute('src')).toBe(thumbnailDataUrl)
+    expect(previewButton?.querySelector('svg.lucide-video')).not.toBeNull()
+    expect(card?.className).toContain('shadow-[0_2px_8px_rgba(15,23,42,0.13)]')
+    expect(card?.className).toContain('ring-black/[0.03]')
+
+    await act(async () => {
+      previewButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const video = document.body.querySelector<HTMLVideoElement>('video')
+    expect(video?.getAttribute('src')).toBe(mediaUrl)
+    expect(video?.getAttribute('poster')).toBe(thumbnailDataUrl)
+  })
+
+  it('renders sent videos as media cards in the compact chat surface', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="review this recording"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[{
+            id: 'recording-1',
+            attachmentKind: 'video',
+            originalName: 'Screen Recording.mov',
+            mimeType: 'video/quicktime',
+            thumbnailDataUrl: 'data:image/jpeg;base64,video-thumbnail',
+          }]}
+          resolveAttachmentUrl={() => 'blob:sent-video'}
+        />,
+      )
+    })
+
+    const previewButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview Screen Recording.mov"]',
+    )
+    expect(previewButton).not.toBeNull()
+    expect(container.textContent).toContain('Video attachment')
+    expect(container.textContent).not.toContain('File attachment')
+    expect(previewButton?.querySelector('svg.lucide-video')).not.toBeNull()
+  })
+
   it('uses the sent screenshot elevation for pasted text attachments', async () => {
     await act(async () => {
       root.render(

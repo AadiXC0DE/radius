@@ -1,8 +1,8 @@
 import * as React from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Globe2, LetterText as TextInitial, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Globe2, LetterText as TextInitial, Maximize2, MousePointer2, Pencil, SquareTerminal, Video, } from 'lucide-react';
 import { Button, cn } from '@inspector/ui';
 import { AttachmentCard } from '../components/AttachmentCard';
-import { ImagePreviewCard } from '../components/ImagePreviewCard';
+import { AttachmentMediaThumbnail, ImagePreviewCard } from '../components/ImagePreviewCard';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { FileAttachmentCard } from '../components/FileAttachmentCard';
 import { ModelSelector } from '../composer/ModelSelector';
@@ -43,28 +43,38 @@ function isImageAttachmentLike(attachment) {
         return attachment.mimeType.startsWith('image/');
     return !attachment.attachmentKind;
 }
+function isVideoAttachmentLike(attachment) {
+    if (attachment.attachmentKind === 'video')
+        return true;
+    return attachment.mimeType?.startsWith('video/') === true;
+}
 function SentAttachmentCard({ item, className, }) {
     const [isModalOpen, setIsModalOpen] = React.useState(false);
     const isImage = item.kind === 'image';
-    const thumbnail = isImage && item.src
-        ? (<span className="h-full w-full bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
-        : item.kind === 'quote'
-            ? <TextInitial className="h-4 w-4 text-neutral-400 dark:text-neutral-500" strokeWidth={1.6}/>
-            : item.kind === 'file'
-                ? <FileText className="h-5 w-5" strokeWidth={1.8}/>
-                : item.src
-                    ? (<span className="h-5 w-5 rounded-[4px] bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
-                    : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true"/>;
+    const isVideo = item.kind === 'video';
+    const isMedia = isImage || isVideo;
+    const canPreview = isImage ? Boolean(item.src) : isVideo && Boolean(item.mediaSrc);
+    const thumbnail = isMedia && item.src
+        ? (<AttachmentMediaThumbnail src={item.src} alt="" mediaKind={isVideo ? 'video' : 'image'}/>)
+        : isVideo
+            ? <Video className="h-5 w-5" strokeWidth={1.8}/>
+            : item.kind === 'quote'
+                ? <TextInitial className="h-4 w-4 text-neutral-400 dark:text-neutral-500" strokeWidth={1.6}/>
+                : item.kind === 'file'
+                    ? <FileText className="h-5 w-5" strokeWidth={1.8}/>
+                    : item.src
+                        ? (<span className="h-5 w-5 rounded-[4px] bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
+                        : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true"/>;
     return (<>
-      <AttachmentCard title={item.title} titleAttribute={item.titleAttribute} subtitle={item.subtitle} subtitleAttribute={item.subtitle} leading={thumbnail} elevation="sent" className={className} preventMessageEdit onActivate={isImage
+      <AttachmentCard title={item.title} titleAttribute={item.titleAttribute} subtitle={item.subtitle} subtitleAttribute={item.subtitle} leading={thumbnail} elevation="sent" className={className} preventMessageEdit onActivate={canPreview
             ? (event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 setIsModalOpen(true);
             }
-            : undefined} activateLabel={isImage ? `Preview ${item.title}` : undefined}/>
+            : undefined} activateLabel={canPreview ? `Preview ${item.title}` : undefined}/>
 
-      {isImage && item.src ? (<ImagePreviewModal open={isModalOpen} src={item.src} alt={item.title} onClose={() => setIsModalOpen(false)}/>) : null}
+      {canPreview ? (<ImagePreviewModal open={isModalOpen} src={item.src ?? ''} alt={item.title} mediaKind={isVideo ? 'video' : 'image'} mediaSrc={item.mediaSrc} onClose={() => setIsModalOpen(false)}/>) : null}
     </>);
 }
 function SentAttachmentPreview({ items, }) {
@@ -182,22 +192,31 @@ export const UserMessage = (props) => {
         })),
         ...activeExistingAttachments.map((attachment) => {
             const isImage = isImageAttachmentLike(attachment);
+            const isVideo = isVideoAttachmentLike(attachment);
+            const resolvedAttachmentUrl = resolveAttachmentUrl(attachment);
             return {
-                kind: isImage ? 'image' : 'file',
+                kind: isVideo ? 'video' : isImage ? 'image' : 'file',
                 id: attachment.id,
-                src: resolveAttachmentUrl(attachment),
+                src: isVideo ? attachment.thumbnailDataUrl : resolvedAttachmentUrl,
+                mediaSrc: isVideo ? resolvedAttachmentUrl : undefined,
                 title: getSentAttachmentTitle(attachment.originalName),
-                subtitle: isImage ? 'Image attachment' : 'File attachment',
+                subtitle: isVideo ? 'Video attachment' : isImage ? 'Image attachment' : 'File attachment',
             };
         }),
         ...newAttachments.map((attachment) => {
-            const isImage = isImageAttachmentLike(attachment);
+            const attachmentLike = {
+                attachmentKind: attachment.attachmentKind,
+                mimeType: attachment.metadata?.mimeType,
+            };
+            const isImage = isImageAttachmentLike(attachmentLike);
+            const isVideo = isVideoAttachmentLike(attachmentLike);
             return {
-                kind: isImage ? 'image' : 'file',
+                kind: isVideo ? 'video' : isImage ? 'image' : 'file',
                 id: attachment.id,
-                src: attachment.previewUrl ?? '',
+                src: attachment.previewUrl ?? attachment.metadata?.thumbnailDataUrl ?? '',
+                mediaSrc: isVideo ? attachment.mediaUrl : undefined,
                 title: getSentAttachmentTitle(attachment.originalName),
-                subtitle: isImage ? 'Image attachment' : 'File attachment',
+                subtitle: isVideo ? 'Video attachment' : isImage ? 'Image attachment' : 'File attachment',
             };
         }),
     ], [activeExistingAttachments, newAttachments, pageReferences, quoteAttachments, resolveAttachmentUrl]);
@@ -281,8 +300,11 @@ export const UserMessage = (props) => {
               </div>) : null}
 
             {hasAnyAttachments && !shouldRenderReadOnlyAttachmentPreview && (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
-                {activeExistingAttachments.map((attachment) => (isImageAttachmentLike(attachment) ? (<ImagePreviewCard key={attachment.id} src={resolveAttachmentUrl(attachment)} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>) : (<FileAttachmentCard key={attachment.id} title={attachment.originalName} subtitle="File attachment" onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>)))}
-                {newAttachments.map((attachment) => (isImageAttachmentLike(attachment) ? (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl ?? ''} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>) : (<FileAttachmentCard key={attachment.id} title={attachment.originalName} subtitle="File attachment" onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>)))}
+                {activeExistingAttachments.map((attachment) => (isVideoAttachmentLike(attachment) && attachment.thumbnailDataUrl ? (<ImagePreviewCard key={attachment.id} src={attachment.thumbnailDataUrl} alt={attachment.originalName} mediaKind="video" mediaSrc={resolveAttachmentUrl(attachment)} onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>) : isImageAttachmentLike(attachment) ? (<ImagePreviewCard key={attachment.id} src={resolveAttachmentUrl(attachment)} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>) : (<FileAttachmentCard key={attachment.id} title={attachment.originalName} subtitle="File attachment" onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>)))}
+                {newAttachments.map((attachment) => (isVideoAttachmentLike({
+                attachmentKind: attachment.attachmentKind,
+                mimeType: attachment.metadata?.mimeType,
+            }) && (attachment.previewUrl || attachment.metadata?.thumbnailDataUrl) ? (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl ?? attachment.metadata?.thumbnailDataUrl ?? ''} alt={attachment.originalName} mediaKind="video" mediaSrc={attachment.mediaUrl} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>) : isImageAttachmentLike(attachment) ? (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl ?? ''} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>) : (<FileAttachmentCard key={attachment.id} title={attachment.originalName} subtitle="File attachment" onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>)))}
               </div>)}
 
             <TipTapEditor value={isEditing ? draftText : contentAsHTML ? '' : text} htmlValue={isEditing ? draftHTML : contentAsHTML ? text : undefined} onChange={(value) => {

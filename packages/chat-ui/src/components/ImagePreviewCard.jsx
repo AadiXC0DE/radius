@@ -4,6 +4,20 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, Video } from 'lucide-react';
 import { AttachmentCard } from './AttachmentCard';
 import { ImagePreviewModal } from './ImagePreviewModal';
+export function AttachmentMediaThumbnail({ src, alt = '', mediaKind = 'image', warningText, }) {
+    const isVideo = mediaKind === 'video';
+    return (<span className="relative block h-full w-full">
+      <img src={src} alt={alt} className="h-full w-full rounded-xl object-cover" draggable={false}/>
+      {isVideo && !warningText ? (<span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/15" aria-hidden="true">
+          <span className="flex size-5 items-center justify-center rounded-full bg-black/65 text-white shadow-sm ring-1 ring-white/25">
+            <Video className="size-3" strokeWidth={2.2}/>
+          </span>
+        </span>) : null}
+      {warningText ? (<span className="absolute inset-0 flex items-center justify-center rounded-xl bg-neutral-600/70">
+          <AlertTriangle className="h-4 w-4 text-white"/>
+        </span>) : null}
+    </span>);
+}
 export function ImagePreviewCard({ src, alt = 'Image attachment preview', mediaKind = 'image', mediaSrc, onRemove, warningText, }) {
     const [isModalOpen, setIsModalOpen] = React.useState(false);
     const [showTooltip, setShowTooltip] = React.useState(false);
@@ -49,15 +63,7 @@ export function ImagePreviewCard({ src, alt = 'Image attachment preview', mediaK
     }, []);
     return (<>
       <AttachmentCard title={displayTitle} subtitle={displaySubtitle} subtitleAttribute={displaySubtitle} subtitleClassName={warningText ? 'text-amber-600 dark:text-amber-400' : undefined} leading={(<button type="button" ref={imageRef} className="relative flex h-full w-full cursor-pointer items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500" onClick={() => setIsModalOpen(true)} onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave} aria-label={`Preview ${displayTitle}`}>
-            <img src={src} alt={alt} className="h-full w-full rounded-xl object-cover" draggable={false}/>
-            {isVideo && !warningText ? (<span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/15" aria-hidden="true">
-                <span className="flex size-5 items-center justify-center rounded-full bg-black/65 text-white shadow-sm ring-1 ring-white/25">
-                  <Video className="size-3" strokeWidth={2.2}/>
-                </span>
-              </span>) : null}
-            {warningText ? (<div className="absolute inset-0 flex items-center justify-center rounded-xl bg-neutral-600/70">
-                <AlertTriangle className="h-4 w-4 text-white"/>
-              </div>) : null}
+            <AttachmentMediaThumbnail src={src} alt={alt} mediaKind={mediaKind} warningText={warningText}/>
           </button>)} onRemove={onRemove}/>
 
       {showTooltip && tooltipPos && warningText
