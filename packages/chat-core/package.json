@@ -12,6 +12,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./model-picker": "./src/modelPickerResolver.ts",
+    "./thinking-level-indicator": "./src/thinkingLevelIndicator.ts",
     "./agent/browser-harness": "./src/agent/browser-harness.ts",
     "./agent/canonical-event-grammar": "./src/agent/canonical-event-grammar.ts",
     "./agent/canonical-radius-events": "./src/agent/canonical-radius-events.ts",

@@ -584,4 +584,7 @@
     self.profileColorPopoverProfileId = nil;
     self.profileColorPopoverAnchorView = nil;
   }
+  if (notification.object == self.chatAdvancedSetupHelpPopover) {
+    self.chatAdvancedSetupHelpPopover = nil;
+  }
 }

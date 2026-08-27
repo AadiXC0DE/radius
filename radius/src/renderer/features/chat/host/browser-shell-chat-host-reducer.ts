@@ -192,9 +192,8 @@ export function chatHostReducer(
       const catalogCredentialSource = deps.credentialSourceForRuntimeModel(provider, modelForNormalization)
       const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
         ? undefined
-        : catalogCredentialSource
-          ?? action.patch.credentialSource
-          ?? (providerChanged ? undefined : current.credentialSource)
+        : action.patch.credentialSource
+          ?? (providerChanged ? catalogCredentialSource : current.credentialSource ?? catalogCredentialSource)
       const revision = (typeof current.revision === 'number' ? current.revision : 0) + 1
       const merged: Partial<BrowserShellRuntimeSelection> = {
         ...current,

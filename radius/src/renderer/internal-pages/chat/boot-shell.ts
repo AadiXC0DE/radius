@@ -60,7 +60,7 @@ const COMPOSER_FOCUS_HINT = '⌘E to focus'
 // identical.
 const MODEL_SELECTOR_LABEL = 'Opus'
 const EFFORT_LEVEL_LABEL = 'Extra High'
-const EFFORT_TOTAL_BARS = 4
+const DEFAULT_EFFORT_TOTAL_BARS = 4
 
 // Mirrors BASE_HEIGHT_PX in packages/chat-ui/src/composer/TipTapEditor.tsx.
 const COMPOSER_BASE_HEIGHT_PX = 32
@@ -132,8 +132,8 @@ const CHEVRON_DOWN_SMALL_ICON = lucideSvg(
 // The Radius logo mark is masked from the canonical Figma export.
 const RADIUS_LOGO_MARK_SVG = `<span aria-hidden="true" class="internal-chat-start-logo" style="background-color:currentColor;-webkit-mask-image:url(&quot;${radiusLogoMarkUrl}&quot;);mask-image:url(&quot;${radiusLogoMarkUrl}&quot;);-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:contain;mask-size:contain"></span>`
 
-// Static replica of ThinkingLevelIndicatorIcon (ChatInput.tsx): 4 bars,
-// heights 5/8/11/14px, filled bars use the accent send background.
+// Static replica of ThinkingLevelIndicatorIcon (ChatInput.tsx): one bar per
+// enabled non-off effort level, normalized across the available 5-14px height.
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -143,16 +143,22 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#039;')
 }
 
-function effortIndicatorIconMarkup(filledBars: number): string {
+function effortIndicatorIconMarkup(filledBars: number, totalBars: number): string {
+  const normalizedTotalBars = Math.max(1, Math.floor(totalBars))
+  const normalizedFilledBars = Math.max(0, Math.min(normalizedTotalBars, filledBars))
+  const indicatorWidth = normalizedTotalBars * 3 + (normalizedTotalBars - 1) * 2 + 4
   let bars = ''
-  for (let index = 0; index < EFFORT_TOTAL_BARS; index += 1) {
-    const filled = index < Math.max(0, Math.min(EFFORT_TOTAL_BARS, filledBars))
+  for (let index = 0; index < normalizedTotalBars; index += 1) {
+    const filled = index < normalizedFilledBars
+    const height = normalizedTotalBars === 1
+      ? 14
+      : Math.round(5 + (index * 9) / (normalizedTotalBars - 1))
     bars +=
       `<span class="w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out ${
         filled ? 'bg-[var(--chat-input-send-bg)] opacity-100' : 'bg-[var(--chat-toolbar-icon)] opacity-25'
-      }" style="height:${5 + index * 3}px"></span>`
+      }" style="height:${height}px"></span>`
   }
-  return `<span aria-hidden="true" class="inline-flex h-4 w-[22px] items-end justify-center gap-[2px]">${bars}</span>`
+  return `<span aria-hidden="true" class="inline-flex h-4 items-end justify-center gap-[2px]" style="width:${indicatorWidth}px">${bars}</span>`
 }
 
 // Static replica of the closed ModelSelector trigger (ModelSelector.tsx,
@@ -173,14 +179,14 @@ function modelSelectorMarkup(label: string): string {
 // (presentation="indicator" interaction="cycle" in ChatInput.tsx). The label
 // renders plainly (no `-enter` animation class): the boot shell is a settled
 // still frame.
-function effortIndicatorMarkup(label: string, bars: number): string {
+function effortIndicatorMarkup(label: string, filledBars: number, totalBars: number): string {
   const safeLabel = escapeHtml(label)
   return (
     `<div class="group relative shrink-0">`
     + `<button type="button" aria-label="Adjust thinking level: ${safeLabel}" style="background-color:transparent" `
     + `class="inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent">`
     + `<span class="inline-flex min-w-0 items-center gap-2">`
-    + `<span class="flex shrink-0 items-center justify-center h-4 w-[22px] text-current opacity-75">${effortIndicatorIconMarkup(bars)}</span>`
+    + `<span class="flex shrink-0 items-center justify-center h-4 text-current opacity-75">${effortIndicatorIconMarkup(filledBars, totalBars)}</span>`
     + `<span class="chat-input-thinking-level-label-slot">`
     + `<span class="chat-input-thinking-level-label-sizer" aria-hidden="true">${safeLabel}</span>`
     + `<span>${safeLabel}</span>`
@@ -191,7 +197,8 @@ function effortIndicatorMarkup(label: string, bars: number): string {
 function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): string {
   const modelLabel = presentationSeed?.runtime.modelLabel ?? MODEL_SELECTOR_LABEL
   const intelligenceLabel = presentationSeed?.runtime.intelligenceLabel ?? EFFORT_LEVEL_LABEL
-  const intelligenceBars = presentationSeed?.runtime.intelligenceBars ?? EFFORT_TOTAL_BARS
+  const intelligenceBars = presentationSeed?.runtime.intelligenceBars ?? DEFAULT_EFFORT_TOTAL_BARS
+  const intelligenceTotalBars = presentationSeed?.runtime.intelligenceTotalBars ?? DEFAULT_EFFORT_TOTAL_BARS
   const showIntelligence = presentationSeed?.runtime.showIntelligence !== false
   return (
     `<div class="pointer-events-auto relative mx-auto w-full max-w-3xl">`
@@ -214,7 +221,9 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): s
     + `class="inline-flex items-center justify-center size-8 rounded-full text-[var(--chat-toolbar-icon)] transition-colors">${PLUS_ICON}</button>`
     + `</div>`
     + modelSelectorMarkup(modelLabel)
-    + (showIntelligence ? effortIndicatorMarkup(intelligenceLabel, intelligenceBars) : '')
+    + (showIntelligence
+      ? effortIndicatorMarkup(intelligenceLabel, intelligenceBars, intelligenceTotalBars)
+      : '')
     + `</div>`
     + `<div class="flex shrink-0 items-center justify-end gap-1">`
     + `<button type="button" disabled data-radius-boot-composer-send="" aria-label="Send message" `

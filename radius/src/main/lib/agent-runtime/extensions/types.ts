@@ -63,6 +63,8 @@ export interface RuntimeAgentTurnStartInput {
   chatId: string
   cwd: string
   environment?: Record<string, string>
+  /** Main-process decrypted values; ephemeral and never renderer-visible. */
+  secretValues?: Record<string, string>
   request: BrowserShellChatStartRequest
   runId?: string
   sink: RuntimeAgentTurnSink
@@ -95,6 +97,7 @@ export interface RuntimeAgentPermissionController {
 
 export interface RuntimeAgentAuthStatusInput {
   setupLaneId?: string
+  secretValues?: Record<string, string>
 }
 
 export interface RuntimeAgentAuthApiKeyInput {
@@ -130,11 +133,13 @@ export type RuntimeAgentSettingsFieldValue = string | number | boolean | null
 
 export interface RuntimeAgentSettingsStatusInput {
   setupLaneId?: string
+  secretValues?: Record<string, string>
 }
 
 export interface RuntimeAgentSettingsSubmitInput {
   setupLaneId: string
   values: Record<string, RuntimeAgentSettingsFieldValue>
+  secretValues?: Record<string, string>
 }
 
 export interface RuntimeAgentSettingsClearInput {
@@ -200,7 +205,7 @@ export interface RuntimeManagedAgentExtension {
      * credentials. Rejects when no credential is configured or the upstream
      * request fails; the host decides when to call and caches the result.
      */
-    fetch?(): Promise<AgentHarnessRuntimeProviderModelCatalog>
+    fetch?(input?: AgentHarnessModelCatalogListInput): Promise<AgentHarnessRuntimeProviderModelCatalog>
   }
   /**
    * Slash commands the harness elevates into the composer `/` popup. When

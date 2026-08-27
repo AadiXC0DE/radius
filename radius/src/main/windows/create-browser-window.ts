@@ -153,6 +153,7 @@ export function buildWindowOptions(
   return buildBrowserWindowOptions(
     bounds,
     join(__dirname, '../preload/preload.js'),
+    join(__dirname, '../preload/contentview-keybindings.js'),
     show,
     layout,
     additionalArguments,

@@ -1135,20 +1135,39 @@ export function buildChatInputAttachmentFeature(
   }
 }
 
-function collectMessageAttachmentIds(messages: ChatMessage[]): string[] {
-  const ids = new Set<string>()
+type MessageAttachmentPreviewDescriptor = {
+  id: string
+  isVideo: boolean
+  path?: string
+}
+
+function collectMessageAttachmentPreviewDescriptors(
+  messages: ChatMessage[],
+): MessageAttachmentPreviewDescriptor[] {
+  const descriptors = new Map<string, MessageAttachmentPreviewDescriptor>()
   for (const message of messages) {
-    for (const attachment of message.metadata?.imageAttachments ?? []) {
-      if (attachment.id) ids.add(attachment.id)
+    const attachments = message.metadata?.attachments ?? message.metadata?.imageAttachments ?? []
+    for (const attachment of attachments) {
+      if (!attachment.id) continue
+      const isVideo = isVideoAttachmentKind(attachment.attachmentKind, attachment.mimeType)
+      if (!isVideo && !isImageAttachmentKind(attachment.attachmentKind, attachment.mimeType)) continue
+      descriptors.set(attachment.id, {
+        id: attachment.id,
+        isVideo,
+        path: attachment.materializedPath ?? attachment.absolutePath,
+      })
     }
   }
-  return Array.from(ids).sort()
+  return Array.from(descriptors.values()).sort((left, right) => left.id.localeCompare(right.id))
 }
 
 export function useBrowserShellMessageAttachmentPreviews(messages: ChatMessage[]): Map<string, string> {
   const [previewUrls, setPreviewUrls] = React.useState<Map<string, string>>(() => new Map())
   const previewUrlsRef = React.useRef(previewUrls)
-  const attachmentKey = React.useMemo(() => collectMessageAttachmentIds(messages).join('|'), [messages])
+  const attachmentKey = React.useMemo(
+    () => JSON.stringify(collectMessageAttachmentPreviewDescriptors(messages)),
+    [messages],
+  )
 
   React.useEffect(() => {
     previewUrlsRef.current = previewUrls
@@ -1156,13 +1175,24 @@ export function useBrowserShellMessageAttachmentPreviews(messages: ChatMessage[]
 
   React.useEffect(() => {
     let cancelled = false
-    const ids = attachmentKey ? attachmentKey.split('|') : []
+    const descriptors = JSON.parse(attachmentKey) as MessageAttachmentPreviewDescriptor[]
 
     Promise.all(
-      ids.map(async (id) => {
-        const record = await getStoredImageAttachment(id).catch(() => null)
-        if (!record) return null
-        return [id, URL.createObjectURL(record.blob)] as const
+      descriptors.map(async (descriptor) => {
+        const record = await getStoredImageAttachment(descriptor.id).catch(() => null)
+        if (record) return [descriptor.id, URL.createObjectURL(record.blob)] as const
+        if (
+          !descriptor.isVideo
+          || !descriptor.path
+          || typeof window === 'undefined'
+          || typeof window.browserShell?.readTextFile !== 'function'
+        ) {
+          return null
+        }
+        const response = await window.browserShell.readTextFile({ path: descriptor.path }).catch(() => null)
+        return response?.success && response.previewKind === 'video'
+          ? [descriptor.id, response.previewUrl] as const
+          : null
       }),
     ).then((entries) => {
       const next = new Map<string, string>()
@@ -1172,12 +1202,16 @@ export function useBrowserShellMessageAttachmentPreviews(messages: ChatMessage[]
 
       const previousUrls = Array.from(previewUrlsRef.current.values())
       if (cancelled) {
-        Array.from(next.values()).forEach((url) => URL.revokeObjectURL(url))
+        Array.from(next.values()).forEach((url) => {
+          if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+        })
         return
       }
 
       setPreviewUrls(next)
-      previousUrls.forEach((url) => URL.revokeObjectURL(url))
+      previousUrls.forEach((url) => {
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+      })
     })
 
     return () => {
@@ -1187,7 +1221,9 @@ export function useBrowserShellMessageAttachmentPreviews(messages: ChatMessage[]
 
   React.useEffect(() => {
     return () => {
-      Array.from(previewUrlsRef.current.values()).forEach((url) => URL.revokeObjectURL(url))
+      Array.from(previewUrlsRef.current.values()).forEach((url) => {
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+      })
     }
   }, [])
 

@@ -86,6 +86,7 @@ type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
     allowChromeHistory?: boolean
     allowChromeSettings?: boolean
     allowChromeWebUI?: boolean
+    preloadPath?: string
     webPreferences?: string
     maxTabs?: number
     partition?: string
@@ -213,7 +214,8 @@ export function keepTrafficLightsVisibleInFullscreen(
 
 export function buildBrowserWindowOptions(
   bounds: Rectangle | undefined,
-  preloadPath: string,
+  hostPreloadPath: string,
+  contentPreloadPath: string,
   show = true,
   layout: TabLayoutPreference = 'top-of-window',
   additionalArguments: string[] = [],
@@ -274,7 +276,7 @@ export function buildBrowserWindowOptions(
         }),
     ...(!isPagePopup ? { profilePersistentTabs: true } : {}),
     webPreferences: {
-      preload: preloadPath,
+      preload: hostPreloadPath,
       ...(hostPartition ? { partition: hostPartition } : {}),
       ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
       contextIsolation: true,
@@ -288,6 +290,10 @@ export function buildBrowserWindowOptions(
     allowChromeHistory: true,
     allowChromeSettings: true,
     allowChromeWebUI: true,
+    // Native session restore creates each holder before the renderer adopts
+    // it, so restored tabs need the same shortcut preload as newly created
+    // tabs. Without this, website-first shortcuts have no fallback channel.
+    preloadPath: contentPreloadPath,
     webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
     maxTabs: isPagePopup
       ? 1

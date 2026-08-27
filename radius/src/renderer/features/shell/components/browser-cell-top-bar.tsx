@@ -322,6 +322,7 @@ function BrowserCellTopBarBody({
         canGoForward={tab?.canGoForward ?? fallback.canGoForward}
         onSubmit={cell.actions.submit}
         webContents={cell.webContents}
+        getContentViewElement={frame.getContentViewElement}
         onReload={cell.actions.reload}
         goBack={cell.actions.goBack}
         goForward={cell.actions.goForward}

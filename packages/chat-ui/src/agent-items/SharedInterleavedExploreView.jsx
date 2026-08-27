@@ -906,7 +906,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
     // the actual reasoning text is never rendered, and the line vanishes once
     // the reasoning completes (no persisted "Thought" trace).
-    const thinkingShimmer = (<div data-streaming-style-part="interleaved-thinking-inline" className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+    const thinkingShimmer = (<div data-streaming-style-part="interleaved-thinking-inline" className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 dark:text-neutral-500">
       <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
         Thinking
       </span>
@@ -933,7 +933,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail;
     const fileChangeTitleDetail = collapsedFileChangeTitleDetail;
     const summaryIsInteractive = isExpandable || Boolean(fallbackSummaryFilePath && openInEditor);
-    const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500', summaryIsInteractive
+    const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-500 transition-colors focus-visible:outline-none dark:text-neutral-500', summaryIsInteractive
         ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
         : 'cursor-default');
     const fileChangeTitleIsRunning = fileChangeTitleDetail

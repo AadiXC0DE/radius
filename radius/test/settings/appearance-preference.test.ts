@@ -6,8 +6,8 @@ import test from 'node:test'
 import {
   nextThemePreferenceForToggle,
   normalizeThemePreference,
+  resolveAppearanceSnapshotForMode,
   resolveEffectiveTheme,
-  resolveEffectiveUiTheme,
 } from '../../src/renderer/shared/hooks/use-appearance.ts'
 import {
   commitAppearanceToRegisteredInternalPages,
@@ -31,9 +31,16 @@ test('appearance preference resolves system, explicit themes, and shortcut toggl
   assert.equal(resolveEffectiveTheme('system', false), 'light')
   assert.equal(resolveEffectiveTheme('dark', false), 'dark')
   assert.equal(resolveEffectiveTheme('light', true), 'light')
-  assert.equal(resolveEffectiveUiTheme('light'), 'light')
-  assert.equal(resolveEffectiveUiTheme('light', 'dark'), 'dark')
-  assert.equal(resolveEffectiveUiTheme('dark', 'dark'), 'dark')
+  const globalLight = {
+    preference: 'light' as const,
+    resolvedTheme: 'light' as const,
+    revision: 1,
+  }
+  assert.deepEqual(resolveAppearanceSnapshotForMode(globalLight, 'standard'), globalLight)
+  assert.deepEqual(resolveAppearanceSnapshotForMode(globalLight, 'private'), {
+    ...globalLight,
+    resolvedTheme: 'dark',
+  })
 
   assert.equal(nextThemePreferenceForToggle('dark'), 'light')
   assert.equal(nextThemePreferenceForToggle('light'), 'dark')
@@ -75,6 +82,10 @@ test('renderer appearance wiring uses persisted settings and private root state'
   const contracts = source('src/shared/appearance/contracts.ts')
   const profileFrameStyle = source('src/renderer/features/profiles/lib/profile-frame-style.ts')
   const styles = source('src/renderer/shared/styles/browser-shell.css')
+  const profilesContext = source('src/renderer/features/profiles/context/profiles-context.tsx')
+  const profileActions = source('src/renderer/features/profiles/lib/profile-window-actions.ts')
+  const profilePreload = source('src/preload/features/profiles/api.ts')
+  const profileIpc = source('src/main/features/profiles/ipc/register-profile-ipc.ts')
 
   assert.match(hook, /getSettingsPreferences\(\)/)
   assert.match(hook, /onSettingsPreferencesUpdated/)
@@ -84,11 +95,11 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(hook, /root\.setAttribute\('data-theme', snapshot\.resolvedTheme\)/)
   assert.match(hook, /root\.setAttribute\('data-theme-preference', snapshot\.preference\)/)
   assert.match(hook, /data-theme-switching/)
-  assert.match(hook, /commitAppearanceToRegisteredInternalPages\(next\)/)
+  assert.match(hook, /commitAppearanceToRegisteredInternalPages\(resolvedAppearanceSnapshot\)/)
   assert.match(hook, /AppearanceContext\.Provider/)
 
   assert.match(app, /AppearanceProvider, useAppearance/)
-  assert.match(app, /<AppearanceProvider>/)
+  assert.match(app, /<AppearanceProvider mode=/)
   assert.doesNotMatch(app, /function useDarkMode\(/)
   assert.match(app, /import \{ buildProfileFrameStyle \} from '@renderer\/features\/profiles\/lib\/profile-frame-style'/)
   assert.doesNotMatch(app, /const PROFILE_TINT_OPACITY_PCT/)
@@ -110,7 +121,14 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(app, /data-private-browsing=\{privateBrowsing \? 'true' : 'false'\}/)
   assert.match(app, /ActivePageTintFrameSync enabled=\{!isStandaloneWindow && !isSidebar && !privateBrowsing\}/)
   assert.match(app, /const \{ profiles, openProfileWindow, currentProfile \} = useProfiles\(\)/)
-  assert.match(app, /forceTheme: privateBrowsing \? 'dark' : undefined/)
+  assert.match(app, /mode=\{currentProfile\?\.offTheRecord === true \? 'private' : 'standard'\}/)
+  assert.doesNotMatch(app, /forceTheme/)
+  assert.match(profilesContext, /getCurrentProfileSync\(\)\?\.profile/)
+  assert.match(profileActions, /window\.browserShell\.profiles\.getCurrentProfileSync\(\)/)
+  assert.match(profilePreload, /ipcRenderer\.sendSync\(PROFILE_CURRENT_SYNC_CHANNEL\)/)
+  assert.match(profileIpc, /ipcMain\.on\(PROFILE_CURRENT_SYNC_CHANNEL/)
+  assert.match(main, /getNativeAppearanceForWindow\(window\) === 'dark'/)
+  assert.match(styles, /@custom-variant dark \(&:where\(\.dark, \.dark \*\)\);/)
 
   assert.match(main, /initializeAppearanceController\(\)/)
   assert.match(main, /onAppearanceSnapshotChanged/)
@@ -379,7 +397,7 @@ test('internal pages receive theme and private profile state', () => {
   assert.match(appearanceRegistry, /commitAppearanceToRegisteredInternalPages/)
   assert.match(appearanceRegistry, /postAppearanceToInternalPage/)
   assert.match(appearanceRegistry, /'theme:changed'/)
-  assert.match(chatBridge, /forceTheme: privateBrowsing \? 'dark' : undefined/)
+  assert.doesNotMatch(chatBridge, /forceTheme/)
   assert.match(profileBridge, /offTheRecord: currentProfile\?\.offTheRecord === true/)
   assert.match(profileBridge, /subscribeToNewtabReady/)
   assert.match(profileBridge, /profiles:updated/)
@@ -388,6 +406,8 @@ test('internal pages receive theme and private profile state', () => {
   assert.match(theme, /parseAppearanceSnapshot/)
   assert.match(theme, /latestAppearanceRevision/)
   assert.match(theme, /applyInternalPagePrivateState/)
+  assert.match(theme, /resolveInternalPageTheme/)
+  assert.match(theme, /return offTheRecord \? 'dark' : requestedTheme/)
   assert.match(theme, /persistInternalPageAppearance/)
   assert.match(theme, /radius:internal-page:appearance:v1/)
   assert.match(theme, /dataset\.privateBrowsing/)

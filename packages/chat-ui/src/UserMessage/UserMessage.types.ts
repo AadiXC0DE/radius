@@ -53,6 +53,7 @@ export type AttachedImageLike = {
   id: string
   file?: File
   previewUrl?: string
+  mediaUrl?: string
   originalName: string
   attachmentKind?: ChatAttachment['attachmentKind']
   status: 'pending' | 'ready' | 'error'

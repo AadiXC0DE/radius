@@ -1171,6 +1171,7 @@ interface AddressBarProps {
   pageZoomIndicator?: PageZoomIndicatorState | null
   onSubmit: (value: string) => void
   webContents?: WebContentsHandle | null
+  getContentViewElement?: () => ContentViewElement | null
   onReload?: () => void
   /**
    * Active permission prompt, if any. When set the address bar renders a
@@ -1252,6 +1253,7 @@ function AddressBar({
   pageZoomIndicator = null,
   onSubmit,
   webContents,
+  getContentViewElement,
   onReload,
   pendingPermission = null,
   registerPermissionAnchor,
@@ -1335,6 +1337,10 @@ function AddressBar({
   const addressBarRootRef = useRef<HTMLDivElement>(null)
   const nativeOmnibarOpenRef = useRef(false)
   const nativeOmnibarPromptRef = useRef<string | null>(null)
+  const suspendedContentViewRef = useRef<{
+    element: ContentViewElement
+    webContentsId: number | null
+  } | null>(null)
   const nativeOmnibarOwnershipRef = useRef(new NativeOmnibarOwnership<WebContentsHandle>())
   const nativeOmnibarInputUnsubscribeRef = useRef<(() => void) | null>(null)
   const nativeOmnibarResultUnsubscribeRef = useRef<(() => void) | null>(null)
@@ -1690,6 +1696,59 @@ function AddressBar({
     }
   }, [webContents])
 
+  const suspendPageForNativeOmnibar = useCallback(() => {
+    const element = getContentViewElement?.() ?? null
+    if (!element) {
+      suspendedContentViewRef.current = null
+      return
+    }
+    const ownerWebContentsId = webContents?.id ?? activeTabId
+    const boundWebContentsId = element.getBoundWebContentsId?.() ?? ownerWebContentsId ?? null
+    if (
+      ownerWebContentsId !== null &&
+      ownerWebContentsId !== undefined &&
+      boundWebContentsId !== null &&
+      boundWebContentsId !== ownerWebContentsId
+    ) {
+      suspendedContentViewRef.current = null
+      return
+    }
+    suspendedContentViewRef.current = {
+      element,
+      webContentsId: boundWebContentsId,
+    }
+    element.blur()
+    recordBenchmarkEvent('addressBar.nativeOmnibar.pageFocusSuspended', {
+      webContentsId: boundWebContentsId,
+    })
+  }, [activeTabId, getContentViewElement, webContents?.id])
+
+  const restorePageAfterNativeOmnibar = useCallback((ownerWebContentsId: number | null) => {
+    const suspended = suspendedContentViewRef.current
+    suspendedContentViewRef.current = null
+    if (!suspended) return
+
+    window.setTimeout(() => {
+      if (nativeOmnibarOpenRef.current) return
+      const currentElement = getContentViewElement?.() ?? null
+      if (currentElement !== suspended.element || !currentElement.isConnected) return
+      const currentWebContentsId = currentElement.getBoundWebContentsId?.() ?? null
+      if (
+        ownerWebContentsId !== null &&
+        currentWebContentsId !== null &&
+        currentWebContentsId !== ownerWebContentsId
+      ) {
+        return
+      }
+      if (currentElement.focusGuest?.() !== true) {
+        currentElement.focus()
+      }
+      recordBenchmarkEvent('addressBar.nativeOmnibar.pageFocusRestored', {
+        webContentsId: currentWebContentsId ?? suspended.webContentsId,
+      })
+    }, 0)
+  }, [getContentViewElement])
+
   const retargetOpenBlankNewtabOmnibar = useCallback((reason: string): boolean => {
     const promptId = nativeOmnibarPromptRef.current
     if (!nativeOmnibarOpenRef.current || !promptId) return false
@@ -1739,10 +1798,15 @@ function AddressBar({
     latestOmnibarInputVersionRef.current += 1
     inputRef.current?.blur()
 
-    void window.browserShell.hideOmnibarOverlay({ promptId }).catch((error) => {
-      console.warn('[address-bar] native omnibar hide failed', { reason, error })
-    })
-  }, [clearNativeSuggestState, storeNativeSuggestions])
+    const ownerWebContentsId = owner?.webContentsId ?? null
+    void window.browserShell.hideOmnibarOverlay({ promptId })
+      .then(() => {
+        restorePageAfterNativeOmnibar(ownerWebContentsId)
+      })
+      .catch((error) => {
+        console.warn('[address-bar] native omnibar hide failed', { reason, error })
+      })
+  }, [clearNativeSuggestState, restorePageAfterNativeOmnibar, storeNativeSuggestions])
 
   useUnmountCallback(() => {
     hideNativeOmnibar('unmount')
@@ -3138,6 +3202,7 @@ function AddressBar({
         promptId,
         webContentsId: webContents?.id ?? null,
       })
+      suspendPageForNativeOmnibar()
       const overlayResponse = window.browserShell.showOmnibarOverlay({
         promptId,
         anchorRect: {
@@ -3445,6 +3510,7 @@ function AddressBar({
         nativeOmniboxSelectionRef.current = null
         nativeOmniboxDefaultIndexRef.current = null
         storeNativeSuggestions([])
+        restorePageAfterNativeOmnibar(releasedOwner.webContentsId)
       }
     }
   }, [
@@ -3468,7 +3534,9 @@ function AddressBar({
     setNativeOmniboxSessionSelection,
     startNativeOmniboxSession,
     storeNativeSuggestions,
+    suspendPageForNativeOmnibar,
     readTabs,
+    restorePageAfterNativeOmnibar,
     retargetOpenBlankNewtabOmnibar,
     updateNativeOmnibarOverlay,
     updateNativeOmniboxSessionInput,

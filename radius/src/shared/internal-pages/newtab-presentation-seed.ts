@@ -28,6 +28,7 @@ export interface NewtabPresentationSeed {
     modelLabel: string
     intelligenceLabel: string
     intelligenceBars: number
+    intelligenceTotalBars: number
     showIntelligence: boolean
   }
 }
@@ -38,6 +39,13 @@ export interface NewtabPresentationSeedStorage {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
   removeItem?(key: string): void
+}
+
+export type NewtabPresentationSeedSource = 'staged' | 'url' | 'cache' | 'none'
+
+export interface SelectedNewtabPresentationSeed {
+  seed: NewtabPresentationSeed | null
+  source: NewtabPresentationSeedSource
 }
 
 interface StagedNewtabPresentationSeedRecord {
@@ -104,6 +112,7 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
   const modelLabel = readString(value.runtime.modelLabel)
   const intelligenceLabel = readString(value.runtime.intelligenceLabel)
   const intelligenceBars = Number(value.runtime.intelligenceBars)
+  const intelligenceTotalBars = Number(value.runtime.intelligenceTotalBars)
   if (
     !profileId ||
     !colorId ||
@@ -111,10 +120,13 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
     !selection ||
     !modelLabel ||
     !intelligenceLabel ||
-    !Number.isInteger(intelligenceBars)
+    !Number.isInteger(intelligenceBars) ||
+    !Number.isInteger(intelligenceTotalBars) ||
+    intelligenceTotalBars < 1
   ) {
     return null
   }
+  const normalizedIntelligenceTotalBars = Math.min(12, intelligenceTotalBars)
 
   return {
     profile: {
@@ -127,7 +139,8 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
       selection,
       modelLabel,
       intelligenceLabel,
-      intelligenceBars: Math.max(0, Math.min(4, intelligenceBars)),
+      intelligenceBars: Math.max(0, Math.min(normalizedIntelligenceTotalBars, intelligenceBars)),
+      intelligenceTotalBars: normalizedIntelligenceTotalBars,
       showIntelligence: value.runtime.showIntelligence !== false,
     },
   }
@@ -231,6 +244,51 @@ export function readCachedNewtabPresentationSeed(
   } catch {
     return null
   }
+}
+
+function runtimeSelectionsEqual(
+  left: BrowserShellRuntimeSelection,
+  right: BrowserShellRuntimeSelection,
+): boolean {
+  return (
+    left.provider === right.provider
+    && left.model === right.model
+    && left.credentialSource === right.credentialSource
+    && left.intelligenceLevel === right.intelligenceLevel
+    && left.speed === right.speed
+    && left.agentExecutionMode === right.agentExecutionMode
+    && left.permissionMode === right.permissionMode
+    && left.chatMode === right.chatMode
+  )
+}
+
+/**
+ * Selects the synchronous first-paint seed.
+ *
+ * A staged seed exists to win the zero-delay default-change -> new-tab race,
+ * where the host URL may still contain the previous runtime selection. Once
+ * the URL carries the same selection, it is the fresher authority for resolved
+ * presentation metadata such as provider-discovered model labels.
+ */
+export function selectNewtabPresentationSeed(options: {
+  urlSeed?: NewtabPresentationSeed | null
+  stagedSeed?: NewtabPresentationSeed | null
+  cachedSeed?: NewtabPresentationSeed | null
+}): SelectedNewtabPresentationSeed {
+  const urlSeed = options.urlSeed ?? null
+  const stagedSeed = options.stagedSeed ?? null
+  const cachedSeed = options.cachedSeed ?? null
+
+  if (
+    stagedSeed
+    && (!urlSeed || !runtimeSelectionsEqual(stagedSeed.runtime.selection, urlSeed.runtime.selection))
+  ) {
+    return { seed: stagedSeed, source: 'staged' }
+  }
+  if (urlSeed) return { seed: urlSeed, source: 'url' }
+  if (stagedSeed) return { seed: stagedSeed, source: 'staged' }
+  if (cachedSeed) return { seed: cachedSeed, source: 'cache' }
+  return { seed: null, source: 'none' }
 }
 
 function clearStorageKey(

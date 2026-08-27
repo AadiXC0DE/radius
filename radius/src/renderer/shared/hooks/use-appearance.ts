@@ -12,12 +12,10 @@ const PREFERS_DARK_QUERY = '(prefers-color-scheme: dark)'
 const DEFAULT_THEME_PREFERENCE: ThemePreference = 'system'
 
 export type EffectiveTheme = ResolvedTheme
-
-export type UseAppearanceOptions = {
-  forceTheme?: EffectiveTheme
-}
+export type AppearanceMode = 'standard' | 'private'
 
 type AppearanceContextValue = {
+  appearanceMode: AppearanceMode
   appearanceSnapshot: AppearanceSnapshot
   setThemePreference: (preference: ThemePreference) => Promise<void>
 }
@@ -43,11 +41,15 @@ export function nextThemePreferenceForToggle(effectiveTheme: EffectiveTheme): Th
   return effectiveTheme === 'dark' ? 'light' : 'dark'
 }
 
-export function resolveEffectiveUiTheme(
-  effectiveTheme: EffectiveTheme,
-  forceTheme?: EffectiveTheme,
-): EffectiveTheme {
-  return forceTheme ?? effectiveTheme
+export function resolveAppearanceSnapshotForMode(
+  snapshot: AppearanceSnapshot,
+  mode: AppearanceMode,
+): AppearanceSnapshot {
+  if (mode !== 'private' || snapshot.resolvedTheme === 'dark') return snapshot
+  return {
+    ...snapshot,
+    resolvedTheme: 'dark',
+  }
 }
 
 function prefersDark(): boolean {
@@ -91,10 +93,20 @@ function applyDocumentAppearance(snapshot: AppearanceSnapshot, switching: boolea
   })
 }
 
-export function AppearanceProvider({ children }: { children: React.ReactNode }) {
+export function AppearanceProvider({
+  children,
+  mode = 'standard',
+}: {
+  children: React.ReactNode
+  mode?: AppearanceMode
+}) {
   const [appearanceSnapshot, setAppearanceSnapshot] = React.useState(readInitialAppearanceSnapshot)
   const snapshotRef = React.useRef(appearanceSnapshot)
-  const bootstrappedRef = React.useRef(false)
+  const appliedSnapshotRef = React.useRef<AppearanceSnapshot | null>(null)
+  const resolvedAppearanceSnapshot = React.useMemo(
+    () => resolveAppearanceSnapshotForMode(appearanceSnapshot, mode),
+    [appearanceSnapshot, mode],
+  )
 
   const applySnapshot = React.useCallback((next: AppearanceSnapshot) => {
     const current = snapshotRef.current
@@ -106,19 +118,24 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
         && next.resolvedTheme === current.resolvedTheme
       )
     ) return
-    const switching = next.resolvedTheme !== current.resolvedTheme
     snapshotRef.current = next
-    applyDocumentAppearance(next, switching)
-    commitAppearanceToRegisteredInternalPages(next)
     setAppearanceSnapshot(next)
   }, [])
 
   React.useLayoutEffect(() => {
-    if (bootstrappedRef.current) return
-    bootstrappedRef.current = true
-    applyDocumentAppearance(appearanceSnapshot, false)
-    commitAppearanceToRegisteredInternalPages(appearanceSnapshot)
-  }, [appearanceSnapshot])
+    const current = appliedSnapshotRef.current
+    if (
+      current
+      && current.revision === resolvedAppearanceSnapshot.revision
+      && current.preference === resolvedAppearanceSnapshot.preference
+      && current.resolvedTheme === resolvedAppearanceSnapshot.resolvedTheme
+    ) return
+    const switching = current !== null
+      && current.resolvedTheme !== resolvedAppearanceSnapshot.resolvedTheme
+    appliedSnapshotRef.current = resolvedAppearanceSnapshot
+    applyDocumentAppearance(resolvedAppearanceSnapshot, switching)
+    commitAppearanceToRegisteredInternalPages(resolvedAppearanceSnapshot)
+  }, [resolvedAppearanceSnapshot])
 
   React.useEffect(() => {
     let cancelled = false
@@ -150,14 +167,15 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
   }, [applySnapshot])
 
   const value = React.useMemo<AppearanceContextValue>(() => ({
-    appearanceSnapshot,
+    appearanceMode: mode,
+    appearanceSnapshot: resolvedAppearanceSnapshot,
     setThemePreference,
-  }), [appearanceSnapshot, setThemePreference])
+  }), [mode, resolvedAppearanceSnapshot, setThemePreference])
 
   return React.createElement(AppearanceContext.Provider, { value }, children)
 }
 
-export function useAppearance(options: UseAppearanceOptions = {}): {
+export function useAppearance(): {
   appearanceSnapshot: AppearanceSnapshot
   effectiveTheme: EffectiveTheme
   isDark: boolean
@@ -167,14 +185,12 @@ export function useAppearance(options: UseAppearanceOptions = {}): {
 } {
   const context = React.useContext(AppearanceContext)
   if (!context) throw new Error('useAppearance must be used within AppearanceProvider')
-  const { appearanceSnapshot, setThemePreference } = context
-  const effectiveTheme = resolveEffectiveUiTheme(
-    appearanceSnapshot.resolvedTheme,
-    options.forceTheme,
-  )
+  const { appearanceMode, appearanceSnapshot, setThemePreference } = context
+  const effectiveTheme = appearanceSnapshot.resolvedTheme
   const toggle = React.useCallback(() => {
+    if (appearanceMode === 'private') return
     void setThemePreference(nextThemePreferenceForToggle(effectiveTheme))
-  }, [effectiveTheme, setThemePreference])
+  }, [appearanceMode, effectiveTheme, setThemePreference])
   return {
     appearanceSnapshot,
     effectiveTheme,

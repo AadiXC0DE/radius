@@ -186,3 +186,60 @@ test('concurrent triggers share one in-flight fetch per provider', async () => {
   assert.equal(fetchCount, 1)
   assert.equal(cached.get('cursor')?.defaultModel, 'cursor/default')
 })
+
+test('freshness and fetched catalogs are separated by credential source', async () => {
+  let credentialSource = 'codex-config'
+  const fetchedSources: string[] = []
+  const cachedSources: string[] = []
+  const extension: RuntimeManagedAgentExtension = {
+    id: 'codex',
+    provider: 'codex-bridge',
+    rawAdapter: 'codex',
+    models: {
+      list: () => catalogFor('codex-bridge'),
+      fetch: async (input = {}) => {
+        const source = input.setupLaneId === 'codex-api-key' ? 'codex-api-key' : 'codex-config'
+        fetchedSources.push(source)
+        return {
+          ...catalogFor('codex-bridge'),
+          credentialSource: source,
+          models: [{
+            id: 'codex-bridge/default',
+            label: 'Default',
+            credentialSource: source,
+          }],
+        }
+      },
+    },
+    settings: {
+      status: async () => ({
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: 'oauth',
+      }),
+    },
+    turn: {
+      start: async () => {},
+      abort: () => {},
+    },
+  }
+  const refresher = createHarnessModelCatalogRefresher({
+    listExtensions: () => [extension],
+    cacheCatalog: (catalog) => cachedSources.push(catalog.credentialSource ?? 'none'),
+    warn: () => {},
+    now: () => 1_000,
+    resolveInput: async () => ({
+      setupLaneId: credentialSource === 'codex-api-key' ? 'codex-api-key' : 'codex-cli',
+      credentialSource,
+    }),
+  })
+
+  await refresher.refresh()
+  await refresher.refresh()
+  credentialSource = 'codex-api-key'
+  await refresher.refresh()
+  await refresher.refresh()
+
+  assert.deepEqual(fetchedSources, ['codex-config', 'codex-api-key'])
+  assert.deepEqual(cachedSources, ['codex-config', 'codex-api-key'])
+})

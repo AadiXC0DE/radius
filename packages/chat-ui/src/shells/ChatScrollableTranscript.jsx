@@ -864,7 +864,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
     </div>);
     const moreFilesLabel = `Show ${hiddenFileCount} more ${hiddenFileCount === 1 ? 'file' : 'files'}`;
     const toggleLabel = isFileListExpanded ? 'Collapse files' : moreFilesLabel;
-    return (<div data-streaming-style-part="files-changed-summary" className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
+    return (<div data-streaming-style-part="files-changed-summary" className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
       <div data-streaming-style-part="files-changed-summary-header" className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5">
         <button type="button" data-streaming-style-part="files-changed-summary-trigger" className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default" disabled={reviewDisabled} onClick={handleReview} aria-label="Review file changes">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-neutral-50 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
@@ -972,12 +972,12 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
     const shouldShowHeaderDivider = isActive;
     const shouldShowFooterDivider = !isActive && hasFollowingContent;
     return (<div data-streaming-style-part="worked-disclosure" className={clsx('pb-2', shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80')}>
-      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={() => setOpen((prev) => !prev)}>
+      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={() => setOpen((prev) => !prev)}>
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>
           <ChevronRight className={clsx('size-4 shrink-0 text-current opacity-70 transition-transform duration-200', open && 'rotate-90')} strokeWidth={1.8}/>
-        </button>) : (<div data-streaming-style-part="worked-disclosure-status" className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+        </button>) : (<div data-streaming-style-part="worked-disclosure-status" className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-500 dark:text-neutral-500">
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>

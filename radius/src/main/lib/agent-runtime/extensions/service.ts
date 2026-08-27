@@ -13,7 +13,12 @@ import type {
   AgentHarnessRuntimeProviderRuntimeCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { agentHarnessModelCatalogsFromRuntimeCatalogs } from '@shared/agent-runtime/harness-model-catalog'
-import type { AgentHarnessSettingsConfigSource } from '@shared/agent-runtime/harness-settings-catalog.ts'
+import {
+  parseAgentHarnessSettingsConfigSources,
+  type AgentHarnessSettingsConfig,
+  type AgentHarnessSettingsConfigSource,
+  type AgentHarnessSettingsSetupLane,
+} from '@shared/agent-runtime/harness-settings-catalog.ts'
 import { BUNDLED_AGENT_HARNESS_EXTENSIONS, BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS } from '@main/extensions/agent-harnesses/bundled.ts'
 import {
   AGENT_HARNESS_DISABLED_MARKER,
@@ -53,6 +58,12 @@ import {
   type ExternalProcessRuntimeManagedAgentExtension,
 } from './external-process-adapter.ts'
 import { ensureAgentRuntimeReadyForProvider } from '../runtime-provisioner.ts'
+import {
+  clearAgentHarnessSecretValues,
+  readAgentHarnessSecretValues,
+  saveAgentHarnessSecretValues,
+} from '../agent-harness-secrets.ts'
+import { debugHarnessRuntime, warnHarnessRuntime } from '../harness-debug-log.ts'
 
 type AgentHarnessRegistryServiceEvents = {
   refresh: [snapshot: AgentHarnessRegistrySnapshot]
@@ -380,6 +391,86 @@ export class AgentHarnessRegistryService extends EventEmitter<AgentHarnessRegist
 
 export const agentHarnessRegistryService = new AgentHarnessRegistryService()
 
+function settingsConfigForProvider(
+  provider: BrowserShellRuntimeProvider,
+): AgentHarnessSettingsConfig | undefined {
+  return parseAgentHarnessSettingsConfigSources(agentHarnessRegistryService.listSettingsConfigSources())
+    .find((config) => config.runtimeProvider === provider)
+}
+
+function defaultSetupLane(config: AgentHarnessSettingsConfig): AgentHarnessSettingsSetupLane | undefined {
+  return config.setupLanes.find((lane) => lane.id === config.defaultSetupLane)
+    ?? config.setupLanes.find((lane) => lane.default)
+    ?? config.setupLanes[0]
+}
+
+function currentSetupLaneId(config: AgentHarnessSettingsConfig, setupLaneId: string): string {
+  if (config.id === 'codex' && setupLaneId === 'codex-native-config') return 'codex-cli'
+  if (
+    config.id === 'claude-code'
+    && (setupLaneId === 'claude-native-config' || setupLaneId === 'claude-oauth')
+  ) return 'claude-cli'
+  return setupLaneId
+}
+
+export function getAgentHarnessSetupLane(
+  provider: BrowserShellRuntimeProvider,
+  setupLaneId?: string,
+): { config: AgentHarnessSettingsConfig; lane: AgentHarnessSettingsSetupLane } | null {
+  const config = settingsConfigForProvider(provider)
+  if (!config) return null
+  const lane = setupLaneId
+    ? config.setupLanes.find((candidate) => candidate.id === currentSetupLaneId(config, setupLaneId))
+    : defaultSetupLane(config)
+  return lane ? { config, lane } : null
+}
+
+export function getAgentHarnessSetupLaneForCredentialSource(
+  provider: BrowserShellRuntimeProvider,
+  credentialSource?: string,
+): { config: AgentHarnessSettingsConfig; lane: AgentHarnessSettingsSetupLane } | null {
+  const config = settingsConfigForProvider(provider)
+  if (!config) return null
+  const lane = credentialSource
+    ? config.setupLanes.find((candidate) => candidate.credentialSource === credentialSource)
+    : defaultSetupLane(config)
+  return lane ? { config, lane } : null
+}
+
+function secretFieldIds(lane: AgentHarnessSettingsSetupLane): string[] {
+  return lane.fields?.filter((field) => field.type === 'secret').map((field) => field.id) ?? []
+}
+
+export async function getRuntimeManagedAgentSecretValues(
+  provider: BrowserShellRuntimeProvider,
+  setupLaneId?: string,
+): Promise<Record<string, string>> {
+  const resolved = getAgentHarnessSetupLane(provider, setupLaneId)
+  if (!resolved) return {}
+  const fieldIds = secretFieldIds(resolved.lane)
+  if (fieldIds.length === 0) return {}
+  return await readAgentHarnessSecretValues({
+    harnessId: resolved.config.id,
+    setupLaneId: resolved.lane.id,
+    fieldIds,
+  })
+}
+
+export async function getRuntimeManagedAgentSecretValuesForTurn(
+  provider: BrowserShellRuntimeProvider,
+  credentialSource?: string,
+): Promise<Record<string, string>> {
+  const resolved = getAgentHarnessSetupLaneForCredentialSource(provider, credentialSource)
+  if (!resolved) return {}
+  const fieldIds = secretFieldIds(resolved.lane)
+  if (fieldIds.length === 0) return {}
+  return await readAgentHarnessSecretValues({
+    harnessId: resolved.config.id,
+    setupLaneId: resolved.lane.id,
+    fieldIds,
+  })
+}
+
 export function getRuntimeManagedAgentExtensionForProvider(
   provider: BrowserShellRuntimeProvider,
 ): RuntimeManagedAgentExtension | null {
@@ -422,9 +513,11 @@ export async function getRuntimeManagedAgentAuthStatus(
 ): Promise<RuntimeAgentAuthStatus | null> {
   const extension = getRuntimeManagedAgentExtensionForProvider(provider)
   if (!extension) return null
-  if (extension.settings?.status) return await extension.settings.status(input)
+  const secretValues = await getRuntimeManagedAgentSecretValues(provider, input.setupLaneId)
+  const secureInput = { ...input, ...(Object.keys(secretValues).length > 0 ? { secretValues } : {}) }
+  if (extension.settings?.status) return await extension.settings.status(secureInput)
   if (!extension.auth) return null
-  return await extension.auth.status(input)
+  return await extension.auth.status(secureInput)
 }
 
 export async function saveRuntimeManagedAgentApiKey(
@@ -450,8 +543,10 @@ export async function getRuntimeManagedAgentSettingsStatus(
 ): Promise<RuntimeAgentSettingsStatus | null> {
   const extension = getRuntimeManagedAgentExtensionForProvider(provider)
   if (!extension) return null
-  if (extension.settings?.status) return await extension.settings.status(input)
-  if (extension.auth) return await extension.auth.status(input)
+  const secretValues = await getRuntimeManagedAgentSecretValues(provider, input.setupLaneId)
+  const secureInput = { ...input, ...(Object.keys(secretValues).length > 0 ? { secretValues } : {}) }
+  if (extension.settings?.status) return await extension.settings.status(secureInput)
+  if (extension.auth) return await extension.auth.status(secureInput)
   return null
 }
 
@@ -461,47 +556,79 @@ export async function submitRuntimeManagedAgentSettings(
 ): Promise<RuntimeAgentSettingsSubmitResult | void> {
   const apiKey = input.values.apiKey
   if (typeof apiKey === 'string' || input.setupLaneId.toLowerCase().includes('api')) {
-    console.info('[agent-harness-settings:api-key] submit start', {
+    debugHarnessRuntime('settings:secret-submit-start', {
       provider,
       setupLaneId: input.setupLaneId,
       hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
-      apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
-      rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
     })
   }
   const extension = getRuntimeManagedAgentExtensionForProvider(provider)
   if (!extension) {
-    console.warn('[agent-harness-settings:api-key] submit failed; harness not registered', {
+    warnHarnessRuntime('settings:secret-submit-failed', {
+      failureStage: 'extension-lookup',
       provider,
       setupLaneId: input.setupLaneId,
     })
     throw new Error(`Harness ${provider} is not registered.`)
   }
+  const resolved = getAgentHarnessSetupLane(provider, input.setupLaneId)
+  const fieldIds = resolved ? secretFieldIds(resolved.lane) : []
+  const submittedSecretValues = Object.fromEntries(fieldIds.flatMap((fieldId) => {
+    const value = input.values[fieldId]
+    return typeof value === 'string' && value.trim() ? [[fieldId, value.trim()]] : []
+  }))
+  const existingSecretValues = await getRuntimeManagedAgentSecretValues(provider, input.setupLaneId)
+  const secretValues = { ...existingSecretValues, ...submittedSecretValues }
+  const values = Object.fromEntries(
+    Object.entries(input.values).filter(([fieldId]) => !fieldIds.includes(fieldId)),
+  )
+  const secureInput: RuntimeAgentSettingsSubmitInput = {
+    setupLaneId: input.setupLaneId,
+    values,
+    ...(Object.keys(secretValues).length > 0 ? { secretValues } : {}),
+  }
   await ensureAgentRuntimeReadyForProvider(provider)
   if (extension.settings?.submit) {
-    const result = await extension.settings.submit(input)
+    const result = await extension.settings.submit(secureInput)
+    if (resolved && Object.keys(submittedSecretValues).length > 0) {
+      await saveAgentHarnessSecretValues({
+        harnessId: resolved.config.id,
+        setupLaneId: resolved.lane.id,
+        fieldIds,
+      }, submittedSecretValues)
+    }
     if (typeof apiKey === 'string' || input.setupLaneId.toLowerCase().includes('api')) {
-      console.info('[agent-harness-settings:api-key] submit complete via settings controller', {
+      debugHarnessRuntime('settings:secret-submit-complete', {
         provider,
         setupLaneId: input.setupLaneId,
+        handler: 'settings',
         hasModelCatalog: Boolean(result?.modelCatalog),
       })
     }
     return result
   }
-  if (extension.auth?.saveApiKey && typeof input.values.apiKey === 'string') {
+  if (extension.auth?.saveApiKey && typeof secretValues.apiKey === 'string') {
     const result = await extension.auth.saveApiKey({
       setupLaneId: input.setupLaneId,
-      apiKey: input.values.apiKey,
+      apiKey: secretValues.apiKey,
     })
-    console.info('[agent-harness-settings:api-key] submit complete via auth controller', {
+    if (resolved && Object.keys(submittedSecretValues).length > 0) {
+      await saveAgentHarnessSecretValues({
+        harnessId: resolved.config.id,
+        setupLaneId: resolved.lane.id,
+        fieldIds,
+      }, submittedSecretValues)
+    }
+    debugHarnessRuntime('settings:secret-submit-complete', {
       provider,
       setupLaneId: input.setupLaneId,
+      handler: 'auth',
       hasModelCatalog: Boolean(result?.modelCatalog),
     })
     return result
   }
-  console.warn('[agent-harness-settings:api-key] submit failed; no settings submission handler', {
+  warnHarnessRuntime('settings:secret-submit-failed', {
+    failureStage: 'handler-lookup',
     provider,
     setupLaneId: input.setupLaneId,
     hasSettingsController: Boolean(extension.settings?.submit),
@@ -518,6 +645,17 @@ export async function clearRuntimeManagedAgentSettings(
   if (!extension) {
     throw new Error(`Harness ${provider} is not registered.`)
   }
+  const resolved = getAgentHarnessSetupLane(provider, input.setupLaneId)
+  if (resolved) {
+    const fieldIds = secretFieldIds(resolved.lane)
+    if (fieldIds.length > 0) {
+      await clearAgentHarnessSecretValues({
+        harnessId: resolved.config.id,
+        setupLaneId: resolved.lane.id,
+        fieldIds,
+      })
+    }
+  }
   if (extension.settings?.clear) {
     await extension.settings.clear(input)
     return
@@ -526,6 +664,7 @@ export async function clearRuntimeManagedAgentSettings(
     await extension.auth.clear(input)
     return
   }
+  if (resolved && secretFieldIds(resolved.lane).length > 0) return
   throw new Error(`Harness ${provider} does not support clearing settings.`)
 }
 

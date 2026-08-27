@@ -8,6 +8,7 @@ import type {
 import {
   agentHarnessModelCatalogsFromRuntimeCatalogs as deriveModelCatalogsFromRuntimeCatalogs,
 } from '@shared/agent-runtime/harness-model-catalog'
+import { applyAgentHarnessModelPresentationPolicy } from '@shared/agent-runtime/harness-model-presentation-policy.ts'
 
 import type { RuntimeManagedAgentExtension } from './types.ts'
 
@@ -81,7 +82,7 @@ export class RuntimeManagedAgentExtensionRegistry {
       }
       if (commands?.length) merged.commands = commands
       else delete merged.commands
-      catalogs[catalog.provider] = merged
+      catalogs[catalog.provider] = applyAgentHarnessModelPresentationPolicy(merged)
     }
     return catalogs
   }

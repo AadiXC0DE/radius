@@ -15,19 +15,35 @@ const groupedModels: ReadonlyArray<ChatInputModelGroup> = [
   {
     id: 'claude-code',
     label: 'Claude Code',
+    icon: <span data-testid="claude-provider-icon">C</span>,
+    defaultModelId: 'opus-5',
+    presentationPolicy: {
+      maxPrimaryModels: 3,
+      primaryCanonicalModelIds: ['claude-fable-5', 'claude-opus-5', 'claude-sonnet-5'],
+    },
     options: [
-      { id: 'opus-4.8', label: 'Opus 4.8', rank: 'Default' },
-      { id: 'fable-5', label: 'Fable 5', rank: 'Featured' },
-      { id: 'sonnet-5', label: 'Sonnet 5', rank: 'Featured' },
+      { id: 'opus-4.8', label: 'Opus 4.8' },
+      { id: 'fable-5', canonicalModelId: 'claude-fable-5', label: 'Fable 5', rank: 'Featured' },
+      { id: 'opus-5', canonicalModelId: 'claude-opus-5', label: 'Opus 5', rank: 'Default' },
+      { id: 'sonnet-5', canonicalModelId: 'claude-sonnet-5', label: 'Sonnet 5', rank: 'Featured' },
       { id: 'haiku-4.5', label: 'Haiku 4.5' },
     ],
   },
   {
     id: 'codex',
     label: 'Codex',
+    icon: <span data-testid="codex-provider-icon">O</span>,
+    defaultModelId: 'gpt-5.5',
+    presentationPolicy: {
+      maxPrimaryModels: 3,
+      primaryCanonicalModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+    },
     options: [
       { id: 'gpt-5.5', label: 'GPT-5.5', rank: 'Default' },
-      { id: 'gpt-5.4', label: 'GPT-5.4', rank: 'Featured' },
+      { id: 'gpt-5.6-sol', canonicalModelId: 'gpt-5.6-sol', label: 'GPT-5.6 Sol', description: 'Sol model' },
+      { id: 'gpt-5.6-terra', canonicalModelId: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
+      { id: 'gpt-5.6-luna', canonicalModelId: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
+      { id: 'gpt-5.4', label: 'GPT-5.4' },
       { id: 'gpt-5.3', label: 'GPT-5.3' },
     ],
   },
@@ -102,7 +118,13 @@ describe('ModelSelector', () => {
     })
 
     expect(document.body.textContent).toContain('More Models')
-    expect(document.body.textContent).toContain('GPT-5.5')
+    const menuText = document.body.querySelector('#model-selector-dropdown')?.textContent ?? ''
+    expect(menuText.indexOf('Fable 5')).toBeLessThan(menuText.indexOf('Opus 5'))
+    expect(menuText.indexOf('Opus 5')).toBeLessThan(menuText.indexOf('Sonnet 5'))
+    expect(menuText.indexOf('GPT-5.6 Sol')).toBeLessThan(menuText.indexOf('GPT-5.6 Terra'))
+    expect(menuText.indexOf('GPT-5.6 Terra')).toBeLessThan(menuText.indexOf('GPT-5.6 Luna'))
+    expect(menuText).not.toContain('Opus 4.8')
+    expect(menuText).not.toContain('GPT-5.5')
 
     const shortcutEvent = new KeyboardEvent('keydown', {
       key: '4',
@@ -115,12 +137,42 @@ describe('ModelSelector', () => {
     })
 
     expect(shortcutEvent.defaultPrevented).toBe(true)
-    expect(onChange).toHaveBeenCalledWith('gpt-5.5', {
-      model: 'gpt-5.5',
+    expect(onChange).toHaveBeenCalledWith('gpt-5.6-sol', {
+      model: 'gpt-5.6-sol',
       provider: 'codex',
       credentialSource: undefined,
       groupId: 'codex',
     })
+  })
+
+  it('uses the leading model-icon slot for the selected checkmark', async () => {
+    await act(async () => {
+      root.render(
+        <ModelSelector
+          value="gpt-5.6-sol"
+          options={[]}
+          groups={groupedModels}
+          enableShortcut={false}
+        />,
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')
+    await act(async () => {
+      trigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const dropdown = document.body.querySelector<HTMLElement>('#model-selector-dropdown')
+    expect(dropdown).not.toBeNull()
+    expect(dropdown!.querySelectorAll('[data-testid="codex-provider-icon"]')).toHaveLength(1)
+
+    const modelButtons = Array.from(dropdown!.querySelectorAll<HTMLButtonElement>('button'))
+    const selectedButton = modelButtons.find((button) => button.textContent?.includes('GPT-5.6 Sol'))
+    const unselectedButton = modelButtons.find((button) => button.textContent?.includes('GPT-5.6 Terra'))
+
+    expect(selectedButton?.querySelector('[data-model-selection-indicator] svg')).not.toBeNull()
+    expect(unselectedButton?.querySelector('[data-model-selection-indicator]')).not.toBeNull()
+    expect(unselectedButton?.querySelector('[data-model-selection-indicator] svg')).toBeNull()
   })
 
   it('sets the grouped default model from a row star without selecting the model', async () => {
@@ -149,7 +201,7 @@ describe('ModelSelector', () => {
     })
 
     const starButton = document.body.querySelector<HTMLButtonElement>(
-      'button[aria-label="Set GPT-5.5 as default model"]',
+      'button[aria-label="Set GPT-5.6 Sol as default model"]',
     )
     expect(starButton).not.toBeNull()
 
@@ -157,15 +209,15 @@ describe('ModelSelector', () => {
       starButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     })
 
-    expect(onDefaultModelChange).toHaveBeenCalledWith('gpt-5.5', {
-      model: 'gpt-5.5',
+    expect(onDefaultModelChange).toHaveBeenCalledWith('gpt-5.6-sol', {
+      model: 'gpt-5.6-sol',
       provider: 'codex',
       credentialSource: undefined,
       groupId: 'codex',
     })
     expect(onChange).not.toHaveBeenCalled()
     expect(document.body.querySelector('#model-selector-dropdown')).not.toBeNull()
-    expect(document.body.querySelector('button[aria-label="GPT-5.5 is the default model"]')).not.toBeNull()
+    expect(document.body.querySelector('button[aria-label="GPT-5.6 Sol is the default model"]')).not.toBeNull()
   })
 
   it('keeps grouped menus inside the configured horizontal boundary', async () => {
@@ -288,7 +340,7 @@ describe('ModelSelector', () => {
     })
 
     const detailRowButton = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
-      .find((candidate) => candidate.textContent?.includes('GPT-5.5'))
+      .find((candidate) => candidate.textContent?.includes('GPT-5.6 Sol'))
     expect(detailRowButton).not.toBeNull()
     const detailRow = detailRowButton!.parentElement as HTMLElement | null
     expect(detailRow).not.toBeNull()

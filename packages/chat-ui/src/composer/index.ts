@@ -30,6 +30,7 @@ export type {
   ChatInputIntelligenceFeature,
   ChatInputIntelligenceOption,
   ChatInputModelOption,
+  ChatInputModelPresentationPolicy,
   ChatInputModelSelection,
   ChatInputModelsFeature,
   ChatInputPermissionOption,

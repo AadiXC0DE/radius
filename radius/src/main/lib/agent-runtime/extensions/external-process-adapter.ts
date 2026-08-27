@@ -55,6 +55,11 @@ export function createExternalProcessRuntimeExtension(
         descriptor.modelCatalog?.(input)
         ?? descriptor.manifest.runtimeCatalog
         ?? fallbackCatalogForDescriptor(descriptor),
+      fetch: async (input = {}) => {
+        const catalog = await manager.listModels({ ...input, refresh: true })
+        if (!catalog) throw new Error(`Harness ${descriptor.manifest.id} did not return a model catalog.`)
+        return catalog
+      },
     },
     settings: {
       status: async (input = {}) => {
@@ -77,7 +82,8 @@ export function createExternalProcessRuntimeExtension(
       }),
       saveApiKey: (input) => manager.submitSettings({
         setupLaneId: input.setupLaneId,
-        values: { apiKey: input.apiKey },
+        values: {},
+        secretValues: { apiKey: input.apiKey },
       }),
       clear: (input) => manager.clearSettings(input),
     },
@@ -94,6 +100,7 @@ export function createExternalProcessRuntimeExtension(
           chatId: input.chatId,
           cwd: input.cwd,
           secrets: input.environment ? { env: input.environment } : undefined,
+          secretValues: input.secretValues,
           request: input.request,
           runId: input.runId,
           browserHarnessControlLease: input.browserHarnessControlLease,

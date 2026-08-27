@@ -10,20 +10,24 @@ import {
 } from '../pi/codex-runtime-settings.ts'
 
 export const CODEX_BRIDGE_PROVIDER_ID = 'codex-bridge' as const
-export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.5' as const
+export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.6-sol' as const
+export const CODEX_BRIDGE_SOL_MODEL_ID = 'gpt-5.6-sol' as const
 export const CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID =
   `${CODEX_BRIDGE_PROVIDER_ID}/${CODEX_BRIDGE_DEFAULT_MODEL_ID}` as const
 export const CODEX_BRIDGE_PRIORITY_SERVICE_TIER = 'priority' as const
 export const CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE = 'codex-chatgpt' as const
 export const CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE = 'codex-api-key' as const
 export const CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE = 'codex-config' as const
+export const CODEX_BRIDGE_CONFIGURED_MODEL_ID = 'configured' as const
+export const CODEX_BRIDGE_CONFIGURED_RUNTIME_MODEL_ID =
+  `${CODEX_BRIDGE_PROVIDER_ID}/${CODEX_BRIDGE_CONFIGURED_MODEL_ID}` as const
 
 export type CodexBridgeCredentialSource =
   | typeof CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE
   | typeof CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE
   | typeof CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE
 
-export const CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE = CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE
+export const CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE = CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE
 
 const CODEX_BRIDGE_CREDENTIAL_SOURCES = new Set<string>([
   CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
@@ -34,7 +38,7 @@ const CODEX_BRIDGE_CREDENTIAL_SOURCES = new Set<string>([
 const CODEX_BRIDGE_RUNTIME_MODEL_PREFIX = `${CODEX_BRIDGE_PROVIDER_ID}/`
 const CODEX_BRIDGE_LEGACY_CONFIG_MODEL_ID = 'default'
 const CODEX_BRIDGE_LEGACY_SOL_MODEL_ID = 'gpt-5.6-radius'
-const CODEX_BRIDGE_SOL_MODEL_ID = 'gpt-5.6-sol'
+const CODEX_MODEL_DISPLAY_LABEL_PATTERN = /^gpt-(\d+(?:\.\d+)*)([^()]*)?(\s*\(.*\))?$/i
 const CODEX_BRIDGE_LEGACY_CREDENTIAL_SEGMENTS = new Set([
   'openai',
   'openai-codex',
@@ -48,8 +52,13 @@ const CODEX_BRIDGE_REASONING_LEVELS: readonly PiCodexIntelligenceLevel[] = [
   'medium',
   'high',
   'xhigh',
+  'max',
+  'ultra',
 ]
 const CODEX_BRIDGE_PRIORITY_MODEL_IDS = new Set([
+  'gpt-5.6-sol',
+  'gpt-5.6-terra',
+  'gpt-5.6-luna',
   'gpt-5.5',
   'gpt-5.4',
 ])
@@ -72,6 +81,24 @@ export function normalizeCodexBridgeRuntimeModelAlias(value?: string | null): st
     return `${CODEX_BRIDGE_RUNTIME_MODEL_PREFIX}${CODEX_BRIDGE_SOL_MODEL_ID}`
   }
   return trimmed
+}
+
+export function normalizeCodexBridgeModelDisplayLabel(value: string): string {
+  const label = value.trim()
+  const match = CODEX_MODEL_DISPLAY_LABEL_PATTERN.exec(label)
+  if (!match) return label
+
+  const version = match[1]
+  const modelName = (match[2] ?? '')
+    .split(/[\s-]+/)
+    .filter(Boolean)
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1).toLowerCase()}`)
+    .join(' ')
+  const qualifier = match[3]?.trim()
+  return [
+    `GPT-${version}${modelName ? ` ${modelName}` : ''}`,
+    qualifier,
+  ].filter(Boolean).join(' ')
 }
 
 function normalizeCodexBridgeModelId(value?: string | null): string | undefined {
@@ -138,7 +165,12 @@ export function codexModelFromRuntimeModel(
   model?: string | null,
   credentialSource?: string | null,
 ): string | undefined {
-  return parseCodexBridgeRuntimeModel(model, credentialSource).modelId
+  const modelId = parseCodexBridgeRuntimeModel(model, credentialSource).modelId
+  return modelId === CODEX_BRIDGE_CONFIGURED_MODEL_ID ? undefined : modelId
+}
+
+export function codexUsesNativeConfigurationDefaults(model?: string | null): boolean {
+  return normalizeCodexBridgeModelId(model) === CODEX_BRIDGE_CONFIGURED_MODEL_ID
 }
 
 function codexIntelligenceLevelFromInput(

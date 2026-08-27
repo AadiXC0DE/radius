@@ -23,6 +23,13 @@ export const DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS: readonly PiCodexIntellig
   'xhigh',
 ]
 
+export const AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION = 3
+
+export type AgentHarnessModelPresentationPolicy = {
+  maxPrimaryModels: number
+  primaryCanonicalModelIds: readonly string[]
+}
+
 /** Display label for a harness thinking/effort level id. */
 export function intelligenceLabelForLevel(level: string): string {
   return level === 'xhigh'
@@ -31,15 +38,31 @@ export function intelligenceLabelForLevel(level: string): string {
 }
 
 export type AgentHarnessRuntimeModelOption = {
+  /** Radius selection identity. This remains stable for persisted conversations. */
   id: string
+  /** Provider-native model value passed to the downstream harness. */
+  runtimeModelId?: string
+  /** Provider-scoped stable identity used by Radius presentation policy. */
+  canonicalModelId?: string
+  /** Concrete model identity reported after a provider alias is resolved. */
+  resolvedModelId?: string
+  /** Provider catalog row identity when it differs from the runtime model value. */
+  providerModelId?: string
+  /** True when runtimeModelId is a provider alias for resolvedModelId. */
+  alias?: boolean
   label: string
   description?: string
   thinking?: boolean
   supportedThinkingLevels?: readonly string[]
   supportsPrioritySpeed?: boolean
   rank?: string
+  providerDefault?: boolean
+  available?: boolean
+  hidden?: boolean
   credentialSource?: string
   disabled?: boolean
+  /** The harness's native config owns model, effort, and service-tier defaults. */
+  nativeConfigurationDefaults?: boolean
 }
 
 export type AgentHarnessRuntimeComposerControls = {
@@ -61,6 +84,9 @@ export type AgentHarnessRuntimePermissionCapabilities = {
 }
 
 export type AgentHarnessRuntimeProviderRuntimeCatalog = {
+  schemaVersion?: number
+  /** Non-secret identity of the CLI/config context that produced this catalog. */
+  cacheFingerprint?: string
   provider: BrowserShellRuntimeProvider
   harnessId?: string
   label: string
@@ -71,6 +97,14 @@ export type AgentHarnessRuntimeProviderRuntimeCatalog = {
    * with a generic glyph fallback for ids/providers it doesn't know.
    */
   brand?: string
+  /** Credential source used to discover or construct this catalog. */
+  credentialSource?: string
+  /** Provider-native default reported by discovery. */
+  providerDefaultModel?: string
+  /** Default read from the active native CLI configuration, when distinct. */
+  nativeConfigDefaultModel?: string
+  /** Radius-owned model promotion policy; never supplied by provider discovery. */
+  presentationPolicy?: AgentHarnessModelPresentationPolicy
   defaultModel: string
   chatModes?: readonly BrowserShellChatMode[]
   composerControls?: AgentHarnessRuntimeComposerControls
@@ -91,8 +125,16 @@ export type AgentHarnessModelCatalogsByProvider = Partial<
   Record<BrowserShellRuntimeProvider, AgentHarnessRuntimeProviderModelCatalog>
 >
 
+export type AgentHarnessModelCatalogsByCredentialSource = Record<
+  string,
+  AgentHarnessRuntimeProviderModelCatalog
+>
+
 export type AgentHarnessModelCatalogListInput = {
   preferences?: Record<string, unknown> | null | undefined
+  setupLaneId?: string
+  /** Main-process decrypted values; ephemeral and never renderer-visible. */
+  secretValues?: Record<string, string>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -105,6 +147,12 @@ function optionalString(value: unknown): string | undefined {
 
 function optionalBoolean(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined
+}
+
+function optionalNonNegativeInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined
 }
 
 function optionalStringArray(value: unknown): readonly string[] | undefined {
@@ -159,25 +207,51 @@ function normalizeModelOption(value: unknown): AgentHarnessRuntimeModelOption | 
   const id = optionalString(value.id)
   const label = optionalString(value.label)
   if (!id || !label) return null
+  const runtimeModelId = optionalString(value.runtimeModelId)
+  const canonicalModelId = optionalString(value.canonicalModelId)
+  const resolvedModelId = optionalString(value.resolvedModelId)
+  const providerModelId = optionalString(value.providerModelId)
+  const alias = optionalBoolean(value.alias)
   const description = optionalString(value.description)
   const thinking = optionalBoolean(value.thinking)
   const supportedThinkingLevels = optionalStringArray(value.supportedThinkingLevels)
   const supportsPrioritySpeed = optionalBoolean(value.supportsPrioritySpeed)
   const rank = optionalString(value.rank)
+  const providerDefault = optionalBoolean(value.providerDefault)
+  const available = optionalBoolean(value.available)
+  const hidden = optionalBoolean(value.hidden)
   const credentialSource = optionalString(value.credentialSource)
   const disabled = optionalBoolean(value.disabled)
+  const nativeConfigurationDefaults = optionalBoolean(value.nativeConfigurationDefaults)
 
   return {
     id,
+    ...(runtimeModelId ? { runtimeModelId } : {}),
+    ...(canonicalModelId ? { canonicalModelId } : {}),
+    ...(resolvedModelId ? { resolvedModelId } : {}),
+    ...(providerModelId ? { providerModelId } : {}),
+    ...(alias !== undefined ? { alias } : {}),
     label,
     ...(description ? { description } : {}),
     ...(thinking !== undefined ? { thinking } : {}),
     ...(supportedThinkingLevels ? { supportedThinkingLevels } : {}),
     ...(supportsPrioritySpeed !== undefined ? { supportsPrioritySpeed } : {}),
     ...(rank ? { rank } : {}),
+    ...(providerDefault !== undefined ? { providerDefault } : {}),
+    ...(available !== undefined ? { available } : {}),
+    ...(hidden !== undefined ? { hidden } : {}),
     ...(credentialSource ? { credentialSource } : {}),
     ...(disabled !== undefined ? { disabled } : {}),
+    ...(nativeConfigurationDefaults !== undefined ? { nativeConfigurationDefaults } : {}),
   }
+}
+
+function normalizePresentationPolicy(value: unknown): AgentHarnessModelPresentationPolicy | undefined {
+  if (!isRecord(value)) return undefined
+  const maxPrimaryModels = optionalNonNegativeInteger(value.maxPrimaryModels)
+  const primaryCanonicalModelIds = optionalStringArray(value.primaryCanonicalModelIds)
+  if (maxPrimaryModels === undefined || !primaryCanonicalModelIds) return undefined
+  return { maxPrimaryModels, primaryCanonicalModelIds }
 }
 
 function normalizeCatalog(
@@ -185,11 +259,17 @@ function normalizeCatalog(
   value: unknown,
 ): AgentHarnessRuntimeProviderRuntimeCatalog | null {
   if (!isRecord(value)) return null
+  const schemaVersion = optionalNonNegativeInteger(value.schemaVersion)
+  const cacheFingerprint = optionalString(value.cacheFingerprint)
   const provider = optionalString(value.provider) ?? key
   const harnessId = optionalString(value.harnessId)
   const label = optionalString(value.label) ?? provider
   const shortLabel = optionalString(value.shortLabel) ?? label
   const brand = optionalString(value.brand)
+  const credentialSource = optionalString(value.credentialSource)
+  const providerDefaultModel = optionalString(value.providerDefaultModel)
+  const nativeConfigDefaultModel = optionalString(value.nativeConfigDefaultModel)
+  const presentationPolicy = normalizePresentationPolicy(value.presentationPolicy)
   const defaultModel = optionalString(value.defaultModel)
   const rawModels = value.models
   if (!defaultModel || !Array.isArray(rawModels)) return null
@@ -204,11 +284,17 @@ function normalizeCatalog(
   if (models.length === 0) return null
 
   return {
+    ...(schemaVersion !== undefined ? { schemaVersion } : {}),
+    ...(cacheFingerprint ? { cacheFingerprint } : {}),
     provider: provider as BrowserShellRuntimeProvider,
     ...(harnessId ? { harnessId } : {}),
     label,
     shortLabel,
     ...(brand ? { brand } : {}),
+    ...(credentialSource ? { credentialSource } : {}),
+    ...(providerDefaultModel ? { providerDefaultModel } : {}),
+    ...(nativeConfigDefaultModel ? { nativeConfigDefaultModel } : {}),
+    ...(presentationPolicy ? { presentationPolicy } : {}),
     defaultModel,
     ...(chatModes ? { chatModes } : {}),
     ...(composerControls ? { composerControls } : {}),
@@ -243,6 +329,36 @@ export function normalizeAgentHarnessModelCatalogs(
   return agentHarnessModelCatalogsFromRuntimeCatalogs(
     normalizeAgentHarnessRuntimeCatalogs(value),
   )
+}
+
+export function agentHarnessModelCatalogCacheScope(provider: string, credentialSource?: string): string {
+  return `${provider}:${credentialSource?.trim() || 'default'}`
+}
+
+export function agentHarnessModelCatalogCacheKey(
+  provider: string,
+  credentialSource?: string,
+  cacheFingerprint?: string,
+): string {
+  const fingerprint = cacheFingerprint?.trim() || 'unfingerprinted'
+  return `v${AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION}:${agentHarnessModelCatalogCacheScope(provider, credentialSource)}:${fingerprint}`
+}
+
+export function agentHarnessModelCatalogCachePrefix(provider: string, credentialSource?: string): string {
+  return `v${AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION}:${agentHarnessModelCatalogCacheScope(provider, credentialSource)}:`
+}
+
+export function normalizeAgentHarnessModelCatalogsByCredentialSource(
+  value: unknown,
+): AgentHarnessModelCatalogsByCredentialSource {
+  if (!isRecord(value)) return {}
+  const catalogs: AgentHarnessModelCatalogsByCredentialSource = {}
+  for (const [key, rawCatalog] of Object.entries(value)) {
+    const provider = isRecord(rawCatalog) ? optionalString(rawCatalog.provider) : undefined
+    const catalog = normalizeCatalog(provider ?? '', rawCatalog)
+    if (catalog) catalogs[key] = catalog
+  }
+  return catalogs
 }
 
 export function agentHarnessRuntimeCatalogsFromSettingsPreferences(

@@ -87,6 +87,86 @@ const chatInputJsPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/composer/ChatInput.jsx',
 )
+const attachmentCardPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/components/AttachmentCard.tsx',
+)
+const chatBrowserThemePath = join(
+  import.meta.dirname,
+  '../../../packages/ui/src/chat-browser-theme.ts',
+)
+
+test('attachment cards and icon tiles use opaque surfaces in every chat theme', async () => {
+  const [cardSource, cssSource, themeSource] = await Promise.all([
+    readFile(attachmentCardPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatBrowserThemePath, 'utf8'),
+  ])
+
+  assert.match(
+    cardSource,
+    /bg-\[var\(--chat-attachment-card-bg,#f5f5f5\)\]/,
+    'all attachment types should resolve their outer card through one opaque semantic token',
+  )
+  assert.doesNotMatch(
+    cardSource,
+    /bg-\[var\(--chat-surface-muted,#f5f5f5\)\]/,
+    'attachment cards should not reuse the translucent muted overlay token',
+  )
+  assert.match(
+    cardSource,
+    /bg-\[var\(--chat-attachment-icon-bg,#fff\)\]/,
+    'all attachment types should resolve their leading tile through one semantic token',
+  )
+  assert.match(
+    cssSource,
+    /:root \{[\s\S]*?--chat-attachment-card-bg: #f0f1f1;[\s\S]*?--chat-attachment-icon-bg: #ffffff;/,
+    'the browser shell light root should keep attachment cards opaque and icon tiles white',
+  )
+  assert.match(
+    cssSource,
+    /:root\.dark \{[\s\S]*?--chat-attachment-card-bg: #222222;[\s\S]*?--chat-attachment-icon-bg: #000000;/,
+    'the authoritative dark root should keep attachment cards opaque and icon tiles absolute black',
+  )
+  assert.match(
+    cssSource,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\) \{[\s\S]*?--chat-attachment-card-bg: #222222;[\s\S]*?--chat-attachment-icon-bg: #000000;/,
+    'the private host palette should match the main dark chat attachment card and icon surfaces',
+  )
+  assert.match(
+    themeSource,
+    /light:[\s\S]*?'--chat-attachment-card-bg': '#f0f1f1'[\s\S]*?'--chat-attachment-icon-bg': '#ffffff'/,
+    'the reusable light chat theme should define the same opaque card and white tile',
+  )
+  assert.match(
+    themeSource,
+    /dark:[\s\S]*?'--chat-attachment-card-bg': '#222222'[\s\S]*?'--chat-attachment-icon-bg': '#000000'/,
+    'the reusable dark chat theme should define the same opaque card and absolute-black tile',
+  )
+})
+
+test('private side chat matches main dark chat sent surfaces', async () => {
+  const [cssSource, surfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatSurfacePath, 'utf8'),
+  ])
+
+  assert.match(
+    surfaceSource,
+    /buildChatSurfaceAccentStyle\(profileColor\.hex\)/,
+    'side chat should use the same profile color sent to the main chat document',
+  )
+  assert.doesNotMatch(
+    surfaceSource,
+    /GRAPHITE_LOADER_FALLBACK/,
+    'side chat should not replace the Graphite chat accent with the blue loader color',
+  )
+  assert.match(
+    cssSource,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\) \{[\s\S]*?--chat-input-send-bg: var\(--profile-color, #7DAFEF\);[\s\S]*?--chat-input-send-trace: color-mix\(in srgb, var\(--chat-input-send-bg\) 56%, white\);[\s\S]*?--chat-canvas: #0F0F0F;[\s\S]*?--chat-user-bubble-bg: color-mix\(in srgb, var\(--chat-input-send-bg\) 24%, var\(--chat-canvas\)\);[\s\S]*?--chat-attachment-card-bg: #222222;[\s\S]*?--chat-input-send-fg: #ffffff;/,
+    'private side chat should use the main dark chat canvas, sent bubble, attachment, and send-control palette',
+  )
+})
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const [source, inputFrameHeightVarSource, cssSource] = await Promise.all([
@@ -102,7 +182,7 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /<div\s+ref=\{inputFrameRef\}\s+data-chat-input-frame=""\s+className=\{inputFrameClassName\}\s+style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/s,
+    /<div\s+ref=\{inputFrameRef\}\s+data-chat-input-frame=""\s+className=\{inputFrameClassName\}\s+style=\{inputFrameStyle\}/s,
     'fullscreen input frame should keep the data hook and move above the bottom dock',
   )
   assert.match(
@@ -219,7 +299,7 @@ test('chat surface fullscreen bottom dock bumps input and transcript instead of 
   )
   assert.match(
     source,
-    /style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/,
+    /const inputFrameStyle:[\s\S]*?isFullscreen[\s\S]*?bottom: activeBottomDockHeight,[\s\S]*?transition: bottomDockResizing \? 'none' : undefined/,
     'composer frame should move up by the terminal dock height',
   )
   assert.match(
@@ -322,7 +402,7 @@ test('project diff drawer is a shared browser-cell right dock', async () => {
   )
   assert.match(
     splitCellSource,
-    /const tabExtras = tabExtrasById\[leaf\.tabId\][\s\S]*projectPath=\{attachedProjectPath\}/,
+    /const tabExtras = React\.useSyncExternalStore\([\s\S]*browserShellTabExtrasStore\.getExtras\(leaf\.tabId\)[\s\S]*projectPath=\{attachedProjectPath\}/,
     'diff dock project context should come from the attached tab extras',
   )
   assert.match(
@@ -509,7 +589,7 @@ test('fullscreen chat branch shortcut copies the branch and bumps the toast', as
   )
   assert.match(
     branchSource,
-    /window\.browserShell\.projectGit\.status\(\{ projectPath \}\)/,
+    /projectGitClient\.status\(\{ projectPath \}\)/,
     'copy branch should refresh status when the current branch has not loaded yet',
   )
   assert.match(

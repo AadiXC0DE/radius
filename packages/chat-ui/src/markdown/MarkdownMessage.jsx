@@ -41,7 +41,7 @@ function createDefaultComponents(variant) {
             : '[&:not(:first-child)]:mt-2.5';
     const inlineCodeClass = variant === 'thinking'
         ? 'px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[0.9em] font-mono not-italic'
-        : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono px-1 py-0.5';
+        : 'rounded bg-neutral-100 dark:bg-neutral-800/60 text-[0.9em] font-mono px-1 py-0.5';
     const codeBlockClass = variant === 'thinking'
         ? 'rounded bg-neutral-100/60 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-2 my-1 overflow-x-auto not-italic'
         : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto';
@@ -81,7 +81,7 @@ function createDefaultComponents(variant) {
         },
         a(props) {
             const { href, children, ...rest } = props;
-            return (<a href={href} className="break-words text-blue-600 dark:text-blue-400 underline hover:text-blue-800 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
+            return (<a href={href} className="break-words text-(--chat-browser-link) underline hover:opacity-85" target="_blank" rel="noopener noreferrer" {...rest}>
           {children}
         </a>);
         },

@@ -24,6 +24,8 @@
       "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
+      "@inspector/chat-core/model-picker": ["../packages/chat-core/src/modelPickerResolver.ts"],
+      "@inspector/chat-core/thinking-level-indicator": ["../packages/chat-core/src/thinkingLevelIndicator.ts"],
       "@inspector/chat-ui": ["../packages/chat-ui/src/index.ts"],
       "@inspector/chat-ui/agent-items/seti-file-icon": ["../packages/chat-ui/src/agent-items/setiFileIcon.tsx"],
       "@inspector/chat-ui/*": ["../packages/chat-ui/*"],

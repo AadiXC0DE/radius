@@ -37,7 +37,7 @@ import {
   PI_CODEX_SPEED_OPTIONS,
 } from '../../src/shared/pi/codex-runtime-settings.ts'
 
-test('Radius ChatGPT Codex dropdown mirrors Pi openai-codex models', () => {
+test('Radius ChatGPT Codex dropdown includes Pi models and Radius preview models', () => {
   const piModels = getModels('openai-codex')
   const piModelIds = new Set(piModels.map((model) => model.id))
   const radiusCodexModels = PI_CODEX_MODELS.filter((model) => (
@@ -45,9 +45,17 @@ test('Radius ChatGPT Codex dropdown mirrors Pi openai-codex models', () => {
   ))
   const radiusModelIds = new Set(radiusCodexModels.map((model) => model.modelId))
 
-  assert.equal(radiusCodexModels.length, piModels.length)
-  assert.deepEqual(radiusModelIds, piModelIds)
-  for (const option of radiusCodexModels) {
+  assert.deepEqual(
+    [...piModelIds].filter((modelId) => !radiusModelIds.has(modelId)),
+    [],
+  )
+  assert.deepEqual(
+    radiusCodexModels
+      .filter((model) => !piModelIds.has(model.modelId))
+      .map((model) => model.modelId),
+    ['gpt-5.6-radius', 'gpt-5.6-luna', 'gpt-5.6-terra'],
+  )
+  for (const option of radiusCodexModels.filter((model) => piModelIds.has(model.modelId))) {
     const piModel = piModels.find((model) => model.id === option.modelId)
     assert.ok(piModel, `expected Pi model ${option.modelId}`)
     assert.equal(option.label, displayLabelForPiModel(piModel))
@@ -291,11 +299,13 @@ test('Pi Codex runtime settings mirror the Codex app controls', () => {
   assert.equal(parsePiCodexIntelligenceLevel('minimal'), 'minimal')
   assert.equal(parsePiCodexIntelligenceLevel('low'), 'low')
   assert.equal(parsePiCodexIntelligenceLevel('max'), 'max')
+  assert.equal(parsePiCodexIntelligenceLevel('ultra'), 'ultra')
   assert.equal(parsePiCodexIntelligenceLevel('bogus'), 'xhigh')
   assert.equal(parsePiCodexSpeed('fast'), 'fast')
   assert.equal(parsePiCodexSpeed('bogus'), 'standard')
   assert.equal(labelForPiCodexIntelligenceLevel('xhigh'), 'Extra High')
   assert.equal(labelForPiCodexIntelligenceLevel('max'), 'Max')
+  assert.equal(labelForPiCodexIntelligenceLevel('ultra'), 'Ultra')
 })
 
 test('Pi fast mode is exposed only for OpenAI-backed response providers', () => {
