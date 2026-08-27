@@ -41,6 +41,7 @@
 //   hideTabSearchPopover(promptId) -> bool
 
 #import <AppKit/AppKit.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 #include <node_api.h>
@@ -331,6 +332,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong, nullable) BSTabSearchHeaderView* headerView;
 @property(nonatomic, strong, nullable) NSTimer* caretBlinkTimer;
 @property(nonatomic, assign) BOOL searchEnabled;
+@property(nonatomic, assign) BOOL didPrimeInitialHighlight;
 @property(nonatomic, assign) NSUInteger defaultVisibleOpenTabCount;
 /**
  * Fired on every highlight change (mouse hover or arrow-key
@@ -348,6 +350,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)didSelectHistory:(NSMenuItem*)sender;
 - (void)didSelectBookmarks:(NSMenuItem*)sender;
 - (void)focusSearchField;
+- (void)primeInitialHighlightIfNeeded;
 @end
 
 // MARK: - Header view (search field hosted in an NSMenuItem.view)
@@ -680,6 +683,36 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     [editor setSelectedRange:NSMakeRange(length, 0)];
   }
   [self installCaretBlinkKeepAlive];
+  [self primeInitialHighlightIfNeeded];
+}
+
+- (void)primeInitialHighlightIfNeeded {
+  if (self.didPrimeInitialHighlight) return;
+
+  NSMenuItem* firstVisibleTabItem = nil;
+  for (NSMenuItem* item in self.tabItems) {
+    if (!item.hidden && item.enabled) {
+      firstVisibleTabItem = item;
+      break;
+    }
+  }
+  NSMenu* menu = firstVisibleTabItem.menu;
+  if (!firstVisibleTabItem || !menu) return;
+  id highlightedPayload = objc_getAssociatedObject(
+      menu.highlightedItem, kTabSearchMenuPayloadKey);
+  if ([highlightedPayload isKindOfClass:[NSNumber class]]) return;
+
+  self.didPrimeInitialHighlight = YES;
+  // Focusing the custom search-field row makes AppKit report that row as the
+  // menu's highlighted item, even though it paints no actionable highlight.
+  // NSMenu exposes no public setter for highlightedItem, so use its guarded
+  // runtime selector to move the real menu selection onto the first tab row.
+  SEL highlightSelector = NSSelectorFromString(@"highlightItem:");
+  if ([menu respondsToSelector:highlightSelector]) {
+    using HighlightItem = void (*)(id, SEL, NSMenuItem*);
+    reinterpret_cast<HighlightItem>(objc_msgSend)(
+        menu, highlightSelector, firstVisibleTabItem);
+  }
 }
 
 - (void)installCaretBlinkKeepAlive {
