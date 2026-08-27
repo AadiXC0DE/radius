@@ -22,6 +22,8 @@ import {
 } from '@main/features/project-settings/project-settings-service'
 import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
 import {
+  CWD_INTEGRATION_ENV,
+  createCwdIntegrationBootstrapCommand,
   createCwdIntegrationCommand,
   TerminalCommandOscTracker,
   TerminalCwdOscTracker,
@@ -147,6 +149,8 @@ export class BrowserShellTerminalSession {
   start(): BrowserShellTerminalSnapshot {
     if (this.pty) return this.getSnapshot()
     const shell = resolveShell()
+    const cwdIntegrationCommand = createCwdIntegrationCommand(shell.command)
+    const cwdIntegrationBootstrapCommand = createCwdIntegrationBootstrapCommand(shell.command)
     const sourceProjectPath = resolveSourceProjectPathForWorkspace(this.snapshot.projectPath)
     const projectSettings = getProjectSettingsSnapshot(sourceProjectPath).effective
     const pty = spawnPty(shell.command, shell.args, {
@@ -166,19 +170,19 @@ export class BrowserShellTerminalSession {
         RADIUS_WORKSPACE_NAME: this.snapshot.projectPath.split('/').filter(Boolean).at(-1) ?? 'Project',
         RADIUS_WORKSPACE_PATH: this.snapshot.projectPath,
         TERM: 'xterm-256color',
+        ...(cwdIntegrationCommand ? { [CWD_INTEGRATION_ENV]: cwdIntegrationCommand.trimEnd() } : {}),
       },
     })
 
     this.pty = pty
     this.snapshot.shell = shell.command
     this.snapshot.pid = pty.pid
-    const cwdIntegrationCommand = createCwdIntegrationCommand(shell.command)
     this.setState('running')
 
     this.dataDisposable = pty.onData((data) => this.pushData(data))
-    if (cwdIntegrationCommand) {
+    if (cwdIntegrationBootstrapCommand) {
       this.startupIntegrationFilter.start()
-      pty.write(cwdIntegrationCommand)
+      pty.write(cwdIntegrationBootstrapCommand)
     }
     this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
       if (this.snapshot.projectScript?.status === 'running') {
