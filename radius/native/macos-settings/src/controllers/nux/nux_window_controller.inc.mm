@@ -751,49 +751,6 @@ static void RadiusNuxDrawAgentLogo(NSString* logoId, NSRect plateRect) {
               hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
 }
 
-static NSArray<NSDictionary<NSString*, NSString*>*>* RadiusNuxAgentProviders(void) {
-  return @[
-    @{@"provider" : @"cursor", @"logo" : @"cursor", @"label" : @"Cursor", @"subtitle" : @"API Key"},
-    @{@"provider" : @"codex", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"Login · API Key"},
-    @{@"provider" : @"claude", @"logo" : @"claude", @"label" : @"Claude", @"subtitle" : @"Login · API Key"},
-  ];
-}
-
-static NSString* RadiusNuxAgentAuthOptionLabel(NSDictionary* option) {
-  NSString* credentialType = NativeString(DictionaryValue(option, @"credentialType"), @"");
-  if ([credentialType isEqualToString:@"api-key"]) return @"API Key";
-  if ([credentialType isEqualToString:@"ambient"] || [credentialType isEqualToString:@"oauth"]) return @"Login";
-  return @"";
-}
-
-static NSString* RadiusNuxAgentAuthSubtitleFromOptions(NSArray* options) {
-  if (options.count == 0) return @"";
-
-  NSMutableArray<NSString*>* labels = [NSMutableArray array];
-  NSMutableSet<NSString*>* seenLabels = [NSMutableSet set];
-  for (id rawOption in options) {
-    NSDictionary* option = NativeDictionary(rawOption);
-    if (!option) continue;
-    NSString* label = RadiusNuxAgentAuthOptionLabel(option);
-    if (label.length == 0 || [seenLabels containsObject:label]) continue;
-    [labels addObject:label];
-    [seenLabels addObject:label];
-  }
-  return labels.count > 0 ? [labels componentsJoinedByString:@" · "] : @"";
-}
-
-static NSArray<NSDictionary<NSString*, NSString*>*>* RadiusNuxSubscriptionProviders(void) {
-  return RadiusNuxAgentProviders();
-}
-
-static NSArray<NSDictionary<NSString*, NSString*>*>* RadiusNuxApiKeyProviders(void) {
-  return @[
-    @{@"provider" : @"codex-api-key", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"API key"},
-    @{@"provider" : @"claude-api-key", @"logo" : @"claude", @"label" : @"Claude", @"subtitle" : @"API key"},
-    @{@"provider" : @"cursor-api-key", @"logo" : @"cursor", @"label" : @"Cursor", @"subtitle" : @"API key"},
-  ];
-}
-
 static NSArray<NSDictionary<NSString*, NSString*>*>* RadiusNuxLegacyProviderLookupRows(void) {
   return @[
     @{@"provider" : @"codex-cli", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"Account"},
@@ -816,11 +773,7 @@ static NSArray<NSDictionary<NSString*, NSString*>*>* RadiusNuxLegacyProviderLook
 }
 
 static NSArray<NSDictionary<NSString*, NSString*>*>* RadiusNuxProviderLookupRows(void) {
-  NSMutableArray<NSDictionary<NSString*, NSString*>*>* rows = [NSMutableArray array];
-  [rows addObjectsFromArray:RadiusNuxAgentProviders()];
-  [rows addObjectsFromArray:RadiusNuxApiKeyProviders()];
-  [rows addObjectsFromArray:RadiusNuxLegacyProviderLookupRows()];
-  return rows;
+  return RadiusNuxLegacyProviderLookupRows();
 }
 
 static NSString* RadiusNuxProviderLabelForId(NSString* providerId) {
@@ -841,25 +794,6 @@ static NSString* RadiusNuxProviderLogoForId(NSString* providerId) {
     }
   }
   return @"codex";
-}
-
-static NSString* RadiusNuxApiKeyProviderForAgent(NSString* agentId) {
-  NSString* normalizedAgentId = agentId ?: @"";
-  if ([normalizedAgentId isEqualToString:@"cursor"]) return @"cursor-api-key";
-  if ([normalizedAgentId isEqualToString:@"codex"]) return @"codex-api-key";
-  if ([normalizedAgentId isEqualToString:@"claude"]) return @"claude-api-key";
-  return @"";
-}
-
-static NSString* RadiusNuxAccountProviderForAgent(NSString* agentId) {
-  NSString* normalizedAgentId = agentId ?: @"";
-  if ([normalizedAgentId isEqualToString:@"codex"]) return @"codex-cli";
-  if ([normalizedAgentId isEqualToString:@"claude"]) return @"claude-oauth";
-  return @"";
-}
-
-static BOOL RadiusNuxAgentUsesApiKeyOnly(NSString* agentId) {
-  return [(agentId ?: @"") isEqualToString:@"cursor"];
 }
 
 @interface RadiusNuxSubscriptionLogoView : NSView
@@ -1711,8 +1645,9 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, weak) RadiusNuxNavigationArrowButton* navigationForwardButton;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusNuxSubscriptionOptionButton*>* subscriptionOptionButtons;
 @property(nonatomic, copy) NSString* selectedSubscriptionProvider;
-@property(nonatomic, copy) NSString* pendingSubscriptionProvider;
-@property(nonatomic, copy) NSString* selectedApiKeyProvider;
+@property(nonatomic, copy) NSString* pendingHarnessId;
+@property(nonatomic, copy) NSString* selectedAccountSetupLaneId;
+@property(nonatomic, copy) NSString* selectedApiKeySetupLaneId;
 @property(nonatomic, copy) NSString* subscriptionDeviceCode;
 @property(nonatomic, copy) NSString* subscriptionDeviceCodeUrl;
 @property(nonatomic, copy) NSString* subscriptionDeviceCodeProvider;
@@ -1738,9 +1673,12 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSTextField* apiKeyField;
 @property(nonatomic, strong) NSTextField* apiKeyErrorLabel;
 @property(nonatomic, strong) NSButton* accountLoginButton;
+@property(nonatomic, copy) NSString* accountLoginButtonDefaultTitle;
 @property(nonatomic, assign) BOOL agentAccountLoginBusy;
+@property(nonatomic, assign) BOOL harnessConnectionBusy;
 @property(nonatomic, strong) NSButton* apiKeyCancelButton;
 @property(nonatomic, strong) NSButton* apiKeyConnectButton;
+@property(nonatomic, strong) NSPopover* harnessHelpPopover;
 @property(nonatomic, strong) NSView* authFormPane;
 @property(nonatomic, strong) NSTextField* authTitleLabel;
 @property(nonatomic, strong) NSView* authEmailHost;
@@ -1777,10 +1715,12 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (BOOL)isVisible;
 - (NSImage*)cachedImageForPath:(NSString*)path;
 - (NSImage*)cachedAccountAssetImage:(NSString*)fileName;
-- (NSDictionary*)agentAuthOptionsDictionary;
+- (NSArray*)agentHarnesses;
+- (NSDictionary*)agentHarnessForId:(NSString*)harnessId;
+- (NSDictionary*)setupLaneForHarness:(NSDictionary*)harness credentialType:(NSString*)credentialType;
 - (BOOL)isSubscriptionProviderAuthenticated:(NSString*)providerId;
 - (BOOL)hasAuthenticatedSubscriptionSelection;
-- (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider;
+- (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary*)provider;
 - (void)preloadImagePaths:(NSArray<NSString*>*)paths;
 - (void)preloadConfiguredNuxImages;
 - (void)scheduleConfiguredImagePreload;
@@ -1821,6 +1761,10 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (BOOL)dismissImportContentAnimated:(BOOL)animated closeWindow:(BOOL)closeWindow;
 - (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose;
 - (void)renderSubscriptionScene;
+- (void)updateHarnessConnectionBusy:(BOOL)busy error:(NSString*)error;
+- (void)addHarnessHelpButtonForHarness:(NSDictionary*)harness toModal:(NSView*)modal frame:(NSRect)frame;
+- (void)showSelectedHarnessHelp:(id)sender;
+- (void)openSelectedHarnessDocs:(id)sender;
 - (void)renderPrivacyScene;
 - (void)renderDefaultBrowserScene;
 - (void)renderStampRevealScene;
@@ -2396,6 +2340,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (!self.panel) return NO;
   [self mergeConfigurationWithData:data ?: @{}];
   [self preloadConfiguredNuxImages];
+  id harnessConnectionBusyValue = DictionaryValue(data, @"harnessConnectionBusy");
+  id harnessConnectionErrorValue = DictionaryValue(data, @"harnessConnectionError");
+  if (harnessConnectionBusyValue || harnessConnectionErrorValue) {
+    BOOL busy = [harnessConnectionBusyValue respondsToSelector:@selector(boolValue)]
+                  ? [harnessConnectionBusyValue boolValue]
+                  : self.harnessConnectionBusy;
+    NSString* error = harnessConnectionErrorValue
+                        ? NativeString(harnessConnectionErrorValue, @"")
+                        : (self.apiKeyErrorLabel.stringValue ?: @"");
+    [self updateHarnessConnectionBusy:busy error:error];
+  }
   NSString* phase = NativeString(DictionaryValue(data, @"phase"), @"");
   NSString* firstName = NativeString(DictionaryValue(data, @"firstName"), self.firstName ?: @"there");
   NSString* lastName = NativeString(DictionaryValue(data, @"lastName"), self.lastName ?: @"");
@@ -2716,9 +2671,32 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   return [assetsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)assetsValue : @{};
 }
 
-- (NSDictionary*)agentAuthOptionsDictionary {
-  id optionsValue = DictionaryValue(self.configuration, @"agentAuthOptions");
-  return [optionsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)optionsValue : @{};
+- (NSArray*)agentHarnesses {
+  return NativeArray(DictionaryValue(self.configuration, @"agentHarnesses"));
+}
+
+- (NSDictionary*)agentHarnessForId:(NSString*)harnessId {
+  NSString* normalizedHarnessId = harnessId ?: @"";
+  for (id rawHarness in [self agentHarnesses]) {
+    NSDictionary* harness = NativeDictionary(rawHarness);
+    if (!harness) continue;
+    if ([NativeString(DictionaryValue(harness, @"id"), @"") isEqualToString:normalizedHarnessId]) {
+      return harness;
+    }
+  }
+  return nil;
+}
+
+- (NSDictionary*)setupLaneForHarness:(NSDictionary*)harness credentialType:(NSString*)credentialType {
+  NSString* normalizedCredentialType = credentialType ?: @"";
+  for (id rawLane in NativeArray(DictionaryValue(harness, @"setupLanes"))) {
+    NSDictionary* lane = NativeDictionary(rawLane);
+    if (!lane) continue;
+    if ([NativeString(DictionaryValue(lane, @"credentialType"), @"") isEqualToString:normalizedCredentialType]) {
+      return lane;
+    }
+  }
+  return nil;
 }
 
 - (BOOL)isSubscriptionProviderAuthenticated:(NSString*)providerId {
@@ -2738,11 +2716,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   return selectedProvider.length > 0 && [self isSubscriptionProviderAuthenticated:selectedProvider];
 }
 
-- (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider {
-  NSString* providerId = NativeString(DictionaryValue(provider, @"provider"), @"");
-  NSArray* options = NativeArray(DictionaryValue([self agentAuthOptionsDictionary], providerId));
-  NSString* subtitle = RadiusNuxAgentAuthSubtitleFromOptions(options);
-  return subtitle.length > 0 ? subtitle : NativeString(DictionaryValue(provider, @"subtitle"), @"");
+- (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary*)provider {
+  NSMutableArray<NSString*>* labels = [NSMutableArray array];
+  NSMutableSet<NSString*>* seenLabels = [NSMutableSet set];
+  for (id rawLane in NativeArray(DictionaryValue(provider, @"setupLanes"))) {
+    NSDictionary* lane = NativeDictionary(rawLane);
+    if (!lane) continue;
+    NSString* label = NativeString(DictionaryValue(lane, @"label"), @"");
+    if (label.length == 0 || [seenLabels containsObject:label]) continue;
+    [labels addObject:label];
+    [seenLabels addObject:label];
+  }
+  return labels.count > 0 ? [labels componentsJoinedByString:@" · "] : @"";
 }
 
 - (void)registerDisplayFontFromAssets {
@@ -2772,9 +2757,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (firstNameValue) merged[@"firstName"] = firstNameValue;
   id lastNameValue = DictionaryValue(data, @"lastName");
   if (lastNameValue) merged[@"lastName"] = lastNameValue;
-  id agentAuthOptionsValue = DictionaryValue(data, @"agentAuthOptions");
-  if ([agentAuthOptionsValue isKindOfClass:NSDictionary.class]) {
-    merged[@"agentAuthOptions"] = agentAuthOptionsValue;
+  id agentHarnessesValue = DictionaryValue(data, @"agentHarnesses");
+  if ([agentHarnessesValue isKindOfClass:NSArray.class]) {
+    merged[@"agentHarnesses"] = agentHarnessesValue;
   }
   id authenticatedHarnessesValue = DictionaryValue(data, @"authenticatedHarnesses");
   if ([authenticatedHarnessesValue isKindOfClass:NSArray.class]) {
@@ -4634,7 +4619,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyModal = nil;
   self.apiKeyField = nil;
   self.apiKeyErrorLabel = nil;
-  self.pendingSubscriptionProvider = @"";
+  self.pendingHarnessId = @"";
+  self.selectedAccountSetupLaneId = @"";
+  self.selectedApiKeySetupLaneId = @"";
+  self.harnessConnectionBusy = NO;
   [self hideSubscriptionDeviceCodeModalAnimated:NO];
 
   FlippedView* scene = [self sceneContainerForPhase:@"subscription"
@@ -4684,7 +4672,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
   [card addSubview:title];
 
-  NSString* bodyCopy = @"Radius uses your existing agent configuration for Claude Code, Codex, or Cursor. This can always be changed later in settings.";
+  NSString* bodyCopy = @"Choose an agent and connect with one of its available authentication methods. You can change this later in Settings.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
   body.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
   body.textColor = [NSColor secondaryLabelColor];
@@ -4692,23 +4680,25 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
   [card addSubview:body];
 
-  NSArray<NSDictionary<NSString*, NSString*>*>* providers = RadiusNuxSubscriptionProviders();
+  NSArray* providers = [self agentHarnesses];
   NSMutableSet<NSString*>* providerIds = [NSMutableSet setWithCapacity:providers.count];
-  for (NSDictionary<NSString*, NSString*>* provider in providers) {
-    NSString* providerId = provider[@"provider"] ?: @"";
+  for (id rawProvider in providers) {
+    NSDictionary* provider = NativeDictionary(rawProvider);
+    if (!provider) continue;
+    NSString* providerId = NativeString(DictionaryValue(provider, @"id"), @"");
     if (providerId.length > 0) [providerIds addObject:providerId];
   }
   NSString* selectedProvider = self.selectedSubscriptionProvider;
   if (
-    selectedProvider.length > 0
-    && (![providerIds containsObject:selectedProvider] || ![self isSubscriptionProviderAuthenticated:selectedProvider])
-  ) {
+    selectedProvider.length > 0 && (![providerIds containsObject:selectedProvider] || ![self isSubscriptionProviderAuthenticated:selectedProvider])) {
     self.selectedSubscriptionProvider = @"";
     selectedProvider = @"";
   }
   if (selectedProvider.length == 0) {
-    for (NSDictionary<NSString*, NSString*>* provider in providers) {
-      NSString* providerId = provider[@"provider"] ?: @"";
+    for (id rawProvider in providers) {
+      NSDictionary* provider = NativeDictionary(rawProvider);
+      if (!provider) continue;
+      NSString* providerId = NativeString(DictionaryValue(provider, @"id"), @"");
       if ([self isSubscriptionProviderAuthenticated:providerId]) {
         self.selectedSubscriptionProvider = providerId;
         selectedProvider = providerId;
@@ -4721,8 +4711,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   const CGFloat optionTargetDocWidth = 492.0;
   const BOOL agentScrollNeedsVerticalScroller = providers.count > 6;
   const CGFloat agentVerticalScrollerWidth = agentScrollNeedsVerticalScroller
-    ? [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScroller.preferredScrollerStyle]
-    : 0.0;
+                                               ? [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScroller.preferredScrollerStyle]
+                                               : 0.0;
   NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, optionTargetDocWidth + agentVerticalScrollerWidth, 300.0)];
   agentScroll.drawsBackground = NO;
   agentScroll.hasVerticalScroller = agentScrollNeedsVerticalScroller;
@@ -4747,18 +4737,19 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   agentScroll.documentView = agentList;
 
   for (NSUInteger index = 0; index < providers.count; index += 1) {
-    NSDictionary<NSString*, NSString*>* provider = providers[index];
+    NSDictionary* provider = NativeDictionary(providers[index]);
+    if (!provider) continue;
     NSUInteger column = index % optionColumnCount;
     NSUInteger row = index / optionColumnCount;
     CGFloat optionX = (CGFloat)column * (optionWidth + optionGap);
     CGFloat optionY = (CGFloat)row * (optionHeight + optionGap);
     RadiusNuxSubscriptionOptionButton* option = [[RadiusNuxSubscriptionOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
-                                                                                             title:provider[@"label"]
-                                                                                          subtitle:[self setupSubtitleForSubscriptionProvider:provider]
-                                                                                            logoId:provider[@"logo"]
-                                                                                            target:self
-                                                                                            action:@selector(connectSubscriptionProvider:)];
-    option.identifier = provider[@"provider"];
+                                                                                                   title:NativeString(DictionaryValue(provider, @"label"), @"Agent")
+                                                                                                subtitle:[self setupSubtitleForSubscriptionProvider:provider]
+                                                                                                  logoId:NativeString(DictionaryValue(provider, @"logo"), @"codex")
+                                                                                                  target:self
+                                                                                                  action:@selector(connectSubscriptionProvider:)];
+    option.identifier = NativeString(DictionaryValue(provider, @"id"), @"");
     self.subscriptionOptionButtons[option.identifier] = option;
     [agentList addSubview:option];
   }
@@ -5868,7 +5859,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     provider = [(NSButton*)sender identifier] ?: @"";
   }
   if (provider.length == 0 || !self.subscriptionOptionButtons[provider]) return;
-  self.pendingSubscriptionProvider = provider;
+  self.pendingHarnessId = provider;
   [self showAuthMethodModalForSelectedProvider];
 }
 
@@ -6127,37 +6118,129 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)setAgentAccountLoginBusy:(BOOL)busy {
   _agentAccountLoginBusy = busy;
+  [self updateHarnessConnectionBusy:busy error:@""];
+  self.accountLoginButton.title = busy
+                                    ? @"Opening browser..."
+                                    : (self.accountLoginButtonDefaultTitle.length > 0 ? self.accountLoginButtonDefaultTitle : @"Sign in");
+}
+
+- (void)updateHarnessConnectionBusy:(BOOL)busy error:(NSString*)error {
+  _harnessConnectionBusy = busy;
+  if (!busy) _agentAccountLoginBusy = NO;
   self.accountLoginButton.enabled = !busy;
-  self.accountLoginButton.title = busy ? @"Opening browser..." : @"Sign in";
+  if (!busy && self.accountLoginButton) {
+    self.accountLoginButton.title = self.accountLoginButtonDefaultTitle.length > 0
+                                      ? self.accountLoginButtonDefaultTitle
+                                      : @"Sign in";
+  }
   self.apiKeyField.enabled = !busy;
-  self.apiKeyCancelButton.enabled = YES;
+  self.apiKeyCancelButton.enabled = self.agentAccountLoginBusy || !busy;
   self.apiKeyConnectButton.enabled = !busy;
-  self.apiKeyCancelButton.alphaValue = 1.0;
+  self.apiKeyCancelButton.alphaValue = self.apiKeyCancelButton.enabled ? 1.0 : 0.42;
   self.apiKeyConnectButton.alphaValue = busy ? 0.42 : 1.0;
+  self.apiKeyConnectButton.title = busy && !self.agentAccountLoginBusy ? @"Connecting..." : @"Connect ↩";
+  [self.apiKeyConnectButton setNeedsDisplay:YES];
+  NSString* normalizedError = error ?: @"";
+  self.apiKeyErrorLabel.stringValue = normalizedError;
+  self.apiKeyErrorLabel.hidden = normalizedError.length == 0;
+}
+
+- (void)addHarnessHelpButtonForHarness:(NSDictionary*)harness toModal:(NSView*)modal frame:(NSRect)frame {
+  NSString* helpDescription = NativeString(DictionaryValue(harness, @"helpDescription"), @"");
+  NSString* docsUrl = NativeString(DictionaryValue(harness, @"docsUrl"), @"");
+  if (helpDescription.length == 0 && docsUrl.length == 0) return;
+
+  NSButton* helpButton = [NSButton buttonWithTitle:@"" target:self action:@selector(showSelectedHarnessHelp:)];
+  helpButton.frame = frame;
+  helpButton.bordered = NO;
+  helpButton.focusRingType = NSFocusRingTypeNone;
+  helpButton.identifier = NativeString(DictionaryValue(harness, @"id"), @"");
+  helpButton.toolTip = @"Authentication help";
+  helpButton.accessibilityLabel = @"Authentication help";
+  if (@available(macOS 11.0, *)) {
+    helpButton.image = [NSImage imageWithSystemSymbolName:@"questionmark.circle" accessibilityDescription:@"Authentication help"];
+    helpButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightRegular];
+    helpButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.52];
+  } else {
+    helpButton.title = @"?";
+  }
+  [modal addSubview:helpButton];
+}
+
+- (void)showSelectedHarnessHelp:(id)sender {
+  NSString* harnessId = [sender respondsToSelector:@selector(identifier)] ? [(NSButton*)sender identifier] : @"";
+  NSDictionary* harness = [self agentHarnessForId:harnessId];
+  if (!harness) return;
+  NSString* helpDescription = NativeString(DictionaryValue(harness, @"helpDescription"), @"");
+  NSString* docsUrl = NativeString(DictionaryValue(harness, @"docsUrl"), @"");
+  if (helpDescription.length == 0 && docsUrl.length == 0) return;
+
+  const CGFloat popoverWidth = 360.0;
+  const CGFloat popoverHeight = docsUrl.length > 0 ? 154.0 : 112.0;
+  NSViewController* controller = [[NSViewController alloc] init];
+  FlippedView* content = [[FlippedView alloc] initWithFrame:NSMakeRect(0.0, 0.0, popoverWidth, popoverHeight)];
+  NSTextField* helpLabel = [NSTextField wrappingLabelWithString:helpDescription.length > 0 ? helpDescription : @"Open the provider documentation for authentication details."];
+  helpLabel.frame = NSMakeRect(18.0, 16.0, popoverWidth - 36.0, docsUrl.length > 0 ? 78.0 : 82.0);
+  helpLabel.font = RadiusNuxSansFont(13.0, NSFontWeightRegular);
+  helpLabel.textColor = [NSColor labelColor];
+  helpLabel.lineBreakMode = NSLineBreakByWordWrapping;
+  [content addSubview:helpLabel];
+
+  if (docsUrl.length > 0) {
+    NSButton* docsButton = [NSButton buttonWithTitle:@"Read docs" target:self action:@selector(openSelectedHarnessDocs:)];
+    docsButton.frame = NSMakeRect(popoverWidth - 112.0, popoverHeight - 46.0, 94.0, 28.0);
+    docsButton.bezelStyle = NSBezelStyleRounded;
+    docsButton.identifier = docsUrl;
+    [content addSubview:docsButton];
+  }
+
+  controller.view = content;
+  NSPopover* popover = [[NSPopover alloc] init];
+  popover.contentViewController = controller;
+  popover.behavior = NSPopoverBehaviorTransient;
+  popover.contentSize = NSMakeSize(popoverWidth, popoverHeight);
+  self.harnessHelpPopover = popover;
+  [popover showRelativeToRect:[(NSView*)sender bounds] ofView:(NSView*)sender preferredEdge:NSMaxYEdge];
+}
+
+- (void)openSelectedHarnessDocs:(id)sender {
+  NSString* docsUrl = [sender respondsToSelector:@selector(identifier)] ? [(NSButton*)sender identifier] : @"";
+  if (docsUrl.length == 0) return;
+  [self.harnessHelpPopover close];
+  self.harnessHelpPopover = nil;
+  EmitNuxActionPayload(@{
+    @"type" : @"open-harness-docs",
+    @"url" : docsUrl,
+  });
 }
 
 - (void)chooseSelectedAgentAccountAuth:(id)sender {
   (void)sender;
-  NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.pendingSubscriptionProvider);
-  if (accountProvider.length == 0) return;
+  NSString* harnessId = self.pendingHarnessId ?: @"";
+  NSString* setupLaneId = self.selectedAccountSetupLaneId ?: @"";
+  if (harnessId.length == 0 || setupLaneId.length == 0) return;
   [self setAgentAccountLoginBusy:YES];
   EmitNuxActionPayload(@{
-    @"type" : @"connect-subscription",
-    @"provider" : accountProvider,
+    @"type" : @"connect-harness",
+    @"harnessId" : harnessId,
+    @"setupLaneId" : setupLaneId,
   });
 }
 
 - (void)showAuthMethodModalForSelectedProvider {
-  NSString* agent = self.pendingSubscriptionProvider ?: @"";
-  if (agent.length == 0) return;
-
-  NSString* apiKeyProvider = RadiusNuxApiKeyProviderForAgent(agent);
-  if (apiKeyProvider.length == 0) return;
-  self.selectedApiKeyProvider = apiKeyProvider;
-  if (RadiusNuxAgentUsesApiKeyOnly(agent)) {
+  NSString* harnessId = self.pendingHarnessId ?: @"";
+  NSDictionary* harness = [self agentHarnessForId:harnessId];
+  if (!harness) return;
+  NSDictionary* accountLane = [self setupLaneForHarness:harness credentialType:@"ambient"]
+                                ?: [self setupLaneForHarness:harness credentialType:@"oauth"];
+  NSDictionary* apiKeyLane = [self setupLaneForHarness:harness credentialType:@"api-key"];
+  self.selectedAccountSetupLaneId = NativeString(DictionaryValue(accountLane, @"id"), @"");
+  self.selectedApiKeySetupLaneId = NativeString(DictionaryValue(apiKeyLane, @"id"), @"");
+  if (!accountLane && apiKeyLane) {
     [self showApiKeyModalForSelectedProvider];
     return;
   }
+  if (!accountLane) return;
 
   [self.apiKeyOverlay removeFromSuperview];
 
@@ -6174,7 +6257,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyOverlay = overlay;
 
   const CGFloat modalWidth = 456.0;
-  const CGFloat modalHeight = 356.0;
+  const CGFloat modalHeight = 406.0;
   FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
                                                             floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
                                                             modalWidth,
@@ -6191,29 +6274,37 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [overlay addSubview:modal];
   self.apiKeyModal = modal;
 
-  NSString* providerLabel = RadiusNuxProviderLabelForId(agent);
+  NSString* providerLabel = NativeString(DictionaryValue(harness, @"label"), @"Agent");
   NSTextField* title = RadiusNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
-    NSMakeRect(28.0, 31.0, modalWidth - 56.0, 26.0),
+    NSMakeRect(28.0, 31.0, modalWidth - 92.0, 26.0),
     RadiusNuxSansFont(19.0, NSFontWeightSemibold),
     HexColor(0x242629),
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
+  [self addHarnessHelpButtonForHarness:harness
+                               toModal:modal
+                                 frame:NSMakeRect(modalWidth - 54.0, 28.0, 26.0, 26.0)];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Sign in with your account or paste an API key."];
-  body.frame = NSMakeRect(28.0, 60.0, modalWidth - 56.0, 38.0);
+  NSString* bodyCopy = NativeString(DictionaryValue(harness, @"overview"),
+    NativeString(DictionaryValue(accountLane, @"description"), @"Choose how to authenticate this agent."));
+  NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
+  body.frame = NSMakeRect(28.0, 60.0, modalWidth - 56.0, 42.0);
   body.font = RadiusNuxSansFont(13.5, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [modal addSubview:body];
 
-  NSButton* signInButton = [self authButtonWithTitle:@"Sign in"
+  NSString* accountActionLabel = NativeString(DictionaryValue(accountLane, @"primaryActionLabel"),
+    NativeString(DictionaryValue(accountLane, @"label"), @"Sign in"));
+  NSButton* signInButton = [self authButtonWithTitle:accountActionLabel
                                                frame:NSMakeRect(28.0, 112.0, modalWidth - 56.0, 40.0)
                                              primary:YES
                                         providerIcon:RadiusNuxAuthProviderIconNone
                                               action:@selector(chooseSelectedAgentAccountAuth:)];
   [modal addSubview:signInButton];
   self.accountLoginButton = signInButton;
+  self.accountLoginButtonDefaultTitle = accountActionLabel;
 
   const CGFloat dividerY = 174.0;
   const CGFloat dividerLabelWidth = 32.0;
@@ -6231,13 +6322,22 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
                                                      dividerLineWidth,
                                                      1.0)]];
 
-  self.apiKeyField = [self authTextFieldWithFrame:NSMakeRect(28.0, 204.0, modalWidth - 56.0, 56.0)
-                                      placeholder:@"API key"
-                                           secure:NO
+  self.apiKeyField = [self authTextFieldWithFrame:NSMakeRect(28.0, 198.0, modalWidth - 56.0, 56.0)
+                                      placeholder:NativeString(DictionaryValue(apiKeyLane, @"apiKeyPlaceholder"), @"API key")
+                                           secure:YES
                                            parent:modal];
 
+  NSString* apiDescription = NativeString(DictionaryValue(apiKeyLane, @"description"), @"Paste an API key below.");
+  NSString* apiCopy = [NSString stringWithFormat:@"%@ Radius stores the key securely on this Mac.", apiDescription];
+  NSTextField* apiDescriptionLabel = [NSTextField wrappingLabelWithString:apiCopy];
+  apiDescriptionLabel.frame = NSMakeRect(28.0, 258.0, modalWidth - 56.0, 36.0);
+  apiDescriptionLabel.font = RadiusNuxSansFont(12.5, NSFontWeightRegular);
+  apiDescriptionLabel.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  apiDescriptionLabel.lineBreakMode = NSLineBreakByWordWrapping;
+  [modal addSubview:apiDescriptionLabel];
+
   NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
-  errorLabel.frame = NSMakeRect(28.0, 264.0, modalWidth - 56.0, 24.0);
+  errorLabel.frame = NSMakeRect(28.0, 298.0, modalWidth - 56.0, 38.0);
   errorLabel.font = RadiusNuxSansFont(12.5, NSFontWeightMedium);
   errorLabel.textColor = [NSColor systemRedColor];
   errorLabel.hidden = YES;
@@ -6245,7 +6345,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyErrorLabel = errorLabel;
 
   const CGFloat cancelButtonWidth = 88.0;
-  const CGFloat connectButtonWidth = 104.0;
+  const CGFloat connectButtonWidth = 128.0;
   const CGFloat modalButtonGap = 12.0;
   NSButton* cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelApiKeyModal:)];
   cancelButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth - modalButtonGap - cancelButtonWidth,
@@ -6258,9 +6358,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
                                                 frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
-                                                  modalHeight - 62.0,
-                                                  connectButtonWidth,
-                                                  38.0)
+                                                        modalHeight - 62.0,
+                                                        connectButtonWidth,
+                                                        38.0)
                                               primary:YES
                                          providerIcon:RadiusNuxAuthProviderIconNone
                                                action:@selector(submitApiKeyModal:)];
@@ -6269,7 +6369,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
   self.apiKeyConnectButton = connectButton;
-  [self setAgentAccountLoginBusy:NO];
+  [self updateHarnessConnectionBusy:NO error:@""];
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
@@ -6287,10 +6387,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)showApiKeyModalForSelectedProvider {
-  NSString* provider = self.selectedApiKeyProvider ?: @"";
-  if (provider.length == 0) return;
+  NSString* harnessId = self.pendingHarnessId ?: @"";
+  NSDictionary* harness = [self agentHarnessForId:harnessId];
+  NSDictionary* apiKeyLane = [self setupLaneForHarness:harness credentialType:@"api-key"];
+  self.selectedApiKeySetupLaneId = NativeString(DictionaryValue(apiKeyLane, @"id"), @"");
+  if (!harness || self.selectedApiKeySetupLaneId.length == 0) return;
   [self.apiKeyOverlay removeFromSuperview];
   self.accountLoginButton = nil;
+  self.accountLoginButtonDefaultTitle = @"";
   self.agentAccountLoginBusy = NO;
 
   NSView* parentView = self.currentSceneContainer ?: self.sceneView;
@@ -6306,7 +6410,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyOverlay = overlay;
 
   const CGFloat modalWidth = 456.0;
-  const CGFloat modalHeight = 270.0;
+  const CGFloat modalHeight = 310.0;
   FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
                                                             floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
                                                             modalWidth,
@@ -6323,29 +6427,34 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [overlay addSubview:modal];
   self.apiKeyModal = modal;
 
-  NSString* providerLabel = RadiusNuxProviderLabelForId(provider);
+  NSString* providerLabel = NativeString(DictionaryValue(harness, @"label"), @"Agent");
   NSTextField* title = RadiusNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
-    NSMakeRect(28.0, 26.0, modalWidth - 56.0, 30.0),
+    NSMakeRect(28.0, 26.0, modalWidth - 92.0, 30.0),
     RadiusNuxSansFont(23.0, NSFontWeightSemibold),
     HexColor(0x242426),
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
+  [self addHarnessHelpButtonForHarness:harness
+                               toModal:modal
+                                 frame:NSMakeRect(modalWidth - 54.0, 27.0, 26.0, 26.0)];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Paste your API key below. Radius stores it in your local auth file."];
-  body.frame = NSMakeRect(28.0, 63.0, modalWidth - 56.0, 42.0);
+  self.apiKeyField = [self authTextFieldWithFrame:NSMakeRect(28.0, 68.0, modalWidth - 56.0, 56.0)
+                                      placeholder:NativeString(DictionaryValue(apiKeyLane, @"apiKeyPlaceholder"), @"API key")
+                                           secure:YES
+                                           parent:modal];
+
+  NSString* apiDescription = NativeString(DictionaryValue(apiKeyLane, @"description"), @"Paste your API key below.");
+  NSString* bodyCopy = [NSString stringWithFormat:@"%@ Radius stores the key securely on this Mac.", apiDescription];
+  NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
+  body.frame = NSMakeRect(28.0, 128.0, modalWidth - 56.0, 42.0);
   body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
   body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [modal addSubview:body];
 
-  self.apiKeyField = [self authTextFieldWithFrame:NSMakeRect(28.0, 116.0, modalWidth - 56.0, 56.0)
-                                      placeholder:@"API key"
-                                           secure:NO
-                                           parent:modal];
-
   NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
-  errorLabel.frame = NSMakeRect(28.0, 176.0, modalWidth - 56.0, 28.0);
+  errorLabel.frame = NSMakeRect(28.0, 174.0, modalWidth - 56.0, 56.0);
   errorLabel.font = RadiusNuxSansFont(12.5, NSFontWeightMedium);
   errorLabel.textColor = [NSColor systemRedColor];
   errorLabel.hidden = YES;
@@ -6353,7 +6462,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyErrorLabel = errorLabel;
 
   const CGFloat cancelButtonWidth = 88.0;
-  const CGFloat connectButtonWidth = 104.0;
+  const CGFloat connectButtonWidth = 128.0;
   const CGFloat modalButtonGap = 12.0;
   NSButton* cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelApiKeyModal:)];
   cancelButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth - modalButtonGap - cancelButtonWidth,
@@ -6366,9 +6475,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
                                                 frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
-                                                  modalHeight - 62.0,
-                                                  connectButtonWidth,
-                                                  38.0)
+                                                        modalHeight - 62.0,
+                                                        connectButtonWidth,
+                                                        38.0)
                                               primary:YES
                                          providerIcon:RadiusNuxAuthProviderIconNone
                                                action:@selector(submitApiKeyModal:)];
@@ -6377,6 +6486,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
   self.apiKeyConnectButton = connectButton;
+  [self updateHarnessConnectionBusy:NO error:@""];
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
@@ -6396,6 +6506,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)hideApiKeyModalAnimated:(BOOL)animated {
   ModalScrimView* overlay = self.apiKeyOverlay;
   if (!overlay) return;
+  [self.harnessHelpPopover close];
+  self.harnessHelpPopover = nil;
 
   void (^removeOverlay)(void) = ^{
     [overlay removeFromSuperview];
@@ -6405,7 +6517,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       self.apiKeyField = nil;
       self.apiKeyErrorLabel = nil;
       self.accountLoginButton = nil;
+      self.accountLoginButtonDefaultTitle = @"";
       self.agentAccountLoginBusy = NO;
+      self.harnessConnectionBusy = NO;
       self.apiKeyCancelButton = nil;
       self.apiKeyConnectButton = nil;
     }
@@ -6427,35 +6541,38 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)cancelApiKeyModal:(id)sender {
   (void)sender;
+  if (self.harnessConnectionBusy && !self.agentAccountLoginBusy) return;
   if (self.agentAccountLoginBusy) {
-    NSString* accountProvider = RadiusNuxAccountProviderForAgent(self.pendingSubscriptionProvider);
     [self setAgentAccountLoginBusy:NO];
-    if (accountProvider.length > 0) {
+    if (self.pendingHarnessId.length > 0 && self.selectedAccountSetupLaneId.length > 0) {
       EmitNuxActionPayload(@{
-        @"type" : @"cancel-subscription-connect",
-        @"provider" : accountProvider,
+        @"type" : @"cancel-harness-connect",
+        @"harnessId" : self.pendingHarnessId,
+        @"setupLaneId" : self.selectedAccountSetupLaneId,
       });
     }
   }
   [self hideApiKeyModalAnimated:YES];
-  self.pendingSubscriptionProvider = @"";
+  self.pendingHarnessId = @"";
 }
 
 - (void)submitApiKeyModal:(id)sender {
   (void)sender;
-  NSString* provider = self.selectedApiKeyProvider ?: @"";
+  NSString* harnessId = self.pendingHarnessId ?: @"";
+  NSString* setupLaneId = self.selectedApiKeySetupLaneId ?: @"";
   NSString* apiKey = [self.apiKeyField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
-  if (provider.length == 0) return;
+  if (harnessId.length == 0 || setupLaneId.length == 0 || self.harnessConnectionBusy) return;
   if (apiKey.length == 0) {
-    self.apiKeyErrorLabel.stringValue = @"Paste an API key to continue.";
-    self.apiKeyErrorLabel.hidden = NO;
+    [self updateHarnessConnectionBusy:NO error:@"Paste an API key to continue."];
     return;
   }
 
-  [self hideApiKeyModalAnimated:YES];
+  self.agentAccountLoginBusy = NO;
+  [self updateHarnessConnectionBusy:YES error:@""];
   EmitNuxActionPayload(@{
-    @"type" : @"connect-api-key",
-    @"provider" : provider,
+    @"type" : @"connect-harness",
+    @"harnessId" : harnessId,
+    @"setupLaneId" : setupLaneId,
     @"apiKey" : apiKey,
   });
 }

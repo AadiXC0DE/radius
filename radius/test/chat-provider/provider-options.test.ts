@@ -14,8 +14,10 @@ import {
   runtimeSelectionForProviderExecution,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
+  CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE,
   CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
   CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+  CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE,
   CLAUDE_CODE_PROVIDER_ID,
 } from '../../src/shared/claude-code/claude-code-runtime.ts'
 import {
@@ -33,6 +35,10 @@ import {
   newtabRuntimeModelId,
   primaryNewtabModelOptions,
 } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
+import {
+  applyRuntimeProviderModelsFromSettingsPreferences,
+  runtimeModelForProvider,
+} from '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts'
 import {
   settingsPreferencesRuntimeSignature,
   settingsPreferencesSnapshotFromPreferences,
@@ -94,6 +100,81 @@ test('initial runtime selection honors a valid declared model and clamps its set
   assert.equal(selection.intelligenceLevel, 'xhigh')
   // Fable 5 has no fast mode; the last-used speed clamps to standard.
   assert.equal(selection.speed, 'standard')
+})
+
+test('Claude model selection follows the same canonical model when the auth lane changes', () => {
+  const claudeCatalog = (
+    credentialSource: 'claude-native-config' | 'claude-api-key',
+    defaultModel: string,
+    opusModel: string,
+  ) => ({
+    provider: CLAUDE_CODE_PROVIDER_ID,
+    harnessId: 'claude-code',
+    label: 'Claude Code',
+    shortLabel: 'Claude',
+    credentialSource,
+    defaultModel,
+    models: [
+      {
+        id: opusModel,
+        runtimeModelId: opusModel.slice('claude-code/'.length),
+        canonicalModelId: 'claude-opus-5',
+        label: 'Opus 5',
+        credentialSource,
+      },
+      {
+        id: 'claude-code/sonnet',
+        runtimeModelId: 'sonnet',
+        canonicalModelId: 'claude-sonnet-5',
+        label: 'Sonnet 5',
+        credentialSource,
+      },
+    ],
+  })
+
+  try {
+    applyRuntimeProviderModelsFromSettingsPreferences({
+      agentHarnessRuntimeCatalogs: {
+        [CLAUDE_CODE_PROVIDER_ID]: claudeCatalog(
+          CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE,
+          'claude-code/sonnet',
+          'claude-code/opus',
+        ),
+      },
+    })
+    assert.equal(
+      resolveInitialRuntimeSelection({ model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID }).model,
+      'claude-code/opus',
+    )
+
+    applyRuntimeProviderModelsFromSettingsPreferences({
+      agentHarnessRuntimeCatalogs: {
+        [CLAUDE_CODE_PROVIDER_ID]: claudeCatalog(
+          CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE,
+          'claude-code/opus[1m]',
+          'claude-code/opus[1m]',
+        ),
+      },
+    })
+    assert.equal(
+      resolveInitialRuntimeSelection({ model: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID }).model,
+      'claude-code/opus[1m]',
+    )
+    assert.equal(
+      runtimeModelForProvider(CLAUDE_CODE_PROVIDER_ID, 'claude-code/opus'),
+      'claude-code/opus[1m]',
+    )
+    assert.equal(
+      newtabRuntimeModelId(
+        CLAUDE_CODE_PROVIDER_ID,
+        'claude-code/opus',
+        CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+      ),
+      'claude-code/opus[1m]',
+    )
+  } finally {
+    applyRuntimeProviderModelsFromSettingsPreferences({})
+  }
 })
 
 test('legacy Codex Sol selections migrate before renderer catalog validation', () => {

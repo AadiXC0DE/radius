@@ -80,6 +80,7 @@ import {
   modelOptionsWithProviderConnectionStatus,
   modelsForRuntimeModel,
   providerForRuntimeModel,
+  runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
   useRuntimeProviderCatalogsVersion,
@@ -2489,7 +2490,7 @@ function ShellChatComposerControllerHost({
   )
   const modelsFeature = React.useMemo(
     () => ({
-      value: runtime.model,
+      value: runtimeModelForProvider(runtime.provider, runtime.model),
       defaultModel: defaultChatModel,
       options: modelOptions,
       groups: modelGroups,

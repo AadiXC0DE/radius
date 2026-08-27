@@ -23,6 +23,7 @@ import {
   modelsForProvider,
   providerForRuntimeModel,
   runtimeCatalogForProvider,
+  runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
@@ -200,13 +201,16 @@ export function newtabRuntimeModelId(
   seedRuntimeModelId?: string | null,
 ): string {
   const models = newtabModelOptions(provider)
-  const seedModelId = seedRuntimeModelId && models.some((model) => model.id === seedRuntimeModelId)
-    ? seedRuntimeModelId
+  const selectedModelId = selectedRuntimeModelId
+    ? runtimeModelForProvider(provider, selectedRuntimeModelId)
+    : undefined
+  const seedModelId = seedRuntimeModelId
+    ? runtimeModelForProvider(provider, seedRuntimeModelId)
     : defaultModelForProvider(provider)
   return modelPickerResolver.resolveModelPicker({
     models,
     presentationPolicy: runtimeCatalogForProvider(provider)?.presentationPolicy,
-    selectedModelId: selectedRuntimeModelId,
+    selectedModelId,
     defaultModelId: seedModelId,
   }).selectedModelId ?? defaultModelForProvider(provider)
 }

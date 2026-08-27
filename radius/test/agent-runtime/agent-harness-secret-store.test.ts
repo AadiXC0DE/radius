@@ -169,3 +169,27 @@ test('Codex migration strips only recognized credential fields from the isolated
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('Codex migration still imports the legacy OPENAI_API_KEY field', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-codex-openai-secret-migration-'))
+  const home = join(root, 'api-key')
+  const authPath = join(home, 'auth.json')
+  const env = { BROWSER_SHELL_RADIUS_CODEX_HOME: root }
+  const { store } = memoryStore()
+  try {
+    await mkdir(home, { recursive: true })
+    await writeFile(join(home, 'config.toml'), '# built-in OpenAI provider\n')
+    await writeFile(authPath, JSON.stringify({ OPENAI_API_KEY: 'codex-openai-legacy' }))
+
+    await migrateLegacyAgentHarnessSecrets('codex', 'codex-api-key', { store, env })
+
+    assert.equal(await store.get({
+      harnessId: 'codex',
+      setupLaneId: 'codex-api-key',
+      fieldId: AGENT_HARNESS_API_KEY_FIELD,
+    }), 'codex-openai-legacy')
+    assert.equal(await exists(authPath), false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

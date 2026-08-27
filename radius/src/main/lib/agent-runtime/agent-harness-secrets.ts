@@ -118,6 +118,7 @@ async function migrateCodexApiKey(store: AgentHarnessSecretStore, env: NodeJS.Pr
   const provider = await readUserCodexApiKeyProviderConfig(scopedEnv)
   const auth = await readJsonRecord(authPath)
   const legacyValue = auth?.[provider.apiKeyEnvVar]
+    ?? (provider.providerId === 'openai' ? auth?.OPENAI_API_KEY : undefined)
   if (!await store.get(reference) && typeof legacyValue === 'string' && legacyValue.trim()) {
     await store.set(reference, legacyValue)
   }

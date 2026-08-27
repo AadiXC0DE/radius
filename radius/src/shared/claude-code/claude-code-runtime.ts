@@ -135,6 +135,45 @@ function normalizeClaudeCodeModelId(value?: string | null): string | undefined {
   return rawModelId
 }
 
+function normalizedClaudeCodeModelIdentity(value?: string | null): string | undefined {
+  const normalized = normalizeClaudeCodeModelId(value)
+    ?.replace(/\[[^\]]+\]$/g, '')
+    .replace(/-\d{8}$/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+  return normalized || undefined
+}
+
+/**
+ * Resolve Radius's stable model ids and Claude's lane-specific aliases to the
+ * same canonical model family. For example, `opus-5`, `opus`, and `opus[1m]`
+ * all identify Claude Opus 5 even when the active auth lane exposes a
+ * different provider-native alias.
+ */
+export function claudeCodeCanonicalModelIdFromRuntimeModel(
+  runtimeModelId?: string | null,
+): string | undefined {
+  const identity = normalizedClaudeCodeModelIdentity(runtimeModelId)
+  if (!identity) return undefined
+
+  for (const model of CLAUDE_CODE_MODELS) {
+    const knownIdentities = [model.modelId, model.sdkModel, model.canonicalModelId]
+      .map(normalizedClaudeCodeModelIdentity)
+    if (knownIdentities.includes(identity)) return model.canonicalModelId
+  }
+
+  for (const model of CLAUDE_CODE_MODELS) {
+    const family = model.modelId.split('-')[0]
+    if (
+      identity === normalizedClaudeCodeModelIdentity(family)
+      || identity === normalizedClaudeCodeModelIdentity(`claude-${family}`)
+    ) {
+      return model.canonicalModelId
+    }
+  }
+  return undefined
+}
+
 export function claudeCodeRuntimeModelId(modelId?: string | null): string {
   const normalized = normalizeClaudeCodeModelId(modelId)
   return normalized

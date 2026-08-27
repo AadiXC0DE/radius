@@ -29,7 +29,10 @@ export type CodexUserApiKeyAuthState = {
 }
 
 const CODEX_DEFAULT_MODEL_PROVIDER = 'openai'
-const CODEX_OPENAI_API_KEY_ENV_VAR = 'OPENAI_API_KEY'
+// Codex's built-in OpenAI provider authenticates through CODEX_API_KEY.
+// OPENAI_API_KEY is still stripped from isolated homes so ambient credentials
+// cannot silently override the Radius-managed setup lane.
+const CODEX_BUILTIN_API_KEY_ENV_VAR = 'CODEX_API_KEY'
 const CODEX_AZURE_API_KEY_ENV_VAR = 'AZURE_OPENAI_API_KEY'
 const RADIUS_HOME_ENV_VAR = 'RADIUS_HOME'
 const RADIUS_CODEX_HOME_ROOT_ENV_VAR = 'BROWSER_SHELL_RADIUS_CODEX_HOME'
@@ -200,7 +203,7 @@ function defaultApiKeyEnvVarForProvider(providerId: string, provider: Record<str
     provider.base_url,
   ].filter(Boolean).join(' ').toLowerCase()
   if (azureSignals.includes('azure')) return CODEX_AZURE_API_KEY_ENV_VAR
-  return CODEX_OPENAI_API_KEY_ENV_VAR
+  return CODEX_BUILTIN_API_KEY_ENV_VAR
 }
 
 function codexProviderLabel(providerId: string, provider: Record<string, string>): string {
@@ -306,7 +309,7 @@ export async function readUserCodexApiKeyAuthState(
     apiKeyEnvVar: provider.apiKeyEnvVar,
     authMode: hasApiKey ? 'encrypted' : null,
     hasApiKey,
-    hasOpenAiApiKey: provider.apiKeyEnvVar === CODEX_OPENAI_API_KEY_ENV_VAR && hasApiKey,
+    hasOpenAiApiKey: provider.apiKeyEnvVar === CODEX_BUILTIN_API_KEY_ENV_VAR && hasApiKey,
     configured: hasApiKey,
   }
 }

@@ -12,6 +12,7 @@ import {
   CLAUDE_CODE_PROVIDER_ID,
   clampClaudeCodeIntelligenceLevelForRuntimeModel,
   clampClaudeCodeSpeedForRuntimeModel,
+  claudeCodeCanonicalModelIdFromRuntimeModel,
   claudeCodeEffortFromIntelligenceLevel,
   claudeCodeFallbackModelFromRuntimeModel,
   claudeCodeRuntimeModelId,
@@ -32,6 +33,7 @@ import {
   buildClaudeCodeEnv,
   getUserClaudeCodeConfigStatus,
   scopeClaudeCodeEnvToHome,
+  validateUserClaudeCodeApiKey,
 } from '../../src/main/lib/claude-code/user-config.ts'
 import { zodRawShapeFromJsonSchema } from '../../src/main/lib/claude-code/dynamic-tools.ts'
 import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
@@ -268,6 +270,25 @@ test('API-key model catalog exposes the Radius Claude model list', () => {
   )
 })
 
+test('Claude model identity stays stable across CLI and API-key aliases', () => {
+  assert.equal(
+    claudeCodeCanonicalModelIdFromRuntimeModel('claude-code/opus-5'),
+    'claude-opus-5',
+  )
+  assert.equal(
+    claudeCodeCanonicalModelIdFromRuntimeModel('claude-code/opus'),
+    'claude-opus-5',
+  )
+  assert.equal(
+    claudeCodeCanonicalModelIdFromRuntimeModel('claude-code/opus[1m]'),
+    'claude-opus-5',
+  )
+  assert.equal(
+    claudeCodeCanonicalModelIdFromRuntimeModel('claude-code/claude-haiku-4-5-20251001'),
+    'claude-haiku-4-5',
+  )
+})
+
 test('live Claude model discovery uses the active CLI configuration and concrete model names', async () => {
   let closed = false
   let clientEnv: NodeJS.ProcessEnv | undefined
@@ -321,6 +342,15 @@ test('live Claude model discovery uses the active CLI configuration and concrete
             supportedEffortLevels: ['low', 'medium', 'high'],
             supportsAdaptiveThinking: true,
           },
+          {
+            value: 'haiku',
+            resolvedModel: 'claude-haiku-4-5-20251001',
+            displayName: 'Haiku',
+            description: 'Configured Haiku model',
+            supportsEffort: true,
+            supportedEffortLevels: ['low', 'medium', 'high'],
+            supportsAdaptiveThinking: true,
+          },
         ],
         close: () => {
           closed = true
@@ -339,7 +369,12 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   assert.equal(catalog.defaultModel, 'claude-code/opus[1m]')
   assert.equal(catalog.providerDefaultModel, 'claude-code/opus[1m]')
   assert.equal(catalog.nativeConfigDefaultModel, 'claude-code/opus[1m]')
-  assert.deepEqual(catalog.models.map((model) => model.label), ['Opus 5 (1M context)', 'Fable 5', 'Sonnet 5'])
+  assert.deepEqual(catalog.models.map((model) => model.label), [
+    'Opus 5 (1M context)',
+    'Fable 5',
+    'Sonnet 5',
+    'Haiku 4.5',
+  ])
   assert.equal(catalog.models[0]?.rank, 'Default')
   assert.equal(catalog.models[0]?.supportsPrioritySpeed, true)
   assert.deepEqual(catalog.models[0]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max'])
@@ -348,6 +383,7 @@ test('live Claude model discovery uses the active CLI configuration and concrete
     'claude-opus-5',
     'claude-fable-5',
     'claude-sonnet-5',
+    'claude-haiku-4-5',
   ])
   assert.equal(catalog.models[0]?.runtimeModelId, 'opus[1m]')
   assert.equal(catalog.models[0]?.resolvedModelId, 'claude-opus-5[1m]')
@@ -375,6 +411,45 @@ test('API key status uses the ephemeral encrypted secret without writing a crede
   assert.equal(status.connected, true)
   assert.equal(status.credentialSource, 'secure-store')
   assert.equal(status.credentialType, 'api-key')
+})
+
+test('Claude API key validation checks Anthropic before reporting the key as connected', async () => {
+  let receivedApiKey = ''
+  let receivedLimit: number | undefined
+  let receivedTimeout: number | undefined
+  let receivedMaxRetries: number | undefined
+  await validateUserClaudeCodeApiKey('  sk-ant-valid  ', {
+    createClient: (apiKey) => {
+      receivedApiKey = apiKey
+      return {
+        models: {
+          list: async (params, options) => {
+            receivedLimit = params?.limit
+            receivedTimeout = options?.timeout
+            receivedMaxRetries = options?.maxRetries
+            return {}
+          },
+        },
+      }
+    },
+  })
+  assert.equal(receivedApiKey, 'sk-ant-valid')
+  assert.equal(receivedLimit, 1)
+  assert.equal(receivedTimeout, 10_000)
+  assert.equal(receivedMaxRetries, 0)
+
+  await assert.rejects(
+    validateUserClaudeCodeApiKey('sk-ant-invalid', {
+      createClient: () => ({
+        models: {
+          list: async () => {
+            throw Object.assign(new Error('authentication failed'), { status: 401 })
+          },
+        },
+      }),
+    }),
+    /Anthropic rejected this API key/,
+  )
 })
 
 test('Claude Code env preserves CLI configuration and isolates Radius API keys', async () => {

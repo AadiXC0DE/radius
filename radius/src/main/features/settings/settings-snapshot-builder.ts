@@ -977,7 +977,11 @@ function setupLaneDisconnectAction(
   if (!lane.piProvider) return undefined
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
   const credentialType = credentialTypeForSetupLane(lane, provider)
-  if (credentialType !== 'oauth' || !auth.connected || auth.credentialSource !== 'auth-file') return undefined
+  if (
+    (credentialType !== 'oauth' && credentialType !== 'api-key')
+    || !auth.connected
+    || auth.credentialSource !== 'auth-file'
+  ) return undefined
   return { type: 'disconnect-agent', agent: lane.piProvider }
 }
 
@@ -1054,6 +1058,7 @@ function buildNativeAdvancedSetupSnapshot(
   return {
     label: setup.label,
     ...(setup.description ? { description: setup.description } : {}),
+    ...(setup.docsUrl ? { docsUrl: setup.docsUrl } : {}),
     buttonLabel: setup.actionLabel ?? `Open ${setup.file}`,
     actionPayload,
   }

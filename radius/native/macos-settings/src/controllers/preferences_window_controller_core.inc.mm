@@ -45,6 +45,7 @@
 @property(nonatomic, weak) FlippedView* chatProviderBottomBar;
 @property(nonatomic, weak) FlippedView* chatDetailContainer;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSString*>* selectedChatSetupLaneIds;
+@property(nonatomic, strong) NSPopover* chatAdvancedSetupHelpPopover;
 @property(nonatomic, assign) BOOL updatingChatProviderTableSelection;
 @property(nonatomic, copy) NSString* selectedShortcutCommandId;
 @property(nonatomic, copy) NSString* selectedShortcutCategory;
@@ -83,7 +84,10 @@
 - (void)defaultChatAgentSelectionChanged:(NSPopUpButton*)sender;
 - (void)selectActiveChatSetupLaneFromSegment:(NSSegmentedControl*)sender;
 - (void)selectChatSetupLaneFromSegment:(NSSegmentedControl*)sender;
+- (void)showChatAdvancedSetupHelp:(NSButton*)sender;
+- (void)openChatAdvancedSetupDocs:(NSButton*)sender;
 - (void)saveChatApiKeyFromButton:(NSButton*)sender;
+- (void)removeChatApiKeyFromButton:(NSButton*)sender;
 - (void)saveChatApiKeyFromTextField:(NSTextField*)sender;
 - (void)selectShortcutCommandFromButton:(id)sender;
 - (NSArray<NSDictionary*>*)visibleShortcutCommandsForPane:(NSDictionary*)pane;

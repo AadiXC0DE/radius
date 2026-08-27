@@ -181,6 +181,7 @@ import {
   modelsForRuntimeModel,
   useRuntimeProviderCatalogsVersion,
   providerForRuntimeModel,
+  runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
@@ -3108,7 +3109,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const modelsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
-      value: runtime.model,
+      value: runtimeModelForProvider(runtime.provider, runtime.model),
       defaultModel: newtabGlobalSnapshot.defaultRuntimeSelection.model,
       options: gatedModelOptions,
       groups: gatedModelGroups,
@@ -3125,6 +3126,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       handleModelChange,
       newtabGlobalSnapshot.defaultRuntimeSelection.model,
       runtime.model,
+      runtime.provider,
       runtimeIdentityReady,
     ],
   )

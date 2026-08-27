@@ -42,6 +42,7 @@ function credentialSourceForInput(
 function normalizedClaudeModelIdentity(value: string | undefined): string | undefined {
   const normalized = value
     ?.replace(/\[[^\]]+\]$/g, '')
+    .replace(/-\d{8}$/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
   return normalized || undefined

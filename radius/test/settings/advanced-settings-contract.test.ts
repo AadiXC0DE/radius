@@ -704,6 +704,22 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
+    /ConfigureChatApiKeyField[\s\S]*usesSingleLineMode = YES[\s\S]*wraps = NO[\s\S]*scrollable = YES[\s\S]*lineBreakMode = NSLineBreakByClipping/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /kChatConfiguredApiKeyMaskValue = @"radius-configured-api-key-mask"[\s\S]*ConfigureChatApiKeyField[\s\S]*field\.stringValue = kChatConfiguredApiKeyMaskValue[\s\S]*kChatApiKeyConfiguredMaskKey/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderHasConfiguredApiKey[\s\S]*credentialType isEqualToString:@"api-key"[\s\S]*ChatProviderIsConfigured\(lane\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /AttachChatApiKeyActionSpinner[\s\S]*NSProgressIndicatorStyleSpinning[\s\S]*displayedWhenStopped = NO[\s\S]*AttachChatApiKeyActionControls[\s\S]*kChatApiKeyRemoveButtonKey[\s\S]*kChatApiKeySiblingButtonKey/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
     /detailField\.maximumNumberOfLines = 2/,
   )
   assert.match(
@@ -945,7 +961,14 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
     SETTINGS_TYPES_SOURCE,
     /NativeSettingsChatAdvancedSetupSnapshot/,
   )
-  assert.doesNotMatch(CODEX_HARNESS_CONFIG_SOURCE, /advancedSetupDescription/)
+  assert.match(
+    CODEX_HARNESS_CONFIG_SOURCE,
+    /advancedSetupDescription = "Radius can reuse your existing Codex CLI authentication\.[^"]*config\.toml[^"]*override the authentication method shown here\."/,
+  )
+  assert.match(
+    CODEX_HARNESS_CONFIG_SOURCE,
+    /advancedSetupDocsUrl = "https:\/\/developers\.openai\.com\/codex\/config-reference"/,
+  )
   assert.match(
     CODEX_HARNESS_CONFIG_GENERATED_SOURCE,
     /agentHarnessSettingsConfigToml/,
@@ -1115,6 +1138,10 @@ test('native chat harness setup lanes keep provider and harness settings actions
     /const apiKeyEditor = setupLaneApiKeyEditor\(config, lane, provider, credentialType, auth\)[\s\S]*\.\.\.\(apiKeyEditor\.apiKeyEditable \? \{\} : primaryButton\)/,
   )
   assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /credentialType !== 'oauth' && credentialType !== 'api-key'[\s\S]*return \{ type: 'disconnect-agent', agent: lane\.piProvider \}/,
+  )
+  assert.match(
     SETTINGS_TYPES_SOURCE,
     /formFields\?: NativeSettingsChatSetupFieldSnapshot\[\][\s\S]*apiKeyEditable\?: boolean[\s\S]*apiKeySaveActionPayload\?:[\s\S]*type: 'save-agent-api-key'; agent: PiInferenceProviderId[\s\S]*type: 'submit-harness-settings'/,
   )
@@ -1136,7 +1163,7 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /CGFloat fieldWidth = MAX\(80\.0, innerWidth - saveButtonWidth - 10\.0\)/,
+    /kChatApiKeyActionButtonGap = 0\.0[\s\S]*buttonGroupWidth = saveButtonWidth[\s\S]*removeButtonWidth \+ kChatApiKeyActionButtonGap[\s\S]*fieldWidth = MAX\(80\.0, innerWidth - buttonGroupWidth - 10\.0\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -1144,11 +1171,11 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /saveButton\.frame = NSMakeRect\(innerX \+ fieldWidth \+ 10\.0, 97\.0, saveButtonWidth, 30\.0\)/,
+    /actionButtonX = innerX \+ fieldWidth \+ 10\.0[\s\S]*saveButton\.frame = NSMakeRect\(actionButtonX, 97\.0, saveButtonWidth, 30\.0\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /if \(showsApiKeyEditorBelowCard\) \{[\s\S]*CGFloat fieldY = y \+ 8\.0[\s\S]*apiKeyFieldFrame = NSInsetRect\(NSMakeRect\(0\.0, fieldY, width, 28\.0\), 3\.0, 0\.0\)[\s\S]*apiKeyField = \[\[NSSecureTextField alloc\] initWithFrame:apiKeyFieldFrame\][\s\S]*\[document addSubview:apiKeyField\][\s\S]*CGFloat saveButtonY = fieldY \+ 36\.0[\s\S]*saveButton\.frame = NSMakeRect\(MAX\(0\.0, width - saveButtonWidth\), saveButtonY, saveButtonWidth, 30\.0\)[\s\S]*\[document addSubview:saveButton\]/,
+    /if \(showsApiKeyEditorBelowCard\) \{[\s\S]*CGFloat fieldY = y \+ 8\.0[\s\S]*apiKeyFieldFrame = NSInsetRect\(NSMakeRect\(0\.0, fieldY, width, 28\.0\), 3\.0, 0\.0\)[\s\S]*\[document addSubview:apiKeyField\][\s\S]*CGFloat saveButtonY = fieldY \+ 36\.0[\s\S]*saveButtonX = MAX\(0\.0, width - saveButtonWidth\)[\s\S]*saveButtonX - removeButtonWidth - kChatApiKeyActionButtonGap[\s\S]*saveButton\.frame = NSMakeRect\(saveButtonX, saveButtonY, saveButtonWidth, 30\.0\)[\s\S]*\[document addSubview:saveButton\]/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -1160,7 +1187,23 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /addChatAdvancedSetupFooterButton:[\s\S]*button\.frame = NSMakeRect\(MAX\(0\.0, width - buttonWidth\), y, buttonWidth, 28\.0\)/,
+    /addChatAdvancedSetupFooterButton:[\s\S]*buttonX = MAX\(0\.0, width - buttonWidth\)[\s\S]*button\.frame = NSMakeRect\(buttonX, y, buttonWidth, 28\.0\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /showChatAdvancedSetupHelp:[\s\S]*questionmark\.circle[\s\S]*About CLI authentication and configuration overrides/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /showChatAdvancedSetupHelp:[\s\S]*wrappingLabelWithString:text[\s\S]*NSPopoverBehaviorTransient[\s\S]*showRelativeToRect:sender\.bounds/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /docsURLValue = objc_getAssociatedObject\(sender, kChatAdvancedSetupHelpDocsURLKey\)[\s\S]*title:@"Read docs" enabled:YES[\s\S]*@"type" : @"open-url"[\s\S]*openChatAdvancedSetupDocs:/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /NativeSettingsChatAdvancedSetupSnapshot[\s\S]*docsUrl\?: string/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -1168,15 +1211,43 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /apiKeyPlaceholder = NativeString\(DictionaryValue\(lane, @"apiKeyPlaceholder"\), @"API key"\)[\s\S]*apiKeySaveButtonLabel = NativeString\(DictionaryValue\(lane, @"apiKeySaveButtonLabel"\), @"Save"\)/,
+    /apiKeyPlaceholder = NativeString\(DictionaryValue\(lane, @"apiKeyPlaceholder"\), @"API key"\)[\s\S]*hasConfiguredApiKey = ChatProviderHasConfiguredApiKey\(lane\)[\s\S]*ConfigureChatApiKeyField\(apiKeyField, apiKeyPlaceholder, hasConfiguredApiKey\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /objc_setAssociatedObject\(saveButton, kChatApiKeyFieldKey, apiKeyField, OBJC_ASSOCIATION_RETAIN_NONATOMIC\)/,
+    /AttachChatApiKeyActionControls\(apiKeyField, saveButton, removeButton\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /apiKeyRemovePayload = NativeDictionary\(DictionaryValue\(lane, @"disconnectActionPayload"\)\)[\s\S]*showsApiKeyRemoveButton = hasConfiguredApiKey && apiKeyRemovePayload != nil/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /title:@"Remove" enabled:YES[\s\S]*removeButton\.action = @selector\(removeChatApiKeyFromButton:\)[\s\S]*removeButton\.contentTintColor = \[NSColor systemRedColor\][\s\S]*objc_setAssociatedObject\(removeButton, kActionPayloadKey, apiKeyRemovePayload/,
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
     /saveChatApiKeyFromField:[\s\S]*submit-harness-settings[\s\S]*values\[@"apiKey"\] = field\.stringValue/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /beginChatApiKeyActionForField:[\s\S]*field\.enabled = NO[\s\S]*button\.enabled = NO[\s\S]*kChatApiKeySiblingButtonKey[\s\S]*startAnimation:nil/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /removeChatApiKeyFromButton:[\s\S]*beginChatApiKeyActionForField:[\s\S]*@"Removing API key"[\s\S]*EmitActionPayload\(\(NSDictionary\*\)payload\)/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /showsConfiguredMask[\s\S]*rawValue isEqualToString:kChatConfiguredApiKeyMaskValue[\s\S]*save skipped because configured mask is unchanged/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /removeAssociated = objc_getAssociatedObject\(field, kChatApiKeyRemovePayloadKey\)[\s\S]*trimmedValue\.length == 0[\s\S]*empty field removing configured API key[\s\S]*EmitActionPayload\(\(NSDictionary\*\)removeAssociated\)/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /controlTextDidChange:[\s\S]*ChatApiKeyReplacementAfterEditingConfiguredMask\(value\)[\s\S]*kChatApiKeyConfiguredMaskKey, @NO/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -1305,6 +1376,17 @@ test('native chat provider auth can be cancelled while opening', () => {
   )
 })
 
+test('shared harness auth statuses use the active setup lane and its secure credentials', () => {
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /const activeSetupLanes = getNativeSettingsPreferences\(\)\.agentHarnessActiveSetupLanes[\s\S]*const setupLaneId = activeSetupLanes\[extension\.id\][\s\S]*getRuntimeManagedAgentAuthStatus\(extension\.provider, \{[\s\S]*setupLaneId/,
+  )
+  assert.doesNotMatch(
+    AGENT_AUTH_SOURCE,
+    /const authStatus = await statusController\(\)/,
+  )
+})
+
 test('closing native settings cancels every settings-owned OAuth flow', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -1316,7 +1398,7 @@ test('closing native settings cancels every settings-owned OAuth flow', () => {
   )
   assert.match(
     MAIN_SOURCE,
-    /connectNativeSettingsAgent\(action\.provider, \{[\s\S]*owner: 'nux'[\s\S]*cancelAgentAuth\(providerId, 'nux'\)/,
+    /function handleNativeNuxHarnessCancel\([\s\S]*?nativeNuxPendingHarnessConnection = null[\s\S]*?pendingConnection\.controller\?\.abort\(\)[\s\S]*?if \(action\.type === 'close'\) \{[\s\S]*?nativeNuxPendingHarnessConnection\?\.controller\?\.abort\(\)/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,

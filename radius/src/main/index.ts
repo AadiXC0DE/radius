@@ -809,9 +809,7 @@ import { installPDFJSBackend } from '@main/lib/content-fetch/pdf/pdfjs-backend'
 import { installTesseractOCRBackend } from '@main/lib/content-fetch/pdf/tesseract-ocr-backend'
 import { installContentFetchCachePersistence } from '@main/lib/content-fetch/cache-bootstrap'
 import {
-  cancelAgentAuth,
   emitAgentAuthChanged,
-  getAgentAuthStatuses,
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
@@ -821,6 +819,7 @@ import {
 } from '@main/features/settings/harness-model-catalog-cache'
 import {
   executeRuntimeManagedAgentSettingsAction,
+  getRuntimeManagedAgentSettingsStatus,
   listAgentHarnessSettingsConfigSources,
   listRuntimeManagedAgentRuntimeCatalogs,
   onAgentHarnessRegistryChanged,
@@ -863,13 +862,9 @@ import {
   createMacNativeSettingsBridge,
   type MacNativeSettingsBridge,
   type NativeNuxAction,
-  type NativeNuxHarnessAuthOption,
-  type NativeNuxHarnessAgentId,
-  type NativeNuxSubscriptionProvider,
   type NativeNuxWindowData,
 } from '@main/features/settings/native-settings-bridge'
 import type {
-  BrowserShellAgentAuthStatus,
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
 import {
@@ -952,9 +947,7 @@ import {
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
-import { savePiProviderApiKey } from '@main/lib/pi/pi-auth'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
-import { getPiInferenceProviderDefinition, type PiInferenceProviderId } from '@shared/pi/inference-providers'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
@@ -1053,7 +1046,6 @@ import {
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import {
   configureProfileSettingsActions,
-  connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
   setNativeDefaultChatEffort,
@@ -2373,75 +2365,71 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
   }
 }
 
-const NATIVE_NUX_HARNESS_AGENT_IDS: Partial<Record<string, NativeNuxHarnessAgentId>> = {
-  cursor: 'cursor',
-  codex: 'codex',
-  'claude-code': 'claude',
-}
-
-function nativeNuxHarnessAgentIdForConfig(config: AgentHarnessSettingsConfig): NativeNuxHarnessAgentId | null {
-  return NATIVE_NUX_HARNESS_AGENT_IDS[config.id]
-    ?? (config.runtimeProvider ? NATIVE_NUX_HARNESS_AGENT_IDS[config.runtimeProvider] : undefined)
-    ?? null
-}
-
 function nativeNuxCanShowCredentialTypeAsAuthOption(
   credentialType: BrowserShellAgentCredentialType | undefined,
 ): credentialType is Extract<BrowserShellAgentCredentialType, 'ambient' | 'api-key' | 'oauth'> {
   return credentialType === 'ambient' || credentialType === 'api-key' || credentialType === 'oauth'
 }
 
-function addNativeNuxAuthOption(
-  options: NativeNuxHarnessAuthOption[],
-  credentialType: BrowserShellAgentCredentialType | undefined,
-): void {
-  if (!nativeNuxCanShowCredentialTypeAsAuthOption(credentialType)) return
-  if (options.some((option) => option.credentialType === credentialType)) return
-  options.push({ credentialType })
+function nativeNuxAgentHarnesses(): NonNullable<NativeNuxWindowData['agentHarnesses']> {
+  return parseAgentHarnessSettingsConfigSources(listAgentHarnessSettingsConfigSources())
+    .filter((config) => config.runtimeProvider)
+    .map((config) => ({
+      id: config.id,
+      label: config.shortLabel ?? config.label,
+      logo: config.logo,
+      ...(config.overview ? { overview: config.overview } : {}),
+      ...(config.defaultSetupLane ? { defaultSetupLane: config.defaultSetupLane } : {}),
+      setupLanes: config.setupLanes
+        .filter((lane) => nativeNuxCanShowCredentialTypeAsAuthOption(lane.credentialType))
+        .map((lane) => {
+          const apiKeyField = lane.fields?.find((field) => field.id === 'apiKey')
+          return {
+            id: lane.id,
+            credentialType: lane.credentialType as Extract<BrowserShellAgentCredentialType, 'ambient' | 'api-key' | 'oauth'>,
+            label: lane.label,
+            ...(lane.description ? { description: lane.description } : {}),
+            ...(lane.primaryActionLabel ? { primaryActionLabel: lane.primaryActionLabel } : {}),
+            ...(apiKeyField?.placeholder ? { apiKeyPlaceholder: apiKeyField.placeholder } : {}),
+          }
+        }),
+      ...(config.advancedSetup?.description ? { helpDescription: config.advancedSetup.description } : {}),
+      ...(config.advancedSetup?.docsUrl ? { docsUrl: config.advancedSetup.docsUrl } : {}),
+    }))
+    .filter((config) => config.setupLanes.length > 0)
 }
 
-function nativeNuxAgentAuthOptions(): NonNullable<NativeNuxWindowData['agentAuthOptions']> {
-  const options: Record<NativeNuxHarnessAgentId, NativeNuxHarnessAuthOption[]> = {
-    cursor: [],
-    codex: [],
-    claude: [],
-  }
-
-  for (const config of parseAgentHarnessSettingsConfigSources(listAgentHarnessSettingsConfigSources())) {
-    const agentId = nativeNuxHarnessAgentIdForConfig(config)
-    if (!agentId) continue
-    for (const lane of config.setupLanes) {
-      addNativeNuxAuthOption(options[agentId], lane.credentialType)
-    }
-  }
-
-  return options
-}
-
-const NATIVE_NUX_HARNESS_AUTH_PROVIDERS = [
-  { agentId: 'cursor', authProvider: 'cursor' },
-  { agentId: 'codex', authProvider: 'codex-bridge' },
-  { agentId: 'claude', authProvider: 'claude-code' },
-] as const satisfies ReadonlyArray<{
-  agentId: NativeNuxHarnessAgentId
-  authProvider: 'cursor' | 'codex-bridge' | 'claude-code'
-}>
-
-function nativeNuxHasExplicitHarnessAuth(status: BrowserShellAgentAuthStatus | undefined): boolean {
+function nativeNuxHasUsableHarnessAuth(status: {
+  connected?: boolean
+  credentialType?: BrowserShellAgentCredentialType
+} | null | undefined): boolean {
   return status?.connected === true
-    && (status.credentialType === 'oauth' || status.credentialType === 'api-key')
+    && (
+      status.credentialType === 'oauth'
+      || status.credentialType === 'api-key'
+      || status.credentialType === 'ambient'
+    )
 }
 
-async function nativeNuxAuthenticatedHarnesses(): Promise<NativeNuxHarnessAgentId[]> {
-  try {
-    const statuses = await getAgentAuthStatuses()
-    return NATIVE_NUX_HARNESS_AUTH_PROVIDERS
-      .filter(({ authProvider }) => nativeNuxHasExplicitHarnessAuth(statuses[authProvider]))
-      .map(({ agentId }) => agentId)
-  } catch (error) {
-    console.warn('[browser-shell:nux] failed to resolve authenticated harnesses:', error)
-    return []
-  }
+async function nativeNuxAuthenticatedHarnesses(): Promise<string[]> {
+  const configs = parseAgentHarnessSettingsConfigSources(listAgentHarnessSettingsConfigSources())
+  const authenticated = await Promise.all(configs.map(async (config) => {
+    const runtimeProvider = config.runtimeProvider
+    if (!runtimeProvider) return null
+    try {
+      const statuses = await Promise.all(config.setupLanes
+        .filter((lane) => nativeNuxCanShowCredentialTypeAsAuthOption(lane.credentialType))
+        .map((lane) => getRuntimeManagedAgentSettingsStatus(runtimeProvider, { setupLaneId: lane.id })))
+      return statuses.some(nativeNuxHasUsableHarnessAuth) ? config.id : null
+    } catch (error) {
+      console.warn('[browser-shell:nux] failed to resolve harness authentication:', {
+        harnessId: config.id,
+        error,
+      })
+      return null
+    }
+  }))
+  return authenticated.filter((harnessId): harnessId is string => Boolean(harnessId))
 }
 
 type NativeNuxContentBlockingPrefsPatch = {
@@ -2746,80 +2734,20 @@ function broadcastSettingsPreferencesUpdated(): void {
 }
 
 type NativeNuxHarnessSetup = {
-  nuxProviderId: string
-  provider: 'codex-bridge' | 'claude-code' | 'cursor'
-  harnessId: 'codex' | 'claude-code' | 'cursor'
-  setupLaneId: 'codex-cli' | 'codex-api-key' | 'claude-cli' | 'claude-api-key' | 'cursor-api-key'
-  actionId?: 'codex.login' | 'claude.login'
-  label: string
+  config: AgentHarnessSettingsConfig
+  lane: AgentHarnessSettingsConfig['setupLanes'][number]
+  provider: NonNullable<AgentHarnessSettingsConfig['runtimeProvider']>
 }
 
-function nativeNuxHarnessSetupForProvider(providerId: string): NativeNuxHarnessSetup | null {
-  switch (providerId) {
-    case 'codex-cli':
-      return {
-        nuxProviderId: providerId,
-        provider: 'codex-bridge',
-        harnessId: 'codex',
-        setupLaneId: 'codex-cli',
-        actionId: 'codex.login',
-        label: 'Codex',
-      }
-    case 'codex-api-key':
-      return {
-        nuxProviderId: providerId,
-        provider: 'codex-bridge',
-        harnessId: 'codex',
-        setupLaneId: 'codex-api-key',
-        label: 'Codex',
-      }
-    case 'claude-oauth':
-      return {
-        nuxProviderId: providerId,
-        provider: 'claude-code',
-        harnessId: 'claude-code',
-        setupLaneId: 'claude-cli',
-        actionId: 'claude.login',
-        label: 'Claude Code',
-      }
-    case 'claude-api-key':
-      return {
-        nuxProviderId: providerId,
-        provider: 'claude-code',
-        harnessId: 'claude-code',
-        setupLaneId: 'claude-api-key',
-        label: 'Claude Code',
-      }
-    case 'cursor-api-key':
-      return {
-        nuxProviderId: providerId,
-        provider: 'cursor',
-        harnessId: 'cursor',
-        setupLaneId: 'cursor-api-key',
-        label: 'Cursor',
-      }
-    default:
-      return null
-  }
+function nativeNuxHarnessSetup(harnessId: string, setupLaneId: string): NativeNuxHarnessSetup | null {
+  const config = parseAgentHarnessSettingsConfigSources(listAgentHarnessSettingsConfigSources())
+    .find((candidate) => candidate.id === harnessId)
+  if (!config?.runtimeProvider) return null
+  const lane = config.setupLanes.find((candidate) => candidate.id === setupLaneId)
+  return lane ? { config, lane, provider: config.runtimeProvider } : null
 }
 
-function nativeNuxHarnessAgentIdForProvider(providerId: string): NativeNuxHarnessAgentId | null {
-  const runtimeProvider = nativeNuxHarnessSetupForProvider(providerId)?.provider
-  if (runtimeProvider === 'cursor') return 'cursor'
-  if (runtimeProvider === 'codex-bridge') return 'codex'
-  if (runtimeProvider === 'claude-code') return 'claude'
-  return null
-}
-
-function nativeNuxProviderLabel(providerId: string): string {
-  const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
-  if (harnessSetup) return harnessSetup.label
-  return getPiInferenceProviderDefinition(providerId as PiInferenceProviderId).shortLabel
-}
-
-function nativeNuxDefaultChatModelForProvider(providerId: string): string | null {
-  const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
-  if (!harnessSetup) return null
+function nativeNuxDefaultChatModelForHarness(harnessSetup: NativeNuxHarnessSetup): string | null {
   const catalog = listRuntimeManagedAgentRuntimeCatalogs({
     preferences: getNativeSettingsPreferences(),
   })[harnessSetup.provider]
@@ -2844,8 +2772,8 @@ function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBr
   }, 250)
 }
 
-function finishNativeNuxProviderConnection(providerId: string): void {
-  const defaultChatModel = nativeNuxDefaultChatModelForProvider(providerId)
+function finishNativeNuxHarnessConnection(harnessSetup: NativeNuxHarnessSetup): void {
+  const defaultChatModel = nativeNuxDefaultChatModelForHarness(harnessSetup)
   if (defaultChatModel) {
     setNativeDefaultChatModel(defaultChatModel)
   } else {
@@ -2855,10 +2783,9 @@ function finishNativeNuxProviderConnection(providerId: string): void {
   emitAgentAuthChanged()
 
   const bridge = createMacNativeSettingsBridge()
-  const authenticatedHarness = nativeNuxHarnessAgentIdForProvider(providerId)
   const updated = bridge.updateNuxWindow({
     phase: 'privacy',
-    ...(authenticatedHarness ? { authenticatedHarnesses: [authenticatedHarness] } : {}),
+    authenticatedHarnesses: [harnessSetup.config.id],
     assets: nativeNuxAssets(),
   })
   if (updated) {
@@ -2866,54 +2793,31 @@ function finishNativeNuxProviderConnection(providerId: string): void {
   }
 }
 
-async function showNativeNuxProviderConnectionError(
-  providerId: string,
+function showNativeNuxHarnessConnectionError(
+  harnessSetup: NativeNuxHarnessSetup | null,
   message?: string,
-): Promise<void> {
-  const providerLabel = nativeNuxProviderLabel(providerId)
+): void {
+  const label = harnessSetup?.config.shortLabel ?? harnessSetup?.config.label ?? 'provider'
   const bridge = createMacNativeSettingsBridge()
-  bridge.focusNuxWindow()
-  await dialog.showMessageBox(BrowserWindow.getFocusedWindow() ?? undefined, {
-    type: 'error',
-    message: `Could not connect ${providerLabel}`,
-    detail: message || `Try connecting ${providerLabel} again, or skip this step and add it later in Settings.`,
-    buttons: ['OK'],
-    defaultId: 0,
-    cancelId: 0,
-  })
-  const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
   bridge.updateNuxWindow({
-    phase: 'subscription',
-    agentAuthOptions: nativeNuxAgentAuthOptions(),
-    authenticatedHarnesses,
-    assets: nativeNuxAssets(),
+    harnessConnectionBusy: false,
+    harnessConnectionError: message || `Could not connect ${label}. Try again or configure it later in Settings.`,
   })
+  bridge.focusNuxWindow()
 }
 
 let nativeNuxImportInFlight = false
 let nativeNuxAuthInFlight = false
-let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId | null = null
-let nativeNuxPendingHarnessLogin: {
-  providerId: NativeNuxSubscriptionProvider
-  controller: AbortController
+let nativeNuxPendingHarnessConnection: {
+  harnessId: string
+  setupLaneId: string
+  controller?: AbortController
 } | null = null
 let nativeNuxPendingEmailVerification: {
   pendingAuthenticationToken: string
   email: string
   mode: 'signup' | 'signin'
 } | null = null
-
-async function finishNativeNuxPendingSubscriptionProviderFromAuthChange(): Promise<void> {
-  const providerId = nativeNuxPendingSubscriptionProvider
-  if (!providerId) return
-
-  const statuses = await getAgentAuthStatuses()
-  if (nativeNuxPendingSubscriptionProvider !== providerId) return
-  if (statuses[providerId]?.connected !== true) return
-
-  nativeNuxPendingSubscriptionProvider = null
-  finishNativeNuxProviderConnection(providerId)
-}
 
 async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { type: 'auth-password' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
@@ -3159,142 +3063,81 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
   }
 }
 
-async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { type: 'connect-api-key' }>): Promise<void> {
-  const harnessSetup = nativeNuxHarnessSetupForProvider(action.provider)
-  if (harnessSetup) {
-    try {
-      const result = await submitRuntimeManagedAgentSettings(harnessSetup.provider, {
-        setupLaneId: harnessSetup.setupLaneId,
-        values: { apiKey: action.apiKey },
-      })
-      console.info('[browser-shell:nux] harness API key connected', {
-        nuxProviderId: harnessSetup.nuxProviderId,
-        provider: harnessSetup.provider,
-        harnessId: harnessSetup.harnessId,
-        setupLaneId: harnessSetup.setupLaneId,
-        hasModelCatalog: Boolean(result?.modelCatalog),
-      })
-      setNativeNuxHarnessActiveSetupLane(harnessSetup.harnessId, harnessSetup.setupLaneId)
-      cacheHarnessModelCatalog(result?.modelCatalog)
-      finishNativeNuxProviderConnection(harnessSetup.nuxProviderId)
-    } catch (error) {
-      await showNativeNuxProviderConnectionError(
-        harnessSetup.nuxProviderId,
-        error instanceof Error ? error.message : String(error),
-      )
-    }
+async function handleNativeNuxHarnessConnect(
+  action: Extract<NativeNuxAction, { type: 'connect-harness' }>,
+): Promise<void> {
+  const harnessSetup = nativeNuxHarnessSetup(action.harnessId, action.setupLaneId)
+  if (!harnessSetup || !nativeNuxCanShowCredentialTypeAsAuthOption(harnessSetup.lane.credentialType)) {
+    showNativeNuxHarnessConnectionError(harnessSetup, 'That authentication method is no longer available.')
     return
   }
+
+  nativeNuxPendingHarnessConnection?.controller?.abort()
+  const pendingConnection: NonNullable<typeof nativeNuxPendingHarnessConnection> = {
+    harnessId: action.harnessId,
+    setupLaneId: action.setupLaneId,
+  }
+  nativeNuxPendingHarnessConnection = pendingConnection
 
   try {
-    const authPath = await savePiProviderApiKey(action.provider, action.apiKey)
-    console.info('[browser-shell:nux] API key provider connected', {
-      providerId: action.provider,
-      authPath,
+    let result
+    if (harnessSetup.lane.credentialType === 'api-key') {
+      const apiKey = action.apiKey?.trim()
+      if (!apiKey) throw new Error('Paste an API key to continue.')
+      result = await submitRuntimeManagedAgentSettings(harnessSetup.provider, {
+        setupLaneId: harnessSetup.lane.id,
+        values: { apiKey },
+      })
+    } else {
+      const actionId = harnessSetup.lane.primaryActionId
+      if (!actionId) throw new Error(`${harnessSetup.config.label} does not provide a sign-in action.`)
+      const controller = new AbortController()
+      pendingConnection.controller = controller
+      result = await executeRuntimeManagedAgentSettingsAction(harnessSetup.provider, {
+        setupLaneId: harnessSetup.lane.id,
+        actionId,
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+    }
+
+    if (nativeNuxPendingHarnessConnection !== pendingConnection) return
+    nativeNuxPendingHarnessConnection = null
+    console.info('[browser-shell:nux] harness connected', {
+      provider: harnessSetup.provider,
+      harnessId: harnessSetup.config.id,
+      setupLaneId: harnessSetup.lane.id,
+      credentialType: harnessSetup.lane.credentialType,
+      hasModelCatalog: Boolean(result?.modelCatalog),
     })
-    finishNativeNuxProviderConnection(action.provider)
+    setNativeNuxHarnessActiveSetupLane(harnessSetup.config.id, harnessSetup.lane.id)
+    cacheHarnessModelCatalog(result?.modelCatalog)
+    finishNativeNuxHarnessConnection(harnessSetup)
   } catch (error) {
-    await showNativeNuxProviderConnectionError(
-      action.provider,
+    if (nativeNuxPendingHarnessConnection !== pendingConnection) return
+    nativeNuxPendingHarnessConnection = null
+    if (error instanceof Error && error.name === 'AbortError') return
+    showNativeNuxHarnessConnectionError(
+      harnessSetup,
       error instanceof Error ? error.message : String(error),
     )
   }
 }
 
-function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
-  const harnessSetup = nativeNuxHarnessSetupForProvider(action.provider)
-  if (harnessSetup?.actionId) {
-    nativeNuxPendingHarnessLogin?.controller.abort()
-    const pendingLogin = {
-      providerId: action.provider,
-      controller: new AbortController(),
-    }
-    nativeNuxPendingHarnessLogin = pendingLogin
-    void executeRuntimeManagedAgentSettingsAction(harnessSetup.provider, {
-      setupLaneId: harnessSetup.setupLaneId,
-      actionId: harnessSetup.actionId,
-      signal: pendingLogin.controller.signal,
-    }).then((result) => {
-      if (nativeNuxPendingHarnessLogin !== pendingLogin || pendingLogin.controller.signal.aborted) return
-      nativeNuxPendingHarnessLogin = null
-      console.info('[browser-shell:nux] harness login launched', {
-        nuxProviderId: harnessSetup.nuxProviderId,
-        provider: harnessSetup.provider,
-        harnessId: harnessSetup.harnessId,
-        setupLaneId: harnessSetup.setupLaneId,
-        actionId: harnessSetup.actionId,
-        hasModelCatalog: Boolean(result?.modelCatalog),
-      })
-      setNativeNuxHarnessActiveSetupLane(harnessSetup.harnessId, harnessSetup.setupLaneId)
-      cacheHarnessModelCatalog(result?.modelCatalog)
-      finishNativeNuxProviderConnection(harnessSetup.nuxProviderId)
-    }).catch((error) => {
-      if (nativeNuxPendingHarnessLogin !== pendingLogin || pendingLogin.controller.signal.aborted) return
-      nativeNuxPendingHarnessLogin = null
-      void showNativeNuxProviderConnectionError(
-        harnessSetup.nuxProviderId,
-        error instanceof Error ? error.message : String(error),
-      )
-    })
-    return
-  }
-
-  const bridge = createMacNativeSettingsBridge()
-  const providerId = action.provider as PiInferenceProviderId
-  nativeNuxPendingSubscriptionProvider = providerId
-  void connectNativeSettingsAgent(action.provider, {
-    owner: 'nux',
-    suppressInstructionDialog: true,
-    suppressResultDialog: true,
-    openDeviceCodeInBrowser: false,
-    onDeviceCode: (info) => {
-      const updated = bridge.updateNuxWindow({
-        phase: 'subscription',
-        subscriptionDeviceCode: info.userCode,
-        subscriptionDeviceCodeUrl: info.verificationUri,
-        subscriptionDeviceCodeProvider: providerId,
-        agentAuthOptions: nativeNuxAgentAuthOptions(),
-        assets: nativeNuxAssets(),
-      })
-      if (updated) bridge.focusNuxWindow()
-    },
-  }).then((result) => {
-    if (nativeNuxPendingSubscriptionProvider !== providerId) return
-    if (result.ok) {
-      nativeNuxPendingSubscriptionProvider = null
-      finishNativeNuxProviderConnection(providerId)
-      return
-    }
-    nativeNuxPendingSubscriptionProvider = null
-    if (!result.canceled) {
-      void showNativeNuxProviderConnectionError(providerId, result.message)
-    }
-  }).catch((error) => {
-    if (nativeNuxPendingSubscriptionProvider !== providerId) return
-    nativeNuxPendingSubscriptionProvider = null
-    void showNativeNuxProviderConnectionError(
-      providerId,
-      error instanceof Error ? error.message : String(error),
-    )
-  })
-}
-
-function handleNativeNuxSubscriptionCancel(
-  action: Extract<NativeNuxAction, { type: 'cancel-subscription-connect' }>,
+function handleNativeNuxHarnessCancel(
+  action: Extract<NativeNuxAction, { type: 'cancel-harness-connect' }>,
 ): void {
-  const pendingHarnessLogin = nativeNuxPendingHarnessLogin
-  if (pendingHarnessLogin?.providerId === action.provider) {
-    nativeNuxPendingHarnessLogin = null
-    pendingHarnessLogin.controller.abort()
-    console.info('[browser-shell:nux] canceled harness login', { providerId: action.provider })
-    return
-  }
-
-  const providerId = action.provider as PiInferenceProviderId
-  if (nativeNuxPendingSubscriptionProvider !== providerId) return
-  nativeNuxPendingSubscriptionProvider = null
-  cancelAgentAuth(providerId, 'nux')
-  console.info('[browser-shell:nux] canceled provider login', { providerId })
+  const pendingConnection = nativeNuxPendingHarnessConnection
+  if (
+    pendingConnection?.harnessId !== action.harnessId
+    || pendingConnection.setupLaneId !== action.setupLaneId
+  ) return
+  nativeNuxPendingHarnessConnection = null
+  pendingConnection.controller?.abort()
+  console.info('[browser-shell:nux] canceled harness connection', {
+    harnessId: action.harnessId,
+    setupLaneId: action.setupLaneId,
+  })
 }
 
 function showNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
@@ -3372,7 +3215,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
       bridge.updateNuxWindow({
         phase: 'subscription',
-        agentAuthOptions: nativeNuxAgentAuthOptions(),
+        agentHarnesses: nativeNuxAgentHarnesses(),
         authenticatedHarnesses,
         assets: nativeNuxAssets(),
       })
@@ -3382,18 +3225,24 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     return
   }
 
-  if (action.type === 'connect-subscription') {
-    handleNativeNuxSubscriptionConnect(action)
+  if (action.type === 'connect-harness') {
+    await handleNativeNuxHarnessConnect(action)
     return
   }
 
-  if (action.type === 'cancel-subscription-connect') {
-    handleNativeNuxSubscriptionCancel(action)
+  if (action.type === 'cancel-harness-connect') {
+    handleNativeNuxHarnessCancel(action)
     return
   }
 
-  if (action.type === 'connect-api-key') {
-    await handleNativeNuxApiKeyConnect(action)
+  if (action.type === 'open-harness-docs') {
+    if (!isAllowedNativeNuxExternalUrl(action.url)) {
+      console.warn('[browser-shell:nux] refusing to open non-HTTPS harness docs URL', {
+        url: action.url,
+      })
+      return
+    }
+    await shell.openExternal(action.url)
     return
   }
 
@@ -3436,12 +3285,8 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'close') {
-    nativeNuxPendingHarnessLogin?.controller.abort()
-    nativeNuxPendingHarnessLogin = null
-    if (nativeNuxPendingSubscriptionProvider) {
-      cancelAgentAuth(nativeNuxPendingSubscriptionProvider, 'nux')
-      nativeNuxPendingSubscriptionProvider = null
-    }
+    nativeNuxPendingHarnessConnection?.controller?.abort()
+    nativeNuxPendingHarnessConnection = null
     bridge.closeNuxWindow()
   }
 }
@@ -3452,7 +3297,7 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
     {
       phase: section,
       firstName: 'there',
-      agentAuthOptions: nativeNuxAgentAuthOptions(),
+      agentHarnesses: nativeNuxAgentHarnesses(),
       assets: nativeNuxAssets(),
     },
     {
@@ -3517,7 +3362,7 @@ async function playStartupNativeNux(): Promise<boolean> {
       {
         phase: 'splash',
         firstName: 'there',
-        agentAuthOptions: nativeNuxAgentAuthOptions(),
+        agentHarnesses: nativeNuxAgentHarnesses(),
         assets: nativeNuxAssets(),
       },
       {
@@ -6049,9 +5894,6 @@ app.whenReady().then(async () => {
     scheduleHarnessModelCatalogRefresh()
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
-    })
-    void finishNativeNuxPendingSubscriptionProviderFromAuthChange().catch((error) => {
-      console.warn('[browser-shell:nux] failed to finish pending provider connection:', error)
     })
   })
   onAgentHarnessRegistryChanged(() => {

@@ -284,6 +284,7 @@ test('runtime extension registry exposes runtime catalogs and derives model cata
 test('Codex harness settings config exposes CLI and API-key setup lanes', () => {
   const configs = parseAgentHarnessSettingsConfigSources(BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS)
   const codex = configs.find((config) => config.id === 'codex')
+  const claude = configs.find((config) => config.id === 'claude-code')
 
   assert.equal(codex?.runtimeProvider, CODEX_BRIDGE_PROVIDER_ID)
   assert.equal(codex?.label, 'Codex')
@@ -314,8 +315,12 @@ test('Codex harness settings config exposes CLI and API-key setup lanes', () => 
   }])
   assert.equal(codex?.advancedSetup?.file, 'config.toml')
   assert.equal(codex?.advancedSetup?.actionId, 'codex.openActiveConfig')
-  assert.equal(codex?.advancedSetup?.actionLabel, 'Open active config.toml')
+  assert.equal(codex?.advancedSetup?.actionLabel, 'Open config.toml')
   assert.equal(codex?.advancedSetup?.label, 'Active Codex config')
+  assert.match(codex?.advancedSetup?.description ?? '', /CLI authentication.*config\.toml.*override/)
+  assert.equal(codex?.advancedSetup?.docsUrl, 'https://developers.openai.com/codex/config-reference')
+  assert.match(claude?.advancedSetup?.description ?? '', /CLI authentication.*settings\.json.*override/)
+  assert.equal(claude?.advancedSetup?.docsUrl, 'https://code.claude.com/docs/en/settings')
   assert.ok(codex?.settings.includes('Existing Codex CLI setup'))
   assert.ok(codex?.settings.includes('Radius-managed API key'))
   assert.ok(codex?.capabilities.includes('Browser tools'))
@@ -339,6 +344,7 @@ advancedSetupLabel = "Acme config"
 advancedSetupFile = "config.json"
 advancedSetupActionId = "acme.openConfig"
 advancedSetupActionLabel = "Open config"
+advancedSetupDocsUrl = "https://docs.acme.test/config"
 models = []
 settings = []
 capabilities = []
@@ -368,6 +374,7 @@ inputSaveButtonLabel = "Save legacy"
 
   assert.equal(config.advancedSetup?.actionId, 'acme.openConfig')
   assert.equal(config.advancedSetup?.actionLabel, 'Open config')
+  assert.equal(config.advancedSetup?.docsUrl, 'https://docs.acme.test/config')
   assert.deepEqual(config.setupLanes[0]?.fields, [
     {
       id: 'apiKey',

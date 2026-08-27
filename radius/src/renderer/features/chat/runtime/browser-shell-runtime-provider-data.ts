@@ -38,6 +38,7 @@ import {
 } from '@shared/codex/codex-bridge-runtime'
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import {
+  claudeCodeCanonicalModelIdFromRuntimeModel,
   CLAUDE_CODE_PROVIDER_ID,
 } from '@shared/claude-code/claude-code-runtime'
 import { createClaudeCodeModelCatalog } from '@shared/claude-code/claude-code-model-catalog'
@@ -222,6 +223,27 @@ function modelCatalogForRuntimeModel(
   return provider ? modelCatalogForProvider(provider) : undefined
 }
 
+function selectableModelOptionForProvider(
+  provider: BrowserShellRuntimeProvider,
+  model?: string | null,
+): AgentHarnessRuntimeProviderRuntimeCatalog['models'][number] | undefined {
+  const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
+  const catalog = modelCatalogForProvider(provider)
+  if (!catalog || !normalizedModel) return undefined
+
+  const exact = catalog.models.find((option) => (
+    option.id === normalizedModel && isSelectableRuntimeModel(option)
+  ))
+  if (exact) return exact
+
+  if (provider !== CLAUDE_CODE_PROVIDER_ID) return undefined
+  const canonicalModelId = claudeCodeCanonicalModelIdFromRuntimeModel(normalizedModel)
+  if (!canonicalModelId) return undefined
+  return catalog.models.find((option) => (
+    option.canonicalModelId === canonicalModelId && isSelectableRuntimeModel(option)
+  ))
+}
+
 function unavailableHarnessRuntimeModel(model?: string | null): boolean {
   if (!model || isPiCodexRuntimeModel(model)) return false
   const provider = providerForRuntimeModel(model)
@@ -232,7 +254,7 @@ function modelOptionForRuntimeModel(model: string | null | undefined): RuntimePr
   const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
   const catalog = modelCatalogForRuntimeModel(normalizedModel)
   if (!catalog || !normalizedModel) return undefined
-  return catalog.models.find((option) => option.id === normalizedModel && isSelectableRuntimeModel(option))
+  return selectableModelOptionForProvider(catalog.provider, normalizedModel)
 }
 
 function modelsFromCatalog(provider: BrowserShellRuntimeProvider): RuntimeProviderModel[] | null {
@@ -277,11 +299,7 @@ export function isRuntimeModelForProvider(
   model?: string | null,
 ): boolean {
   if (provider === PI_RUNTIME_PROVIDER_ID) return isPiCodexRuntimeModel(model)
-  const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
-  const catalog = modelCatalogForProvider(provider)
-  return Boolean(normalizedModel && catalog?.models.some((option) => (
-    option.id === normalizedModel && isSelectableRuntimeModel(option)
-  )))
+  return Boolean(selectableModelOptionForProvider(provider, model))
 }
 
 export function runtimeModelForProvider(
@@ -293,9 +311,7 @@ export function runtimeModelForProvider(
     return runtimeModelForDefaultPiInferenceProvider(model, defaultInferenceProvider)
   }
   const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
-  const candidate = normalizedModel && isRuntimeModelForProvider(provider, normalizedModel)
-    ? normalizedModel
-    : undefined
+  const candidate = selectableModelOptionForProvider(provider, normalizedModel)?.id
   return candidate ?? modelCatalogForProvider(provider)?.defaultModel ?? normalizedModel ?? defaultModelForProvider(provider)
 }
 
@@ -385,7 +401,11 @@ export function enabledProviderForModel(model?: string | null): BrowserShellRunt
     .find((entry) => entry.models.some((option) => (
       option.id === normalizedModel && !option.disabled && isSelectableRuntimeModel(option)
     )))
-  return catalog?.provider ?? null
+  if (catalog) return catalog.provider
+  const provider = providerForRuntimeModel(normalizedModel)
+  return provider && selectableModelOptionForProvider(provider, normalizedModel)
+    ? provider
+    : null
 }
 
 export function modelsForPiInferenceProvider(provider: PiInferenceProviderId): RuntimeProviderModel[] {

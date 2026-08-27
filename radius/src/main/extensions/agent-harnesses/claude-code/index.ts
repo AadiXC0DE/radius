@@ -157,7 +157,8 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     )
   },
   saveApiKey: async (apiKey) => {
-    if (!apiKey.trim()) throw new Error('Paste an API key to continue.')
+    const { validateUserClaudeCodeApiKey } = await import('../../../lib/claude-code/user-config.ts')
+    await validateUserClaudeCodeApiKey(apiKey)
   },
   clearApiKey: async (setupLaneId) => {
     const {

@@ -37,7 +37,7 @@ test('Codex API key auth state reads native auth.json without exposing the key',
     configPath: join(codexHome, 'config.toml'),
     providerId: 'openai',
     providerLabel: 'openai',
-    apiKeyEnvVar: 'OPENAI_API_KEY',
+    apiKeyEnvVar: 'CODEX_API_KEY',
     authMode: null,
     hasApiKey: false,
     hasOpenAiApiKey: false,
@@ -49,7 +49,7 @@ test('Codex API key auth state reads native auth.json without exposing the key',
     configPath: join(codexHome, 'config.toml'),
     providerId: 'openai',
     providerLabel: 'openai',
-    apiKeyEnvVar: 'OPENAI_API_KEY',
+    apiKeyEnvVar: 'CODEX_API_KEY',
     authMode: 'encrypted',
     hasApiKey: true,
     hasOpenAiApiKey: true,
@@ -160,6 +160,25 @@ test('Codex app-server env injects the encrypted active-provider API key', async
   assert.equal(env.CODEX_WORKING_DIR, '/tmp/project')
   assert.equal(env.AZURE_OPENAI_API_KEY, 'saved-azure-key')
   assert.equal(env.CODEX_ACCESS_TOKEN, undefined)
+})
+
+test('Codex app-server env uses CODEX_API_KEY for the built-in OpenAI provider', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-codex-user-config-openai-key-'))
+  const codexHome = join(root, 'api-key')
+  const env = await resolveCodexAppServerEnv({
+    cwd: '/tmp/project',
+    homeMode: 'radius-api-key',
+    secretValues: { apiKey: 'saved-openai-key' },
+    env: {
+      BROWSER_SHELL_RADIUS_CODEX_HOME: root,
+      OPENAI_API_KEY: 'ambient-openai-key',
+      CODEX_API_KEY: 'ambient-codex-key',
+    },
+  })
+
+  assert.equal(env.CODEX_HOME, codexHome)
+  assert.equal(env.CODEX_API_KEY, 'saved-openai-key')
+  assert.equal(env.OPENAI_API_KEY, undefined)
 })
 
 test('isolated ChatGPT home ignores a conflicting global Azure Codex config', async () => {

@@ -30,6 +30,19 @@ export interface ClaudeCodeUserConfigStatus {
   authPath: string
 }
 
+type ClaudeCodeApiKeyValidationClient = {
+  models: {
+    list(
+      params?: { limit?: number },
+      options?: { timeout?: number; maxRetries?: number },
+    ): PromiseLike<unknown>
+  }
+}
+
+export type ClaudeCodeApiKeyValidationDependencies = {
+  createClient?: (apiKey: string) => ClaudeCodeApiKeyValidationClient
+}
+
 const CLAUDE_SETTINGS_TEMPLATE = `${JSON.stringify(
   {
     $schema: 'https://json.schemastore.org/claude-code-settings.json',
@@ -161,6 +174,30 @@ export async function clearUserClaudeCodeLegacyApiKey(
     await unlink(getUserClaudeCodeRadiusAuthPath(env))
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+  }
+}
+
+export async function validateUserClaudeCodeApiKey(
+  apiKey: string,
+  dependencies: ClaudeCodeApiKeyValidationDependencies = {},
+): Promise<void> {
+  const trimmedApiKey = apiKey.trim()
+  if (!trimmedApiKey) {
+    throw new Error('Paste an Anthropic API key to continue.')
+  }
+
+  const client = dependencies.createClient?.(trimmedApiKey)
+    ?? new (await import('@anthropic-ai/sdk')).default({ apiKey: trimmedApiKey })
+  try {
+    await client.models.list({ limit: 1 }, { timeout: 10_000, maxRetries: 0 })
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error
+      ? (error as { status?: unknown }).status
+      : undefined
+    if (status === 401) {
+      throw new Error('Anthropic rejected this API key. Check the key and try again.')
+    }
+    throw new Error('Could not verify the Anthropic API key. Check your connection and account access, then try again.')
   }
 }
 
