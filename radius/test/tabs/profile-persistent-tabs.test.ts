@@ -21,7 +21,8 @@ test('Radius opts normal browser windows into Electron profile-persistent tabs',
 test('normal windows configure the persistent restore partition without an initial snapshot', () => {
   const options = buildBrowserWindowOptions(
     undefined,
-    '/tmp/radius-preload.js',
+    '/tmp/radius-host-preload.js',
+    '/tmp/radius-content-preload.js',
     true,
     'top-of-window',
     [],
@@ -35,6 +36,7 @@ test('normal windows configure the persistent restore partition without an initi
     allowChromeHistory: true,
     allowChromeSettings: true,
     allowChromeWebUI: true,
+    preloadPath: '/tmp/radius-content-preload.js',
     webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
     maxTabs: 1,
     partition: 'persist:radius-content',
@@ -43,7 +45,8 @@ test('normal windows configure the persistent restore partition without an initi
 
   const popupOptions = buildBrowserWindowOptions(
     undefined,
-    '/tmp/radius-preload.js',
+    '/tmp/radius-host-preload.js',
+    '/tmp/radius-content-preload.js',
     true,
     'top-of-window',
     [],
@@ -58,6 +61,7 @@ test('normal windows configure the persistent restore partition without an initi
     allowChromeHistory: true,
     allowChromeSettings: true,
     allowChromeWebUI: true,
+    preloadPath: '/tmp/radius-content-preload.js',
     webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
     maxTabs: 1,
     partition: 'persist:radius-content',

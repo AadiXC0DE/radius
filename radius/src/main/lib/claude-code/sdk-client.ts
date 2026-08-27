@@ -1,5 +1,6 @@
 import {
   query,
+  type ModelInfo,
   type Options,
   type PermissionMode,
   type Query,
@@ -8,6 +9,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk'
 
 import { resolveBundledClaudeCodePath } from './binary.ts'
+import { redactHarnessLogText } from '@main/lib/agent-runtime/harness-debug-log.ts'
 
 export interface ClaudeCodeUserInputImage {
   mimeType: string
@@ -125,7 +127,7 @@ export class ClaudeCodeSdkClient {
             debug: true,
             stderr: (data: string) => {
               const line = data.trimEnd()
-              if (line) console.warn('[claude-code:cli]', line)
+              if (line) console.warn('[claude-code:cli]', redactHarnessLogText(line))
             },
           }
         : {}),
@@ -181,6 +183,14 @@ export class ClaudeCodeSdkClient {
     await this.query?.applyFlagSettings(settings as never)
   }
 
+  /** Models resolved by the active Claude CLI provider and settings. */
+  async supportedModels(): Promise<ModelInfo[]> {
+    this.start()
+    const activeQuery = this.query
+    if (!activeQuery) throw new Error('Claude Code query did not start.')
+    return await activeQuery.supportedModels()
+  }
+
   /** True once close() ended the input stream (the pump is draining or done). */
   isClosed(): boolean {
     return this.closed
@@ -190,5 +200,6 @@ export class ClaudeCodeSdkClient {
     if (this.closed) return
     this.closed = true
     this.input.end()
+    this.query?.close()
   }
 }

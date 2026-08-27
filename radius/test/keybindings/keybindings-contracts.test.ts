@@ -273,6 +273,7 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   assert.equal(isShortcutRemappable(getShortcut('tabs.new')!), true)
   assert.equal(isShortcutRemappable(getShortcut('nav.stop')!), false)
   assert.equal(getDefaultConflictPolicy(getShortcut('tabs.new')!), 'radius-first')
+  assert.equal(getDefaultConflictPolicy(getShortcut('page.find')!), 'website-first')
   assert.equal(getDefaultConflictPolicy(getShortcut('page.find-next')!), 'website-first')
   assert.equal(getDefaultConflictPolicy(getShortcut('page.find-prev')!), 'website-first')
 })
@@ -352,4 +353,32 @@ test('terminal toggle keeps command-j as a small macOS alias', async () => {
   assert.match(shortcutSource, /TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command\+J'/)
   assert.match(shortcutSource, /process\.platform === 'darwin'/)
   assert.match(shortcutSource, /dispatchShortcut\('terminal\.toggle'\)/)
+})
+
+test('website shortcut fallback listens on both ContentView IPC surfaces', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const contentViewportSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/contentview/components/content-viewport.tsx'),
+    'utf8',
+  )
+
+  assert.match(contentViewportSource, /element\.addEventListener\('ipc-message', handleIpcMessage\)/)
+  assert.match(contentViewportSource, /webContents\.addEventListener\?\.\('ipc-message', handleIpcMessage\)/)
+  assert.match(contentViewportSource, /webContents\.removeEventListener\?\.\('ipc-message', handleIpcMessage\)/)
+})
+
+test('Radius internal pages participate in website shortcut fallback', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const preloadSource = readFileSync(
+    resolve(repoRoot, 'src/preload/contentview-keybindings.ts'),
+    'utf8',
+  )
+
+  assert.doesNotMatch(preloadSource, /location\.protocol === 'radius:'/)
+  assert.match(preloadSource, /location\.protocol === 'chrome:'/)
+  assert.match(preloadSource, /location\.protocol === 'devtools:'/)
 })

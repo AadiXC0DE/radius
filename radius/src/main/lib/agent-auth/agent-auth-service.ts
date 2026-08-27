@@ -22,7 +22,11 @@ import {
   loginToPiOAuthProvider,
 } from '@main/lib/pi/pi-auth'
 import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
-import { listRuntimeManagedAgentExtensions } from '@main/lib/agent-runtime/extensions/service.ts'
+import {
+  getRuntimeManagedAgentAuthStatus,
+  listRuntimeManagedAgentExtensions,
+} from '@main/lib/agent-runtime/extensions/service.ts'
+import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 
 type AgentAuthResult = {
   ok: boolean
@@ -161,11 +165,16 @@ export async function getAgentAuthStatuses(
   }
 
   if (options.includeRuntimeManagedExtensions !== false) {
+    const activeSetupLanes = getNativeSettingsPreferences().agentHarnessActiveSetupLanes
     for (const extension of listRuntimeManagedAgentExtensions()) {
       const statusController = extension.settings?.status ?? extension.auth?.status
       if (!statusController) continue
       try {
-        const authStatus = await statusController()
+        const setupLaneId = activeSetupLanes[extension.id]
+        const authStatus = await getRuntimeManagedAgentAuthStatus(extension.provider, {
+          ...(setupLaneId ? { setupLaneId } : {}),
+        })
+        if (!authStatus) continue
         statuses[extension.provider] = {
           connected: authStatus.connected,
           source: authStatus.connected ? extension.provider : 'none',

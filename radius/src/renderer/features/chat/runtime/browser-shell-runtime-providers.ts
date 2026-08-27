@@ -37,6 +37,7 @@ import {
 
 export {
   applyRuntimeProviderModelsFromSettingsPreferences,
+  applyRuntimeProviderPresentationSeed,
   capabilitiesForRuntimeProvider,
   defaultModelForPiInferenceProvider,
   defaultModelForProvider,
@@ -99,7 +100,7 @@ export function runtimeProviderEntry(provider: BrowserShellRuntimeProvider): Run
     label: catalog.label,
     shortLabel: catalog.shortLabel,
     defaultModel: catalog.defaultModel,
-    models: catalog.models.map((model) => ({
+    models: modelsForProvider(provider).map((model) => ({
       ...model,
       provider,
       icon,

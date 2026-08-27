@@ -1,6 +1,6 @@
 import { app, BrowserWindow } from 'electron'
 
-export type NativeBrowserSurfaceKind = 'omnibar' | 'tab-switcher'
+export type NativeBrowserSurfaceKind = 'find-in-page' | 'omnibar' | 'tab-switcher'
 
 export type NativeBrowserSurfaceCloseReason =
   | 'completed'

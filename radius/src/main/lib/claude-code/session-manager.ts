@@ -20,7 +20,7 @@ import type {
 } from '@shared/agent-runtime/agent-host-contracts'
 import type { PermissionMode, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import {
-  CLAUDE_CODE_DEFAULT_MODEL_ID,
+  CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID,
   claudeCodeSdkModelFromRuntimeModel,
 } from '@shared/claude-code/claude-code-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
@@ -58,6 +58,11 @@ import {
 } from './dynamic-tools.ts'
 import { ensureClaudeCodeExecutable } from './binary.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
+import {
+  debugHarnessRuntime,
+  redactHarnessLogText,
+  warnHarnessRuntime,
+} from '@main/lib/agent-runtime/harness-debug-log.ts'
 
 interface StartTurnOptions {
   requestId: string
@@ -65,6 +70,8 @@ interface StartTurnOptions {
   cwd: string
   request: BrowserShellChatStartRequest
   runId?: string
+  environment?: Record<string, string>
+  secretValues?: Record<string, string>
   sink: RuntimeAgentTurnSink
   browserHarnessControlLease?: RadiusAgentHostBrowserHarnessControlLease
 }
@@ -123,7 +130,13 @@ interface ClaudeCodeSession {
   currentTurn: AttachedTurn | null
   pendingTurns: AttachedTurn[]
   /** Last-applied runtime knobs, diffed before live setModel/applyFlagSettings. */
-  applied: { sdkModel: string; permissionMode: PermissionMode; fastMode: boolean; effort: string | undefined }
+  applied: {
+    modelId: string
+    sdkModel?: string
+    permissionMode: PermissionMode
+    fastMode: boolean
+    effort: string | undefined
+  }
   /** Mutable per-turn browser context read by MCP tool executors at call time. */
   harnessContext: { current: RadiusAgentHostBrowserHarnessContext; planMode: boolean }
   /** Template request for agent-initiated turns (background-task follow-ups). */
@@ -554,7 +567,11 @@ export class ClaudeCodeSessionManager {
       try {
         listener(snapshot)
       } catch (error) {
-        console.warn('[claude-code] background task listener failed:', error)
+        warnHarnessRuntime('claude-code:background-task-listener-failed', {
+          failureStage: 'background-task-listener',
+          conversationId,
+          error,
+        })
       }
     }
   }
@@ -568,7 +585,37 @@ export class ClaudeCodeSessionManager {
     const runId = opts.runId ?? `claude-run-${randomUUID()}`
 
     const resolveNativeConfig = this.hooks.resolveNativeConfig ?? resolveClaudeCodeNativeConfigForRequest
-    const nativeConfig = await resolveNativeConfig(request, { cwd })
+    let nativeConfig: Awaited<ReturnType<typeof resolveClaudeCodeNativeConfigForRequest>>
+    try {
+      nativeConfig = await resolveNativeConfig(request, {
+        cwd,
+        environment: opts.environment,
+        secretValues: opts.secretValues,
+      })
+    } catch (error) {
+      warnHarnessRuntime('claude-code:turn-start-failed', {
+        failureStage: 'native-config',
+        requestId,
+        conversationId: request.conversationId,
+        error,
+      })
+      const message = redactHarnessLogText(error instanceof Error ? error.message : String(error))
+      sink.authFallback(message)
+      sink.end({ ok: false, reason: 'error', message })
+      return
+    }
+    debugHarnessRuntime('claude-code:native-config-resolved', {
+      requestId,
+      conversationId: request.conversationId,
+      setupLane: nativeConfig.configMode,
+      credentialSource: nativeConfig.credentialSource,
+      nativeHome: nativeConfig.homePath,
+      configPath: nativeConfig.settingsPath,
+      providerId: nativeConfig.providerLabel,
+      endpointHost: nativeConfig.endpointHost ?? null,
+      model: request.context.runtime.model,
+      environment: Object.fromEntries(Object.keys(opts.environment ?? {}).map((name) => [name, true])),
+    })
     if (!nativeConfig.connected) {
       const message = 'Claude Code is not connected. Run claude login or add an Anthropic API key in Settings > Agents.'
       sink.authFallback(message)
@@ -576,8 +623,10 @@ export class ClaudeCodeSessionManager {
       return
     }
 
-    const modelId = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model)
-      ?? `claude-${CLAUDE_CODE_DEFAULT_MODEL_ID}`
+    const sdkModel = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model)
+    const modelId = sdkModel
+      ?? request.context.runtime.model
+      ?? CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID
     const planMode = request.context.runtime.chatMode === 'plan'
     const runtimePermissionMode = request.context.runtime.permissionMode ?? 'default'
     const autoApprove = runtimePermissionMode === 'auto-approve' || runtimePermissionMode === 'bypass'
@@ -605,6 +654,7 @@ export class ClaudeCodeSessionManager {
     let session: ClaudeCodeSession
     let restarted = false
     let restartReason: string | undefined
+    const hadLiveSession = this.sessions.has(request.conversationId)
     try {
       const ensured = await this.ensureSession({
         conversationId: request.conversationId,
@@ -612,6 +662,7 @@ export class ClaudeCodeSessionManager {
         env: nativeConfig.env,
         options: configuration.options,
         modelId,
+        sdkModel,
         planMode,
         sdkPermissionMode,
         request,
@@ -619,7 +670,20 @@ export class ClaudeCodeSessionManager {
       session = ensured.session
       restarted = ensured.restarted
       restartReason = ensured.restartReason
+      if (hadLiveSession) {
+        debugHarnessRuntime('claude-code:session-ready', {
+          requestId,
+          conversationId: request.conversationId,
+          sessionState: restarted ? 'restart' : 'reuse',
+        })
+      }
     } catch (error) {
+      warnHarnessRuntime('claude-code:turn-start-failed', {
+        failureStage: 'session-create-or-resume',
+        requestId,
+        conversationId: request.conversationId,
+        error,
+      })
       const message = error instanceof Error ? error.message : String(error)
       if (/ENOENT|not found/i.test(message)) {
         sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Radius.')
@@ -758,7 +822,12 @@ export class ClaudeCodeSessionManager {
     if (!entry) return 'unreachable'
     if (entry.status !== 'running') return entry.status
     void session.client.stopTask(taskId).catch((error) => {
-      console.warn(`[claude-code] stopTask(${taskId}) failed:`, error)
+      warnHarnessRuntime('claude-code:background-task-stop-failed', {
+        failureStage: 'stop-task',
+        conversationId,
+        taskId,
+        error,
+      })
     })
     const settleMs = this.hooks.stopSettleTimeoutMs ?? STOP_SETTLE_TIMEOUT_MS
     const deadline = Date.now() + settleMs
@@ -798,7 +867,11 @@ export class ClaudeCodeSessionManager {
     this.clearAbortWatchdog(session)
     const running = this.runningTaskCount(session)
     if (running > 0) {
-      console.warn(`[claude-code] stopping session for ${conversationId} (${reason}) with ${running} background task(s) still running`)
+      warnHarnessRuntime('claude-code:session-stop-with-background-tasks', {
+        conversationId,
+        reason,
+        runningTaskCount: running,
+      })
     }
     const turn = session.currentTurn
     if (turn) {
@@ -862,14 +935,14 @@ export class ClaudeCodeSessionManager {
   ): 'cwd' | 'roots' | 'permissions' | 'env' {
     const [oldCwd, oldRoots, oldBypassCapability, oldEnv] = oldFingerprint.split('\0')
     const [newCwd, newRoots, newBypassCapability, newEnv] = newFingerprint.split('\0')
-    console.log('[claude-code] session fingerprint changed', JSON.stringify({
+    debugHarnessRuntime('claude-code:session-fingerprint-changed', {
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
       permissionsChanged: oldBypassCapability !== newBypassCapability,
       envChanged: oldEnv !== newEnv,
       oldCwd,
       newCwd,
-    }))
+    })
     if (oldCwd !== newCwd) return 'cwd'
     if (oldRoots !== newRoots) return 'roots'
     if (oldBypassCapability !== newBypassCapability) return 'permissions'
@@ -912,6 +985,7 @@ export class ClaudeCodeSessionManager {
     env: NodeJS.ProcessEnv | undefined
     options: import('@anthropic-ai/claude-agent-sdk').Options
     modelId: string
+    sdkModel?: string
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
@@ -952,6 +1026,7 @@ export class ClaudeCodeSessionManager {
     env: NodeJS.ProcessEnv | undefined
     options: import('@anthropic-ai/claude-agent-sdk').Options
     modelId: string
+    sdkModel?: string
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
@@ -959,10 +1034,16 @@ export class ClaudeCodeSessionManager {
     const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
     const effort = typeof args.options.effort === 'string' ? args.options.effort : undefined
     try {
-      if (session.applied.sdkModel !== args.modelId) {
-        await session.client.setModel(args.modelId)
-        session.applied.sdkModel = args.modelId
+      if (session.applied.sdkModel !== args.sdkModel) {
+        if (!args.sdkModel) {
+          await this.stopSession(args.conversationId, 'native-model-settings-selected')
+          const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
+          return await this.createSession(args, fingerprint)
+        }
+        await session.client.setModel(args.sdkModel)
+        session.applied.sdkModel = args.sdkModel
       }
+      session.applied.modelId = args.modelId
       if (session.applied.permissionMode !== args.sdkPermissionMode) {
         await session.client.setPermissionMode(args.sdkPermissionMode)
         session.applied.permissionMode = args.sdkPermissionMode
@@ -977,7 +1058,11 @@ export class ClaudeCodeSessionManager {
       }
       return session
     } catch (error) {
-      console.warn('[claude-code] live knob update failed; restarting session', error)
+      warnHarnessRuntime('claude-code:live-settings-update-failed', {
+        failureStage: 'live-settings-update',
+        conversationId: args.conversationId,
+        error,
+      })
       await this.stopSession(args.conversationId, 'knob-update-failed')
       const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
       return await this.createSession(args, fingerprint)
@@ -990,11 +1075,16 @@ export class ClaudeCodeSessionManager {
     env: NodeJS.ProcessEnv | undefined
     options: import('@anthropic-ai/claude-agent-sdk').Options
     modelId: string
+    sdkModel?: string
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
   }, fingerprint: string): Promise<ClaudeCodeSession> {
     const existingSessionId = this.store().getClaudeSessionId(args.conversationId)
+    debugHarnessRuntime('claude-code:session-create', {
+      conversationId: args.conversationId,
+      sessionState: existingSessionId ? 'resume' : 'create',
+    })
 
     const harnessContext = {
       current: toBrowserHarnessContext(args.request),
@@ -1052,7 +1142,7 @@ export class ClaudeCodeSessionManager {
       executablePath,
       sdkOptions: {
         ...args.options,
-        model: args.modelId,
+        ...(args.sdkModel ? { model: args.sdkModel } : {}),
         permissionMode: args.sdkPermissionMode,
         // Emit fine-grained stream_event messages so assistant text and reasoning
         // render token-by-token instead of one completed block at a time.
@@ -1073,7 +1163,8 @@ export class ClaudeCodeSessionManager {
       currentTurn: null,
       pendingTurns: [],
       applied: {
-        sdkModel: args.modelId,
+        modelId: args.modelId,
+        ...(args.sdkModel ? { sdkModel: args.sdkModel } : {}),
         permissionMode: args.sdkPermissionMode,
         fastMode,
         effort: typeof args.options.effort === 'string' ? args.options.effort : undefined,
@@ -1160,7 +1251,9 @@ export class ClaudeCodeSessionManager {
       emitCanonicalEvents(turn.sink, session.normalizer.endBackgroundHold(), turn.modelId)
     }
     try {
-      turn.sink.end(payload)
+      turn.sink.end(payload.message
+        ? { ...payload, message: redactHarnessLogText(payload.message) }
+        : payload)
     } finally {
       turn.resolve()
     }
@@ -1172,10 +1265,11 @@ export class ClaudeCodeSessionManager {
       for await (const message of session.client.start()) {
         if (debugPump) {
           const record = message as { type?: string; subtype?: string; parent_tool_use_id?: string | null }
-          console.warn(
-            `[claude-code:pump] ${new Date().toISOString()} ${record.type ?? '?'}`
-            + `${record.subtype ? `/${record.subtype}` : ''}${record.parent_tool_use_id ? ' (subagent)' : ''}`,
-          )
+          debugHarnessRuntime('claude-code:pump-frame-received', {
+            type: record.type,
+            subtype: record.subtype,
+            isSubagent: Boolean(record.parent_tool_use_id),
+          })
           // System frames carry the interesting lifecycle fields (task_type,
           // hook_name, status patches); dump those for diagnosis. Free-text
           // content (hook stdout/stderr, informational text, task summaries)
@@ -1183,7 +1277,7 @@ export class ClaudeCodeSessionManager {
           // command output must not leak into shared logs.
           if (record.type === 'system' || record.type === 'tool_progress') {
             try {
-              console.warn(`[claude-code:pump:frame] ${JSON.stringify(redactDebugFrame(message)).slice(0, 2000)}`)
+              debugHarnessRuntime('claude-code:pump-frame-detail', redactDebugFrame(message))
             } catch {
               // Non-serializable frames only lose the debug dump.
             }
@@ -1213,7 +1307,12 @@ export class ClaudeCodeSessionManager {
         }
         const running = this.runningTaskCount(session)
         if (running > 0) {
-          console.warn(`[claude-code] session for ${session.conversationId} died with ${running} background task(s) running:`, messageText)
+          warnHarnessRuntime('claude-code:session-failed-with-background-tasks', {
+            failureStage: 'session-pump',
+            conversationId: session.conversationId,
+            runningTaskCount: running,
+            error: messageText,
+          })
         }
       }
     } finally {
@@ -1325,7 +1424,7 @@ export class ClaudeCodeSessionManager {
       if (this.hooks.startAgentTurn) {
         handle = await this.hooks.startAgentTurn({
           conversationId: session.conversationId,
-          modelId: session.applied.sdkModel,
+          modelId: session.applied.modelId,
           baseRequest: session.lastStartRequest,
           reason: 'task-notification',
         })
@@ -1336,22 +1435,29 @@ export class ClaudeCodeSessionManager {
         handle = chatTurnService.startAgentInitiatedTurn({
           conversationId: session.conversationId,
           source: 'claude-code',
-          modelId: session.applied.sdkModel,
+          modelId: session.applied.modelId,
           baseRequest: session.lastStartRequest,
           reason: 'task-notification',
         })
       }
     } catch (error) {
-      console.warn('[claude-code] failed to start agent-initiated turn:', error)
+      warnHarnessRuntime('claude-code:agent-turn-start-failed', {
+        failureStage: 'agent-turn-start',
+        conversationId: session.conversationId,
+        error,
+      })
     }
     if (!handle) {
-      console.warn(`[claude-code] dropping background follow-up for ${session.conversationId}: no agent-initiated turn available`)
+      warnHarnessRuntime('claude-code:background-follow-up-dropped', {
+        failureStage: 'agent-turn-unavailable',
+        conversationId: session.conversationId,
+      })
       return
     }
     const turn: AttachedTurn = {
       requestId: handle.requestId,
       runId: handle.runId,
-      modelId: session.applied.sdkModel,
+      modelId: session.applied.modelId,
       sink: handle.sink,
       autoApprove: false,
       permissionMode: session.lastStartRequest.context.runtime.permissionMode ?? 'default',

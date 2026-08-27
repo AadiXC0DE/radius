@@ -90,13 +90,17 @@ function handle(message) {
     authLabel: 'API key',
     canClear: true,
   })
-  else if (message.method === 'settings/submit') response(message.id, {
-    modelCatalog: {
-      ...catalog,
-      defaultModel: 'submitted-model',
-      models: [{ id: 'submitted-model', label: 'Submitted Model' }],
-    },
-  })
+  else if (message.method === 'settings/submit') {
+    if (message.params.values.apiKey !== undefined) errorResponse(message.id, 'secret leaked into settings values')
+    else if (message.params.secretValues?.apiKey !== 'secret') errorResponse(message.id, 'ephemeral secret missing')
+    else response(message.id, {
+      modelCatalog: {
+        ...catalog,
+        defaultModel: 'submitted-model',
+        models: [{ id: 'submitted-model', label: 'Submitted Model' }],
+      },
+    })
+  }
   else if (message.method === 'settings/clear') response(message.id, { ok: true })
   else if (message.method === 'settings/execute') {
     if (Object.prototype.hasOwnProperty.call(message.params, 'signal')) {
@@ -123,6 +127,10 @@ function handle(message) {
   })
   else if (message.method === 'turn/start') {
     ${crash ? "process.exit(42)" : ""}
+    if (message.params.secretValues?.apiKey !== 'turn-secret') {
+      errorResponse(message.id, 'ephemeral turn secret missing')
+      return
+    }
     response(message.id, { ok: true })
     send({ jsonrpc: '2.0', method: 'events/canonical', params: { requestId: message.params.requestId, modelId: 'fake-model', events: [{ kind: 'system.notice', payload: { message: 'hello' } }] } })
     send({ jsonrpc: '2.0', method: 'conversation/title', params: { requestId: message.params.requestId, title: 'Fake process title', source: 'harness-generated', replacePolicy: 'if-generic' } })
@@ -162,6 +170,7 @@ function minimalStartParams() {
         messages: [],
       },
     },
+    secretValues: { apiKey: 'turn-secret' },
   } as never
 }
 
@@ -177,7 +186,8 @@ test('external harness process lists models and streams turn notifications', asy
   assert.equal(status?.providerLabel, 'Fake Process')
   const submitResult = await manager.submitSettings({
     setupLaneId: 'fake-api-key',
-    values: { apiKey: 'secret' },
+    values: {},
+    secretValues: { apiKey: 'secret' },
   })
   assert.equal(submitResult?.modelCatalog?.defaultModel, 'submitted-model')
   await manager.clearSettings({ setupLaneId: 'fake-api-key' })

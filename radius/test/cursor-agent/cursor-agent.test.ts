@@ -115,6 +115,7 @@ test('cursor agent harness manifest and settings parse from source and generated
   assert.equal(settingsConfig.setupLanes.length, 1)
   assert.deepEqual(settingsConfig.setupLanes[0], {
     id: 'cursor-api-key',
+    credentialSource: 'cursor-api-key',
     label: 'API key',
     logo: 'cursor',
     description: 'Save a Cursor API key for Cursor Agent',
@@ -282,28 +283,18 @@ test('cursor plan responses keep continuation semantics inside the harness exten
   assert.match(revision.continuation.kind === 'next-turn' ? revision.continuation.message : '', /Handle rollback\./)
 })
 
-test('cursor user config keeps the Radius auth file authoritative over ambient keys', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'radius-cursor-auth-file-'))
-  const authFile = join(root, 'cursor-agent-auth.json')
-
-  try {
-    await writeFile(authFile, JSON.stringify({ apiKey: 'file-cursor-key' }))
-    assert.deepEqual(await resolveCursorApiKey({
-      RADIUS_CURSOR_AGENT_AUTH_FILE: authFile,
-    }), {
-      apiKey: 'file-cursor-key',
-      credentialSource: 'auth-file',
-    })
-    assert.deepEqual(await resolveCursorApiKey({
-      CURSOR_API_KEY: 'env-cursor-key',
-      RADIUS_CURSOR_AGENT_AUTH_FILE: authFile,
-    }), {
-      apiKey: 'file-cursor-key',
-      credentialSource: 'auth-file',
-    })
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+test('cursor user config prefers encrypted Radius keys over ambient keys', async () => {
+  assert.deepEqual(await resolveCursorApiKey(
+    { apiKey: 'encrypted-cursor-key' },
+    { CURSOR_API_KEY: 'env-cursor-key' },
+  ), {
+    apiKey: 'encrypted-cursor-key',
+    credentialSource: 'secure-store',
+  })
+  assert.deepEqual(await resolveCursorApiKey({}, { CURSOR_API_KEY: 'env-cursor-key' }), {
+    apiKey: 'env-cursor-key',
+    credentialSource: 'environment',
+  })
 })
 
 test('cursor model catalog uses fallback models and accepts cached settings catalog', async () => {

@@ -12,6 +12,7 @@ import {
   PI_CODEX_DEFAULT_SPEED,
 } from '@shared/pi/codex-runtime-settings'
 import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
+import { normalizeCodexBridgeRuntimeModelAlias } from '@shared/codex/codex-bridge-runtime'
 import {
   DEFAULT_AGENT_RUNTIME_PROVIDER,
   clampRuntimeIntelligenceLevelForRuntimeModel,
@@ -168,10 +169,14 @@ export function resolveBrowserShellRuntimeSelection({
 } = {}): BrowserShellRuntimeSelection {
   const runtimePatch = patch ?? {}
   const provider = normalizeBrowserShellRuntimeProvider(runtimePatch.provider)
-  const model = runtimeModelForProvider(provider, runtimePatch.model, PI_DEFAULT_INFERENCE_PROVIDER_ID)
+  const pinnedCredentialSource = runtimePatch.credentialSource?.trim()
+  const requestedModel = normalizeCodexBridgeRuntimeModelAlias(runtimePatch.model)
+  const model = pinnedCredentialSource && requestedModel && providerForRuntimeModel(requestedModel) === provider
+    ? requestedModel
+    : runtimeModelForProvider(provider, runtimePatch.model, PI_DEFAULT_INFERENCE_PROVIDER_ID)
   const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
     ? undefined
-    : credentialSourceForRuntimeModel(provider, model) ?? runtimePatch.credentialSource
+    : pinnedCredentialSource ?? credentialSourceForRuntimeModel(provider, model)
 
   return {
     provider,

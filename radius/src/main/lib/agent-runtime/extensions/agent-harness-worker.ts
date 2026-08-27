@@ -27,6 +27,7 @@ import type {
   AgentHarnessProcessTurnSteerParams,
 } from '@shared/agent-runtime/agent-harness-process-protocol'
 import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
+import { redactHarnessLogText, redactHarnessLogValue } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type { RuntimeManagedAgentExtension } from './types.ts'
 import { createCodexRuntimeExtension } from '@main/extensions/agent-harnesses/codex/index.ts'
 import { createCursorRuntimeExtension } from '@main/extensions/agent-harnesses/cursor/index.ts'
@@ -85,8 +86,8 @@ function sendError(id: string | number, message: string, code = -32000, data?: u
     id,
     error: {
       code,
-      message,
-      ...(data === undefined ? {} : { data }),
+      message: redactHarnessLogText(message),
+      ...(data === undefined ? {} : { data: redactHarnessLogValue(data) }),
     },
   })
 }
@@ -100,7 +101,7 @@ function logHarnessTitleDebug(stage: string, detail: Record<string, unknown> = {
     tag: 'browser-shell:chat-title-debug',
     stage,
     atMs: Date.now(),
-    ...detail,
+    ...redactHarnessLogValue(detail) as Record<string, unknown>,
   })}\n`)
 }
 
@@ -140,6 +141,9 @@ async function handleInitialize(
 async function handleModelsList(
   params: AgentHarnessProcessRequestParamsByMethod['models/list'],
 ): Promise<AgentHarnessProcessModelsListResult> {
+  if (params?.refresh && extension.models?.fetch) {
+    return await extension.models.fetch(params)
+  }
   return extension.models?.list(params ?? {}) ?? null
 }
 
@@ -216,6 +220,7 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
       cwd: params.cwd,
       request: params.request,
       runId: params.runId,
+      secretValues: params.secretValues,
       browserHarnessControlLease: params.browserHarnessControlLease,
       browserHarnessRpc: params.browserHarnessRpc,
       sink: {
@@ -265,7 +270,7 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
             method: 'auth/fallback',
             params: {
               requestId: params.requestId,
-              message,
+              message: redactHarnessLogText(message),
             },
           })
         },
@@ -275,13 +280,14 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
             method: 'turn/end',
             params: {
               requestId: params.requestId,
-              payload,
+              payload: redactHarnessLogValue(payload) as typeof payload,
             },
           })
         },
       },
     })
   }).catch((error) => {
+    const message = redactHarnessLogText(error instanceof Error ? error.message : String(error))
     notify({
       jsonrpc: '2.0',
       method: 'turn/end',
@@ -290,7 +296,7 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
         payload: {
           ok: false,
           reason: 'error',
-          message: error instanceof Error ? error.message : String(error),
+          message,
         },
       },
     })

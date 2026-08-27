@@ -21,7 +21,7 @@ test('buildWindowOptions supports hidden prewarmed tear-out windows', () => {
     y: 240,
     width: 1400,
     height: 900,
-  }, '/tmp/preload.js', false)
+  }, '/tmp/preload.js', '/tmp/content-preload.js', false)
 
   assert.equal(options.show, false)
   assert.equal(options.paintWhenInitiallyHidden, true)
@@ -32,7 +32,12 @@ test('buildWindowOptions supports hidden prewarmed tear-out windows', () => {
 })
 
 test('buildWindowOptions still defaults to visible windows', () => {
-  const options = buildBrowserWindowOptions(undefined, '/tmp/preload.js', true)
+  const options = buildBrowserWindowOptions(
+    undefined,
+    '/tmp/preload.js',
+    '/tmp/content-preload.js',
+    true,
+  )
 
   assert.equal(options.show, true)
   assert.equal(options.paintWhenInitiallyHidden, true)
@@ -68,6 +73,7 @@ test('buildWindowOptions resolves Radius Core aliases before native session rest
   const options = buildBrowserWindowOptions(
     undefined,
     '/tmp/preload.js',
+    '/tmp/content-preload.js',
     true,
     'top-of-window',
     [],
@@ -78,6 +84,7 @@ test('buildWindowOptions resolves Radius Core aliases before native session rest
       allowChromeHistory?: boolean
       allowChromeWebUI?: boolean
       partition?: string
+      preloadPath?: string
     }
   }
 
@@ -107,6 +114,8 @@ test('buildWindowOptions resolves Radius Core aliases before native session rest
   )
   assert.equal(options.browserTabSessionOptions?.allowChromeHistory, true)
   assert.equal(options.browserTabSessionOptions?.allowChromeWebUI, true)
+  assert.equal(options.webPreferences?.preload, '/tmp/preload.js')
+  assert.equal(options.browserTabSessionOptions?.preloadPath, '/tmp/content-preload.js')
 })
 
 test('buildWindowOptions separates host shell partition from browser content partition', () => {
@@ -120,6 +129,7 @@ test('buildWindowOptions separates host shell partition from browser content par
   const options = buildBrowserWindowOptions(
     undefined,
     '/tmp/preload.js',
+    '/tmp/content-preload.js',
     true,
     'top-of-window',
     [],
@@ -130,11 +140,13 @@ test('buildWindowOptions separates host shell partition from browser content par
   ) as ReturnType<typeof buildBrowserWindowOptions> & {
     browserTabSessionOptions?: {
       partition?: string
+      preloadPath?: string
     }
   }
 
   assert.equal(options.webPreferences?.partition, 'persist:browser-shell-host-default')
   assert.equal(options.browserTabSessionOptions?.partition, 'persist:profile-default')
+  assert.equal(options.browserTabSessionOptions?.preloadPath, '/tmp/content-preload.js')
 })
 
 test('traffic lights stay visible while fullscreen and restore requested state afterward', () => {

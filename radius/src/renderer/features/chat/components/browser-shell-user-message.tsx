@@ -52,6 +52,7 @@ function toAttachedImageLike(attachment: BrowserShellImageAttachment): AttachedI
     id: attachment.id,
     ...(attachment.file ? { file: attachment.file } : {}),
     ...(attachment.previewUrl ? { previewUrl: attachment.previewUrl } : {}),
+    ...(attachment.mediaUrl ? { mediaUrl: attachment.mediaUrl } : {}),
     originalName: attachment.metadata.originalName,
     attachmentKind: attachment.metadata.attachmentKind,
     status: attachment.status,

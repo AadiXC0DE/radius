@@ -15,12 +15,12 @@ async function readSource(relativePath: string): Promise<string> {
   return readFile(join(repoRoot, relativePath), 'utf8')
 }
 
-test('settings exposes one shared permission default from every configurable provider row', async () => {
+test('settings does not expose the shared permission default on agent rows', async () => {
   const source = await readSource('src/main/features/settings/settings-snapshot-builder.ts')
 
-  assert.match(source, /buildNativePermissionsControl\(options\.permissions\)/)
-  assert.match(source, /type: 'set-default-agent-permissions'/)
-  assert.doesNotMatch(source, /options\.agentPermissions\?\.\[config\.runtimeProvider\]/)
+  assert.doesNotMatch(source, /buildNativePermissionsControl/)
+  assert.doesNotMatch(source, /permissionsControl/)
+  assert.doesNotMatch(source, /type: 'set-default-agent-permissions'/)
 })
 
 test('new tab keeps one permission override while switching providers', async () => {

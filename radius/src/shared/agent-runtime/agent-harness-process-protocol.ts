@@ -72,6 +72,7 @@ export type AgentHarnessProcessTurnStartParams = {
   secrets?: {
     env?: Record<string, string | undefined>
   }
+  secretValues?: Record<string, string>
 }
 
 export type AgentHarnessProcessTurnSteerParams = {
@@ -91,11 +92,13 @@ export type AgentHarnessProcessPermissionRespondResult = { handled: boolean }
 
 export type AgentHarnessProcessSettingsStatusParams = {
   setupLaneId?: string
+  secretValues?: Record<string, string>
 }
 
 export type AgentHarnessProcessSettingsSubmitParams = {
   setupLaneId: string
   values: Record<string, string | number | boolean | null>
+  secretValues?: Record<string, string>
 }
 
 export type AgentHarnessProcessSettingsClearParams = {
@@ -116,6 +119,10 @@ export type AgentHarnessProcessSettingsCancelResult = {
   canceled: boolean
 }
 
+export type AgentHarnessProcessModelsListParams = AgentHarnessModelCatalogListInput & {
+  refresh?: boolean
+}
+
 export type AgentHarnessProcessRequestMethod =
   | 'initialize'
   | 'models/list'
@@ -133,7 +140,7 @@ export type AgentHarnessProcessRequestMethod =
 
 export type AgentHarnessProcessRequestParamsByMethod = {
   initialize: AgentHarnessProcessInitializeParams
-  'models/list': AgentHarnessModelCatalogListInput | undefined
+  'models/list': AgentHarnessProcessModelsListParams | undefined
   'settings/status': AgentHarnessProcessSettingsStatusParams | undefined
   'settings/submit': AgentHarnessProcessSettingsSubmitParams
   'settings/clear': AgentHarnessProcessSettingsClearParams

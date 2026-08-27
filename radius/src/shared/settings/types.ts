@@ -133,6 +133,7 @@ export type NativeSettingsChatSetupLaneSnapshot = {
 export type NativeSettingsChatAdvancedSetupSnapshot = {
   label: string
   description?: string
+  docsUrl?: string
   buttonLabel: string
   actionPayload: NativeSettingsAction
 }

@@ -4,6 +4,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+import { CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID } from '../../src/shared/claude-code/claude-code-runtime.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeAgentTurnSink,
@@ -247,6 +248,37 @@ test('second turn reuses the live client and applies knob changes', async () => 
   assert.deepEqual(clients[0].permissionModeChanges, ['plan'])
 
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('switching to the Claude CLI model restarts without Radius model or tuning overrides', async () => {
+  const { manager, clients, clientOptions } = managerWithFakes()
+
+  const first = recordingSink()
+  const firstTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-native-model' }), first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  const second = recordingSink()
+  const secondRequest = startRequest({
+    conversationId: 'conv-native-model',
+    text: 'use native settings',
+    model: CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID,
+  })
+  const secondTurn = manager.startTurn(turnOpts(secondRequest, second.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+
+  assert.equal(clients[0].closed, true)
+  const sdkOptions = clientOptions[1].sdkOptions as Record<string, unknown>
+  assert.equal('model' in sdkOptions, false)
+  assert.equal('effort' in sdkOptions, false)
+  assert.equal('thinking' in sdkOptions, false)
+  assert.equal('settings' in sdkOptions, false)
+  assert.equal('fallbackModel' in sdkOptions, false)
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
   await secondTurn
   await manager.closeAll()
 })

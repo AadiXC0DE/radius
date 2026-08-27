@@ -171,6 +171,7 @@ import {
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
   capabilitiesForRuntimeProvider,
+  applyRuntimeProviderPresentationSeed,
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
@@ -180,6 +181,7 @@ import {
   modelsForRuntimeModel,
   useRuntimeProviderCatalogsVersion,
   providerForRuntimeModel,
+  runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
@@ -282,6 +284,7 @@ const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const BOOTSTRAP_PRESENTATION_SEED = (
   window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed }
 ).__radiusNewtabPresentationSeed ?? null
+applyRuntimeProviderPresentationSeed(BOOTSTRAP_PRESENTATION_SEED)
 
 function getPresentationSeedStorage(): Storage | null {
   try {
@@ -3106,7 +3109,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const modelsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
-      value: runtime.model,
+      value: runtimeModelForProvider(runtime.provider, runtime.model),
       defaultModel: newtabGlobalSnapshot.defaultRuntimeSelection.model,
       options: gatedModelOptions,
       groups: gatedModelGroups,
@@ -3123,6 +3126,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       handleModelChange,
       newtabGlobalSnapshot.defaultRuntimeSelection.model,
       runtime.model,
+      runtime.provider,
       runtimeIdentityReady,
     ],
   )

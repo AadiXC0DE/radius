@@ -22,12 +22,15 @@ import '@renderer/shared/styles/browser-shell.css'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import {
   cacheNewtabPresentationSeed,
+  clearStagedNewtabPresentationSeed,
   readCachedNewtabPresentationSeed,
   readStagedNewtabPresentationSeed,
   readNewtabPresentationSeedFromUrl,
+  selectNewtabPresentationSeed,
   stripNewtabPresentationSeedFromUrl,
   type NewtabPresentationSeed,
 } from '@shared/internal-pages/newtab-presentation-seed'
+import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/theme'
 
 import { mountChatBootShell } from './boot-shell'
 import { dismissPrelaunchBootShell, isPrelaunchBootShellDismissed } from './prelaunch-composer'
@@ -88,14 +91,22 @@ const stagedPresentationSeed = readStagedNewtabPresentationSeed(
   presentationSeedStorage,
   { profileId: urlPresentationSeed?.profile.id },
 )
-const presentationSeed = stagedPresentationSeed
-  ?? urlPresentationSeed
-  ?? readCachedNewtabPresentationSeed(presentationSeedStorage)
+const cachedPresentationSeed = readCachedNewtabPresentationSeed(presentationSeedStorage)
+const selectedPresentationSeed = selectNewtabPresentationSeed({
+  urlSeed: urlPresentationSeed,
+  stagedSeed: stagedPresentationSeed,
+  cachedSeed: cachedPresentationSeed,
+})
+const presentationSeed = selectedPresentationSeed.seed
+if (stagedPresentationSeed && selectedPresentationSeed.source === 'url') {
+  clearStagedNewtabPresentationSeed(presentationSeedStorage, stagedPresentationSeed.generation)
+}
 if (presentationSeed) {
   cacheNewtabPresentationSeed(presentationSeedStorage, presentationSeed)
 }
 ;(window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed })
   .__radiusNewtabPresentationSeed = presentationSeed ?? undefined
+applyInternalPagePrivateState(presentationSeed?.profile.offTheRecord === true)
 
 if (urlPresentationSeed) {
   const cleanUrl = stripNewtabPresentationSeedFromUrl(window.location.href)

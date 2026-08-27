@@ -40,3 +40,19 @@ test('content tabs expose the Chromium Prompt API', () => {
     'restored Radius browser tabs should enable the Prompt API Blink runtime feature',
   )
 })
+
+test('restored content tabs retain the Radius shortcut preload', () => {
+  const windowOptionsSource = readSource('src/main/windows/browser-window-options.ts')
+  const createWindowSource = readSource('src/main/windows/create-browser-window.ts')
+
+  assert.match(
+    windowOptionsSource,
+    /browserTabSessionOptions[\s\S]*preloadPath:\s*contentPreloadPath/,
+    'restored Radius browser tabs should use the dedicated content preload',
+  )
+  assert.match(
+    createWindowSource,
+    /buildBrowserWindowOptions\([\s\S]*contentview-keybindings\.js/,
+    'window creation should pass the shortcut preload into native tab restore',
+  )
+})

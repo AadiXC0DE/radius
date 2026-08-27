@@ -13,6 +13,11 @@ import {
   isShellCodeLanguage,
 } from '../assistantMarkdownComponents'
 
+vi.mock('../../agent-items/FileTreeView', () => ({
+  FileTreeView: ({ content }: { content: string }) => <pre>{content}</pre>,
+  isFileTreeContent: () => false,
+}))
+
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
 
@@ -64,6 +69,70 @@ describe('assistant markdown shell blocks', () => {
     expect(rendered).toContain('$ cd radius &amp;&amp; pnpm build')
     expect(rendered).toContain('$ cd radius &amp;&amp; pnpm test')
     expect(rendered).not.toContain('data-language')
+  })
+
+  it.each([
+    {
+      name: 'shell',
+      language: 'bash',
+      code: '$ pnpm test\n> node -v\n',
+      buttonLabel: 'Copy shell commands',
+      expectedCopy: 'pnpm test\nnode -v',
+    },
+    {
+      name: 'generic',
+      language: 'js',
+      code: 'console.log("copied")\n',
+      buttonLabel: 'Copy code',
+      expectedCopy: 'console.log("copied")\n',
+    },
+  ])('copies $name fenced blocks through the Radius clipboard bridge', async ({
+    language,
+    code,
+    buttonLabel,
+    expectedCopy,
+  }) => {
+    const writeClipboardText = vi.fn().mockResolvedValue(true)
+    const navigatorWriteText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window, 'browserShell', {
+      configurable: true,
+      value: { writeClipboardText },
+    })
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: navigatorWriteText },
+    })
+
+    const components = createAssistantMarkdownComponents()
+    const Pre = components.pre
+    const container = document.createElement('div')
+    const root = createRoot(container)
+
+    await act(async () => {
+      root.render(
+        <>
+          {Pre?.({
+            children: <code className={`language-${language}`}>{code}</code>,
+          })}
+        </>,
+      )
+    })
+
+    const copyButton = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${buttonLabel}"]`,
+    )
+    expect(copyButton).not.toBeNull()
+    await act(async () => {
+      copyButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(writeClipboardText).toHaveBeenCalledOnce()
+    expect(writeClipboardText).toHaveBeenCalledWith(expectedCopy)
+    expect(navigatorWriteText).not.toHaveBeenCalled()
+
+    await act(async () => root.unmount())
+    Reflect.deleteProperty(window, 'browserShell')
+    Reflect.deleteProperty(navigator, 'clipboard')
   })
 
   it('renders generic code fences with the shell-style block frame', () => {

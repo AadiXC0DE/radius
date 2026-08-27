@@ -87,6 +87,7 @@ test('a tab creation seed outranks a stale synchronous settings snapshot until t
       modelLabel: 'GPT-5.4',
       intelligenceLabel: 'High',
       intelligenceBars: 3,
+      intelligenceTotalBars: 4,
       showIntelligence: true,
     },
   })
@@ -135,7 +136,9 @@ test('optimistic permission defaults immediately advance the next-tab seed and r
     'cursor': { connected: false },
   } as never)
   assert.equal(connectedProviderSeed.runtime.selection.provider, 'codex-bridge')
-  assert.equal(connectedProviderSeed.runtime.selection.model, 'codex-bridge/gpt-5.5')
+  assert.equal(connectedProviderSeed.runtime.selection.model, 'codex-bridge/gpt-5.6-sol')
+  assert.equal(connectedProviderSeed.runtime.intelligenceBars, 3)
+  assert.equal(connectedProviderSeed.runtime.intelligenceTotalBars, 6)
   assert.notEqual(connectedProviderSeed.generation, before.generation)
   const firstMutation = settingsPreferencesStore.optimisticallySetDefaultChatPermissions('full')
   const afterFirstPick = settingsPreferencesStore.getSnapshot()
@@ -192,6 +195,7 @@ test('optimistic effort defaults immediately advance the next-tab seed and rejec
         modelLabel: selection.model,
         intelligenceLabel: selection.intelligenceLevel,
         intelligenceBars: 3,
+        intelligenceTotalBars: 4,
         showIntelligence: true,
       },
     })
@@ -230,4 +234,62 @@ test('optimistic effort defaults immediately advance the next-tab seed and rejec
     'rolling back an effort write preserves a newer permission mutation',
   )
   settingsPreferencesStore.rollbackDefaultChatPermissions(newerPermissionMutation)
+})
+
+test('the presentation seed supplies the discovered model label before the host catalog arrives', async () => {
+  const {
+    applyRuntimeProviderModelsFromSettingsPreferences,
+    applyRuntimeProviderPresentationSeed,
+    modelsForRuntimeModel,
+    runtimeModelGroupsForModel,
+  } = await import(
+    '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts'
+  )
+  const { createNewtabPresentationSeed } = await import(
+    '../../src/shared/internal-pages/newtab-presentation-seed.ts'
+  )
+
+  applyRuntimeProviderModelsFromSettingsPreferences({})
+  const modelId = 'codex-bridge/gpt-5.6-sol'
+  assert.equal(
+    modelsForRuntimeModel(modelId).find((model) => model.id === modelId)?.label,
+    'GPT-5.6 Sol',
+  )
+
+  applyRuntimeProviderPresentationSeed(createNewtabPresentationSeed({
+    profile: {
+      id: 'profile:azure-label',
+      colorId: 'blue',
+      colorHex: '#0a84ff',
+      offTheRecord: false,
+    },
+    runtime: {
+      selection: {
+        provider: 'codex-bridge',
+        model: modelId,
+        credentialSource: 'codex-config',
+        intelligenceLevel: 'medium',
+        speed: 'standard',
+        agentExecutionMode: 'project',
+        permissionMode: 'bypass',
+        chatMode: 'agent',
+      },
+      modelLabel: 'GPT-5.6-Sol (Azure)',
+      intelligenceLabel: 'Medium',
+      intelligenceBars: 2,
+      intelligenceTotalBars: 4,
+      showIntelligence: true,
+    },
+  }))
+
+  assert.equal(
+    modelsForRuntimeModel(modelId).find((model) => model.id === modelId)?.label,
+    'GPT-5.6 Sol (Azure)',
+  )
+  assert.equal(
+    runtimeModelGroupsForModel(modelId, 'codex-bridge')
+      .find((group) => group.provider === 'codex-bridge')
+      ?.options.find((model) => model.id === modelId)?.label,
+    'GPT-5.6 Sol (Azure)',
+  )
 })

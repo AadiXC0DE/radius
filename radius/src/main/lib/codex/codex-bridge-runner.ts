@@ -23,7 +23,10 @@ import type {
   RadiusAgentHostBrowserHarnessRpcConfig,
   RadiusAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
-import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
+import {
+  codexModelFromRuntimeModel,
+  codexUsesNativeConfigurationDefaults,
+} from '@shared/codex/codex-bridge-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
 import {
   buildAttachedFilesPromptBlock,
@@ -64,6 +67,11 @@ import {
   type CodexBridgeResolvedNativeConfig,
 } from './native-config.ts'
 import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
+import {
+  debugHarnessRuntime,
+  redactHarnessLogText,
+  warnHarnessRuntime,
+} from '@main/lib/agent-runtime/harness-debug-log.ts'
 
 export interface CodexBridgeChatSink {
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
@@ -78,6 +86,8 @@ interface RunOptions {
   cwd: string
   request: BrowserShellChatStartRequest
   runId?: string
+  environment?: Record<string, string>
+  secretValues?: Record<string, string>
   sink: CodexBridgeChatSink
   browserHarnessControlLease?: RadiusAgentHostBrowserHarnessControlLease
   browserHarnessRpc?: RadiusAgentHostBrowserHarnessRpcConfig
@@ -116,7 +126,7 @@ const CODEX_THREAD_TITLE_READ_TIMEOUT_MS = 1_000
 const activeRuns = new Map<string, ActiveCodexRun>()
 
 function logCodexTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
-  console.warn('[browser-shell:chat-title-debug]', stage, {
+  debugHarnessRuntime(`codex:title:${stage}`, {
     atMs: Date.now(),
     ...detail,
   })
@@ -231,7 +241,10 @@ async function emitCodexThreadTitleFromRead(
       threadId,
       message: error instanceof Error ? error.message : String(error),
     })
-    console.warn('[codex-bridge] failed to read Codex thread title:', error instanceof Error ? error.message : String(error))
+    warnHarnessRuntime('codex:thread-title-read-failed', {
+      failureStage: 'thread-read',
+      error,
+    })
   }
 }
 
@@ -677,7 +690,12 @@ async function ensureCodexThread(args: {
   dynamicTools: unknown[]
   nativeConfig?: CodexBridgeResolvedNativeConfig
   extraWorkspaceRoots?: readonly string[]
-}): Promise<{ threadId: string; modelId: string; thread?: CodexThreadResponse['thread'] }> {
+}): Promise<{
+  threadId: string
+  modelId: string
+  sessionState: 'create' | 'resume'
+  thread?: CodexThreadResponse['thread']
+}> {
   const store = getCodexBridgeThreadStore()
   const settings = createCodexRuntimeConfiguration({
     request: args.request,
@@ -695,6 +713,7 @@ async function ensureCodexThread(args: {
       return {
         threadId: threadIdFromResponse(response) ?? existingThreadId,
         thread: response.thread,
+        sessionState: 'resume',
         modelId: response.model
           ?? codexModelFromRuntimeModel(
             args.request.context.runtime.model,
@@ -703,7 +722,11 @@ async function ensureCodexThread(args: {
           ?? 'codex',
       }
     } catch (error) {
-      console.warn('[codex-bridge] failed to resume Codex thread; starting a new one:', error instanceof Error ? error.message : String(error))
+      warnHarnessRuntime('codex:thread-resume-failed', {
+        failureStage: 'thread-resume',
+        conversationId: args.request.conversationId,
+        error,
+      })
     }
   }
 
@@ -717,6 +740,7 @@ async function ensureCodexThread(args: {
   return {
     threadId,
     thread: response.thread,
+    sessionState: 'create',
     modelId: response.model
       ?? codexModelFromRuntimeModel(
         args.request.context.runtime.model,
@@ -731,13 +755,36 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const runId = opts.runId ?? `codex-run-${randomUUID()}`
   let nativeConfig: CodexBridgeResolvedNativeConfig
   try {
-    nativeConfig = await resolveCodexBridgeNativeConfigForRequest(request, { cwd })
+    nativeConfig = await resolveCodexBridgeNativeConfigForRequest(request, {
+      cwd,
+      environment: opts.environment,
+      secretValues: opts.secretValues,
+    })
   } catch (error) {
+    warnHarnessRuntime('codex:turn-start-failed', {
+      failureStage: 'native-config',
+      requestId,
+      conversationId: request.conversationId,
+      error,
+    })
     const message = error instanceof Error ? error.message : String(error)
     sink.authFallback(message)
     sink.end({ ok: false, reason: 'error', message })
     return
   }
+  debugHarnessRuntime('codex:native-config-resolved', {
+    requestId,
+    conversationId: request.conversationId,
+    setupLane: nativeConfig.configMode,
+    credentialSource: nativeConfig.credentialSource,
+    nativeHome: nativeConfig.homePath,
+    configPath: nativeConfig.configPath,
+    providerId: nativeConfig.providerId,
+    endpointHost: nativeConfig.endpointHost ?? null,
+    configuredModel: codexUsesNativeConfigurationDefaults(request.context.runtime.model),
+    model: request.context.runtime.model,
+    environment: Object.fromEntries(Object.keys(opts.environment ?? {}).map((name) => [name, true])),
+  })
   const client = new CodexAppServerClient({ cwd, env: nativeConfig.env })
   const active: ActiveCodexRun = {
     requestId,
@@ -763,7 +810,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const finish = (payload: BrowserShellChatEndPayload): void => {
     if (turnFinished) return
     turnFinished = true
-    sink.end(payload)
+    sink.end(payload.message
+      ? { ...payload, message: redactHarnessLogText(payload.message) }
+      : payload)
   }
 
   const done = new Promise<void>((resolve) => {
@@ -885,6 +934,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     await client.initialize()
     const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig)
     if (!prepared.ok) {
+      warnHarnessRuntime('codex:turn-start-failed', {
+        failureStage: 'native-config-prepare',
+        requestId,
+        conversationId: request.conversationId,
+        message: prepared.message,
+      })
       sink.authFallback(prepared.message)
       finish({
         ok: false,
@@ -914,6 +969,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     active.threadId = thread.threadId
     modelId = thread.modelId
+    debugHarnessRuntime('codex:session-ready', {
+      requestId,
+      conversationId: request.conversationId,
+      threadId: thread.threadId,
+      sessionState: thread.sessionState,
+    })
     logCodexTitleDebug('codex:thread-ensured-title-metadata', {
       requestId,
       conversationId: request.conversationId,
@@ -949,6 +1010,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       finish({ ok: true })
     }
   } catch (error) {
+    warnHarnessRuntime('codex:turn-failed', {
+      failureStage: 'app-server-turn',
+      requestId,
+      conversationId: request.conversationId,
+      error,
+    })
     if (!active.aborted) {
       const message = error instanceof Error ? error.message : String(error)
       if (/ENOENT|not found/i.test(message)) {
@@ -1009,7 +1076,11 @@ export async function steerCodexBridgeRun(
     })
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    console.warn('[codex-bridge] failed to steer Codex turn:', detail)
+    warnHarnessRuntime('codex:turn-steer-failed', {
+      failureStage: 'turn-steer',
+      requestId,
+      detail,
+    })
     throw new Error(`Codex app-server rejected the steer: ${detail}`)
   }
 }

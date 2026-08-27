@@ -8,20 +8,23 @@ import {
   Copy,
   FileText,
   Globe2,
+  LetterText as TextInitial,
   Maximize2,
   MousePointer2,
   Pencil,
   SquareTerminal,
+  Video,
 } from 'lucide-react'
 
 import { Button, cn } from '@inspector/ui'
 
-import { ImagePreviewCard } from '../components/ImagePreviewCard'
+import { AttachmentCard } from '../components/AttachmentCard'
+import { AttachmentMediaThumbnail, ImagePreviewCard } from '../components/ImagePreviewCard'
 import { ImagePreviewModal } from '../components/ImagePreviewModal'
 import { FileAttachmentCard } from '../components/FileAttachmentCard'
 import { ModelSelector } from '../composer/ModelSelector'
 import { PageReferenceCard } from '../components/PageReferenceCard'
-import { QuoteReferenceCard } from '../components/QuoteReferenceCard'
+import { middleTruncateText, QuoteReferenceCard } from '../components/QuoteReferenceCard'
 import { ProviderSelector } from '../composer/ProviderSelector'
 import { TipTapEditor } from '../composer/TipTapEditor'
 import { copyTextToClipboard } from '../helpers/copyTextToClipboard'
@@ -37,12 +40,16 @@ const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX =
 
 const defaultResolveAttachmentUrl = (attachment: ExistingAttachmentEntry): string =>
   attachment.dataUrl ?? attachment.absolutePath ?? ''
+const EMPTY_PAGE_REFERENCES: NonNullable<UserMessageProps['pageReferences']> = []
+const EMPTY_QUOTE_ATTACHMENTS: NonNullable<UserMessageProps['quoteAttachments']> = []
 
 type SentAttachmentPreviewItem = {
-  kind: 'image' | 'file' | 'page'
+  kind: 'image' | 'video' | 'file' | 'page' | 'quote'
   id: string
   src?: string
+  mediaSrc?: string
   title: string
+  titleAttribute?: string
   subtitle: string
 }
 
@@ -78,6 +85,11 @@ function isImageAttachmentLike(attachment: { attachmentKind?: string; mimeType?:
   return !attachment.attachmentKind
 }
 
+function isVideoAttachmentLike(attachment: { attachmentKind?: string; mimeType?: string }): boolean {
+  if (attachment.attachmentKind === 'video') return true
+  return attachment.mimeType?.startsWith('video/') === true
+}
+
 function SentAttachmentCard({
   item,
   className,
@@ -87,94 +99,61 @@ function SentAttachmentCard({
 }) {
   const [isModalOpen, setIsModalOpen] = React.useState(false)
   const isImage = item.kind === 'image'
-  const thumbnail = isImage && item.src
+  const isVideo = item.kind === 'video'
+  const isMedia = isImage || isVideo
+  const canPreview = isImage ? Boolean(item.src) : isVideo && Boolean(item.mediaSrc)
+  const thumbnail = isMedia && item.src
     ? (
-      <span
-        className="h-full w-full bg-cover bg-center"
-        aria-hidden="true"
-        style={{ backgroundImage: `url("${item.src}")` }}
+      <AttachmentMediaThumbnail
+        src={item.src}
+        alt=""
+        mediaKind={isVideo ? 'video' : 'image'}
       />
     )
-    : item.src
-      ? (
-        <span
-          className="h-5 w-5 rounded-[4px] bg-cover bg-center"
-          aria-hidden="true"
-          style={{ backgroundImage: `url("${item.src}")` }}
-        />
-      )
-      : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true" />
-  const content = (
-    <>
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
-        {thumbnail}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span
-          className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100"
-          title={item.title}
-        >
-          {item.title}
-        </span>
-        <span
-          className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400"
-          title={item.subtitle}
-        >
-          {item.subtitle}
-        </span>
-      </span>
-    </>
-  )
-
-  if (item.kind === 'file') {
-    return (
-      <FileAttachmentCard
-        title={item.title}
-        subtitle={item.subtitle}
-        icon={<FileText className="h-5 w-5" strokeWidth={1.8} />}
-        elevation="sent"
-        className={className}
-      />
-    )
-  }
+    : isVideo
+      ? <Video className="h-5 w-5" strokeWidth={1.8} />
+      : item.kind === 'quote'
+        ? <TextInitial className="h-4 w-4 text-neutral-400 dark:text-neutral-500" strokeWidth={1.6} />
+        : item.kind === 'file'
+          ? <FileText className="h-5 w-5" strokeWidth={1.8} />
+          : item.src
+            ? (
+              <span
+                className="h-5 w-5 rounded-[4px] bg-cover bg-center"
+                aria-hidden="true"
+                style={{ backgroundImage: `url("${item.src}")` }}
+              />
+            )
+            : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true" />
 
   return (
     <>
-      {isImage ? (
-        <button
-          type="button"
-          className={cn(
-            'flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95',
-            className,
-          )}
-          data-prevent-edit="true"
-          onClick={(event) => {
+      <AttachmentCard
+        title={item.title}
+        titleAttribute={item.titleAttribute}
+        subtitle={item.subtitle}
+        subtitleAttribute={item.subtitle}
+        leading={thumbnail}
+        elevation="sent"
+        className={className}
+        preventMessageEdit
+        onActivate={canPreview
+          ? (event) => {
             event.preventDefault()
             event.stopPropagation()
             setIsModalOpen(true)
-          }}
-          aria-label={`Preview ${item.title}`}
-        >
-          {content}
-        </button>
-      ) : (
-        <div
-          className={cn(
-            'flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm dark:bg-neutral-800/95 dark:ring-white/[0.05]',
-            className,
-          )}
-          data-prevent-edit="true"
-          aria-label={`Attached page ${item.title}`}
-        >
-          {content}
-        </div>
-      )}
+          }
+          : undefined}
+        activateLabel={canPreview ? `Preview ${item.title}` : undefined}
+      />
 
-      {isImage && item.src ? (
+      {canPreview ? (
         <ImagePreviewModal
           open={isModalOpen}
-          src={item.src}
+          src={item.src ?? ''}
           alt={item.title}
+          mediaKind={isVideo ? 'video' : 'image'}
+          mediaSrc={item.mediaSrc}
           onClose={() => setIsModalOpen(false)}
         />
       ) : null}
@@ -194,7 +173,7 @@ function SentAttachmentPreview({
 
   if (items.length === 1) {
     return (
-      <div className="mb-2 mr-0.5 flex w-[184px] max-w-full justify-end">
+      <div className="mb-2 mr-0.5 flex w-[220px] max-w-full justify-end">
         <SentAttachmentCard item={items[0]} className="w-full" />
       </div>
     )
@@ -202,7 +181,7 @@ function SentAttachmentPreview({
 
   if (expanded) {
     return (
-      <div className="mb-2 grid w-[min(100%,384px)] grid-cols-2 gap-2 self-end">
+      <div className="mb-2 grid w-[min(100%,448px)] grid-cols-2 gap-2 self-end">
         {items.map((item, index) => {
           const shouldRightStackOddItem = items.length % 2 === 1 && index === items.length - 1
           return (
@@ -221,7 +200,10 @@ function SentAttachmentPreview({
   const seeAllTop = visibleItems.length === 2 ? 6 : 0
 
   return (
-    <div className="relative mb-2.5 h-[116px] w-[232px] max-w-full">
+    <div
+      data-sent-attachment-stack="true"
+      className="relative mb-2.5 h-[116px] w-[268px] max-w-full"
+    >
       <button
         type="button"
         className="absolute right-2 inline-flex h-5 items-center gap-1 rounded-[7px] px-1 text-[10px] font-medium uppercase leading-none text-neutral-400 transition-colors hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-500 dark:hover:text-neutral-300 dark:focus-visible:ring-neutral-700"
@@ -247,7 +229,8 @@ function SentAttachmentPreview({
           return (
             <div
               key={item.id}
-              className="absolute w-[184px] transition-transform duration-150 ease-out"
+              data-sent-attachment-item={item.kind}
+              className="absolute w-[220px] max-w-full transition-transform duration-150 ease-out"
               onMouseEnter={() => setHoveredStackItemId(item.id)}
               onMouseLeave={() => setHoveredStackItemId(null)}
               style={{
@@ -297,8 +280,8 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     onRequestScreenshotSelector,
     isScreenshotSelectorActive,
     consoleLogs,
-    pageReferences = [],
-    quoteAttachments = [],
+    pageReferences = EMPTY_PAGE_REFERENCES,
+    quoteAttachments = EMPTY_QUOTE_ATTACHMENTS,
     sentAt,
     copyText,
     getCopyText,
@@ -387,9 +370,17 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]'
   const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing
   const hasPageReferences = pageReferences.length > 0
-  const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences)
+  const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly
+    && (hasAnyAttachments || hasPageReferences || quoteAttachments.length > 0)
   const sentAttachmentPreviewItems = React.useMemo<SentAttachmentPreviewItem[]>(
     () => [
+      ...quoteAttachments.map((attachment) => ({
+        id: attachment.id,
+        kind: 'quote' as const,
+        title: middleTruncateText(attachment.text),
+        titleAttribute: attachment.text,
+        subtitle: 'Selected Text',
+      })),
       ...pageReferences.map((reference) => ({
         id: reference.id,
         kind: 'page' as const,
@@ -399,26 +390,35 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
       })),
       ...activeExistingAttachments.map((attachment) => {
         const isImage = isImageAttachmentLike(attachment)
+        const isVideo = isVideoAttachmentLike(attachment)
+        const resolvedAttachmentUrl = resolveAttachmentUrl(attachment)
         return {
-          kind: isImage ? 'image' as const : 'file' as const,
+          kind: isVideo ? 'video' as const : isImage ? 'image' as const : 'file' as const,
           id: attachment.id,
-          src: resolveAttachmentUrl(attachment),
+          src: isVideo ? attachment.thumbnailDataUrl : resolvedAttachmentUrl,
+          mediaSrc: isVideo ? resolvedAttachmentUrl : undefined,
           title: getSentAttachmentTitle(attachment.originalName),
-          subtitle: isImage ? 'Image attachment' : 'File attachment',
+          subtitle: isVideo ? 'Video attachment' : isImage ? 'Image attachment' : 'File attachment',
         }
       }),
       ...newAttachments.map((attachment) => {
-        const isImage = isImageAttachmentLike(attachment)
+        const attachmentLike = {
+          attachmentKind: attachment.attachmentKind,
+          mimeType: attachment.metadata?.mimeType,
+        }
+        const isImage = isImageAttachmentLike(attachmentLike)
+        const isVideo = isVideoAttachmentLike(attachmentLike)
         return {
-          kind: isImage ? 'image' as const : 'file' as const,
+          kind: isVideo ? 'video' as const : isImage ? 'image' as const : 'file' as const,
           id: attachment.id,
-          src: attachment.previewUrl ?? '',
+          src: attachment.previewUrl ?? attachment.metadata?.thumbnailDataUrl ?? '',
+          mediaSrc: isVideo ? attachment.mediaUrl : undefined,
           title: getSentAttachmentTitle(attachment.originalName),
-          subtitle: isImage ? 'Image attachment' : 'File attachment',
+          subtitle: isVideo ? 'Video attachment' : isImage ? 'Image attachment' : 'File attachment',
         }
       }),
     ],
-    [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl],
+    [activeExistingAttachments, newAttachments, pageReferences, quoteAttachments, resolveAttachmentUrl],
   )
   const sentAttachmentPreviewKey =
     `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`
@@ -526,14 +526,6 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
         role={isReadOnlyClickable ? 'button' : undefined}
         tabIndex={isReadOnlyClickable ? 0 : undefined}
       >
-        {isInlineReadOnly && quoteAttachments.length > 0 ? (
-          <div className="mb-2 mr-0.5 flex max-w-full justify-end gap-2 overflow-x-auto">
-            {quoteAttachments.map((attachment) => (
-              <QuoteReferenceCard key={attachment.id} text={attachment.text} />
-            ))}
-          </div>
-        ) : null}
-
         {shouldRenderReadOnlyAttachmentPreview ? (
           <SentAttachmentPreview
             key={sentAttachmentPreviewKey}
@@ -585,7 +577,18 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
             {hasAnyAttachments && !shouldRenderReadOnlyAttachmentPreview && (
               <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
                 {activeExistingAttachments.map((attachment) => (
-                  isImageAttachmentLike(attachment) ? (
+                  isVideoAttachmentLike(attachment) && attachment.thumbnailDataUrl ? (
+                    <ImagePreviewCard
+                      key={attachment.id}
+                      src={attachment.thumbnailDataUrl}
+                      alt={attachment.originalName}
+                      mediaKind="video"
+                      mediaSrc={resolveAttachmentUrl(attachment)}
+                      onRemove={
+                        isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined
+                      }
+                    />
+                  ) : isImageAttachmentLike(attachment) ? (
                     <ImagePreviewCard
                       key={attachment.id}
                       src={resolveAttachmentUrl(attachment)}
@@ -606,7 +609,19 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
                   )
                 ))}
                 {newAttachments.map((attachment) => (
-                  isImageAttachmentLike(attachment) ? (
+                  isVideoAttachmentLike({
+                    attachmentKind: attachment.attachmentKind,
+                    mimeType: attachment.metadata?.mimeType,
+                  }) && (attachment.previewUrl || attachment.metadata?.thumbnailDataUrl) ? (
+                    <ImagePreviewCard
+                      key={attachment.id}
+                      src={attachment.previewUrl ?? attachment.metadata?.thumbnailDataUrl ?? ''}
+                      alt={attachment.originalName}
+                      mediaKind="video"
+                      mediaSrc={attachment.mediaUrl}
+                      onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}
+                    />
+                  ) : isImageAttachmentLike(attachment) ? (
                     <ImagePreviewCard
                       key={attachment.id}
                       src={attachment.previewUrl ?? ''}

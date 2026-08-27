@@ -1341,7 +1341,7 @@ const FileChangesSummaryCard: React.FC<{
   return (
     <div
       data-streaming-style-part="files-changed-summary"
-      className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"
+      className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"
     >
       <div
         data-streaming-style-part="files-changed-summary-header"
@@ -1535,7 +1535,7 @@ const WorkedActivityDisclosure: React.FC<{
           type="button"
           data-streaming-style-part="worked-disclosure-button"
           aria-expanded={open}
-          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
+          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
           onClick={() => setOpen((prev) => !prev)}
         >
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
@@ -1552,7 +1552,7 @@ const WorkedActivityDisclosure: React.FC<{
       ) : (
         <div
           data-streaming-style-part="worked-disclosure-status"
-          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-500 dark:text-neutral-500"
         >
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}

@@ -24,6 +24,7 @@ import type {
   BundledAgentHarnessExtensionDefinition,
   InstalledAgentHarnessStatus,
 } from './plugin-types.ts'
+import { redactHarnessLogDetails, redactHarnessLogText } from '../harness-debug-log.ts'
 import type {
   RuntimeManagedAgentExtension,
   RuntimeManagedAgentRawAdapter,
@@ -527,13 +528,15 @@ export function createDefaultAgentHarnessHostApi(
       }
     },
     log(level, message, details) {
+      const safeMessage = redactHarnessLogText(message)
+      const safeDetails = details ? redactHarnessLogDetails(details) : undefined
       if (options.log) {
-        options.log(level, message, details)
+        options.log(level, safeMessage, safeDetails)
         return
       }
       if (level === 'debug') return
-      const payload = details ? ` ${JSON.stringify(details)}` : ''
-      const line = `[agent-harness-extension] ${message}${payload}`
+      const payload = safeDetails ? ` ${JSON.stringify(safeDetails)}` : ''
+      const line = `[agent-harness-extension] ${safeMessage}${payload}`
       if (level === 'error') console.error(line)
       else if (level === 'warn') console.warn(line)
       else console.log(line)

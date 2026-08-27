@@ -80,6 +80,7 @@ import {
   modelOptionsWithProviderConnectionStatus,
   modelsForRuntimeModel,
   providerForRuntimeModel,
+  runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
   useRuntimeProviderCatalogsVersion,
@@ -113,7 +114,6 @@ import {
   getBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import {
   buildRadiusCoreProjectGitDiffPageUrl,
@@ -643,11 +643,9 @@ function ShellChatSurfaceControllerHost({
     () => resolveProfileColor(currentProfile),
     [currentProfile],
   )
-  const chatSubmitAccent =
-    profileColor.id === 'graphite' ? GRAPHITE_LOADER_FALLBACK : profileColor.hex
   const chatSurfaceStyle = React.useMemo(
-    () => buildChatSurfaceAccentStyle(chatSubmitAccent),
-    [chatSubmitAccent],
+    () => buildChatSurfaceAccentStyle(profileColor.hex),
+    [profileColor.hex],
   )
   const resolvedSurfaceId = surfaceId ?? (
     activeConversation.browserViewContext
@@ -2489,10 +2487,11 @@ function ShellChatComposerControllerHost({
   )
   const modelsFeature = React.useMemo(
     () => ({
-      value: runtime.model,
+      value: runtimeModelForProvider(runtime.provider, runtime.model),
       defaultModel: defaultChatModel,
       options: modelOptions,
       groups: modelGroups,
+      presentationPolicy: modelGroups.find((group) => group.id === runtime.provider)?.presentationPolicy,
       onChange: handleModelChange,
       onDefaultModelChange: handleDefaultModelChange,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
@@ -2502,7 +2501,7 @@ function ShellChatComposerControllerHost({
         ? '[data-browser-shell-chat-panel]'
         : undefined,
     }),
-    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, surfaceId],
+    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider, surfaceId],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({

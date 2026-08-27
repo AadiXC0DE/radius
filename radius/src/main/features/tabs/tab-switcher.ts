@@ -95,10 +95,40 @@ function finishCtrlSwitcherSessionFromMain(
   const sent = dispatchTabSwitcherInput(input, owner)
   clearCtrlSwitcherOwner()
   const focused = BrowserWindow.getFocusedWindow()
-  if (!focused || !isBrowserShellWindow(focused.id)) {
+  const focusedIsBrowserShell = Boolean(focused && isBrowserShellWindow(focused.id))
+  const ownerCoversNativeKeyWindowGap = Boolean(
+    !focused &&
+      app.isActive() &&
+      owner &&
+      !owner.isDestroyed() &&
+      owner.isVisible() &&
+      isBrowserShellWindow(owner.id),
+  )
+  if (
+    !focusedIsBrowserShell &&
+    !isNativeBrowserSurfaceKeyboardScopeActive() &&
+    !ownerCoversNativeKeyWindowGap
+  ) {
     unregisterCtrlTabShortcuts()
   }
   return sent
+}
+
+function commitCtrlSwitcherIfControlAlreadyReleased(
+  nativeSessionId: string,
+  owner: BrowserWindow,
+): void {
+  setImmediate(() => {
+    if (
+      !isCtrlSwitcherSessionActive ||
+      ctrlSwitcherOwnerWindowId !== owner.id ||
+      ctrlSwitcherNativeSessionId !== nativeSessionId ||
+      switcherBridge.isControlModifierPressed()
+    ) {
+      return
+    }
+    finishCtrlSwitcherSessionFromMain({ kind: 'commit' }, owner)
+  })
 }
 
 function ensureCtrlSwitcherNativeReleasePoll(): void {
@@ -168,6 +198,7 @@ export function registerTabSwitcherHandlers(): void {
         ) {
           ctrlSwitcherNativeSessionId = request.sessionId
           ensureCtrlSwitcherNativeReleasePoll()
+          commitCtrlSwitcherIfControlAlreadyReleased(request.sessionId, window)
         }
       }
       return ok

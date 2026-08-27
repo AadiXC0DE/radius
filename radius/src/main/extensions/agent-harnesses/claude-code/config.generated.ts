@@ -8,31 +8,35 @@ description = "Bundled Claude Code (Claude Agent SDK) harness"
 runtimeProvider = "claude-code"
 runtimeLabel = "Bundled Claude Agent SDK"
 permissionsConfigurable = true
-overview = "Radius launches Claude Code with isolated OAuth and API-key profiles."
-defaultSetupLane = "claude-oauth"
+overview = "Radius launches Claude Code with your existing CLI setup or a Radius-managed API key."
+defaultSetupLane = "claude-cli"
 advancedSetupLabel = "Active Claude Code settings"
+advancedSetupDescription = "Radius can reuse your existing Claude Code CLI authentication. The active settings.json may select provider or authentication options, so its settings can override the authentication method shown here."
+advancedSetupDocsUrl = "https://code.claude.com/docs/en/settings"
 advancedSetupFile = "settings.json"
 advancedSetupActionId = "claude.openActiveSettings"
-advancedSetupActionLabel = "Open active settings.json"
+advancedSetupActionLabel = "Open settings.json"
 models = ["Opus 4.8", "Fable 5", "Sonnet 5", "Haiku 4.5"]
-settings = ["Isolated Radius Claude profiles", "Plan / Agent mode"]
+settings = ["Existing Claude CLI setup", "Radius-managed API key", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Claude input"]
 
 [[setupLanes]]
-id = "claude-oauth"
-label = "Claude Code"
+id = "claude-cli"
+credentialSource = "claude-native-config"
+label = "CLI"
 logo = "claude"
-description = "Use your Claude subscription with Claude Code"
-credentialType = "oauth"
+description = "Use your existing Claude login, settings, and provider environment"
+credentialType = "ambient"
 primaryActionId = "claude.login"
-primaryActionLabel = "Run claude login"
-secondaryActionId = "claude.openIsolatedSettings"
+primaryActionLabel = "Sign in to Claude"
+secondaryActionId = "claude.openSettings"
 secondaryActionLabel = "Open settings.json"
 default = true
 
 [[setupLanes]]
 id = "claude-api-key"
-label = "API key"
+credentialSource = "claude-api-key"
+label = "API Key"
 logo = "claude"
 description = "Save an Anthropic API key for Claude Code"
 credentialType = "api-key"

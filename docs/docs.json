@@ -39,6 +39,34 @@
         ]
       },
       {
+        "group": "Agents",
+        "pages": [
+          "agents/overview",
+          {
+            "group": "Codex",
+            "pages": [
+              "agents/codex/overview",
+              "agents/codex/cli",
+              "agents/codex/api-key"
+            ]
+          },
+          {
+            "group": "Claude",
+            "pages": [
+              "agents/claude/overview",
+              "agents/claude/cli",
+              "agents/claude/api-key"
+            ]
+          },
+          {
+            "group": "Cursor",
+            "pages": [
+              "agents/cursor/api-key"
+            ]
+          }
+        ]
+      },
+      {
         "group": "Radius CLI",
         "pages": [
           "radius-cli/tabs",
@@ -94,6 +122,10 @@
     {
       "source": "/welcome",
       "destination": "/introduction"
+    },
+    {
+      "source": "/agents/authentication",
+      "destination": "/agents/overview"
     },
     {
       "source": "/index",
