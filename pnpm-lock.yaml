@@ -652,13 +652,13 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.12)
+        version: 3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.14)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.12)
+        version: 4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.14)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
@@ -669,8 +669,8 @@ importers:
         specifier: 0.144.0
         version: 0.144.0
       '@sandbox-technologies/electron':
-        specifier: 43.0.0-sandbox.1.0.12
-        version: 43.0.0-sandbox.1.0.12
+        specifier: 43.0.0-sandbox.1.0.14
+        version: 43.0.0-sandbox.1.0.14
       '@sandbox-technologies/radius-cli':
         specifier: workspace:0.1.63
         version: link:../packages/radius-cli
@@ -705,8 +705,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0))
       electron:
-        specifier: npm:@sandbox-technologies/electron@43.0.0-sandbox.1.0.12
-        version: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.12'
+        specifier: npm:@sandbox-technologies/electron@43.0.0-sandbox.1.0.14
+        version: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.14'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -5050,8 +5050,8 @@ packages:
   '@rtsao/scc@1.1.0':
     resolution: {integrity: sha512-zt6OdqaDoOnJ1ZYsCYGt9YmWzDXl4vQdKTyJev62gFhRGKdx7mcT54V9KIjg+d2wi9EXsPvAPKe7i7WjfVWB8g==}
 
-  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.12':
-    resolution: {integrity: sha512-2jhkZWobdZ+Gt+NYbflXkfNVuOzEBhd7Wkuoe7L7lr4Hw0i4Wl7rMdGoEx0vANHrG5yG/vi7DKH8jbgt+wpTzQ==}
+  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.14':
+    resolution: {integrity: sha512-5Q1E1AGWXf9K5GbmRtKsohbc9knnbKt6OLgWgAdSKw8Y1jzxfVCCP7W0NCoDAKWqyP9HbySCRm2w6t4oDhDMXQ==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -13569,17 +13569,17 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.4': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.12)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@43.0.0-sandbox.1.0.14)':
     dependencies:
-      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.12'
+      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.14'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.12)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@43.0.0-sandbox.1.0.14)':
     dependencies:
-      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.12'
+      electron: '@sandbox-technologies/electron@43.0.0-sandbox.1.0.14'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -16949,7 +16949,7 @@ snapshots:
 
   '@rtsao/scc@1.1.0': {}
 
-  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.12':
+  '@sandbox-technologies/electron@43.0.0-sandbox.1.0.14':
     dependencies:
       '@electron-internal/extract-zip': 1.0.4
       '@electron/get': 5.0.0
