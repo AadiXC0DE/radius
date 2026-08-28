@@ -73,6 +73,17 @@ export interface BrowserShortcutDefinition {
   alternateAccelerators?: readonly string[]
 }
 
+export type BrowserTabNumberShortcutId =
+  | 'tabs.select-1'
+  | 'tabs.select-2'
+  | 'tabs.select-3'
+  | 'tabs.select-4'
+  | 'tabs.select-5'
+  | 'tabs.select-6'
+  | 'tabs.select-7'
+  | 'tabs.select-8'
+  | 'tabs.select-9'
+
 export type BrowserShortcutId =
   // Tabs
   | 'tabs.new'
@@ -83,6 +94,7 @@ export type BrowserShortcutId =
   | 'tabs.reload-bypass-cache'
   | 'tabs.previous'
   | 'tabs.next'
+  | BrowserTabNumberShortcutId
   | 'tabs.move-left'
   | 'tabs.move-right'
   | 'tabs.split'
@@ -224,6 +236,23 @@ const profileSwitchEntries: BrowserShortcutDefinition[] = Array.from(
   },
 )
 
+const tabNumberSwitchEntries: BrowserShortcutDefinition[] = Array.from(
+  { length: 9 },
+  (_, i) => {
+    const n = i + 1
+    return {
+      id: `tabs.select-${n}` as BrowserTabNumberShortcutId,
+      accelerator: `Command+${n}`,
+      label: n === 9 ? 'Select Last Tab' : `Select Tab ${n}`,
+      description: n === 9
+        ? 'Switch to the last tab slot.'
+        : `Switch to tab slot ${n}.`,
+      category: 'tabs',
+      platforms: ['darwin'],
+    }
+  },
+)
+
 export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'tabs.new',
@@ -314,6 +343,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     category: 'tabs',
     menu: { menuId: 'view', order: 32 },
   },
+  ...tabNumberSwitchEntries,
   {
     id: 'tabs.move-left',
     accelerator: 'CommandOrControl+Shift+Alt+Left',

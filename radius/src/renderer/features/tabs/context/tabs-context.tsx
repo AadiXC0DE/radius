@@ -2270,6 +2270,10 @@ export function TabsContextProvider({
     runtime.switchToAdjacentTabSlot(direction)
   }, [runtime])
 
+  const switchToNumberedTab = React.useCallback((number: number) => {
+    runtime.switchToTabSlot(number === 9 ? 'last' : number - 1)
+  }, [runtime])
+
   useBrowserShortcut('tabs.new', () => {
     const startedAtMs = window.performance.now()
     recordBenchmarkEvent('shortcut.tabs.new.received', {
@@ -2405,6 +2409,15 @@ export function TabsContextProvider({
   useBrowserShortcut('tabs.next', () => {
     switchToAdjacentTab(1)
   })
+  useBrowserShortcut('tabs.select-1', () => switchToNumberedTab(1))
+  useBrowserShortcut('tabs.select-2', () => switchToNumberedTab(2))
+  useBrowserShortcut('tabs.select-3', () => switchToNumberedTab(3))
+  useBrowserShortcut('tabs.select-4', () => switchToNumberedTab(4))
+  useBrowserShortcut('tabs.select-5', () => switchToNumberedTab(5))
+  useBrowserShortcut('tabs.select-6', () => switchToNumberedTab(6))
+  useBrowserShortcut('tabs.select-7', () => switchToNumberedTab(7))
+  useBrowserShortcut('tabs.select-8', () => switchToNumberedTab(8))
+  useBrowserShortcut('tabs.select-9', () => switchToNumberedTab(9))
 
   const pageZoomIndicatorSequenceRef = React.useRef(0)
   const runPageZoom = React.useCallback((command: PageZoomCommand) => {

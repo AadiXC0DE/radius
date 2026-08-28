@@ -10,6 +10,7 @@ export type ActiveGuestFocusReason =
   | 'active-tab-create'
   | 'active-tab-navigation'
   | 'adjacent-slot-switch'
+  | 'indexed-slot-switch'
   | 'explicit-active-tab-focus'
   | 'observed-active-tab-navigation'
   | 'tab-switch'
