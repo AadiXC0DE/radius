@@ -624,6 +624,7 @@ function overlayProductMetadataOnNativeGroup(
 export function projectNativeTabSessionSnapshot(
   snapshot: {
     ids: readonly number[]
+    activeTabId?: number | null
     states: readonly NativeTabSessionStateSnapshot[]
     groups: readonly NativeTabGroupSnapshot[]
     layout: TabSlotsState
@@ -664,10 +665,25 @@ export function projectNativeTabSessionSnapshot(
   const highlightedIds = snapshot.states
     .filter((state) => state.highlighted === true)
     .map((state) => state.id)
-  if (snapshot.ids.length > 0 && highlightedIds.length !== 1) {
+  const explicitActiveTabId = typeof snapshot.activeTabId === 'number'
+    ? snapshot.activeTabId
+    : null
+  const activeTabId = explicitActiveTabId !== null
+    ? explicitActiveTabId
+    : highlightedIds.length === 1
+      ? highlightedIds[0]
+      : null
+  if (
+    snapshot.ids.length > 0 &&
+    (
+      activeTabId === null ||
+      !snapshot.ids.includes(activeTabId) ||
+      !highlightedIds.includes(activeTabId)
+    )
+  ) {
     issues.push({
       code: 'invalid-native-active-tab',
-      message: 'A non-empty native snapshot must contain exactly one highlighted tab.',
+      message: 'A non-empty native snapshot must identify one active tab among its highlighted tabs.',
       tabIds: highlightedIds,
     })
   }
@@ -781,7 +797,7 @@ export function projectNativeTabSessionSnapshot(
         ...liveNativeGroups,
         ...durableEmptyProjectGroups,
       ]),
-      activeTabId: highlightedIds[0] ?? null,
+      activeTabId,
       layout: snapshot.layout,
     },
   }
@@ -2319,6 +2335,12 @@ export function serializeTabGroupsSnapshot(
         ...(tab.frozen ? { frozen: true } : {}),
         ...(tab.discarded ? { discarded: true } : {}),
         ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}),
+        restoreDisposition:
+          tab.tabId === activeTabId
+            ? 'immediate'
+            : tab.autoDiscardable === false
+              ? 'eager'
+              : 'on-demand',
         ...(openerTabId && openerTabId !== `tab-${index}`
           ? { openerTabId }
           : {}),
@@ -2391,6 +2413,7 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
             ...(tab.frozen === true ? { frozen: true } : {}),
             ...(tab.discarded === true ? { discarded: true } : {}),
             ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}),
+            ...(tab.restoreDisposition ? { restoreDisposition: tab.restoreDisposition } : {}),
             ...(typeof tab.openerTabId === 'string' ? { openerTabId: tab.openerTabId } : {}),
             ...(metadata !== undefined ? { metadata } : {}),
           }

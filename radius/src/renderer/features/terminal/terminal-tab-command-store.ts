@@ -57,13 +57,17 @@ export function publishTerminalTabCommandRunning(
 }
 
 export function useTerminalTabCommandRunning(browserTabId: number | null | undefined): boolean {
-  const snapshot = React.useSyncExternalStore(
+  const snapshot = useTerminalTabCommandRunningSnapshot()
+  const normalizedBrowserTabId = normalizeBrowserTabId(browserTabId)
+  return normalizedBrowserTabId !== null && snapshot.get(normalizedBrowserTabId) === true
+}
+
+export function useTerminalTabCommandRunningSnapshot(): ReadonlyMap<number, boolean> {
+  return React.useSyncExternalStore(
     commandRunningStore.subscribe,
     commandRunningStore.getSnapshot,
     commandRunningStore.getSnapshot,
   )
-  const normalizedBrowserTabId = normalizeBrowserTabId(browserTabId)
-  return normalizedBrowserTabId !== null && snapshot.get(normalizedBrowserTabId) === true
 }
 
 export function registerTerminalTabCommandInterruptHandler(

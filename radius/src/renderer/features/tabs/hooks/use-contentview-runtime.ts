@@ -4056,6 +4056,34 @@ export function useContentViewRuntime(options: {
     return true
   }, [getWebContentsById, manager])
 
+  const setTabAutoDiscardable = React.useCallback((
+    tabId: number,
+    autoDiscardable: boolean,
+  ): boolean => {
+    const webContents = getWebContentsById(tabId)
+    if (!webContents || webContents.isDestroyed) return false
+
+    const handle = webContents as BrowserWebContentsHandle
+    const observed = manager.observedState(webContents)
+    if ((observed?.autoDiscardable ?? handle.autoDiscardable ?? true) === autoDiscardable) {
+      return true
+    }
+    if (typeof handle.setAutoDiscardable !== 'function') {
+      console.warn('[browser-shell] cannot update tab discard protection; native API is unavailable', { tabId })
+      return false
+    }
+
+    try {
+      if (handle.setAutoDiscardable(autoDiscardable) === false) return false
+    } catch (error) {
+      console.warn('[browser-shell] failed to update native tab discard protection', { error, tabId })
+      return false
+    }
+
+    manager.updateObservedState(webContents, { autoDiscardable })
+    return true
+  }, [getWebContentsById, manager])
+
   const reorderTab = React.useCallback(
     (tabId: number, newIndex: number) => {
       const wc = manager.list().find((candidate) => candidate.id === tabId)
@@ -6562,6 +6590,7 @@ export function useContentViewRuntime(options: {
     const projection = projectNativeTabSessionSnapshot(
       {
         ids: nativeSnapshot.ids,
+        activeTabId: nativeSnapshot.activeTabId,
         states: nativeSnapshot.states,
         groups: nativeSnapshot.groups,
         layout: nativeSnapshot.layout as TabSlotsState,
@@ -11148,6 +11177,7 @@ export function useContentViewRuntime(options: {
     subscribeContentViewChange,
     updateWebContentsObservedState,
     setTabDisplayMetadata,
+    setTabAutoDiscardable,
     setTabTitleOverride,
     loadAddress,
     replaceAddressInPlace,
@@ -11295,6 +11325,7 @@ export function useContentViewRuntime(options: {
     setAutoPipEnabled,
     setSplitSizes,
     setTabDisplayMetadata,
+    setTabAutoDiscardable,
     setTabTitleOverride,
     setTabGroupPinned,
     setTabMuted,

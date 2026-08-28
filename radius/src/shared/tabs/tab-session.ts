@@ -41,6 +41,8 @@ export type BrowserShellPersistedNavigationHistory = {
   entries: BrowserShellPersistedNavigationEntry[]
 }
 
+export type BrowserShellTabRestoreDisposition = 'immediate' | 'eager' | 'on-demand'
+
 export type BrowserShellPersistedTabEntry = {
   id: string
   url: string
@@ -53,6 +55,7 @@ export type BrowserShellPersistedTabEntry = {
   frozen?: boolean
   discarded?: boolean
   autoDiscardable?: boolean
+  restoreDisposition?: BrowserShellTabRestoreDisposition
   openerTabId?: string
   restoreToken?: string
   metadata?: unknown
@@ -256,6 +259,12 @@ function normalizeTab(
   const groupId = stringValue(record['groupId'])
   const openerTabId = stringValue(record['openerTabId'])
   const restoreToken = stringValue(record['restoreToken'])
+  const restoreDisposition =
+    record['restoreDisposition'] === 'immediate' ||
+    record['restoreDisposition'] === 'eager' ||
+    record['restoreDisposition'] === 'on-demand'
+      ? record['restoreDisposition']
+      : undefined
   const metadata = cloneJsonValue(record['metadata'])
   return {
     id,
@@ -269,6 +278,7 @@ function normalizeTab(
     ...(record['frozen'] === true ? { frozen: true } : {}),
     ...(record['discarded'] === true ? { discarded: true } : {}),
     ...(record['autoDiscardable'] === false ? { autoDiscardable: false } : {}),
+    ...(restoreDisposition ? { restoreDisposition } : {}),
     ...(openerTabId ? { openerTabId } : {}),
     ...(restoreToken ? { restoreToken } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
@@ -504,6 +514,20 @@ export function browserShellTabSessionSnapshotForNativeRestore(
 ): BrowserShellTabSessionSnapshot {
   return {
     ...snapshot,
+    tabs: snapshot.tabs.map((tab) => ({
+      ...tab,
+      // The selected page is the only synchronous foreground load. A native
+      // discard-protection lease marks a streaming or completed-but-unread
+      // chat, so keep that page in Chromium's bounded background loader. All
+      // other restored pages retain their tab/history metadata but do not
+      // create a renderer until the user selects them.
+      restoreDisposition:
+        tab.id === snapshot.activeTabId
+          ? 'immediate'
+          : tab.autoDiscardable === false || tab.restoreDisposition === 'eager'
+            ? 'eager'
+            : 'on-demand',
+    })),
     groups: snapshot.groups
       .map((group) => {
         if (group.tabIds.length === 0) {
