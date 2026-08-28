@@ -95,6 +95,32 @@ test('worktree create/delete dialogs use an AppKit overlay above content views',
   assert.doesNotMatch(rendererSource, /DeleteWorktreeModal/)
 })
 
+test('confirmed worktree deletion releases the renderer before physical cleanup completes', () => {
+  const ipcSource = readSource('src/main/features/worktrees/worktree-ipc.ts')
+  const handlerStart = ipcSource.lastIndexOf('WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL')
+  assert.notEqual(handlerStart, -1)
+  const confirmedDeleteHandler = ipcSource.slice(handlerStart)
+
+  assert.match(confirmedDeleteHandler, /startDeletingRadiusWorktree\(request\)/)
+  assert.match(confirmedDeleteHandler, /void deletion\.completion\.then\(/)
+  assert.match(confirmedDeleteHandler, /return deletion\.response/)
+  assert.doesNotMatch(confirmedDeleteHandler, /await deleteRadiusWorktree\(request\)/)
+})
+
+test('accepted deletion closes matching worktree groups without beforeunload or restore history', () => {
+  const ipcSource = readSource('src/main/features/worktrees/worktree-ipc.ts')
+  const tabsContextSource = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+
+  assert.match(ipcSource, /BrowserWindow\.getAllWindows\(\)/)
+  assert.match(ipcSource, /WORKTREE_DELETION_ACCEPTED_EVENT/)
+  assert.match(tabsContextSource, /worktrees\.onDeletionAccepted/)
+  assert.match(tabsContextSource, /recordRecentlyClosed: false/)
+  assert.match(tabsContextSource, /waitForBeforeUnload: false/)
+  assert.match(runtimeSource, /options\.recordRecentlyClosed === false/)
+  assert.match(runtimeSource, /waitForBeforeUnload: options\.waitForBeforeUnload/)
+})
+
 test('extension install dialog uses the worktree AppKit overlay bridge', () => {
   const nativeSource = readSource('native/macos-worktree-delete-dialog/src/worktree_delete_dialog_bridge.mm')
   const bridgeSource = readSource('src/main/features/worktrees/native-worktree-delete-dialog-bridge.ts')

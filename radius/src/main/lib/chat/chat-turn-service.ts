@@ -59,6 +59,10 @@ import {
   getProjectSettingsSnapshot,
 } from '@main/features/project-settings/project-settings-service'
 import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
+import {
+  blockedWorkspaceActivity,
+  isPathWithinWorkspace,
+} from '@main/features/worktrees/workspace-activity-guard'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   createBrowserHarnessControlLease,
@@ -121,7 +125,6 @@ import {
   captureTurnWorktreeSnapshot,
   diffTurnWorktreeSnapshots,
   disposeTurnWorktreeSnapshot,
-  type TurnWorktreeFileChange,
   type TurnWorktreeSnapshot,
 } from './turn-worktree-snapshot'
 import { buildPostTurnPlanResolutionEvent } from './plan-reply-persistence'
@@ -539,6 +542,13 @@ export class ChatTurnService {
     }
     logChatSendDebug('chat-turn-service:start-turn-received', summarizeStartRequest(request))
     const cwd = resolveRuntimeCwd(request)
+    if (blockedWorkspaceActivity(cwd)) {
+      return {
+        ok: false,
+        requestId: request.requestId,
+        error: 'This workspace is being deleted and cannot start new activity.',
+      }
+    }
     const source = activeTurnSourceForRequest(request)
     if (!source) {
       const provider = request.context.runtime.provider
@@ -710,6 +720,7 @@ export class ChatTurnService {
     const runId = `${runIdPrefixForSource(args.source)}-${randomUUID()}`
     const now = Date.now()
     const cwd = resolveRuntimeCwd(base)
+    if (blockedWorkspaceActivity(cwd)) return null
     // Slot the turn after the base turn, and after any agent turn already
     // minted from the same base, so replace-boundary pruning stays correct.
     const baseIndex = activeTurnIndexForRequest(base) ?? 0
@@ -893,6 +904,10 @@ export class ChatTurnService {
 	      })
 	      return { ok: false, error: 'Chat turn is no longer accepting work.' }
 	    }
+	    if (blockedWorkspaceActivity(active.cwd)) {
+	      this.cancelActiveTurn(active)
+	      return { ok: false, error: 'This workspace is being deleted and cannot start new activity.' }
+	    }
 	    refreshBrowserHarnessControlLease(active.controlLease)
 	    active.phase = 'launching'
 
@@ -904,6 +919,10 @@ export class ChatTurnService {
       modelId: active.modelId,
     })
     setImmediate(() => {
+      if (blockedWorkspaceActivity(active.cwd)) {
+        this.cancelActiveTurn(active)
+        return
+      }
       if (active.phase === 'canceling') {
         this.endTurn(active, { ok: false, reason: 'aborted' })
         return
@@ -1048,6 +1067,32 @@ export class ChatTurnService {
     }
   }
 
+  hasActiveProject(projectPath: string): boolean {
+    return [...this.activeByRequestId.values()].some(
+      (active) => isPathWithinWorkspace(active.cwd, projectPath),
+    )
+  }
+
+  async stopProject(
+    projectPath: string,
+    timeoutMs = 4_500,
+  ): Promise<{ stoppedCount: number; remainingCount: number }> {
+    const targets = [...this.activeByRequestId.values()].filter(
+      (active) => isPathWithinWorkspace(active.cwd, projectPath),
+    )
+    for (const active of targets) this.cancelActiveTurn(active)
+
+    const deadline = Date.now() + timeoutMs
+    while (
+      Date.now() < deadline &&
+      targets.some((active) => this.activeByTurnId.has(active.turnId))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    const remainingCount = targets.filter((active) => this.activeByTurnId.has(active.turnId)).length
+    return { stoppedCount: targets.length - remainingCount, remainingCount }
+  }
+
   private cancelActiveTurn(active: ActiveTurn): void {
     if (active.phase === 'canceling' || active.phase === 'ended') return
     const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
@@ -1076,6 +1121,9 @@ export class ChatTurnService {
 	        activeRequestId: active?.requestId ?? null,
 	      })
 	      return { ok: false, error: 'Unknown active chat turn.' }
+	    }
+	    if (blockedWorkspaceActivity(active.cwd)) {
+	      return { ok: false, error: 'This workspace is being deleted and cannot accept new activity.' }
 	    }
 	    if (!isTurnSteerable(active)) {
 	      warnChatSendDebug('chat-turn-service:steer-turn-not-steerable', {
@@ -1761,29 +1809,28 @@ export class ChatTurnService {
     const before = await active.worktreeBaselinePromise
     if (!before || !this.activeByTurnId.has(active.turnId)) return
     let after: TurnWorktreeSnapshot | null = null
-    let snapshotChanges: TurnWorktreeFileChange[] = []
+    let snapshotDiff = { changes: [], complete: false } as Awaited<ReturnType<typeof diffTurnWorktreeSnapshots>>
     try {
       after = await captureTurnWorktreeSnapshot(before.projectPath)
       if (!after || !this.activeByTurnId.has(active.turnId)) return
-      snapshotChanges = await diffTurnWorktreeSnapshots(before, after)
+      snapshotDiff = await diffTurnWorktreeSnapshots(before, after)
     } finally {
       await Promise.all([
         disposeTurnWorktreeSnapshot(before),
         disposeTurnWorktreeSnapshot(after),
       ])
     }
-    if (snapshotChanges.length === 0) return
-
-    const existingPaths = new Set(
-      this.journal
-        .getFileChangesForTurn(active.turnId, before.projectPath)
-        .map((file) => file.path.replace(/\\/g, '/').replace(/^\/+/, '')),
-    )
-    const changes = snapshotChanges.filter((change) => !existingPaths.has(change.path))
-    if (changes.length === 0) return
+    if (!snapshotDiff.complete) {
+      warnChatSendDebug('chat-turn-service:worktree-snapshot-incomplete', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        projectPath: before.projectPath,
+      })
+      return
+    }
 
     const toolId = `turn-worktree:${active.turnId}`
-    const files = changes.map((change) => ({
+    const files = snapshotDiff.changes.map((change) => ({
       path: change.path,
       kind: change.kind,
       linesAdded: change.linesAdded,
@@ -1791,6 +1838,13 @@ export class ChatTurnService {
       patch: change.patch,
       isBinary: change.isBinary,
     }))
+    const snapshotPaths = files.map((file) => file.path)
+    const snapshotMetadata = {
+      snapshotScope: 'turn' as const,
+      snapshotPaths,
+      snapshotComplete: true,
+      snapshotSource: 'worktree-final',
+    }
     const inputs: RuntimeAgentCanonicalEventInput[] = [
       {
         kind: 'tool.completed',
@@ -1801,20 +1855,33 @@ export class ChatTurnService {
           toolName: 'TurnWorktreeDiff',
           label: files.length === 1 ? 'Edited 1 file' : `Edited ${files.length} files`,
           args: {},
-          result: { success: { files } },
+          result: { success: { files, ...snapshotMetadata } },
           tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
         },
       },
-      ...files.map((file): RuntimeAgentCanonicalEventInput => ({
-        kind: 'file.patch.updated',
-        status: 'completed',
-        parentId: toolId,
-        payload: {
-          toolId,
-          toolName: 'TurnWorktreeDiff',
-          file,
-        },
-      })),
+      ...(files.length === 0
+        ? [{
+            kind: 'file.patch.updated' as const,
+            status: 'completed' as const,
+            parentId: toolId,
+            payload: {
+              toolId,
+              toolName: 'TurnWorktreeDiff',
+              snapshotCleared: true,
+              ...snapshotMetadata,
+            },
+          }]
+        : files.map((file): RuntimeAgentCanonicalEventInput => ({
+            kind: 'file.patch.updated',
+            status: 'completed',
+            parentId: toolId,
+            payload: {
+              toolId,
+              toolName: 'TurnWorktreeDiff',
+              file,
+              ...snapshotMetadata,
+            },
+          }))),
     ]
     this.appendCanonicalEventInputs(active, inputs)
     logChatSendDebug('chat-turn-service:worktree-snapshot-changes', {

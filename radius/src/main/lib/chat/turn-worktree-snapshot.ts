@@ -20,6 +20,8 @@ export interface TurnWorktreeSnapshot {
   scopePrefix: string | null
   tempDir: string
   indexPath: string | null
+  headOid: string | null
+  complete: boolean
   worktreeEntries: Map<string, SnapshotWorktreeEntry>
 }
 
@@ -30,6 +32,11 @@ export interface TurnWorktreeFileChange {
   linesRemoved: number
   patch: string
   isBinary: boolean
+}
+
+export interface TurnWorktreeSnapshotDiff {
+  changes: TurnWorktreeFileChange[]
+  complete: boolean
 }
 
 interface GitCommandResult {
@@ -102,6 +109,46 @@ function parseStatusPaths(output: string, scopePrefix: string | null): string[] 
   return Array.from(new Set(paths))
 }
 
+function parseDiffPaths(output: string, scopePrefix: string | null): string[] {
+  return Array.from(new Set(output
+    .split('\0')
+    .flatMap((rawPath) => {
+      if (!rawPath) return []
+      const path = toProjectRelativePath(rawPath, scopePrefix)
+      return path ? [path] : []
+    })))
+}
+
+async function resolveHeadOid(gitRoot: string): Promise<string | null> {
+  try {
+    const oid = (await runGitText(gitRoot, ['rev-parse', '--verify', 'HEAD'])).trim()
+    return oid || null
+  } catch {
+    return null
+  }
+}
+
+async function committedPathsBetweenSnapshots(
+  before: TurnWorktreeSnapshot,
+  after: TurnWorktreeSnapshot,
+): Promise<string[]> {
+  if (!before.headOid || !after.headOid || before.headOid === after.headOid) return []
+  const scopePath = before.scopePrefix ?? '.'
+  const output = await runGitText(before.gitRoot, [
+    '-c',
+    'core.quotepath=false',
+    'diff',
+    '--name-only',
+    '-z',
+    '--no-renames',
+    before.headOid,
+    after.headOid,
+    '--',
+    scopePath,
+  ])
+  return parseDiffPaths(output, before.scopePrefix)
+}
+
 async function copyWorktreeEntry(
   projectPath: string,
   tempDir: string,
@@ -160,12 +207,25 @@ export async function captureTurnWorktreeSnapshot(
       scopePath,
     ])
     const worktreeEntries = new Map<string, SnapshotWorktreeEntry>()
-    const paths = parseStatusPaths(status, scopePrefix).slice(0, MAX_TURN_CHANGED_FILES)
-    for (const path of paths) {
+    const paths = parseStatusPaths(status, scopePrefix)
+    const complete = paths.length <= MAX_TURN_CHANGED_FILES
+    for (const path of paths.slice(0, MAX_TURN_CHANGED_FILES)) {
       worktreeEntries.set(path, await copyWorktreeEntry(projectPath, tempDir, path))
     }
-    const indexPath = await copyGitIndex(gitRoot, tempDir)
-    return { projectPath, gitRoot, scopePrefix, tempDir, indexPath, worktreeEntries }
+    const [indexPath, headOid] = await Promise.all([
+      copyGitIndex(gitRoot, tempDir),
+      resolveHeadOid(gitRoot),
+    ])
+    return {
+      projectPath,
+      gitRoot,
+      scopePrefix,
+      tempDir,
+      indexPath,
+      headOid,
+      complete,
+      worktreeEntries,
+    }
   } catch (error) {
     await rm(tempDir, { recursive: true, force: true })
     throw error
@@ -244,23 +304,28 @@ async function createPatch(
 export async function diffTurnWorktreeSnapshots(
   before: TurnWorktreeSnapshot,
   after: TurnWorktreeSnapshot,
-): Promise<TurnWorktreeFileChange[]> {
+): Promise<TurnWorktreeSnapshotDiff> {
   if (
     before.gitRoot !== after.gitRoot ||
     before.projectPath !== after.projectPath ||
     before.scopePrefix !== after.scopePrefix
   ) {
-    return []
+    return { changes: [], complete: false }
   }
 
+  if (!before.complete || !after.complete) return { changes: [], complete: false }
+  const committedPaths = await committedPathsBetweenSnapshots(before, after)
   const paths = Array.from(new Set([
     ...before.worktreeEntries.keys(),
     ...after.worktreeEntries.keys(),
+    ...committedPaths,
   ])).sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }))
+  if (paths.length > MAX_TURN_CHANGED_FILES) return { changes: [], complete: false }
+
   const compareDir = await mkdtemp(join(tmpdir(), 'radius-turn-worktree-diff-'))
   try {
     const changes: TurnWorktreeFileChange[] = []
-    for (const path of paths.slice(0, MAX_TURN_CHANGED_FILES)) {
+    for (const path of paths) {
       const beforeContent = await snapshotFileContent(before, path)
       const afterContent = await snapshotFileContent(after, path)
       if (beforeContent === undefined || afterContent === undefined) continue
@@ -277,7 +342,7 @@ export async function diffTurnWorktreeSnapshots(
         isBinary: isBinaryPatchSection(patch),
       })
     }
-    return changes
+    return { changes, complete: true }
   } finally {
     await rm(compareDir, { recursive: true, force: true })
   }

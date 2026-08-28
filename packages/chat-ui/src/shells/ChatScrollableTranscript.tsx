@@ -1121,26 +1121,31 @@ function collectFileChangeTools(items: AgentEventItem[]): ToolItem[] {
   return tools
 }
 
-function normalizeChatFileChangePath(path: string, projectPath?: string): string {
+function normalizeChatFileChangePath(path: string, projectPath?: string): string | null {
   let normalized = path.trim().replace(/\\/g, '/')
+  const isAbsolutePath = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)
   const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? ''
   if (normalizedProjectPath) {
     const comparablePath = normalized.replace(/^\/+/, '')
     const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '')
     if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
       normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '')
+    } else if (isAbsolutePath) {
+      return null
     }
   }
-  return normalized || path
+  return normalized || null
 }
 
 export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
   const byPath = new Map<string, { file: ChatFileChangeSummaryFile; authoritative: boolean }>()
 
   const addFile = (file: ChatFileChangeSummaryFile, authoritative: boolean) => {
+    const normalizedPath = normalizeChatFileChangePath(file.path, file.projectPath)
+    if (!normalizedPath) return
     const normalizedFile = {
       ...file,
-      path: normalizeChatFileChangePath(file.path, file.projectPath),
+      path: normalizedPath,
     }
     const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`
     const current = byPath.get(identity)
@@ -1762,6 +1767,7 @@ function AgentContentPlaceholder({
 
 function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   item,
+  fileChangeSummaryRevision,
   dimmedClasses,
   dimmedStyle,
   visualStyle,
@@ -1780,6 +1786,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   suppressCopyResponseButton = false,
 }: {
   item: { kind: 'agent'; entry: AgentRunEntry }
+  fileChangeSummaryRevision: string
   dimmedClasses: string
   dimmedStyle?: React.CSSProperties
   visualStyle: 'default' | 'inline-start'
@@ -1927,7 +1934,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const hasCompactionBoundary = finalEntries.some(
     (entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem),
   )
-  const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items])
+  const fileChanges = React.useMemo(
+    () => collectChatFileChanges(item.entry.items),
+    [fileChangeSummaryRevision, item.entry.items],
+  )
   const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0
 
   React.useEffect(() => {
@@ -2205,6 +2215,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
 
 interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   group: TurnGroup<TUser>
+  agentFileChangeSummaryRevision: string
   index: number
   editingIndex: number | null
   undoBaseline: UndoBaseline | null
@@ -2304,6 +2315,7 @@ function buildTurnGroupStyle(
 
 function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   group,
+  agentFileChangeSummaryRevision,
   index,
   editingIndex,
   undoBaseline,
@@ -2508,6 +2520,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
       ) : group.agentItem ? (
         <AgentMessageContent
           item={group.agentItem}
+          fileChangeSummaryRevision={agentFileChangeSummaryRevision}
           dimmedClasses={agentDimmedClasses}
           dimmedStyle={agentDimmedStyle}
           visualStyle={visualStyle}
@@ -2545,6 +2558,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
   return (
     prev.group.userEntry === next.group.userEntry &&
     agentEntryEqual &&
+    prev.agentFileChangeSummaryRevision === next.agentFileChangeSummaryRevision &&
     prev.group.intraTurnUserEntries === next.group.intraTurnUserEntries &&
     prev.index === next.index &&
     prev.editingIndex === next.editingIndex &&
@@ -3679,6 +3693,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                       ) : null}
                       {renderedTurnGroups.map((group, renderedIndex) => {
                         const index = hiddenTurnGroupCount + renderedIndex
+                        const isLastGroup = renderedIndex === renderedTurnGroups.length - 1
                         const modelChangeEvent = modelChangeEventsByUserKey.get(group.userEntry.key)
                         const deferAgentContent =
                           !stickyUserMessage &&
@@ -3700,6 +3715,13 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                             ) : null}
                             <MemoizedTurnGroupContent
                               group={group}
+                              agentFileChangeSummaryRevision={
+                                isLastGroup && group.agentItem
+                                  ? collectChatFileChanges(group.agentItem.entry.items)
+                                    .map((file) => `${file.projectPath ?? ''}\0${file.path}\0${file.additions}\0${file.deletions}`)
+                                    .join('\u0001')
+                                  : ''
+                              }
                               index={index}
                               editingIndex={editingState.index}
                               undoBaseline={undoBaseline}
@@ -3711,7 +3733,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               visualStyle={visualStyle}
                               scrollContainerRef={scrollContainerRef}
                               stickyMask={stickyTranscriptMask}
-                              isLastGroup={renderedIndex === renderedTurnGroups.length - 1}
+                              isLastGroup={isLastGroup}
                               stickyUserMessage={stickyUserMessage}
                               measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(
                                 group.userEntry.key,

@@ -1111,7 +1111,10 @@ interface TabsContextProps {
     options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
   ) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
-  deleteTabGroup: (groupId: string) => void
+  deleteTabGroup: (
+    groupId: string,
+    options?: { recordRecentlyClosed?: boolean; waitForBeforeUnload?: boolean },
+  ) => void
   setEditingTabGroupId: (groupId: string | null) => void
   beginTabTearOutPreview: (
     tabId: number,
@@ -1995,12 +1998,30 @@ export function TabsContextProvider({
     [openWorkspaceTabWithProjectGroup, shouldPreserveActiveStreamingChat],
   )
 
-  const handleWorktreeDeleted = React.useCallback((groupId: string, rootPath: string) => {
-    // The folder is gone — close the projected group (and its tabs) and drop
-    // the workspace from the recent list so it can't be reopened.
-    runtime.deleteTabGroup(groupId)
-    recentProjectsStore.forget(rootPath)
+  const handleWorktreeDeleted = React.useCallback((groupId: string, _rootPath: string) => {
+    // Main has accepted deletion and blocked new workspace activity. Close the
+    // projection immediately while quiescence, hooks, and Git continue.
+    void runtime.deleteTabGroup(groupId, {
+      recordRecentlyClosed: false,
+      waitForBeforeUnload: false,
+    })
   }, [runtime])
+
+  React.useEffect(() => window.browserShell.worktrees.onDeletionAccepted((payload) => {
+    const matchingGroupIds = runtime.tabGroups.flatMap((group) => {
+      const project = group.projectId ? projectsById[group.projectId] : null
+      return project && (
+        project.workspaceId === payload.workspaceId ||
+        project.rootPath === payload.rootPath
+      ) ? [group.id] : []
+    })
+    for (const groupId of matchingGroupIds) {
+      void runtime.deleteTabGroup(groupId, {
+        recordRecentlyClosed: false,
+        waitForBeforeUnload: false,
+      })
+    }
+  }), [projectsById, runtime])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)

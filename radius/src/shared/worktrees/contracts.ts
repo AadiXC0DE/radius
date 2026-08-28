@@ -4,6 +4,7 @@ export const WORKTREE_LIST_CHANNEL = 'browser-shell:worktrees:list'
 export const WORKTREE_RENAME_CHANNEL = 'browser-shell:worktrees:rename'
 export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
 export const WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL = 'browser-shell:worktrees:delete-with-confirmation'
+export const WORKTREE_DELETION_ACCEPTED_EVENT = 'browser-shell:worktrees:deletion-accepted'
 export const WORKTREE_GET_SETUP_CHANNEL = 'browser-shell:worktrees:get-setup'
 export const WORKTREE_RUN_SETUP_CHANNEL = 'browser-shell:worktrees:run-setup'
 
@@ -144,6 +145,11 @@ export interface BrowserShellDeleteWorktreeWithConfirmationRequest extends Brows
   label?: string | null
 }
 
+export interface BrowserShellWorktreeDeletionAcceptedPayload {
+  workspaceId: string
+  rootPath: string
+}
+
 export type BrowserShellDeleteWorktreeResponse =
   | {
       success: true
@@ -152,7 +158,7 @@ export type BrowserShellDeleteWorktreeResponse =
   | {
       success: false
       error: string
-      errorType: 'not-found' | 'not-managed' | 'git-command-failed'
+      errorType: 'not-found' | 'not-managed' | 'git-command-failed' | 'activity-shutdown-failed'
     }
 
 export type BrowserShellDeleteWorktreeWithConfirmationResponse =

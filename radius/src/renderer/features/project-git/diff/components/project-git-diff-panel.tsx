@@ -23,6 +23,11 @@ import {
   type DiffRowMeasurement,
 } from '../lib/project-git-diff-height-trace'
 import { estimateDiffRowHeight } from '../lib/project-git-diff-row-height'
+import {
+  PROJECT_GIT_DIFF_SCROLL_PROFILE_ENABLED,
+  recordDiffReactCommit,
+  recordDiffVisibleRange,
+} from '../lib/project-git-diff-scroll-profile'
 import { useProjectGitDiffData, useDiffHeaderTotals } from '../hooks/use-project-git-diff-data'
 import { useProjectGitPreferredEditor } from '../hooks/use-project-git-preferred-editor'
 import { VirtualList, type VirtualListHandle, type VirtualListRow } from './project-git-virtual-list'
@@ -388,12 +393,13 @@ export function ProjectGitDiffPanel({
   // pending row entering it gets requested; the data hook bounds concurrency.
   const [visibleRange, setVisibleRange] = React.useState<{ startIndex: number; endIndex: number } | null>(null)
   const handleVisibleRangeChange = React.useCallback((startIndex: number, endIndex: number) => {
+    recordDiffVisibleRange(startIndex, endIndex, renderedTargetFiles.length)
     setVisibleRange((current) =>
       current && current.startIndex === startIndex && current.endIndex === endIndex
         ? current
         : { startIndex, endIndex },
     )
-  }, [])
+  }, [renderedTargetFiles.length])
 
   React.useEffect(() => {
     if (!visibleRange || !hasLoadedSelectedTarget) return
@@ -441,7 +447,11 @@ export function ProjectGitDiffPanel({
     ?? (showSelectedTargetContent ? state.baseBranch : null)
     ?? branchOptionsState.defaultBranch
   React.useEffect(() => {
-    if (!onSelectionChange || isTurnDiff) return
+    if (!onSelectionChange) return
+    if (isTurnDiff) {
+      onSelectionChange({ mode: 'last-turn', baseBranch: null })
+      return
+    }
     onSelectionChange({
       mode: selectedDiffMode,
       baseBranch: selectedDiffMode === 'branch' ? displayedBaseBranch ?? null : null,
@@ -577,15 +587,29 @@ export function ProjectGitDiffPanel({
                 poolOptions={DIFF_WORKER_POOL_OPTIONS}
                 highlighterOptions={DIFF_HIGHLIGHTER_OPTIONS}
               >
-                <VirtualList
-                  ref={listRef}
-                  rows={listRows}
-                  renderRow={renderListRow}
-                  className={DIFF_SCROLLER_CLASS_NAME}
-                  style={DIFF_SCROLLER_STYLE}
-                  onVisibleRangeChange={handleVisibleRangeChange}
-                  onRowMeasured={handleRowMeasured}
-                />
+                {PROJECT_GIT_DIFF_SCROLL_PROFILE_ENABLED ? (
+                  <React.Profiler id="project-git-diff-list" onRender={recordDiffReactCommit}>
+                    <VirtualList
+                      ref={listRef}
+                      rows={listRows}
+                      renderRow={renderListRow}
+                      className={DIFF_SCROLLER_CLASS_NAME}
+                      style={DIFF_SCROLLER_STYLE}
+                      onVisibleRangeChange={handleVisibleRangeChange}
+                      onRowMeasured={handleRowMeasured}
+                    />
+                  </React.Profiler>
+                ) : (
+                  <VirtualList
+                    ref={listRef}
+                    rows={listRows}
+                    renderRow={renderListRow}
+                    className={DIFF_SCROLLER_CLASS_NAME}
+                    style={DIFF_SCROLLER_STYLE}
+                    onVisibleRangeChange={handleVisibleRangeChange}
+                    onRowMeasured={handleRowMeasured}
+                  />
+                )}
               </WorkerPoolContextProvider>
             )}
           </div>

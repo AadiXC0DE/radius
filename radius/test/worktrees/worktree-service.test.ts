@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { setWorkspaceActivityOwners } from '../../src/main/features/worktrees/workspace-activity-owners.ts'
+
 import {
   _clearNewbornWorktreeProtectionsForTests,
   _resetGitHubAuthTestFailureForTests,
@@ -892,12 +894,32 @@ test('cleanup keeps protected worktrees and prunes older ownerless ready session
         projectPath: protectedWorkspace.rootPath,
         status: 'interrupted',
       })
+      const idle = { stoppedCount: 0, remainingCount: 0 }
+      setWorkspaceActivityOwners({
+        setup: { hasActive: () => false, stop: async () => undefined },
+        terminal: {
+          hasActiveProject: (projectPath) => projectPath === protectedWorkspace.rootPath,
+          stopProject: async () => idle,
+        },
+        chat: { hasActiveProject: () => false, stopProject: async () => idle },
+        claude: { hasActiveProject: () => false, stopProject: async () => idle },
+        projectGit: {
+          hasActiveProjectGitChangeWatch: () => false,
+          closeProjectGitChangeWatches: async () => 0,
+        },
+      })
+      const activeCleanup = await cleanupRadiusWorktrees()
+      assert.equal(activeCleanup.deletedCount, 0)
+      assert.equal(listRadiusWorktrees().worktrees.length, 11)
+      setWorkspaceActivityOwners(null)
+
       const cleanup = await cleanupRadiusWorktrees()
       assert.equal(cleanup.deletedCount, 1)
       const remaining = listRadiusWorktrees().worktrees
       assert.equal(remaining.length, 10)
       assert.equal(remaining.every((record) => record.worktree?.status === 'ready'), true)
     } finally {
+      setWorkspaceActivityOwners(null)
       rmSync(repoPath, { recursive: true, force: true })
     }
   })

@@ -396,6 +396,9 @@ export async function removeRecentWorkspace(
 
   const workspace = matchingWorktree(active, worktrees)
 
+  // Stabilize the archive snapshot before reading it. Physical removal below
+  // still goes through the worktree deletion coordinator, which repeats these
+  // stops and also owns agents and Git watchers.
   try {
     const { browserShellTerminalService } = await import('@main/lib/terminal/terminal-service')
     await browserShellTerminalService.stopProject(workspacePath)

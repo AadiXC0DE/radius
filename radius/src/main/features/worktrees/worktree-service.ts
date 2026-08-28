@@ -23,6 +23,7 @@ import {
   type BrowserShellRenameWorktreeRequest,
   type BrowserShellRenameWorktreeResponse,
   type BrowserShellWorktreeOrigin,
+  type BrowserShellWorktreeDeletionAcceptedPayload,
   type BrowserShellWorktreeStatus,
   type BrowserShellWorktreeStartingState,
   type BrowserShellWorkspaceRecord,
@@ -33,6 +34,11 @@ import {
   getProjectSettingsEnvironment,
   getProjectSettingsSnapshot,
 } from '@main/features/project-settings/project-settings-service'
+import {
+  blockWorkspaceActivity,
+  unblockWorkspaceActivity,
+} from './workspace-activity-guard'
+import { getWorkspaceActivityOwners } from './workspace-activity-owners'
 
 const GIT_TIMEOUT_MS = 60_000
 const LIFECYCLE_SCRIPT_TIMEOUT_MS = 10 * 60_000
@@ -46,6 +52,7 @@ const GITHUB_TOKEN_ENVIRONMENT_KEYS = [
   'GH_ENTERPRISE_TOKEN',
   'GITHUB_ENTERPRISE_TOKEN',
 ] as const
+const WORKTREE_QUIESCENCE_TIMEOUT_MS = 5_000
 
 type GitResult = {
   stdout: string
@@ -77,6 +84,21 @@ type PreparedWorktreeDeletion =
 export type StartedWorktreeDeletion = {
   response: BrowserShellDeleteWorktreeResponse
   completion?: Promise<BrowserShellDeleteWorktreeResponse>
+}
+
+type WorktreeDeletionOptions = {
+  activityPolicy?: 'cancel' | 'require-idle'
+  deleteBranch?: boolean
+  runArchiveHook?: boolean
+}
+
+class WorkspaceActivityError extends Error {
+  constructor(
+    message: string,
+    readonly busy: boolean,
+  ) {
+    super(message)
+  }
 }
 
 type SessionWorktreeArchiveSnapshot = {
@@ -119,6 +141,7 @@ class WorktreeGitError extends Error {
 
 const newbornWorktreePaths = new Map<string, number>()
 let githubAuthTestFailureInjected = false
+const activeWorktreeDeletions = new Map<string, Promise<BrowserShellDeleteWorktreeResponse>>()
 
 export function _clearNewbornWorktreeProtectionsForTests(): void {
   newbornWorktreePaths.clear()
@@ -134,13 +157,27 @@ export function _resetGitHubAuthTestFailureForTests(): void {
 // subscribers don't keep a stale snapshot. Kept as a one-way hook to avoid a
 // static import cycle between the two services.
 let worktreeMetadataChangeListener: (() => void) | null = null
+let worktreeDeletionAcceptedListener: ((payload: BrowserShellWorktreeDeletionAcceptedPayload) => void) | null = null
 
 export function setWorktreeMetadataChangeListener(listener: (() => void) | null): void {
   worktreeMetadataChangeListener = listener
 }
 
+export function setWorktreeDeletionAcceptedListener(
+  listener: ((payload: BrowserShellWorktreeDeletionAcceptedPayload) => void) | null,
+): void {
+  worktreeDeletionAcceptedListener = listener
+}
+
 function notifyWorktreeMetadataChanged(): void {
   worktreeMetadataChangeListener?.()
+}
+
+function notifyWorktreeDeletionAccepted(record: BrowserShellWorkspaceRecord): void {
+  worktreeDeletionAcceptedListener?.({
+    workspaceId: record.id,
+    rootPath: record.worktree?.path ?? record.rootPath,
+  })
 }
 
 function getErrorMessage(error: unknown): string {
@@ -1392,14 +1429,104 @@ function prepareRadiusWorktreeDeletion(request: BrowserShellDeleteWorktreeReques
   return { success: true, record }
 }
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new WorkspaceActivityError(message, false)), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+async function quiesceWorktreeActivity(
+  record: BrowserShellWorkspaceRecord,
+  policy: NonNullable<WorktreeDeletionOptions['activityPolicy']>,
+): Promise<void> {
+  const projectPath = record.worktree?.path ?? record.rootPath
+  const owners = getWorkspaceActivityOwners()
+  const setupRequest: BrowserShellDeleteWorktreeRequest = {
+    workspaceId: record.id,
+    rootPath: record.rootPath,
+    ...(record.worktree?.path ? { worktreePath: record.worktree.path } : {}),
+  }
+
+  if (policy === 'require-idle') {
+    const activeOwners = [
+      owners.setup.hasActive(setupRequest) ? 'setup' : null,
+      owners.terminal.hasActiveProject(projectPath) ? 'terminal' : null,
+      owners.chat.hasActiveProject(projectPath) ? 'agent' : null,
+      owners.claude.hasActiveProject(projectPath) ? 'Claude session' : null,
+      owners.projectGit.hasActiveProjectGitChangeWatch(projectPath) ? 'Git watcher' : null,
+    ].filter((owner): owner is string => Boolean(owner))
+    if (activeOwners.length > 0) {
+      throw new WorkspaceActivityError(
+        `Automatic cleanup skipped an active worktree (${activeOwners.join(', ')}).`,
+        true,
+      )
+    }
+    return
+  }
+
+  const shutdownTasks = [
+    owners.setup.stop(setupRequest, 'The worktree was deleted before setup finished.'),
+    owners.terminal.stopProject(projectPath).then((result) => {
+      if (result.remainingCount > 0) throw new Error(`${result.remainingCount} terminal session(s) did not stop.`)
+    }),
+    owners.chat.stopProject(projectPath).then((result) => {
+      if (result.remainingCount > 0) throw new Error(`${result.remainingCount} agent turn(s) did not stop.`)
+    }),
+    owners.claude.stopProject(projectPath, 'worktree-deletion').then((result) => {
+      if (result.remainingCount > 0) throw new Error(`${result.remainingCount} Claude session(s) did not stop.`)
+    }),
+    owners.projectGit.closeProjectGitChangeWatches(projectPath).then(() => undefined),
+  ]
+  const results = await withTimeout(
+    Promise.allSettled(shutdownTasks),
+    WORKTREE_QUIESCENCE_TIMEOUT_MS,
+    'Timed out while stopping workspace activity. The worktree was preserved.',
+  )
+  const failures = results.flatMap((result) =>
+    result.status === 'rejected'
+      ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+      : [])
+  if (failures.length > 0) {
+    throw new WorkspaceActivityError(
+      `Could not stop workspace activity: ${failures.join(' ')}`,
+      false,
+    )
+  }
+}
+
+async function hasWorktreeActivity(record: BrowserShellWorkspaceRecord): Promise<boolean> {
+  const projectPath = record.worktree?.path ?? record.rootPath
+  const owners = getWorkspaceActivityOwners()
+  const setupRequest: BrowserShellDeleteWorktreeRequest = {
+    workspaceId: record.id,
+    rootPath: record.rootPath,
+    ...(record.worktree?.path ? { worktreePath: record.worktree.path } : {}),
+  }
+  return owners.setup.hasActive(setupRequest) ||
+    owners.terminal.hasActiveProject(projectPath) ||
+    owners.chat.hasActiveProject(projectPath) ||
+    owners.claude.hasActiveProject(projectPath) ||
+    owners.projectGit.hasActiveProjectGitChangeWatch(projectPath)
+}
+
 async function finishRadiusWorktreeDeletion(
   record: BrowserShellWorkspaceRecord,
+  options: WorktreeDeletionOptions,
 ): Promise<BrowserShellDeleteWorktreeResponse> {
   try {
+    await quiesceWorktreeActivity(record, options.activityPolicy ?? 'cancel')
     const sourceProjectPath = record.sourceProjectPath ?? record.rootPath
     const settings = getProjectSettingsSnapshot(sourceProjectPath).effective
     const archiveCommand = settings.scripts.archive.trim()
-    if (archiveCommand && isDirectory(record.rootPath)) {
+    if (options.runArchiveHook !== false && archiveCommand && isDirectory(record.rootPath)) {
       await runLifecycleScript(archiveCommand, record.rootPath, lifecycleEnvironment(record))
     }
     const branch = record.worktree?.path && isDirectory(record.worktree.path)
@@ -1407,6 +1534,7 @@ async function finishRadiusWorktreeDeletion(
       : record.worktree?.branch ?? null
     await removeWorktreeFromGit(record)
     if (
+      options.deleteBranch !== false &&
       settings.git.deleteBranchOnArchive &&
       branch &&
       !branchMatchesBaseRef(branch, settings.git.baseRef)
@@ -1427,34 +1555,60 @@ async function finishRadiusWorktreeDeletion(
     notifyWorktreeMetadataChanged()
     return { success: true, workspaceId: record.id }
   } catch (error) {
-    upsertWorktreeRecord(withWorktreeStatus(record, 'failed', getErrorMessage(error)))
+    const activityError = error instanceof WorkspaceActivityError ? error : null
+    const latestRecord = findWorktreeRecord({ workspaceId: record.id }) ?? record
+    upsertWorktreeRecord(withWorktreeStatus(
+      latestRecord,
+      activityError?.busy ? 'ready' : 'failed',
+      activityError?.busy ? null : getErrorMessage(error),
+    ))
     notifyWorktreeMetadataChanged()
     return {
       success: false,
       error: getErrorMessage(error),
-      errorType: 'git-command-failed',
+      errorType: activityError ? 'activity-shutdown-failed' : 'git-command-failed',
     }
   }
 }
 
 export function startDeletingRadiusWorktree(
   request: BrowserShellDeleteWorktreeRequest,
+  options: WorktreeDeletionOptions = {},
 ): StartedWorktreeDeletion {
+  const existingRecord = findWorktreeRecord(request)
+  const existingCompletion = existingRecord ? activeWorktreeDeletions.get(existingRecord.id) : undefined
+  if (existingRecord && existingCompletion) {
+    return {
+      response: { success: true, workspaceId: existingRecord.id },
+      completion: existingCompletion,
+    }
+  }
+
   const prepared = prepareRadiusWorktreeDeletion(request)
   if (!prepared.success) {
     return { response: prepared }
   }
 
+  const roots = [prepared.record.rootPath, prepared.record.worktree?.path]
+    .filter((root): root is string => Boolean(root))
+  blockWorkspaceActivity(prepared.record.id, roots)
+  const completion = finishRadiusWorktreeDeletion(prepared.record, options).finally(() => {
+    unblockWorkspaceActivity(prepared.record.id)
+    activeWorktreeDeletions.delete(prepared.record.id)
+  })
+  activeWorktreeDeletions.set(prepared.record.id, completion)
+  notifyWorktreeDeletionAccepted(prepared.record)
   return {
     response: { success: true, workspaceId: prepared.record.id },
-    completion: finishRadiusWorktreeDeletion(prepared.record),
+    completion,
   }
 }
 
 export async function deleteRadiusWorktree(
   request: BrowserShellDeleteWorktreeRequest,
+  options: WorktreeDeletionOptions = {},
 ): Promise<BrowserShellDeleteWorktreeResponse> {
-  const deletion = startDeletingRadiusWorktree(request)
+  const deletion = startDeletingRadiusWorktree(request, options)
   if (!deletion.response.success) return deletion.response
   return deletion.completion ?? deletion.response
 }
@@ -1477,6 +1631,44 @@ export async function recoverRadiusWorktreeAfterFailedDeletion(
   })
   notifyWorktreeMetadataChanged()
   return true
+}
+
+export async function reconcileInterruptedRadiusWorktreeDeletions(): Promise<{
+  finalizedCount: number
+  failedCount: number
+}> {
+  const records = readWorktreesMetadata()
+  const interrupted = records.filter((record) => record.worktree?.status === 'deleting')
+  if (interrupted.length === 0) return { finalizedCount: 0, failedCount: 0 }
+
+  const finalizedIds = new Set<string>()
+  const failedById = new Map<string, BrowserShellWorkspaceRecord>()
+  for (const record of interrupted) {
+    const worktreePath = record.worktree?.path ?? record.rootPath
+    if (!existsSync(worktreePath)) {
+      const gitRoot = record.worktree?.gitRoot
+      if (gitRoot && isDirectory(gitRoot)) {
+        await git(gitRoot, ['worktree', 'prune']).catch((error) => {
+          console.warn('[worktrees] failed to prune an interrupted deletion:', getErrorMessage(error))
+        })
+      }
+      finalizedIds.add(record.id)
+      forgetNewbornWorktree(worktreePath)
+      continue
+    }
+
+    const usable = await isUsableGitWorktree(worktreePath)
+    const message = usable
+      ? 'Deletion was interrupted before completion. Retry deletion.'
+      : 'Deletion was interrupted and left a partial worktree. Files were preserved; retry deletion or recover them manually.'
+    failedById.set(record.id, withWorktreeStatus(record, 'failed', message))
+  }
+
+  writeWorktreesMetadata(records
+    .filter((record) => !finalizedIds.has(record.id))
+    .map((record) => failedById.get(record.id) ?? record))
+  notifyWorktreeMetadataChanged()
+  return { finalizedCount: finalizedIds.size, failedCount: failedById.size }
 }
 
 export async function archiveRadiusWorktreeForHistory(
@@ -1646,31 +1838,20 @@ export async function cleanupRadiusWorktrees(options: CleanupOptions = {}): Prom
 
   const deleteCandidates = candidates.slice(WORKTREE_KEEP_COUNT)
   const deletedIds = new Set<string>()
-  const failedRecords = new Map<string, BrowserShellWorkspaceRecord>()
 
   for (const record of deleteCandidates) {
-    try {
-      await removeWorktreeFromGit(record)
+    if (await hasWorktreeActivity(record)) continue
+    const deletion = await deleteRadiusWorktree(
+      { workspaceId: record.id },
+      {
+        activityPolicy: 'require-idle',
+        deleteBranch: false,
+        runArchiveHook: false,
+      },
+    )
+    if (deletion.success) {
       deletedIds.add(record.id)
-      if (record.worktree?.path) {
-        forgetNewbornWorktree(record.worktree.path)
-      }
-    } catch (error) {
-      failedRecords.set(record.id, withWorktreeStatus(record, 'failed', getErrorMessage(error)))
     }
-  }
-
-  if (deleteCandidates.length > 0) {
-    // Re-read metadata before the final write. Deletion now runs in the
-    // background, so an explicit delete (or another cleanup pass) can mutate the
-    // store while this pass is still awaiting Git removal. Rewriting the stale
-    // pre-await `records` snapshot would resurrect a just-deleted record, so
-    // apply only our own deleted/failed ids to the latest on-disk state.
-    const latest = readWorktreesMetadata()
-    writeWorktreesMetadata(latest
-      .filter((record) => !deletedIds.has(record.id))
-      .map((record) => failedRecords.get(record.id) ?? record))
-    notifyWorktreeMetadataChanged()
   }
 
   return {

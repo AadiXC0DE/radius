@@ -18,6 +18,7 @@ function fileChange({
   additions = 1,
   deletions = 1,
   toolId,
+  snapshotScope,
 }: {
   conversationTurnId: string
   projectPath: string
@@ -28,6 +29,7 @@ function fileChange({
   additions?: number
   deletions?: number
   toolId?: string
+  snapshotScope?: ChatTurnFileChangeRecord['snapshotScope']
 }): ChatTurnFileChangeRecord {
   return {
     turnId: conversationTurnId,
@@ -43,6 +45,7 @@ function fileChange({
     patch,
     displayDiff: null,
     firstChangedLine: 1,
+    ...(snapshotScope ? { snapshotScope } : {}),
     isBinary: false,
     createdAt: seq,
   }
@@ -164,6 +167,86 @@ test('turn diff remains pinned when the same conversation has a newer turn', asy
   if (!original.success || !newer.success) return
   assert.deepEqual(original.files.map((file) => file.path), ['src/a.ts'])
   assert.deepEqual(newer.files.map((file) => file.path), ['src/b.ts'])
+})
+
+test('turn diff uses only the latest cumulative turn snapshot instead of summing snapshot history', async () => {
+  const firstSnapshotPatch = PATCH_A.replace('+new a', '+first a')
+  const finalSnapshotPatch = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1 +1,2 @@',
+    '-old a',
+    '+first a',
+    '+final a',
+  ].join('\n')
+  const source = dataSource({
+    owners: { 'turn-1': 'conversation-a' },
+    records: [
+      fileChange({
+        conversationTurnId: 'turn-1',
+        projectPath: '/project/a',
+        path: 'src/a.ts',
+        patch: PATCH_A,
+        additions: 1,
+        deletions: 1,
+        seq: 1,
+        toolId: 'item-tool',
+        snapshotScope: 'item',
+      }),
+      fileChange({
+        conversationTurnId: 'turn-1',
+        projectPath: '/project/a',
+        path: 'src/b.ts',
+        patch: PATCH_B,
+        additions: 1,
+        deletions: 1,
+        seq: 2,
+        toolId: 'item-tool-2',
+        snapshotScope: 'item',
+      }),
+      fileChange({
+        conversationTurnId: 'turn-1',
+        projectPath: '/project/a',
+        path: 'src/a.ts',
+        patch: firstSnapshotPatch,
+        additions: 1,
+        deletions: 1,
+        seq: 3,
+        toolId: 'exec-1',
+        snapshotScope: 'turn',
+      }),
+      fileChange({
+        conversationTurnId: 'turn-1',
+        projectPath: '/project/a',
+        path: 'src/a.ts',
+        patch: finalSnapshotPatch,
+        additions: 2,
+        deletions: 1,
+        seq: 4,
+        toolId: 'exec-2',
+        snapshotScope: 'turn',
+      }),
+    ],
+  })
+
+  const summary = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-1', source)
+  assert.equal(summary.success, true)
+  if (!summary.success) return
+  assert.deepEqual(summary.files.map((file) => ({
+    path: file.path,
+    additions: file.additions,
+    deletions: file.deletions,
+  })), [{ path: 'src/a.ts', additions: 2, deletions: 1 }])
+
+  const body = await readTurnDiffFiles('/project/a', 'conversation-a', 'turn-1', [{
+    path: 'src/a.ts',
+    mode: 'branch',
+    baseBlobOid: null,
+    currentBlobOid: null,
+  }], source)
+  assert.equal(body.files[0]?.success, true)
+  if (body.files[0]?.success) assert.equal(body.files[0].patch, finalSnapshotPatch)
 })
 
 test('turn diff renders a terminal-driven deleted file from its captured patch', async () => {

@@ -247,6 +247,32 @@ describe('canonical Radius agent events', () => {
     })
   })
 
+  it('lets an explicit new-file signal override a legacy generic modify kind', () => {
+    const [projected] = projectCanonicalRadiusEventsToAgentEvents([
+      event(1, 'file.patch.updated', {
+        toolId: 'edit-1',
+        toolName: 'CodexApplyPatch',
+        snapshotScope: 'item',
+        file: {
+          path: '/tmp/new.md',
+          kind: 'modify',
+          newFile: true,
+          afterFullFileContent: '# New\n',
+          linesAdded: 1,
+          linesRemoved: 0,
+        },
+      }),
+    ]) as AgentToolCallEvent[]
+
+    expect(projected.result).toMatchObject({
+      success: {
+        kind: 'add',
+        newFile: true,
+        files: [{ kind: 'add', newFile: true }],
+      },
+    })
+  })
+
   it('preserves generic error disclosure details through canonical projection', () => {
     const [projected] = projectCanonicalRadiusEventsToAgentEvents([
       event(1, 'turn.error', {

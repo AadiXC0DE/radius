@@ -79,6 +79,10 @@ const PANEL_TYPES_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-panel-types.ts'),
   'utf8',
 )
+const DIFF_INTERNAL_PAGE_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/internal-pages/diffs/main.tsx'),
+  'utf8',
+)
 const PANEL_FILE_TREE_LIB_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-file-tree.ts'),
   'utf8',
@@ -179,6 +183,10 @@ test('last-turn diff panel can fall back to Pi summary files', () => {
   assert.match(PANEL_DATA_HOOK_SOURCE, /window\.browserShell\.projectGit\.turnDiffFiles/)
   assert.match(PANEL_DATA_HOOK_SOURCE, /file\.firstChangedLine/)
   assert.match(PANEL_DATA_HOOK_SOURCE, /@@ -\$\{firstChangedLine\}/)
+  assert.match(PANEL_TYPES_SOURCE, /ProjectGitDiffMode \| 'last-turn'/)
+  assert.match(PANEL_SOURCE, /if \(isTurnDiff\) \{[\s\S]*onSelectionChange\(\{ mode: 'last-turn', baseBranch: null \}\)/)
+  assert.match(DIFF_INTERNAL_PAGE_SOURCE, /selection\.mode === 'last-turn' \? null : selection\.mode/)
+  assert.match(DIFF_INTERNAL_PAGE_SOURCE, /selection\.mode === 'last-turn' \? null : selection\.baseBranch/)
 })
 
 test('diff renderer cleanup keeps orchestration split from state, header, and placeholder helpers', () => {
@@ -267,7 +275,7 @@ test('project git summary fills normal unknown line stats with Codex-style bound
   assert.match(BRANCH_DIFF_SOURCE, /const SUMMARY_UNKNOWN_TEXT_STATS_MAX_BYTES = 12 \* 1024 \* 1024/)
   assert.match(BRANCH_DIFF_SOURCE, /const SUMMARY_UNKNOWN_TOTAL_MAX_BYTES = 12 \* 1024 \* 1024/)
   assert.match(BRANCH_DIFF_SOURCE, /const SUMMARY_UNKNOWN_MAX_CHANGED_LINE_BYTES = 1024 \* 1024/)
-  assert.match(BRANCH_DIFF_SOURCE, /enumerateNativeWorkdirDiffAgainstRef\(dir, baseCommitOid, scopePrefix\)/)
+  assert.match(BRANCH_DIFF_SOURCE, /enumerateNativeWorkdirDiffAgainstRef\(dir, baseCommitOid, scopePrefix, options\)/)
   assert.match(BRANCH_DIFF_SOURCE, /function addBoundedUnknownLineStats/)
   assert.match(BRANCH_DIFF_SOURCE, /function measureUnknownEntryForSummary/)
   assert.match(BRANCH_DIFF_SOURCE, /function isFolderOnlyDiffEntry/)
@@ -401,9 +409,20 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   assert.match(VIRTUAL_LIST_SOURCE, /export function computeRowOffsets/)
   assert.match(VIRTUAL_LIST_SOURCE, /export function findRowIndexAt/)
   assert.match(VIRTUAL_LIST_SOURCE, /export function findVisibleRange/)
-  assert.match(VIRTUAL_LIST_SOURCE, /findRowIndexAt\(previous\.offsets, previous\.scrollTop\)/)
+  assert.match(VIRTUAL_LIST_SOURCE, /export function createVirtualListLayout/)
+  assert.match(VIRTUAL_LIST_SOURCE, /const layout = React\.useMemo/)
+  assert.match(VIRTUAL_LIST_SOURCE, /\}, \[measurementVersion, rows\]\)/)
+  assert.match(VIRTUAL_LIST_SOURCE, /export function resolveAnchoredScrollTop/)
+  assert.match(VIRTUAL_LIST_SOURCE, /resolveAnchoredScrollTop\(previous\.layout, layout, previous\.scrollTop\)/)
   assert.match(VIRTUAL_LIST_SOURCE, /container\.scrollTop = target/)
+  assert.doesNotMatch(VIRTUAL_LIST_SOURCE, /const \[scrollTop, setScrollTop\]/)
+  assert.doesNotMatch(VIRTUAL_LIST_SOURCE, /setScrollTop\(/)
+  assert.doesNotMatch(VIRTUAL_LIST_SOURCE, /rowKeys\.indexOf/)
+  assert.match(VIRTUAL_LIST_SOURCE, /publishVisibleRange\(nextScrollTop, viewportHeightRef\.current\)/)
+  assert.match(VIRTUAL_LIST_SOURCE, /export const VirtualList = React\.memo\(VirtualListImpl\)/)
   assert.match(VIRTUAL_LIST_SOURCE, /new ResizeObserver/)
+  assert.match(VIRTUAL_LIST_SOURCE, /export function shouldRecordMeasuredHeight/)
+  assert.match(VIRTUAL_LIST_SOURCE, /if \(!shouldRecordMeasuredHeight\(known, estimated, measuredHeight\)\) continue/)
   assert.match(VIRTUAL_LIST_SOURCE, /data-virtual-row-key/)
   // Content transitions (placeholder -> skeleton -> body) invalidate stale
   // measurements pre-paint so rows below move down in the same frame.

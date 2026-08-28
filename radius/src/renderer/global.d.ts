@@ -351,6 +351,7 @@ import type {
   BrowserShellRenameWorktreeResponse,
   BrowserShellWorktreeSetupRequest,
   BrowserShellWorktreeSetupResponse,
+  BrowserShellWorktreeDeletionAcceptedPayload,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -2510,6 +2511,9 @@ declare global {
         deleteWithConfirmation: (
           request: BrowserShellDeleteWorktreeWithConfirmationRequest,
         ) => Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
+        onDeletionAccepted: (
+          callback: (payload: BrowserShellWorktreeDeletionAcceptedPayload) => void,
+        ) => () => void
       }
       recentWorkspaces: {
         list: () => Promise<BrowserShellRecentWorkspacesResponse>

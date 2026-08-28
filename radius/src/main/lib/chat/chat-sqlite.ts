@@ -72,6 +72,7 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
       patch TEXT,
       display_diff TEXT,
       first_changed_line INTEGER,
+      snapshot_scope TEXT CHECK(snapshot_scope IN ('item', 'turn') OR snapshot_scope IS NULL),
       is_binary INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       PRIMARY KEY (turn_id, seq, path),
@@ -162,6 +163,9 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
   }
   if (!hasColumn(db, 'turn_file_changes', 'first_changed_line')) {
     db.exec('ALTER TABLE turn_file_changes ADD COLUMN first_changed_line INTEGER')
+  }
+  if (!hasColumn(db, 'turn_file_changes', 'snapshot_scope')) {
+    db.exec("ALTER TABLE turn_file_changes ADD COLUMN snapshot_scope TEXT CHECK(snapshot_scope IN ('item', 'turn') OR snapshot_scope IS NULL)")
   }
   if (!hasColumn(db, 'turns', 'active_turn_index')) {
     db.exec('ALTER TABLE turns ADD COLUMN active_turn_index INTEGER')

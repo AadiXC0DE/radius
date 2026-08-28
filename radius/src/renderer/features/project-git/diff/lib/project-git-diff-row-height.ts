@@ -22,9 +22,13 @@ export const DIFF_ROW_HUNK_BLOCK_GAP_HEIGHT = 8
 // above, measured ready-row heights match this model exactly (instrumented
 // 2026-06-11 across 11 files; see ATTEMPTS.md in rebuild-radius-diff-panel).
 export const DIFF_ROW_BODY_CHROME_HEIGHT = 2
-// The deferred/binary/error card renders at 103px content + 2px borders
+// Deferred and too-large cards render at 103px content + 2px borders
 // (instrumented placeholderBodyPx: 105).
 export const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 105
+// Compact one-line notices use leading-4 (16px), py-2 (16px total), and the
+// placeholder wrapper's two 1px borders. Keeping this deterministic avoids a
+// 71px correction for every binary file first encountered while scrolling.
+export const DIFF_ROW_COMPACT_MESSAGE_BODY_HEIGHT = 34
 // Bodies that will load without user action reserve space from enumerate
 // line stats before the patch arrives: changed lines plus one hunk's worth
 // of context (3 lines either side) and its gap separator row.
@@ -44,7 +48,7 @@ export function estimateDiffRowHeight(entry: FileEntry, collapsed = false): numb
 
 /** Estimate plus where it came from and its terms, for height instrumentation. */
 export type DiffRowHeightExplanation = {
-  source: 'collapsed' | 'parsed-metadata' | 'enumerate-hunk-stats' | 'heuristic-added-deleted' | 'heuristic-modified' | 'placeholder'
+  source: 'collapsed' | 'parsed-metadata' | 'enumerate-hunk-stats' | 'heuristic-added-deleted' | 'heuristic-modified' | 'compact-message' | 'placeholder'
   height: number
   lineRows: number | null
   separators: number | null
@@ -91,7 +95,15 @@ export function explainDiffRowHeight(entry: FileEntry, collapsed = false): DiffR
       separators: hunkStats?.separatorCount ?? null,
     }
   }
-  // Deferred/binary/too-large/error rows keep rendering the placeholder body,
+  if (entry.load.kind === 'binary' || entry.load.kind === 'error') {
+    return {
+      source: 'compact-message',
+      height: DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_COMPACT_MESSAGE_BODY_HEIGHT,
+      lineRows: null,
+      separators: null,
+    }
+  }
+  // Deferred and too-large rows keep rendering the full placeholder body,
   // so the placeholder height is their steady state, not a transient.
   return {
     source: 'placeholder',

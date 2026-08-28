@@ -118,11 +118,12 @@ test('contentview runtime stashes restore-worthy tabs before native close', () =
   )
 
   const groupStart = runtime.indexOf('const recentlyClosedGroupRequest')
-  const groupEnd = runtime.indexOf('if (recentlyClosedGroupRequest)', groupStart)
+  const groupEnd = runtime.indexOf('const closedTabIds', groupStart)
   const groupClose = runtime.slice(groupStart, groupEnd)
   assert.match(groupClose, /for \(const \[handleIndex, handle\] of handlesToClose\.entries\(\)\)/)
+  assert.match(groupClose, /if \(recentlyClosedGroupRequest\)/)
   assert.ok(
-    groupClose.indexOf('stashRecentlyClosedTabForRestore(handle, recentlyClosedGroupRequest?.tabs[handleIndex])') <
+    groupClose.indexOf('stashRecentlyClosedTabForRestore(handle, recentlyClosedGroupRequest.tabs[handleIndex])') <
       groupClose.indexOf('closeResult = await manager.requestCloseTabs(handlesToClose'),
   )
 })

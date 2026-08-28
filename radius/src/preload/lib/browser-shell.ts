@@ -534,6 +534,7 @@ import {
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+  WORKTREE_DELETION_ACCEPTED_EVENT,
   WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
@@ -551,6 +552,7 @@ import {
   type BrowserShellRenameWorktreeResponse,
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
+  type BrowserShellWorktreeDeletionAcceptedPayload,
 } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -3056,6 +3058,15 @@ export const browserShell = {
         WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
         request,
       ) as Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
+    },
+    onDeletionAccepted: (callback: (payload: BrowserShellWorktreeDeletionAcceptedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeDeletionAcceptedPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WORKTREE_DELETION_ACCEPTED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKTREE_DELETION_ACCEPTED_EVENT, handler)
+      }
     },
   },
   recentWorkspaces: {

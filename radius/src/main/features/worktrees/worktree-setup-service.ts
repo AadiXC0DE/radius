@@ -20,6 +20,7 @@ import {
   resolveSourceProjectPathForWorkspace,
   updateRadiusWorktreeSetupStatus,
 } from './worktree-service'
+import { assertWorkspaceActivityAllowed } from './workspace-activity-guard'
 import { terminateSetupProcessTree } from './worktree-setup-process-tree'
 
 const MAX_SETUP_OUTPUT_CHARS = 1_000_000
@@ -121,6 +122,11 @@ export class BrowserShellWorktreeSetupService {
   run(request: BrowserShellWorktreeSetupRequest): BrowserShellWorktreeSetupResponse {
     const workspace = findWorkspace(request)
     if (!workspace?.worktree) return { success: false, error: 'Worktree not found.' }
+    try {
+      assertWorkspaceActivityAllowed(workspace.rootPath)
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
+    }
     if (workspace.worktree.status !== 'ready') {
       return { success: false, error: 'The worktree is not ready for setup.' }
     }
@@ -231,6 +237,11 @@ export class BrowserShellWorktreeSetupService {
     if (!workspace) return
     const run = this.activeByWorkspaceId.get(workspace.id)
     if (run) await this.interrupt(run, reason)
+  }
+
+  hasActive(request: BrowserShellWorktreeSetupRequest): boolean {
+    const workspace = findWorkspace(request)
+    return Boolean(workspace && this.activeByWorkspaceId.has(workspace.id))
   }
 
   async stopAll(): Promise<void> {
