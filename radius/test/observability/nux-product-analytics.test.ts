@@ -126,3 +126,34 @@ test('ignores activity outside an active startup NUX run', () => {
 
   assert.deepEqual(events, [])
 })
+
+test('terminates a failed native-window open before the first step is viewed', () => {
+  let timestamp = 100
+  const events: Array<{
+    event: ProductAnalyticsNuxEvent
+    properties: ProductAnalyticsNuxProperties
+  }> = []
+  const analytics = createNativeNuxAnalytics({
+    capture: (event, properties) => events.push({ event, properties }),
+    appVersion: '1.2.3',
+    isPackaged: true,
+    now: () => timestamp,
+    createRunId: () => 'failed-open-run',
+  })
+
+  analytics.start()
+  timestamp = 125
+  analytics.stepFailed('nux_window_open', 'native_window_unavailable')
+  analytics.finish(false)
+
+  assert.deepEqual(events.map(({ event }) => event), [
+    'radius_nux_started',
+    'radius_nux_step_failed',
+    'radius_nux_abandoned',
+  ])
+  assert.equal(events[1]?.properties.step, 'splash')
+  assert.equal(events[1]?.properties.action, 'nux_window_open')
+  assert.equal(events[2]?.properties.step, 'splash')
+  assert.equal(events[2]?.properties.elapsed_ms, 25)
+  assert.equal(analytics.isActive(), false)
+})

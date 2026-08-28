@@ -143,14 +143,15 @@ export function createNativeNuxAnalytics(options: {
     },
 
     stepFailed(action, reason, dimensions = {}) {
-      if (!state?.currentStep) return
+      if (!state) return
       const timestamp = now()
       const properties = commonProperties(timestamp)
       if (!properties) return
+      const step = state.currentStep ?? PRODUCT_ANALYTICS_NUX_STEPS[0]
       capture('radius_nux_step_failed', {
         ...properties,
-        step: state.currentStep,
-        step_index: PRODUCT_ANALYTICS_NUX_STEPS.indexOf(state.currentStep),
+        step,
+        step_index: PRODUCT_ANALYTICS_NUX_STEPS.indexOf(step),
         step_elapsed_ms: Math.max(0, timestamp - (state.currentStepStartedAt ?? state.startedAt)),
         action,
         reason,
@@ -163,25 +164,23 @@ export function createNativeNuxAnalytics(options: {
     },
 
     finish(completed) {
-      if (!state?.currentStep) {
-        state = null
-        return
-      }
+      if (!state) return
       const timestamp = now()
       const properties = commonProperties(timestamp)
       if (properties) {
-        if (completed && !state.completedSteps.has(state.currentStep)) {
+        const step = state.currentStep ?? PRODUCT_ANALYTICS_NUX_STEPS[0]
+        if (completed && state.currentStep && !state.completedSteps.has(state.currentStep)) {
           capture('radius_nux_step_completed', {
             ...properties,
-            step: state.currentStep,
-            step_index: PRODUCT_ANALYTICS_NUX_STEPS.indexOf(state.currentStep),
+            step,
+            step_index: PRODUCT_ANALYTICS_NUX_STEPS.indexOf(step),
             step_elapsed_ms: Math.max(0, timestamp - (state.currentStepStartedAt ?? state.startedAt)),
           })
         }
         capture(completed ? 'radius_nux_completed' : 'radius_nux_abandoned', {
           ...properties,
-          step: state.currentStep,
-          step_index: PRODUCT_ANALYTICS_NUX_STEPS.indexOf(state.currentStep),
+          step,
+          step_index: PRODUCT_ANALYTICS_NUX_STEPS.indexOf(step),
           step_elapsed_ms: Math.max(0, timestamp - (state.currentStepStartedAt ?? state.startedAt)),
         })
       }
