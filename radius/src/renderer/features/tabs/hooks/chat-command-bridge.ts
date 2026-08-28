@@ -91,10 +91,13 @@ import {
 } from '@renderer/features/tabs/internal-pages/internal-page-message-envelope'
 import { setRadiusCoreSurfaceChatConversationScope } from '@renderer/features/radius-core-surfaces/host-api-bridge'
 import {
-  cacheProjectGitSurfaceStatus,
   getCachedProjectGitSurfaceStatus,
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
+import {
+  publishProjectGitLiveStatus,
+  subscribeProjectGitLiveStatus,
+} from '@renderer/features/project-git/state/project-git-live-status'
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
@@ -797,6 +800,8 @@ export function installChatCommandBridge(
   let unsubscribeSession: (() => void) | null = null
   let unsubscribeRadiusTurn: (() => void) | null = null
   let unsubscribeHydratedActiveTurn: (() => void) | null = null
+  let unsubscribeProjectGitLiveStatus: (() => void) | null = null
+  let liveProjectGitPath: string | null = null
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   let selectedSession: { identity: ActiveConversationIdentity; context: ResolvedChatContext } | null = null
   // SESSION sub-lifetime: the conversation currently subscribed. Re-binding the
@@ -815,6 +820,19 @@ export function installChatCommandBridge(
   // send whose rendered content is byte-identical to the last one delivered.
   // handleReady clears the entry so a (re)mounted page is always re-delivered.
   const lastSnapshotSignatureByConversationId = new Map<string, string>()
+
+  const bindProjectGitLiveStatus = (projectPath: string | null) => {
+    const normalizedProjectPath = projectPath?.trim() || null
+    if (liveProjectGitPath === normalizedProjectPath) return
+    unsubscribeProjectGitLiveStatus?.()
+    unsubscribeProjectGitLiveStatus = null
+    liveProjectGitPath = normalizedProjectPath
+    if (!normalizedProjectPath) return
+    unsubscribeProjectGitLiveStatus = subscribeProjectGitLiveStatus(
+      normalizedProjectPath,
+      () => {},
+    )
+  }
 
   const syncConversationFaviconStatus = (
     chatId: string | null,
@@ -867,6 +885,7 @@ export function installChatCommandBridge(
         : null
     const extras = getBrowserTabExtras(selected?.browserTabId ?? activeTab?.tabId ?? -1)
     const project = buildProjectSnapshot(context, extras)
+    bindProjectGitLiveStatus(project.projectPath)
     const git = buildGitSnapshot(project.projectPath)
     if (chatId) {
       // Chat tab detail cards show stable workspace context. Tool activity is
@@ -984,7 +1003,7 @@ export function installChatCommandBridge(
     const projectPath = context?.identity.projectPath?.trim()
     if (!projectPath) return
     void window.browserShell.projectGit.status({ projectPath }).then((response) => {
-      cacheProjectGitSurfaceStatus(response)
+      publishProjectGitLiveStatus(response)
       if (
         selectedSession?.identity.conversation.id &&
         selected?.conversation.id &&
@@ -2416,7 +2435,9 @@ export function installChatCommandBridge(
     const selected = selectedSession?.identity
     const context = selectedSession?.context
     if (!selected || !context) return
-    if (context.identity.projectPath !== projectPath) return
+    const activeTab = getTab()
+    const extras = getBrowserTabExtras(selected.browserTabId ?? activeTab?.tabId ?? -1)
+    if (buildProjectSnapshot(context, extras).projectPath !== projectPath) return
     sendChatSnapshot(
       selected.conversation.id,
       true,
@@ -2598,6 +2619,7 @@ export function installChatCommandBridge(
     unsubscribeSession?.()
     unsubscribeRadiusTurn?.()
     unsubscribeHydratedActiveTurn?.()
+    unsubscribeProjectGitLiveStatus?.()
     if (saveTimer) clearTimeout(saveTimer)
     if (activeTabSnapshotRefreshTimer) clearTimeout(activeTabSnapshotRefreshTimer)
     for (const cleanup of commandCleanups) cleanup()

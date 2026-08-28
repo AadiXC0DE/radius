@@ -88,6 +88,9 @@ export function useProjectGitBranchWorkflow({
 
   const shouldIgnoreStatusResponse = useCallback(
     (payload: ProjectGitStatusResponse): boolean => {
+      if (!payload.requestKind && activeBranchOperationRequestIdRef.current !== 0) {
+        return true
+      }
       if (payload.requestKind === 'refresh') {
         if (
           pendingBranchRef.current ||

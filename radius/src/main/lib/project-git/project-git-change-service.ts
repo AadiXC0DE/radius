@@ -359,6 +359,12 @@ function flushPendingInvalidation(record: ProjectWatchRecord): void {
 
   const changeVersion = incrementProjectVersion(record.projectPath)
   const paths = [...pending.paths].sort()
+  const currentBranch = pending.reason.split(',').some((reason) => {
+    const separatorIndex = reason.indexOf(':')
+    return (separatorIndex >= 0 ? reason.slice(separatorIndex + 1) : reason) === 'HEAD'
+  })
+    ? readCurrentBranchFromGitHead(record.gitDir)
+    : undefined
 
   for (const watchId of record.watchIds) {
     emitChanged({
@@ -368,8 +374,19 @@ function flushPendingInvalidation(record: ProjectWatchRecord): void {
       changeVersion,
       source: pending.source,
       reason: pending.reason,
+      ...(currentBranch !== undefined ? { currentBranch } : {}),
       ...(paths.length > 0 ? { paths } : {}),
     })
+  }
+}
+
+function readCurrentBranchFromGitHead(gitDir: string): string | null | undefined {
+  try {
+    const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim()
+    const symbolicRef = /^ref:\s+refs\/heads\/(.+)$/.exec(head)
+    return symbolicRef?.[1]?.trim() || null
+  } catch {
+    return undefined
   }
 }
 

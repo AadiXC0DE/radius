@@ -403,6 +403,34 @@ test('project git change service invalidates on git metadata but ignores git obj
   }
 })
 
+test('project git change service includes the checked-out branch when HEAD changes', async () => {
+  await _resetProjectGitChangeServiceForTests()
+  const dir = makeTempRepo('head-branch')
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'tracked.txt': 'base\n' }, 'init')
+    await git.branch({ fs, dir, ref: 'feature/live-branch' })
+
+    const watch = await watchProjectGitChanges(dir)
+    assert.equal(watch.success, true)
+    if (!watch.success) return
+    await delay(350)
+
+    const eventPromise = waitForChange((event) => (
+      event.watchId === watch.watchId && event.reason.includes('HEAD')
+    ))
+    await git.checkout({ fs, dir, ref: 'feature/live-branch' })
+    const event = await eventPromise
+
+    assert.equal(event.currentBranch, 'feature/live-branch')
+
+    await unwatchProjectGitChanges(watch.watchId)
+  } finally {
+    await _resetProjectGitChangeServiceForTests()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('project git change service reference-counts project watchers', async () => {
   await _resetProjectGitChangeServiceForTests()
   const dir = makeTempRepo('refs')
