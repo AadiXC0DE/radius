@@ -51,6 +51,19 @@ static const void* kTabSearchMenuPayloadKey = &kTabSearchMenuPayloadKey;
 
 namespace {
 
+constexpr CGFloat kTabSearchHorizontalInset = 5.0;
+constexpr CGFloat kTabSearchVerticalInset = 2.0;
+constexpr CGFloat kTabSearchFieldHeight = 28.0;
+constexpr CGFloat kTabRowHeight = 24.0;
+constexpr CGFloat kTabRowLeadingInset = 12.0;
+constexpr CGFloat kTabRowTrailingInset = 12.0;
+constexpr CGFloat kTabRowIconSize = 16.0;
+// NSTextField labels have a small intrinsic leading inset; a 6pt frame gap
+// produces an optical 8pt gap and aligns titles with stock NSMenu rows.
+constexpr CGFloat kTabRowIconTextGap = 6.0;
+constexpr CGFloat kTabRowSelectionHorizontalInset = 5.0;
+constexpr CGFloat kTabRowSelectionVerticalInset = 1.5;
+
 NSString* GetStringArgument(napi_env env, napi_value value) {
   size_t length = 0;
   if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) {
@@ -197,6 +210,7 @@ NSImage* FallbackFaviconImage() {
                               accessibilityDescription:nil];
     if (image) {
       image.size = NSMakeSize(16, 16);
+      [image setTemplate:YES];
       return image;
     }
   }
@@ -297,20 +311,22 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 
 // MARK: - Custom tab row view
 //
-// Replaces the default NSMenuItem chrome so we can paint our own
-// hover background (lighter-white wash that matches the embedder's
-// "+" tab-add button hover) instead of the system accent-blue
-// highlight NSMenu defaults to.
+// Replaces the default NSMenuItem chrome so row selection can be painted
+// independently from the menu window's first responder. This lets the search
+// field keep its live editor and caret while a tab row stays selected.
 
 @interface BSTabSearchTabItemView : NSView
 @property(nonatomic, weak) NSMenuItem* enclosingItem;
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
 @property(nonatomic, strong) NSImageView* iconView;
 @property(nonatomic, strong) NSTextField* titleLabel;
-@property(nonatomic, strong) NSImageView* checkmarkView;
 @property(nonatomic, strong) CALayer* highlightLayer;
 @property(nonatomic, assign) BOOL highlighted;
 @property(nonatomic, strong, nullable) NSTrackingArea* trackingArea;
++ (instancetype)itemViewWithTitle:(NSString*)title
+                            image:(nullable NSImage*)image
+                            width:(CGFloat)width
+                           helper:(BSTabSearchMenuHelper*)helper;
 + (instancetype)itemViewWithEntry:(BSTabSearchEntry*)entry
                             width:(CGFloat)width
                            helper:(BSTabSearchMenuHelper*)helper;
@@ -325,16 +341,20 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, copy, nullable) NSString* selectedRecentlyClosedEntryType;
 @property(nonatomic, strong) NSMutableArray<NSMenuItem*>* tabItems;
 @property(nonatomic, strong) NSMutableArray<BSTabSearchEntry*>* tabEntries;
+@property(nonatomic, strong) NSMutableArray<NSMenuItem*>* navigableItems;
 @property(nonatomic, strong, nullable) NSMenuItem* sectionHeaderItem;
 @property(nonatomic, strong, nullable) NSMenuItem* showAllOpenTabsItem;
 @property(nonatomic, strong, nullable) NSMenuItem* emptyStateItem;
 @property(nonatomic, strong, nullable) BSTabSearchHeaderView* headerView;
 @property(nonatomic, strong, nullable) NSTimer* caretBlinkTimer;
+@property(nonatomic, weak, nullable) NSTextView* observedFieldEditor;
+@property(nonatomic, strong, nullable) NSMenuItem* selectedTabItem;
+@property(nonatomic, assign) NSTimeInterval lastHandledArrowTimestamp;
 @property(nonatomic, assign) BOOL searchEnabled;
 @property(nonatomic, assign) NSUInteger defaultVisibleOpenTabCount;
 /**
- * Fired on every highlight change (mouse hover or arrow-key
- * navigation). `tabId` is the represented tabId of the highlighted
+ * Fired on every selection change (mouse hover, filtering, or arrow-key
+ * navigation). `tabId` is the represented tabId of the selected
  * row, or nil when the highlight moves to a non-tab row (search
  * field, section header, empty state) or off the menu entirely. The
  * renderer uses this to mirror the highlight onto its React tab
@@ -348,37 +368,83 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)didSelectHistory:(NSMenuItem*)sender;
 - (void)didSelectBookmarks:(NSMenuItem*)sender;
 - (void)focusSearchField;
+- (void)keepSearchFieldActive;
+- (void)restoreSearchAfterMenuNavigation;
+- (void)observeFieldEditor:(NSTextView*)editor;
+- (void)fieldEditorSelectionDidChange:(NSNotification*)notification;
+- (void)selectTabItem:(nullable NSMenuItem*)item;
+- (void)selectFirstVisibleTabItem;
+- (void)moveTabSelectionByDelta:(NSInteger)delta;
+- (BOOL)activateSelectedTab;
 @end
 
 // MARK: - Header view (search field hosted in an NSMenuItem.view)
 
+@interface BSTabSearchCaretView : NSView
+@end
+
+@implementation BSTabSearchCaretView
+
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  [NSColor.controlAccentColor setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds
+                                   xRadius:1.0
+                                   yRadius:1.0] fill];
+}
+
+@end
+
 @interface BSTabSearchHeaderView : NSView
 @property(nonatomic, strong) NSSearchField* searchField;
+@property(nonatomic, strong, nullable) NSView* insertionIndicator;
+@property(nonatomic, assign) NSUInteger insertionLocation;
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
+- (nullable NSTextView*)activeFieldEditor;
 - (void)resizeSearchFieldToMenuWindow;
+- (void)updateInsertionIndicator;
+- (void)hideInsertionIndicator;
 @end
 
 @implementation BSTabSearchHeaderView
 
+- (NSTextView*)activeFieldEditor {
+  NSSearchField* field = self.searchField;
+  NSText* editor = field.currentEditor;
+  if (![editor isKindOfClass:[NSTextView class]] ||
+      field.window.firstResponder != editor) {
+    return nil;
+  }
+  return (NSTextView*)editor;
+}
+
 + (instancetype)headerWithWidth:(CGFloat)width helper:(BSTabSearchMenuHelper*)helper {
-  // Tight horizontal AND vertical insets so the search-field bezel
-  // hugs the menu's visible edges — NSMenu adds a small intrinsic
-  // margin around custom views and a few pt above the first item, so
-  // dropping our own padding doesn't clip the bezel.
-  const CGFloat kHorizontalInset = 4.0;
-  const CGFloat kVerticalInset = 0.0;
-  const CGFloat kFieldHeight = 28.0;
-  const CGFloat kHeight = kFieldHeight + kVerticalInset * 2;
+  // Give the search pill a balanced 5pt horizontal / 2pt vertical frame.
+  // The menu contributes its own outer chrome, so this keeps the field roomy
+  // without making the header feel detached from the results below it.
+  const CGFloat kHeight =
+      kTabSearchFieldHeight + kTabSearchVerticalInset * 2;
   BSTabSearchHeaderView* header =
       [[self alloc] initWithFrame:NSMakeRect(0, 0, width, kHeight)];
   header.helper = helper;
+  header.autoresizingMask = NSViewWidthSizable;
 
   NSSearchField* field = [[NSSearchField alloc]
-      initWithFrame:NSMakeRect(kHorizontalInset, kVerticalInset,
-                                MAX(0, width - kHorizontalInset * 2),
-                                kFieldHeight)];
-  field.placeholderString = @"Search tabs (⇧⌘A)…";
+      initWithFrame:NSMakeRect(kTabSearchHorizontalInset,
+                                kTabSearchVerticalInset,
+                                MAX(0, width -
+                                           kTabSearchHorizontalInset * 2),
+                                kTabSearchFieldHeight)];
   field.font = [NSFont systemFontOfSize:13];
+  field.placeholderAttributedString = [[NSAttributedString alloc]
+      initWithString:@"Search tabs (⇧⌘A)…"
+          attributes:@{
+            NSFontAttributeName : field.font,
+            NSForegroundColorAttributeName : NSColor.placeholderTextColor,
+          }];
   field.bezelStyle = NSTextFieldRoundedBezel;
   field.recentsAutosaveName = nil;
   field.delegate = (id<NSSearchFieldDelegate>)helper;
@@ -398,6 +464,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   field.autoresizingMask = NSViewWidthSizable;
   [header addSubview:field];
   header.searchField = field;
+
+  // NSMenu may keep its window non-key even while routing keystrokes to the
+  // search model. A plain view gives us a caret whose visibility is completely
+  // independent of AppKit's field-editor and key-window heuristics.
+  NSView* indicator = [[BSTabSearchCaretView alloc] initWithFrame:NSZeroRect];
+  indicator.hidden = YES;
+  header.insertionIndicator = indicator;
   return header;
 }
 
@@ -406,7 +479,6 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   NSView* contentView = window.contentView;
   if (!window || !contentView || !self.searchField) return;
 
-  const CGFloat kHorizontalInset = 4.0;
   NSRect frameInContent = [self convertRect:self.bounds toView:contentView];
   CGFloat availableWidth =
       NSWidth(contentView.bounds) - NSMinX(frameInContent);
@@ -417,9 +489,91 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   self.frame = headerFrame;
 
   NSRect fieldFrame = self.searchField.frame;
-  fieldFrame.origin.x = kHorizontalInset;
-  fieldFrame.size.width = MAX(0, availableWidth - kHorizontalInset * 2);
+  fieldFrame.origin.x = kTabSearchHorizontalInset;
+  fieldFrame.size.width =
+      MAX(0, availableWidth - kTabSearchHorizontalInset * 2);
   self.searchField.frame = fieldFrame;
+  [self updateInsertionIndicator];
+}
+
+- (void)updateInsertionIndicator {
+  NSView* indicator = self.insertionIndicator;
+  NSSearchField* field = self.searchField;
+  NSTextView* editor = [self activeFieldEditor];
+  NSRange selection = editor
+                          ? editor.selectedRange
+                          : NSMakeRange(MIN(self.insertionLocation,
+                                            field.stringValue.length),
+                                        0);
+  if (!indicator || selection.location == NSNotFound ||
+      selection.length > 0 || !field.window) {
+    indicator.hidden = YES;
+    return;
+  }
+
+  NSString* text = editor ? editor.string : field.stringValue;
+  NSUInteger textLength = text.length;
+  NSUInteger location = MIN(selection.location, textLength);
+  self.insertionLocation = location;
+  CGFloat caretX = 0;
+  CGFloat caretHeight = 16.0;
+
+  if (editor) {
+    // The field editor belongs to the menu window rather than the search
+    // field. Ask it for the real insertion geometry in screen coordinates,
+    // then project that point back into the search field.
+    BOOL atEnd = location == textLength;
+    NSRange geometryRange = NSMakeRange(location, 0);
+    if (textLength > 0) {
+      geometryRange = atEnd ? NSMakeRange(textLength - 1, 1)
+                            : NSMakeRange(location, 1);
+    }
+    NSRect screenRect =
+        [editor firstRectForCharacterRange:geometryRange actualRange:NULL];
+    NSRect windowRect = [field.window convertRectFromScreen:screenRect];
+    NSRect localRect = [field convertRect:windowRect fromView:nil];
+    caretX = atEnd && textLength > 0 ? NSMaxX(localRect)
+                                     : NSMinX(localRect);
+    caretHeight = MIN(MAX(NSHeight(localRect), 14.0),
+                      MAX(14.0, NSHeight(field.bounds) - 8.0));
+    editor.insertionPointColor = NSColor.clearColor;
+  } else {
+    // NSMenu can retain keyboard ownership and decline to create a field
+    // editor. The query still receives keystrokes through our event monitor,
+    // so derive the caret position from the field's own text geometry.
+    NSRect textRect = [field.cell titleRectForBounds:field.bounds];
+    NSString* prefix = [text substringToIndex:location];
+    NSFont* font = field.font ?: [NSFont systemFontOfSize:13];
+    CGFloat prefixWidth =
+        ceil([prefix sizeWithAttributes:@{NSFontAttributeName : font}].width);
+    caretX = NSMinX(textRect) + prefixWidth;
+    caretHeight = MIN(16.0, MAX(14.0, NSHeight(textRect)));
+  }
+
+  CGFloat scale = MAX(1.0, field.window.backingScaleFactor);
+  CGFloat minimumX = 6.0;
+  CGFloat maximumX = MAX(minimumX, NSWidth(field.bounds) - 22.0);
+  caretX = MIN(MAX(caretX, minimumX), maximumX);
+  caretX = round(caretX * scale) / scale;
+  CGFloat caretY = round(((NSHeight(field.bounds) - caretHeight) / 2.0) *
+                         scale) /
+                   scale;
+
+  // The field editor is installed as a separate window-level view and can
+  // cover subviews of NSSearchField. Put the caret at the top of the menu's
+  // content hierarchy so it stays visible over both the cell and editor.
+  NSView* overlayContainer = field.window.contentView;
+  [indicator removeFromSuperview];
+  [overlayContainer addSubview:indicator
+                    positioned:NSWindowAbove
+                    relativeTo:nil];
+  NSRect caretInField = NSMakeRect(caretX, caretY, 2.0, caretHeight);
+  indicator.frame = [field convertRect:caretInField toView:overlayContainer];
+  indicator.hidden = NO;
+}
+
+- (void)hideInsertionIndicator {
+  self.insertionIndicator.hidden = YES;
 }
 
 @end
@@ -429,91 +583,70 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 + (instancetype)itemViewWithEntry:(BSTabSearchEntry*)entry
                             width:(CGFloat)width
                            helper:(BSTabSearchMenuHelper*)helper {
-  // Match the system NSMenu item height so neighboring system items
-  // (search field, section header) line up cleanly.
-  const CGFloat kHeight = 22.0;
-  const CGFloat kIconSize = 16.0;
-  const CGFloat kLeftPadding = 12.0;
-  const CGFloat kIconTextGap = 8.0;
-  const CGFloat kRightPadding = 12.0;
-  const CGFloat kCheckmarkSize = 12.0;
+  NSString* title = entry.title.length > 0
+                        ? entry.title
+                        : (entry.host.length > 0 ? entry.host : entry.url);
+  return [self itemViewWithTitle:title
+                           image:entry.favicon ?: FallbackFaviconImage()
+                           width:width
+                          helper:helper];
+}
 
++ (instancetype)itemViewWithTitle:(NSString*)displayTitle
+                            image:(NSImage*)image
+                            width:(CGFloat)width
+                           helper:(BSTabSearchMenuHelper*)helper {
   BSTabSearchTabItemView* view =
-      [[self alloc] initWithFrame:NSMakeRect(0, 0, width, kHeight)];
+      [[self alloc] initWithFrame:NSMakeRect(0, 0, width, kTabRowHeight)];
   view.helper = helper;
   view.wantsLayer = YES;
+  view.autoresizingMask = NSViewWidthSizable;
 
-  // Highlight layer sits underneath the icon/title; updated on hover.
+  // A 21pt selection capsule inside a 24pt row gives the title and icon a
+  // true optical center while preserving the compact density of a macOS menu.
   CALayer* hl = [CALayer layer];
-  hl.cornerRadius = 4.0;
+  hl.cornerRadius = 5.0;
   if (@available(macOS 10.15, *)) {
     hl.cornerCurve = kCACornerCurveContinuous;
   }
   hl.backgroundColor = [NSColor.clearColor CGColor];
-  hl.frame = NSInsetRect(view.bounds, 4.0, 1.0);
+  hl.actions = @{ @"backgroundColor" : [NSNull null] };
+  hl.frame = NSInsetRect(view.bounds, kTabRowSelectionHorizontalInset,
+                         kTabRowSelectionVerticalInset);
   hl.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
   [view.layer addSublayer:hl];
   view.highlightLayer = hl;
 
   // Favicon (16pt, leading).
   NSImageView* iconView = [[NSImageView alloc]
-      initWithFrame:NSMakeRect(kLeftPadding,
-                               (kHeight - kIconSize) / 2.0,
-                               kIconSize, kIconSize)];
+      initWithFrame:NSMakeRect(kTabRowLeadingInset,
+                               (kTabRowHeight - kTabRowIconSize) / 2.0,
+                               kTabRowIconSize, kTabRowIconSize)];
   iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
-  iconView.image = entry.favicon ?: FallbackFaviconImage();
-  if (!entry.favicon) {
+  iconView.image = image;
+  if (iconView.image.isTemplate) {
     iconView.contentTintColor = NSColor.tertiaryLabelColor;
   }
   [view addSubview:iconView];
   view.iconView = iconView;
 
   // Title fills middle.
-  const CGFloat titleX = kLeftPadding + kIconSize + kIconTextGap;
-  const CGFloat titleRight = entry.active
-                                 ? kRightPadding + kCheckmarkSize + 6.0
-                                 : kRightPadding;
-  NSTextField* title = [[NSTextField alloc]
-      initWithFrame:NSMakeRect(titleX, 0,
-                                MAX(0, width - titleX - titleRight),
-                                kHeight)];
-  title.editable = NO;
-  title.bezeled = NO;
-  title.drawsBackground = NO;
-  title.selectable = NO;
-  title.font = [NSFont systemFontOfSize:13];
+  const CGFloat titleX = kTabRowLeadingInset + kTabRowIconSize +
+                         kTabRowIconTextGap;
+  NSTextField* title = [NSTextField labelWithString:displayTitle ?: @""];
+  title.font = [NSFont menuFontOfSize:0];
   title.textColor = NSColor.labelColor;
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.cell.usesSingleLineMode = YES;
   title.alignment = NSTextAlignmentLeft;
-  title.stringValue = entry.title.length > 0
-                          ? entry.title
-                          : (entry.host.length > 0 ? entry.host : entry.url);
+  [title sizeToFit];
+  CGFloat titleHeight = ceil(NSHeight(title.frame));
+  title.frame = NSMakeRect(
+      titleX, round((kTabRowHeight - titleHeight) / 2.0),
+      MAX(0, width - titleX - kTabRowTrailingInset), titleHeight);
   title.autoresizingMask = NSViewWidthSizable;
   [view addSubview:title];
   view.titleLabel = title;
-
-  // Active-tab checkmark on the trailing edge (matches the
-  // NSControlStateValueOn glyph the previous implementation used).
-  if (entry.active) {
-    NSImageView* check = [[NSImageView alloc]
-        initWithFrame:NSMakeRect(width - kRightPadding - kCheckmarkSize,
-                                  (kHeight - kCheckmarkSize) / 2.0,
-                                  kCheckmarkSize, kCheckmarkSize)];
-    check.imageScaling = NSImageScaleProportionallyUpOrDown;
-    if (@available(macOS 11.0, *)) {
-      NSImage* glyph = [NSImage imageWithSystemSymbolName:@"checkmark"
-                                  accessibilityDescription:nil];
-      NSImageSymbolConfiguration* config =
-          [NSImageSymbolConfiguration configurationWithPointSize:11
-                                                          weight:NSFontWeightSemibold];
-      check.image = [glyph imageWithSymbolConfiguration:config];
-    }
-    check.contentTintColor = NSColor.secondaryLabelColor;
-    check.autoresizingMask = NSViewMinXMargin;
-    [view addSubview:check];
-    view.checkmarkView = check;
-  }
 
   return view;
 }
@@ -521,15 +654,12 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)setHighlighted:(BOOL)highlighted {
   if (_highlighted == highlighted) return;
   _highlighted = highlighted;
-  // Lighter-white wash that mirrors `.tab-add:hover` in the renderer's
-  // browser-shell.css (rgba(255,255,255,0.5) for light mode and
-  // 0.08 for dark). NSColor.windowBackgroundColor at low alpha gives
-  // a similar effect that respects the system appearance.
   if (highlighted) {
-    NSColor* fill = [NSColor.labelColor colorWithAlphaComponent:0.08];
-    self.highlightLayer.backgroundColor = fill.CGColor;
+    self.highlightLayer.backgroundColor = NSColor.controlAccentColor.CGColor;
+    self.titleLabel.textColor = NSColor.alternateSelectedControlTextColor;
   } else {
     self.highlightLayer.backgroundColor = [NSColor.clearColor CGColor];
+    self.titleLabel.textColor = NSColor.labelColor;
   }
 }
 
@@ -550,11 +680,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)mouseEntered:(NSEvent*)event {
-  self.highlighted = YES;
-}
-
-- (void)mouseExited:(NSEvent*)event {
-  self.highlighted = NO;
+  [self.helper selectTabItem:self.enclosingItem];
 }
 
 - (void)mouseUp:(NSEvent*)event {
@@ -579,6 +705,71 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @end
 
 @implementation BSTabSearchMenuHelper
+
+- (void)selectTabItem:(NSMenuItem*)item {
+  if (item && (item.hidden || !item.enabled ||
+               ![self.navigableItems containsObject:item])) {
+    item = nil;
+  }
+  for (NSMenuItem* candidate in self.navigableItems) {
+    BSTabSearchTabItemView* view =
+        [candidate.view isKindOfClass:[BSTabSearchTabItemView class]]
+            ? (BSTabSearchTabItemView*)candidate.view
+            : nil;
+    view.highlighted = candidate == item;
+  }
+  self.selectedTabItem = item;
+  if (!self.previewHandler) return;
+  id payload = item
+                   ? objc_getAssociatedObject(item, kTabSearchMenuPayloadKey)
+                   : nil;
+  self.previewHandler([payload isKindOfClass:[NSNumber class]]
+                          ? (NSNumber*)payload
+                          : nil);
+}
+
+- (void)selectFirstVisibleTabItem {
+  for (NSMenuItem* item in self.navigableItems) {
+    if (!item.hidden && item.enabled) {
+      [self selectTabItem:item];
+      return;
+    }
+  }
+  [self selectTabItem:nil];
+}
+
+- (void)moveTabSelectionByDelta:(NSInteger)delta {
+  NSMutableArray<NSMenuItem*>* visibleItems = [NSMutableArray array];
+  for (NSMenuItem* item in self.navigableItems) {
+    if (!item.hidden && item.enabled) [visibleItems addObject:item];
+  }
+  if (visibleItems.count == 0) {
+    [self selectTabItem:nil];
+    return;
+  }
+  NSUInteger current = [visibleItems indexOfObjectIdenticalTo:self.selectedTabItem];
+  NSInteger next = 0;
+  if (current == NSNotFound) {
+    next = delta < 0 ? (NSInteger)visibleItems.count - 1 : 0;
+  } else {
+    next = ((NSInteger)current + delta + (NSInteger)visibleItems.count) %
+           (NSInteger)visibleItems.count;
+  }
+  [self selectTabItem:visibleItems[(NSUInteger)next]];
+}
+
+- (BOOL)activateSelectedTab {
+  NSMenuItem* item = self.selectedTabItem;
+  if (!item || item.hidden || !item.enabled || !item.target || !item.action) {
+    return NO;
+  }
+  #pragma clang diagnostic push
+  #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+  [item.target performSelector:item.action withObject:item];
+  #pragma clang diagnostic pop
+  [item.menu cancelTrackingWithoutAnimation];
+  return YES;
+}
 
 - (void)didSelectTab:(NSMenuItem*)sender {
   id payload = objc_getAssociatedObject(sender, kTabSearchMenuPayloadKey);
@@ -666,51 +857,104 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // item highlighting). The caret-blink keep-alive timer below is
   // sufficient to keep the field editor's insertion point visible.
   [self.headerView resizeSearchFieldToMenuWindow];
-  [menuWindow makeFirstResponder:field];
-  // Force the field editor into the cell. selectText: ensures the
-  // current editor exists and the caret is visible immediately even
-  // when the field's stringValue is empty.
-  [field selectText:nil];
+  [self keepSearchFieldActive];
+  [self selectFirstVisibleTabItem];
   // Move the selection to the end so we have a true insertion point
   // (selectText: selects all, which paints a selection range instead
   // of a blinking caret).
-  NSText* editor = field.currentEditor;
+  NSTextView* editor = [self.headerView activeFieldEditor];
   if (editor) {
     NSUInteger length = editor.string.length;
     [editor setSelectedRange:NSMakeRange(length, 0)];
+  } else {
+    self.headerView.insertionLocation = field.stringValue.length;
   }
+  [self.headerView updateInsertionIndicator];
   [self installCaretBlinkKeepAlive];
 }
 
+- (void)keepSearchFieldActive {
+  NSSearchField* field = self.headerView.searchField;
+  NSWindow* menuWindow = field.window;
+  if (!field || !menuWindow) return;
+
+  NSText* currentEditor = field.currentEditor;
+  NSRange selection = currentEditor
+                          ? currentEditor.selectedRange
+                          : NSMakeRange(self.headerView.insertionLocation, 0);
+  NSTextView* editor = [self.headerView activeFieldEditor];
+  if (!editor) {
+    [menuWindow makeFirstResponder:field];
+    editor = [self.headerView activeFieldEditor];
+    if (!editor) {
+      [field selectText:nil];
+      editor = [self.headerView activeFieldEditor];
+    }
+  }
+  if (!editor) {
+    self.headerView.insertionLocation =
+        MIN(selection.location, field.stringValue.length);
+    [self.headerView updateInsertionIndicator];
+    return;
+  }
+
+  if ([editor isKindOfClass:[NSTextView class]]) {
+    [self observeFieldEditor:(NSTextView*)editor];
+  }
+
+  NSUInteger length = editor.string.length;
+  NSUInteger location = MIN(selection.location, length);
+  NSUInteger rangeLength = MIN(selection.length, length - location);
+  [editor setSelectedRange:NSMakeRange(location, rangeLength)];
+  [self.headerView updateInsertionIndicator];
+}
+
+- (void)restoreSearchAfterMenuNavigation {
+  [self keepSearchFieldActive];
+  [self.headerView updateInsertionIndicator];
+}
+
+- (void)observeFieldEditor:(NSTextView*)editor {
+  if (self.observedFieldEditor == editor) return;
+  if (self.observedFieldEditor) {
+    [[NSNotificationCenter defaultCenter]
+        removeObserver:self
+                  name:NSTextViewDidChangeSelectionNotification
+                object:self.observedFieldEditor];
+  }
+  self.observedFieldEditor = editor;
+  [[NSNotificationCenter defaultCenter]
+      addObserver:self
+         selector:@selector(fieldEditorSelectionDidChange:)
+             name:NSTextViewDidChangeSelectionNotification
+           object:editor];
+}
+
+- (void)fieldEditorSelectionDidChange:(NSNotification*)notification {
+  [self.headerView updateInsertionIndicator];
+}
+
 - (void)installCaretBlinkKeepAlive {
-  // NSText's built-in insertion-point timer is scheduled in
-  // NSDefaultRunLoopMode, but NSMenu pumps the runloop in
-  // NSEventTrackingRunLoopMode while it's tracking — so the caret
-  // stops blinking after its first paint. Run our own timer in the
-  // tracking mode that calls -updateInsertionPointStateAndRestartTimer:
-  // every blink interval. That public API both repaints the caret
-  // and re-schedules NSText's internal timer, which net-effect keeps
-  // the caret blinking the whole time the menu is up.
   [self.caretBlinkTimer invalidate];
+  self.caretBlinkTimer = nil;
+  // Drive the blink explicitly in NSEventTrackingRunLoopMode. AppKit's own
+  // insertion timer is not reliable while NSMenu owns its modal event loop,
+  // and the field editor may not exist at all.
+  __block BOOL caretVisible = YES;
+  [self.headerView updateInsertionIndicator];
   self.caretBlinkTimer = [NSTimer timerWithTimeInterval:0.5
                                                  repeats:YES
                                                    block:^(NSTimer* _Nonnull t) {
-    NSSearchField* f = self.headerView.searchField;
-    if (!f) {
+    BSTabSearchHeaderView* header = self.headerView;
+    if (!header) {
       [t invalidate];
       return;
     }
-    NSText* editor = f.currentEditor;
-    if (![editor isKindOfClass:[NSTextView class]]) return;
-    NSTextView* tv = (NSTextView*)editor;
-    // Toggle the visible state explicitly so we don't depend on
-    // NSText's internal timer, which never ticks under NSMenu.
-    static BOOL on = YES;
-    on = !on;
-    [tv updateInsertionPointStateAndRestartTimer:NO];
-    [tv setNeedsDisplay:YES];
-    if (on) {
-      [tv updateInsertionPointStateAndRestartTimer:YES];
+    caretVisible = !caretVisible;
+    if (caretVisible) {
+      [header updateInsertionIndicator];
+    } else {
+      header.insertionIndicator.hidden = YES;
     }
   }];
   [[NSRunLoop currentRunLoop] addTimer:self.caretBlinkTimer
@@ -722,6 +966,14 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)menuDidClose:(NSMenu*)menu {
   [self.caretBlinkTimer invalidate];
   self.caretBlinkTimer = nil;
+  [self.headerView hideInsertionIndicator];
+  if (self.observedFieldEditor) {
+    [[NSNotificationCenter defaultCenter]
+        removeObserver:self
+                  name:NSTextViewDidChangeSelectionNotification
+                object:self.observedFieldEditor];
+    self.observedFieldEditor = nil;
+  }
   // Clear any lingering preview state on the renderer side so the
   // React tab strip doesn't keep showing a hovered tab after the
   // menu's gone.
@@ -731,20 +983,69 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)menu:(NSMenu*)menu willHighlightItem:(NSMenuItem*)item {
-  // Fire the preview handler with the highlighted item's tabId, or
-  // nil when the highlight lands on a non-tab item (search header,
-  // section label, empty state, "no item highlighted").
-  if (!self.previewHandler) return;
-  NSNumber* tabId = nil;
-  if (item) {
-    id payload = objc_getAssociatedObject(item, kTabSearchMenuPayloadKey);
-    if ([payload isKindOfClass:[NSNumber class]]) {
-      tabId = (NSNumber*)payload;
+  NSEvent* event = NSApp.currentEvent;
+  BOOL keyboardNavigation =
+      event.type == NSEventTypeKeyDown &&
+      (event.keyCode == 125 || event.keyCode == 126);
+  if (keyboardNavigation) {
+    // NSMenu emits this callback twice for one arrow press: once when it
+    // applies its native highlight and again while the search field regains
+    // first responder. Advance our persistent selection only once per event.
+    if (event.timestamp != self.lastHandledArrowTimestamp) {
+      self.lastHandledArrowTimestamp = event.timestamp;
+      [self moveTabSelectionByDelta:event.keyCode == 125 ? 1 : -1];
     }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(restoreSearchAfterMenuNavigation)
+                                               object:nil];
+    [self performSelector:@selector(restoreSearchAfterMenuNavigation)
+               withObject:nil
+               afterDelay:0
+                  inModes:@[ NSEventTrackingRunLoopMode,
+                              NSDefaultRunLoopMode ]];
+    return;
   }
-  self.previewHandler(tabId);
+
+  // Keep native hover selection and the custom tab-row selection in sync.
+  // Actionable non-tab rows clear the tab selection so two rows never paint
+  // as selected at once.
+  id payload = item
+                   ? objc_getAssociatedObject(item, kTabSearchMenuPayloadKey)
+                   : nil;
+  if ([payload isKindOfClass:[NSNumber class]]) {
+    [self selectTabItem:item];
+  } else if (item.enabled && item.action) {
+    [self selectTabItem:nil];
+  }
 }
 
+- (BOOL)control:(NSControl*)control
+        textView:(NSTextView*)textView
+    doCommandBySelector:(SEL)commandSelector {
+  if (control != self.headerView.searchField) return NO;
+
+  // NSMenu's tracking loop can route Return and arrow keys directly through
+  // the field editor without passing them through our local event monitor.
+  // Own those editing commands here as well so Return always activates the
+  // highlighted tab and Up/Down never transfer focus away from search.
+  if (commandSelector == @selector(insertNewline:) ||
+      commandSelector == @selector(insertNewlineIgnoringFieldEditor:) ||
+      commandSelector == @selector(insertLineBreak:)) {
+    [self activateSelectedTab];
+    return YES;
+  }
+  if (commandSelector == @selector(moveDown:)) {
+    [self moveTabSelectionByDelta:1];
+    [self keepSearchFieldActive];
+    return YES;
+  }
+  if (commandSelector == @selector(moveUp:)) {
+    [self moveTabSelectionByDelta:-1];
+    [self keepSearchFieldActive];
+    return YES;
+  }
+  return NO;
+}
 
 - (void)controlTextDidChange:(NSNotification*)notification {
   NSString* query = [self.headerView.searchField.stringValue
@@ -776,6 +1077,8 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
       hasQuery || self.tabItems.count <= self.defaultVisibleOpenTabCount;
   self.showAllOpenTabsItem.hidden = showAllHidden;
   self.emptyStateItem.hidden = !hasQuery || visibleCount > 0;
+  [self selectFirstVisibleTabItem];
+  [self.headerView updateInsertionIndicator];
 }
 
 @end
@@ -933,33 +1236,23 @@ NSMenuItem* BuildSectionHeaderItem(NSString* title, CGFloat width) {
   // reserve a fixed left-side image column (~22pt) even when no image
   // is set, which pushes the header text further right than we want
   // for a small-caps section label.
-  const CGFloat kLabelHeight = 18.0;
-  // Extra breathing room ABOVE the section label, separating it from
-  // the search field row above. Container is non-flipped (y=0 at the
-  // bottom, higher y is higher on screen), so we keep the label at
-  // y=0 and grow the container upward — the empty space ends up at
-  // high y, which is visually above the label / below the search
-  // field.
-  const CGFloat kTopPadding = 2.0;
-  const CGFloat kHeight = kLabelHeight + kTopPadding;
-  const CGFloat kLeftIndent = 12.0;
+  const CGFloat kHeight = 21.0;
+  const CGFloat kLeftIndent = kTabRowLeadingInset;
   NSView* container =
       [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, kHeight)];
-  NSTextField* label = [[NSTextField alloc]
-      initWithFrame:NSMakeRect(kLeftIndent, 0,
-                                MAX(0, width - kLeftIndent - 8.0),
-                                kLabelHeight)];
-  label.editable = NO;
-  label.bezeled = NO;
-  label.drawsBackground = NO;
-  label.selectable = NO;
+  container.autoresizingMask = NSViewWidthSizable;
+  NSTextField* label = [NSTextField labelWithString:title];
   label.font = [NSFont systemFontOfSize:10
                                   weight:NSFontWeightSemibold];
   label.textColor = NSColor.tertiaryLabelColor;
   label.lineBreakMode = NSLineBreakByTruncatingTail;
   label.cell.usesSingleLineMode = YES;
   label.alignment = NSTextAlignmentLeft;
-  label.stringValue = title;
+  [label sizeToFit];
+  CGFloat labelHeight = ceil(NSHeight(label.frame));
+  label.frame = NSMakeRect(
+      kLeftIndent, round((kHeight - labelHeight) / 2.0) - 1.0,
+      MAX(0, width - kLeftIndent - kTabRowTrailingInset), labelHeight);
   label.autoresizingMask = NSViewWidthSizable;
   [container addSubview:label];
 
@@ -987,16 +1280,33 @@ NSMenuItem* BuildEmptyStateItem() {
   return item;
 }
 
-NSMenuItem* BuildNewTabItem(BSTabSearchMenuHelper* helper) {
+void AttachNavigableRowView(NSMenuItem* item,
+                            NSString* title,
+                            NSImage* image,
+                            BSTabSearchMenuHelper* helper,
+                            CGFloat width) {
+  BSTabSearchTabItemView* view =
+      [BSTabSearchTabItemView itemViewWithTitle:title
+                                         image:image
+                                         width:width
+                                        helper:helper];
+  view.enclosingItem = item;
+  item.view = view;
+}
+
+NSMenuItem* BuildNewTabItem(BSTabSearchMenuHelper* helper, CGFloat width) {
   NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"New Tab"
                                                action:@selector(didSelectNewTab:)
                                         keyEquivalent:@""];
   item.target = helper;
+  AttachNavigableRowView(item, item.title, SystemSymbolImage(@"plus"), helper,
+                         width);
   return item;
 }
 
 NSMenuItem* BuildCommandItem(BSTabSearchCommandEntry* entry,
-                             BSTabSearchMenuHelper* helper) {
+                             BSTabSearchMenuHelper* helper,
+                             CGFloat width) {
   NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:entry.label
                                                action:@selector(didSelectCommand:)
                                         keyEquivalent:@""];
@@ -1005,6 +1315,10 @@ NSMenuItem* BuildCommandItem(BSTabSearchCommandEntry* entry,
   objc_setAssociatedObject(item, kTabSearchMenuPayloadKey,
                            entry.action ?: @"",
                            OBJC_ASSOCIATION_COPY_NONATOMIC);
+  if (helper.searchEnabled) {
+    AttachNavigableRowView(item, item.title, SystemSymbolImage(@"command"),
+                           helper, width);
+  }
   return item;
 }
 
@@ -1051,14 +1365,13 @@ NSMenuItem* BuildTabRowItem(BSTabSearchEntry* entry,
                                           keyEquivalent:@""];
   item.target = helper;
   objc_setAssociatedObject(item, kTabSearchMenuPayloadKey, @(entry.tabId), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  // Plain menu item so NSMenu paints its native accent-blue highlight
-  // on hover and arrow-key navigation — matches the system menu look
-  // (profile selector, site menu, etc.).
-  item.image = entry.favicon ?: FallbackFaviconImage();
-  // Intentionally leave item.state at NSControlStateValueOff even for
-  // the active tab — design decision to avoid a checkmark glyph in
-  // the tab list. Active state is conveyed elsewhere (the live tab
-  // strip already highlights the active tab).
+  BSTabSearchTabItemView* view =
+      [BSTabSearchTabItemView itemViewWithEntry:entry
+                                          width:width
+                                         helper:helper];
+  view.enclosingItem = item;
+  view.titleLabel.stringValue = title;
+  item.view = view;
   return item;
 }
 
@@ -1075,7 +1388,8 @@ NSMenuItem* BuildRecentlyClosedRowItem(
              action:@selector(didSelectRecentlyClosedEntry:)
       keyEquivalent:@""];
   item.target = helper;
-  item.image = RecentlyClosedFallbackImage(entry);
+  NSImage* image = RecentlyClosedFallbackImage(entry);
+  item.image = image;
   objc_setAssociatedObject(
       item, kTabSearchMenuPayloadKey,
       @{
@@ -1083,18 +1397,22 @@ NSMenuItem* BuildRecentlyClosedRowItem(
         @"type" : entry.type ?: @"tab",
       },
       OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  AttachNavigableRowView(item, title, image, helper, width);
   return item;
 }
 
 NSMenuItem* BuildFooterActionItem(NSString* title,
                                   NSString* symbolName,
                                   SEL action,
-                                  BSTabSearchMenuHelper* helper) {
+                                  BSTabSearchMenuHelper* helper,
+                                  CGFloat width) {
   NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
                                                action:action
                                         keyEquivalent:@""];
   item.target = helper;
-  item.image = SystemSymbolImage(symbolName);
+  NSImage* image = SystemSymbolImage(symbolName);
+  item.image = image;
+  AttachNavigableRowView(item, title, image, helper, width);
   return item;
 }
 
@@ -1224,6 +1542,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   BSTabSearchMenuHelper* helper = [[BSTabSearchMenuHelper alloc] init];
   helper.tabItems = [NSMutableArray arrayWithCapacity:entries.count];
   helper.tabEntries = [NSMutableArray arrayWithArray:entries];
+  helper.navigableItems = [NSMutableArray array];
   helper.previewHandler = previewBlock;
   helper.searchEnabled = !splitMenu;
 
@@ -1262,7 +1581,12 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     if (entry.separatorBefore) {
       [menu addItem:[NSMenuItem separatorItem]];
     }
-    [menu addItem:BuildCommandItem(entry, helper)];
+    NSMenuItem* commandItem =
+        BuildCommandItem(entry, helper, kMenuMinWidth);
+    [menu addItem:commandItem];
+    if (helper.searchEnabled && commandItem.enabled) {
+      [helper.navigableItems addObject:commandItem];
+    }
   }
 
   if (commandEntries.count > 0 && entries.count > 0) {
@@ -1280,6 +1604,9 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     item.hidden = index >= visibleOpenTabCount;
     [menu addItem:item];
     [helper.tabItems addObject:item];
+    if (helper.searchEnabled) {
+      [helper.navigableItems addObject:item];
+    }
   }
 
   if (entries.count > visibleOpenTabCount) {
@@ -1304,7 +1631,11 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
 
   if (includeNewTabItem) {
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:BuildNewTabItem(helper)];
+    NSMenuItem* newTabItem = BuildNewTabItem(helper, kMenuMinWidth);
+    [menu addItem:newTabItem];
+    if (helper.searchEnabled) {
+      [helper.navigableItems addObject:newTabItem];
+    }
   }
 
   if (!splitMenu) {
@@ -1314,9 +1645,10 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
       NSUInteger visibleRecentlyClosedCount =
           MIN(recentlyClosedEntries.count, kVisibleRecentlyClosed);
       for (NSUInteger index = 0; index < visibleRecentlyClosedCount; index++) {
-        [menu addItem:BuildRecentlyClosedRowItem(
-                          recentlyClosedEntries[index], helper,
-                          kMenuMinWidth)];
+        NSMenuItem* recentItem = BuildRecentlyClosedRowItem(
+            recentlyClosedEntries[index], helper, kMenuMinWidth);
+        [menu addItem:recentItem];
+        [helper.navigableItems addObject:recentItem];
       }
       if (recentlyClosedEntries.count > visibleRecentlyClosedCount) {
         NSArray<BSTabSearchRecentlyClosedEntry*>* hiddenRecentEntries =
@@ -1330,11 +1662,16 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     }
 
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:BuildFooterActionItem(@"History", @"clock.arrow.circlepath",
-                                        @selector(didSelectHistory:), helper)];
-    [menu addItem:BuildFooterActionItem(@"Bookmarks", @"bookmark",
-                                        @selector(didSelectBookmarks:),
-                                        helper)];
+    NSMenuItem* historyItem = BuildFooterActionItem(
+        @"History", @"clock.arrow.circlepath", @selector(didSelectHistory:),
+        helper, kMenuMinWidth);
+    [menu addItem:historyItem];
+    [helper.navigableItems addObject:historyItem];
+    NSMenuItem* bookmarksItem = BuildFooterActionItem(
+        @"Bookmarks", @"bookmark", @selector(didSelectBookmarks:), helper,
+        kMenuMinWidth);
+    [menu addItem:bookmarksItem];
+    [helper.navigableItems addObject:bookmarksItem];
   }
 
   // Register session for programmatic hide().
@@ -1343,10 +1680,8 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   session.menu = menu;
   TabSearchSessions()[promptId] = session;
 
-  // Local key-event monitor: NSMenu's tracking loop normally swallows
-  // all key events for menu navigation / type-to-select. Forward
-  // character keys into the search field; pass through navigation
-  // keys (arrows / Return / Esc) so NSMenu still drives them.
+  // Local key-event monitor: keep the search field as first responder while
+  // driving the tab-row selection model independently.
   __weak BSTabSearchHeaderView* weakHeader = header;
   id keyMonitor = nil;
   if (helper.searchEnabled) {
@@ -1355,29 +1690,114 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
                                      handler:^NSEvent*(NSEvent* event) {
     BSTabSearchHeaderView* strongHeader = weakHeader;
     if (!strongHeader) return event;
+    NSTextView* editor = [strongHeader activeFieldEditor];
     switch (event.keyCode) {
-      case 36:   // Return
-      case 76:   // Enter
-      case 53:   // Escape
+      case 36:  // Return
+      case 76:  // Enter
+        // Always swallow Return. If the selection disappeared between the
+        // key-down and activation, the correct behavior is a no-op — never
+        // NSSearchField's default action, which selects the search text.
+        [strongHeader.helper activateSelectedTab];
+        return nil;
       case 125:  // ArrowDown
+        [strongHeader.helper moveTabSelectionByDelta:1];
+        [strongHeader.helper keepSearchFieldActive];
+        return nil;
       case 126:  // ArrowUp
+        [strongHeader.helper moveTabSelectionByDelta:-1];
+        [strongHeader.helper keepSearchFieldActive];
+        return nil;
       case 123:  // ArrowLeft
       case 124:  // ArrowRight
+        [strongHeader.helper keepSearchFieldActive];
+        editor = [strongHeader activeFieldEditor];
+        if (editor) {
+          [editor keyDown:event];
+          [strongHeader updateInsertionIndicator];
+          return nil;
+        }
+        {
+          NSString* value = strongHeader.searchField.stringValue ?: @"";
+          NSUInteger location = MIN(strongHeader.insertionLocation,
+                                    value.length);
+          if (event.keyCode == 123 && location > 0) {
+            NSRange previous =
+                [value rangeOfComposedCharacterSequenceAtIndex:location - 1];
+            location = previous.location;
+          } else if (event.keyCode == 124 && location < value.length) {
+            NSRange next =
+                [value rangeOfComposedCharacterSequenceAtIndex:location];
+            location = NSMaxRange(next);
+          }
+          strongHeader.insertionLocation = location;
+          [strongHeader updateInsertionIndicator];
+          return nil;
+        }
+      case 51:   // Delete / Backspace
+      case 117:  // Forward Delete
+        [strongHeader.helper keepSearchFieldActive];
+        editor = [strongHeader activeFieldEditor];
+        if (editor) {
+          [editor keyDown:event];
+          return nil;
+        }
+        {
+          NSString* value = strongHeader.searchField.stringValue ?: @"";
+          NSUInteger location = MIN(strongHeader.insertionLocation,
+                                    value.length);
+          NSRange deletionRange = NSMakeRange(NSNotFound, 0);
+          if (event.keyCode == 51 && location > 0) {
+            deletionRange =
+                [value rangeOfComposedCharacterSequenceAtIndex:location - 1];
+          } else if (event.keyCode == 117 && location < value.length) {
+            deletionRange =
+                [value rangeOfComposedCharacterSequenceAtIndex:location];
+          }
+          if (deletionRange.location != NSNotFound) {
+            strongHeader.searchField.stringValue =
+                [value stringByReplacingCharactersInRange:deletionRange
+                                                withString:@""];
+            strongHeader.insertionLocation = deletionRange.location;
+            [strongHeader.helper controlTextDidChange:
+                [NSNotification
+                    notificationWithName:NSControlTextDidChangeNotification
+                                  object:strongHeader.searchField]];
+          }
+          [strongHeader updateInsertionIndicator];
+          return nil;
+        }
+      case 53:  // Escape
         return event;
       default:
         break;
     }
-    NSString* characters = event.charactersIgnoringModifiers;
+    NSEventModifierFlags modifiers =
+        event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ((modifiers & (NSEventModifierFlagCommand |
+                      NSEventModifierFlagControl)) != 0) {
+      return event;
+    }
+    NSString* characters = event.characters;
     if (characters.length == 0) return event;
-    NSText* editor = strongHeader.searchField.currentEditor;
+    if ([characters rangeOfCharacterFromSet:
+                        NSCharacterSet.controlCharacterSet].location !=
+        NSNotFound) {
+      return event;
+    }
+    [strongHeader.helper keepSearchFieldActive];
+    editor = [strongHeader activeFieldEditor];
     if (editor) {
       [editor keyDown:event];
     } else {
-      // Field hadn't been edited yet — append the keystroke and fire
-      // a synthetic change so the filter updates.
+      // NSMenu kept keyboard ownership, so edit the query through the custom
+      // insertion model and fire the same change notification as NSTextView.
       NSString* current = strongHeader.searchField.stringValue ?: @"";
+      NSUInteger location = MIN(strongHeader.insertionLocation,
+                                current.length);
       strongHeader.searchField.stringValue =
-          [current stringByAppendingString:characters];
+          [current stringByReplacingCharactersInRange:NSMakeRange(location, 0)
+                                            withString:characters];
+      strongHeader.insertionLocation = location + characters.length;
       [strongHeader.helper controlTextDidChange:
           [NSNotification notificationWithName:NSControlTextDidChangeNotification
                                         object:strongHeader.searchField]];
