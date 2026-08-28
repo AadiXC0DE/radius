@@ -489,7 +489,7 @@ test('NUX finishes with default-browser choice and collectible stamp screen', ()
   assert.match(nativeBridge, /fileNameParts = \[NSMutableArray arrayWithObject:@"Radius Stamp"\]/)
   assert.match(nativeBridge, /if \(ownerName\.length > 0[\s\S]*?\[fileNameParts addObject:ownerName\]/)
   assert.match(nativeBridge, /if \(ownerTag\.length > 0\) \[fileNameParts addObject:ownerTag\]/)
-  assert.match(nativeBridge, /- \(void\)shareStamp:\(id\)sender \{\s*NSString\* exportPath = \[self personalizedStampExportPath\]/)
+  assert.match(nativeBridge, /- \(void\)shareStamp:\(id\)sender \{[\s\S]*?NSString\* exportPath = \[self personalizedStampExportPath\]/)
   assert.match(nativeBridge, /- \(void\)downloadStamp:\(id\)sender \{[\s\S]*?NSString\* exportPath = \[self personalizedStampExportPath\]/)
   assert.match(nativeBridge, /button\.imagePosition = NSImageOnly/)
   assert.match(nativeBridge, /button\.accessibilityLabel = toolTip/)
@@ -750,7 +750,7 @@ test('startup NUX is the first fresh-user surface before browser windows restore
 
   assert.match(main, /const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state\.json'/)
   assert.match(main, /function shouldPlayNativeNuxOnStartup\(hasStoredProfilesBeforeBootstrap: boolean\): boolean \{[\s\S]*?if \(hasCompletedNativeNuxStartup\(state\)\) return false[\s\S]*?if \(hasStartedNativeNuxStartup\(state\)\) return true[\s\S]*?return !hasStoredProfilesBeforeBootstrap/)
-  assert.match(main, /async function playStartupNativeNux\(\): Promise<boolean> \{[\s\S]*?markNativeNuxStartupStarted\(\)[\s\S]*?startupNativeNuxInProgress = true[\s\S]*?bridge\.showNuxWindow\([\s\S]*?phase: 'splash'[\s\S]*?onClose: \(\) => finish\(true\)[\s\S]*?hydrateNativeNuxStamp\(bridge\)[\s\S]*?scheduleNativeNuxBrowserImportDiscoveryPrewarm\(\)/)
+  assert.match(main, /async function playStartupNativeNux\(\): Promise<boolean> \{[\s\S]*?markNativeNuxStartupStarted\(\)[\s\S]*?startupNativeNuxInProgress = true[\s\S]*?bridge\.showNuxWindow\([\s\S]*?phase: 'splash'[\s\S]*?onClose: \(\) => \{[\s\S]*?nativeNuxAnalytics\.finish\(startupNativeNuxCloseRequestedAsCompletion\)[\s\S]*?finish\(true\)[\s\S]*?hydrateNativeNuxStamp\(bridge\)[\s\S]*?scheduleNativeNuxBrowserImportDiscoveryPrewarm\(\)/)
   assert.match(main, /async function restoreStartupNuxOrInitialBrowserWindows\([\s\S]*?await playStartupNativeNux\(\)[\s\S]*?shouldSeedNativeNuxGettingStartedTabs\(\)[\s\S]*?restoreInitialBrowserWindows\(\{[\s\S]*?seedGettingStartedTabs: shouldSeedGettingStartedTabs/)
   assert.match(main, /function markNativeNuxStartupCompleted\(\): void \{[\s\S]*?gettingStartedTabsPending: true/)
   assert.match(main, /function markNativeNuxGettingStartedTabsSeeded\(\): void \{[\s\S]*?gettingStartedTabsPending: false[\s\S]*?gettingStartedTabsSeededAtMs: Date\.now\(\)/)
@@ -768,4 +768,82 @@ test('startup NUX is the first fresh-user surface before browser windows restore
     /scheduleStartupAgentRuntimeProvisioning\('initial-window-restore-complete'\)/,
   ], 'returning users start provisioning after initial browser windows restore')
   assert.match(main, /if \(startupNativeNuxInProgress\) \{[\s\S]*?createMacNativeSettingsBridge\(\)\.focusNuxWindow\(\)[\s\S]*?return[\s\S]*?\}/)
+})
+
+test('startup NUX reports every rendered phase and distinguishes completion from abandonment', () => {
+  const main = readBrowserShellSource('src/main/index.ts')
+  const nativeNux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+
+  assert.match(nativeNux, /- \(void\)emitAnalyticsStepViewedIfNeeded:\(NSString\*\)phase/)
+  assert.match(nativeNux, /@"type" : @"analytics-step-viewed"[\s\S]*?@"step" : normalizedPhase/)
+  assert.match(nativeNux, /self\.phase = phase \?: @"";\s*\[self emitAnalyticsStepViewedIfNeeded:self\.phase\]/)
+  assert.match(nativeNux, /@"type" : @"subscription-skipped"/)
+  assert.match(nativeNux, /@"type" : @"subscription-continued"/)
+  assert.match(main, /nativeNuxAnalytics\.start\(\)[\s\S]*?bridge\.showNuxWindow/)
+  assert.match(main, /nativeNuxAnalytics\.finish\(startupNativeNuxCloseRequestedAsCompletion\)/)
+
+  const interactionStart = main.indexOf('function trackNativeNuxInteraction')
+  const interactionEnd = main.indexOf('async function handleNativeNuxAction', interactionStart)
+  const interactionSource = main.slice(interactionStart, interactionEnd)
+  assert.doesNotMatch(interactionSource, /action\.(email|password|apiKey|code|url|stampId)/)
+})
+
+test('startup NUX emits a privacy-safe interaction for every button-level funnel decision', () => {
+  const nativeSettings = readNativeSettingsSource()
+  const main = readBrowserShellSource('src/main/index.ts')
+  const nativeSettingsBridge = readBrowserShellSource('src/main/features/settings/native-settings-bridge.ts')
+
+  const buttonActions = [
+    'navigation_back_selected',
+    'navigation_forward_selected',
+    'auth_mode_toggled',
+    'auth_password_visibility_toggled',
+    'auth_submit_selected',
+    'auth_verification_submit_selected',
+    'auth_oauth_selected',
+    'postcard_opened',
+    'import_source_selected',
+    'import_profile_picker_opened',
+    'import_profile_picker_closed',
+    'import_profile_toggled',
+    'import_next_selected',
+    'import_cancelled',
+    'import_passwords_skipped',
+    'import_passwords_confirmed',
+    'import_safari_file_picker_opened',
+    'import_safari_archive_selected',
+    'import_safari_cancelled',
+    'import_arc_space_toggled',
+    'import_arc_spaces_confirmed',
+    'import_arc_spaces_back',
+    'import_arc_spaces_skipped',
+    'import_overwrite_add_new_selected',
+    'import_overwrite_confirmed',
+    'subscription_provider_selected',
+    'subscription_skip_selected',
+    'subscription_skip_cancelled',
+    'harness_help_opened',
+    'harness_api_key_visibility_toggled',
+    'harness_connect_submit_selected',
+    'harness_connect_modal_cancelled',
+    'device_code_copied',
+    'device_code_modal_dismissed',
+    'privacy_option_selected',
+    'privacy_continue_selected',
+    'default_browser_option_selected',
+    'default_browser_continue_selected',
+    'stamp_share_selected',
+    'stamp_download_selected',
+  ]
+
+  for (const action of buttonActions) {
+    assert.match(nativeSettings, new RegExp(`EmitNuxAnalyticsInteraction\\(@"${action}"`), `${action} should be emitted natively`)
+  }
+
+  assert.match(nativeSettings, /- \(void\)skipSubscription:\(id\)sender \{[\s\S]*?@"subscription_skip_selected"/)
+  assert.match(nativeSettings, /- \(void\)confirmSkipSubscription:\(id\)sender \{[\s\S]*?@"type" : @"subscription-skipped"/)
+  assert.match(main, /'connect-harness' \? 'harness_connect_started' : 'harness_connect_cancelled'/)
+  assert.match(main, /nativeNuxAnalytics\.interaction\('harness_connected'/)
+  assert.match(nativeSettingsBridge, /parsed\.type === 'analytics-interaction'/)
+  assert.match(main, /action\.source \? \{ source: action\.source \} : \{\}/)
 })

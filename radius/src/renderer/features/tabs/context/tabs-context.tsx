@@ -1113,7 +1113,13 @@ interface TabsContextProps {
   setTabMuted: (tabId: number, muted: boolean) => boolean
   deleteTabGroup: (
     groupId: string,
-    options?: { recordRecentlyClosed?: boolean; waitForBeforeUnload?: boolean },
+    options?: {
+      deferredSnapshotDelayMs?: number
+      presentImmediately?: boolean
+      recordRecentlyClosed?: boolean
+      snapshotMode?: 'full' | 'deferred'
+      waitForBeforeUnload?: boolean
+    },
   ) => void
   setEditingTabGroupId: (groupId: string | null) => void
   beginTabTearOutPreview: (
@@ -1998,14 +2004,28 @@ export function TabsContextProvider({
     [openWorkspaceTabWithProjectGroup, shouldPreserveActiveStreamingChat],
   )
 
-  const handleWorktreeDeleted = React.useCallback((groupId: string, _rootPath: string) => {
-    // Main has accepted deletion and blocked new workspace activity. Close the
-    // projection immediately while quiescence, hooks, and Git continue.
+  const closingWorktreeGroupIdsRef = React.useRef(new Set<string>())
+  const closeAcceptedWorktreeGroup = React.useCallback((groupId: string) => {
+    if (closingWorktreeGroupIdsRef.current.has(groupId)) return
+    closingWorktreeGroupIdsRef.current.add(groupId)
     void runtime.deleteTabGroup(groupId, {
+      deferredSnapshotDelayMs: 80,
+      presentImmediately: true,
       recordRecentlyClosed: false,
+      snapshotMode: 'deferred',
       waitForBeforeUnload: false,
+    }).finally(() => {
+      closingWorktreeGroupIdsRef.current.delete(groupId)
     })
   }, [runtime])
+
+  const handleWorktreeDeleted = React.useCallback((groupId: string, _rootPath: string) => {
+    // Main has accepted deletion and blocked new workspace activity. Close the
+    // projection immediately while quiescence, hooks, and Git continue. The
+    // main-process broadcast can arrive before the invoke response, so dedupe
+    // both paths through the same in-flight group close.
+    closeAcceptedWorktreeGroup(groupId)
+  }, [closeAcceptedWorktreeGroup])
 
   React.useEffect(() => window.browserShell.worktrees.onDeletionAccepted((payload) => {
     const matchingGroupIds = runtime.tabGroups.flatMap((group) => {
@@ -2016,12 +2036,9 @@ export function TabsContextProvider({
       ) ? [group.id] : []
     })
     for (const groupId of matchingGroupIds) {
-      void runtime.deleteTabGroup(groupId, {
-        recordRecentlyClosed: false,
-        waitForBeforeUnload: false,
-      })
+      closeAcceptedWorktreeGroup(groupId)
     }
-  }), [projectsById, runtime])
+  }), [closeAcceptedWorktreeGroup, projectsById, runtime.tabGroups])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)

@@ -115,10 +115,22 @@ test('accepted deletion closes matching worktree groups without beforeunload or 
   assert.match(ipcSource, /BrowserWindow\.getAllWindows\(\)/)
   assert.match(ipcSource, /WORKTREE_DELETION_ACCEPTED_EVENT/)
   assert.match(tabsContextSource, /worktrees\.onDeletionAccepted/)
+  assert.match(tabsContextSource, /closingWorktreeGroupIdsRef/)
+  assert.match(tabsContextSource, /presentImmediately: true/)
   assert.match(tabsContextSource, /recordRecentlyClosed: false/)
+  assert.match(tabsContextSource, /snapshotMode: 'deferred'/)
+  assert.match(tabsContextSource, /deferredSnapshotDelayMs: 80/)
   assert.match(tabsContextSource, /waitForBeforeUnload: false/)
+  assert.match(runtimeSource, /if \(options\.presentImmediately\)/)
+  assert.match(runtimeSource, /presentAcceptedSidebarTabClose\(\{/)
   assert.match(runtimeSource, /options\.recordRecentlyClosed === false/)
+  assert.match(runtimeSource, /snapshotMode: options\.snapshotMode/)
+  assert.match(runtimeSource, /deferredSnapshotDelayMs: options\.deferredSnapshotDelayMs/)
   assert.match(runtimeSource, /waitForBeforeUnload: options\.waitForBeforeUnload/)
+
+  const immediatePresentation = runtimeSource.indexOf('if (options.presentImmediately)')
+  const nativeClose = runtimeSource.indexOf('closeResult = await manager.requestCloseTabs', immediatePresentation)
+  assert.ok(immediatePresentation >= 0 && nativeClose > immediatePresentation)
 })
 
 test('extension install dialog uses the worktree AppKit overlay bridge', () => {

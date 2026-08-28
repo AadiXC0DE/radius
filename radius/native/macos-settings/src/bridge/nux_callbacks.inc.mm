@@ -28,6 +28,14 @@ static void EmitNuxActionPayload(NSDictionary* payload) {
   if (json) InvokeNuxActionCallback(json);
 }
 
+static void EmitNuxAnalyticsInteraction(NSString* action, NSDictionary* dimensions) {
+  if (action.length == 0) return;
+  NSMutableDictionary* payload = [NSMutableDictionary dictionaryWithDictionary:dimensions ?: @{}];
+  payload[@"type"] = @"analytics-interaction";
+  payload[@"action"] = action;
+  EmitNuxActionPayload(payload);
+}
+
 static void StoreNuxCallbackReferences(napi_env env, size_t argc, napi_value* argv) {
   gNuxCallbackEnv = env;
   if (argc <= 1) return;
