@@ -254,6 +254,12 @@ function registerChangeBroadcaster(): void {
   if (changeBroadcasterRegistered) return
   changeBroadcasterRegistered = true
   onProjectGitChanged((payload) => {
+    if (Object.hasOwn(payload, 'currentBranch')) {
+      updateRadiusWorktreeBranch({
+        rootPath: payload.gitRoot,
+        branch: payload.currentBranch ?? null,
+      })
+    }
     for (const window of BrowserWindow.getAllWindows()) {
       if (window.isDestroyed() || window.webContents.isDestroyed()) continue
       window.webContents.send(PROJECT_GIT_CHANGED_EVENT, payload)
