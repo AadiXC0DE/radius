@@ -97,6 +97,7 @@ export type ProductAnalyticsNuxStep = (typeof PRODUCT_ANALYTICS_NUX_STEPS)[numbe
 export type ProductAnalyticsNuxAction = (typeof PRODUCT_ANALYTICS_NUX_ACTIONS)[number]
 
 export type ProductAnalyticsEvent =
+  | 'radius_active_interval'
   | 'radius_message_sent'
   | 'radius_omnibox_search'
   | ProductAnalyticsNuxEvent
@@ -132,6 +133,7 @@ export type ProductAnalyticsNuxProperties = {
 }
 
 export interface ProductAnalyticsCapture {
+  (event: 'radius_active_interval'): void
   (event: 'radius_message_sent', properties: Required<ProductAnalyticsProperties>): void
   (event: 'radius_omnibox_search'): void
   (event: ProductAnalyticsNuxEvent, properties: ProductAnalyticsNuxProperties): void
