@@ -4,6 +4,10 @@ import type {
 } from '@shared/settings/contracts'
 import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
+import {
+  PRODUCT_ANALYTICS_NUX_ACTIONS,
+  type ProductAnalyticsNuxAction,
+} from '@shared/product-analytics/contracts'
 import { loadNativeModule, parseNativeAction } from '@main/lib/native/load-native-module'
 
 type NativeBridgeModule = {
@@ -99,6 +103,19 @@ export type NativeNuxSubscriptionProvider =
   | 'anthropic'
   | 'github-copilot'
 export type NativeNuxAction =
+  | { type: 'analytics-step-viewed'; step: NativeNuxPhase }
+  | { type: 'analytics-ignored' }
+  | {
+      type: 'analytics-interaction'
+      action: ProductAnalyticsNuxAction
+      authMode?: NativeNuxAuthMode
+      authMethod?: 'password' | 'email_verification' | 'oauth'
+      provider?: string
+      harnessId?: string
+      setupLaneId?: string
+      source?: string
+      enabled?: boolean
+    }
   | { type: 'start-auth' }
   | { type: 'startup-animation-complete' }
   | { type: 'auth-password'; mode: 'signup' | 'signin'; email: string; password: string }
@@ -110,6 +127,8 @@ export type NativeNuxAction =
   | { type: 'cancel-harness-connect'; harnessId: string; setupLaneId: string }
   | { type: 'open-harness-docs'; url: string }
   | { type: 'open-device-code-url'; url: string }
+  | { type: 'subscription-skipped' }
+  | { type: 'subscription-continued'; harnessId: string }
   | { type: 'set-content-blocking'; enabled: boolean }
   | { type: 'set-default-browser' }
   | { type: 'show-stamp' }
@@ -355,9 +374,57 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
       || parsed.type === 'start-import'
       || parsed.type === 'set-default-browser'
       || parsed.type === 'show-stamp'
+      || parsed.type === 'subscription-skipped'
       || parsed.type === 'close'
     ) {
       return { type: parsed.type }
+    }
+
+    if (parsed.type === 'analytics-step-viewed') {
+      const step = requiredString(parsed.step)
+      const validSteps: NativeNuxPhase[] = [
+        'splash',
+        'intro',
+        'auth',
+        'welcome',
+        'postcard',
+        'import',
+        'subscription',
+        'privacy',
+        'default-browser',
+        'stamp',
+      ]
+      if (!step || !validSteps.includes(step as NativeNuxPhase)) return { type: 'close' }
+      return { type: 'analytics-step-viewed', step: step as NativeNuxPhase }
+    }
+
+    if (parsed.type === 'analytics-interaction') {
+      const action = requiredString(parsed.action)
+      if (!action || !(PRODUCT_ANALYTICS_NUX_ACTIONS as readonly string[]).includes(action)) {
+        return { type: 'analytics-ignored' }
+      }
+      const authMethod = parsed.authMethod === 'password'
+        || parsed.authMethod === 'email_verification'
+        || parsed.authMethod === 'oauth'
+        ? parsed.authMethod
+        : undefined
+      return {
+        type: 'analytics-interaction',
+        action: action as ProductAnalyticsNuxAction,
+        ...(parsed.authMode === 'signin' || parsed.authMode === 'signup' ? { authMode: parsed.authMode } : {}),
+        ...(authMethod ? { authMethod } : {}),
+        ...(optionalString(parsed.provider) ? { provider: optionalString(parsed.provider) } : {}),
+        ...(optionalString(parsed.harnessId) ? { harnessId: optionalString(parsed.harnessId) } : {}),
+        ...(optionalString(parsed.setupLaneId) ? { setupLaneId: optionalString(parsed.setupLaneId) } : {}),
+        ...(optionalString(parsed.source) ? { source: optionalString(parsed.source) } : {}),
+        ...(typeof parsed.enabled === 'boolean' ? { enabled: parsed.enabled } : {}),
+      }
+    }
+
+    if (parsed.type === 'subscription-continued') {
+      const harnessId = requiredString(parsed.harnessId)
+      if (!harnessId) return { type: 'close' }
+      return { type: 'subscription-continued', harnessId }
     }
 
     if (parsed.type === 'set-content-blocking') {
