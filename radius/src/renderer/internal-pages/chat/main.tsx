@@ -1795,7 +1795,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const canRenderTerminalDock = Boolean(terminalConversationId)
   const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
-  const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
+  const composerBranchName = surfaceGit?.status === 'ready'
+    ? surfaceGit.currentBranch
+    : currentBranch
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
   const showBranchControl = hasAttachedProject
   const canOpenReviewDiff = Boolean(conversationId && projectPath)

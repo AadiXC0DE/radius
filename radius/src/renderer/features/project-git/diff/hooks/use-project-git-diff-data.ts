@@ -42,6 +42,7 @@ import {
   updateFileLoad,
   updateFileLoads,
 } from '../lib/project-git-diff-data-state'
+import { acquireProjectGitChangeWatch } from '../../state/project-git-watch-registry'
 
 const FILE_BODY_BATCH_DELAY_MS = 16
 const AUTO_RELOAD_FILE_LIMIT = 500
@@ -1232,7 +1233,6 @@ function useProjectGitAutoReload({
   reloadAgainAfterCurrentRef: React.MutableRefObject<boolean>
 }) {
   const autoReloadTimerRef = React.useRef<number | null>(null)
-  const watchIdRef = React.useRef<string | null>(null)
 
   const clearAutoReloadTimer = React.useCallback(() => {
     if (!autoReloadTimerRef.current) return
@@ -1276,41 +1276,14 @@ function useProjectGitAutoReload({
   React.useEffect(() => {
     if (!projectPath || !enabled) return
 
-    let disposed = false
-    let localWatchId: string | null = null
-
-    const stopListening = window.browserShell.projectGit.onChanged((event: ProjectGitChangedEvent) => {
-      if (disposed) return
-      if (event.watchId !== watchIdRef.current) return
-      if (event.projectPath !== projectPath) return
-      scheduleAutoReload(event)
-    })
-
-    void window.browserShell.projectGit.watchChanges({ projectPath }).then((response) => {
-      if (!response.success) return
-      localWatchId = response.watchId
-
-      if (disposed) {
-        void window.browserShell.projectGit.unwatchChanges({ watchId: response.watchId })
-        return
-      }
-
-      watchIdRef.current = response.watchId
-    }).catch(() => {
-      // The diff panel still supports manual refresh if the watcher fails.
+    const releaseWatch = acquireProjectGitChangeWatch(projectPath, window.browserShell.projectGit, {
+      onChanged: scheduleAutoReload,
     })
 
     return () => {
-      disposed = true
       clearAutoReloadTimer()
       reloadAgainAfterCurrentRef.current = false
-      if (watchIdRef.current === localWatchId) {
-        watchIdRef.current = null
-      }
-      stopListening()
-      if (localWatchId) {
-        void window.browserShell.projectGit.unwatchChanges({ watchId: localWatchId })
-      }
+      releaseWatch()
     }
   }, [clearAutoReloadTimer, enabled, projectPath, reloadAgainAfterCurrentRef, scheduleAutoReload])
 }

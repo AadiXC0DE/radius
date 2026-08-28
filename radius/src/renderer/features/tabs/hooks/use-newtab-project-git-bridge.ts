@@ -5,7 +5,11 @@ import type { ProjectGitRequestKind, ProjectGitStatusResponse } from '@shared/pr
 import { postProjectBranchesToNewtabPage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
 import type { NewtabHostWebContents } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
-import { cacheProjectGitSurfaceStatus } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
+import {
+  publishProjectGitLiveStatus,
+  refreshProjectGitLiveStatus,
+  subscribeProjectGitLiveStatus,
+} from '@renderer/features/project-git/state/project-git-live-status'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
 function emptyBranchState(projectPath: string): ProjectGitStatusResponse {
@@ -78,11 +82,10 @@ async function refreshProjectBranches(
   }
   let response: ProjectGitStatusResponse
   try {
-    response = withRequestMetadata(await window.browserShell.projectGit.status({ projectPath }), metadata)
+    response = withRequestMetadata(await refreshProjectGitLiveStatus(projectPath), metadata)
   } catch (error) {
     response = withRequestMetadata(projectGitBridgeFailure(projectPath, error), metadata)
   }
-  cacheProjectGitSurfaceStatus(response)
   postProjectBranchesToNewtabPage(wc, response)
   return response
 }
@@ -112,7 +115,7 @@ function postProjectGitBridgeResponse(
   metadata: ProjectGitRequestMetadata,
 ): void {
   const nextResponse = withRequestMetadata(response, metadata)
-  cacheProjectGitSurfaceStatus(nextResponse)
+  if (response.success) publishProjectGitLiveStatus(response)
   postProjectBranchesToNewtabPage(wc, nextResponse)
 }
 
@@ -141,7 +144,15 @@ export function useNewtabProjectGitBridge(
   React.useEffect(() => {
     const wc = activeWebContents as NewtabHostWebContents | null
     if (!wc) return
-    void refreshProjectBranches(wc, projectPath?.trim() || null)
+    const normalizedProjectPath = projectPath?.trim() || null
+    if (!normalizedProjectPath) {
+      postProjectBranchesToNewtabPage(wc, emptyBranchState(''))
+      return undefined
+    }
+    return subscribeProjectGitLiveStatus(normalizedProjectPath, ({ reason, response }) => {
+      if (reason === 'command') return
+      postProjectBranchesToNewtabPage(wc, response)
+    })
   }, [activeWebContents, projectPath])
 
   React.useEffect(() => {

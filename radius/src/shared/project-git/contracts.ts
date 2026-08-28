@@ -497,5 +497,7 @@ export interface ProjectGitChangedEvent {
   changeVersion: number
   source: ProjectGitChangeSource
   reason: string
+  /** Present when the checked-out HEAD changed; null means detached HEAD. */
+  currentBranch?: string | null
   paths?: string[]
 }
