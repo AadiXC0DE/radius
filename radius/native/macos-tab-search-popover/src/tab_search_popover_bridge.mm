@@ -396,12 +396,23 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong, nullable) NSView* insertionIndicator;
 @property(nonatomic, assign) NSUInteger insertionLocation;
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
+- (nullable NSTextView*)activeFieldEditor;
 - (void)resizeSearchFieldToMenuWindow;
 - (void)updateInsertionIndicator;
 - (void)hideInsertionIndicator;
 @end
 
 @implementation BSTabSearchHeaderView
+
+- (NSTextView*)activeFieldEditor {
+  NSSearchField* field = self.searchField;
+  NSText* editor = field.currentEditor;
+  if (![editor isKindOfClass:[NSTextView class]] ||
+      field.window.firstResponder != editor) {
+    return nil;
+  }
+  return (NSTextView*)editor;
+}
 
 + (instancetype)headerWithWidth:(CGFloat)width helper:(BSTabSearchMenuHelper*)helper {
   // Give the search pill a balanced 5pt horizontal / 2pt vertical frame.
@@ -476,9 +487,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)updateInsertionIndicator {
   NSView* indicator = self.insertionIndicator;
   NSSearchField* field = self.searchField;
-  NSTextView* editor = [field.currentEditor isKindOfClass:[NSTextView class]]
-                           ? (NSTextView*)field.currentEditor
-                           : nil;
+  NSTextView* editor = [self activeFieldEditor];
   NSRange selection = editor
                           ? editor.selectedRange
                           : NSMakeRange(MIN(self.insertionLocation,
@@ -826,10 +835,12 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // Move the selection to the end so we have a true insertion point
   // (selectText: selects all, which paints a selection range instead
   // of a blinking caret).
-  NSText* editor = field.currentEditor;
+  NSTextView* editor = [self.headerView activeFieldEditor];
   if (editor) {
     NSUInteger length = editor.string.length;
     [editor setSelectedRange:NSMakeRange(length, 0)];
+  } else {
+    self.headerView.insertionLocation = field.stringValue.length;
   }
   [self.headerView updateInsertionIndicator];
   [self installCaretBlinkKeepAlive];
@@ -840,14 +851,18 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   NSWindow* menuWindow = field.window;
   if (!field || !menuWindow) return;
 
-  NSText* editor = field.currentEditor;
-  NSRange selection = editor
-                          ? editor.selectedRange
-                          : NSMakeRange(field.stringValue.length, 0);
-  if (menuWindow.firstResponder != editor) {
+  NSText* currentEditor = field.currentEditor;
+  NSRange selection = currentEditor
+                          ? currentEditor.selectedRange
+                          : NSMakeRange(self.headerView.insertionLocation, 0);
+  NSTextView* editor = [self.headerView activeFieldEditor];
+  if (!editor) {
     [menuWindow makeFirstResponder:field];
-    [field selectText:nil];
-    editor = field.currentEditor;
+    editor = [self.headerView activeFieldEditor];
+    if (!editor) {
+      [field selectText:nil];
+      editor = [self.headerView activeFieldEditor];
+    }
   }
   if (!editor) {
     self.headerView.insertionLocation =
@@ -1575,7 +1590,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
                                      handler:^NSEvent*(NSEvent* event) {
     BSTabSearchHeaderView* strongHeader = weakHeader;
     if (!strongHeader) return event;
-    NSText* editor = strongHeader.searchField.currentEditor;
+    NSTextView* editor = [strongHeader activeFieldEditor];
     switch (event.keyCode) {
       case 36:  // Return
       case 76:  // Enter
@@ -1595,7 +1610,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
       case 123:  // ArrowLeft
       case 124:  // ArrowRight
         [strongHeader.helper keepSearchFieldActive];
-        editor = strongHeader.searchField.currentEditor;
+        editor = [strongHeader activeFieldEditor];
         if (editor) {
           [editor keyDown:event];
           [strongHeader updateInsertionIndicator];
@@ -1621,7 +1636,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
       case 51:   // Delete / Backspace
       case 117:  // Forward Delete
         [strongHeader.helper keepSearchFieldActive];
-        editor = strongHeader.searchField.currentEditor;
+        editor = [strongHeader activeFieldEditor];
         if (editor) {
           [editor keyDown:event];
           return nil;
@@ -1670,7 +1685,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
       return event;
     }
     [strongHeader.helper keepSearchFieldActive];
-    editor = strongHeader.searchField.currentEditor;
+    editor = [strongHeader activeFieldEditor];
     if (editor) {
       [editor keyDown:event];
     } else {
