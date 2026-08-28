@@ -302,6 +302,10 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
     return;
   }
   [self setBrowserId:browserId selected:YES];
+  EmitNuxAnalyticsInteraction(@"import_source_selected", @{
+    @"source" : browserId,
+    @"enabled" : @YES,
+  });
 }
 
 - (NSArray<NSString*>*)selectedProfileIdsForSelectedBrowsers {
