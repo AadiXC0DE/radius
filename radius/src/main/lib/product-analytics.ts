@@ -1,6 +1,10 @@
-import { ipcMain, net } from 'electron'
+import { app, BrowserWindow, ipcMain, net, powerMonitor } from 'electron'
 
 import { getWorkOSAuthAccessToken } from '@main/lib/workos-auth'
+import {
+  createProductAnalyticsActivityTracker,
+  PRODUCT_ANALYTICS_ACTIVE_INTERVAL_MS,
+} from '@main/lib/product-analytics-activity'
 import {
   normalizeProductAnalyticsProperties,
   PRODUCT_ANALYTICS_CAPTURE_CHANNEL,
@@ -10,6 +14,7 @@ import {
 
 const ANALYTICS_ENDPOINT_PATH = '/api/analytics/events'
 const PRODUCT_ANALYTICS_EVENTS = new Set<ProductAnalyticsEvent>([
+  'radius_active_interval',
   'radius_message_sent',
   'radius_omnibox_search',
 ])
@@ -28,24 +33,38 @@ function isProductAnalyticsEvent(value: unknown): value is ProductAnalyticsEvent
 async function sendProductAnalyticsEvent(
   event: ProductAnalyticsEvent,
   rawProperties?: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const backendBaseUrl = getBackendBaseUrl()
-  if (!backendBaseUrl) return
+  if (!backendBaseUrl) return false
 
   const accessToken = await getWorkOSAuthAccessToken().catch(() => null)
-  if (!accessToken) return
+  if (!accessToken) return false
   const properties: ProductAnalyticsProperties | undefined =
     normalizeProductAnalyticsProperties(event, rawProperties)
 
-  await net.fetch(new URL(ANALYTICS_ENDPOINT_PATH, `${backendBaseUrl}/`).toString(), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ event, ...(properties ? { properties } : {}) }),
-  }).catch(() => undefined)
+  try {
+    const response = await net.fetch(new URL(ANALYTICS_ENDPOINT_PATH, `${backendBaseUrl}/`).toString(), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ event, ...(properties ? { properties } : {}) }),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
 }
+
+// Requiring both focus and recent system input keeps background update checks and
+// hidden/prewarmed surfaces out of the active-user signal.
+const captureActiveInterval = createProductAnalyticsActivityTracker({
+  capture: () => sendProductAnalyticsEvent('radius_active_interval'),
+  getSystemIdleTimeSeconds: () => powerMonitor.getSystemIdleTime(),
+  hasFocusedWindow: () => Boolean(BrowserWindow.getFocusedWindow()),
+  now: Date.now,
+})
 
 export function registerProductAnalyticsHandlers(): void {
   if (registered) return
@@ -53,4 +72,10 @@ export function registerProductAnalyticsHandlers(): void {
   ipcMain.on(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, (_ipcEvent, event: unknown, properties: unknown) => {
     if (isProductAnalyticsEvent(event)) void sendProductAnalyticsEvent(event, properties)
   })
+  app.on('browser-window-focus', () => void captureActiveInterval())
+  const activeIntervalTimer = setInterval(
+    () => void captureActiveInterval(),
+    PRODUCT_ANALYTICS_ACTIVE_INTERVAL_MS,
+  )
+  activeIntervalTimer.unref()
 }

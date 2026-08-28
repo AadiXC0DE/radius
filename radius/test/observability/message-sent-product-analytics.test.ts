@@ -60,4 +60,8 @@ test('allowlists and bounds message analytics dimensions at the IPC boundary', (
     model: 'codex-bridge/gpt-5.5',
     harness: 'codex',
   }), undefined)
+  assert.equal(normalizeProductAnalyticsProperties('radius_active_interval', {
+    model: 'codex-bridge/gpt-5.5',
+    harness: 'codex',
+  }), undefined)
 })

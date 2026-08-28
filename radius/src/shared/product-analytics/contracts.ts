@@ -1,6 +1,9 @@
 export const PRODUCT_ANALYTICS_CAPTURE_CHANNEL = 'browser-shell:product-analytics:capture'
 
-export type ProductAnalyticsEvent = 'radius_message_sent' | 'radius_omnibox_search'
+export type ProductAnalyticsEvent =
+  | 'radius_active_interval'
+  | 'radius_message_sent'
+  | 'radius_omnibox_search'
 
 export const PRODUCT_ANALYTICS_DIMENSION_MAX_LENGTH = 200
 
@@ -10,6 +13,7 @@ export type ProductAnalyticsProperties = {
 }
 
 export interface ProductAnalyticsCapture {
+  (event: 'radius_active_interval'): void
   (event: 'radius_message_sent', properties: Required<ProductAnalyticsProperties>): void
   (event: 'radius_omnibox_search'): void
 }
