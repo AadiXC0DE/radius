@@ -392,8 +392,8 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)drawRect:(NSRect)dirtyRect {
   [NSColor.controlAccentColor setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds
-                                   xRadius:0.75
-                                   yRadius:0.75] fill];
+                                   xRadius:1.0
+                                   yRadius:1.0] fill];
 }
 
 @end
@@ -438,8 +438,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
                                 MAX(0, width -
                                            kTabSearchHorizontalInset * 2),
                                 kTabSearchFieldHeight)];
-  field.placeholderString = @"Search tabs (⇧⌘A)…";
   field.font = [NSFont systemFontOfSize:13];
+  field.placeholderAttributedString = [[NSAttributedString alloc]
+      initWithString:@"Search tabs (⇧⌘A)…"
+          attributes:@{
+            NSFontAttributeName : field.font,
+            NSForegroundColorAttributeName : NSColor.placeholderTextColor,
+          }];
   field.bezelStyle = NSTextFieldRoundedBezel;
   field.recentsAutosaveName = nil;
   field.delegate = (id<NSSearchFieldDelegate>)helper;
@@ -562,7 +567,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [overlayContainer addSubview:indicator
                     positioned:NSWindowAbove
                     relativeTo:nil];
-  NSRect caretInField = NSMakeRect(caretX, caretY, 1.5, caretHeight);
+  NSRect caretInField = NSMakeRect(caretX, caretY, 2.0, caretHeight);
   indicator.frame = [field convertRect:caretInField toView:overlayContainer];
   indicator.hidden = NO;
 }
