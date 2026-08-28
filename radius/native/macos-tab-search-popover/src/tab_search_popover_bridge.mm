@@ -323,6 +323,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong) CALayer* highlightLayer;
 @property(nonatomic, assign) BOOL highlighted;
 @property(nonatomic, strong, nullable) NSTrackingArea* trackingArea;
++ (instancetype)itemViewWithTitle:(NSString*)title
+                            image:(nullable NSImage*)image
+                            width:(CGFloat)width
+                           helper:(BSTabSearchMenuHelper*)helper;
 + (instancetype)itemViewWithEntry:(BSTabSearchEntry*)entry
                             width:(CGFloat)width
                            helper:(BSTabSearchMenuHelper*)helper;
@@ -337,6 +341,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, copy, nullable) NSString* selectedRecentlyClosedEntryType;
 @property(nonatomic, strong) NSMutableArray<NSMenuItem*>* tabItems;
 @property(nonatomic, strong) NSMutableArray<BSTabSearchEntry*>* tabEntries;
+@property(nonatomic, strong) NSMutableArray<NSMenuItem*>* navigableItems;
 @property(nonatomic, strong, nullable) NSMenuItem* sectionHeaderItem;
 @property(nonatomic, strong, nullable) NSMenuItem* showAllOpenTabsItem;
 @property(nonatomic, strong, nullable) NSMenuItem* emptyStateItem;
@@ -344,6 +349,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong, nullable) NSTimer* caretBlinkTimer;
 @property(nonatomic, weak, nullable) NSTextView* observedFieldEditor;
 @property(nonatomic, strong, nullable) NSMenuItem* selectedTabItem;
+@property(nonatomic, assign) NSTimeInterval lastHandledArrowTimestamp;
 @property(nonatomic, assign) BOOL searchEnabled;
 @property(nonatomic, assign) NSUInteger defaultVisibleOpenTabCount;
 /**
@@ -363,6 +369,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)didSelectBookmarks:(NSMenuItem*)sender;
 - (void)focusSearchField;
 - (void)keepSearchFieldActive;
+- (void)restoreSearchAfterMenuNavigation;
 - (void)observeFieldEditor:(NSTextView*)editor;
 - (void)fieldEditorSelectionDidChange:(NSNotification*)notification;
 - (void)selectTabItem:(nullable NSMenuItem*)item;
@@ -385,8 +392,8 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)drawRect:(NSRect)dirtyRect {
   [NSColor.controlAccentColor setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds
-                                   xRadius:0.5
-                                   yRadius:0.5] fill];
+                                   xRadius:0.75
+                                   yRadius:0.75] fill];
 }
 
 @end
@@ -555,7 +562,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [overlayContainer addSubview:indicator
                     positioned:NSWindowAbove
                     relativeTo:nil];
-  NSRect caretInField = NSMakeRect(caretX, caretY, 1.0, caretHeight);
+  NSRect caretInField = NSMakeRect(caretX, caretY, 1.5, caretHeight);
   indicator.frame = [field convertRect:caretInField toView:overlayContainer];
   indicator.hidden = NO;
 }
@@ -569,6 +576,19 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @implementation BSTabSearchTabItemView
 
 + (instancetype)itemViewWithEntry:(BSTabSearchEntry*)entry
+                            width:(CGFloat)width
+                           helper:(BSTabSearchMenuHelper*)helper {
+  NSString* title = entry.title.length > 0
+                        ? entry.title
+                        : (entry.host.length > 0 ? entry.host : entry.url);
+  return [self itemViewWithTitle:title
+                           image:entry.favicon ?: FallbackFaviconImage()
+                           width:width
+                          helper:helper];
+}
+
++ (instancetype)itemViewWithTitle:(NSString*)displayTitle
+                            image:(NSImage*)image
                             width:(CGFloat)width
                            helper:(BSTabSearchMenuHelper*)helper {
   BSTabSearchTabItemView* view =
@@ -598,8 +618,8 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
                                (kTabRowHeight - kTabRowIconSize) / 2.0,
                                kTabRowIconSize, kTabRowIconSize)];
   iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
-  iconView.image = entry.favicon ?: FallbackFaviconImage();
-  if (!entry.favicon || iconView.image.isTemplate) {
+  iconView.image = image;
+  if (iconView.image.isTemplate) {
     iconView.contentTintColor = NSColor.tertiaryLabelColor;
   }
   [view addSubview:iconView];
@@ -608,10 +628,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // Title fills middle.
   const CGFloat titleX = kTabRowLeadingInset + kTabRowIconSize +
                          kTabRowIconTextGap;
-  NSTextField* title = [NSTextField labelWithString:
-      entry.title.length > 0
-          ? entry.title
-          : (entry.host.length > 0 ? entry.host : entry.url)];
+  NSTextField* title = [NSTextField labelWithString:displayTitle ?: @""];
   title.font = [NSFont menuFontOfSize:0];
   title.textColor = NSColor.labelColor;
   title.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -686,10 +703,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 
 - (void)selectTabItem:(NSMenuItem*)item {
   if (item && (item.hidden || !item.enabled ||
-               ![self.tabItems containsObject:item])) {
+               ![self.navigableItems containsObject:item])) {
     item = nil;
   }
-  for (NSMenuItem* candidate in self.tabItems) {
+  for (NSMenuItem* candidate in self.navigableItems) {
     BSTabSearchTabItemView* view =
         [candidate.view isKindOfClass:[BSTabSearchTabItemView class]]
             ? (BSTabSearchTabItemView*)candidate.view
@@ -707,7 +724,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)selectFirstVisibleTabItem {
-  for (NSMenuItem* item in self.tabItems) {
+  for (NSMenuItem* item in self.navigableItems) {
     if (!item.hidden && item.enabled) {
       [self selectTabItem:item];
       return;
@@ -718,7 +735,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 
 - (void)moveTabSelectionByDelta:(NSInteger)delta {
   NSMutableArray<NSMenuItem*>* visibleItems = [NSMutableArray array];
-  for (NSMenuItem* item in self.tabItems) {
+  for (NSMenuItem* item in self.navigableItems) {
     if (!item.hidden && item.enabled) [visibleItems addObject:item];
   }
   if (visibleItems.count == 0) {
@@ -738,8 +755,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 
 - (BOOL)activateSelectedTab {
   NSMenuItem* item = self.selectedTabItem;
-  if (!item || item.hidden || !item.enabled) return NO;
-  [self didSelectTab:item];
+  if (!item || item.hidden || !item.enabled || !item.target || !item.action) {
+    return NO;
+  }
+  #pragma clang diagnostic push
+  #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+  [item.target performSelector:item.action withObject:item];
+  #pragma clang diagnostic pop
   [item.menu cancelTrackingWithoutAnimation];
   return YES;
 }
@@ -882,6 +904,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [self.headerView updateInsertionIndicator];
 }
 
+- (void)restoreSearchAfterMenuNavigation {
+  [self keepSearchFieldActive];
+  [self.headerView updateInsertionIndicator];
+}
+
 - (void)observeFieldEditor:(NSTextView*)editor {
   if (self.observedFieldEditor == editor) return;
   if (self.observedFieldEditor) {
@@ -951,6 +978,29 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)menu:(NSMenu*)menu willHighlightItem:(NSMenuItem*)item {
+  NSEvent* event = NSApp.currentEvent;
+  BOOL keyboardNavigation =
+      event.type == NSEventTypeKeyDown &&
+      (event.keyCode == 125 || event.keyCode == 126);
+  if (keyboardNavigation) {
+    // NSMenu emits this callback twice for one arrow press: once when it
+    // applies its native highlight and again while the search field regains
+    // first responder. Advance our persistent selection only once per event.
+    if (event.timestamp != self.lastHandledArrowTimestamp) {
+      self.lastHandledArrowTimestamp = event.timestamp;
+      [self moveTabSelectionByDelta:event.keyCode == 125 ? 1 : -1];
+    }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(restoreSearchAfterMenuNavigation)
+                                               object:nil];
+    [self performSelector:@selector(restoreSearchAfterMenuNavigation)
+               withObject:nil
+               afterDelay:0
+                  inModes:@[ NSEventTrackingRunLoopMode,
+                              NSDefaultRunLoopMode ]];
+    return;
+  }
+
   // Keep native hover selection and the custom tab-row selection in sync.
   // Actionable non-tab rows clear the tab selection so two rows never paint
   // as selected at once.
@@ -1225,16 +1275,33 @@ NSMenuItem* BuildEmptyStateItem() {
   return item;
 }
 
-NSMenuItem* BuildNewTabItem(BSTabSearchMenuHelper* helper) {
+void AttachNavigableRowView(NSMenuItem* item,
+                            NSString* title,
+                            NSImage* image,
+                            BSTabSearchMenuHelper* helper,
+                            CGFloat width) {
+  BSTabSearchTabItemView* view =
+      [BSTabSearchTabItemView itemViewWithTitle:title
+                                         image:image
+                                         width:width
+                                        helper:helper];
+  view.enclosingItem = item;
+  item.view = view;
+}
+
+NSMenuItem* BuildNewTabItem(BSTabSearchMenuHelper* helper, CGFloat width) {
   NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"New Tab"
                                                action:@selector(didSelectNewTab:)
                                         keyEquivalent:@""];
   item.target = helper;
+  AttachNavigableRowView(item, item.title, SystemSymbolImage(@"plus"), helper,
+                         width);
   return item;
 }
 
 NSMenuItem* BuildCommandItem(BSTabSearchCommandEntry* entry,
-                             BSTabSearchMenuHelper* helper) {
+                             BSTabSearchMenuHelper* helper,
+                             CGFloat width) {
   NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:entry.label
                                                action:@selector(didSelectCommand:)
                                         keyEquivalent:@""];
@@ -1243,6 +1310,10 @@ NSMenuItem* BuildCommandItem(BSTabSearchCommandEntry* entry,
   objc_setAssociatedObject(item, kTabSearchMenuPayloadKey,
                            entry.action ?: @"",
                            OBJC_ASSOCIATION_COPY_NONATOMIC);
+  if (helper.searchEnabled) {
+    AttachNavigableRowView(item, item.title, SystemSymbolImage(@"command"),
+                           helper, width);
+  }
   return item;
 }
 
@@ -1312,7 +1383,8 @@ NSMenuItem* BuildRecentlyClosedRowItem(
              action:@selector(didSelectRecentlyClosedEntry:)
       keyEquivalent:@""];
   item.target = helper;
-  item.image = RecentlyClosedFallbackImage(entry);
+  NSImage* image = RecentlyClosedFallbackImage(entry);
+  item.image = image;
   objc_setAssociatedObject(
       item, kTabSearchMenuPayloadKey,
       @{
@@ -1320,18 +1392,22 @@ NSMenuItem* BuildRecentlyClosedRowItem(
         @"type" : entry.type ?: @"tab",
       },
       OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  AttachNavigableRowView(item, title, image, helper, width);
   return item;
 }
 
 NSMenuItem* BuildFooterActionItem(NSString* title,
                                   NSString* symbolName,
                                   SEL action,
-                                  BSTabSearchMenuHelper* helper) {
+                                  BSTabSearchMenuHelper* helper,
+                                  CGFloat width) {
   NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
                                                action:action
                                         keyEquivalent:@""];
   item.target = helper;
-  item.image = SystemSymbolImage(symbolName);
+  NSImage* image = SystemSymbolImage(symbolName);
+  item.image = image;
+  AttachNavigableRowView(item, title, image, helper, width);
   return item;
 }
 
@@ -1461,6 +1537,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   BSTabSearchMenuHelper* helper = [[BSTabSearchMenuHelper alloc] init];
   helper.tabItems = [NSMutableArray arrayWithCapacity:entries.count];
   helper.tabEntries = [NSMutableArray arrayWithArray:entries];
+  helper.navigableItems = [NSMutableArray array];
   helper.previewHandler = previewBlock;
   helper.searchEnabled = !splitMenu;
 
@@ -1499,7 +1576,12 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     if (entry.separatorBefore) {
       [menu addItem:[NSMenuItem separatorItem]];
     }
-    [menu addItem:BuildCommandItem(entry, helper)];
+    NSMenuItem* commandItem =
+        BuildCommandItem(entry, helper, kMenuMinWidth);
+    [menu addItem:commandItem];
+    if (helper.searchEnabled && commandItem.enabled) {
+      [helper.navigableItems addObject:commandItem];
+    }
   }
 
   if (commandEntries.count > 0 && entries.count > 0) {
@@ -1517,6 +1599,9 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     item.hidden = index >= visibleOpenTabCount;
     [menu addItem:item];
     [helper.tabItems addObject:item];
+    if (helper.searchEnabled) {
+      [helper.navigableItems addObject:item];
+    }
   }
 
   if (entries.count > visibleOpenTabCount) {
@@ -1541,7 +1626,11 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
 
   if (includeNewTabItem) {
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:BuildNewTabItem(helper)];
+    NSMenuItem* newTabItem = BuildNewTabItem(helper, kMenuMinWidth);
+    [menu addItem:newTabItem];
+    if (helper.searchEnabled) {
+      [helper.navigableItems addObject:newTabItem];
+    }
   }
 
   if (!splitMenu) {
@@ -1551,9 +1640,10 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
       NSUInteger visibleRecentlyClosedCount =
           MIN(recentlyClosedEntries.count, kVisibleRecentlyClosed);
       for (NSUInteger index = 0; index < visibleRecentlyClosedCount; index++) {
-        [menu addItem:BuildRecentlyClosedRowItem(
-                          recentlyClosedEntries[index], helper,
-                          kMenuMinWidth)];
+        NSMenuItem* recentItem = BuildRecentlyClosedRowItem(
+            recentlyClosedEntries[index], helper, kMenuMinWidth);
+        [menu addItem:recentItem];
+        [helper.navigableItems addObject:recentItem];
       }
       if (recentlyClosedEntries.count > visibleRecentlyClosedCount) {
         NSArray<BSTabSearchRecentlyClosedEntry*>* hiddenRecentEntries =
@@ -1567,11 +1657,16 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     }
 
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:BuildFooterActionItem(@"History", @"clock.arrow.circlepath",
-                                        @selector(didSelectHistory:), helper)];
-    [menu addItem:BuildFooterActionItem(@"Bookmarks", @"bookmark",
-                                        @selector(didSelectBookmarks:),
-                                        helper)];
+    NSMenuItem* historyItem = BuildFooterActionItem(
+        @"History", @"clock.arrow.circlepath", @selector(didSelectHistory:),
+        helper, kMenuMinWidth);
+    [menu addItem:historyItem];
+    [helper.navigableItems addObject:historyItem];
+    NSMenuItem* bookmarksItem = BuildFooterActionItem(
+        @"Bookmarks", @"bookmark", @selector(didSelectBookmarks:), helper,
+        kMenuMinWidth);
+    [menu addItem:bookmarksItem];
+    [helper.navigableItems addObject:bookmarksItem];
   }
 
   // Register session for programmatic hide().
