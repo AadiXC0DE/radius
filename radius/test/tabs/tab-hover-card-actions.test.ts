@@ -74,6 +74,17 @@ test('native hover card emits split as the canonical split button id', () => {
   assert.doesNotMatch(nativeSource, /isEqualToString:@"book"/)
 })
 
+test('native hover card reserves the AppKit cell insets for diff counts', () => {
+  const nativeSource = source('native/macos-tab-hover-card/src/tab_hover_card_bridge.mm')
+
+  assert.match(nativeSource, /additionsLabel\.fittingSize\.width/)
+  assert.match(nativeSource, /deletionsLabel\.fittingSize\.width/)
+  assert.doesNotMatch(
+    nativeSource,
+    /(?:additions|deletions)Label\.intrinsicContentSize\.width/,
+  )
+})
+
 test('pin action toggles pinned state for pinned and unpinned tabs', async () => {
   const unpinned = createDispatcher([{ tabId: 1, url: 'https://example.com', pinned: false }])
   await dispatchTabHoverCardAction(

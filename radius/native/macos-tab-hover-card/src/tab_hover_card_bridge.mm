@@ -985,7 +985,10 @@ static NSImage* GitBranchTemplateImage() {
         additionsLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         additionsLabel.cell.usesSingleLineMode = YES;
         additionsLabel.stringValue = [NSString stringWithFormat:@"+%ld", (long)additions];
-        CGFloat additionsWidth = ceil(additionsLabel.intrinsicContentSize.width);
+        // NSTextField's intrinsic width omits the cell's horizontal text
+        // insets. Using it as the frame width makes even short values render
+        // with a trailing ellipsis. fittingSize includes those insets.
+        CGFloat additionsWidth = ceil(additionsLabel.fittingSize.width);
         additionsLabel.frame = NSMakeRect(nextStatX, cursorY,
                                           MIN(rowTextWidth, additionsWidth),
                                           kDiffStatsHeight);
@@ -1007,7 +1010,7 @@ static NSImage* GitBranchTemplateImage() {
         deletionsLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         deletionsLabel.cell.usesSingleLineMode = YES;
         deletionsLabel.stringValue = [NSString stringWithFormat:@"-%ld", (long)deletions];
-        CGFloat naturalDeletionsWidth = ceil(deletionsLabel.intrinsicContentSize.width);
+        CGFloat naturalDeletionsWidth = ceil(deletionsLabel.fittingSize.width);
         deletionsLabel.frame = NSMakeRect(deletionsX, cursorY,
                                           MIN(deletionsWidth, naturalDeletionsWidth),
                                           kDiffStatsHeight);
