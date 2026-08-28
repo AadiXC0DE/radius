@@ -1128,7 +1128,12 @@ import {
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
-import { registerProductAnalyticsHandlers } from '@main/lib/product-analytics'
+import {
+  captureNuxProductAnalyticsEvent,
+  registerProductAnalyticsHandlers,
+} from '@main/lib/product-analytics'
+import { createNativeNuxAnalytics } from '@main/features/nux/nux-analytics'
+import type { ProductAnalyticsNuxAction } from '@shared/product-analytics/contracts'
 import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
@@ -1537,8 +1542,15 @@ let appQuitCleanupStarted = false
 let appQuitCleanupCompleted = false
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
+let startupNativeNuxCloseRequestedAsCompletion = false
 let startupAgentRuntimeProvisioningScheduled = false
 let startupRadiusCommandRepairScheduled = false
+
+const nativeNuxAnalytics = createNativeNuxAnalytics({
+  capture: captureNuxProductAnalyticsEvent,
+  appVersion: app.getVersion(),
+  isPackaged: app.isPackaged,
+})
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
@@ -2844,11 +2856,20 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
 
     if (result.success) {
       nativeNuxPendingEmailVerification = null
+      nativeNuxAnalytics.markAuthenticated()
+      nativeNuxAnalytics.interaction('auth_succeeded', {
+        auth_mode: action.mode,
+        auth_method: 'password',
+      })
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
     }
 
     if (result.reason === 'email-verification-required') {
+      nativeNuxAnalytics.interaction('auth_verification_required', {
+        auth_mode: action.mode,
+        auth_method: 'password',
+      })
       const verificationEmail = result.email || action.email
       nativeNuxPendingEmailVerification = {
         pendingAuthenticationToken: result.pendingAuthenticationToken,
@@ -2867,6 +2888,10 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
     }
 
     nativeNuxPendingEmailVerification = null
+    nativeNuxAnalytics.stepFailed('auth_submitted', result.reason, {
+      auth_mode: action.mode,
+      auth_method: 'password',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
@@ -2877,6 +2902,10 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
     })
   } catch (error) {
     nativeNuxPendingEmailVerification = null
+    nativeNuxAnalytics.stepFailed('auth_submitted', 'exception', {
+      auth_mode: action.mode,
+      auth_method: 'password',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
@@ -2896,6 +2925,9 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
 
   const pendingVerification = nativeNuxPendingEmailVerification
   if (!pendingVerification) {
+    nativeNuxAnalytics.stepFailed('auth_verification_submitted', 'missing_verification_session', {
+      auth_method: 'email_verification',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: 'signup',
@@ -2924,10 +2956,19 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
 
     if (result.success) {
       nativeNuxPendingEmailVerification = null
+      nativeNuxAnalytics.markAuthenticated()
+      nativeNuxAnalytics.interaction('auth_succeeded', {
+        auth_mode: pendingVerification.mode,
+        auth_method: 'email_verification',
+      })
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
     }
 
+    nativeNuxAnalytics.stepFailed('auth_verification_submitted', 'verification_failed', {
+      auth_mode: pendingVerification.mode,
+      auth_method: 'email_verification',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: pendingVerification.mode,
@@ -2937,6 +2978,10 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
       error: result.error || 'Radius could not verify that code. Check the email and try again.',
     })
   } catch (error) {
+    nativeNuxAnalytics.stepFailed('auth_verification_submitted', 'exception', {
+      auth_mode: pendingVerification.mode,
+      auth_method: 'email_verification',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: pendingVerification.mode,
@@ -3016,8 +3061,28 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
       surface: 'nux',
     })
     if (result.success && result.session) {
+      nativeNuxAnalytics.markAuthenticated()
+      nativeNuxAnalytics.interaction('auth_succeeded', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
+    }
+
+    if (result.success) {
+      nativeNuxAnalytics.interaction('auth_pending_external', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
+    } else {
+      nativeNuxAnalytics.stepFailed('auth_submitted', 'oauth_failed', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
     }
 
     bridge.updateNuxWindow({
@@ -3031,6 +3096,11 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
         : result.error,
     })
   } catch (error) {
+    nativeNuxAnalytics.stepFailed('auth_submitted', 'exception', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
     workOSAuthDebug('nux:failed', {
       elapsedMs: Date.now() - startedAt,
       error: error instanceof Error
@@ -3068,6 +3138,10 @@ async function handleNativeNuxHarnessConnect(
 ): Promise<void> {
   const harnessSetup = nativeNuxHarnessSetup(action.harnessId, action.setupLaneId)
   if (!harnessSetup || !nativeNuxCanShowCredentialTypeAsAuthOption(harnessSetup.lane.credentialType)) {
+    nativeNuxAnalytics.stepFailed('harness_connect_started', 'unsupported_auth_method', {
+      harness: action.harnessId,
+      setup_lane: action.setupLaneId,
+    })
     showNativeNuxHarnessConnectionError(harnessSetup, 'That authentication method is no longer available.')
     return
   }
@@ -3110,6 +3184,10 @@ async function handleNativeNuxHarnessConnect(
       credentialType: harnessSetup.lane.credentialType,
       hasModelCatalog: Boolean(result?.modelCatalog),
     })
+    nativeNuxAnalytics.interaction('harness_connected', {
+      harness: harnessSetup.config.id,
+      setup_lane: harnessSetup.lane.id,
+    })
     setNativeNuxHarnessActiveSetupLane(harnessSetup.config.id, harnessSetup.lane.id)
     cacheHarnessModelCatalog(result?.modelCatalog)
     finishNativeNuxHarnessConnection(harnessSetup)
@@ -3117,6 +3195,10 @@ async function handleNativeNuxHarnessConnect(
     if (nativeNuxPendingHarnessConnection !== pendingConnection) return
     nativeNuxPendingHarnessConnection = null
     if (error instanceof Error && error.name === 'AbortError') return
+    nativeNuxAnalytics.stepFailed('harness_connect_started', 'connection_failed', {
+      harness: action.harnessId,
+      setup_lane: action.setupLaneId,
+    })
     showNativeNuxHarnessConnectionError(
       harnessSetup,
       error instanceof Error ? error.message : String(error),
@@ -3149,8 +3231,83 @@ function showNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
   hydrateNativeNuxStamp(bridge)
 }
 
+function trackNativeNuxInteraction(action: Exclude<
+  NativeNuxAction,
+  { type: 'analytics-step-viewed' | 'analytics-interaction' | 'analytics-ignored' }
+>): void {
+  if (action.type === 'auth-password') {
+    nativeNuxAnalytics.interaction('auth_submitted', {
+      auth_mode: action.mode,
+      auth_method: 'password',
+    })
+    return
+  }
+  if (action.type === 'auth-verify-email') {
+    nativeNuxAnalytics.interaction('auth_verification_submitted', {
+      auth_method: 'email_verification',
+    })
+    return
+  }
+  if (action.type === 'auth-oauth') {
+    nativeNuxAnalytics.interaction('auth_submitted', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
+    return
+  }
+  if (action.type === 'connect-harness' || action.type === 'cancel-harness-connect') {
+    nativeNuxAnalytics.interaction(
+      action.type === 'connect-harness' ? 'harness_connect_started' : 'harness_connect_cancelled',
+      { harness: action.harnessId, setup_lane: action.setupLaneId },
+    )
+    return
+  }
+  if (action.type === 'subscription-continued') {
+    nativeNuxAnalytics.interaction('subscription_continued', { harness: action.harnessId })
+    return
+  }
+  if (action.type === 'set-content-blocking') {
+    nativeNuxAnalytics.interaction('content_blocking_selected', { enabled: action.enabled })
+    return
+  }
+
+  const actionNames = {
+    'startup-animation-complete': 'startup_animation_completed',
+    'start-auth': 'auth_started',
+    'auth-verification-back': 'auth_verification_back',
+    'start-import': 'import_started',
+    'open-harness-docs': 'harness_docs_opened',
+    'open-device-code-url': 'device_code_url_opened',
+    'subscription-skipped': 'subscription_skipped',
+    'set-default-browser': 'default_browser_selected_yes',
+    'show-stamp': 'default_browser_selected_no',
+    'reroll-stamp': 'stamp_rerolled',
+    close: 'finish_selected',
+  } as const satisfies Record<typeof action.type, ProductAnalyticsNuxAction>
+  nativeNuxAnalytics.interaction(actionNames[action.type])
+}
+
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'analytics-step-viewed') {
+    nativeNuxAnalytics.stepViewed(action.step)
+    return
+  }
+  if (action.type === 'analytics-interaction') {
+    nativeNuxAnalytics.interaction(action.action, {
+      ...(action.authMode ? { auth_mode: action.authMode } : {}),
+      ...(action.authMethod ? { auth_method: action.authMethod } : {}),
+      ...(action.provider ? { provider: action.provider } : {}),
+      ...(action.harnessId ? { harness: action.harnessId } : {}),
+      ...(action.setupLaneId ? { setup_lane: action.setupLaneId } : {}),
+      ...(action.source ? { source: action.source } : {}),
+      ...(typeof action.enabled === 'boolean' ? { enabled: action.enabled } : {}),
+    })
+    return
+  }
+  if (action.type === 'analytics-ignored') return
+  trackNativeNuxInteraction(action)
   if (action.type === 'startup-animation-complete') {
     if (startupNativeNuxInProgress) {
       scheduleStartupAgentRuntimeProvisioning('nux-initial-animation-complete')
@@ -3208,10 +3365,16 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         return
       }
       const discovered = await resolveNativeNuxBrowserImportDiscovery()
-      await importFromAnotherBrowser({
-        mode: 'nux',
-        ...(discovered ? { discovered } : {}),
-      })
+      try {
+        const result = await importFromAnotherBrowser({
+          mode: 'nux',
+          ...(discovered ? { discovered } : {}),
+        })
+        nativeNuxAnalytics.interaction(result ? 'import_completed' : 'import_skipped')
+      } catch (error) {
+        nativeNuxAnalytics.stepFailed('import_started', 'import_failed')
+        throw error
+      }
       const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
       bridge.updateNuxWindow({
         phase: 'subscription',
@@ -3232,6 +3395,10 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
   if (action.type === 'cancel-harness-connect') {
     handleNativeNuxHarnessCancel(action)
+    return
+  }
+
+  if (action.type === 'subscription-skipped' || action.type === 'subscription-continued') {
     return
   }
 
@@ -3285,6 +3452,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'close') {
+    startupNativeNuxCloseRequestedAsCompletion = nativeNuxAnalytics.isActive()
     nativeNuxPendingHarnessConnection?.controller?.abort()
     nativeNuxPendingHarnessConnection = null
     bridge.closeNuxWindow()
@@ -3348,6 +3516,8 @@ async function playStartupNativeNux(): Promise<boolean> {
 
   markNativeNuxStartupStarted()
   startupNativeNuxInProgress = true
+  startupNativeNuxCloseRequestedAsCompletion = false
+  nativeNuxAnalytics.start()
   return new Promise<boolean>((resolve) => {
     let settled = false
     const finish = (completed: boolean): void => {
@@ -3369,11 +3539,17 @@ async function playStartupNativeNux(): Promise<boolean> {
         onAction: (action) => {
           void handleNativeNuxAction(action)
         },
-        onClose: () => finish(true),
+        onClose: () => {
+          nativeNuxAnalytics.finish(startupNativeNuxCloseRequestedAsCompletion)
+          startupNativeNuxCloseRequestedAsCompletion = false
+          finish(true)
+        },
       },
     )
     if (!opened) {
       console.warn('[browser-shell:nux] startup NUX skipped because the native window did not open')
+      nativeNuxAnalytics.stepFailed('nux_window_open', 'native_window_unavailable')
+      nativeNuxAnalytics.finish(false)
       finish(false)
       return
     }
