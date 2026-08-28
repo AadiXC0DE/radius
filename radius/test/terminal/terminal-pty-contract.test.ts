@@ -136,13 +136,18 @@ test('terminal contracts expose raw data and replay state', async () => {
   )
   assert.match(
     preloadSource,
-    /retainTerminalEventSubscription[\s\S]*ipcRenderer\.send\(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, \{ channel \}\)[\s\S]*onData:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
-    'preload terminal onData should retain a direct main-process event subscription while listeners are attached',
+    /terminalReplayCursors\.set\(response\.snapshot\.id, response\.replayCursor\)[\s\S]*onData:[\s\S]*ipcRenderer\.on\(channel, handler\)[\s\S]*retainTerminalEventSubscription\(channel, replayCursor\)/,
+    'preload terminal onData should install its listener before subscribing with the replay cursor',
   )
   assert.match(
     preloadSource,
-    /onState:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
-    'preload terminal onState should retain a direct main-process event subscription while listeners are attached',
+    /onState:[\s\S]*ipcRenderer\.on\(channel, handler\)[\s\S]*retainTerminalEventSubscription\(channel\)/,
+    'preload terminal onState should install its listener before subscribing',
+  )
+  assert.match(
+    ipcSource,
+    /getReplayDataSince\(terminalId, replayCursor\)[\s\S]*getSnapshot\(terminalId\)/,
+    'terminal subscriptions should catch up data and state changed after the start response',
   )
   assert.match(
     source,
@@ -161,7 +166,7 @@ test('terminal contracts expose raw data and replay state', async () => {
   )
   assert.match(
     sessionSource,
-    /getReplayData\(\): string \{[\s\S]*this\.outputBatcher\.flush\(\)[\s\S]*return this\.replayData/,
+    /getReplayData\(\): string \{[\s\S]*this\.outputBatcher\.flush\(\)[\s\S]*return this\.replayBuffer\.snapshot\(\)\.data/,
     'replay snapshots should flush pending live output to avoid later duplicates',
   )
   assert.match(
@@ -171,8 +176,8 @@ test('terminal contracts expose raw data and replay state', async () => {
   )
   assert.match(
     source,
-    /success: true; snapshot: BrowserShellTerminalSnapshot; replayData: string/,
-    'start should return replayData for reattaching to an existing PTY',
+    /success: true[\s\S]*replayData: string[\s\S]*replayCursor: number/,
+    'start should return replay data and its cursor for race-free reattachment',
   )
   assert.match(
     source,

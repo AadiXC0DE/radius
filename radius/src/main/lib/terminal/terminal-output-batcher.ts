@@ -1,5 +1,5 @@
 const DEFAULT_FLUSH_DELAY_MS = 8
-const DEFAULT_MAX_BATCH_CHARS = 64 * 1024
+export const DEFAULT_MAX_BATCH_CHARS = 64 * 1024
 
 type CancelScheduledFlush = () => void
 type ScheduleFlush = (callback: () => void, delayMs: number) => CancelScheduledFlush
@@ -44,14 +44,19 @@ export class TerminalOutputBatcher {
   enqueue(data: string): void {
     if (!data) return
 
-    this.chunks.push(data)
-    this.charCount += data.length
+    let offset = 0
+    while (offset < data.length) {
+      const availableChars = this.maxBatchChars - this.charCount
+      const nextOffset = Math.min(data.length, offset + availableChars)
+      const chunk = data.slice(offset, nextOffset)
+      this.chunks.push(chunk)
+      this.charCount += chunk.length
+      offset = nextOffset
 
-    if (this.charCount >= this.maxBatchChars) {
-      this.flush()
-      return
+      if (this.charCount === this.maxBatchChars) this.flush()
     }
 
+    if (this.charCount === 0) return
     if (this.cancelScheduledFlush) return
     this.cancelScheduledFlush = this.scheduleFlush(() => {
       this.cancelScheduledFlush = null

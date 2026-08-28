@@ -31,7 +31,11 @@ import {
   TerminalStartupIntegrationOutputFilter,
   TerminalTitleOscTracker,
 } from './terminal-cwd-integration.ts'
-import { TerminalOutputBatcher } from './terminal-output-batcher.ts'
+import {
+  DEFAULT_MAX_BATCH_CHARS,
+  TerminalOutputBatcher,
+} from './terminal-output-batcher.ts'
+import { TerminalReplayBuffer } from './terminal-replay-buffer.ts'
 
 const DEFAULT_COLS = 120
 const DEFAULT_ROWS = 18
@@ -96,6 +100,20 @@ export function unsubscribeTerminalEvent(channel: string, target: WebContents): 
   if (subscribers.size === 0) terminalEventSubscribers.delete(channel)
 }
 
+export function publishTerminalDataToSubscriber(
+  target: WebContents,
+  terminalId: string,
+  data: string,
+): void {
+  if (target.isDestroyed()) return
+  for (let offset = 0; offset < data.length; offset += DEFAULT_MAX_BATCH_CHARS) {
+    target.send(terminalDataChannel(terminalId), {
+      terminalId,
+      data: data.slice(offset, offset + DEFAULT_MAX_BATCH_CHARS),
+    })
+  }
+}
+
 function clampCols(value: number | undefined): number {
   return Math.max(20, Math.floor(value ?? DEFAULT_COLS))
 }
@@ -114,7 +132,7 @@ export class BrowserShellTerminalSession {
   private readonly projectScriptOscTracker = new TerminalProjectScriptOscTracker()
   private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
   private readonly outputBatcher: TerminalOutputBatcher
-  private replayData = ''
+  private readonly replayBuffer = new TerminalReplayBuffer(MAX_REPLAY_CHARS)
   private snapshot: BrowserShellTerminalSnapshot
   private readonly environment: Record<string, string>
 
@@ -295,7 +313,15 @@ export class BrowserShellTerminalSession {
     // is already represented in replay cannot later arrive as a duplicate
     // live batch.
     this.outputBatcher.flush()
-    return this.replayData
+    return this.replayBuffer.snapshot().data
+  }
+
+  getReplayCursor(): number {
+    return this.replayBuffer.snapshot().cursor
+  }
+
+  getReplayDataSince(cursor: number): string {
+    return this.replayBuffer.dataSince(cursor)
   }
 
   private setState(state: BrowserShellTerminalState): void {
@@ -355,10 +381,7 @@ export class BrowserShellTerminalSession {
   }
 
   private appendReplayData(data: string): void {
-    this.replayData += data
-    if (this.replayData.length > MAX_REPLAY_CHARS) {
-      this.replayData = this.replayData.slice(this.replayData.length - MAX_REPLAY_CHARS)
-    }
+    this.replayBuffer.append(data)
   }
 
   private updateTitle(rawTitle: string): void {

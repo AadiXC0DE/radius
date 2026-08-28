@@ -55,6 +55,38 @@ test('terminal output batcher flushes immediately at the size boundary', () => {
   assert.deepEqual(published, ['12345678'])
 })
 
+test('terminal output batcher partitions a chunk that crosses the size boundary', () => {
+  const scheduler = createManualScheduler()
+  const published: string[] = []
+  const batcher = new TerminalOutputBatcher((data) => published.push(data), {
+    maxBatchChars: 8,
+    scheduleFlush: (callback) => scheduler.schedule(callback),
+  })
+
+  batcher.enqueue('123456')
+  batcher.enqueue('7890')
+
+  assert.deepEqual(published, ['12345678'])
+  scheduler.run()
+  assert.deepEqual(published, ['12345678', '90'])
+})
+
+test('terminal output batcher partitions one oversized PTY chunk', () => {
+  const scheduler = createManualScheduler()
+  const published: string[] = []
+  const batcher = new TerminalOutputBatcher((data) => published.push(data), {
+    maxBatchChars: 8,
+    scheduleFlush: (callback) => scheduler.schedule(callback),
+  })
+
+  batcher.enqueue('1234567890abcdefgh')
+
+  assert.deepEqual(published, ['12345678', '90abcdef'])
+  scheduler.run()
+  assert.deepEqual(published, ['12345678', '90abcdef', 'gh'])
+  assert.ok(published.every((data) => data.length <= 8))
+})
+
 test('explicit terminal output flush publishes pending data exactly once', () => {
   const scheduler = createManualScheduler()
   const published: string[] = []
