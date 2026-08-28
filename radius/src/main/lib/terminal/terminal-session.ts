@@ -1,4 +1,4 @@
-import { BrowserWindow, webContents, type WebContents } from 'electron'
+import type { WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
@@ -31,6 +31,7 @@ import {
   TerminalStartupIntegrationOutputFilter,
   TerminalTitleOscTracker,
 } from './terminal-cwd-integration.ts'
+import { TerminalOutputBatcher } from './terminal-output-batcher.ts'
 
 const DEFAULT_COLS = 120
 const DEFAULT_ROWS = 18
@@ -60,27 +61,18 @@ function resolveShell(): { command: string; args: string[] } {
   return { command: preferred, args: ['-i'] }
 }
 
-function broadcast<T>(channel: string, payload: T): void {
-  const discoveredTargets = webContents.getAllWebContents()
-  const targets = new Set(discoveredTargets)
-  const windows = BrowserWindow.getAllWindows()
-  for (const window of windows) {
-    if (window.isDestroyed()) continue
-    targets.add(window.webContents)
-  }
+function publishToTerminalSubscribers<T>(channel: string, payload: T): void {
   const subscribers = terminalEventSubscribers.get(channel)
-  if (subscribers) {
-    for (const target of subscribers) targets.add(target)
-  }
+  if (!subscribers) return
 
-  for (const target of targets) {
+  for (const target of subscribers) {
     if (target.isDestroyed()) {
-      subscribers?.delete(target)
+      subscribers.delete(target)
       continue
     }
     target.send(channel, payload)
   }
-  if (subscribers?.size === 0) terminalEventSubscribers.delete(channel)
+  if (subscribers.size === 0) terminalEventSubscribers.delete(channel)
 }
 
 export function subscribeTerminalEvent(channel: string, target: WebContents): void {
@@ -121,6 +113,7 @@ export class BrowserShellTerminalSession {
   private readonly titleOscTracker = new TerminalTitleOscTracker()
   private readonly projectScriptOscTracker = new TerminalProjectScriptOscTracker()
   private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
+  private readonly outputBatcher: TerminalOutputBatcher
   private replayData = ''
   private snapshot: BrowserShellTerminalSnapshot
   private readonly environment: Record<string, string>
@@ -144,6 +137,14 @@ export class BrowserShellTerminalSession {
       cols: clampCols(request.cols),
       rows: clampRows(request.rows),
     }
+    this.outputBatcher = new TerminalOutputBatcher((data) => {
+      this.appendReplayData(data)
+      this.snapshot.updatedAt = Date.now()
+      publishToTerminalSubscribers(terminalDataChannel(this.snapshot.id), {
+        terminalId: this.snapshot.id,
+        data,
+      })
+    })
   }
 
   start(): BrowserShellTerminalSnapshot {
@@ -185,6 +186,7 @@ export class BrowserShellTerminalSession {
       pty.write(cwdIntegrationBootstrapCommand)
     }
     this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
+      this.outputBatcher.flush()
       if (this.snapshot.projectScript?.status === 'running') {
         this.completeProjectScript(this.snapshot.projectScript.commandId, null, 'interrupted')
       }
@@ -231,7 +233,7 @@ export class BrowserShellTerminalSession {
       status: 'running',
     }
     this.snapshot.updatedAt = Date.now()
-    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    publishToTerminalSubscribers(terminalStateChannel(this.snapshot.id), this.getSnapshot())
     const command = [
       `printf '\\n\\033[1;36mRadius · ${script.label.replace(/'/g, "'\\''")}\\033[0m\\n'`,
       `(`,
@@ -254,7 +256,7 @@ export class BrowserShellTerminalSession {
     if (this.pty && this.snapshot.state === 'running') {
       this.pty.resize(cols, rows)
     }
-    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    publishToTerminalSubscribers(terminalStateChannel(this.snapshot.id), this.getSnapshot())
     return this.getSnapshot()
   }
 
@@ -262,6 +264,7 @@ export class BrowserShellTerminalSession {
     if (!this.pty || this.snapshot.state === 'exited' || this.snapshot.state === 'failed') {
       return this.getSnapshot()
     }
+    this.outputBatcher.flush()
     this.snapshot.commandRunning = false
     this.snapshot.commandName = undefined
     this.snapshot.title = undefined
@@ -288,13 +291,17 @@ export class BrowserShellTerminalSession {
   }
 
   getReplayData(): string {
+    // Flush before handing replay to a newly attached renderer so output that
+    // is already represented in replay cannot later arrive as a duplicate
+    // live batch.
+    this.outputBatcher.flush()
     return this.replayData
   }
 
   private setState(state: BrowserShellTerminalState): void {
     this.snapshot.state = state
     this.snapshot.updatedAt = Date.now()
-    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    publishToTerminalSubscribers(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private setCommandRunning(commandRunning: boolean, commandName: string | null = null): void {
@@ -310,7 +317,7 @@ export class BrowserShellTerminalSession {
     this.snapshot.commandName = nextCommandName
     this.snapshot.title = nextTitle
     this.snapshot.updatedAt = Date.now()
-    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    publishToTerminalSubscribers(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private pushData(data: string): void {
@@ -326,12 +333,7 @@ export class BrowserShellTerminalSession {
     const visibleData = this.startupIntegrationFilter.removeSetupOutput(dataWithoutProjectScriptOsc)
     if (!visibleData) return
 
-    this.appendReplayData(visibleData)
-    this.snapshot.updatedAt = Date.now()
-    broadcast(terminalDataChannel(this.snapshot.id), {
-      terminalId: this.snapshot.id,
-      data: visibleData,
-    })
+    this.outputBatcher.enqueue(visibleData)
   }
 
   private completeProjectScript(
@@ -349,7 +351,7 @@ export class BrowserShellTerminalSession {
       status,
     }
     this.snapshot.updatedAt = Date.now()
-    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    publishToTerminalSubscribers(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private appendReplayData(data: string): void {
@@ -369,7 +371,7 @@ export class BrowserShellTerminalSession {
 
     this.snapshot.title = title
     this.snapshot.updatedAt = Date.now()
-    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    publishToTerminalSubscribers(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private updateCwd(cwd: string): void {
@@ -377,7 +379,7 @@ export class BrowserShellTerminalSession {
 
     this.snapshot.cwd = cwd
     this.snapshot.updatedAt = Date.now()
-    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    publishToTerminalSubscribers(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private disposePtyListeners(): void {
