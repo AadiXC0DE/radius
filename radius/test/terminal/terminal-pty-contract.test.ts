@@ -35,6 +35,10 @@ const cwdIntegrationPath = join(
   import.meta.dirname,
   '../../src/main/lib/terminal/terminal-cwd-integration.ts',
 )
+const outputBatcherPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/terminal/terminal-output-batcher.ts',
+)
 const contractsPath = join(
   import.meta.dirname,
   '../../src/shared/terminal/contracts.ts',
@@ -98,21 +102,22 @@ test('terminal contracts expose raw data and replay state', async () => {
   const sessionSource = await readFile(sessionPath, 'utf8')
   const ipcSource = await readFile(ipcPath, 'utf8')
   const preloadSource = await readFile(preloadPath, 'utf8')
+  const outputBatcherSource = await readFile(outputBatcherPath, 'utf8')
 
   assert.match(
     source,
     /terminalDataChannel/,
     'terminal output channel should be raw PTY data',
   )
-  assert.match(
+  assert.doesNotMatch(
     sessionSource,
-    /webContents\.getAllWebContents\(\)[\s\S]*target\.send\(channel, payload\)/,
-    'terminal output must broadcast to contentview webContents, not only BrowserWindow renderers, so fullscreen terminal pages receive live PTY data',
+    /webContents\.getAllWebContents\(\)|BrowserWindow\.getAllWindows\(\)/,
+    'terminal events must not fan out to unrelated browser tabs or windows',
   )
   assert.match(
     sessionSource,
-    /terminalEventSubscribers[\s\S]*for \(const target of subscribers\) targets\.add\(target\)[\s\S]*target\.send\(channel, payload\)/,
-    'terminal output should include explicit contentview subscribers when native guest webContents are not reachable through window broadcasts',
+    /function publishToTerminalSubscribers[\s\S]*terminalEventSubscribers\.get\(channel\)[\s\S]*for \(const target of subscribers\)[\s\S]*target\.send\(channel, payload\)/,
+    'terminal events should be delivered only to explicit subscribers for that channel',
   )
   assert.match(
     sessionSource,
@@ -131,18 +136,38 @@ test('terminal contracts expose raw data and replay state', async () => {
   )
   assert.match(
     preloadSource,
-    /retainTerminalEventSubscription[\s\S]*ipcRenderer\.send\(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, \{ channel \}\)[\s\S]*onData:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
-    'preload terminal onData should retain a direct main-process event subscription while listeners are attached',
+    /terminalReplayCursors\.set\(response\.snapshot\.id, response\.replayCursor\)[\s\S]*onData:[\s\S]*ipcRenderer\.on\(channel, handler\)[\s\S]*retainTerminalEventSubscription\(channel, replayCursor\)/,
+    'preload terminal onData should install its listener before subscribing with the replay cursor',
   )
   assert.match(
     preloadSource,
-    /onState:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
-    'preload terminal onState should retain a direct main-process event subscription while listeners are attached',
+    /onState:[\s\S]*ipcRenderer\.on\(channel, handler\)[\s\S]*retainTerminalEventSubscription\(channel\)/,
+    'preload terminal onState should install its listener before subscribing',
+  )
+  assert.match(
+    ipcSource,
+    /getReplayDataSince\(terminalId, replayCursor\)[\s\S]*getSnapshot\(terminalId\)/,
+    'terminal subscriptions should catch up data and state changed after the start response',
   )
   assert.match(
     source,
     /BrowserShellTerminalDataEvent[\s\S]*data: string/,
     'terminal data events should carry raw data chunks',
+  )
+  assert.match(
+    sessionSource,
+    /new TerminalOutputBatcher[\s\S]*this\.outputBatcher\.enqueue\(visibleData\)/,
+    'raw PTY callbacks should be coalesced before renderer IPC delivery',
+  )
+  assert.match(
+    outputBatcherSource,
+    /DEFAULT_FLUSH_DELAY_MS = 8[\s\S]*DEFAULT_MAX_BATCH_CHARS = 64 \* 1024/,
+    'terminal output batching should have bounded latency and payload size',
+  )
+  assert.match(
+    sessionSource,
+    /getReplayData\(\): string \{[\s\S]*this\.outputBatcher\.flush\(\)[\s\S]*return this\.replayBuffer\.snapshot\(\)\.data/,
+    'replay snapshots should flush pending live output to avoid later duplicates',
   )
   assert.match(
     source,
@@ -151,8 +176,8 @@ test('terminal contracts expose raw data and replay state', async () => {
   )
   assert.match(
     source,
-    /success: true; snapshot: BrowserShellTerminalSnapshot; replayData: string/,
-    'start should return replayData for reattaching to an existing PTY',
+    /success: true[\s\S]*replayData: string[\s\S]*replayCursor: number/,
+    'start should return replay data and its cursor for race-free reattachment',
   )
   assert.match(
     source,

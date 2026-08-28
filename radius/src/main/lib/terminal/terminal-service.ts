@@ -44,7 +44,13 @@ export class BrowserShellTerminalService {
       if (existing) {
         const snapshot = existing.getSnapshot()
         if (snapshot.state === 'running' || snapshot.state === 'starting') {
-          return { success: true, snapshot, replayData: existing.getReplayData() }
+          const replayData = existing.getReplayData()
+          return {
+            success: true,
+            snapshot,
+            replayData,
+            replayCursor: existing.getReplayCursor(),
+          }
         }
       }
 
@@ -52,7 +58,13 @@ export class BrowserShellTerminalService {
       const snapshot = session.start()
       this.sessionsById.set(snapshot.id, session)
       this.sessionIdByKey.set(key, snapshot.id)
-      return { success: true, snapshot, replayData: session.getReplayData() }
+      const replayData = session.getReplayData()
+      return {
+        success: true,
+        snapshot,
+        replayData,
+        replayCursor: session.getReplayCursor(),
+      }
     } catch (error) {
       return {
         success: false,
@@ -155,6 +167,14 @@ export class BrowserShellTerminalService {
         return true
       })
       .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  getSnapshot(terminalId: string): BrowserShellTerminalSnapshot | null {
+    return this.sessionsById.get(terminalId)?.getSnapshot() ?? null
+  }
+
+  getReplayDataSince(terminalId: string, cursor: number): string {
+    return this.sessionsById.get(terminalId)?.getReplayDataSince(cursor) ?? ''
   }
 
   stopAll(): void {

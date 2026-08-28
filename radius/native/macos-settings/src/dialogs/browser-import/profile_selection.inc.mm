@@ -81,14 +81,25 @@
   if (browserId.length == 0) return;
   if ([browserId isEqualToString:@"arc"]) {
     [self setBrowserId:browserId selected:YES];
+    EmitNuxAnalyticsInteraction(@"import_source_selected", @{
+      @"source" : browserId,
+      @"enabled" : @YES,
+    });
     return;
   }
   if (![self.selectedBrowserIdSet containsObject:browserId]) {
     [self setBrowserId:browserId selected:YES];
+    EmitNuxAnalyticsInteraction(@"import_source_selected", @{
+      @"source" : browserId,
+      @"enabled" : @YES,
+    });
     return;
   }
   [self setBrowserId:browserId selected:YES];
   self.profileSelectionBrowserId = browserId;
+  EmitNuxAnalyticsInteraction(@"import_profile_picker_opened", @{
+    @"source" : browserId,
+  });
 
   NSString* browserName = self.browserNames[browserId] ?: @"Browser";
   self.profileSelectionTitle.stringValue = [NSString stringWithFormat:@"Import from %@", browserName];
@@ -163,6 +174,9 @@
 }
 
 - (void)hideProfileSelection:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_profile_picker_closed", @{
+    @"source" : self.profileSelectionBrowserId ?: @"",
+  });
   self.profileSelectionBrowserId = nil;
   [self hideImportOverlay:self.profileSelectionOverlay modal:self.profileSelectionModal animated:YES completion:nil];
 }
@@ -205,6 +219,7 @@
 }
 
 - (void)addNewProfileFromOverwriteConfirmation:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_overwrite_add_new_selected", nil);
   self.overwriteConfirmationAccepted = NO;
   [self hideImportOverlay:self.overwriteConfirmationOverlay
                     modal:self.overwriteConfirmationOverlay.subviews.firstObject
@@ -215,6 +230,7 @@
 }
 
 - (void)confirmOverwriteConfirmation:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_overwrite_confirmed", nil);
   self.overwriteConfirmationAccepted = YES;
   [self hideImportOverlay:self.overwriteConfirmationOverlay
                     modal:self.overwriteConfirmationOverlay.subviews.firstObject
@@ -328,6 +344,10 @@
   } else {
     [selectedProfileIds addObject:profileId];
   }
+  EmitNuxAnalyticsInteraction(@"import_profile_toggled", @{
+    @"source" : browserId,
+    @"enabled" : @([selectedProfileIds containsObject:profileId]),
+  });
 
   NSButton* checkbox = self.profileSelectionCheckboxes[profileId];
   checkbox.state = [selectedProfileIds containsObject:profileId] ? NSControlStateValueOn : NSControlStateValueOff;
