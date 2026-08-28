@@ -1,0 +1,4 @@
+interface:
+  display_name: "Radius Project Settings"
+  short_description: "Configure Radius project and worktree behavior"
+  default_prompt: "Configure Radius project settings safely."

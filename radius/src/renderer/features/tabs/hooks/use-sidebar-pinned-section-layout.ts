@@ -7,6 +7,7 @@ import {
   resolveSidebarPinnedSectionAnchorMarginPx,
   resolveSidebarPinnedBoundaryClientRect,
   resolveSidebarPinnedDropZoneClientRect,
+  resolveVisibleSidebarPinnedGroupDropZoneClientRect,
   type PreparedSidebarPinnedTargetTable,
   type SidebarPinnedDropZoneRect,
   type SidebarPinnedPreviewMetrics,
@@ -129,11 +130,17 @@ export function useSidebarPinnedSectionLayout({
     }
   }, [])
 
-  const readPinnedBaseClientRects = useCallback(() => ({
-    listRect: stripRef.current?.getBoundingClientRect() ?? null,
-    pinnedGroupsRect: pinnedGroupsSectionRef.current?.getBoundingClientRect() ?? null,
-    sectionRect: pinnedSectionRef.current?.getBoundingClientRect() ?? null,
-  }), [stripRef])
+  const readPinnedBaseClientRects = useCallback(() => {
+    const strip = stripRef.current
+    const pinnedGroupsSection = pinnedGroupsSectionRef.current
+    const scrollViewport = strip?.parentElement ?? pinnedGroupsSection?.parentElement ?? null
+    return {
+      listRect: strip?.getBoundingClientRect() ?? null,
+      pinnedGroupsRect: pinnedGroupsSection?.getBoundingClientRect() ?? null,
+      scrollViewportRect: scrollViewport?.getBoundingClientRect() ?? null,
+      sectionRect: pinnedSectionRef.current?.getBoundingClientRect() ?? null,
+    }
+  }, [stripRef])
 
   const hasRenderedPinnedGroupRows = useCallback(() => {
     return pinnedGroupsSectionRef.current?.querySelector(
@@ -145,6 +152,7 @@ export function useSidebarPinnedSectionLayout({
     const {
       listRect,
       pinnedGroupsRect,
+      scrollViewportRect,
       sectionRect,
     } = readPinnedBaseClientRects()
     const zoneRect = resolveSidebarPinnedDropZoneClientRect({
@@ -160,6 +168,10 @@ export function useSidebarPinnedSectionLayout({
       pinnedTabSlotEntriesLength,
       sectionRect,
       shouldCollapseSinglePinnedDragOut,
+    })
+    const visiblePinnedGroupsRect = resolveVisibleSidebarPinnedGroupDropZoneClientRect({
+      pinnedGroupsRect,
+      scrollViewportRect,
     })
 
     const section = pinnedSectionRef.current
@@ -217,8 +229,13 @@ export function useSidebarPinnedSectionLayout({
           )
         : null,
       groupDropZoneRect:
-        pinnedGroupsRect && hasRenderedPinnedGroupRows()
-          ? pinnedGroupsRect
+        visiblePinnedGroupsRect && hasRenderedPinnedGroupRows()
+          ? new DOMRect(
+              visiblePinnedGroupsRect.left,
+              visiblePinnedGroupsRect.top,
+              visiblePinnedGroupsRect.right - visiblePinnedGroupsRect.left,
+              visiblePinnedGroupsRect.bottom - visiblePinnedGroupsRect.top,
+            )
           : null,
     }
     preparedPinnedTargetTablesRef.current = {

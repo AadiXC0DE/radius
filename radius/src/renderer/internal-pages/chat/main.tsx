@@ -135,6 +135,7 @@ import {
   buildAttachmentNote,
   buildChatSurfaceAccentStyle,
   buildChatSurfaceLayoutStyle,
+  buildChatInputPromptHistoryEntries,
   buildModelChangeEvents,
   buildPendingPermissionSurface,
   buildProviderConnectionStatus,
@@ -759,6 +760,16 @@ function editorHtmlFromText(value: string): string {
   return blocks
     .map((block) => `<p>${block.split(/\n/).map(escapeEditorHtml).join('<br>')}</p>`)
     .join('')
+}
+
+function editorHtmlFromContent(html: string | undefined, text: string): string {
+  const trimmedHtml = html?.trim()
+  if (trimmedHtml && trimmedHtml !== '<p></p>') return trimmedHtml
+  return editorHtmlFromText(text)
+}
+
+function joinEditorHtmlFragments(...fragments: string[]): string {
+  return fragments.map((fragment) => fragment.trim()).filter(Boolean).join('')
 }
 
 function ChatInternalPage({ chatId }: { chatId: string | null }) {
@@ -1607,6 +1618,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ))
     return [...entries, ...pendingEntries]
   }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
+  const promptHistoryEntries = React.useMemo(
+    () => buildChatInputPromptHistoryEntries(userMessageEntries),
+    [userMessageEntries],
+  )
 
   // These memos read the module-level catalog registry, which the async
   // newtab snapshot mutates after first render — the version dep is what
@@ -3213,9 +3228,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const queueFeature = React.useMemo(() => {
     if (hostOwnsQueue) {
       // Host-owned queue: chips project the host store; every mutation is a
-      // command. Edits restore text/html and selected-text attachments into
-      // the composer. Other attachments stay host-side and deliver with the
-      // queued send.
+      // command. Edits restore the host's sanitized composer snapshot into
+      // this surface's local draft and attachment state. The full prepared
+      // send remains host-side for queue draining and steering.
       return {
         messages: (hostQueuedMessages ?? []).map((message) => ({
           id: message.id,
@@ -3226,10 +3241,23 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
         },
         onEdit: (id: string) => {
-          const queued = hostQueuedMessages?.find((message) => message.id === id)
-          if (!queued || !resolvedChatId) return
+          const queued = hostQueuedMessages?.[hostQueuedMessages.length - 1]
+          if (!queued || queued.id !== id || !resolvedChatId) return
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
-          updateDraft(queued.inputText)
+          const nextDraft = [queued.inputText, draft]
+            .flatMap((part) => {
+              const trimmed = part.trim()
+              return trimmed ? [trimmed] : []
+            })
+            .join('\n\n')
+          const restoredHtml = joinEditorHtmlFragments(
+            editorHtmlFromContent(queued.html, queued.inputText),
+            draft.trim() ? editorHtmlFromContent(draftHtmlRef.current, draft) : '',
+          )
+          updateDraft(nextDraft)
+          if (queued.imageAttachments.length > 0) {
+            void attachments.restoreAttachments(queued.imageAttachments)
+          }
           setQuoteAttachments((current) => [...current, ...queued.quoteAttachments])
           if (queued.runtime) {
             // The message was queued with an explicit model pick — restore it
@@ -3244,8 +3272,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           }
           window.requestAnimationFrame(() => {
             const editor = editorRef.current as BrowserShellRichEditorHandle | null
-            editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
-            editor?.commands?.focus?.()
+            editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
+            editor?.commands?.focus?.('end')
           })
         },
         onSteer: (id: string) => {
@@ -3274,21 +3302,31 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })),
       onDelete: (id: string) => setQueuedMessages((current) => current.filter((message) => message.id !== id)),
       onEdit: (id: string) => {
-        const queued = queuedMessages.find((message) => message.id === id)
-        if (!queued) return
+        const queued = queuedMessages[queuedMessages.length - 1]
+        if (!queued || queued.id !== id) return
         setQueuedMessages((current) => current.filter((message) => message.id !== id))
-        updateDraft(queued.inputText)
+        const nextDraft = [queued.inputText, draft]
+          .flatMap((part) => {
+            const trimmed = part.trim()
+            return trimmed ? [trimmed] : []
+          })
+          .join('\n\n')
+        const restoredHtml = joinEditorHtmlFragments(
+          editorHtmlFromContent(queued.html, queued.inputText),
+          draft.trim() ? editorHtmlFromContent(draftHtmlRef.current, draft) : '',
+        )
+        updateDraft(nextDraft)
         if (queued.imageAttachments.length > 0) {
           void attachments.restoreAttachments(queued.imageAttachments)
         }
-        setQuoteAttachments(queued.quoteAttachments)
+        setQuoteAttachments((current) => [...current, ...queued.quoteAttachments])
         if (queued.modelSelection) {
           handleModelChange(queued.modelSelection.model, queued.modelSelection)
         }
         window.requestAnimationFrame(() => {
           const editor = editorRef.current as BrowserShellRichEditorHandle | null
-          editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
-          editor?.commands?.focus?.()
+          editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
+          editor?.commands?.focus?.('end')
         })
       },
       onSteer: (id: string) => {
@@ -3342,6 +3380,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [
     attachments,
     canSteerActiveTurn,
+    draft,
     handleModelChange,
     hostOwnsQueue,
     hostQueuedMessages,
@@ -3384,6 +3423,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     contextUsage: false,
     attachments: attachmentFeature,
     queue: queueFeature,
+    promptHistory: {
+      scopeKey: `chat-page:${resolvedChatId ?? 'new-chat'}`,
+      entries: promptHistoryEntries,
+    },
     preSendNotice: staleResumeGate.notice,
     editor: editorFeature,
     shortcuts: undefined,
@@ -3412,6 +3455,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     planProgressState.activePlan,
     postChatCommand,
     projectContextFeature,
+    promptHistoryEntries,
     queueFeature,
     resolvedChatId,
     snapshot?.conversation?.browserTabId,

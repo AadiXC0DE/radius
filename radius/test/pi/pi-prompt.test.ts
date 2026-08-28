@@ -87,6 +87,23 @@ test('Pi prompt keeps bare /skill commands parseable after adding Radius context
   assert.match(text, /^\/skill:visual-debug \n\n\[Browser Context\]/)
 })
 
+test('Pi prompt loads an explicitly selected bundled skill after main resolves its path', async () => {
+  const request = baseChatStartRequest('Show me the Radius CLI workflow.')
+  request.request.mentionContexts = [{
+    kind: 'skill',
+    path: '/trusted/app/assets/default-skills/radius-cli/SKILL.md',
+    commandId: 'radius-cli',
+    label: 'radius-cli',
+  }]
+
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+
+  assert.ok(prepared)
+  assert.match(prepared.system, /\[Selected Skill Context\]/)
+  assert.match(prepared.system, /## \/radius-cli/)
+  assert.match(prepared.system, /# Radius CLI/)
+})
+
 test('Pi prompt rasterizes SVG attachments to PNG and includes SVG source text', async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10" fill="red"/></svg>'
   const request = baseChatStartRequest('Describe this attachment.\n\nAttached image:\n1. icon.svg')

@@ -258,6 +258,15 @@ function toChatAttachments(value: unknown): ChatAttachment[] | undefined {
   return attachments.length > 0 ? attachments : undefined
 }
 
+function queuedEditImageAttachments(entry: QueuedConversationMessage): ChatAttachment[] {
+  const attachments = entry.prepared.body.attachments
+    ?? entry.prepared.metadata?.attachments
+    ?? entry.prepared.body.imageAttachments
+    ?? entry.prepared.metadata?.imageAttachments
+    ?? []
+  return stripTransientAttachmentData(attachments)
+}
+
 function toQuoteAttachments(value: unknown): BrowserShellChatQuoteAttachment[] | undefined {
   if (!Array.isArray(value)) return undefined
   const attachments = value.flatMap((item) => {
@@ -911,6 +920,7 @@ export function installChatCommandBridge(
                         text: entry.text,
                         inputText: entry.inputText,
                         html: entry.html,
+                        imageAttachments: queuedEditImageAttachments(entry),
                         quoteAttachments: entry.quoteAttachments,
                         // Present only for an explicit per-message model pick.
                         ...(entry.prepared.runtime ? { runtime: entry.prepared.runtime } : {}),

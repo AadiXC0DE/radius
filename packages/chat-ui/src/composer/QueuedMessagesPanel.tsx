@@ -20,6 +20,7 @@ type QueuedMessagesPanelProps = {
 
 export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) {
   const messages = queueFeature?.messages ?? []
+  const lastQueuedMessageId = messages[messages.length - 1]?.id
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null)
 
   React.useEffect(() => {
@@ -118,11 +119,12 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
                   type="button"
                   role="menuitem"
                   className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-neutral-700 outline-none hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-neutral-800"
-                  disabled={!queueFeature?.onEdit}
+                  disabled={!queueFeature?.onEdit || message.id !== lastQueuedMessageId}
                   data-chat-queued-message-edit=""
                   onClick={(event) => {
                     event.preventDefault()
                     event.stopPropagation()
+                    if (message.id !== lastQueuedMessageId) return
                     setOpenMenuId(null)
                     queueFeature?.onEdit?.(message.id)
                   }}

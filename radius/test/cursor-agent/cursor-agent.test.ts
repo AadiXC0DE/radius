@@ -310,6 +310,7 @@ test('cursor model catalog uses fallback models and accepts cached settings cata
   assert.ok(fallback.models.every((model) => model.thinking !== true))
   assert.ok(fallback.models.every((model) => model.supportedThinkingLevels === undefined))
   assert.ok(fallback.models.every((model) => model.supportsPrioritySpeed === false))
+  assert.equal(fallback.capabilities.skills, true)
 
   const cached = {
     provider: CURSOR_AGENT_PROVIDER_ID,
@@ -339,6 +340,7 @@ test('cursor model catalog uses fallback models and accepts cached settings cata
       images: true,
       attachments: true,
       pdfs: true,
+      skills: true,
     },
     permissions: {
       unsupportedModes: ['ask'],
@@ -856,20 +858,38 @@ test('cursor harness runner is safe to import in the external worker process', a
   assert.match(source, /RADIUS_USER_DATA_PATH/)
 })
 
-test('cursor user messages include file mentions and exclude browser context paths', async () => {
+test('cursor user messages include file mentions and selected skill instructions', async () => {
   const { buildCursorUserMessage } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
-  const message = await buildCursorUserMessage({
-    request: {
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
-      mentionContexts: [
-        { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
-        { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
-      ],
-    },
-  } as unknown as import('../../src/shared/chat/contracts.ts').BrowserShellChatStartRequest)
+  const root = await mkdtemp(join(tmpdir(), 'radius-cursor-selected-skill-'))
+  const skillPath = join(root, 'SKILL.md')
+  await writeFile(skillPath, [
+    '---',
+    'name: review',
+    'description: Review code carefully.',
+    '---',
+    'Check the error path before approving.',
+  ].join('\n'), 'utf8')
 
-  assert.match(message.text, /- File: send\.ts \(\/workspace\/src\/send\.ts\)/)
-  assert.doesNotMatch(message.text, /browser-tab/)
+  try {
+    const message = await buildCursorUserMessage({
+      request: {
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect this.' }] }],
+        mentionContexts: [
+          { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+          { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+          { kind: 'skill', path: skillPath, label: 'review' },
+        ],
+      },
+    } as unknown as import('../../src/shared/chat/contracts.ts').BrowserShellChatStartRequest)
+
+    assert.match(message.text, /- File: send\.ts \(\/workspace\/src\/send\.ts\)/)
+    assert.match(message.text, /\[Selected Skill Context\]/)
+    assert.match(message.text, /## \/review/)
+    assert.match(message.text, /Check the error path before approving\./)
+    assert.doesNotMatch(message.text, /browser-tab/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('cursor user messages materialize inline pasted files before referencing them', async () => {

@@ -431,6 +431,15 @@ test('Radius feeds enabled skills into Pi built-in skill loading', async () => {
     join(repoRoot, 'radius/assets/default-skills/captcha-solver/SKILL.md'),
     'utf8',
   )
+  const [radiusIntroductionSkill, radiusCliSkill, radiusProjectSettingsSkill] = await Promise.all([
+    readFile(join(repoRoot, 'radius/assets/default-skills/radius-introduction/SKILL.md'), 'utf8'),
+    readFile(join(repoRoot, 'radius/assets/default-skills/radius-cli/SKILL.md'), 'utf8'),
+    readFile(join(repoRoot, 'radius/assets/default-skills/radius-project-settings/SKILL.md'), 'utf8'),
+  ])
+  const electronBuilder = await readFile(
+    join(repoRoot, 'radius/electron-builder.yml'),
+    'utf8',
+  )
   const prompt = await readFile(
     join(repoRoot, 'radius/src/main/lib/pi/pi-prompt.ts'),
     'utf8',
@@ -448,8 +457,19 @@ test('Radius feeds enabled skills into Pi built-in skill loading', async () => {
   assert.match(skillsService, /seedBundledDefaultSkills/)
   assert.match(defaultSkills, /captcha-solver/)
   assert.match(defaultSkills, /radius-browser-harness/)
+  assert.match(defaultSkills, /radius-introduction/)
+  assert.match(defaultSkills, /radius-cli/)
+  assert.match(defaultSkills, /radius-project-settings/)
   assert.match(captchaSolverSkill, /name: captcha-solver/)
   assert.match(captchaSolverSkill, /Use the `captcha` global in REPL/)
+  assert.match(radiusIntroductionSkill, /name: radius-introduction/)
+  assert.match(radiusIntroductionSkill, /radius group create "Radius CLI Demo"/)
+  assert.match(radiusIntroductionSkill, /--background/)
+  assert.match(radiusCliSkill, /name: radius-cli/)
+  assert.match(radiusCliSkill, /REVISION_CONFLICT/)
+  assert.match(radiusProjectSettingsSkill, /name: radius-project-settings/)
+  assert.match(radiusProjectSettingsSkill, /\.radius\/settings\.local\.toml/)
+  assert.match(electronBuilder, /- from: assets\s+to: assets\s+filter:\s+- '\*\*\/\*'/)
   assert.match(contracts, /skillPaths\?: string\[\]/)
   assert.match(manager, /loadEnabledSkillPaths/)
   assert.match(manager, /onSkillsChanged/)

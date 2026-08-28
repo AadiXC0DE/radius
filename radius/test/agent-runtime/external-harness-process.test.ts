@@ -131,6 +131,14 @@ function handle(message) {
       errorResponse(message.id, 'ephemeral turn secret missing')
       return
     }
+    if (JSON.stringify(message.params.radiusProductSkillPaths) !== JSON.stringify(['/opt/radius/skills/radius-introduction/SKILL.md'])) {
+      errorResponse(message.id, 'Radius product skill paths missing')
+      return
+    }
+    if (JSON.stringify(message.params.radiusProductSkillPluginPaths) !== JSON.stringify(['/opt/radius/skills/radius-introduction'])) {
+      errorResponse(message.id, 'Radius product skill plugin paths missing')
+      return
+    }
     response(message.id, { ok: true })
     send({ jsonrpc: '2.0', method: 'events/canonical', params: { requestId: message.params.requestId, modelId: 'fake-model', events: [{ kind: 'system.notice', payload: { message: 'hello' } }] } })
     send({ jsonrpc: '2.0', method: 'conversation/title', params: { requestId: message.params.requestId, title: 'Fake process title', source: 'harness-generated', replacePolicy: 'if-generic' } })
@@ -171,6 +179,8 @@ function minimalStartParams() {
       },
     },
     secretValues: { apiKey: 'turn-secret' },
+    radiusProductSkillPaths: ['/opt/radius/skills/radius-introduction/SKILL.md'],
+    radiusProductSkillPluginPaths: ['/opt/radius/skills/radius-introduction'],
   } as never
 }
 

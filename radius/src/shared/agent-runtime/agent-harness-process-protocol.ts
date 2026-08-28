@@ -69,6 +69,8 @@ export type AgentHarnessProcessTurnStartParams = {
   // browser tools over this endpoint; the in-process service is unreachable from the
   // worker (it imports electron).
   browserHarnessRpc?: RadiusAgentHostBrowserHarnessRpcConfig
+  radiusProductSkillPaths?: string[]
+  radiusProductSkillPluginPaths?: string[]
   secrets?: {
     env?: Record<string, string | undefined>
   }

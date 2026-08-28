@@ -18,7 +18,7 @@ import type {
   RadiusAgentHostBrowserHarnessControlLease,
   RadiusAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
-import type { PermissionMode, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { Options, PermissionMode, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import {
   CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID,
   claudeCodeSdkModelFromRuntimeModel,
@@ -33,6 +33,10 @@ import {
   classifyChatAttachmentKind,
   isImageAttachmentKind,
 } from '@shared/chat/attachment-kinds'
+import {
+  buildSelectedSkillPrompt,
+  selectedSkillDirectories,
+} from '@main/lib/skills/selected-skill-context.ts'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   cancelClaudeCodePlanResponsesForRequest,
@@ -74,6 +78,7 @@ interface StartTurnOptions {
   secretValues?: Record<string, string>
   sink: RuntimeAgentTurnSink
   browserHarnessControlLease?: RadiusAgentHostBrowserHarnessControlLease
+  radiusProductSkillPluginPaths?: string[]
 }
 
 /** One Radius chat turn attached to (or queued on) a persistent SDK session. */
@@ -419,6 +424,7 @@ export async function buildClaudeCodeTurnInput(
     Boolean(file.extraction?.text),
   )
   const attachedFilesPrompt = buildAttachedFilesPromptBlock(pastedTextPreviews)
+  const selectedSkillPrompt = await buildSelectedSkillPrompt(request.request.mentionContexts)
 
   for (const attachment of imageAttachments) {
     const normalized = await normalizeChatAttachmentForProvider(attachment)
@@ -428,6 +434,7 @@ export async function buildClaudeCodeTurnInput(
   }
 
   const parts = [extractCurrentUserText(request)]
+  if (selectedSkillPrompt) parts.push('', selectedSkillPrompt)
   if (attachedFilesPrompt) parts.push('', attachedFilesPrompt)
   if (referencePaths.size > 0) {
     parts.push('', 'Referenced files:')
@@ -642,7 +649,11 @@ export class ClaudeCodeSessionManager {
     const configuration = createClaudeCodeRuntimeConfiguration({
       request,
       cwd,
-      extraWorkspaceRoots: [attachmentScratchRoot()],
+      extraWorkspaceRoots: [
+        attachmentScratchRoot(),
+        ...selectedSkillDirectories(request.request.mentionContexts),
+      ],
+      skillPluginPaths: opts.radiusProductSkillPluginPaths,
     })
 
     const input = await buildClaudeCodeTurnInput(request)
@@ -917,27 +928,40 @@ export class ClaudeCodeSessionManager {
 
   private sessionFingerprint(
     cwd: string,
-    options: { additionalDirectories?: string[]; allowDangerouslySkipPermissions?: boolean },
+    options: Pick<Options, 'additionalDirectories' | 'allowDangerouslySkipPermissions' | 'plugins' | 'skills'>,
     env: NodeJS.ProcessEnv | undefined,
   ): string {
     const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
+    const skills = JSON.stringify({
+      plugins: [...(options.plugins ?? [])]
+        .map((plugin) => ({
+          type: plugin.type,
+          path: plugin.path,
+          skipMcpDiscovery: plugin.skipMcpDiscovery === true,
+        }))
+        .sort((a, b) => a.path.localeCompare(b.path)),
+      enabled: Array.isArray(options.skills)
+        ? [...options.skills].sort()
+        : options.skills ?? null,
+    })
     const bypassCapability = options.allowDangerouslySkipPermissions === true ? 'enabled' : 'disabled'
-    return `${cwd}\0${roots}\0${bypassCapability}\0${this.sessionEnvFingerprint(env)}`
+    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${this.sessionEnvFingerprint(env)}`
   }
 
   /**
    * Name WHICH spawn-time property forced the restart. Fingerprints are
-   * NUL-joined `cwd\0roots\0bypassCapability\0envJson` (see sessionFingerprint).
+   * NUL-joined `cwd\0roots\0skills\0bypassCapability\0envJson` (see sessionFingerprint).
    */
   private describeFingerprintChange(
     oldFingerprint: string,
     newFingerprint: string,
-  ): 'cwd' | 'roots' | 'permissions' | 'env' {
-    const [oldCwd, oldRoots, oldBypassCapability, oldEnv] = oldFingerprint.split('\0')
-    const [newCwd, newRoots, newBypassCapability, newEnv] = newFingerprint.split('\0')
+  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'env' {
+    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldEnv] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newSkills, newBypassCapability, newEnv] = newFingerprint.split('\0')
     debugHarnessRuntime('claude-code:session-fingerprint-changed', {
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
+      skillsChanged: oldSkills !== newSkills,
       permissionsChanged: oldBypassCapability !== newBypassCapability,
       envChanged: oldEnv !== newEnv,
       oldCwd,
@@ -945,6 +969,7 @@ export class ClaudeCodeSessionManager {
     })
     if (oldCwd !== newCwd) return 'cwd'
     if (oldRoots !== newRoots) return 'roots'
+    if (oldSkills !== newSkills) return 'skills'
     if (oldBypassCapability !== newBypassCapability) return 'permissions'
     return 'env'
   }
@@ -952,25 +977,27 @@ export class ClaudeCodeSessionManager {
   /**
    * The transcript notice for a fingerprint restart, or undefined when the
    * restart cost the user nothing they can perceive (the conversation itself
-   * survives via resume). Cwd/roots/permission changes follow a deliberate
+   * survives via resume). Cwd/roots/skills/permission changes follow a deliberate
    * user action, so they always get a notice. An env-only change is internal
    * churn (an API key resolving late, an auth lane flipping): it stays a console-only
    * diagnostic unless the restart killed running background tasks — the one
    * casualty the user can observe, so it is named.
    */
   private restartNotice(
-    cause: 'cwd' | 'roots' | 'permissions' | 'env',
+    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'env',
     stoppedTaskDescriptions: string[],
   ): string | undefined {
     const base = cause === 'cwd'
       ? 'Restarted the Claude Code session for a new working directory'
       : cause === 'roots'
         ? 'Restarted the Claude Code session for updated workspace folders'
-        : cause === 'permissions'
-          ? 'Restarted the Claude Code session for updated permission settings'
-          : stoppedTaskDescriptions.length > 0
-            ? 'Restarted the Claude Code session to apply updated environment settings'
-            : undefined
+        : cause === 'skills'
+          ? 'Restarted the Claude Code session for updated skills'
+          : cause === 'permissions'
+            ? 'Restarted the Claude Code session for updated permission settings'
+            : stoppedTaskDescriptions.length > 0
+              ? 'Restarted the Claude Code session to apply updated environment settings'
+              : undefined
     if (!base) return undefined
     if (stoppedTaskDescriptions.length === 0) return `${base}.`
     const casualty = stoppedTaskDescriptions.length === 1

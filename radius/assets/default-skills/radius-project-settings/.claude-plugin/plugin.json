@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "radius-project-settings",
+  "version": "0.1.0",
+  "description": "Configure Radius project and worktree behavior safely.",
+  "author": {
+    "name": "Radius Browser"
+  },
+  "skills": [
+    "./"
+  ]
+}

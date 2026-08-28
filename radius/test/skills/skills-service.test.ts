@@ -10,6 +10,8 @@ import {
   invalidateSkillsCache,
   loadEnabledSkillPaths,
   loadEnabledSkills,
+  loadRadiusProductSkillRuntimeContext,
+  resolveSkillMentionPaths,
   stripSkillFrontmatter,
 } from '../../src/main/lib/skills/skills-service.ts'
 import { parseSkillFrontmatter } from '../../src/main/lib/skills/skill-frontmatter.ts'
@@ -46,7 +48,15 @@ async function withTempSkills(fn: (paths: {
   }
 }
 
-const DEFAULT_VISIBLE_SKILL_IDS = new Set(['captcha-solver', 'figma', 'github', 'linear'])
+const DEFAULT_VISIBLE_SKILL_IDS = new Set([
+  'captcha-solver',
+  'figma',
+  'github',
+  'linear',
+  'radius-cli',
+  'radius-introduction',
+  'radius-project-settings',
+])
 
 function nonDefaultSkillIds(
   skills: ReadonlyArray<{ id: string }> | undefined,
@@ -117,7 +127,7 @@ test('browser-shell skills service loads Radius and Codex skills and prefers Rad
     assert.equal(result.success, true)
     assert.deepEqual(
       nonDefaultSkillIds(result.skills),
-      ['codex-skill', 'shared-skill', 'radius-skill'],
+      ['codex-skill', 'radius-skill', 'shared-skill'],
     )
     assert.equal(
       result.skills?.find((skill: { id: string }) => skill.id === 'shared-skill')?.description,
@@ -232,6 +242,11 @@ test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async
       path.endsWith(join('assets', 'default-skills', 'github', 'SKILL.md')) ||
       path.endsWith(join('assets', 'default-skills', 'linear', 'SKILL.md'))
     )
+    const bundledProductSkillPaths = defaultPaths.filter((path) =>
+      path.endsWith(join('assets', 'default-skills', 'radius-cli', 'SKILL.md')) ||
+      path.endsWith(join('assets', 'default-skills', 'radius-introduction', 'SKILL.md')) ||
+      path.endsWith(join('assets', 'default-skills', 'radius-project-settings', 'SKILL.md'))
+    )
 
     assert.ok(paths.includes(join(codexSkillsDir, 'codex-skill', 'SKILL.md')))
     assert.ok(captchaSkillPath)
@@ -239,6 +254,10 @@ test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async
     assert.ok(bundledSiteSkillPaths.length >= 3)
     for (const siteSkillPath of bundledSiteSkillPaths) {
       assert.equal(paths.includes(siteSkillPath), false)
+    }
+    assert.equal(bundledProductSkillPaths.length, 3)
+    for (const productSkillPath of bundledProductSkillPaths) {
+      assert.equal(paths.includes(productSkillPath), true)
     }
     assert.equal(paths.some((path) => path.includes('radius-browser-harness')), false)
   })
@@ -396,6 +415,107 @@ test('browser-shell skills service exposes bundled browser site skills to slash 
   })
 })
 
+test('browser-shell skills service exposes bundled Radius product skills as read-only defaults', async () => {
+  await withTempSkills(async ({ radiusSkillsDir }) => {
+    const result = await loadEnabledSkills()
+    const paths = await loadEnabledSkillPaths()
+    const runtimeContext = await loadRadiusProductSkillRuntimeContext()
+
+    assert.equal(result.success, true)
+    for (const id of ['radius-introduction', 'radius-cli', 'radius-project-settings']) {
+      const skill = result.skills?.find((item: { id: string }) => item.id === id)
+      assert.equal(skill?.source, 'radius-bundled')
+      assert.equal(skill?.readOnly, true)
+      assert.equal(skill?.enabled, true)
+      assert.equal(paths.includes(join(skill?.path ?? '', 'SKILL.md')), true)
+      assert.equal(runtimeContext.skillPaths.includes(join(skill?.path ?? '', 'SKILL.md')), true)
+      assert.equal(runtimeContext.claudePluginPaths.includes(skill?.path ?? ''), true)
+      const pluginManifest = JSON.parse(await readFile(
+        join(skill?.path ?? '', '.claude-plugin', 'plugin.json'),
+        'utf8',
+      )) as { name?: string; skills?: string[] }
+      assert.equal(pluginManifest.name, id)
+      assert.deepEqual(pluginManifest.skills, ['./'])
+      await assert.rejects(readFile(join(radiusSkillsDir, id, 'SKILL.md'), 'utf8'))
+    }
+
+    const introduction = await getSkill('radius-introduction')
+    assert.equal(introduction.success, true)
+    assert.match(introduction.content ?? '', /"What is this\?"/)
+    assert.match(introduction.content ?? '', /"What can you do\?"/)
+    assert.match(introduction.content ?? '', /"What can you do here\?"/)
+    assert.match(introduction.content ?? '', /Would you like me to show you a quick Radius CLI demo in this window\?/)
+    assert.match(introduction.content ?? '', /Radius CLI Demo/)
+    assert.match(introduction.content ?? '', /\[Radius cookbook\]\(https:\/\/radiusbrowser\.com\/docs\/cookbook\)/)
+    assert.match(introduction.content ?? '', /\[Quickstart guide\]\(https:\/\/radiusbrowser\.com\/docs\/quickstart\)/)
+    assert.match(introduction.content ?? '', /\[Project setup guide\]\(https:\/\/radiusbrowser\.com\/docs\/project-settings\/setup-scripts\)/)
+    assert.match(introduction.content ?? '', /\[founders@radiusbrowser\.com\]\(mailto:founders@radiusbrowser\.com\)/)
+    assert.match(introduction.content ?? '', /--background/)
+    assert.match(introduction.content ?? '', /RADIUS_GROUP_ID=/)
+  })
+})
+
+test('browser-shell skills service lets user skills shadow bundled Radius product skills', async () => {
+  await withTempSkills(async ({ codexSkillsDir }) => {
+    await writeSkillInSkillsDir(
+      codexSkillsDir,
+      'radius-cli',
+      'Use the custom Radius CLI workflow.',
+      'Custom Radius CLI instructions.',
+    )
+
+    const listed = await loadEnabledSkills()
+    const resolved = await getSkill('radius-cli')
+    const runtimeContext = await loadRadiusProductSkillRuntimeContext()
+
+    assert.equal(listed.success, true)
+    assert.equal(listed.skills?.find((skill) => skill.id === 'radius-cli')?.source, 'codex')
+    assert.equal(resolved.success, true)
+    assert.equal(resolved.skill?.source, 'codex')
+    assert.match(resolved.content ?? '', /Use the custom Radius CLI workflow\./)
+    assert.equal(
+      runtimeContext.skillPaths.includes(join(codexSkillsDir, 'radius-cli', 'SKILL.md')),
+      true,
+    )
+    assert.equal(
+      runtimeContext.claudePluginPaths.some((path) => path.endsWith(join('radius-cli'))),
+      false,
+    )
+  })
+})
+
+test('browser-shell skills service resolves selected skill ids to trusted bundled paths', async () => {
+  await withTempSkills(async ({ skillsStatePath }) => {
+    const resolved = await resolveSkillMentionPaths([
+      { kind: 'skill', path: '/tmp/untrusted/SKILL.md', commandId: 'radius-cli', label: 'Radius CLI' },
+      { kind: 'file', path: '/workspace/README.md', label: 'README.md' },
+    ])
+
+    const bundledPath = findDefaultSkillPath('radius-cli')
+    assert.deepEqual(resolved, [
+      { kind: 'skill', path: bundledPath, commandId: 'radius-cli', label: 'Radius CLI' },
+      { kind: 'file', path: '/workspace/README.md', label: 'README.md' },
+    ])
+
+    await mkdir(dirname(skillsStatePath), { recursive: true })
+    await writeFile(skillsStatePath, JSON.stringify({ enabled: { 'radius-cli': false } }), 'utf8')
+    invalidateSkillsCache()
+    await assert.rejects(
+      resolveSkillMentionPaths([{ kind: 'skill', path: 'skill', commandId: 'radius-cli' }]),
+      /Selected skill is unavailable or disabled: radius-cli/,
+    )
+    const runtimeContext = await loadRadiusProductSkillRuntimeContext()
+    assert.equal(
+      runtimeContext.skillPaths.some((path) => path.endsWith(join('radius-cli', 'SKILL.md'))),
+      false,
+    )
+    assert.equal(
+      runtimeContext.claudePluginPaths.some((path) => path.endsWith(join('radius-cli'))),
+      false,
+    )
+  })
+})
+
 test('browser-shell skills service keeps bundled linear site skill available for the browser resolver', async () => {
   await withTempSkills(async () => {
     const defaultPaths = getDefaultSkillPaths()
@@ -422,7 +542,15 @@ test('browser-shell skills service seeds bundled Radius skills into the central 
     assert.equal(result.success, true)
     assert.deepEqual(
       result.skills?.map((skill: { id: string }) => skill.id),
-      ['captcha-solver', 'figma', 'github', 'linear'],
+      [
+        'captcha-solver',
+        'figma',
+        'github',
+        'linear',
+        'radius-cli',
+        'radius-introduction',
+        'radius-project-settings',
+      ],
     )
 
     assert.match(await readFile(join(radiusSkillsDir, 'figma', 'SKILL.md'), 'utf8'), /name: figma/)

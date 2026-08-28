@@ -139,17 +139,20 @@ export interface ChatPageSeedSnapshot {
 /**
  * A host-queued composer message, projected for chip rendering and
  * edit-restore. `text` is the chip display text; `inputText`/`html` restore
- * the composer on edit. Attachments stay host-side; `queue-steer` asks the
- * host to use the original prepared payload instead of reserializing it
- * through this projection. `runtime` is present only when the message was queued with an
- * explicit per-message model pick — edit restores it to the model picker and
- * steer re-stamps it, so the pick survives leaving the queue.
+ * the composer on edit. `imageAttachments` contains only the restorable
+ * metadata needed to rebuild surface-local attachment cards; the full send
+ * payload stays host-side, and `queue-steer` uses that original prepared
+ * payload instead of reserializing it through this projection. `runtime` is
+ * present only when the message was queued with an explicit per-message model
+ * pick — edit restores it to the model picker and steer re-stamps it, so the
+ * pick survives leaving the queue.
  */
 export interface ChatPageQueuedMessageSnapshot {
   id: string
   text: string
   inputText: string
   html: string
+  imageAttachments: ChatAttachment[]
   quoteAttachments: BrowserShellChatQuoteAttachment[]
   runtime?: BrowserShellRuntimeSelection
 }

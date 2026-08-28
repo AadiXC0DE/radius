@@ -240,6 +240,21 @@ export type ChatInputQueuedMessage = {
   text: string
 }
 
+export type ChatInputPromptHistoryEntry = {
+  id: string
+  text: string
+  html?: string
+}
+
+/**
+ * Conversation-scoped submitted prompts, ordered from oldest to newest.
+ * The composer owns only the temporary navigation cursor and scratch draft.
+ */
+export type ChatInputPromptHistoryFeature = {
+  scopeKey: string
+  entries: ReadonlyArray<ChatInputPromptHistoryEntry>
+}
+
 export type ChatInputQueueFeature = {
   messages: ChatInputQueuedMessage[]
   onDelete?: (id: string) => void

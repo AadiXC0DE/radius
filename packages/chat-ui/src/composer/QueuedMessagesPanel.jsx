@@ -4,6 +4,7 @@ import { CornerDownRight, CornerUpRight, ListX, MoreHorizontal, Pencil, Trash2, 
 import { Button, cn } from '@inspector/ui';
 export function QueuedMessagesPanel({ queueFeature }) {
     const messages = queueFeature?.messages ?? [];
+    const lastQueuedMessageId = messages[messages.length - 1]?.id;
     const [openMenuId, setOpenMenuId] = React.useState(null);
     React.useEffect(() => {
         if (!openMenuId)
@@ -57,9 +58,11 @@ export function QueuedMessagesPanel({ queueFeature }) {
               <MoreHorizontal className="size-3.5"/>
             </Button>
             {openMenuId === message.id ? (<div className="absolute right-0 top-[calc(100%+4px)] z-[80] w-[176px] overflow-hidden rounded-xl border border-neutral-200 bg-white p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)] dark:border-neutral-700 dark:bg-neutral-900 dark:shadow-[0_18px_36px_rgba(0,0,0,0.42)]" role="menu" data-chat-queued-message-menu-content="">
-                <button type="button" role="menuitem" className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-neutral-700 outline-none hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-neutral-800" disabled={!queueFeature?.onEdit} data-chat-queued-message-edit="" onClick={(event) => {
+                <button type="button" role="menuitem" className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-neutral-700 outline-none hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-neutral-800" disabled={!queueFeature?.onEdit || message.id !== lastQueuedMessageId} data-chat-queued-message-edit="" onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
+                    if (message.id !== lastQueuedMessageId)
+                        return;
                     setOpenMenuId(null);
                     queueFeature?.onEdit?.(message.id);
                 }}>

@@ -7,7 +7,11 @@ import type {
   ChatMessage,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { ChatInputModelSelection, PageReferenceLike } from '@inspector/chat-ui'
+import type {
+  ChatInputModelSelection,
+  ChatInputPromptHistoryEntry,
+  PageReferenceLike,
+} from '@inspector/chat-ui'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 
 // Tree-shaking via the chat-ui public surface (root barrel + per-area
@@ -162,6 +166,7 @@ import { ChatSurfaceLayout } from './chat-surface-layout'
 import {
   buildChatSurfaceAccentStyle,
   buildChatSurfaceLayoutStyle,
+  buildChatInputPromptHistoryEntries,
   buildModelChangeEvents,
   buildPendingPermissionSurface,
   buildUserMessageEntryRecords,
@@ -932,6 +937,10 @@ function ShellChatSurfaceControllerHost({
     userMessageEntryRecordsRef.current = nextRecords
     return nextRecords.map((record) => record.entry)
   }, [messages, agentRuns])
+  const promptHistoryEntries = React.useMemo(
+    () => buildChatInputPromptHistoryEntries(userMessageEntries),
+    [userMessageEntries],
+  )
   const resolveModelLabel = React.useCallback((modelId: string) => {
     return getPiRuntimeModelOption(modelId)?.label ?? modelId
   }, [])
@@ -1489,6 +1498,7 @@ function ShellChatSurfaceControllerHost({
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
                 pendingSeedImageAttachments={pendingSeedImageAttachments}
+                promptHistoryEntries={promptHistoryEntries}
                 quoteAttachments={quoteAttachments}
                 onClearQuoteAttachments={clearQuoteAttachments}
                 onRemoveQuoteAttachment={removeQuoteAttachment}
@@ -1533,6 +1543,7 @@ interface ShellChatComposerControllerHostProps {
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
   pendingSeedImageAttachments: ChatAttachment[]
+  promptHistoryEntries: readonly ChatInputPromptHistoryEntry[]
   quoteAttachments: readonly ChatSurfaceQuoteAttachment[]
   onClearQuoteAttachments: () => void
   onRemoveQuoteAttachment: (id: string) => void
@@ -1563,6 +1574,7 @@ export interface ChatComposerController {
   contextUsage: ChatInputProps['contextUsage']
   attachments: ChatInputProps['attachments']
   queue: ChatInputProps['queue']
+  promptHistory: ChatInputProps['promptHistory']
   preSendNotice?: ChatInputProps['preSendNotice']
   shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
@@ -1596,6 +1608,7 @@ function ShellChatComposerControllerHost({
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
   pendingSeedImageAttachments,
+  promptHistoryEntries,
   quoteAttachments,
   onClearQuoteAttachments,
   onRemoveQuoteAttachment,
@@ -1661,6 +1674,18 @@ function ShellChatComposerControllerHost({
   const queuedMessages = React.useSyncExternalStore(
     browserShellQueuedMessagesStore.subscribe,
     getQueuedMessagesSnapshot,
+  )
+  const promptHistoryFeature = React.useMemo(
+    () => ({
+      scopeKey: `${surfaceId}:${activeConversation.scopeId}:${activeConversation.conversation.id}`,
+      entries: promptHistoryEntries,
+    }),
+    [
+      activeConversation.conversation.id,
+      activeConversation.scopeId,
+      promptHistoryEntries,
+      surfaceId,
+    ],
   )
 
   // Register presence while mounted: the store owns all draining; a returning
@@ -2197,8 +2222,8 @@ function ShellChatComposerControllerHost({
 
   const handleQueuedEdit = React.useCallback(
     (id: string) => {
-      const queuedMessage = queuedMessages.find((message) => message.id === id)
-      if (!queuedMessage) return
+      const queuedMessage = queuedMessages[queuedMessages.length - 1]
+      if (!queuedMessage || queuedMessage.id !== id) return
 
       browserShellQueuedMessagesStore.remove(
         activeConversation.scopeId,
@@ -2607,6 +2632,7 @@ function ShellChatComposerControllerHost({
       contextUsage: false,
       attachments: attachmentFeature,
       queue: queueFeature,
+      promptHistory: promptHistoryFeature,
       preSendNotice: staleResumeGate.notice,
       editor: editorFeature,
       shortcuts: shortcutsFeature,
@@ -2627,6 +2653,7 @@ function ShellChatComposerControllerHost({
       modesFeature,
       permissionsFeature,
       projectContextFeature,
+      promptHistoryFeature,
       queueFeature,
       session.stop,
       setInput,
@@ -2668,6 +2695,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         contextUsage={controller.contextUsage}
         attachments={controller.attachments}
         queue={controller.queue}
+        promptHistory={controller.promptHistory}
         preSendNotice={controller.preSendNotice}
         shellClassName={controller.shellClassName}
         editor={controller.editor}

@@ -82,6 +82,11 @@ import {
 import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import {
+  loadRadiusProductSkillRuntimeContext,
+  resolveSkillMentionPaths,
+  type RadiusProductSkillRuntimeContext,
+} from '@main/lib/skills/skills-service.ts'
+import {
   getAgentHarnessTranscriptCapabilitiesForProvider,
   getRuntimeManagedAgentExtensionForProvider,
   getRuntimeManagedAgentSecretValuesForTurn,
@@ -1245,9 +1250,19 @@ export class ChatTurnService {
   private async runAgentTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
     await active.worktreeBaselinePromise
     if (!this.activeByTurnId.has(active.turnId) || active.phase !== 'running') return
+    const mentionContexts = await resolveSkillMentionPaths(request.request.mentionContexts)
+    const resolvedRequest = mentionContexts
+      ? {
+          ...request,
+          request: {
+            ...request.request,
+            mentionContexts,
+          },
+        }
+      : request
     const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
-      await this.runRuntimeExtensionTurn(active, request, cwd, extension)
+      await this.runRuntimeExtensionTurn(active, resolvedRequest, cwd, extension)
       return
     }
     if (active.source !== PI_RUNTIME_PROVIDER_ID) {
@@ -1258,7 +1273,7 @@ export class ChatTurnService {
       })
       return
     }
-    await this.runPiTurn(active, request, cwd)
+    await this.runPiTurn(active, resolvedRequest, cwd)
   }
 
   private async runPiTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
@@ -1345,6 +1360,18 @@ export class ChatTurnService {
     // External-process harnesses (codex, cursor) execute browser tools over the RPC
     // server; the in-process browser-harness service is unreachable from the worker.
     const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
+    let radiusProductSkills: RadiusProductSkillRuntimeContext | undefined
+    if (extension.rawAdapter === 'codex' || extension.rawAdapter === 'claude-code') {
+      try {
+        radiusProductSkills = await loadRadiusProductSkillRuntimeContext()
+      } catch (error) {
+        warnHarnessRuntime('chat-turn-service:radius-product-skills-unavailable', {
+          requestId: active.requestId,
+          extensionId: extension.id,
+          error,
+        })
+      }
+    }
     await extension.turn.start({
       requestId: request.requestId,
       chatId: request.sessionId,
@@ -1356,6 +1383,12 @@ export class ChatTurnService {
       sink: this.buildRuntimeExtensionSink(active, extension.id),
       browserHarnessControlLease: active.controlLease,
       browserHarnessRpc,
+      ...(radiusProductSkills?.skillPaths.length
+        ? { radiusProductSkillPaths: radiusProductSkills.skillPaths }
+        : {}),
+      ...(radiusProductSkills?.claudePluginPaths.length
+        ? { radiusProductSkillPluginPaths: radiusProductSkills.claudePluginPaths }
+        : {}),
     })
     logChatSendDebug('chat-turn-service:run-runtime-extension-turn-returned', {
       requestId: active.requestId,

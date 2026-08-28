@@ -70,6 +70,10 @@ export interface RuntimeAgentTurnStartInput {
   sink: RuntimeAgentTurnSink
   browserHarnessControlLease?: RadiusAgentHostBrowserHarnessControlLease
   browserHarnessRpc?: RadiusAgentHostBrowserHarnessRpcConfig
+  /** Trusted effective Radius product skill files resolved by the main process. */
+  radiusProductSkillPaths?: string[]
+  /** Trusted local Claude plugin roots for the effective Radius product skills. */
+  radiusProductSkillPluginPaths?: string[]
 }
 
 export interface RuntimeAgentTurnSteerInput {

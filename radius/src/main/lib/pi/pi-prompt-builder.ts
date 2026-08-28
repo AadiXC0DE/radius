@@ -806,7 +806,7 @@ async function buildSelectedSkillContext(
   mentionContexts: MentionContextDescriptor[] | undefined,
 ): Promise<string | undefined> {
   const selected = (mentionContexts ?? [])
-    .filter((descriptor) => descriptor.path === 'skill')
+    .filter((descriptor) => descriptor.kind === 'skill' || descriptor.path === 'skill')
     .map(normalizeSelectedSkillId)
     .filter(Boolean)
 

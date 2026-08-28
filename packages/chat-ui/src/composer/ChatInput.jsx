@@ -16,6 +16,7 @@ import { PreSendNoticePanel } from './PreSendNoticePanel';
 import { QueuedMessagesPanel } from './QueuedMessagesPanel';
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
 import { getEditorTextWithMarkdownLinks } from './pastedLinks';
+import { resolvePromptHistoryNavigation } from './promptHistoryNavigation';
 import { TipTapEditor } from './TipTapEditor';
 import thinkingLevelIndicator from '@inspector/chat-core/thinking-level-indicator';
 const { isThinkingOffValue, thinkingLevelIndicatorState, } = thinkingLevelIndicator;
@@ -79,6 +80,16 @@ function isRedoShortcut(event) {
 }
 function composerHistoryNow() {
     return typeof performance === 'undefined' ? Date.now() : performance.now();
+}
+function isPromptHistoryCaretBoundary(editor, key) {
+    if (!editor)
+        return false;
+    try {
+        return editor.view.endOfTextblock(key === 'ArrowUp' ? 'up' : 'down');
+    }
+    catch {
+        return false;
+    }
 }
 function ThinkingLevelIndicatorIcon({ filledBars, totalBars, className, }) {
     const normalizedTotalBars = Math.max(1, Math.floor(totalBars));
@@ -273,7 +284,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
+export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, promptHistory = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const lastEditorMutationAtRef = React.useRef(0);
@@ -288,6 +299,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const projectContextFeature = projectContext || undefined;
     const reviewFeature = review || undefined;
     const queueFeature = queue || undefined;
+    const promptHistoryFeature = promptHistory || undefined;
     const preSendNoticeFeature = (preSendNotice && preSendNotice.visible) ? preSendNotice : undefined;
     const hasModelFeature = Boolean(modelFeature);
     const modelFeatureValue = modelFeature
@@ -341,6 +353,23 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const [hideAgentText, setHideAgentText] = React.useState(false);
     const [compactRuntimeControls, setCompactRuntimeControls] = React.useState(false);
     const [dismissedPlanPromptValue, setDismissedPlanPromptValue] = React.useState(null);
+    const promptHistoryCursorRef = React.useRef(null);
+    const promptHistoryScratchRef = React.useRef(null);
+    const applyingPromptHistoryRef = React.useRef(false);
+    const queuedMessageEditActiveRef = React.useRef(false);
+    const [isQueuedMessageEditActive, setIsQueuedMessageEditActive] = React.useState(false);
+    const resetPromptHistoryNavigation = React.useCallback(() => {
+        promptHistoryCursorRef.current = null;
+        promptHistoryScratchRef.current = null;
+    }, []);
+    const resetQueuedMessageEdit = React.useCallback(() => {
+        queuedMessageEditActiveRef.current = false;
+        setIsQueuedMessageEditActive(false);
+    }, []);
+    React.useEffect(() => {
+        resetPromptHistoryNavigation();
+        resetQueuedMessageEdit();
+    }, [promptHistoryFeature?.scopeKey, resetPromptHistoryNavigation, resetQueuedMessageEdit]);
     React.useEffect(() => {
         const element = containerRef.current;
         if (!element)
@@ -511,9 +540,13 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         if (editor?.isSendBlocked?.(editorRef.current) === true)
             return;
         if (isStreaming) {
+            resetPromptHistoryNavigation();
+            resetQueuedMessageEdit();
             editor?.onQueueWithContent?.(getCurrentEditorContent());
             return;
         }
+        resetPromptHistoryNavigation();
+        resetQueuedMessageEdit();
         editor?.onSendWithContent?.(getCurrentEditorContent());
     };
     const getCurrentEditorContent = () => {
@@ -529,10 +562,90 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             ...(modelSelection ? { modelSelection } : {}),
         };
     };
+    const applyPromptHistoryContent = (content) => {
+        const currentEditor = editorRef.current;
+        applyingPromptHistoryRef.current = true;
+        try {
+            if (currentEditor?.commands?.setContent) {
+                currentEditor.commands.setContent(content.html || content.text, { emitUpdate: true });
+                currentEditor.commands.focus?.('end');
+                return;
+            }
+            onChange(content.text);
+            editor?.onContentChange?.({ text: content.text, html: content.html ?? '' });
+        }
+        finally {
+            applyingPromptHistoryRef.current = false;
+        }
+    };
+    const beginQueuedMessageEdit = (id) => {
+        if (queuedMessageEditActiveRef.current || !queueFeature?.onEdit)
+            return false;
+        queuedMessageEditActiveRef.current = true;
+        setIsQueuedMessageEditActive(true);
+        resetPromptHistoryNavigation();
+        queueFeature.onEdit(id);
+        return true;
+    };
+    const handlePromptHistoryKeyDown = (event) => {
+        if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown')
+            || event.isComposing
+            || event.metaKey
+            || event.ctrlKey
+            || event.altKey
+            || event.shiftKey) {
+            return false;
+        }
+        if (editor?.isSendBlocked?.(editorRef.current) === true)
+            return false;
+        if (editorRef.current?.state.selection.empty === false)
+            return false;
+        if (!isPromptHistoryCaretBoundary(editorRef.current, event.key))
+            return false;
+        if (event.key === 'ArrowUp') {
+            if (queuedMessageEditActiveRef.current) {
+                event.preventDefault();
+                event.stopPropagation();
+                return true;
+            }
+            const lastQueuedMessage = queuedMessages[queuedMessages.length - 1];
+            if (lastQueuedMessage && queueFeature?.onEdit) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!event.repeat)
+                    beginQueuedMessageEdit(lastQueuedMessage.id);
+                return true;
+            }
+        }
+        const entries = promptHistoryFeature?.entries ?? [];
+        if (entries.length === 0)
+            return false;
+        const navigation = resolvePromptHistoryNavigation(event.key, entries.length, promptHistoryCursorRef.current);
+        if (navigation.kind === 'none')
+            return false;
+        event.preventDefault();
+        event.stopPropagation();
+        if (navigation.kind === 'entry') {
+            if (promptHistoryCursorRef.current === null) {
+                promptHistoryScratchRef.current = getCurrentEditorContent();
+            }
+            promptHistoryCursorRef.current = navigation.cursor;
+            const entry = entries[navigation.cursor];
+            if (entry)
+                applyPromptHistoryContent(entry);
+            return true;
+        }
+        const scratch = promptHistoryScratchRef.current ?? { text: '', html: '' };
+        resetPromptHistoryNavigation();
+        applyPromptHistoryContent(scratch);
+        return true;
+    };
     const handleEditorContentChange = React.useCallback((content) => {
         lastEditorMutationAtRef.current = composerHistoryNow();
+        if (!applyingPromptHistoryRef.current)
+            resetPromptHistoryNavigation();
         editor?.onContentChange?.(content);
-    }, [editor]);
+    }, [editor, resetPromptHistoryNavigation]);
     const canEditorHistory = React.useCallback((direction) => {
         const currentEditor = editorRef.current;
         if (!currentEditor)
@@ -596,6 +709,8 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             event.stopPropagation();
             return true;
         }
+        if (handlePromptHistoryKeyDown(event))
+            return true;
         if (event.key === 'Tab' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
             if (providerPresentation === 'plan-toggle') {
                 if (!handlePlanModeToggle())
@@ -638,17 +753,22 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             if (event.metaKey && !event.ctrlKey && !event.altKey) {
                 if (canSend && editor?.onSteerWithContent) {
                     event.preventDefault();
+                    resetPromptHistoryNavigation();
+                    resetQueuedMessageEdit();
                     editor.onSteerWithContent(getCurrentEditorContent());
                     return true;
                 }
                 if (!canSend && nextQueuedMessageId && queueFeature?.onSteer) {
                     event.preventDefault();
+                    resetQueuedMessageEdit();
                     queueFeature.onSteer(nextQueuedMessageId);
                     return true;
                 }
             }
             if (canSend && !event.metaKey && !event.ctrlKey && !event.altKey && editor?.onQueueWithContent) {
                 event.preventDefault();
+                resetPromptHistoryNavigation();
+                resetQueuedMessageEdit();
                 editor.onQueueWithContent(getCurrentEditorContent());
                 return true;
             }
@@ -663,12 +783,24 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                 return false;
             }
             event.preventDefault();
+            resetPromptHistoryNavigation();
+            resetQueuedMessageEdit();
             editor?.onSendWithContent?.(getCurrentEditorContent());
             return true;
         }
         return false;
     };
-    const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature}/> : null;
+    const queuePanelFeature = queueFeature
+        ? {
+            ...queueFeature,
+            onEdit: !isQueuedMessageEditActive && queueFeature.onEdit
+                ? (id) => beginQueuedMessageEdit(id)
+                : undefined,
+        }
+        : undefined;
+    const queuedMessagesPanel = hasQueuedMessages
+        ? <QueuedMessagesPanel queueFeature={queuePanelFeature}/>
+        : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
     const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);

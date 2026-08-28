@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import type { MentionContextDescriptor } from '@inspector/contracts'
 import type {
   BrowserShellSkillConfig,
   BrowserShellSkillSource,
@@ -14,9 +16,11 @@ import {
   radiusBrowserStatePath,
 } from '../persistence/radius-browser-state.ts'
 import {
+  BUNDLED_RADIUS_PRODUCT_SKILL_IDS,
   getDefaultSkillPaths,
   getDefaultSkillRoots,
   isBrowserHarnessSiteSkillId,
+  isBundledFallbackSkillId,
   seedBundledDefaultSkills,
 } from './default-skills.ts'
 import {
@@ -263,11 +267,11 @@ async function isLegacyRadiusBrowserHarnessSiteSkillCopy(
     || isKnownBundledBrowserHarnessSiteSkillContent(read)
 }
 
-function isRadiusBundledBrowserHarnessSiteSkill(
+function isRadiusBundledFallbackSkill(
   read: SkillRead,
   source: SkillSource,
 ): boolean {
-  return source.kind === 'radius-bundled' && isBrowserHarnessSiteSkillId(read.skill.id)
+  return source.kind === 'radius-bundled' && isBundledFallbackSkillId(read.skill.id)
 }
 
 function isVisibleSkill(skill: BrowserShellSkillConfig): boolean {
@@ -287,7 +291,7 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
   const state = await loadSkillsState()
   const byId = new Map<string, SkillRead>()
   const skills: BrowserShellSkillConfig[] = []
-  const bundledBrowserHarnessSiteSkills: SkillRead[] = []
+  const bundledFallbackSkills: SkillRead[] = []
 
   for (const source of sources) {
     let entries
@@ -301,8 +305,8 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
       const read = await readSkillFromDir(entry.name, source, state)
       if (read?.skill.enabled) {
         if (await isLegacyRadiusBrowserHarnessSiteSkillCopy(read, source)) continue
-        if (isRadiusBundledBrowserHarnessSiteSkill(read, source)) {
-          bundledBrowserHarnessSiteSkills.push(read)
+        if (isRadiusBundledFallbackSkill(read, source)) {
+          bundledFallbackSkills.push(read)
           continue
         }
         byId.set(read.skill.id, read)
@@ -313,7 +317,7 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
     }
   }
 
-  for (const read of bundledBrowserHarnessSiteSkills) {
+  for (const read of bundledFallbackSkills) {
     if (byId.has(read.skill.id)) continue
     byId.set(read.skill.id, read)
     if (isVisibleSkill(read.skill)) {
@@ -381,11 +385,77 @@ export async function getSkill(skillId: string): Promise<BrowserShellSkillsGetRe
   }
 }
 
+function skillIdFromMention(mention: MentionContextDescriptor): string {
+  return (mention.commandId || mention.id || mention.label || '').trim().replace(/^\/+/, '')
+}
+
+/**
+ * Resolve renderer-authored skill sentinels to trusted on-disk SKILL.md paths.
+ * The renderer sends only a skill id; main owns the registry lookup so a
+ * compromised renderer cannot smuggle an arbitrary filesystem path into a
+ * provider-native skill input.
+ */
+export async function resolveSkillMentionPaths(
+  mentionContexts: readonly MentionContextDescriptor[] | undefined,
+): Promise<MentionContextDescriptor[] | undefined> {
+  if (!mentionContexts?.some((mention) => mention.kind === 'skill' || mention.path === 'skill')) {
+    return mentionContexts ? [...mentionContexts] : undefined
+  }
+
+  return Promise.all(mentionContexts.map(async (mention) => {
+    if (mention.kind !== 'skill' && mention.path !== 'skill') return mention
+
+    const skillId = skillIdFromMention(mention)
+    if (!skillId) throw new Error('Selected skill is missing an id.')
+    const result = await getSkill(skillId)
+    if (!result.success || !result.skill?.enabled) {
+      throw new Error(`Selected skill is unavailable or disabled: ${skillId}`)
+    }
+    return {
+      ...mention,
+      kind: 'skill' as const,
+      path: join(result.skill.path, 'SKILL.md'),
+    }
+  }))
+}
+
 export async function loadEnabledSkillPaths(): Promise<string[]> {
   const registry = await loadSkillsRegistry()
   return uniquePaths(registry.skills
     .filter(shouldAutoLoadSkillPath)
     .map((skill) => join(skill.path, 'SKILL.md')))
+}
+
+export interface RadiusProductSkillRuntimeContext {
+  skillPaths: string[]
+  claudePluginPaths: string[]
+}
+
+/**
+ * Resolve the effective enabled Radius product skills for native harness skill
+ * discovery. This intentionally uses the same registry as the settings UI and
+ * explicit skill mentions, so disabled skills stay disabled and user skills
+ * can shadow bundled defaults.
+ */
+export async function loadRadiusProductSkillRuntimeContext(): Promise<RadiusProductSkillRuntimeContext> {
+  const registry = await loadSkillsRegistry()
+  const skillPaths: string[] = []
+  const claudePluginPaths: string[] = []
+
+  for (const skillId of BUNDLED_RADIUS_PRODUCT_SKILL_IDS) {
+    const read = registry.byId.get(skillId)
+    if (!read?.skill.enabled) continue
+
+    skillPaths.push(join(read.skill.path, 'SKILL.md'))
+    if (existsSync(join(read.skill.path, '.claude-plugin', 'plugin.json'))) {
+      claudePluginPaths.push(read.skill.path)
+    }
+  }
+
+  return {
+    skillPaths: uniquePaths(skillPaths),
+    claudePluginPaths: uniquePaths(claudePluginPaths),
+  }
 }
 
 export async function generateSkillHint(): Promise<string> {
