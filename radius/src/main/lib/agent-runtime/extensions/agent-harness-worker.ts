@@ -223,6 +223,8 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
       secretValues: params.secretValues,
       browserHarnessControlLease: params.browserHarnessControlLease,
       browserHarnessRpc: params.browserHarnessRpc,
+      radiusProductSkillPaths: params.radiusProductSkillPaths,
+      radiusProductSkillPluginPaths: params.radiusProductSkillPluginPaths,
       sink: {
         emitEvent: (event, modelId) => {
           notify({

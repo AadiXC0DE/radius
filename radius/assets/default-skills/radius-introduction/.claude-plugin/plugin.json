@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "radius-introduction",
+  "version": "0.1.0",
+  "description": "Explain Radius Browser and provide an optional Radius CLI workspace demo.",
+  "author": {
+    "name": "Radius Browser"
+  },
+  "skills": [
+    "./"
+  ]
+}

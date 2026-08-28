@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, rm } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
 import { CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID } from '../../src/shared/claude-code/claude-code-runtime.ts'
@@ -152,20 +153,37 @@ test('turn input materializes pasted text attachments into readable reference pa
   }
 })
 
-test('turn input includes file mentions but excludes tab and skill mention paths', async () => {
-  const request = startRequest({ conversationId: 'conv-file-mentions', text: 'Inspect this.' })
-  request.request.mentionContexts = [
-    { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
-    { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
-    { kind: 'skill', path: '/skills/review/SKILL.md', label: 'review' },
-  ]
+test('turn input includes file mentions and the full selected skill instructions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-claude-selected-skill-'))
+  const skillPath = join(root, 'SKILL.md')
+  await writeFile(skillPath, [
+    '---',
+    'name: review',
+    'description: Review code carefully.',
+    '---',
+    'Check the error path before approving.',
+  ].join('\n'), 'utf8')
 
-  const input = await buildClaudeCodeTurnInput(request)
+  try {
+    const request = startRequest({ conversationId: 'conv-file-mentions', text: 'Inspect this.' })
+    request.request.mentionContexts = [
+      { kind: 'file', path: '/workspace/src/send.ts', label: 'send.ts' },
+      { kind: 'browser-tab', path: 'browser-tab', label: 'Docs' },
+      { kind: 'skill', path: skillPath, label: 'review' },
+    ]
 
-  assert.match(input.text, /Referenced files:/)
-  assert.match(input.text, /- \/workspace\/src\/send\.ts \(send\.ts\)/)
-  assert.doesNotMatch(input.text, /browser-tab/)
-  assert.doesNotMatch(input.text, /SKILL\.md/)
+    const input = await buildClaudeCodeTurnInput(request)
+
+    assert.match(input.text, /Referenced files:/)
+    assert.match(input.text, /- \/workspace\/src\/send\.ts \(send\.ts\)/)
+    assert.match(input.text, /\[Selected Skill Context\]/)
+    assert.match(input.text, /## \/review/)
+    assert.match(input.text, /Check the error path before approving\./)
+    assert.match(input.text, new RegExp(skillPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    assert.doesNotMatch(input.text, /browser-tab/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('turn ends on result but the session and client survive', async () => {
@@ -599,6 +617,55 @@ test('cwd change restarts the session with a fresh client', async () => {
   assert.ok(notice, 'restart emits a system notice')
   assert.equal(notice.payload?.message, 'Restarted the Claude Code session for a new working directory.')
   assert.equal(notice.payload?.display, 'status')
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('Radius product skill plugin changes restart the session and reach the SDK', async () => {
+  const { manager, clients, clientOptions } = managerWithFakes()
+
+  const first = recordingSink()
+  const request = startRequest({ conversationId: 'conv-skill-restart' })
+  const firstTurn = manager.startTurn({
+    ...turnOpts(request, first.sink),
+    radiusProductSkillPluginPaths: ['/opt/radius/skills/radius-introduction'],
+  })
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  const second = recordingSink()
+  const secondRequest = startRequest({ conversationId: 'conv-skill-restart', text: 'continue' })
+  const secondTurn = manager.startTurn({
+    ...turnOpts(secondRequest, second.sink),
+    radiusProductSkillPluginPaths: [
+      '/opt/radius/skills/radius-introduction',
+      '/opt/radius/skills/radius-cli',
+    ],
+  })
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.equal(clients[0].closed, true)
+  const sdkOptions = clientOptions[1].sdkOptions as {
+    plugins?: Array<{ type: string; path: string; skipMcpDiscovery?: boolean }>
+    skills?: string
+  }
+  assert.deepEqual(sdkOptions.plugins, [
+    {
+      type: 'local',
+      path: '/opt/radius/skills/radius-introduction',
+      skipMcpDiscovery: true,
+    },
+    {
+      type: 'local',
+      path: '/opt/radius/skills/radius-cli',
+      skipMcpDiscovery: true,
+    },
+  ])
+  assert.equal(sdkOptions.skills, 'all')
+  const notice = second.events.find((event) => event.kind === 'system.notice')
+  assert.equal(notice?.payload?.message, 'Restarted the Claude Code session for updated skills.')
 
   clients[1].push({ type: 'result', subtype: 'success', is_error: false })
   await secondTurn

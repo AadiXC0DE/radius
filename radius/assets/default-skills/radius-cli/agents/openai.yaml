@@ -1,0 +1,4 @@
+interface:
+  display_name: "Radius CLI"
+  short_description: "Operate Radius tabs, groups, windows, and events"
+  default_prompt: "Use the Radius CLI to complete this workspace task."

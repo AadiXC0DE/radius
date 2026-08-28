@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 
 import type {
   AgentQuestion,
@@ -91,6 +91,7 @@ interface RunOptions {
   sink: CodexBridgeChatSink
   browserHarnessControlLease?: RadiusAgentHostBrowserHarnessControlLease
   browserHarnessRpc?: RadiusAgentHostBrowserHarnessRpcConfig
+  radiusProductSkillPaths?: string[]
 }
 
 interface ActiveCodexRun {
@@ -124,6 +125,10 @@ const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
 const CODEX_THREAD_TITLE_READ_TIMEOUT_MS = 1_000
 
 const activeRuns = new Map<string, ActiveCodexRun>()
+
+export function codexSkillExtraRoots(skillPaths: readonly string[] = []): string[] {
+  return [...new Set(skillPaths.map((skillPath) => resolve(dirname(skillPath))))]
+}
 
 function logCodexTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
   debugHarnessRuntime(`codex:title:${stage}`, {
@@ -364,12 +369,14 @@ function appendMentionContextInputs(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
   fileReferences: string[],
+  extraWorkspaceRoots: string[],
   mentionContexts: readonly MentionContextDescriptor[] | undefined,
 ): void {
   for (const mention of mentionContexts ?? []) {
     const path = typeof mention.path === 'string' && mention.path.trim() ? mention.path.trim() : null
     const kind = mention.kind ?? 'file'
     if (kind === 'skill') {
+      if (path) addWorkspaceRoot(extraWorkspaceRoots, path)
       addMentionInput(input, seen, 'skill', mentionName(mention.label, path ?? mention.label ?? 'skill'), path)
       continue
     }
@@ -441,8 +448,18 @@ export async function buildCodexTurnInput(args: {
   const input = userInputFromTextAndImages(extractCurrentUserText(args.request))
   const seenMentions = new Set<string>()
   const fileReferences: string[] = []
-  appendMentionContextInputs(input, seenMentions, fileReferences, args.request.request.mentionContexts)
-  const extraWorkspaceRoots = await appendAttachmentInputs(input, seenMentions, fileReferences, args.request)
+  const extraWorkspaceRoots: string[] = []
+  appendMentionContextInputs(
+    input,
+    seenMentions,
+    fileReferences,
+    extraWorkspaceRoots,
+    args.request.request.mentionContexts,
+  )
+  const attachmentRoots = await appendAttachmentInputs(input, seenMentions, fileReferences, args.request)
+  for (const root of attachmentRoots) {
+    if (!extraWorkspaceRoots.includes(root)) extraWorkspaceRoots.push(root)
+  }
   if (fileReferences.length > 0) {
     const referenceInput = {
       type: 'text',
@@ -932,6 +949,10 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     registerCodexBridgeNativeConfigHandlers(client, nativeConfig)
 
     await client.initialize()
+    const skillExtraRoots = codexSkillExtraRoots(opts.radiusProductSkillPaths)
+    if (skillExtraRoots.length > 0) {
+      await client.request('skills/extraRoots/set', { extraRoots: skillExtraRoots })
+    }
     const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig)
     if (!prepared.ok) {
       warnHarnessRuntime('codex:turn-start-failed', {

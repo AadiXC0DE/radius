@@ -141,6 +141,7 @@ export function createCursorAgentModelCatalog(
             images: true,
             attachments: true,
             pdfs: true,
+            skills: true,
           },
           permissions: CURSOR_AGENT_PERMISSION_CAPABILITIES,
           models: curateCursorAgentModelOptions(
@@ -165,6 +166,7 @@ export function createCursorAgentModelCatalog(
       images: true,
       attachments: true,
       pdfs: true,
+      skills: true,
     },
     permissions: CURSOR_AGENT_PERMISSION_CAPABILITIES,
     models: CURSOR_AGENT_FALLBACK_MODELS,

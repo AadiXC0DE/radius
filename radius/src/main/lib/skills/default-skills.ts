@@ -6,14 +6,25 @@ import { fileURLToPath } from 'node:url'
 
 const SEEDED_RADIUS_SKILL_IDS = ['radius-browser-harness', 'captcha-solver'] as const
 const BROWSER_HARNESS_SITE_SKILL_IDS = ['github', 'figma', 'linear'] as const
+export const BUNDLED_RADIUS_PRODUCT_SKILL_IDS = [
+  'radius-introduction',
+  'radius-cli',
+  'radius-project-settings',
+] as const
 const DEFAULT_RADIUS_SKILL_IDS = [
   ...SEEDED_RADIUS_SKILL_IDS,
   ...BROWSER_HARNESS_SITE_SKILL_IDS,
+  ...BUNDLED_RADIUS_PRODUCT_SKILL_IDS,
 ] as const
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
 
 export function isBrowserHarnessSiteSkillId(skillId: string): boolean {
   return (BROWSER_HARNESS_SITE_SKILL_IDS as readonly string[]).includes(skillId)
+}
+
+export function isBundledFallbackSkillId(skillId: string): boolean {
+  return isBrowserHarnessSiteSkillId(skillId)
+    || (BUNDLED_RADIUS_PRODUCT_SKILL_IDS as readonly string[]).includes(skillId)
 }
 
 function uniquePaths(paths: string[]): string[] {
@@ -81,7 +92,7 @@ export async function seedBundledDefaultSkills(radiusSkillsDir: string): Promise
     const sourceSkillDir = dirname(sourceSkillPath)
     const skillId = sourceSkillDir.split(/[\\/]/).pop()
     if (!skillId) continue
-    if (isBrowserHarnessSiteSkillId(skillId)) continue
+    if (!(SEEDED_RADIUS_SKILL_IDS as readonly string[]).includes(skillId)) continue
 
     const destinationSkillDir = join(radiusSkillsDir, skillId)
     const destinationSkillPath = join(destinationSkillDir, 'SKILL.md')

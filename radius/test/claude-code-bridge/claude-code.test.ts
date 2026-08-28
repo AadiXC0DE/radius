@@ -189,6 +189,32 @@ test('runtime configuration grants extra workspace roots as additional directori
   assert.deepEqual(options.additionalDirectories, ['/tmp/project', '/tmp/radius-chat-attachment-root'])
 })
 
+test('runtime configuration loads Radius product skills through native Claude plugins', () => {
+  const options = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({ model: 'claude-code/opus-4-8', intelligenceLevel: 'high', speed: 'standard' }),
+    cwd: '/tmp/project',
+    skillPluginPaths: [
+      '/opt/radius/skills/radius-introduction',
+      '/opt/radius/skills/radius-cli',
+      '/opt/radius/skills/radius-introduction',
+    ],
+  }).options
+
+  assert.deepEqual(options.plugins, [
+    {
+      type: 'local',
+      path: '/opt/radius/skills/radius-introduction',
+      skipMcpDiscovery: true,
+    },
+    {
+      type: 'local',
+      path: '/opt/radius/skills/radius-cli',
+      skipMcpDiscovery: true,
+    },
+  ])
+  assert.equal(options.skills, 'all')
+})
+
 test('runtime configuration explicitly enables the SDK bypass capability only when requested', () => {
   const bypass = createClaudeCodeRuntimeConfiguration({
     request: startRequestForRuntime({

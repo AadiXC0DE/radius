@@ -1,0 +1,4 @@
+interface:
+  display_name: "Radius Introduction"
+  short_description: "Learn Radius and run a safe CLI workspace demo"
+  default_prompt: "Explain Radius and demonstrate the Radius CLI in this chat."

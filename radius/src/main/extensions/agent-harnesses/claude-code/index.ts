@@ -84,9 +84,13 @@ export function createClaudeCodeRuntimeConfiguration(args: {
   request: BrowserShellChatStartRequest
   cwd: string
   extraWorkspaceRoots?: readonly string[]
+  skillPluginPaths?: readonly string[]
 }): ClaudeCodeRuntimeConfiguration {
   const { request, cwd } = args
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd, args.extraWorkspaceRoots)
+  const skillPluginPaths = [...new Set(
+    (args.skillPluginPaths ?? []).map((value) => value.trim()).filter(Boolean),
+  )]
   const runtimeModel = request.context.runtime.model
   const nativeConfigurationDefaults = claudeCodeUsesNativeConfigurationDefaults(runtimeModel)
   // Clamp before deriving effort: models with supportsThinkingOff=false (Fable 5)
@@ -103,6 +107,16 @@ export function createClaudeCodeRuntimeConfiguration(args: {
     cwd,
     additionalDirectories: workspaceRoots,
     settingSources: ['user', 'project', 'local'],
+    ...(skillPluginPaths.length > 0
+      ? {
+          plugins: skillPluginPaths.map((path) => ({
+            type: 'local' as const,
+            path,
+            skipMcpDiscovery: true,
+          })),
+          skills: 'all' as const,
+        }
+      : {}),
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',

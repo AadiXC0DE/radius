@@ -52,6 +52,7 @@ import {
 } from '../../src/main/lib/agent-runtime/permission-router.ts'
 import {
   buildCodexTurnInput,
+  codexSkillExtraRoots,
   handleCodexUserInputRequest,
   runCodexBridgeChat,
   steerCodexBridgeRun,
@@ -78,6 +79,18 @@ function unwrapModuleNamespace<T extends object>(module: T): T {
 
 const { canonicalEventGrammarErrors, validateCanonicalEventStream } =
   unwrapModuleNamespace(canonicalEventGrammarModule) as CanonicalEventGrammarModule
+
+test('Codex product skill paths collapse into native extra skill roots', () => {
+  assert.deepEqual(codexSkillExtraRoots([
+    '/opt/radius/assets/default-skills/radius-introduction/SKILL.md',
+    '/opt/radius/assets/default-skills/radius-cli/SKILL.md',
+    '/Users/test/.codex/skills/radius-project-settings/SKILL.md',
+  ]), [
+    '/opt/radius/assets/default-skills/radius-introduction',
+    '/opt/radius/assets/default-skills/radius-cli',
+    '/Users/test/.codex/skills/radius-project-settings',
+  ])
+})
 
 const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
   new URL('../../src/main/extensions/agent-harnesses/codex/manifest.yaml', import.meta.url),
@@ -1258,6 +1271,7 @@ test('codex bridge runner emits canonical Radius events without the legacy Codex
   assert.doesNotMatch(runnerSource, /CodexAgentAdapter/)
   assert.doesNotMatch(runnerSource, /sink\.emitEvent/)
   assert.match(runnerSource, /CodexCanonicalEventNormalizer/)
+  assert.match(runnerSource, /skills\/extraRoots\/set/)
   assert.match(runnerSource, /emitCanonicalEvents\(sink, normalizer\.normalize\(message\), modelId\)/)
 })
 
@@ -1721,6 +1735,7 @@ test('codex turn input encodes file mentions as readable text, not app-server me
       text_elements: [],
     },
   ])
+  assert.deepEqual(prepared.extraWorkspaceRoots, ['/skills/review'])
   assert.equal(prepared.input.some((item) => item.type === 'mention'), false)
 })
 
@@ -2054,6 +2069,11 @@ test('codex bridge ignores legacy Radius network settings and enables network ac
         process.stdout.write(JSON.stringify({ id: message.id, error: { code: -32000, message: 'Radius must not log Codex in' } }) + '\\n')
         return
       }
+      if (message.method === 'skills/extraRoots/set') {
+        capture('skills/extraRoots/set', message.params)
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
+        return
+      }
       if (message.method === 'thread/start') {
         capture('thread/start', message.params)
         process.stdout.write(JSON.stringify({ id: message.id, result: { thread: { id: 'thread-turn-config' }, model: message.params.model } }) + '\\n')
@@ -2134,6 +2154,10 @@ test('codex bridge ignores legacy Radius network settings and enables network ac
           ],
         },
       },
+      radiusProductSkillPaths: [
+        join(dir, 'skills', 'radius-introduction', 'SKILL.md'),
+        join(dir, 'skills', 'radius-cli', 'SKILL.md'),
+      ],
       sink: {
         emitCanonicalEvents: (events) => canonicalEvents.push(...events),
         authFallback: (message) => endPayloads.push({ authFallback: message }),
@@ -2158,9 +2182,16 @@ test('codex bridge ignores legacy Radius network settings and enables network ac
       .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> })
     const threadStart = captured.find((entry) => entry.method === 'thread/start')?.params
     const turnStart = captured.find((entry) => entry.method === 'turn/start')?.params
+    const skillsExtraRoots = captured.find((entry) => entry.method === 'skills/extraRoots/set')?.params
     const envCapture = captured.find((entry) => entry.method === 'env')?.params
     assert.ok(threadStart)
     assert.ok(turnStart)
+    assert.deepEqual(skillsExtraRoots, {
+      extraRoots: [
+        join(dir, 'skills', 'radius-introduction'),
+        join(dir, 'skills', 'radius-cli'),
+      ],
+    })
     assert.deepEqual(captured.filter((entry) => entry.method === 'account/login/start'), [])
     assert.deepEqual(envCapture, {
       CODEX_HOME: join(dir, 'global-codex-home'),

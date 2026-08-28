@@ -48,6 +48,7 @@ import {
   classifyChatAttachmentKind,
   isImageAttachmentKind,
 } from '@shared/chat/attachment-kinds'
+import { buildSelectedSkillPrompt } from '@main/lib/skills/selected-skill-context.ts'
 import { getCursorAgentThreadStore } from './thread-map.ts'
 import { cursorCustomToolsFromDefinitions } from './dynamic-tools.ts'
 import { CursorCanonicalEventNormalizer } from './cursor-canonical-events.ts'
@@ -197,7 +198,6 @@ function appendMentionContextLines(
     const path = typeof mention.path === 'string' && mention.path.trim() ? mention.path.trim() : null
     const kind = mention.kind ?? 'file'
     if (kind === 'skill') {
-      appendMentionLine(parts, seen, 'skill', mentionName(mention.label, path ?? mention.label ?? 'skill'), path)
       continue
     }
     if (kind === 'file') {
@@ -265,6 +265,8 @@ export async function buildCursorUserMessage(
   const textParts = [extractCurrentUserText(request)].filter((part) => part.trim())
   const images: SDKImage[] = []
   const seenMentions = new Set<string>()
+  const selectedSkillPrompt = await buildSelectedSkillPrompt(request.request.mentionContexts)
+  if (selectedSkillPrompt) textParts.push(selectedSkillPrompt)
   appendMentionContextLines(textParts, seenMentions, request.request.mentionContexts)
   await appendAttachmentInput({ textParts, images, seenMentions, request })
   const text = textParts.join('\n\n').trim()
