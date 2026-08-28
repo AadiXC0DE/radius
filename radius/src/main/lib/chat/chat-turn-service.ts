@@ -71,6 +71,7 @@ import {
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   createBrowserHarnessControlLease,
+  reactivateBrowserHarnessControlLease,
   refreshBrowserHarnessControlLease,
   releaseBrowserHarnessControlLease,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
@@ -2178,6 +2179,9 @@ export class ChatTurnService {
       // The turn already ended; the subscriber backfills from the journal via
       // resumeTurn and reads the end payload there. Nothing live to attach to.
       return { ok: true, active: false }
+    }
+    if (request.conversationId === active.conversationId) {
+      reactivateBrowserHarnessControlLease(active.controlLease)
     }
     active.subscribers.set(webContents, (active.subscribers.get(webContents) ?? 0) + 1)
     logChatSendDebug('chat-turn-service:subscribe-turn', {
