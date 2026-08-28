@@ -127,6 +127,7 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(contractsSource, /type: 'queue-remove'; chatId: string; queuedMessageId: string/)
   assert.match(contractsSource, /type: 'queue-clear'; chatId: string/)
   assert.match(contractsSource, /queuedMessages\?: ChatPageQueuedMessageSnapshot\[\]/)
+  assert.match(contractsSource, /imageAttachments: ChatAttachment\[\]/)
   assert.match(contractsSource, /quoteAttachments: BrowserShellChatQuoteAttachment\[\]/)
   assert.match(contractsSource, /type: 'queue'[\s\S]*?quoteAttachments\?: BrowserShellChatQuoteAttachment\[\]/)
   assert.match(handlingSource, /queue: true,\s*\n\s*'queue-steer': true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
@@ -145,6 +146,11 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(bridgeSource, /enqueuePageChatMessage\(session\.context, \{/)
   assert.match(bridgeSource, /const quoteAttachments = toQuoteAttachments\(message\.quoteAttachments\)/)
   assert.match(bridgeSource, /quoteAttachments: command\.quoteAttachments/)
+  assert.match(bridgeSource, /imageAttachments: queuedEditImageAttachments\(entry\)/)
+  assert.match(
+    bridgeSource,
+    /function queuedEditImageAttachments\(entry: QueuedConversationMessage\): ChatAttachment\[\][\s\S]*?stripTransientAttachmentData\(attachments\)/,
+  )
   assert.match(bridgeSource, /quoteAttachments: entry\.quoteAttachments/)
   assert.match(storeSource, /export function enqueuePageChatMessage/)
   assert.match(storeSource, /origin: 'page'/)
@@ -161,6 +167,11 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(pageSource, /type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id/)
   assert.match(pageSource, /type: 'queue-clear', chatId: resolvedChatId/)
   assert.match(pageSource, /if \(hostOwnsQueue\) return/)
+  const hostOwnedQueueSource = pageSource.slice(
+    pageSource.indexOf('if (hostOwnsQueue) {'),
+    pageSource.indexOf('    return {\n      messages: queuedMessages.map'),
+  )
+  assert.match(hostOwnedQueueSource, /attachments\.restoreAttachments\(queued\.imageAttachments\)/)
   assert.match(pageSource, /quoteAttachments: queued\.quoteAttachments/)
   assert.match(pageSource, /setQuoteAttachments\(\(current\) => \[\.\.\.current, \.\.\.queued\.quoteAttachments\]\)/)
   assert.match(bridgeSource, /nativeSteerImageAttachments\(queued\.prepared\.body\)/)

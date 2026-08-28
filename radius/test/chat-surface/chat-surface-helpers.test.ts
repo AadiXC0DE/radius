@@ -8,6 +8,7 @@ import { CURSOR_AGENT_PROVIDER_ID } from '../../src/shared/cursor/cursor-agent-r
 
 import {
   buildAttachmentNote,
+  buildChatInputPromptHistoryEntries,
   buildModelChangeEvents,
   buildPendingPermissionSurface,
   buildProviderConnectionStatus,
@@ -24,6 +25,19 @@ import {
   shouldOfferCompletedPlanReply,
   type UserMessageEntry,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
+
+test('buildChatInputPromptHistoryEntries keeps submitted text and rich HTML in transcript order', () => {
+  const entries: UserMessageEntry[] = [
+    { key: 'plain', messageIndex: 0, turnIndex: 0, text: 'plain prompt', contentAsHTML: false, imageAttachments: [] },
+    { key: 'rich', messageIndex: 1, turnIndex: 1, text: '<p>rich prompt</p>', htmlContent: '<p>rich prompt</p>', contentAsHTML: true, imageAttachments: [] },
+    { key: 'attachment-only', messageIndex: 2, turnIndex: 2, text: '<p></p>', htmlContent: '<p></p>', contentAsHTML: true, imageAttachments: [] },
+  ]
+
+  assert.deepEqual(buildChatInputPromptHistoryEntries(entries), [
+    { id: 'plain', text: 'plain prompt' },
+    { id: 'rich', text: '', html: '<p>rich prompt</p>' },
+  ])
+})
 
 test('buildUserMessageEntries skips non-user messages and keeps text from text parts', () => {
   const entries = buildUserMessageEntries([

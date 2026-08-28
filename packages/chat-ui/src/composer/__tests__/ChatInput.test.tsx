@@ -5,19 +5,98 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('@inspector/ui', async () => {
+  const ReactModule = await import('react')
+  const Icon = (props: React.HTMLAttributes<HTMLSpanElement>) => ReactModule.createElement('span', props)
+  return {
+    Button: ReactModule.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement>>(
+      (props, ref) => ReactModule.createElement('button', { ...props, ref }),
+    ),
+    Claude: Icon,
+    Cursor: Icon,
+    OpenAI: Icon,
+    Radius: Icon,
+    ZLM: Icon,
+    cn: (...values: unknown[]) => values.flat(Infinity).filter((value) => typeof value === 'string').join(' '),
+  }
+})
+
 vi.mock('../TipTapEditor', async () => {
   const ReactModule = await import('react')
   return {
-    TipTapEditor: ({ value, onChange, onKeyDown }: {
+    TipTapEditor: ({ value, htmlValue, onChange, onContentChange, onEditorReady, onKeyDown }: {
       value: string
+      htmlValue?: string
       onChange: (value: string) => void
+      onContentChange?: (content: { text: string; html: string }) => void
+      onEditorReady?: (editor: unknown) => void
       onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
-    }) => ReactModule.createElement('textarea', {
-      'aria-label': 'Chat input',
-      value,
-      onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => onChange(event.target.value),
-      onKeyDown,
-    }),
+    }) => {
+      const valueRef = ReactModule.useRef(value)
+      const htmlRef = ReactModule.useRef(htmlValue ?? '')
+      const textareaRef = ReactModule.useRef<HTMLTextAreaElement | null>(null)
+      const callbacksRef = ReactModule.useRef({ onChange, onContentChange })
+      valueRef.current = value
+      htmlRef.current = htmlValue ?? htmlRef.current
+      callbacksRef.current = { onChange, onContentChange }
+
+      const editor = ReactModule.useMemo(() => ({
+        state: {
+          selection: {
+            get empty() {
+              const textarea = textareaRef.current
+              return !textarea || textarea.selectionStart === textarea.selectionEnd
+            },
+          },
+        },
+        view: {
+          endOfTextblock: (direction: 'up' | 'down') => {
+            const textarea = textareaRef.current
+            const text = valueRef.current
+            const position = textarea?.selectionStart ?? text.length
+            return direction === 'up'
+              ? !text.slice(0, position).includes('\n')
+              : !text.slice(position).includes('\n')
+          },
+        },
+        getText: () => valueRef.current,
+        getHTML: () => htmlRef.current,
+        commands: {
+          setContent: (content: string, options?: { emitUpdate?: boolean }) => {
+            const element = document.createElement('div')
+            element.innerHTML = content
+            const nextText = element.textContent ?? ''
+            valueRef.current = nextText
+            htmlRef.current = content
+            if (options?.emitUpdate !== false) {
+              callbacksRef.current.onChange(nextText)
+              callbacksRef.current.onContentChange?.({ text: nextText, html: content })
+            }
+            return true
+          },
+          focus: () => true,
+        },
+        can: () => ({ undo: () => false, redo: () => false }),
+      }), [])
+
+      ReactModule.useEffect(() => {
+        onEditorReady?.(editor)
+      }, [editor, onEditorReady])
+
+      return ReactModule.createElement('textarea', {
+        ref: textareaRef,
+        'aria-label': 'Chat input',
+        value,
+        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+          const nextValue = event.target.value
+          valueRef.current = nextValue
+          htmlRef.current = nextValue
+          onChange(nextValue)
+          onContentChange?.({ text: nextValue, html: nextValue })
+        },
+        onKeyDown,
+      })
+    },
   }
 })
 
@@ -253,5 +332,279 @@ describe('ChatInput runtime controls', () => {
     })
 
     expect(onIntelligenceChange).toHaveBeenLastCalledWith('xhigh')
+  })
+
+  it('cycles through prompt history and restores the scratch draft', async () => {
+    function Harness() {
+      const [value, setValue] = React.useState('unfinished draft')
+      return (
+        <ChatInput
+          value={value}
+          onChange={setValue}
+          promptHistory={{
+            scopeKey: 'conversation-1',
+            entries: [
+              { id: 'first', text: 'first prompt' },
+              { id: 'second', text: 'second prompt' },
+            ],
+          }}
+        />
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat input"]')
+
+    const press = async (key: string) => {
+      await act(async () => {
+        input?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    }
+
+    await press('ArrowUp')
+    expect(input?.value).toBe('second prompt')
+    await press('ArrowUp')
+    expect(input?.value).toBe('first prompt')
+    await press('ArrowDown')
+    expect(input?.value).toBe('second prompt')
+    await press('ArrowDown')
+    expect(input?.value).toBe('unfinished draft')
+  })
+
+  it('edits the newest queued message before navigating prompt history', async () => {
+    const onEdit = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value=""
+          onChange={() => {}}
+          queue={{
+            messages: [
+              { id: 'queued-first', text: 'first' },
+              { id: 'queued-last', text: 'last' },
+            ],
+            onEdit,
+          }}
+          promptHistory={{
+            scopeKey: 'conversation-1',
+            entries: [{ id: 'history', text: 'sent prompt' }],
+          }}
+        />,
+      )
+    })
+
+    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat input"]')
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    expect(onEdit).toHaveBeenCalledWith('queued-last')
+  })
+
+  it('recalls only one queued message until that edited draft is submitted', async () => {
+    const editedIds: string[] = []
+
+    function Harness() {
+      const [value, setValue] = React.useState('')
+      const [messages, setMessages] = React.useState([
+        { id: 'queued-first', text: 'hey' },
+        { id: 'queued-last', text: 'what is this' },
+      ])
+      return (
+        <ChatInput
+          value={value}
+          onChange={setValue}
+          queue={{
+            messages,
+            onEdit: (id) => {
+              editedIds.push(id)
+              const message = messages.find((candidate) => candidate.id === id)
+              if (message) {
+                setValue((current) => [message.text, current].filter(Boolean).join('\n'))
+              }
+              setMessages((current) => current.filter((message) => message.id !== id))
+            },
+          }}
+        />
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat input"]')
+
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+
+    expect(editedIds).toEqual(['queued-last'])
+    expect(input?.value).toBe('what is this')
+  })
+
+  it('leaves multiline interior arrow keys to native caret movement', async () => {
+    const onEdit = vi.fn()
+
+    function Harness() {
+      const [value, setValue] = React.useState('first line\nsecond line\nthird line')
+      return (
+        <ChatInput
+          value={value}
+          onChange={setValue}
+          queue={{
+            messages: [{ id: 'queued-last', text: 'queued prompt' }],
+            onEdit,
+          }}
+          promptHistory={{
+            scopeKey: 'conversation-1',
+            entries: [{ id: 'history', text: 'history prompt' }],
+          }}
+        />
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat input"]')
+    input?.setSelectionRange(14, 14)
+
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+
+    expect(onEdit).not.toHaveBeenCalled()
+    expect(input?.value).toBe('first line\nsecond line\nthird line')
+
+    input?.setSelectionRange(3, 3)
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    expect(onEdit).toHaveBeenCalledWith('queued-last')
+  })
+
+  it('only enables the edit action for the newest queued message', async () => {
+    const onEdit = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value=""
+          onChange={() => {}}
+          queue={{
+            messages: [
+              { id: 'queued-first', text: 'first' },
+              { id: 'queued-last', text: 'last' },
+            ],
+            onEdit,
+          }}
+        />,
+      )
+    })
+
+    const rows = container.querySelectorAll<HTMLElement>('[data-chat-queued-message]')
+    await act(async () => {
+      rows[0]?.querySelector<HTMLButtonElement>('button[aria-label="Queued message actions"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelector<HTMLButtonElement>('[data-chat-queued-message-edit]')?.disabled).toBe(true)
+
+    await act(async () => {
+      rows[1]?.querySelector<HTMLButtonElement>('button[aria-label="Queued message actions"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    const editButton = container.querySelector<HTMLButtonElement>('[data-chat-queued-message-edit]')
+    expect(editButton?.disabled).toBe(false)
+    await act(async () => {
+      editButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    expect(onEdit).toHaveBeenCalledWith('queued-last')
+
+    await act(async () => {
+      rows[1]?.querySelector<HTMLButtonElement>('button[aria-label="Queued message actions"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelector<HTMLButtonElement>('[data-chat-queued-message-edit]')?.disabled).toBe(true)
+  })
+
+  it('resets history navigation after the user edits a recalled prompt', async () => {
+    function Harness() {
+      const [value, setValue] = React.useState('')
+      return (
+        <ChatInput
+          value={value}
+          onChange={setValue}
+          promptHistory={{
+            scopeKey: 'conversation-1',
+            entries: [
+              { id: 'first', text: 'first prompt' },
+              { id: 'second', text: 'second prompt' },
+            ],
+          }}
+        />
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat input"]')
+
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    expect(input?.value).toBe('second prompt')
+
+    await act(async () => {
+      if (!input) return
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(input, 'edited prompt')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(input?.value).toBe('edited prompt')
+
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+    expect(input?.value).toBe('second prompt')
   })
 })

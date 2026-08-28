@@ -7,7 +7,7 @@
 
 import type * as React from 'react'
 
-import type { PageReferenceLike } from '@inspector/chat-ui'
+import type { ChatInputPromptHistoryEntry, PageReferenceLike } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage, ChatQuoteAttachment } from '@inspector/contracts'
 import type {
   AgentEventItem,
@@ -51,6 +51,21 @@ export interface UserMessageEntry {
 export interface UserMessageEntryRecord {
   message: ChatMessage
   entry: UserMessageEntry
+}
+
+export function buildChatInputPromptHistoryEntries(
+  entries: readonly UserMessageEntry[],
+): ChatInputPromptHistoryEntry[] {
+  return entries.flatMap((entry): ChatInputPromptHistoryEntry[] => {
+    const html = entry.htmlContent?.trim()
+    const text = entry.contentAsHTML ? '' : entry.text.trim()
+    if ((!html || html === '<p></p>') && !text) return []
+    return [{
+      id: entry.key,
+      text,
+      ...(html && html !== '<p></p>' ? { html } : {}),
+    }]
+  })
 }
 
 export interface ModelChangeEvent {
