@@ -120,19 +120,23 @@ export function useChatTabDisplayMetadata(runtime: Pick<
 
   React.useEffect(() => {
     const previousActiveTabId = previousActiveTabIdRef.current
-    if (previousActiveTabId === activeTabId) return
-
-    previousActiveTabIdRef.current = activeTabId
-    if (!hasSeenActiveTabRef.current) {
-      hasSeenActiveTabRef.current = activeTabId !== null
-      return
-    }
-    if (activeTabId !== null) {
-      hasSeenActiveTabRef.current = true
-    }
-
     const tabIdsToAcknowledge = new Set<number>()
-    if (previousActiveTabId !== null) tabIdsToAcknowledge.add(previousActiveTabId)
+    if (previousActiveTabId !== activeTabId) {
+      previousActiveTabIdRef.current = activeTabId
+      if (!hasSeenActiveTabRef.current) {
+        hasSeenActiveTabRef.current = activeTabId !== null
+        return
+      }
+      if (activeTabId !== null) {
+        hasSeenActiveTabRef.current = true
+      }
+
+      if (previousActiveTabId !== null) tabIdsToAcknowledge.add(previousActiveTabId)
+    }
+
+    // Completion can publish `done` after this tab was already active. Clear
+    // that external-store state after render rather than updating it while
+    // deriving tab metadata above.
     if (activeTabId !== null) tabIdsToAcknowledge.add(activeTabId)
 
     for (const tabId of tabIdsToAcknowledge) {
@@ -140,19 +144,6 @@ export function useChatTabDisplayMetadata(runtime: Pick<
       if (chatId && conversationFaviconStatusById[chatId] === 'done') {
         setConversationFaviconStatus(chatId, null)
       }
-    }
-  }, [
-    activeTabId,
-    conversationFaviconStatusById,
-    setConversationFaviconStatus,
-    tabs,
-  ])
-
-  React.useEffect(() => {
-    if (activeTabId === null) return
-    const activeChatId = parseChatPageUrl(tabs.find((tab) => tab.tabId === activeTabId)?.url)
-    if (activeChatId && conversationFaviconStatusById[activeChatId] === 'done') {
-      setConversationFaviconStatus(activeChatId, null)
     }
   }, [
     activeTabId,
