@@ -18,6 +18,7 @@ import {
   listRadiusWorktrees,
   reconcileInterruptedRadiusWorktreeDeletions,
   startDeletingRadiusWorktree,
+  waitForActiveWorktreeDeletions,
 } from '../../src/main/features/worktrees/worktree-service.ts'
 
 const GIT_ENV = {
@@ -145,6 +146,37 @@ test('deletion waits for every activity owner before removing the worktree', asy
     assert.equal(completed?.success, true)
     assert.equal(existsSync(worktreePath), false)
     assert.equal(blockedWorkspaceActivity(worktreePath), null)
+  })
+})
+
+test('app shutdown can join an accepted worktree deletion', async () => {
+  await withWorkspace(async (workspaceId, worktreePath) => {
+    let releaseTerminal: (() => void) | null = null
+    const terminalStopped = new Promise<void>((resolve) => {
+      releaseTerminal = resolve
+    })
+    setWorkspaceActivityOwners(owners({
+      terminal: {
+        hasActiveProject: () => true,
+        stopProject: async () => {
+          await terminalStopped
+          return { stoppedCount: 1, remainingCount: 0 }
+        },
+      },
+    }))
+
+    const deletion = startDeletingRadiusWorktree({ workspaceId })
+    let joined = false
+    const join = waitForActiveWorktreeDeletions().then(() => {
+      joined = true
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(joined, false)
+
+    releaseTerminal?.()
+    await join
+    assert.equal((await deletion.completion)?.success, true)
+    assert.equal(existsSync(worktreePath), false)
   })
 })
 

@@ -792,6 +792,7 @@ import { setWorkspaceActivityOwners } from '@main/features/worktrees/workspace-a
 import {
   reconcileInterruptedRadiusWorktreeDeletions,
   setWorktreeMetadataChangeListener,
+  waitForActiveWorktreeDeletions,
 } from '@main/features/worktrees/worktree-service'
 import { registerProjectSettingsHandlers } from '@main/features/project-settings/project-settings-ipc'
 import { shutdownProjectSettingsWatchers } from '@main/features/project-settings/project-settings-service'
@@ -6628,6 +6629,7 @@ async function runAppQuitCleanup(): Promise<void> {
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
     browserShellWorktreeSetupService.stopAll(),
+    waitForActiveWorktreeDeletions(),
     shutdownSettingsRouter(),
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.

@@ -1613,6 +1613,10 @@ export async function deleteRadiusWorktree(
   return deletion.completion ?? deletion.response
 }
 
+export async function waitForActiveWorktreeDeletions(): Promise<void> {
+  await Promise.allSettled([...activeWorktreeDeletions.values()])
+}
+
 export async function recoverRadiusWorktreeAfterFailedDeletion(
   request: BrowserShellDeleteWorktreeRequest,
 ): Promise<boolean> {

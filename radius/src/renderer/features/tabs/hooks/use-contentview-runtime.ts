@@ -10418,7 +10418,13 @@ export function useContentViewRuntime(options: {
 
   const deleteTabGroup = React.useCallback(async (
     groupId: string,
-    options: { recordRecentlyClosed?: boolean; waitForBeforeUnload?: boolean } = {},
+    options: {
+      deferredSnapshotDelayMs?: number
+      presentImmediately?: boolean
+      recordRecentlyClosed?: boolean
+      snapshotMode?: 'full' | 'deferred'
+      waitForBeforeUnload?: boolean
+    } = {},
   ) => {
     const group = tabGroupsRef.current.find((candidate) => candidate.id === groupId)
     if (!group) {
@@ -10442,6 +10448,17 @@ export function useContentViewRuntime(options: {
       activeTabIdRef.current,
       closingTabIds,
     )
+
+    if (options.presentImmediately) {
+      // Worktree deletion has already been accepted by main. Hide the group
+      // synchronously so native WebContents destruction and snapshot work stay
+      // off the user's perceived deletion path.
+      presentAcceptedSidebarTabClose({
+        activeTabId: nextActiveTabId,
+        closedTabIds: handlesToClose.map((handle) => handle.id),
+        removedGroupIds: [group.id],
+      })
+    }
 
     const recentlyClosedGroupRequest: BrowserShellRecentlyClosedTabGroupRecordRequest | null =
       offTheRecord || options.recordRecentlyClosed === false
@@ -10471,6 +10488,12 @@ export function useContentViewRuntime(options: {
         nextActiveTab: nextActiveTabId ?? undefined,
         ...(options.waitForBeforeUnload !== undefined
           ? { waitForBeforeUnload: options.waitForBeforeUnload }
+          : {}),
+        ...(options.snapshotMode !== undefined
+          ? { snapshotMode: options.snapshotMode }
+          : {}),
+        ...(options.deferredSnapshotDelayMs !== undefined
+          ? { deferredSnapshotDelayMs: options.deferredSnapshotDelayMs }
           : {}),
         cause: { source: 'radius', label: 'runtime.delete-tab-group.close-tabs' },
       })
