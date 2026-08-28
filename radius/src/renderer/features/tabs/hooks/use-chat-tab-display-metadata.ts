@@ -15,8 +15,10 @@ import {
   deriveTerminalTabDisplayMetadataForTab,
 } from '@renderer/features/tabs/lib/terminal-tab-display-title'
 import { useTerminalTabDisplaySnapshot } from '@renderer/features/terminal/terminal-tab-display-store'
+import { useTerminalTabCommandRunningSnapshot } from '@renderer/features/terminal/terminal-tab-command-store'
 import { deriveProjectSettingsTabDisplayMetadata } from '@renderer/features/tabs/lib/project-settings-tab-display-metadata'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import { tabDiscardProtectionReason } from '@renderer/features/tabs/lib/chat-tab-discard-protection'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import { useAppearance } from '@renderer/shared/hooks/use-appearance'
 import { useProjectGitDiffTabStatsSnapshot } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
@@ -24,7 +26,10 @@ import type { useContentViewRuntime } from './use-contentview-runtime'
 
 type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
 
-export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'browser' | 'setTabDisplayMetadata'>) {
+export function useChatTabDisplayMetadata(runtime: Pick<
+  ContentViewRuntime,
+  'browser' | 'setTabAutoDiscardable' | 'setTabDisplayMetadata'
+>) {
   const {
     conversationsByScopeId,
     conversationFaviconStatusById,
@@ -34,9 +39,10 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   } = useChatHostState()
   const { setConversationFaviconStatus } = useChatHostActions()
   const diffStatsByTabId = useProjectGitDiffTabStatsSnapshot()
+  const terminalCommandRunningByTabId = useTerminalTabCommandRunningSnapshot()
   const terminalDisplayByTabId = useTerminalTabDisplaySnapshot()
   const { tabs } = runtime.browser
-  const { setTabDisplayMetadata } = runtime
+  const { setTabAutoDiscardable, setTabDisplayMetadata } = runtime
   const currentProfile = useCurrentProfile()
   const { effectiveTheme } = useAppearance()
   const faviconBadgeColor = React.useMemo(
@@ -49,9 +55,20 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   )
   const previousActiveTabIdRef = React.useRef<number | null>(activeTabId)
   const hasSeenActiveTabRef = React.useRef(activeTabId !== null)
-
   React.useEffect(() => {
     for (const tab of tabs) {
+      const chatId = parseChatPageUrl(tab.url)
+      const protectionReason = tabDiscardProtectionReason({
+        active: tab.tabId === activeTabId,
+        chatFaviconStatus: chatId ? conversationFaviconStatusById[chatId] : null,
+        pinned: tab.pinned,
+        terminalCommandRunning: terminalCommandRunningByTabId.get(tab.tabId) === true,
+      })
+      const autoDiscardable = protectionReason === null
+      if (tab.autoDiscardable !== autoDiscardable) {
+        setTabAutoDiscardable(tab.tabId, autoDiscardable)
+      }
+
       const terminalDisplay = terminalDisplayByTabId.get(tab.tabId) ?? null
       const metadata =
         deriveTerminalTabDisplayMetadataForTab(tab, {
@@ -87,6 +104,7 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   }, [
     conversationFaviconStatusById,
     conversationHoverPreviewTextById,
+    activeTabId,
     conversationHistoryByScopeId,
     conversationsByScopeId,
     diffStatsByTabId,
@@ -94,7 +112,9 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
     faviconBadgeColor,
     projectsById,
     setTabDisplayMetadata,
+    setTabAutoDiscardable,
     tabs,
+    terminalCommandRunningByTabId,
     terminalDisplayByTabId,
   ])
 
@@ -120,6 +140,19 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
       if (chatId && conversationFaviconStatusById[chatId] === 'done') {
         setConversationFaviconStatus(chatId, null)
       }
+    }
+  }, [
+    activeTabId,
+    conversationFaviconStatusById,
+    setConversationFaviconStatus,
+    tabs,
+  ])
+
+  React.useEffect(() => {
+    if (activeTabId === null) return
+    const activeChatId = parseChatPageUrl(tabs.find((tab) => tab.tabId === activeTabId)?.url)
+    if (activeChatId && conversationFaviconStatusById[activeChatId] === 'done') {
+      setConversationFaviconStatus(activeChatId, null)
     }
   }, [
     activeTabId,

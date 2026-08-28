@@ -29,12 +29,22 @@ test('native tab-session adapter writes Electron schema v3', () => {
   const snapshot = internalSnapshot()
   assert.deepEqual(
     browserShellProfileTabSessionSnapshotForNativeRestore(snapshot),
-    { ...snapshot, version: 3 },
+    {
+      ...snapshot,
+      version: 3,
+      windows: snapshot.windows.map((window) => ({
+        ...window,
+        tabs: window.tabs.map((tab) => ({ ...tab, restoreDisposition: 'immediate' as const })),
+      })),
+    },
   )
 })
 
 test('native Electron schema v3 normalizes back to Radius schema v3', () => {
   const snapshot = internalSnapshot()
   const nativeSnapshot = browserShellProfileTabSessionSnapshotForNativeRestore(snapshot)
-  assert.deepEqual(normalizeBrowserShellProfileTabSessionSnapshot(nativeSnapshot), snapshot)
+  assert.deepEqual(
+    normalizeBrowserShellProfileTabSessionSnapshot(nativeSnapshot),
+    nativeSnapshot,
+  )
 })

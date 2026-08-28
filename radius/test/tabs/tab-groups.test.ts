@@ -267,6 +267,41 @@ test('native session restore preserves durable empty project records explicitly'
   assert.equal(nativeSnapshot.groups[0].emptyGroupOrderIndex, undefined)
 })
 
+test('session restore classifies only active and protected tabs for eager loading', () => {
+  const serialized = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://active.test' },
+      { tabId: 20, url: 'radius://chat/?id=chat%3Astreaming', autoDiscardable: false },
+      { tabId: 30, url: 'https://ordinary.test' },
+    ],
+    [],
+    10,
+  )
+
+  assert.deepEqual(
+    serialized.tabs.map((tab) => tab.restoreDisposition),
+    ['immediate', 'eager', 'on-demand'],
+  )
+
+  const legacy = normalizeBrowserShellTabSessionSnapshot({
+    version: 3,
+    tabs: [
+      { id: 'ordinary', url: 'https://ordinary.test' },
+      { id: 'protected', url: 'radius://chat/?id=chat%3Aunread', autoDiscardable: false },
+      { id: 'active', url: 'https://active.test' },
+    ],
+    groups: [],
+    activeTabId: 'active',
+  })
+  assert.ok(legacy)
+
+  const nativeSnapshot = browserShellTabSessionSnapshotForNativeRestore(legacy)
+  assert.deepEqual(
+    nativeSnapshot.tabs.map((tab) => tab.restoreDisposition),
+    ['on-demand', 'eager', 'immediate'],
+  )
+})
+
 test('adding the first tab to an empty unpinned project group honors its placeholder order', () => {
   const groups: TabGroup[] = [
     {
@@ -2164,6 +2199,46 @@ test('native session projection persists exact Chromium membership with Radius m
   })
 })
 
+test('native session projection persists split highlights through the singular native active tab', () => {
+  const layout = {
+    slots: [{
+      id: 'slot-split',
+      root: {
+        kind: 'split' as const,
+        id: 'split-main',
+        axis: 'horizontal' as const,
+        sizes: [0.4, 0.6],
+        children: [
+          { kind: 'leaf' as const, id: 'cell-1', tabId: 1 },
+          { kind: 'leaf' as const, id: 'cell-2', tabId: 2 },
+        ],
+      },
+    }],
+    activeSlotId: 'slot-split',
+    focusedCellId: 'cell-2',
+  }
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1, 2],
+      activeTabId: 2,
+      states: [
+        { id: 1, url: 'https://one.example/', highlighted: true, groupId: -1 },
+        { id: 2, url: 'https://two.example/', highlighted: true, groupId: -1 },
+      ],
+      groups: [],
+      layout,
+      validation: { valid: true },
+    },
+    [],
+    [],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.value.activeTabId, 2)
+  assert.deepEqual(result.value.layout, layout)
+})
+
 test('native session projection preserves Electron persistent tab identity over stale product metadata', () => {
   const result = projectNativeTabSessionSnapshot(
     {
@@ -3725,9 +3800,9 @@ test('snapshot restore preserves pinned tabs outside groups', () => {
   )
 
   assert.deepEqual(snapshot.tabs, [
-    { id: 'tab-0', url: 'https://a.test', pinned: true },
-    { id: 'tab-1', url: 'https://b.test', groupId: 'group' },
-    { id: 'tab-2', url: 'https://c.test', pinned: true },
+    { id: 'tab-0', url: 'https://a.test', pinned: true, restoreDisposition: 'immediate' },
+    { id: 'tab-1', url: 'https://b.test', groupId: 'group', restoreDisposition: 'on-demand' },
+    { id: 'tab-2', url: 'https://c.test', pinned: true, restoreDisposition: 'on-demand' },
   ])
   assert.deepEqual(snapshot.groups[0].tabIds, ['tab-1'])
 
@@ -3765,11 +3840,13 @@ test('snapshot restore preserves tab favicons for first paint', () => {
       url: 'https://a.test',
       title: 'A',
       favicons: ['data:image/png;base64,a'],
+      restoreDisposition: 'immediate',
     },
     {
       id: 'tab-1',
       url: 'https://b.test',
       title: 'B',
+      restoreDisposition: 'on-demand',
     },
   ])
 
@@ -3816,6 +3893,7 @@ test('snapshot restore preserves chat restore metadata', () => {
     {
       id: 'tab-0',
       url: 'radius://chat/?id=chat%3Aone',
+      restoreDisposition: 'immediate',
       metadata: {
         radius: {
           chat: {
@@ -3957,9 +4035,9 @@ test('snapshot serialization excludes agent-owned tabs and the agent group', () 
   )
 
   assert.deepEqual(snapshot.tabs, [
-    { id: 'tab-0', url: 'https://a.test' },
-    { id: 'tab-1', url: 'https://b.test', groupId: 'user-group' },
-    { id: 'tab-2', url: 'https://claimed.test' },
+    { id: 'tab-0', url: 'https://a.test', restoreDisposition: 'on-demand' },
+    { id: 'tab-1', url: 'https://b.test', groupId: 'user-group', restoreDisposition: 'on-demand' },
+    { id: 'tab-2', url: 'https://claimed.test', restoreDisposition: 'immediate' },
   ])
   assert.deepEqual(snapshot.groups.map((group) => group.id), ['user-group'])
   assert.equal(snapshot.activeTabId, 'tab-2')

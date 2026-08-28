@@ -121,7 +121,11 @@ import {
   getBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
-import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
+import type {
+  BrowserTabDisplayMetadata,
+  BrowserTabFaviconStatus,
+} from '@renderer/features/tabs/lib/browser-tab-display-metadata'
+import { setTerminalTabCommandRunning } from '@renderer/features/terminal/terminal-tab-command-store'
 import { normalizeTabTitleOverride } from '@renderer/features/tabs/lib/tab-title-override-metadata'
 import {
   createProjectRecord,
@@ -434,17 +438,23 @@ function useBrowserShellBenchmarkBridge(
     conversationId: string
     label?: string
   }) => boolean,
+  setConversationFaviconStatus: (
+    conversationId: string,
+    status: BrowserTabFaviconStatus | null | undefined,
+  ) => void,
 ): void {
   const runtimeRef = React.useRef(runtime)
   const attachProjectToBrowserTabAndGroupRef = React.useRef(attachProjectToBrowserTabAndGroup)
   const detachProjectFromBrowserTabAndGroupRef = React.useRef(detachProjectFromBrowserTabAndGroup)
   const addTabToGroupRightFromUiRef = React.useRef(addTabToGroupRightFromUi)
   const seedChatConversationRef = React.useRef(seedChatConversation)
+  const setConversationFaviconStatusRef = React.useRef(setConversationFaviconStatus)
   runtimeRef.current = runtime
   attachProjectToBrowserTabAndGroupRef.current = attachProjectToBrowserTabAndGroup
   detachProjectFromBrowserTabAndGroupRef.current = detachProjectFromBrowserTabAndGroup
   addTabToGroupRightFromUiRef.current = addTabToGroupRightFromUi
   seedChatConversationRef.current = seedChatConversation
+  setConversationFaviconStatusRef.current = setConversationFaviconStatus
 
   React.useEffect(() => {
     if (!window.browserShell.isTestBridgeEnabled) return undefined
@@ -453,6 +463,14 @@ function useBrowserShellBenchmarkBridge(
       snapshot: () => benchmarkTabSnapshots(runtimeRef.current),
 
       seedChatConversation: (request) => seedChatConversationRef.current(request),
+
+      setChatFaviconStatus: (conversationId, status) => {
+        setConversationFaviconStatusRef.current(conversationId, status)
+      },
+
+      setTerminalCommandRunning: (browserTabId, running) => {
+        setTerminalTabCommandRunning(browserTabId, running)
+      },
 
       openTabSet: async (request) => {
         const runtime = runtimeRef.current
@@ -1487,6 +1505,7 @@ export function TabsContextProvider({
     mode: chatPanelMode,
     projectsById,
     removeBrowserTab,
+    setConversationFaviconStatus,
     tabExtrasById,
     updateConversationLabel,
     updateBrowserTabExtras,
@@ -2254,6 +2273,7 @@ export function TabsContextProvider({
     detachProjectFromBrowserTabAndGroup,
     addTabToGroupRight,
     seedChatConversation,
+    setConversationFaviconStatus,
   )
 
   // Browser-action shortcuts are dispatched from the main process via

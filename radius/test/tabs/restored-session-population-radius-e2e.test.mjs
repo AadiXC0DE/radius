@@ -1,4 +1,4 @@
-/* global process, window, setTimeout */
+/* global console, performance, process, setTimeout, URL, window */
 
 // Route 1 (restored-model-population) repro + regression guard: a restored
 // launch must expose every persisted tab through the native TabStripModel
@@ -261,6 +261,44 @@ async function seedNativeFrozenBlankChatSession(userDataDir) {
   return filePath
 }
 
+async function seedVirtualDisplayInitialSession(userDataDir, initialUrl = 'about:blank?virtual-display-seed') {
+  const x = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_X)
+  const y = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_Y)
+  const displayWidth = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_WIDTH)
+  const displayHeight = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_HEIGHT)
+  const hasVirtualDisplayBounds = [x, y, displayWidth, displayHeight].every(Number.isFinite)
+  const windowState = hasVirtualDisplayBounds
+    ? {
+        bounds: {
+          x: x + 40,
+          y: y + 40,
+          width: Math.min(1440, Math.max(900, displayWidth - 80)),
+          height: Math.min(940, Math.max(700, displayHeight - 80)),
+        },
+      }
+    : undefined
+  const filePath = join(userDataDir, 'Partitions', 'profile-default', 'BrowserTabSession.json')
+  await mkdir(dirname(filePath), { recursive: true })
+  await writeFile(filePath, `${JSON.stringify({
+    version: 3,
+    windows: [{
+      id: 'virtual-display-seed-window',
+      updatedAt: Date.now(),
+      tabs: [{
+        id: 'virtual-display-seed-tab',
+        url: initialUrl,
+        title: 'Virtual display seed',
+        restoreDisposition: 'immediate',
+      }],
+      groups: [],
+      activeTabId: 'virtual-display-seed-tab',
+      ...(windowState ? { window: windowState } : {}),
+    }],
+    lastActiveWindowId: 'virtual-display-seed-window',
+  })}\n`, 'utf8')
+  return filePath
+}
+
 function discoverPnpmCommand() {
   const candidates = [
     process.env.PNPM,
@@ -278,18 +316,27 @@ function discoverPnpmCommand() {
 }
 
 function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
+  const electronArgs = [
+    `--remote-debugging-port=${cdpPort}`,
+    '--use-mock-keychain',
+    '--disable-features=CalculateNativeWinOcclusion',
+  ]
   const env = {
     ...process.env,
     BROWSER_SHELL_USER_DATA_DIR: userDataDir,
     BROWSER_SHELL_SKIP_STARTUP_NUX: '1',
     BSHELL_TEST_BRIDGE: '1',
-    ...(electronPath ? { RADIUS_ELECTRON_EXEC_PATH: electronPath } : {}),
+    ...(electronPath
+      ? {
+          RADIUS_ELECTRON_EXEC_PATH: electronPath,
+          // `pnpm exec electron-vite dev` bypasses the package `dev` script,
+          // which normally resolves and exports this exact binary path.
+          ELECTRON_EXEC_PATH: electronPath,
+        }
+      : {}),
     REMOTE_DEBUGGING_PORT: String(cdpPort),
     ELECTRON_ENABLE_LOGGING: '1',
-    ELECTRON_CLI_ARGS: JSON.stringify([
-      `--remote-debugging-port=${cdpPort}`,
-      '--disable-features=CalculateNativeWinOcclusion',
-    ]),
+    ELECTRON_CLI_ARGS: JSON.stringify(electronArgs),
     ELECTRON_OS_CRYPT_APP_NAME: 'Radius Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
@@ -311,17 +358,17 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
   delete env.ELECTRON_OVERRIDE_DIST_PATH
 
   const packagedAppExecPath = process.env.RADIUS_PACKAGED_APP_EXEC_PATH
+  const devArgs = process.env.RADIUS_RESTORE_E2E_SKIP_PREDEV === '1'
+    ? ['exec', 'electron-vite', 'dev', '--', ...electronArgs]
+    : ['dev']
   const child = packagedAppExecPath
-    ? spawn(resolve(packagedAppExecPath), [
-        `--remote-debugging-port=${cdpPort}`,
-        '--disable-features=CalculateNativeWinOcclusion',
-      ], {
+    ? spawn(resolve(packagedAppExecPath), electronArgs, {
         cwd: dirname(resolve(packagedAppExecPath)),
         env,
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
-    : spawn(discoverPnpmCommand(), ['dev'], {
+    : spawn(discoverPnpmCommand(), devArgs, {
         cwd: radiusRoot,
         env,
         detached: true,
@@ -466,6 +513,26 @@ async function connectToHostWindow(cdpPort, vitePort) {
 function snapshotSummaryScript() {
   return `(${() => {
     const snapshot = window.webContents.getCurrentWindowSnapshot()
+    const primaryProcesses = snapshot.handles.map((handle) => (
+      handle.getBrowserSurfaceDiagnostics().primaryMainFrameProcess
+    ))
+    const readyRendererProcessIds = new Set(primaryProcesses
+      .filter((process) => process.ready === true && process.osProcessId > 0)
+      .map((process) => process.osProcessId))
+    const flattenLayout = (node) => node.kind === 'leaf'
+      ? [node]
+      : node.children.flatMap(flattenLayout)
+    const layoutShape = {
+      activeSlotId: snapshot.layout.activeSlotId,
+      focusedCellId: snapshot.layout.focusedCellId,
+      slots: snapshot.layout.slots.map((slot) => ({
+        id: slot.id,
+        kind: slot.root.kind,
+        axis: slot.root.kind === 'split' ? slot.root.axis : null,
+        sizes: slot.root.kind === 'split' ? (slot.root.sizes ?? null) : null,
+        leafIndexes: flattenLayout(slot.root).map((leaf) => snapshot.ids.indexOf(leaf.tabId)),
+      })),
+    }
     const histories = snapshot.handles.map((handle) => ({
       id: handle.id,
       activeIndex: handle.navigationHistory.getActiveIndex(),
@@ -502,11 +569,308 @@ function snapshotSummaryScript() {
         }
       }),
       openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
+      readyTabCount: primaryProcesses.filter((process) => process.ready === true).length,
+      readyRendererProcessCount: readyRendererProcessIds.size,
+      readyTabIndexes: primaryProcesses
+        .map((process, index) => process.ready === true ? index : -1)
+        .filter((index) => index >= 0),
       histories,
-      activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
+      layoutShape,
+      activeIndex: snapshot.ids.indexOf(snapshot.activeTabId),
       validation: snapshot.validation,
     }
   }})()`
+}
+
+function progressiveRestoredTabActivationScript(maxActivations) {
+  return `(${async (activationLimit) => {
+    const ns = window.webContents
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    const processFor = (handle) => (
+      handle.getBrowserSurfaceDiagnostics().primaryMainFrameProcess
+    )
+    const initial = ns.getCurrentWindowSnapshot()
+    const baselineReadyTabCount = initial.handles.filter((handle) => processFor(handle).ready === true).length
+    const baselineReadyRendererProcessCount = new Set(initial.handles
+      .map(processFor)
+      .filter((process) => process.ready === true && process.osProcessId > 0)
+      .map((process) => process.osProcessId)).size
+    const candidateIndexes = initial.handles
+      .map((handle, index) => processFor(handle).ready === true ? -1 : index)
+      .filter((index) => index >= 0)
+    const samples = []
+
+    for (const index of candidateIndexes) {
+      if (samples.length >= activationLimit) break
+      const before = ns.getCurrentWindowSnapshot()
+      const handle = before.handles[index]
+      if (!handle || processFor(handle).ready === true) continue
+      const startedAt = performance.now()
+      ns.applyTabTransaction({
+        label: `restored-session-population-e2e.progressive-activation-${index}`,
+        operations: [{ type: 'activateTab', tab: handle.id }],
+      })
+      for (let poll = 0; poll < 400; poll += 1) {
+        if (processFor(handle).ready === true) break
+        await sleep(10)
+      }
+      const processReadyMs = performance.now() - startedAt
+      let current = ns.getCurrentWindowSnapshot()
+      for (let poll = 0; poll < 800; poll += 1) {
+        current = ns.getCurrentWindowSnapshot()
+        const state = current.states[index]
+        if (state?.ready === true && state.loading !== true) break
+        await sleep(10)
+      }
+      const settledMs = performance.now() - startedAt
+      const processes = current.handles.map(processFor)
+      const rendererProcessIds = new Set(processes
+        .filter((process) => process.ready === true && process.osProcessId > 0)
+        .map((process) => process.osProcessId))
+      const state = current.states[index]
+      samples.push({
+        sequence: samples.length + 1,
+        index,
+        surface: String(state?.url ?? '').startsWith('radius://chat/') ? 'chat' : 'web',
+        selected: current.activeTabId === handle.id,
+        processReady: processFor(handle).ready === true,
+        settled: state?.ready === true && state.loading !== true,
+        processReadyMs,
+        settledMs,
+        readyTabCount: processes.filter((process) => process.ready === true).length,
+        readyRendererProcessCount: rendererProcessIds.size,
+      })
+    }
+
+    return {
+      baselineReadyTabCount,
+      baselineReadyRendererProcessCount,
+      candidateCount: candidateIndexes.length,
+      samples,
+    }
+  }})(${JSON.stringify(maxActivations)})`
+}
+
+function internalLifecyclePolicyProbeScript(projectPath) {
+  return `(${async (fixtureProjectPath) => {
+    const bridge = window.__browserShellBenchmark
+    const ns = window.webContents
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    const conversationId = 'chat:lifecycle-policy-e2e'
+    const chatUrl = `radius://chat/?id=${encodeURIComponent(conversationId)}`
+    const terminalUrl = new URL('radius://terminal/')
+    terminalUrl.searchParams.set('scopeId', 'lifecycle-policy-e2e')
+    terminalUrl.searchParams.set('conversationId', 'lifecycle-policy-e2e')
+    terminalUrl.searchParams.set('terminalInstanceId', 'lifecycle-policy-e2e')
+    terminalUrl.searchParams.set('allowHomeDirectory', '1')
+    const diffUrl = new URL('radius://diffs/')
+    diffUrl.searchParams.set('projectPath', fixtureProjectPath)
+    diffUrl.searchParams.set('projectLabel', 'Lifecycle policy E2E')
+    const pinnedUrl = 'data:text/html,<title>Lifecycle Pinned</title><main>pinned</main>'
+    const pinnedGroupUrl = 'data:text/html,<title>Lifecycle Pinned Group Member</title><main>group</main>'
+
+    const opened = await bridge.openTabSet({
+      activeUrl: chatUrl,
+      backgroundUrls: [terminalUrl.toString(), diffUrl.toString(), pinnedUrl, pinnedGroupUrl],
+      timeoutMs: 30_000,
+    })
+    const [terminalTabId, diffTabId, pinnedTabId, pinnedGroupTabId] = opened.backgroundTabIds
+    const chatTabId = opened.activeTabId
+    if ([chatTabId, terminalTabId, diffTabId, pinnedTabId, pinnedGroupTabId]
+      .some((tabId) => typeof tabId !== 'number')) {
+      return { error: 'failed to create lifecycle policy tabs', opened }
+    }
+
+    bridge.seedChatConversation({
+      browserTabId: chatTabId,
+      conversationId,
+      label: 'Lifecycle policy chat',
+    })
+    ns.applyTabTransaction({
+      label: 'lifecycle-policy-e2e.pin-native-tab',
+      operations: [{ type: 'setPinned', tab: pinnedTabId, pinned: true }],
+    })
+    const pinnedGroupId = bridge.createGroupWithTab(pinnedGroupTabId, {
+      name: 'Lifecycle pinned group',
+      pinned: true,
+    })
+
+    const snapshotEntry = (tabId) => {
+      const snapshot = ns.getCurrentWindowSnapshot()
+      const index = snapshot.ids.indexOf(tabId)
+      const handle = snapshot.handles[index]
+      const state = snapshot.states[index]
+      const diagnostics = handle?.getBrowserSurfaceDiagnostics()
+      return {
+        id: tabId,
+        url: state?.url ?? handle?.url ?? null,
+        autoDiscardable: handle?.autoDiscardable ?? state?.autoDiscardable ?? null,
+        discarded: handle?.discarded ?? state?.discarded ?? null,
+        pinned: handle?.pinned ?? state?.pinned ?? null,
+        active: snapshot.activeTabId === tabId,
+        highlighted: state?.highlighted ?? null,
+        boundToViewport: diagnostics?.boundToViewport ?? null,
+        viewportVisible: diagnostics?.viewportVisible ?? null,
+        pageVisible: diagnostics?.pageVisible ?? null,
+        lifecycleVisibility: diagnostics?.lifecycleVisibility ?? null,
+        audible: diagnostics?.media?.audible ?? null,
+        beingCaptured: diagnostics?.media?.beingCaptured ?? null,
+        processReady: diagnostics?.primaryMainFrameProcess.ready ?? false,
+      }
+    }
+    const waitForAutoDiscardable = async (tabId, expected) => {
+      let entry = null
+      for (let poll = 0; poll < 200; poll += 1) {
+        entry = snapshotEntry(tabId)
+        if (entry.autoDiscardable === expected) return entry
+        await sleep(25)
+      }
+      return entry
+    }
+    const activate = async (tabId) => {
+      await bridge.focusTab(tabId, { settleMs: 50 })
+      for (let poll = 0; poll < 400; poll += 1) {
+        const entry = snapshotEntry(tabId)
+        if (entry.active && entry.processReady && entry.discarded === false) return entry
+        await sleep(10)
+      }
+      return snapshotEntry(tabId)
+    }
+
+    await sleep(500)
+    const initial = {
+      chat: await waitForAutoDiscardable(chatTabId, true),
+      terminal: await waitForAutoDiscardable(terminalTabId, true),
+      diff: await waitForAutoDiscardable(diffTabId, true),
+      pinned: await waitForAutoDiscardable(pinnedTabId, false),
+      pinnedGroupMember: await waitForAutoDiscardable(pinnedGroupTabId, true),
+    }
+
+    await activate(pinnedTabId)
+    bridge.setChatFaviconStatus(conversationId, 'streaming')
+    const streamingChat = await waitForAutoDiscardable(chatTabId, false)
+    bridge.setChatFaviconStatus(conversationId, 'done')
+    const unreadChat = await waitForAutoDiscardable(chatTabId, false)
+    await activate(chatTabId)
+    const readChat = await waitForAutoDiscardable(chatTabId, true)
+
+    bridge.setTerminalCommandRunning(terminalTabId, true)
+    const runningTerminal = await waitForAutoDiscardable(terminalTabId, false)
+    bridge.setTerminalCommandRunning(terminalTabId, false)
+    const idleTerminal = await waitForAutoDiscardable(terminalTabId, true)
+
+    const discardAndReactivate = async (tabId, selector) => {
+      await activate(pinnedTabId)
+      let backgrounded = snapshotEntry(tabId)
+      for (let poll = 0; poll < 200; poll += 1) {
+        backgrounded = snapshotEntry(tabId)
+        if (!backgrounded.active && backgrounded.viewportVisible === false) break
+        await sleep(10)
+      }
+      const snapshot = ns.getCurrentWindowSnapshot()
+      const handle = snapshot.handles[snapshot.ids.indexOf(tabId)]
+      const before = snapshotEntry(tabId)
+      const discardSucceeded = handle.discard()
+      let afterDiscard = snapshotEntry(tabId)
+      for (let poll = 0; poll < 200; poll += 1) {
+        afterDiscard = snapshotEntry(tabId)
+        if (afterDiscard.discarded === true && afterDiscard.processReady === false) break
+        await sleep(10)
+      }
+      const reloadStartedAt = performance.now()
+      const afterReload = await activate(tabId)
+      let surfaceReady = false
+      for (let poll = 0; poll < 400; poll += 1) {
+        try {
+          surfaceReady = await handle.executeJavaScript(
+            `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
+          )
+        } catch {
+          surfaceReady = false
+        }
+        if (surfaceReady) break
+        await sleep(25)
+      }
+      return {
+        backgrounded,
+        before,
+        discardSucceeded,
+        afterDiscard,
+        afterReload,
+        reloadMs: performance.now() - reloadStartedAt,
+        surfaceReady,
+      }
+    }
+
+    const rehydration = {
+      chat: await discardAndReactivate(chatTabId, '.internal-chat-surface'),
+      terminal: await discardAndReactivate(terminalTabId, '.xterm-screen'),
+      diff: await discardAndReactivate(diffTabId, '#app > *'),
+    }
+    const finalSnapshot = ns.getCurrentWindowSnapshot()
+    return {
+      initial,
+      transitions: {
+        streamingChat,
+        unreadChat,
+        readChat,
+        runningTerminal,
+        idleTerminal,
+      },
+      rehydration,
+      pinnedGroupId,
+      validation: finalSnapshot.validation,
+    }
+  }})(${JSON.stringify(projectPath)})`
+}
+
+const SCREENSHOT_WORKSPACE_GROUP_SHAPE = [
+  { title: 'contentview', kind: 'project-chat', memberIndexes: [2, 3, 4, 5, 6, 7] },
+  { title: 'inspector-official', kind: 'project-chat', memberIndexes: [8, 9, 10, 11, 12] },
+  { title: 'hw2', kind: 'project-chat', memberIndexes: [13, 14, 15, 16, 17] },
+  { title: 'testGroup', kind: null, memberIndexes: [21] },
+  { title: 'Group 5', kind: null, memberIndexes: [22] },
+]
+
+function assertScreenshotWorkspaceTopology(summary, context) {
+  assert.equal(summary.ids.length, 24, context('screenshot workspace must contain all 24 tabs'))
+  assert.equal(summary.pinnedCount, 2, context('screenshot workspace must retain both native pinned tabs'))
+  assert.equal(summary.groupedCount, 18, context('screenshot workspace must contain all 18 grouped tabs'))
+  assert.deepEqual(
+    summary.groupShapes.map((group) => ({
+      title: group.title,
+      kind: group.kind,
+      memberIndexes: group.memberIndexes,
+    })),
+    SCREENSHOT_WORKSPACE_GROUP_SHAPE,
+    context('project and ordinary group boundaries must match the screenshot fixture'),
+  )
+  assert.equal(
+    summary.layoutShape.slots.filter((slot) => slot.kind === 'split').length,
+    4,
+    context('screenshot workspace must contain all four split pairs'),
+  )
+  assert.equal(summary.layoutShape.slots.length, 20, context('24 tabs with four split pairs must form 20 slots'))
+  assert.equal(
+    summary.urls.filter((url) => String(url).startsWith('radius://terminal/')).length,
+    1,
+    context('screenshot workspace must retain its terminal tab'),
+  )
+  assert.equal(
+    summary.urls.filter((url) => String(url).startsWith('radius://diffs/')).length,
+    2,
+    context('screenshot workspace must retain both diff tabs'),
+  )
+  assert.equal(
+    summary.urls.filter((url) => String(url).startsWith('radius://chat/')).length,
+    5,
+    context('screenshot workspace must retain all chat tabs'),
+  )
+  assert.equal(
+    summary.groupShapes.filter((group) => group.kind === 'project-chat' && group.pinned).length,
+    3,
+    context('screenshot workspace must retain all three pinned project groups'),
+  )
 }
 
 function addTabToRestoredProjectGroupScript() {
@@ -553,6 +917,21 @@ function seedSessionScript(scenario) {
     const ns = window.webContents
     const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
     const created = []
+    if (options.verifyScreenshotWorkspace === true) {
+      const initial = ns.getCurrentWindowSnapshot()
+      const initialHandle = initial.handles[0]
+      const initialUrl = options.urls[0]?.replace('{index}', '0')
+      if (!initialHandle || !initialUrl) {
+        throw new Error('Screenshot workspace fixture requires an initial tab and URL')
+      }
+      const initialHistory = initialHandle.navigationHistory.getAllEntries()
+      const initialActiveIndex = initialHandle.navigationHistory.getActiveIndex()
+      if (initialHistory[initialActiveIndex]?.url !== initialUrl) {
+        throw new Error(
+          `Screenshot workspace fixture restored the wrong initial URL: ${initialHistory[initialActiveIndex]?.url}`,
+        )
+      }
+    }
     if (options.batchBlankTabs === true) {
       for (;;) {
         const snapshot = ns.getCurrentWindowSnapshot()
@@ -573,7 +952,9 @@ function seedSessionScript(scenario) {
     for (let attempt = 0; attempt < Math.max(60, options.targetCount + 10); attempt += 1) {
       const snapshot = ns.getCurrentWindowSnapshot()
       if (snapshot.ids.length >= options.targetCount) break
-      const index = created.length
+      const index = options.verifyScreenshotWorkspace === true
+        ? snapshot.ids.length
+        : created.length
       const url = options.faviconFixture === true
         ? (() => {
             const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="hsl(${index * 37 % 360} 72% 48%)"/><text x="16" y="21" text-anchor="middle" font-family="sans-serif" font-size="16" fill="white">${index + 1}</text></svg>`
@@ -655,6 +1036,69 @@ function seedSessionScript(scenario) {
         await sleep(50)
       }
     }
+    if (options.verifyScreenshotWorkspace === true) {
+      const ids = [...snapshot.ids]
+      if (ids.length !== 24) {
+        throw new Error(`Screenshot workspace fixture requires 24 tabs, got ${ids.length}`)
+      }
+      const projectGroup = (name, sectionOrder, memberIndexes) => ({
+        type: 'groupTabs',
+        tabs: memberIndexes.map((index) => ids[index]),
+        options: {
+          title: name,
+          color: 'blue',
+          groupPlacement: { index: memberIndexes[0] },
+          metadata: {
+            electronPersistentTabGroupPlacement: { sectionRank: 0, sectionOrder },
+            radius: {
+              group: {
+                id: `project-chat:project:e2e-${name}`,
+                name,
+                pinned: true,
+                kind: 'project-chat',
+                projectId: `project:e2e-${name}`,
+                createdAt: sectionOrder + 1,
+              },
+            },
+          },
+        },
+      })
+      const ordinaryGroup = (name, memberIndexes) => ({
+        type: 'groupTabs',
+        tabs: memberIndexes.map((index) => ids[index]),
+        options: {
+          title: name,
+          color: 'grey',
+          metadata: { radius: { group: { id: `e2e-${name}`, name, pinned: false } } },
+        },
+      })
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.seed-screenshot-workspace-splits',
+        operations: [
+          { type: 'splitTabs', anchorTab: ids[2], targetTab: ids[3], options: { direction: 'right', size: 0.5 } },
+          { type: 'splitTabs', anchorTab: ids[5], targetTab: ids[6], options: { direction: 'right', size: 0.55 } },
+          { type: 'splitTabs', anchorTab: ids[10], targetTab: ids[11], options: { direction: 'right', size: 0.5 } },
+          { type: 'splitTabs', anchorTab: ids[16], targetTab: ids[17], options: { direction: 'right', size: 0.45 } },
+          { type: 'activateTab', tab: ids[3] },
+        ],
+      })
+      // Chromium treats a split as one tab collection for moves and grouping.
+      // Build the complete collections first, then group every member of each
+      // collection. Grouping first and splitting afterward can make Chromium
+      // repartition the original group into an anonymous native group.
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.seed-screenshot-workspace-groups',
+        operations: [
+          projectGroup('contentview', 0, [2, 3, 4, 5, 6, 7]),
+          projectGroup('inspector-official', 1, [8, 9, 10, 11, 12]),
+          projectGroup('hw2', 2, [13, 14, 15, 16, 17]),
+          ordinaryGroup('testGroup', [21]),
+          ordinaryGroup('Group 5', [22]),
+        ],
+      })
+      await sleep(250)
+      snapshot = ns.getCurrentWindowSnapshot()
+    }
     if (options.historyDepth > 1 && snapshot.handles.length > 0) {
       const historyHandle = snapshot.handles[Math.min(1, snapshot.handles.length - 1)]
       ns.applyTabTransaction({
@@ -672,6 +1116,32 @@ function seedSessionScript(scenario) {
           await sleep(50)
         }
       }
+      snapshot = ns.getCurrentWindowSnapshot()
+    }
+    if (options.verifySplitLayout === true) {
+      const ids = [...snapshot.ids]
+      if (ids.length < 5) {
+        throw new Error(`Split restore fixture requires at least five tabs, got ${ids.length}`)
+      }
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.seed-splits',
+        operations: [
+          {
+            type: 'splitTabs',
+            anchorTab: ids[0],
+            targetTab: ids[1],
+            options: { direction: 'right', size: 0.4 },
+          },
+          {
+            type: 'splitTabs',
+            anchorTab: ids[3],
+            targetTab: ids[4],
+            options: { direction: 'down', size: 0.55 },
+          },
+          { type: 'activateTab', tab: ids[1] },
+        ],
+      })
+      await sleep(200)
       snapshot = ns.getCurrentWindowSnapshot()
     }
     if (options.chatConversation) {
@@ -709,6 +1179,20 @@ function seedSessionScript(scenario) {
       activeIndex: handle.navigationHistory.getActiveIndex(),
       entries: handle.navigationHistory.getAllEntries().map((entry) => entry.url),
     }))
+    const flattenLayout = (node) => node.kind === 'leaf'
+      ? [node]
+      : node.children.flatMap(flattenLayout)
+    const layoutShape = {
+      activeSlotId: snapshot.layout.activeSlotId,
+      focusedCellId: snapshot.layout.focusedCellId,
+      slots: snapshot.layout.slots.map((slot) => ({
+        id: slot.id,
+        kind: slot.root.kind,
+        axis: slot.root.kind === 'split' ? slot.root.axis : null,
+        sizes: slot.root.kind === 'split' ? (slot.root.sizes ?? null) : null,
+        leafIndexes: flattenLayout(slot.root).map((leaf) => snapshot.ids.indexOf(leaf.tabId)),
+      })),
+    }
     return {
       created,
       ids: [...snapshot.ids],
@@ -741,7 +1225,8 @@ function seedSessionScript(scenario) {
       }),
       openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
       histories,
-      activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
+      layoutShape,
+      activeIndex: snapshot.ids.indexOf(snapshot.activeTabId),
       groups: snapshot.groups,
       revision: snapshot.revision,
       validation: snapshot.validation,
@@ -864,11 +1349,31 @@ function readFailedRoute8Diagnostics(userDataDir) {
 
 function readPersistedWindows(userDataDir) {
   const windows = []
+  const countLayoutNodes = (node) => {
+    if (!node || typeof node !== 'object') return { splits: 0, leaves: 0 }
+    if (node.kind === 'leaf') return { splits: 0, leaves: 1 }
+    if (node.kind !== 'split' || !Array.isArray(node.children)) return { splits: 0, leaves: 0 }
+    return node.children.reduce((total, child) => {
+      const childCount = countLayoutNodes(child)
+      return {
+        splits: total.splits + childCount.splits,
+        leaves: total.leaves + childCount.leaves,
+      }
+    }, { splits: 1, leaves: 0 })
+  }
   for (const filePath of findSessionFiles(userDataDir)) {
     try {
       const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
       const fileWindows = Array.isArray(parsed?.windows) ? parsed.windows : []
       for (const window of fileWindows) {
+        const layoutSlots = Array.isArray(window?.layout?.slots) ? window.layout.slots : []
+        const layoutCounts = layoutSlots.reduce((total, slot) => {
+          const slotCount = countLayoutNodes(slot?.root)
+          return {
+            splits: total.splits + slotCount.splits,
+            leaves: total.leaves + slotCount.leaves,
+          }
+        }, { splits: 0, leaves: 0 })
         windows.push({
           filePath,
           id: window?.id ?? null,
@@ -891,6 +1396,9 @@ function readPersistedWindows(userDataDir) {
                 tabIds: Array.isArray(group?.tabIds) ? group.tabIds : [],
               }))
             : [],
+          layoutSlotCount: layoutSlots.length,
+          layoutSplitCount: layoutCounts.splits,
+          layoutLeafCount: layoutCounts.leaves,
           updatedAt: window?.updatedAt ?? 0,
         })
       }
@@ -912,6 +1420,7 @@ function extractRestoreMarkers(output) {
     if (
       line.includes('main:restore-initial-windows') ||
       line.includes('main:restore-profile-windows') ||
+      line.includes('browser-window:native-tab-restore-snapshot') ||
       line.includes('native browser tab restore count mismatch') ||
       line.includes('native browser tab restore diagnostics') ||
       line.includes('browser-window:options-resolved') ||
@@ -925,13 +1434,19 @@ function extractRestoreMarkers(output) {
   return markers
 }
 
-async function waitForPersistedCount(userDataDir, minimumCount) {
+async function waitForPersistedCount(userDataDir, minimumCount, expectedTopology = {}) {
   const persistDeadline = Date.now() + PERSIST_TIMEOUT_MS
   let stablePolls = 0
   let lastCount = -1
   while (Date.now() < persistDeadline) {
-    const count = maxPersistedTabCount(userDataDir)
-    if (count === lastCount && count >= minimumCount) {
+    const windows = readPersistedWindows(userDataDir)
+    const count = windows.reduce((max, window) => Math.max(max, window.tabCount), 0)
+    const topologyReady = windows.some((window) => (
+      window.tabCount >= minimumCount &&
+      window.groups.length >= (expectedTopology.groupCount ?? 0) &&
+      window.layoutSplitCount >= (expectedTopology.splitCount ?? 0)
+    ))
+    if (count === lastCount && count >= minimumCount && topologyReady) {
       stablePolls += 1
       if (stablePolls >= PERSIST_STABLE_POLLS) break
     } else {
@@ -947,6 +1462,12 @@ async function runRestoreScenario(scenario) {
   const electronPath = process.env.RADIUS_PACKAGED_APP_EXEC_PATH ? null : discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), `radius-restored-session-e2e-${scenario.name}-`))
   await seedAuthenticatedRadiusProfile(userDataDir, `restored_session_${scenario.name}`)
+  if (scenario.seedOnVirtualDisplay === true) {
+    await seedVirtualDisplayInitialSession(
+      userDataDir,
+      scenario.urls[0]?.replace('{index}', '0'),
+    )
+  }
   if (scenario.preseedNativeFrozenBlankChat === true) {
     await seedNativeFrozenBlankChatSession(userDataDir)
   }
@@ -1006,6 +1527,12 @@ async function runRestoreScenario(scenario) {
       seeded.ids.length >= scenario.targetCount,
       `[${scenario.name}] seed run should reach ${scenario.targetCount} native tabs, got ${seeded.ids.length}: ${JSON.stringify(seeded)}`,
     )
+    if (scenario.verifyScreenshotWorkspace === true) {
+      assertScreenshotWorkspaceTopology(
+        seeded,
+        (message) => `[${scenario.name}] seed run: ${message}: ${JSON.stringify(seeded)}`,
+      )
+    }
     if (scenario.pinCount > 0) {
       assert.ok(
         seeded.pinnedCount >= scenario.pinCount,
@@ -1045,7 +1572,15 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] seed run should reach history depth ${scenario.historyDepth}, got ${seededHistoryDepth}: ${JSON.stringify(seeded)}`,
       )
     }
-    let persistedTabCount = await waitForPersistedCount(userDataDir, scenario.targetCount)
+    const expectedPersistedTopology = {
+      groupCount: seeded.groupShapes.length,
+      splitCount: seeded.layoutShape.slots.filter((slot) => slot.kind === 'split').length,
+    }
+    let persistedTabCount = await waitForPersistedCount(
+      userDataDir,
+      scenario.targetCount,
+      expectedPersistedTopology,
+    )
     assert.ok(
       persistedTabCount >= scenario.targetCount,
       [
@@ -1054,6 +1589,17 @@ async function runRestoreScenario(scenario) {
         `persisted windows: ${JSON.stringify(readPersistedWindows(userDataDir), null, 2)}`,
         'persistence markers:',
         ...extractRestoreMarkers(app.output()),
+      ].join('\n'),
+    )
+    const persistedSeedWindow = readPersistedWindows(userDataDir)
+      .find((window) => window.tabCount >= scenario.targetCount)
+    assert.ok(
+      persistedSeedWindow &&
+        persistedSeedWindow.groups.length >= expectedPersistedTopology.groupCount &&
+        persistedSeedWindow.layoutSplitCount >= expectedPersistedTopology.splitCount,
+      [
+        `[${scenario.name}] persisted seed topology must include ${expectedPersistedTopology.groupCount} groups and ${expectedPersistedTopology.splitCount} splits before shutdown`,
+        `persisted windows: ${JSON.stringify(readPersistedWindows(userDataDir), null, 2)}`,
       ].join('\n'),
     )
     if (seededLegacyFile) {
@@ -1068,12 +1614,26 @@ async function runRestoreScenario(scenario) {
     const seededGroupShapes = seeded.groupShapes
     const seededOpenerCount = seeded.openerCount
     const seededHistoryDepth = Math.max(0, ...seeded.histories.map((history) => history.entries.length))
+    const seededLayoutShape = seeded.layoutShape
+    if (scenario.verifySplitLayout === true) {
+      assert.equal(
+        seededLayoutShape.slots.filter((slot) => slot.kind === 'split').length,
+        2,
+        `[${scenario.name}] seed run should create two native split slots: ${JSON.stringify(seeded)}`,
+      )
+      assert.deepEqual(
+        seededLayoutShape.slots.map((slot) => slot.leafIndexes),
+        [[0, 1], [2], [3, 4], [5]],
+        `[${scenario.name}] seed split blocks must retain tab-strip order: ${JSON.stringify(seeded)}`,
+      )
+    }
     await shutdown(scenario.crashAfterSeed === true)
 
     // Restore cycles: every relaunch must expose the full persisted session
     // through the native model, and re-persist it without loss.
     for (let cycle = 1; cycle <= scenario.cycles; cycle += 1) {
       await launchAndConnect()
+      const convergenceStartedAt = Date.now()
 
       // The bridge is ready before restore adoption settles; give the model a
       // bounded window to converge instead of asserting on the first read.
@@ -1089,6 +1649,7 @@ async function runRestoreScenario(scenario) {
         if (restoredAllTabs && restoredPinnedFavicons) break
         await sleep(1000)
       }
+      const restoreConvergenceMs = Date.now() - convergenceStartedAt
 
       const markers = extractRestoreMarkers(app.output())
       const context = (message) => [
@@ -1104,6 +1665,25 @@ async function runRestoreScenario(scenario) {
         persistedTabCount,
         context(`restored native tab count must match persisted session (expected ${persistedTabCount}, actual ${restored.ids.length})`),
       )
+      if (Number.isFinite(scenario.maxPostBridgeConvergenceMs)) {
+        assert.ok(
+          restoreConvergenceMs <= scenario.maxPostBridgeConvergenceMs,
+          context(`restore model must converge within ${scenario.maxPostBridgeConvergenceMs}ms after the host bridge (actual ${restoreConvergenceMs}ms)`),
+        )
+      }
+      if (process.env.RADIUS_RESTORE_PERF_LOG === '1') {
+        console.log('[radius-restore-performance]', JSON.stringify({
+          scenario: scenario.name,
+          cycle,
+          restoreConvergenceMs,
+          tabCount: restored.ids.length,
+          groupCount: restored.groupShapes.length,
+          splitSlotCount: restored.layoutShape.slots.filter((slot) => slot.kind === 'split').length,
+          readyTabCount: restored.readyTabCount,
+          readyRendererProcessCount: restored.readyRendererProcessCount,
+          readyTabIndexes: restored.readyTabIndexes,
+        }))
+      }
       assert.equal(
         restored.pinnedCount,
         seededPinnedCount,
@@ -1154,6 +1734,186 @@ async function runRestoreScenario(scenario) {
         [],
         context('route-8 bridge must not record divergence or automatic fallback'),
       )
+      if (scenario.verifySplitLayout === true) {
+        assert.deepEqual(
+          restored.layoutShape,
+          seededLayoutShape,
+          context('restored split topology, pane order, axes, sizes, active slot, and focused pane must match seed'),
+        )
+      }
+      if (scenario.verifyScreenshotWorkspace === true) {
+        assertScreenshotWorkspaceTopology(restored, context)
+        // Native restore is capped at four surfaces (the active split plus two
+        // protected eager tabs). Radius may materialize one additional chat
+        // surface while its renderer adopts the native model, so keep the
+        // end-to-end product budget explicit and independently bounded.
+        assert.ok(restored.readyTabCount <= 5, context('restore must not eagerly materialize dormant background tabs'))
+        assert.ok(restored.readyRendererProcessCount <= 5, context('restore must keep the tab renderer-process budget bounded'))
+      }
+
+      if (
+        Number.isFinite(scenario.progressiveActivationCount) &&
+        scenario.progressiveActivationCount > 0 &&
+        cycle === scenario.cycles
+      ) {
+        const activationScaling = await hostClient.evaluate(
+          progressiveRestoredTabActivationScript(scenario.progressiveActivationCount),
+          { awaitPromise: true },
+        )
+        const samples = activationScaling.samples ?? []
+        assert.equal(
+          samples.length,
+          scenario.progressiveActivationCount,
+          context(`progressive activation must measure ${scenario.progressiveActivationCount} dormant tabs: ${JSON.stringify(activationScaling)}`),
+        )
+        assert.equal(
+          samples.every((sample) => sample.selected && sample.processReady && sample.settled),
+          true,
+          context(`every progressively activated tab must become selected and ready: ${JSON.stringify(activationScaling)}`),
+        )
+        assert.ok(
+          Math.max(...samples.map((sample) => sample.processReadyMs)) < 3_000,
+          context(`progressive activation must materialize each renderer within 3000ms: ${JSON.stringify(activationScaling)}`),
+        )
+        assert.ok(
+          Math.max(...samples.map((sample) => sample.settledMs)) < 8_000,
+          context(`progressive activation must settle each tab within 8000ms: ${JSON.stringify(activationScaling)}`),
+        )
+        const median = (values) => {
+          const sorted = [...values].sort((left, right) => left - right)
+          return sorted[Math.floor(sorted.length / 2)]
+        }
+        const comparisonSize = Math.min(4, Math.floor(samples.length / 2))
+        const earlyMedian = median(samples.slice(0, comparisonSize).map((sample) => sample.processReadyMs))
+        const lateMedian = median(samples.slice(-comparisonSize).map((sample) => sample.processReadyMs))
+        assert.ok(
+          lateMedian < Math.max(1_500, earlyMedian * 5),
+          context(`activation latency must not grow superlinearly as renderers accumulate: ${JSON.stringify(activationScaling)}`),
+        )
+        assert.equal(
+          samples.every((sample, index) => (
+            sample.readyTabCount <= activationScaling.baselineReadyTabCount + ((index + 1) * 2) &&
+            sample.readyRendererProcessCount <= activationScaling.baselineReadyRendererProcessCount + ((index + 1) * 2)
+          )),
+          true,
+          context(`renderer growth must stay bounded by activated tab collections: ${JSON.stringify(activationScaling)}`),
+        )
+        const afterActivation = await hostClient.evaluate(snapshotSummaryScript())
+        assertScreenshotWorkspaceTopology(afterActivation, context)
+        if (process.env.RADIUS_RESTORE_PERF_LOG === '1') {
+          console.log('[radius-restore-activation-scaling]', JSON.stringify({
+            scenario: scenario.name,
+            cycle,
+            ...activationScaling,
+            earlyMedian,
+            lateMedian,
+          }))
+        }
+      }
+
+      if (scenario.verifyLifecyclePolicy === true && cycle === scenario.cycles) {
+        const lifecyclePolicy = await hostClient.evaluate(internalLifecyclePolicyProbeScript(radiusRoot), {
+          awaitPromise: true,
+        })
+        assert.equal(
+          lifecyclePolicy.error,
+          undefined,
+          context(`lifecycle policy probe must create every fixture tab: ${JSON.stringify(lifecyclePolicy)}`),
+        )
+
+        const expectedInitialEligibility = {
+          chat: true,
+          terminal: true,
+          diff: true,
+          pinned: false,
+          pinnedGroupMember: true,
+        }
+        for (const [kind, expected] of Object.entries(expectedInitialEligibility)) {
+          assert.equal(
+            lifecyclePolicy.initial?.[kind]?.autoDiscardable,
+            expected,
+            context(`${kind} discard eligibility must be ${expected}: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+        }
+        assert.equal(
+          lifecyclePolicy.initial?.pinned?.pinned,
+          true,
+          context(`the native pinned fixture must remain pinned: ${JSON.stringify(lifecyclePolicy)}`),
+        )
+        assert.ok(
+          lifecyclePolicy.pinnedGroupId,
+          context(`the pinned-group fixture must create a native group: ${JSON.stringify(lifecyclePolicy)}`),
+        )
+
+        const expectedTransitions = {
+          streamingChat: false,
+          unreadChat: false,
+          readChat: true,
+          runningTerminal: false,
+          idleTerminal: true,
+        }
+        for (const [state, expected] of Object.entries(expectedTransitions)) {
+          assert.equal(
+            lifecyclePolicy.transitions?.[state]?.autoDiscardable,
+            expected,
+            context(`${state} discard eligibility must be ${expected}: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+        }
+
+        for (const [kind, rehydration] of Object.entries(lifecyclePolicy.rehydration ?? {})) {
+          assert.equal(
+            rehydration.discardSucceeded,
+            true,
+            context(`${kind} must accept a direct Chromium discard: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+          assert.equal(
+            rehydration.afterDiscard?.discarded,
+            true,
+            context(`${kind} must enter the discarded state: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+          assert.equal(
+            rehydration.afterDiscard?.processReady,
+            false,
+            context(`${kind} must release its renderer after discard: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+          assert.equal(
+            rehydration.afterReload?.discarded,
+            false,
+            context(`${kind} must leave the discarded state when selected: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+          assert.equal(
+            rehydration.afterReload?.processReady,
+            true,
+            context(`${kind} must recreate its renderer when selected: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+          assert.equal(
+            rehydration.surfaceReady,
+            true,
+            context(`${kind} must restore its interactive surface after rehydration: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+          assert.ok(
+            rehydration.reloadMs < 8_000,
+            context(`${kind} must rehydrate within 8000ms: ${JSON.stringify(lifecyclePolicy)}`),
+          )
+        }
+        assert.deepEqual(
+          Object.keys(lifecyclePolicy.rehydration ?? {}).sort(),
+          ['chat', 'diff', 'terminal'],
+          context(`the lifecycle probe must exercise chat, diff, and terminal rehydration: ${JSON.stringify(lifecyclePolicy)}`),
+        )
+        assert.equal(
+          lifecyclePolicy.validation?.valid,
+          true,
+          context(`lifecycle transitions must preserve a valid native tab model: ${JSON.stringify(lifecyclePolicy)}`),
+        )
+        if (process.env.RADIUS_RESTORE_PERF_LOG === '1') {
+          console.log('[radius-lifecycle-policy]', JSON.stringify({
+            scenario: scenario.name,
+            cycle,
+            ...lifecyclePolicy,
+          }))
+        }
+      }
 
       if (scenario.verifyChatSurfaces === true) {
         const probe = await hostClient.evaluate(probeChatSurfacesScript({
@@ -1230,7 +1990,11 @@ async function runRestoreScenario(scenario) {
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await removeTempDir(userDataDir)
+    if (process.env.RADIUS_RESTORE_E2E_KEEP_TEMP === '1') {
+      console.error(`[restored-session-e2e] preserved user data: ${userDataDir}`)
+    } else {
+      await removeTempDir(userDataDir)
+    }
   }
 }
 
@@ -1282,6 +2046,54 @@ const SCENARIOS = [
     cycles: 1,
   },
   {
+    name: 'split-layout-roundtrip',
+    targetCount: 6,
+    urls: ['radius://chat/', 'about:blank?split-restore-{index}', 'radius://chat/'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 2,
+    verifySplitLayout: true,
+  },
+  {
+    name: 'screenshot-mixed-workspace',
+    targetCount: 24,
+    urls: [
+      'data:text/html,<title>Pinned GitHub</title><main>GitHub</main>',
+      'data:text/html,<title>Pinned Tools</title><main>Tools</main>',
+      'data:text/html,<title>Free Faces</title><main>Free Faces</main>',
+      'data:text/html,<title>Home</title><main>Home</main>',
+      'data:text/html,<title>YouTube</title><main>YouTube</main>',
+      'radius://chat/?id=chat%3Ae2e-contentview-test-content',
+      `radius://diffs/?projectPath=${encodeURIComponent(radiusRoot)}&projectLabel=contentview&mode=branch&baseBranch=main`,
+      'radius://chat/?id=chat%3Ae2e-contentview-overview',
+      'data:text/html,<title>ICANN Lookup</title><main>ICANN Lookup</main>',
+      'data:text/html,<title>Google AI Studio</title><main>Google AI Studio</main>',
+      'radius://chat/?id=chat%3Ae2e-inspector-fix',
+      `radius://diffs/?projectPath=${encodeURIComponent(join(radiusRoot, 'radius'))}&projectLabel=inspector-official&mode=branch&baseBranch=main`,
+      'radius://chat/?id=chat%3Ae2e-poem-request',
+      'radius://chat/?id=chat%3Ae2e-hw2',
+      'radius://terminal/?scopeId=e2e-hw2&conversationId=e2e-hw2&terminalInstanceId=e2e-hw2&allowHomeDirectory=1',
+      'data:text/html,<title>Michael Klikushin | LinkedIn</title><main>LinkedIn</main>',
+      'data:text/html,<title>Home / X</title><main>X</main>',
+      'data:text/html,<title>Michael Klikushin | LinkedIn</title><main>LinkedIn</main>',
+      'data:text/html,<title>Inbox</title><main>Inbox</main>',
+      'data:text/html,<title>GT Login</title><main>GT Login</main>',
+      'data:text/html,<title>Welcome to Autumn</title><main>Autumn</main>',
+      'data:text/html,<title>Marble</title><main>Marble</main>',
+      'data:text/html,<title>YouTube</title><main>YouTube</main>',
+      'data:text/html,<title>Developer Hub | Slack Developers</title><main>Slack Developers</main>',
+    ],
+    pinCount: 2,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 2,
+    verifyScreenshotWorkspace: true,
+    progressiveActivationCount: 15,
+    maxPostBridgeConvergenceMs: 2_000,
+    seedOnVirtualDisplay: true,
+  },
+  {
     name: 'nine-pinned-favicons',
     targetCount: 10,
     urls: ['about:blank'],
@@ -1307,6 +2119,17 @@ const SCENARIOS = [
       label: 'Restored E2E chat',
       createdAt: 1_750_000_000_000,
     },
+  },
+  {
+    name: 'internal-lifecycle-policy',
+    targetCount: 1,
+    urls: ['about:blank?lifecycle-policy-seed'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 1,
+    verifyLifecyclePolicy: true,
+    seedOnVirtualDisplay: true,
   },
   {
     name: 'native-frozen-blank-chat',

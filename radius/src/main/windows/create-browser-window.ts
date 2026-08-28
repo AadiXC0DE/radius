@@ -54,6 +54,7 @@ interface CreateBrowserWindowOptions {
 
 type NativeBrowserTabSnapshot = {
   id: number
+  webContentsHandleId?: number
   index?: number
   highlighted?: boolean
   groupId?: number
@@ -482,6 +483,19 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     currentUrl: webContents.getURL(),
     bounds: window.getBounds(),
   })
+  if (initialTabSession?.tabs.length) {
+    const nativeTabsAfterConstructorRestore = readNativeBrowserTabs(window)
+    startupDebug('browser-window:native-tab-restore-snapshot', {
+      traceId,
+      windowId,
+      profileId,
+      requestedTabCount: initialTabSession.tabs.length,
+      nativeTabCount: nativeTabsAfterConstructorRestore.length,
+      nativeTabIds: nativeTabsAfterConstructorRestore.map((tab) => tab.webContentsHandleId ?? tab.id),
+      nativeGroupIds: nativeTabsAfterConstructorRestore.map((tab) => tab.groupId ?? -1),
+      diagnostics: readNativeBrowserTabRestoreDiagnostics(window),
+    })
+  }
   keepTrafficLightsVisibleInFullscreen(window, (fullscreen) => {
     if (webContents.isDestroyed()) return
     webContents.send(WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL, fullscreen)

@@ -880,6 +880,11 @@ declare global {
       conversationId: string
       label?: string
     }) => boolean
+    setChatFaviconStatus: (
+      conversationId: string,
+      status: BrowserTabFaviconStatus | null,
+    ) => void
+    setTerminalCommandRunning: (browserTabId: number, running: boolean) => void
     moveTabToSidebarSlot: (
       tabIds: readonly number[],
       targetOrderIndex: number,
