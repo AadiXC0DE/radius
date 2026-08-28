@@ -373,9 +373,28 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 
 // MARK: - Header view (search field hosted in an NSMenuItem.view)
 
+@interface BSTabSearchCaretView : NSView
+@end
+
+@implementation BSTabSearchCaretView
+
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  [NSColor.controlAccentColor setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds
+                                   xRadius:0.5
+                                   yRadius:0.5] fill];
+}
+
+@end
+
 @interface BSTabSearchHeaderView : NSView
 @property(nonatomic, strong) NSSearchField* searchField;
 @property(nonatomic, strong, nullable) NSView* insertionIndicator;
+@property(nonatomic, assign) NSUInteger insertionLocation;
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
 - (void)resizeSearchFieldToMenuWindow;
 - (void)updateInsertionIndicator;
@@ -423,22 +442,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [header addSubview:field];
   header.searchField = field;
 
-  NSView* indicator = nil;
-  if (@available(macOS 14.0, *)) {
-    NSTextInsertionIndicator* systemIndicator =
-        [[NSTextInsertionIndicator alloc] initWithFrame:NSZeroRect];
-    systemIndicator.displayMode =
-        NSTextInsertionIndicatorDisplayModeAutomatic;
-    systemIndicator.automaticModeOptions =
-        NSTextInsertionIndicatorAutomaticModeOptionsShowWhileTracking;
-    indicator = systemIndicator;
-  } else {
-    indicator = [[NSView alloc] initWithFrame:NSZeroRect];
-    indicator.wantsLayer = YES;
-    indicator.layer.backgroundColor = NSColor.controlTextColor.CGColor;
-  }
+  // NSMenu may keep its window non-key even while routing keystrokes to the
+  // search model. A plain view gives us a caret whose visibility is completely
+  // independent of AppKit's field-editor and key-window heuristics.
+  NSView* indicator = [[BSTabSearchCaretView alloc] initWithFrame:NSZeroRect];
   indicator.hidden = YES;
-  [field addSubview:indicator positioned:NSWindowAbove relativeTo:nil];
   header.insertionIndicator = indicator;
   return header;
 }
@@ -471,47 +479,76 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   NSTextView* editor = [field.currentEditor isKindOfClass:[NSTextView class]]
                            ? (NSTextView*)field.currentEditor
                            : nil;
-  NSRange selection = editor.selectedRange;
-  if (!indicator || !editor || selection.location == NSNotFound ||
+  NSRange selection = editor
+                          ? editor.selectedRange
+                          : NSMakeRange(MIN(self.insertionLocation,
+                                            field.stringValue.length),
+                                        0);
+  if (!indicator || selection.location == NSNotFound ||
       selection.length > 0 || !field.window) {
     indicator.hidden = YES;
     return;
   }
 
-  // The field editor belongs to the menu window rather than the search
-  // field. Ask it for the real insertion geometry in screen coordinates,
-  // then project that point back into the search field for the explicit
-  // system insertion indicator.
-  NSUInteger textLength = editor.string.length;
+  NSString* text = editor ? editor.string : field.stringValue;
+  NSUInteger textLength = text.length;
   NSUInteger location = MIN(selection.location, textLength);
-  BOOL atEnd = location == textLength;
-  NSRange geometryRange = NSMakeRange(location, 0);
-  if (textLength > 0) {
-    geometryRange = atEnd ? NSMakeRange(textLength - 1, 1)
-                          : NSMakeRange(location, 1);
+  self.insertionLocation = location;
+  CGFloat caretX = 0;
+  CGFloat caretHeight = 16.0;
+
+  if (editor) {
+    // The field editor belongs to the menu window rather than the search
+    // field. Ask it for the real insertion geometry in screen coordinates,
+    // then project that point back into the search field.
+    BOOL atEnd = location == textLength;
+    NSRange geometryRange = NSMakeRange(location, 0);
+    if (textLength > 0) {
+      geometryRange = atEnd ? NSMakeRange(textLength - 1, 1)
+                            : NSMakeRange(location, 1);
+    }
+    NSRect screenRect =
+        [editor firstRectForCharacterRange:geometryRange actualRange:NULL];
+    NSRect windowRect = [field.window convertRectFromScreen:screenRect];
+    NSRect localRect = [field convertRect:windowRect fromView:nil];
+    caretX = atEnd && textLength > 0 ? NSMaxX(localRect)
+                                     : NSMinX(localRect);
+    caretHeight = MIN(MAX(NSHeight(localRect), 14.0),
+                      MAX(14.0, NSHeight(field.bounds) - 8.0));
+    editor.insertionPointColor = NSColor.clearColor;
+  } else {
+    // NSMenu can retain keyboard ownership and decline to create a field
+    // editor. The query still receives keystrokes through our event monitor,
+    // so derive the caret position from the field's own text geometry.
+    NSRect textRect = [field.cell titleRectForBounds:field.bounds];
+    NSString* prefix = [text substringToIndex:location];
+    NSFont* font = field.font ?: [NSFont systemFontOfSize:13];
+    CGFloat prefixWidth =
+        ceil([prefix sizeWithAttributes:@{NSFontAttributeName : font}].width);
+    caretX = NSMinX(textRect) + prefixWidth;
+    caretHeight = MIN(16.0, MAX(14.0, NSHeight(textRect)));
   }
-  NSRect screenRect =
-      [editor firstRectForCharacterRange:geometryRange actualRange:NULL];
-  NSRect windowRect = [field.window convertRectFromScreen:screenRect];
-  NSRect localRect = [field convertRect:windowRect fromView:nil];
-  CGFloat caretX = atEnd && textLength > 0 ? NSMaxX(localRect)
-                                           : NSMinX(localRect);
-  CGFloat caretHeight = MIN(MAX(NSHeight(localRect), 14.0),
-                            MAX(14.0, NSHeight(field.bounds) - 8.0));
+
   CGFloat scale = MAX(1.0, field.window.backingScaleFactor);
+  CGFloat minimumX = 6.0;
+  CGFloat maximumX = MAX(minimumX, NSWidth(field.bounds) - 22.0);
+  caretX = MIN(MAX(caretX, minimumX), maximumX);
   caretX = round(caretX * scale) / scale;
   CGFloat caretY = round(((NSHeight(field.bounds) - caretHeight) / 2.0) *
                          scale) /
                    scale;
 
-  editor.insertionPointColor = NSColor.clearColor;
-  indicator.frame = NSMakeRect(caretX, caretY, 1.0, caretHeight);
+  // The field editor is installed as a separate window-level view and can
+  // cover subviews of NSSearchField. Put the caret at the top of the menu's
+  // content hierarchy so it stays visible over both the cell and editor.
+  NSView* overlayContainer = field.window.contentView;
+  [indicator removeFromSuperview];
+  [overlayContainer addSubview:indicator
+                    positioned:NSWindowAbove
+                    relativeTo:nil];
+  NSRect caretInField = NSMakeRect(caretX, caretY, 1.0, caretHeight);
+  indicator.frame = [field convertRect:caretInField toView:overlayContainer];
   indicator.hidden = NO;
-  if (@available(macOS 14.0, *)) {
-    NSTextInsertionIndicator* systemIndicator =
-        (NSTextInsertionIndicator*)indicator;
-    systemIndicator.displayMode = NSTextInsertionIndicatorDisplayModeAutomatic;
-  }
 }
 
 - (void)hideInsertionIndicator {
@@ -812,7 +849,12 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     [field selectText:nil];
     editor = field.currentEditor;
   }
-  if (!editor) return;
+  if (!editor) {
+    self.headerView.insertionLocation =
+        MIN(selection.location, field.stringValue.length);
+    [self.headerView updateInsertionIndicator];
+    return;
+  }
 
   if ([editor isKindOfClass:[NSTextView class]]) {
     [self observeFieldEditor:(NSTextView*)editor];
@@ -848,16 +890,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)installCaretBlinkKeepAlive {
   [self.caretBlinkTimer invalidate];
   self.caretBlinkTimer = nil;
-  if (@available(macOS 14.0, *)) {
-    // NSTextInsertionIndicator owns its blink cycle and explicitly remains
-    // visible while NSMenu pumps its event-tracking runloop mode.
-    [self.headerView updateInsertionIndicator];
-    return;
-  }
-
-  // macOS 13 has no NSTextInsertionIndicator. Blink the fallback view on
-  // both runloop modes so it remains active while NSMenu tracks events.
+  // Drive the blink explicitly in NSEventTrackingRunLoopMode. AppKit's own
+  // insertion timer is not reliable while NSMenu owns its modal event loop,
+  // and the field editor may not exist at all.
   __block BOOL caretVisible = YES;
+  [self.headerView updateInsertionIndicator];
   self.caretBlinkTimer = [NSTimer timerWithTimeInterval:0.5
                                                  repeats:YES
                                                    block:^(NSTimer* _Nonnull t) {
@@ -867,8 +904,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
       return;
     }
     caretVisible = !caretVisible;
-    [header updateInsertionIndicator];
-    header.insertionIndicator.hidden = !caretVisible;
+    if (caretVisible) {
+      [header updateInsertionIndicator];
+    } else {
+      header.insertionIndicator.hidden = YES;
+    }
   }];
   [[NSRunLoop currentRunLoop] addTimer:self.caretBlinkTimer
                                forMode:NSEventTrackingRunLoopMode];
@@ -1558,26 +1598,91 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
         editor = strongHeader.searchField.currentEditor;
         if (editor) {
           [editor keyDown:event];
+          [strongHeader updateInsertionIndicator];
           return nil;
         }
-        return event;
+        {
+          NSString* value = strongHeader.searchField.stringValue ?: @"";
+          NSUInteger location = MIN(strongHeader.insertionLocation,
+                                    value.length);
+          if (event.keyCode == 123 && location > 0) {
+            NSRange previous =
+                [value rangeOfComposedCharacterSequenceAtIndex:location - 1];
+            location = previous.location;
+          } else if (event.keyCode == 124 && location < value.length) {
+            NSRange next =
+                [value rangeOfComposedCharacterSequenceAtIndex:location];
+            location = NSMaxRange(next);
+          }
+          strongHeader.insertionLocation = location;
+          [strongHeader updateInsertionIndicator];
+          return nil;
+        }
+      case 51:   // Delete / Backspace
+      case 117:  // Forward Delete
+        [strongHeader.helper keepSearchFieldActive];
+        editor = strongHeader.searchField.currentEditor;
+        if (editor) {
+          [editor keyDown:event];
+          return nil;
+        }
+        {
+          NSString* value = strongHeader.searchField.stringValue ?: @"";
+          NSUInteger location = MIN(strongHeader.insertionLocation,
+                                    value.length);
+          NSRange deletionRange = NSMakeRange(NSNotFound, 0);
+          if (event.keyCode == 51 && location > 0) {
+            deletionRange =
+                [value rangeOfComposedCharacterSequenceAtIndex:location - 1];
+          } else if (event.keyCode == 117 && location < value.length) {
+            deletionRange =
+                [value rangeOfComposedCharacterSequenceAtIndex:location];
+          }
+          if (deletionRange.location != NSNotFound) {
+            strongHeader.searchField.stringValue =
+                [value stringByReplacingCharactersInRange:deletionRange
+                                                withString:@""];
+            strongHeader.insertionLocation = deletionRange.location;
+            [strongHeader.helper controlTextDidChange:
+                [NSNotification
+                    notificationWithName:NSControlTextDidChangeNotification
+                                  object:strongHeader.searchField]];
+          }
+          [strongHeader updateInsertionIndicator];
+          return nil;
+        }
       case 53:  // Escape
         return event;
       default:
         break;
     }
-    NSString* characters = event.charactersIgnoringModifiers;
+    NSEventModifierFlags modifiers =
+        event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ((modifiers & (NSEventModifierFlagCommand |
+                      NSEventModifierFlagControl)) != 0) {
+      return event;
+    }
+    NSString* characters = event.characters;
     if (characters.length == 0) return event;
+    if ([characters rangeOfCharacterFromSet:
+                        NSCharacterSet.controlCharacterSet].location !=
+        NSNotFound) {
+      return event;
+    }
     [strongHeader.helper keepSearchFieldActive];
     editor = strongHeader.searchField.currentEditor;
     if (editor) {
       [editor keyDown:event];
     } else {
-      // Field hadn't been edited yet — append the keystroke and fire
-      // a synthetic change so the filter updates.
+      // NSMenu kept keyboard ownership, so edit the query through the custom
+      // insertion model and fire the same change notification as NSTextView.
       NSString* current = strongHeader.searchField.stringValue ?: @"";
+      NSUInteger location = MIN(strongHeader.insertionLocation,
+                                current.length);
       strongHeader.searchField.stringValue =
-          [current stringByAppendingString:characters];
+          [current stringByReplacingCharactersInRange:NSMakeRange(location, 0)
+                                            withString:characters];
+      strongHeader.insertionLocation = location + characters.length;
       [strongHeader.helper controlTextDidChange:
           [NSNotification notificationWithName:NSControlTextDidChangeNotification
                                         object:strongHeader.searchField]];
