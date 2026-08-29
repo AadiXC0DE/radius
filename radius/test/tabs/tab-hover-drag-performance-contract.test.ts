@@ -480,6 +480,16 @@ test('pinned reorder clears runtime transforms before measuring the committed gr
     /traceCommitLayout = skipLayoutAnimation && isSidebarDragDebugAlwaysEnabled\(\)/,
     'extra pinned geometry measurements should remain debug-only',
   )
+  assert.match(
+    pinnedLayoutEffect,
+    /const skipLayoutAnimation = dragJustEnded \|\| suppressPostDragCommitAnimation/,
+    'the authoritative order commit following drag cleanup must remain outside FLIP animation ownership',
+  )
+  assert.match(
+    pinnedLayoutEffect,
+    /now <= postDragLayoutAnimationSuppressionUntilRef\.current/,
+    'post-drag suppression should be bounded instead of leaking into later unrelated pinned changes',
+  )
 
   const clearPinnedRuntimeTransform = sidebarPinnedRuntimePreview.slice(
     sidebarPinnedRuntimePreview.indexOf('function clearPinnedRuntimeTransform'),

@@ -90,6 +90,7 @@ type PinnedFaviconBorderStyle = CSSProperties & {
 
 const PINNED_TILE_MOTION_DURATION_MS = 170
 const PINNED_TILE_MOTION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const PINNED_POST_DRAG_LAYOUT_SUPPRESSION_MS = 250
 
 function pinnedTileRect(element: HTMLElement): PinnedTileRect {
   const rect = element.getBoundingClientRect()
@@ -161,6 +162,8 @@ function TabsSidebarPinnedSectionComponent({
   const activePinnedAnimationsRef = useRef(new Map<string, Animation>())
   const pendingPinnedMotionRemovalsRef = useRef(new Map<string, number>())
   const pinnedCommitLayoutTraceGenerationRef = useRef(0)
+  const postDragLayoutAnimationSuppressionUntilRef = useRef(0)
+  const previousPinnedLayoutSignatureRef = useRef<string | null>(null)
   const wasTabDragInProgressRef = useRef(false)
   const setPinnedMotionElementRef = useCallback((slotId: string, element: HTMLElement | null) => {
     const pendingRemoval = pendingPinnedMotionRemovalsRef.current.get(slotId)
@@ -245,7 +248,24 @@ function TabsSidebarPinnedSectionComponent({
     const previousRects = previousPinnedRectsRef.current
     const nextRects = new Map<string, PinnedTileRect>()
     const activeAnimations = activePinnedAnimationsRef.current
-    const skipLayoutAnimation = !isTabDragInProgress && wasTabDragInProgressRef.current
+    const now = window.performance.now()
+    const previousPinnedLayoutSignature = previousPinnedLayoutSignatureRef.current
+    const dragJustEnded = !isTabDragInProgress && wasTabDragInProgressRef.current
+    if (dragJustEnded) {
+      postDragLayoutAnimationSuppressionUntilRef.current =
+        now + PINNED_POST_DRAG_LAYOUT_SUPPRESSION_MS
+    }
+    const layoutSignatureChanged =
+      previousPinnedLayoutSignature !== null &&
+      previousPinnedLayoutSignature !== pinnedLayoutSignature
+    const suppressPostDragCommitAnimation =
+      !isTabDragInProgress &&
+      layoutSignatureChanged &&
+      now <= postDragLayoutAnimationSuppressionUntilRef.current
+    const skipLayoutAnimation = dragJustEnded || suppressPostDragCommitAnimation
+    if (suppressPostDragCommitAnimation) {
+      postDragLayoutAnimationSuppressionUntilRef.current = 0
+    }
     const traceCommitLayout = skipLayoutAnimation && isSidebarDragDebugAlwaysEnabled()
     const beforeCleanup = traceCommitLayout
       ? summarizePinnedTileMotionState(pinnedMotionElementsRef.current, activeAnimations)
@@ -274,7 +294,11 @@ function TabsSidebarPinnedSectionComponent({
           beforeCleanupLayout,
           afterCleanupLayout,
         ),
+        dragJustEnded,
+        layoutSignatureChanged,
         pinnedLayoutSignature,
+        previousPinnedLayoutSignature,
+        suppressPostDragCommitAnimation,
       })
     }
 
@@ -394,6 +418,7 @@ function TabsSidebarPinnedSectionComponent({
     }
 
     previousPinnedRectsRef.current = nextRects
+    previousPinnedLayoutSignatureRef.current = pinnedLayoutSignature
     wasTabDragInProgressRef.current = isTabDragInProgress
     if (traceCommitLayout) {
       const measuredLayout = captureSidebarPinnedLayoutDebugState()
@@ -408,8 +433,11 @@ function TabsSidebarPinnedSectionComponent({
           measuredLayout,
         ),
         motionDecisions,
+        dragJustEnded,
         pinnedLayoutSignature,
+        previousPinnedLayoutSignature,
         rects: [...nextRects].map(([slotId, rect]) => ({ rect, slotId })),
+        suppressPostDragCommitAnimation,
       })
 
       const logPostCommitFrame = (phase: 'first-raf' | 'second-raf' | 'motion-deadline') => {
