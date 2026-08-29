@@ -1028,6 +1028,87 @@ test('closeActiveTab commits opener successor and detaches an emptied project re
   )
 })
 
+test('closeActiveTab preserves the visual frame slot when native and sidebar indexes differ', async () => {
+  const model = new TabWorkspaceModel()
+  const committedSnapshot = {
+    revision: 9,
+    layoutRevision: 3,
+    ids: [12, 1, 2, 3, 4, 5],
+    activeTabId: 5,
+    states: [
+      { id: 12, groupId: 20, highlighted: false },
+      { id: 1, groupId: -1, highlighted: false },
+      { id: 2, groupId: -1, highlighted: false },
+      { id: 3, groupId: -1, highlighted: false },
+      { id: 4, groupId: -1, highlighted: false },
+      { id: 5, groupId: -1, highlighted: true },
+    ],
+    groups: [{ id: 20, groupId: 20, index: 0 }],
+    layout: { slots: [], activeSlotId: null, focusedCellId: null },
+    validation: { valid: true, issues: [] },
+  } as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  model.bindNativeCapabilities({
+    closeActiveTab: async () => ({
+      acceptedRevision: 9,
+      acceptedLayoutRevision: 3,
+      snapshot: committedSnapshot,
+      activeTabId: 5,
+      closedTabIds: [13],
+      blockedTabIds: [],
+      results: { 13: { closed: true } },
+    } as BrowserShellElectronWebContentsCloseTabsResult),
+    readNativeSnapshot: () => committedSnapshot,
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({
+    revision: 8,
+    layoutRevision: 3,
+    ids: [12, 1, 2, 3, 4, 13, 5],
+    activeTabId: 13,
+    statesById: new Map([
+      [12, { groupId: 20, pinned: false }],
+      [1, { groupId: -1, pinned: false }],
+      [2, { groupId: -1, pinned: false }],
+      [3, { groupId: -1, pinned: false }],
+      [4, { groupId: -1, pinned: false }],
+      [13, { groupId: 21, pinned: false }],
+      [5, { groupId: -1, pinned: false }],
+    ]),
+  }, {
+    groups: [
+      group({
+        id: 'project-chat:pinned',
+        nativeGroupId: 20,
+        kind: 'project-chat',
+        projectId: 'pinned',
+        pinned: true,
+        tabIds: [12],
+      }),
+      group({
+        id: 'project-chat:normal',
+        nativeGroupId: 21,
+        kind: 'project-chat',
+        projectId: 'normal',
+        tabIds: [13],
+      }),
+    ],
+  })
+
+  const outcome = await model.closeActiveTab({ activeTabId: 13 })
+  assert.ok(outcome)
+  const emptied = outcome.snapshot.groups.find((entry) => entry.id === 'project-chat:normal')
+  assert.ok(emptied)
+  assert.equal(
+    emptied.emptyGroupOrderIndex,
+    4,
+    'the durable empty row keeps its normal sidebar-frame position, not native strip index 5',
+  )
+  assert.deepEqual(
+    outcome.snapshot.groups.map((entry) => entry.id),
+    ['project-chat:pinned', 'project-chat:normal'],
+  )
+})
+
 test('closeActiveTab rolls back the draining project marker when native blocks', async () => {
   const model = new TabWorkspaceModel()
   model.bindNativeCapabilities({
@@ -1373,6 +1454,134 @@ test('active create seeds a new project group from the compact native acknowledg
   assert.deepEqual(createdGroup.tabIds, [3])
   assert.equal(createdGroup.nativeGroupId, 23)
   assert.equal(createdGroup.projectId, 'p1')
+})
+
+test('createTabInNewGroup creates and places a project group with one compact native acknowledgement', () => {
+  const model = new TabWorkspaceModel()
+  const creates: BrowserShellElectronWebContentsCreateGroupedTabOptions[] = []
+  model.bindNativeCapabilities({
+    createGroupedTab: (options) => {
+      creates.push(options)
+      return {
+        tabId: 101,
+        groupId: 40,
+        activeTabId: 101,
+        acceptedRevision: 8,
+        acceptedLayoutRevision: 2,
+        snapshotDeferred: true,
+        index: 1,
+        state: { id: 101, groupId: 40, highlighted: true },
+      }
+    },
+    resolveLiveNativeGroupId: (candidate) => {
+      const id = typeof candidate === 'string' ? candidate : candidate.id
+      return id === 'project-chat:p1' ? 11 : id === 'project-chat:p2' ? 22 : id === 'group-tabs' ? 30 : null
+    },
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({
+    revision: 7,
+    layoutRevision: 2,
+    ids: [10, 20, 99],
+    activeTabId: 10,
+    statesById: new Map([
+      [10, { groupId: 11, highlighted: true }],
+      [20, { groupId: 30, highlighted: false }],
+      [99, { groupId: -1, highlighted: false }],
+    ]),
+  }, {
+    groups: [
+      group({ id: 'project-chat:p1', kind: 'project-chat', projectId: 'p1', pinned: true, tabIds: [10] }),
+      group({ id: 'project-chat:p2', kind: 'project-chat', projectId: 'p2', pinned: true, tabIds: [] }),
+      group({ id: 'group-tabs', pinned: true, tabIds: [20] }),
+    ],
+  })
+
+  const outcome = model.createTabInNewGroup({
+    createTab: { url: 'about:blank#project-three', active: true },
+    name: 'Project Three',
+    kind: 'project-chat',
+    pinned: true,
+    pinnedGroupIndex: 2,
+    projectId: 'p3',
+  })
+
+  assert.ok(outcome)
+  assert.equal(creates.length, 1)
+  assert.equal(creates[0].expectedRevision, 7)
+  assert.deepEqual(creates[0].group.groupPlacement, { afterGroup: 22 })
+  assert.deepEqual(
+    outcome.groups.filter((entry) => entry.pinned).map((entry) => entry.id),
+    ['project-chat:p1', 'project-chat:p2', outcome.groupId, 'group-tabs'],
+  )
+  assert.equal(outcome.tabId, 101)
+  assert.deepEqual(outcome.snapshot.orderedTabIds, [10, 101, 20, 99])
+  assert.equal(outcome.snapshot.activeTabId, 101)
+})
+
+test('createTabInExistingGroup rehydrates an empty project group at its native slot in one commit', () => {
+  const model = new TabWorkspaceModel()
+  const creates: BrowserShellElectronWebContentsCreateGroupedTabOptions[] = []
+  model.bindNativeCapabilities({
+    createGroupedTab: (options) => {
+      creates.push(options)
+      return {
+        tabId: 303,
+        groupId: 22,
+        activeTabId: 10,
+        acceptedRevision: 9,
+        acceptedLayoutRevision: 2,
+        snapshotDeferred: true,
+        index: 1,
+        state: { id: 303, groupId: 22, highlighted: false },
+      }
+    },
+    resolveLiveNativeGroupId: (candidate) => {
+      const id = typeof candidate === 'string' ? candidate : candidate.id
+      return id === 'project-chat:p1' ? 11 : id === 'project-chat:p2' ? 22 : null
+    },
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({
+    revision: 8,
+    layoutRevision: 2,
+    ids: [10, 99],
+    activeTabId: 10,
+    statesById: new Map([
+      [10, { groupId: 11, highlighted: true }],
+      [99, { groupId: -1, highlighted: false }],
+    ]),
+  }, {
+    groups: [
+      group({ id: 'project-chat:p1', kind: 'project-chat', projectId: 'p1', tabIds: [10], nativeGroupId: 11 }),
+      group({
+        id: 'project-chat:p2',
+        kind: 'project-chat',
+        projectId: 'p2',
+        tabIds: [],
+        emptyGroupOrderIndex: 1,
+      }),
+    ],
+  })
+
+  const outcome = model.createTabInExistingGroup({
+    createTab: { url: 'about:blank#project-two', active: false },
+    groupId: 'project-chat:p2',
+  })
+
+  assert.ok(outcome)
+  assert.equal(creates.length, 1)
+  assert.equal(creates[0].expectedRevision, 8)
+  assert.equal(creates[0].group.groupId, 22)
+  assert.equal(creates[0].group.index, 0)
+  assert.equal(
+    (creates[0].group.metadata as { radius?: { group?: { emptyGroupOrderIndex?: number } } })
+      .radius?.group?.emptyGroupOrderIndex,
+    undefined,
+  )
+  assert.deepEqual(outcome.snapshot.orderedTabIds, [10, 303, 99])
+  assert.equal(outcome.snapshot.activeTabId, 10)
+  assert.deepEqual(outcome.groups.map((entry) => entry.id), ['project-chat:p1', 'project-chat:p2'])
+  assert.deepEqual(outcome.groups[1].tabIds, [303])
+  assert.equal(outcome.groups[1].nativeGroupId, 22)
 })
 
 test('closeActiveTab decides last-tab replacement in the model', async () => {

@@ -1811,9 +1811,16 @@ test('renderer tab transactions have no sequential JavaScript mutation fallback'
   assertIncludes(compiler, "type: 'moveSplitTab'")
   assertIncludes(compiler, "type: 'unsplitTab'")
   assertIncludes(compiler, "if (operation.type === 'promoteDetachedTab')")
-  assertIncludes(applyTransaction, 'const preparedCreateBurst = prepareDetachedCreateBurstTransaction(operations);')
+  assertIncludes(applyTransaction, 'const preparedCreateGroup = prepareDetachedCreateGroupTransaction(operations);')
+  assertIncludes(
+    applyTransaction,
+    'prepareDetachedCreateBurstTransaction(operations, transaction.expectedRevision !== undefined)',
+  )
   assertIncludes(applyTransaction, 'prepareDetachedCreateSplitTransaction(operations)')
-  assertIncludes(applyTransaction, 'destroyPreparedTabTransactionCreates(preparedCreateBurst, preparedCreateSplit);')
+  assertIncludes(
+    applyTransaction,
+    'destroyPreparedTabTransactionCreates(preparedCreateGroup ?? preparedCreateBurst, preparedCreateSplit);',
+  )
   assertIncludes(applyTransaction, 'nativePlan = compileNativeTabStripTransactionPlan(executableOperations);')
   assertIncludes(
     applyTransaction,
