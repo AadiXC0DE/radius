@@ -127,6 +127,7 @@ import {
   type SidebarRuntimeTransformCommand,
 } from '@renderer/features/tabs/lib/sidebar-drag-transaction'
 import {
+  captureSidebarPinnedLayoutDebugState,
   captureSidebarPointerHitDebugState,
   captureSidebarVisualDebugState,
   captureSidebarVisualDebugSnapshot,
@@ -3673,6 +3674,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         pointerHitStack: pointer
           ? captureSidebarPointerHitDebugState(pointer.clientX, pointer.clientY)
           : [],
+        pinnedLayout: captureSidebarPinnedLayoutDebugState(),
         source,
         state: {
           ...state,

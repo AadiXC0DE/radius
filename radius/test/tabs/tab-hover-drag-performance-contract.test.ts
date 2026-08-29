@@ -19,6 +19,7 @@ const sidebarPointerGestureControllerPath = join(radiusRoot, 'src/renderer/featu
 const sidebarTabPointerFlowPath = join(radiusRoot, 'src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
 const sidebarGroupPointerFlowPath = join(radiusRoot, 'src/renderer/features/tabs/hooks/sidebar-group-pointer-flow.ts')
 const sidebarDragGeometryPath = join(radiusRoot, 'src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
+const sidebarDragDebugLogPath = join(radiusRoot, 'src/renderer/features/tabs/lib/sidebar-drag-debug-log.ts')
 const sidebarDragRuntimePath = join(radiusRoot, 'src/renderer/features/tabs/lib/sidebar-drag-runtime.ts')
 const sidebarDragPerformancePath = join(radiusRoot, 'src/renderer/features/tabs/lib/sidebar-drag-performance.ts')
 const sidebarDragPlacementPath = join(radiusRoot, 'src/renderer/features/tabs/lib/sidebar-drag-placement.ts')
@@ -489,6 +490,34 @@ test('pinned reorder clears runtime transforms before measuring the committed gr
     /setProperty\('transition', 'none', 'important'\)[\s\S]*?removeProperty\('transform'\)[\s\S]*?getComputedStyle\(element\)\.transform[\s\S]*?removeProperty\('transition'\)/,
     'commit cleanup should resolve transform:none before restoring stylesheet transition ownership',
   )
+})
+
+test('pinned reorder diagnostics correlate native commit, grid reflow, and post-paint motion', async () => {
+  const [debugLog, pinnedSection, pointerFlow, runtime] = await Promise.all([
+    readFile(sidebarDragDebugLogPath, 'utf8'),
+    readFile(sidebarPinnedSectionPath, 'utf8'),
+    readFile(sidebarTabPointerFlowPath, 'utf8'),
+    readFile(contentviewRuntimePath, 'utf8'),
+  ])
+
+  assert.match(debugLog, /export function captureSidebarPinnedLayoutDebugState/)
+  assert.match(debugLog, /gridTemplateColumns/)
+  assert.match(debugLog, /offsetLeft/)
+  assert.match(debugLog, /element\.getAnimations\?\.\(\)/)
+  assert.match(debugLog, /export function diffSidebarPinnedLayoutDebugState/)
+
+  assert.match(pinnedSection, /data-slot-id=\{entry\.slotId\}/)
+  assert.match(pinnedSection, /pinned-drag:commit-layout:preview-cleared/)
+  assert.match(pinnedSection, /logPostCommitFrame\('first-raf'\)/)
+  assert.match(pinnedSection, /logPostCommitFrame\('second-raf'\)/)
+  assert.match(pinnedSection, /logPostCommitFrame\('motion-deadline'\)/)
+  assert.match(pinnedSection, /layoutDeltaFromBeforeCleanup/)
+
+  assert.match(pointerFlow, /pinned-drag:release:before-native-commit/)
+  assert.match(pointerFlow, /pinned-drag:release:after-authoritative-flush/)
+  assert.match(pointerFlow, /pinned-drag:release:after-runtime-settle/)
+  assert.match(runtime, /runtime:set-tab-pinned:native-committed/)
+  assert.match(runtime, /runtime:set-tab-pinned:renderer-projection-enqueued/)
 })
 
 test('sidebar tab reorder hot path uses a prepared drag runtime', async () => {

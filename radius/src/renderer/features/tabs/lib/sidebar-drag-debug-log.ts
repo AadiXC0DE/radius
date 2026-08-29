@@ -29,8 +29,257 @@ type SidebarVisualDebugRow = Record<string, unknown> & {
   transform: string | null
 }
 
+type SidebarPinnedLayoutDebugRect = {
+  bottom: number
+  height: number
+  left: number
+  right: number
+  top: number
+  width: number
+}
+
+type SidebarPinnedLayoutDebugElement = {
+  clientSize: { height: number; width: number }
+  dataset: Record<string, string | null>
+  offsetSize: { height: number; width: number }
+  rect: SidebarPinnedLayoutDebugRect
+  scrollSize: { height: number; width: number }
+  style: Record<string, string>
+}
+
+export type SidebarPinnedLayoutDebugState = {
+  devicePixelRatio: number
+  grid: SidebarPinnedLayoutDebugElement | null
+  section: SidebarPinnedLayoutDebugElement | null
+  tiles: Array<{
+    animations: Array<{
+      currentTime: number | null
+      playState: AnimationPlayState
+      progress: number | null
+      playbackRate: number
+    }>
+    dataset: Record<string, string | null>
+    domIndex: number
+    elementKey: string
+    layout: {
+      height: number
+      left: number
+      top: number
+      width: number
+    }
+    rect: SidebarPinnedLayoutDebugRect
+    slotId: string | null
+    style: Record<string, string>
+    tabIds: number[]
+  }>
+}
+
 function roundDebugPx(value: number): number {
   return Math.round(value * 100) / 100
+}
+
+function pinnedLayoutDebugRect(rect: DOMRect): SidebarPinnedLayoutDebugRect {
+  return {
+    bottom: roundDebugPx(rect.bottom),
+    height: roundDebugPx(rect.height),
+    left: roundDebugPx(rect.left),
+    right: roundDebugPx(rect.right),
+    top: roundDebugPx(rect.top),
+    width: roundDebugPx(rect.width),
+  }
+}
+
+function capturePinnedLayoutDebugElement(
+  element: HTMLElement | null,
+): SidebarPinnedLayoutDebugElement | null {
+  if (!element) return null
+  const style = window.getComputedStyle(element)
+  return {
+    clientSize: {
+      height: roundDebugPx(element.clientHeight),
+      width: roundDebugPx(element.clientWidth),
+    },
+    dataset: {
+      pinnedRuntimeSection: element.dataset.sidebarPinnedRuntimeSection ?? null,
+      previewOnly: element.dataset.previewOnly ?? null,
+    },
+    offsetSize: {
+      height: roundDebugPx(element.offsetHeight),
+      width: roundDebugPx(element.offsetWidth),
+    },
+    rect: pinnedLayoutDebugRect(element.getBoundingClientRect()),
+    scrollSize: {
+      height: roundDebugPx(element.scrollHeight),
+      width: roundDebugPx(element.scrollWidth),
+    },
+    style: {
+      columnGap: style.columnGap,
+      display: style.display,
+      gridAutoColumns: style.gridAutoColumns,
+      gridAutoFlow: style.gridAutoFlow,
+      gridAutoRows: style.gridAutoRows,
+      gridTemplateColumns: style.gridTemplateColumns,
+      gridTemplateRows: style.gridTemplateRows,
+      height: style.height,
+      marginBottom: style.marginBottom,
+      minHeight: style.minHeight,
+      paddingBottom: style.paddingBottom,
+      paddingLeft: style.paddingLeft,
+      paddingRight: style.paddingRight,
+      paddingTop: style.paddingTop,
+      rowGap: style.rowGap,
+      transition: style.transition,
+      width: style.width,
+    },
+  }
+}
+
+function parsePinnedLayoutTabIds(element: HTMLElement): number[] {
+  const explicitTabIds = element.dataset.tabIds
+    ?.split(',')
+    .map((value) => Number(value))
+    .filter(Number.isFinite) ?? []
+  if (explicitTabIds.length > 0) return explicitTabIds
+  const ownTabId = Number(element.dataset.tabId)
+  return Number.isFinite(ownTabId) ? [ownTabId] : []
+}
+
+export function captureSidebarPinnedLayoutDebugState(): SidebarPinnedLayoutDebugState {
+  if (typeof document === 'undefined') {
+    return { devicePixelRatio: 1, grid: null, section: null, tiles: [] }
+  }
+  const section = document.querySelector<HTMLElement>('.tabs-sidebar__pinned-section')
+  const grid = section?.querySelector<HTMLElement>('.tabs-sidebar__pinned-grid') ?? null
+  const tiles = grid
+    ? Array.from(grid.children)
+        .filter((candidate): candidate is HTMLElement => (
+          candidate instanceof HTMLElement &&
+          candidate.classList.contains('tabs-sidebar__pinned-tab')
+        ))
+        .map((element, domIndex) => {
+          const style = window.getComputedStyle(element)
+          const slotId = element.dataset.slotId ?? null
+          const tabIds = parsePinnedLayoutTabIds(element)
+          const animations = (element.getAnimations?.() ?? []).map((animation) => {
+            const timing = animation.effect?.getComputedTiming()
+            const currentTime = animation.currentTime
+            return {
+              currentTime: typeof currentTime === 'number'
+                ? roundDebugPx(currentTime)
+                : null,
+              playbackRate: animation.playbackRate,
+              playState: animation.playState,
+              progress: typeof timing?.progress === 'number'
+                ? roundDebugPx(timing.progress)
+                : null,
+            }
+          })
+          return {
+            animations,
+            dataset: {
+              active: element.dataset.active ?? null,
+              reordering: element.dataset.reordering ?? null,
+              runtimeCleanupToken: element.dataset.sidebarPinnedRuntimeCleanupToken ?? null,
+              runtimeTransform: element.dataset.sidebarPinnedRuntimeTransform ?? null,
+              tornOut: element.dataset.tornOut ?? null,
+            },
+            domIndex,
+            elementKey: slotId ?? `tabs:${tabIds.join(',') || domIndex}`,
+            layout: {
+              height: roundDebugPx(element.offsetHeight),
+              left: roundDebugPx(element.offsetLeft),
+              top: roundDebugPx(element.offsetTop),
+              width: roundDebugPx(element.offsetWidth),
+            },
+            rect: pinnedLayoutDebugRect(element.getBoundingClientRect()),
+            slotId,
+            style: {
+              display: style.display,
+              gridColumn: style.gridColumn,
+              gridRow: style.gridRow,
+              inlineTransform: element.style.transform || '',
+              inlineTransition: element.style.transition || '',
+              opacity: style.opacity,
+              transform: style.transform,
+              transition: style.transition,
+              visibility: style.visibility,
+              width: style.width,
+            },
+            tabIds,
+          }
+        })
+    : []
+  return {
+    devicePixelRatio: window.devicePixelRatio,
+    grid: capturePinnedLayoutDebugElement(grid),
+    section: capturePinnedLayoutDebugElement(section),
+    tiles,
+  }
+}
+
+function pinnedLayoutRectDelta(
+  before: SidebarPinnedLayoutDebugRect | null | undefined,
+  after: SidebarPinnedLayoutDebugRect | null | undefined,
+): Record<string, number> | null {
+  if (!before || !after) return null
+  return {
+    height: roundDebugPx(after.height - before.height),
+    left: roundDebugPx(after.left - before.left),
+    top: roundDebugPx(after.top - before.top),
+    width: roundDebugPx(after.width - before.width),
+  }
+}
+
+export function diffSidebarPinnedLayoutDebugState(
+  before: SidebarPinnedLayoutDebugState | null,
+  after: SidebarPinnedLayoutDebugState,
+): Record<string, unknown> {
+  if (!before) return { baselineMissing: true }
+  const beforeTiles = new Map(before.tiles.map((tile) => [tile.elementKey, tile]))
+  const afterTiles = new Map(after.tiles.map((tile) => [tile.elementKey, tile]))
+  const changedTiles = after.tiles.flatMap((tile) => {
+    const previous = beforeTiles.get(tile.elementKey)
+    if (!previous) return [{ elementKey: tile.elementKey, status: 'added' }]
+    const rectDelta = pinnedLayoutRectDelta(previous.rect, tile.rect)
+    const layoutDelta = {
+      height: roundDebugPx(tile.layout.height - previous.layout.height),
+      left: roundDebugPx(tile.layout.left - previous.layout.left),
+      top: roundDebugPx(tile.layout.top - previous.layout.top),
+      width: roundDebugPx(tile.layout.width - previous.layout.width),
+    }
+    const changed =
+      previous.domIndex !== tile.domIndex ||
+      Object.values(rectDelta ?? {}).some((value) => Math.abs(value) >= 0.01) ||
+      Object.values(layoutDelta).some((value) => Math.abs(value) >= 0.01) ||
+      previous.style.transform !== tile.style.transform ||
+      previous.style.width !== tile.style.width ||
+      previous.animations.length !== tile.animations.length
+    return changed
+      ? [{
+          animationCount: {
+            after: tile.animations.length,
+            before: previous.animations.length,
+          },
+          domIndex: { after: tile.domIndex, before: previous.domIndex },
+          elementKey: tile.elementKey,
+          layoutDelta,
+          rectDelta,
+          transform: {
+            after: tile.style.transform,
+            before: previous.style.transform,
+          },
+          width: { after: tile.style.width, before: previous.style.width },
+        }]
+      : []
+  })
+  return {
+    changedTiles,
+    gridRectDelta: pinnedLayoutRectDelta(before.grid?.rect, after.grid?.rect),
+    removedTileKeys: before.tiles
+      .filter((tile) => !afterTiles.has(tile.elementKey))
+      .map((tile) => tile.elementKey),
+    sectionRectDelta: pinnedLayoutRectDelta(before.section?.rect, after.section?.rect),
+  }
 }
 
 function sidebarDragDebugHypothesisId(event: string): SidebarDragDebugHypothesisId {
@@ -41,7 +290,11 @@ function sidebarDragDebugHypothesisId(event: string): SidebarDragDebugHypothesis
   if (event.includes('hysteresis')) return 'H2'
   if (
     event.includes('native-transaction') ||
+    event.includes('native-committed') ||
+    event.includes('authoritative-flush') ||
+    event.includes('commit-layout') ||
     event.includes('commit-settle') ||
+    event.includes('runtime-settle') ||
     event.includes('snapshot') ||
     event.includes('reconcile')
   ) {

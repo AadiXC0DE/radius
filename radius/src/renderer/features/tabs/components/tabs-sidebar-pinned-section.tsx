@@ -23,6 +23,8 @@ import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-
 import { isTabSlotEntryVisiblyActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
 import { buildSidebarPinnedSectionItems } from '@renderer/features/tabs/lib/sidebar-pinned-section-items'
 import {
+  captureSidebarPinnedLayoutDebugState,
+  diffSidebarPinnedLayoutDebugState,
   isSidebarDragDebugAlwaysEnabled,
   logSidebarDragDebugAlways,
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
@@ -158,6 +160,7 @@ function TabsSidebarPinnedSectionComponent({
   const previousPinnedRectsRef = useRef(new Map<string, PinnedTileRect>())
   const activePinnedAnimationsRef = useRef(new Map<string, Animation>())
   const pendingPinnedMotionRemovalsRef = useRef(new Map<string, number>())
+  const pinnedCommitLayoutTraceGenerationRef = useRef(0)
   const wasTabDragInProgressRef = useRef(false)
   const setPinnedMotionElementRef = useCallback((slotId: string, element: HTMLElement | null) => {
     const pendingRemoval = pendingPinnedMotionRemovalsRef.current.get(slotId)
@@ -247,6 +250,9 @@ function TabsSidebarPinnedSectionComponent({
     const beforeCleanup = traceCommitLayout
       ? summarizePinnedTileMotionState(pinnedMotionElementsRef.current, activeAnimations)
       : null
+    const beforeCleanupLayout = traceCommitLayout
+      ? captureSidebarPinnedLayoutDebugState()
+      : null
 
     // The committed native order is now installed in the DOM. Drop the
     // preview transforms before measuring it so they are not applied again
@@ -255,18 +261,29 @@ function TabsSidebarPinnedSectionComponent({
       onPinnedDragSettledLayout()
     }
     if (traceCommitLayout) {
+      const afterCleanupLayout = captureSidebarPinnedLayoutDebugState()
       logSidebarDragDebugAlways('pinned-drag:commit-layout:preview-cleared', {
         afterCleanup: summarizePinnedTileMotionState(
           pinnedMotionElementsRef.current,
           activeAnimations,
         ),
         beforeCleanup,
+        layoutAfterCleanup: afterCleanupLayout,
+        layoutBeforeCleanup: beforeCleanupLayout,
+        layoutDelta: diffSidebarPinnedLayoutDebugState(
+          beforeCleanupLayout,
+          afterCleanupLayout,
+        ),
         pinnedLayoutSignature,
       })
     }
 
+    const motionDecisions: Array<Record<string, unknown>> | null = traceCommitLayout ? [] : null
     for (const [slotId, element] of pinnedMotionElementsRef.current) {
       if (!element.isConnected) {
+        if (traceCommitLayout) {
+          motionDecisions?.push({ action: 'remove-disconnected', slotId })
+        }
         const animation = activeAnimations.get(slotId)
         if (animation) {
           animation.cancel()
@@ -279,6 +296,23 @@ function TabsSidebarPinnedSectionComponent({
       const nextRect = pinnedTileRect(element)
       nextRects.set(slotId, nextRect)
       if (skipLayoutAnimation) {
+        if (traceCommitLayout) {
+          const previousRect = previousRects.get(slotId) ?? null
+          motionDecisions?.push({
+            action: 'clear-post-drag-motion',
+            delta: previousRect
+              ? {
+                  height: nextRect.height - previousRect.height,
+                  left: nextRect.left - previousRect.left,
+                  top: nextRect.top - previousRect.top,
+                  width: nextRect.width - previousRect.width,
+                }
+              : null,
+            nextRect,
+            previousRect,
+            slotId,
+          })
+        }
         const animation = activeAnimations.get(slotId)
         if (animation) {
           animation.cancel()
@@ -288,7 +322,12 @@ function TabsSidebarPinnedSectionComponent({
         continue
       }
       const previousRect = previousRects.get(slotId)
-      if (!previousRect) continue
+      if (!previousRect) {
+        if (traceCommitLayout) {
+          motionDecisions?.push({ action: 'missing-previous-rect', nextRect, slotId })
+        }
+        continue
+      }
 
       const deltaX = previousRect.left - nextRect.left
       const deltaY = previousRect.top - nextRect.top
@@ -300,6 +339,16 @@ function TabsSidebarPinnedSectionComponent({
         Math.abs(scaleX - 1) < 0.01 &&
         Math.abs(scaleY - 1) < 0.01
       ) {
+        if (traceCommitLayout) {
+          motionDecisions?.push({
+            action: 'stable',
+            deltaX,
+            deltaY,
+            scaleX,
+            scaleY,
+            slotId,
+          })
+        }
         continue
       }
 
@@ -324,6 +373,16 @@ function TabsSidebarPinnedSectionComponent({
           fill: 'none',
         },
       )
+      if (traceCommitLayout) {
+        motionDecisions?.push({
+          action: 'animate',
+          deltaX,
+          deltaY,
+          scaleX,
+          scaleY,
+          slotId,
+        })
+      }
       activeAnimations.set(slotId, animation)
       void animation.finished
         .catch(() => {})
@@ -337,11 +396,44 @@ function TabsSidebarPinnedSectionComponent({
     previousPinnedRectsRef.current = nextRects
     wasTabDragInProgressRef.current = isTabDragInProgress
     if (traceCommitLayout) {
+      const measuredLayout = captureSidebarPinnedLayoutDebugState()
+      const traceGeneration = pinnedCommitLayoutTraceGenerationRef.current + 1
+      pinnedCommitLayoutTraceGenerationRef.current = traceGeneration
+      const traceStartedAtMs = window.performance.now()
       logSidebarDragDebugAlways('pinned-drag:commit-layout:measured', {
         activeAnimationSlotIds: [...activeAnimations.keys()],
+        layout: measuredLayout,
+        layoutDeltaFromBeforeCleanup: diffSidebarPinnedLayoutDebugState(
+          beforeCleanupLayout,
+          measuredLayout,
+        ),
+        motionDecisions,
         pinnedLayoutSignature,
         rects: [...nextRects].map(([slotId, rect]) => ({ rect, slotId })),
       })
+
+      const logPostCommitFrame = (phase: 'first-raf' | 'second-raf' | 'motion-deadline') => {
+        if (pinnedCommitLayoutTraceGenerationRef.current !== traceGeneration) return
+        const layout = captureSidebarPinnedLayoutDebugState()
+        logSidebarDragDebugAlways(`pinned-drag:commit-layout:${phase}`, {
+          elapsedMs: window.performance.now() - traceStartedAtMs,
+          layout,
+          layoutDeltaFromMeasured: diffSidebarPinnedLayoutDebugState(measuredLayout, layout),
+          layoutDeltaFromBeforeCleanup: diffSidebarPinnedLayoutDebugState(
+            beforeCleanupLayout,
+            layout,
+          ),
+          pinnedLayoutSignature,
+        })
+      }
+      window.requestAnimationFrame(() => {
+        logPostCommitFrame('first-raf')
+        window.requestAnimationFrame(() => logPostCommitFrame('second-raf'))
+      })
+      window.setTimeout(
+        () => logPostCommitFrame('motion-deadline'),
+        PINNED_TILE_MOTION_DURATION_MS + 50,
+      )
     }
   }, [
     isTabDragInProgress,
@@ -354,6 +446,7 @@ function TabsSidebarPinnedSectionComponent({
     const activeAnimations = activePinnedAnimationsRef.current
     const motionElements = pinnedMotionElementsRef.current
     return () => {
+      pinnedCommitLayoutTraceGenerationRef.current += 1
       for (const removalFrame of pendingRemovals.values()) {
         window.cancelAnimationFrame(removalFrame)
       }
@@ -384,6 +477,7 @@ function TabsSidebarPinnedSectionComponent({
                 <div
                   key="pinned-preview-placeholder"
                   className="tabs-sidebar__pinned-tab tabs-sidebar__pinned-tab--preview"
+                  data-slot-id="pinned-preview-placeholder"
                   aria-hidden="true"
                 />
               )
@@ -444,8 +538,10 @@ function TabsSidebarPinnedSectionComponent({
                 data-favicon-border={isActive && faviconBorderColors ? 'true' : 'false'}
                 data-hovered={!isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
                 data-reordering={isReordering ? 'true' : 'false'}
+                data-slot-id={entry.slotId}
                 data-switcher-highlighted={isSwitcherHighlighted ? 'true' : undefined}
                 data-tab-id={tab.tabId}
+                data-tab-ids={entry.leaves.map((leaf) => leaf.tabId).join(',')}
                 data-torn-out={isTornOut ? 'true' : 'false'}
                 aria-label={tabTitle}
                 style={activePinnedStyle}

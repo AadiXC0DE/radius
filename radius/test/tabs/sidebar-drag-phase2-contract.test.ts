@@ -409,6 +409,7 @@ test('debug Cmd+A produces a durable sidebar observation marker from native and 
   assert.match(preloadSource, /onSidebarDragDebugMarker:/)
   assert.match(sidebarComponentSource, /event\.metaKey[\s\S]*?event\.code === 'KeyA'/)
   assert.match(sidebarComponentSource, /logSidebarDragDebugAlways\('user-marker:command-a'/)
+  assert.match(sidebarComponentSource, /pinnedLayout: captureSidebarPinnedLayoutDebugState\(\)/)
   assert.match(sidebarComponentSource, /captureSidebarVisualDebugSnapshot\(\)/)
   assert.match(sidebarComponentSource, /captureSidebarPointerHitDebugState/)
 })
@@ -509,8 +510,13 @@ test('pinned release uses the existing atomic handoff without a second landing p
   assert.match(pinnedReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setRendererDragGhost\(null\)/)
   assert.match(
     pinnedReleaseSource,
-    /flushSync\(\(\) => \{[\s\S]*?\}\)\s*settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
+    /flushSync\(\(\) => \{[\s\S]*?settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
   )
+  const afterFlushSync = pinnedReleaseSource.slice(
+    pinnedReleaseSource.indexOf('    })', pinnedReleaseSource.indexOf('flushSync(() => {')) + 6,
+    pinnedReleaseSource.indexOf('settleSidebarRuntimeReorderPreviewAfterCommit()'),
+  )
+  assert.doesNotMatch(afterFlushSync, /await |requestAnimationFrame|setTimeout|settleSidebarDragGhost/)
   assert.doesNotMatch(pinnedReleaseSource, /beginPinnedTabLanding|animation\.finished/)
 
   const pinnedBaseStyle = sliceBetween(

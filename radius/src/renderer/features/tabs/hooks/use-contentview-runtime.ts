@@ -228,6 +228,7 @@ import type {
 } from '@shared/tabs/recently-closed'
 import {
   captureSidebarVisualDebugState,
+  isSidebarDragDebugAlwaysEnabled,
   isSidebarDragDebugEnabled,
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
@@ -10364,6 +10365,24 @@ export function useContentViewRuntime(options: {
         console.warn('[browser-shell] failed to sync native pinned tab state', error)
         return
       }
+      const tracePinnedCommit = isSidebarDragDebugAlwaysEnabled()
+      if (tracePinnedCommit) {
+        logSidebarDragDebugAlways('runtime:set-tab-pinned:native-committed', {
+          acceptedLayoutRevision: result.acceptedLayoutRevision,
+          acceptedRevision: result.acceptedRevision,
+          activeTabId: result.snapshot.activeTabId,
+          nativeOrder: result.snapshot.ids,
+          nativePinnedOrder: result.snapshot.states
+            .filter((state) => state.pinned)
+            .map((state) => state.id),
+          pinned,
+          requestedPinnedTabIds,
+          snapshotLayoutRevision: result.snapshot.layoutRevision,
+          snapshotRevision: result.snapshot.revision,
+          tabId,
+          targetTabIds,
+        })
+      }
       if (pinned) {
         foldWorkspaceGroups((prev) => targetTabIds.reduce(
           (next, targetTabId) => ungroupTabModel(next, targetTabId),
@@ -10378,6 +10397,18 @@ export function useContentViewRuntime(options: {
         return orderTabSlotsByTabIds(prev, nextHandleOrder)
       })
       refreshTabPresentation({}, undefined, { nativeSnapshot: result.snapshot })
+      if (tracePinnedCommit) {
+        logSidebarDragDebugAlways('runtime:set-tab-pinned:renderer-projection-enqueued', {
+          managerOrder: nextHandleOrder,
+          pinned,
+          requestedPinnedTabIds,
+          snapshotPinnedOrder: result.snapshot.states
+            .filter((state) => state.pinned)
+            .map((state) => state.id),
+          tabId,
+          targetTabIds,
+        })
+      }
     },
     [manager, tabGroups, latestPinnedTabIdSet, foldWorkspaceSplits, refreshTabPresentation, applyNativeTabTransactionAndSync, foldWorkspaceGroups],
   )

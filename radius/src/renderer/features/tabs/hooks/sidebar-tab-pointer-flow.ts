@@ -46,10 +46,13 @@ import {
   markSidebarDragFrameBenchmarkReactFallbackRequest,
 } from '@renderer/features/tabs/lib/sidebar-drag-frame-benchmark'
 import {
+  captureSidebarPinnedLayoutDebugState,
   captureSidebarPointerHitDebugState,
   captureSidebarTabHandoffDebugState,
   captureSidebarVisualDebugState,
   captureSidebarVisualDebugSnapshot,
+  diffSidebarPinnedLayoutDebugState,
+  isSidebarDragDebugAlwaysEnabled,
   isSidebarDragDebugEnabled,
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
@@ -2771,8 +2774,26 @@ export async function handleSidebarTabPointerEnd(
             tabSlotEntriesRef.current.filter((entry) => entry.tab.pinned),
             current.draggedTabIds,
             releasePlan.targetIndex ?? Number.MAX_SAFE_INTEGER,
-        )
+          )
         : undefined
+    const tracePinnedCommit = isSidebarDragDebugAlwaysEnabled()
+    const pinnedLayoutBeforeCommit = tracePinnedCommit
+      ? captureSidebarPinnedLayoutDebugState()
+      : null
+    if (tracePinnedCommit) {
+      logSidebarDragDebugAlways('pinned-drag:release:before-native-commit', {
+        draggedTabIds: current.draggedTabIds,
+        gestureGeneration: releaseGestureGeneration,
+        layout: pinnedLayoutBeforeCommit,
+        pinnedDropOrder: pinnedDropOrder ?? null,
+        pointerId: current.pointerId,
+        shouldPinTab: releasePlan.shouldPinTab,
+        shouldReorderPinnedTab: releasePlan.shouldReorderPinnedTab,
+        sourcePinned: current.sourcePinned,
+        tabId: current.tabId,
+        targetIndex: releasePlan.targetIndex,
+      })
+    }
     dragSessionRef.current = null
     if (releasePlan.shouldPinTab || releasePlan.shouldReorderPinnedTab) {
       holdNormalRowsForPinnedTabHandoff()
@@ -2794,7 +2815,42 @@ export async function handleSidebarTabPointerEnd(
       setReorderingTabId(null)
       setRendererDragGhost(null)
     })
+    const pinnedLayoutAfterAuthoritativeFlush = tracePinnedCommit
+      ? captureSidebarPinnedLayoutDebugState()
+      : null
+    if (tracePinnedCommit && pinnedLayoutAfterAuthoritativeFlush) {
+      logSidebarDragDebugAlways('pinned-drag:release:after-authoritative-flush', {
+        gestureGeneration: releaseGestureGeneration,
+        layout: pinnedLayoutAfterAuthoritativeFlush,
+        layoutDelta: diffSidebarPinnedLayoutDebugState(
+          pinnedLayoutBeforeCommit,
+          pinnedLayoutAfterAuthoritativeFlush,
+        ),
+        pinnedDropOrder: pinnedDropOrder ?? null,
+        pointerId: current.pointerId,
+        tabId: current.tabId,
+        targetIndex: releasePlan.targetIndex,
+      })
+    }
     settleSidebarRuntimeReorderPreviewAfterCommit()
+    if (tracePinnedCommit) {
+      const pinnedLayoutAfterRuntimeSettle = captureSidebarPinnedLayoutDebugState()
+      logSidebarDragDebugAlways('pinned-drag:release:after-runtime-settle', {
+        gestureGeneration: releaseGestureGeneration,
+        layout: pinnedLayoutAfterRuntimeSettle,
+        layoutDeltaFromAuthoritativeFlush: diffSidebarPinnedLayoutDebugState(
+          pinnedLayoutAfterAuthoritativeFlush,
+          pinnedLayoutAfterRuntimeSettle,
+        ),
+        layoutDeltaFromBeforeCommit: diffSidebarPinnedLayoutDebugState(
+          pinnedLayoutBeforeCommit,
+          pinnedLayoutAfterRuntimeSettle,
+        ),
+        pointerId: current.pointerId,
+        tabId: current.tabId,
+        targetIndex: releasePlan.targetIndex,
+      })
+    }
     clearSidebarDragScene()
     sourceHoverActiveRef.current = false
     if (current.previewSessionId) {
