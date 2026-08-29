@@ -162,9 +162,7 @@ export function createPressedSidebarTabDragSession({
   tabRect: DOMRect
 }): SidebarTabDragSession {
   const sourceDraggedTabIds = draggedTabIds ??
-    (sourcePinned
-      ? [tabId]
-      : sourceSlotEntry?.leaves.map((leaf) => leaf.tabId) ?? [tabId])
+    sourceSlotEntry?.leaves.map((leaf) => leaf.tabId) ?? [tabId]
   return {
     draggedTabIds: sourceDraggedTabIds,
     dragStage: 'pressed',

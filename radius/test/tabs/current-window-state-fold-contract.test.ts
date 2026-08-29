@@ -1171,13 +1171,13 @@ test('observer-covered renderer transactions skip explicit current-window commit
 
   const setPinned = sliceBetween(
     renderer,
-    '  setTabPinned(tab: WebContentsRef, pinned: boolean',
+    '  setTabsPinned(\n    tabs: readonly WebContentsRef[],',
     '  getTabGroups(anchor?: WebContentsRef): WebContentsTabGroup[] {',
   )
   assertOrder(
     setPinned,
     [
-      'const shouldApplyPlacement = !options.preserveOrder && placement !== undefined;',
+      'const shouldApplyPlacement = !pinOptions.preserveOrder && placement !== undefined;',
       'const plan = buildPinnedStateAndOrderPlan(',
       'if (!plan.changed) return false;',
       'const result = getBinding().setPinnedStateAndOrder(',
@@ -1212,8 +1212,9 @@ test('observer-covered renderer transactions skip explicit current-window commit
   assertOrder(
     pinnedPlan,
     [
-      'if (!seen.add(id)) {',
+      'if (seen.has(id)) {',
       "throw new Error('Pinned tab order contains a duplicate tab');",
+      'seen.add(id);',
       "throw new Error('Pinned tab order contains a tab outside the current window');",
       "throw new Error('Pinned tab order contains a tab outside the final pinned set');",
       'const targetIndex =',
@@ -2169,8 +2170,34 @@ test('pinned tab commits fail closed instead of applying local fallback state', 
     setPinned,
     /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native pinned tab state', error\)\s*return\s*\}/,
   )
-  assert.match(
+  assertIncludes(
     setPinned,
-    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native pinned tab state', error\)\s*return\s*\}\s*if \(pinned\) \{\s*foldWorkspaceGroups\(\(prev\) => ungroupTabModel\(prev, tabId\)\)\s*\}\s*manager\.updateObservedState\(wc, \{ pinned \}\)/,
+    'tabs: targetHandles',
+    'native pin transactions must commit every leaf in the containing split',
+  )
+  assertIncludes(
+    setPinned,
+    'foldWorkspaceGroups((prev) => targetTabIds.reduce(',
+    'pinning must remove every split leaf from renderer-owned groups',
+  )
+  assertIncludes(
+    setPinned,
+    'for (const targetHandle of targetHandles) {',
+    'pinning must fold observed state for every split leaf',
+  )
+  assertIncludes(
+    setPinned,
+    'manager.updateObservedState(targetHandle, { pinned })',
+    'pinning must update every split leaf after the native commit',
+  )
+  assertNotIncludes(
+    setPinned,
+    'ungroupTabModel(prev, tabId)',
+    'pinning must not only ungroup the representative split leaf',
+  )
+  assertNotIncludes(
+    setPinned,
+    'manager.updateObservedState(wc, { pinned })',
+    'pinning must not only update the representative split leaf',
   )
 })

@@ -10208,11 +10208,14 @@ export function useContentViewRuntime(options: {
       } = {},
     ) => {
       const handles = manager.list()
-      const wc = handles.find((candidate) => candidate.id === tabId)
-      if (!wc) return
+      const sourceSlot = findSlotContainingTab(tabSlotsRef.current, tabId)
+      const targetTabIds = sourceSlot ? visibleTabIds(sourceSlot.root) : [tabId]
+      const targetTabIdSet = new Set(targetTabIds)
+      const targetHandles = handles.filter((candidate) => targetTabIdSet.has(candidate.id))
+      if (targetHandles.length !== targetTabIdSet.size) return
 
       const currentPinnedTabIds = latestPinnedTabIdSet()
-      const isPinned = currentPinnedTabIds.has(tabId)
+      const isPinned = targetTabIds.every((candidate) => currentPinnedTabIds.has(candidate))
       const shouldReorderPinned =
         isPinned &&
         pinned &&
@@ -10222,7 +10225,7 @@ export function useContentViewRuntime(options: {
         )
       const remainingPinnedTabIds = handles
         .map((handle) => handle.id)
-        .filter((candidate) => candidate !== tabId && currentPinnedTabIds.has(candidate))
+        .filter((candidate) => !targetTabIdSet.has(candidate) && currentPinnedTabIds.has(candidate))
       const targetPinnedIndex = Math.max(
         0,
         Math.min(
@@ -10236,7 +10239,7 @@ export function useContentViewRuntime(options: {
           .flatMap((group) => group.tabIds),
       )
       const remainingPinnedAreaTabCount = handles.filter((handle) =>
-        handle.id !== tabId &&
+        !targetTabIdSet.has(handle.id) &&
         (currentPinnedTabIds.has(handle.id) || pinnedGroupTabIds.has(handle.id)),
       ).length
       const targetNormalIndex = Math.max(
@@ -10257,25 +10260,31 @@ export function useContentViewRuntime(options: {
         if (!options.order) {
           return [
             ...remainingPinnedTabIds.slice(0, targetPinnedIndex),
-            tabId,
+            ...targetTabIds,
             ...remainingPinnedTabIds.slice(targetPinnedIndex),
           ]
         }
 
         const liveHandleIds = new Set(handles.map((handle) => handle.id))
+        const finalPinnedTabIds = new Set([...remainingPinnedTabIds, ...targetTabIds])
         const nextIds: number[] = []
         const seen = new Set<number>()
         for (const orderedTabId of options.order) {
-          if (seen.has(orderedTabId)) continue
-          if (!liveHandleIds.has(orderedTabId)) continue
-          if (orderedTabId !== tabId && !currentPinnedTabIds.has(orderedTabId)) continue
-          nextIds.push(orderedTabId)
-          seen.add(orderedTabId)
+          const orderedSlot = findSlotContainingTab(tabSlotsRef.current, orderedTabId)
+          const orderedSlotTabIds = orderedSlot ? visibleTabIds(orderedSlot.root) : [orderedTabId]
+          for (const orderedSlotTabId of orderedSlotTabIds) {
+            if (seen.has(orderedSlotTabId)) continue
+            if (!liveHandleIds.has(orderedSlotTabId)) continue
+            if (!finalPinnedTabIds.has(orderedSlotTabId)) continue
+            nextIds.push(orderedSlotTabId)
+            seen.add(orderedSlotTabId)
+          }
         }
-        if (!seen.has(tabId)) {
+        if (targetTabIds.some((targetTabId) => !seen.has(targetTabId))) {
           const fallbackIndex = Math.max(0, Math.min(nextIds.length, targetPinnedIndex))
-          nextIds.splice(fallbackIndex, 0, tabId)
-          seen.add(tabId)
+          const missingTargetTabIds = targetTabIds.filter((targetTabId) => !seen.has(targetTabId))
+          nextIds.splice(fallbackIndex, 0, ...missingTargetTabIds)
+          for (const targetTabId of missingTargetTabIds) seen.add(targetTabId)
         }
         for (const pinnedTabId of remainingPinnedTabIds) {
           if (seen.has(pinnedTabId)) continue
@@ -10300,6 +10309,7 @@ export function useContentViewRuntime(options: {
           pinnedOrderUnchanged,
           requestedPinnedTabIds,
           tabId,
+          targetTabIds,
         })
         return
       }
@@ -10310,6 +10320,7 @@ export function useContentViewRuntime(options: {
         pinned,
         remainingPinnedTabIds,
         tabId,
+        targetTabIds,
         targetNormalIndex,
         targetPinnedIndex,
       })
@@ -10321,7 +10332,7 @@ export function useContentViewRuntime(options: {
           label: 'runtime.set-tab-pinned',
           operations: [{
             type: 'setPinned',
-            tab: wc,
+            tabs: targetHandles,
             pinned,
             options: {
               placement: !options.preserveOrder && !nativePinnedOrder
@@ -10339,9 +10350,14 @@ export function useContentViewRuntime(options: {
         return
       }
       if (pinned) {
-        foldWorkspaceGroups((prev) => ungroupTabModel(prev, tabId))
+        foldWorkspaceGroups((prev) => targetTabIds.reduce(
+          (next, targetTabId) => ungroupTabModel(next, targetTabId),
+          prev,
+        ))
       }
-      manager.updateObservedState(wc, { pinned })
+      for (const targetHandle of targetHandles) {
+        manager.updateObservedState(targetHandle, { pinned })
+      }
       const nextHandleOrder = manager.list().map((handle) => handle.id)
       foldWorkspaceSplits((prev) => {
         return orderTabSlotsByTabIds(prev, nextHandleOrder)

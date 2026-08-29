@@ -400,6 +400,7 @@ export function useSidebarTabDragController({
         tabRect: summarizeDomRect(tabRect),
       })
       dragSessionRef.current = createPressedSidebarTabDragSession({
+        draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
         sourceGroupId: null,

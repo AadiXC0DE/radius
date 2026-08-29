@@ -284,23 +284,23 @@ function cloneDropZoneRect(
 
 function buildPinnedDropOrder(
   pinnedEntries: readonly TabSlotEntry[],
-  tabId: number,
+  draggedTabIds: readonly number[],
   insertionIndex: number,
 ): number[] {
-  const pinnedTabIdsWithoutDragged = pinnedEntries
-    .flatMap((entry) => {
-      const onlyLeaf = entry.leaves.length === 1 ? entry.leaves[0] : null
-      if (!onlyLeaf || onlyLeaf.tabId === tabId) return []
-      return [onlyLeaf.tabId]
-    })
+  const draggedTabIdSet = new Set(draggedTabIds)
+  const pinnedEntriesWithoutDragged = pinnedEntries.filter((entry) =>
+    !entry.leaves.some((leaf) => draggedTabIdSet.has(leaf.tabId)),
+  )
   const targetIndex = Math.max(
     0,
-    Math.min(pinnedTabIdsWithoutDragged.length, Math.floor(insertionIndex)),
+    Math.min(pinnedEntriesWithoutDragged.length, Math.floor(insertionIndex)),
   )
   return [
-    ...pinnedTabIdsWithoutDragged.slice(0, targetIndex),
-    tabId,
-    ...pinnedTabIdsWithoutDragged.slice(targetIndex),
+    ...pinnedEntriesWithoutDragged.slice(0, targetIndex)
+      .flatMap((entry) => entry.leaves.map((leaf) => leaf.tabId)),
+    ...draggedTabIds,
+    ...pinnedEntriesWithoutDragged.slice(targetIndex)
+      .flatMap((entry) => entry.leaves.map((leaf) => leaf.tabId)),
   ]
 }
 
@@ -563,12 +563,7 @@ export function handleSidebarTabPointerMove(
     pinnedTabSlotEntriesLength,
     sourcePinned: current.sourcePinned,
   })
-  // Split rows drag as multi-leaf blocks; pinned tiles are single tabs, so
-  // offering the pinned drop surface to a multi-leaf drag would half-pin the
-  // block (pin one leaf, strand the rest). Gate the surface off entirely.
-  const multiLeafDrag = current.draggedTabIds.length > 1
   const pinnedDropSurfaceEntered =
-    !multiLeafDrag &&
     !leftStripBand &&
     (current.sourcePinned
       ? (
@@ -586,7 +581,6 @@ export function handleSidebarTabPointerMove(
       : normalTabPinnedEntryActive) &&
     !pointerInPinnedGroupDropZone
   const pinnedDropSurfaceRetained =
-    !multiLeafDrag &&
     current.pinnedDropSurfaceLatched &&
     !leftStripBand &&
     (current.sourcePinned
@@ -2489,20 +2483,15 @@ export async function handleSidebarTabPointerEnd(
     releaseProjection?.placement.kind === 'pinned-tab' &&
     stageAtRelease !== 'pressed' &&
     projectionPinnedDropIndex !== null
-  // Multi-leaf (split-row) drags never commit onto the pinned surface: the
-  // pinned tile model is single-tab, and pinning one leaf would strand the
-  // rest of the block (see the matching move-handler gate).
-  const multiLeafReleaseDrag = current.draggedTabIds.length > 1
   const effectiveReleasedInPinnedDropZone =
-    !multiLeafReleaseDrag &&
-    (projectionOwnsRelease
+    projectionOwnsRelease
       ? projectionPinnedDropActive
       : shouldUseSidebarPinnedDropZoneRelease({
           pendingGroupDrop: releasePreviewPendingGroupDrop,
           releasedInPinnedDropZone,
           tabGroups,
           tabId: current.tabId,
-        }) || projectionPinnedDropActive)
+        }) || projectionPinnedDropActive
   const finalPinnedDropIndex = effectiveReleasedInPinnedDropZone
     ? projectionPinnedDropIndex ?? current.pinnedDropIndex ?? releasedPinnedDropIndex
     : null
@@ -2780,7 +2769,7 @@ export async function handleSidebarTabPointerEnd(
       releasePlan.shouldPinTab || releasePlan.shouldReorderPinnedTab
         ? buildPinnedDropOrder(
             tabSlotEntriesRef.current.filter((entry) => entry.tab.pinned),
-            current.tabId,
+            current.draggedTabIds,
             releasePlan.targetIndex ?? Number.MAX_SAFE_INTEGER,
         )
         : undefined

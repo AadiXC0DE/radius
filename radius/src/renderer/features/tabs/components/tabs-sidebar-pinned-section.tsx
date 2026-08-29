@@ -205,6 +205,7 @@ function TabsSidebarPinnedSectionComponent({
     .join('|')
   const pinnedFaviconSignature = visiblePinnedEntries
     .flatMap((entry) => {
+      if (entry.kind === 'split') return []
       const favicon = entry.tab.favicons[0] || ''
       return favicon ? [favicon] : []
     })

@@ -29,14 +29,14 @@ test('command close on a pinned tab selects the next tab without closing it', ()
   assert.equal(resolvePinnedTabCloseShortcutTarget(tabs[0], tabs, slots), 2)
 })
 
-test('command close on a pinned split tab selects the next split leaf first', () => {
+test('command close on a pinned split tab closes the focused split leaf normally', () => {
   _resetSlotIdCounterForTests()
 
-  const tabs = [tab(1, true), tab(2), tab(3)]
+  const tabs = [tab(1, true), tab(2), tab(3, true)]
   let slots = tabSlotsFromTabIds([1, 2, 3], 1)
   slots = splitFocusedCellWithTab(slots, 3, 'right')
 
-  assert.equal(resolvePinnedTabCloseShortcutTarget(tabs[0], tabs, slots), 3)
+  assert.equal(resolvePinnedTabCloseShortcutTarget(tabs[0], tabs, slots), undefined)
 })
 
 test('command close on the only pinned tab leaves it selected', () => {
