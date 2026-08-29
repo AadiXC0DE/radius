@@ -125,6 +125,7 @@ import {
   type WorkspaceTabSlotActivationOutcome,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
 import { TabAutomationAdapter } from '@renderer/features/tabs/automation/tab-automation-adapter'
+import type { AutomationProjectChatOpenRequest } from '@renderer/features/tabs/automation/tab-automation-adapter'
 import {
   isWorkspaceModelParityEnabled,
   workspaceModelParityMismatches,
@@ -162,12 +163,23 @@ import {
   toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   ungroupTab as ungroupTabModel,
   orderPinnedTabGroupsBySection,
+  projectChatGroupId,
   orderTabIdsWithPinnedGroups,
   type ReorderTabGroupOptions,
   type TabGroupMembershipTarget,
   type TabGroup,
   type NativeTabGroupSnapshot,
 } from '@renderer/features/tabs/groups/tab-groups'
+import {
+  buildAttachedWorkspaceNewtabUrl,
+  workspaceLabelForTabDescriptor,
+  workspaceTabDescriptorForProjectPath,
+  type WorkspaceTabDescriptor,
+} from '@renderer/features/tabs/lib/workspace-tab-descriptor'
+import {
+  normalizeProjectRootPath,
+  projectIdForRootPath,
+} from '@renderer/features/chat/lib/chat-project-domain'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
   getBrowserTabChromeTitle,
@@ -2431,6 +2443,48 @@ function hasWebContentsNamespace(): boolean {
   )
 }
 
+function automationFailure(
+  code: import('@sandbox-technologies/radius-cli/protocol').RadiusAutomationErrorCode,
+  message: string,
+): Error & { code: import('@sandbox-technologies/radius-cli/protocol').RadiusAutomationErrorCode } {
+  return Object.assign(new Error(message), { code })
+}
+
+async function resolveAutomationWorkspaceDescriptor(
+  projectPath: string,
+): Promise<WorkspaceTabDescriptor> {
+  const normalizedPath = normalizeProjectRootPath(projectPath)
+  const recentWorkspaces = recentProjectsStore.getSnapshot()
+  const recentMatch = recentWorkspaces.find((workspace) =>
+    normalizeProjectRootPath(workspace.path) === normalizedPath
+  )
+  if (recentMatch) {
+    return workspaceTabDescriptorForProjectPath(normalizedPath, {
+      recentWorkspaces: [recentMatch],
+    })
+  }
+
+  try {
+    const response = await window.browserShell.worktrees.list()
+    return workspaceTabDescriptorForProjectPath(normalizedPath, {
+      worktrees: response.success ? response.worktrees : [],
+    })
+  } catch {
+    return workspaceTabDescriptorForProjectPath(normalizedPath)
+  }
+}
+
+function workspaceTabExtras(workspace: WorkspaceTabDescriptor): BrowserShellTabExtras {
+  return {
+    projectPath: workspace.rootPath,
+    projectLabel: workspaceLabelForTabDescriptor(workspace),
+    persistenceRootPath: workspace.rootPath,
+    workspaceKind: workspace.kind,
+    workspaceId: workspace.workspaceId ?? workspace.id,
+    sourceProjectPath: workspace.sourceProjectPath,
+  }
+}
+
 function getWebContentsNamespace(): ElectronWebContentsNamespace {
   const namespace = typeof window !== 'undefined' ? window.webContents : undefined
   if (!namespace || !hasWebContentsNamespace()) {
@@ -2508,6 +2562,10 @@ export function useContentViewRuntime(options: {
   onRestoreSnapshotConsumed?: () => void
   getTabChatRestoreMetadata?: (tab: BrowserTab) => PersistedTabChatRestoreMetadata | null | undefined
   onRestoredTabSnapshotEntries?: (entries: RestoredTabSnapshotEntry[]) => void
+  onAutomationProjectChatCreated?: (
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => void
   newtabPresentationSeed?: NewtabPresentationSeed | null
 }) {
   const {
@@ -2523,6 +2581,7 @@ export function useContentViewRuntime(options: {
     onRestoreSnapshotConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries,
+    onAutomationProjectChatCreated,
     newtabPresentationSeed = null,
   } = options
   const currentNewtabPresentationSeedRef = React.useRef(newtabPresentationSeed)
@@ -7136,6 +7195,9 @@ export function useContentViewRuntime(options: {
         group?: BrowserShellElectronWebContentsCreateTabGroup
         pinned?: boolean
         expectedRevision?: number
+        onTabCreated?: (tabId: number) => void
+        tabExtras?: BrowserShellTabExtras
+        workspaceGroupId?: string
       } = {},
     ) => {
       if (!webContentsReady) return null
@@ -7153,9 +7215,17 @@ export function useContentViewRuntime(options: {
       // load path; a missed highlight gate leaves the selected tab blank.
       const isActiveBlankNewtabCreate = activate && isBlankTabCreation
       const nativeLoadTarget = loadTarget
-      const newtabMetadata = isActiveBlankNewtabCreate
+      const baseNewtabMetadata = isActiveBlankNewtabCreate
         ? metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl(undefined, loadTarget)
         : undefined
+      const newtabMetadata = options.tabExtras || options.workspaceGroupId
+        ? browserShellMetadataWithTabExtras(
+            baseNewtabMetadata,
+            options.tabExtras,
+            false,
+            options.workspaceGroupId,
+          )
+        : baseNewtabMetadata
       const newtabInitialObservedState = isActiveBlankNewtabCreate
         ? {
             url: loadTarget,
@@ -7187,6 +7257,9 @@ export function useContentViewRuntime(options: {
         pinned: options.pinned ?? false,
         tabId: wc.id,
       })
+      if (options.onTabCreated) {
+        unstable_batchedUpdates(() => options.onTabCreated?.(wc.id))
+      }
       if (activate) {
         activeTabIdRef.current = wc.id
         stageActiveTabCursor(wc.id)
@@ -7222,11 +7295,14 @@ export function useContentViewRuntime(options: {
     async (
       rawValue?: string,
       options: {
+        expectedRevision?: number
         focus?: ActiveGuestFocusMode
+        onTabCreated?: (tabId: number) => void
         placement?: BrowserShellElectronWebContentsPlacement
         group?: BrowserShellElectronWebContentsCreateTabGroup
         pinned?: boolean
         tabExtras?: BrowserShellTabExtras
+        workspaceGroup?: TabGroup
         workspaceGroupId?: string
       } = {},
     ) => {
@@ -7296,7 +7372,9 @@ export function useContentViewRuntime(options: {
         placement: options.placement,
         group: options.group,
         pinned: options.pinned,
+        workspaceGroup: options.workspaceGroup,
         workspaceGroupId: options.workspaceGroupId,
+        ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
         ...(newtabMetadata !== undefined ? { metadata: newtabMetadata } : {}),
         ...(newtabInitialObservedState ? { initialObservedState: newtabInitialObservedState } : {}),
       })
@@ -7366,6 +7444,7 @@ export function useContentViewRuntime(options: {
 
       const reactCommitStartedAtMs = window.performance.now()
       unstable_batchedUpdates(() => {
+        options.onTabCreated?.(wc.id)
         stageActiveTabCursor(wc.id)
         foldWorkspaceSplits(nextLayout)
         if (!areTabGroupsEqual(tabGroupsRef.current, createOutcome.snapshot.groups)) {
@@ -9612,6 +9691,7 @@ export function useContentViewRuntime(options: {
         ...(options.expectedRevision !== undefined
           ? { expectedRevision: options.expectedRevision }
           : {}),
+        ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
         ...(options.size !== undefined ? { size: options.size } : {}),
       })
       return {
@@ -9622,6 +9702,124 @@ export function useContentViewRuntime(options: {
       }
     },
   })
+
+  const openAutomationProjectChat = React.useCallback(async (
+    request: AutomationProjectChatOpenRequest,
+  ): Promise<number | null> => {
+    if (!onAutomationProjectChatCreated) {
+      throw automationFailure('CAPABILITY_UNAVAILABLE', 'Project-aware chat opening is unavailable')
+    }
+
+    const workspace = await resolveAutomationWorkspaceDescriptor(request.projectPath)
+    const projectId = projectIdForRootPath(workspace.rootPath)
+    const currentGroups = workspaceModel.getLatest().groups
+    const matchingProjectGroup = currentGroups.find((group) =>
+      isProjectFolderTabGroup(group) && group.projectId === projectId
+    ) ?? null
+    const requestedGroup = request.requestedGroupId
+      ? currentGroups.find((group) => group.id === request.requestedGroupId) ?? null
+      : null
+
+    if (request.requestedGroupId && !requestedGroup) {
+      throw automationFailure('GROUP_NOT_FOUND', `Group ${request.requestedGroupId} was not found`)
+    }
+    if (
+      requestedGroup &&
+      (!isProjectFolderTabGroup(requestedGroup) || requestedGroup.projectId !== projectId)
+    ) {
+      throw automationFailure(
+        'INVALID_REQUEST',
+        'A project-aware chat can only be opened in the matching project group.',
+      )
+    }
+
+    const targetGroup: TabGroup = requestedGroup ?? matchingProjectGroup ?? {
+      id: projectChatGroupId(projectId),
+      name: workspaceLabelForTabDescriptor(workspace),
+      tabIds: [],
+      collapsed: false,
+      createdAt: Date.now(),
+      pinned: true,
+      kind: 'project-chat',
+      managed: false,
+      projectId,
+      workspaceKind: workspace.kind,
+    }
+    const tabExtras = workspaceTabExtras(workspace)
+    const url = buildAttachedWorkspaceNewtabUrl(workspace)
+    const attachProject = (tabId: number) => {
+      onAutomationProjectChatCreated(tabId, workspace)
+    }
+
+    if (request.anchorTabId !== undefined) {
+      const anchorTabId = request.anchorTabId
+      const anchorGroup = currentGroups.find((group) => group.tabIds.includes(anchorTabId)) ?? null
+      if (
+        !anchorGroup ||
+        !isProjectFolderTabGroup(anchorGroup) ||
+        anchorGroup.projectId !== projectId ||
+        (requestedGroup && requestedGroup.id !== anchorGroup.id)
+      ) {
+        throw automationFailure(
+          'INVALID_SPLIT',
+          'A project-aware chat split requires an anchor in the matching project group.',
+        )
+      }
+      const metadata = browserShellMetadataWithTabExtras(
+        undefined,
+        tabExtras,
+        false,
+        anchorGroup.id,
+      )
+      const createdActive = request.active && !request.keepAnchorActive
+      const outcome = workspaceModel.splitWithNewTab(anchorTabId, url, {
+        activeTab: createdActive ? 'created' : 'anchor',
+        direction: request.direction,
+        expectedRevision: request.expectedRevision,
+        metadata,
+        ...(request.size !== undefined ? { size: request.size } : {}),
+        cause: { source: 'radius', label: 'automation.tab.open-project-chat-split' },
+      })
+      if (!outcome) return null
+      unstable_batchedUpdates(() => attachProject(outcome.tabId))
+      if (createdActive) {
+        scheduleActiveContentViewFocus({
+          focusMode: 'chat-composer',
+          reason: 'active-tab-create',
+          targetTabId: outcome.tabId,
+          targetUrl: url,
+        })
+      }
+      return outcome.tabId
+    }
+
+    const destination = workspaceModel.resolveNewTabGroupDestination(targetGroup)
+    if (!destination) return null
+    if (request.active) {
+      return await createActiveTab(url, {
+        expectedRevision: request.expectedRevision,
+        focus: 'chat-composer',
+        group: destination.group,
+        onTabCreated: attachProject,
+        tabExtras,
+        workspaceGroup: destination.workspaceGroup,
+        workspaceGroupId: destination.workspaceGroupId,
+      })
+    }
+    return await createTab(url, false, {
+      expectedRevision: request.expectedRevision,
+      group: destination.group,
+      onTabCreated: attachProject,
+      tabExtras,
+      workspaceGroupId: destination.workspaceGroupId,
+    })
+  }, [
+    createActiveTab,
+    createTab,
+    onAutomationProjectChatCreated,
+    scheduleActiveContentViewFocus,
+    workspaceModel,
+  ])
 
   React.useEffect(() => {
     const automation = window.browserShell?.automation
@@ -9636,6 +9834,7 @@ export function useContentViewRuntime(options: {
       navigate: async (tab, url) => {
         openUrlInActiveTab(tab, url)
       },
+      openProjectChat: openAutomationProjectChat,
     })
     let commandQueue = Promise.resolve()
     const unsubscribeRequests = automation.onRequest((request) => {
@@ -9677,7 +9876,7 @@ export function useContentViewRuntime(options: {
       unsubscribeRequests()
       unsubscribeWorkspace()
     }
-  }, [createTab, manager, openUrlInActiveTab, workspaceModel])
+  }, [createTab, manager, openAutomationProjectChat, openUrlInActiveTab, workspaceModel])
 
   const setSplitSizes = React.useCallback(
     (splitId: string, sizes: readonly number[]) => {

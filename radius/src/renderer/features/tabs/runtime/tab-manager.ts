@@ -1437,11 +1437,12 @@ export class TabManager {
       active?: boolean
       activeTab?: 'anchor' | 'created'
       expectedRevision?: number
+      metadata?: unknown
       size?: number
     } = {},
   ): BrowserShellElectronWebContentsSplitTabWithNewTabResult {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
-    const nativeMetadata = metadataWithRadiusCoreSurfaceInstance(undefined, targetUrl)
+    const nativeMetadata = metadataWithRadiusCoreSurfaceInstance(options.metadata, targetUrl)
     const initialObservedState = nativeMetadata !== undefined
       ? { metadata: nativeMetadata } satisfies Partial<ElectronWebContentsObservedState>
       : undefined

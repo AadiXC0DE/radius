@@ -1519,6 +1519,30 @@ export function TabsContextProvider({
     updateConversationLabel,
     updateBrowserTabExtras,
   } = chatHost
+  const attachWorkspaceStateToBrowserTab = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => {
+    const label = workspaceLabelForTabDescriptor(workspace)
+    const workspaceId = workspaceIdForTabDescriptor(workspace)
+    attachProjectToBrowserTab(browserTabId, workspace.rootPath, label, {
+      workspaceKind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+    recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
+      kind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+  }, [attachProjectToBrowserTab])
+  const handleAutomationProjectChatCreated = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => {
+    removeBrowserTab(browserTabId)
+    attachWorkspaceStateToBrowserTab(browserTabId, workspace)
+  }, [attachWorkspaceStateToBrowserTab, removeBrowserTab])
   const handleImportedTabsConsumed = React.useCallback(() => {
     if (!currentProfile?.id) return
     void consumePendingImportedTabs(currentProfile.id)
@@ -1559,6 +1583,7 @@ export function TabsContextProvider({
     onRestoreSnapshotConsumed: handleImportedTabsConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries: handleRestoredTabSnapshotEntries,
+    onAutomationProjectChatCreated: handleAutomationProjectChatCreated,
     newtabPresentationSeed,
   })
   const runtimeTabs = runtime.browser.tabs
@@ -1910,16 +1935,7 @@ export function TabsContextProvider({
   ): ProjectRecord => {
     const label = workspaceLabelForTabDescriptor(workspace)
     const workspaceId = workspaceIdForTabDescriptor(workspace)
-    attachProjectToBrowserTab(browserTabId, workspace.rootPath, label, {
-      workspaceKind: workspace.kind,
-      workspaceId,
-      sourceProjectPath: workspace.sourceProjectPath,
-    })
-    recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
-      kind: workspace.kind,
-      workspaceId,
-      sourceProjectPath: workspace.sourceProjectPath,
-    })
+    attachWorkspaceStateToBrowserTab(browserTabId, workspace)
     return createProjectRecord(
       workspace.rootPath,
       label,
@@ -1931,7 +1947,7 @@ export function TabsContextProvider({
         sourceProjectPath: workspace.sourceProjectPath,
       },
     )
-  }, [attachProjectToBrowserTab, projectsById])
+  }, [attachWorkspaceStateToBrowserTab, projectsById])
 
   const attachWorkspaceToBrowserTabAndGroup = React.useCallback((
     browserTabId: number,

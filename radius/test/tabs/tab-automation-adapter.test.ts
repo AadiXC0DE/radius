@@ -133,6 +133,81 @@ test('background tab open preserves the active tab and targets the existing nati
   assert.equal(current.groups[0]?.pinned, true)
 })
 
+test('project-aware chat open delegates to the atomic project chat path', async () => {
+  let current = snapshot()
+  let openInput: Record<string, unknown> | null = null
+  const workspaceModel = {
+    getLatest: () => current,
+    getSnapshot: () => current,
+  } as unknown as TabWorkspaceModel
+  const adapter = new TabAutomationAdapter({
+    manager: managerStub(),
+    navigate: async () => {},
+    openTab: async () => assert.fail('generic tab open should not run for project chat'),
+    openProjectChat: async (request) => {
+      openInput = request as unknown as Record<string, unknown>
+      current = snapshot({
+        workspaceRevision: 5,
+        nativeRevision: 8,
+        orderedTabIds: [12, 42],
+        displayTabIds: [12, 42],
+        activeTabId: 42,
+      })
+      return 42
+    },
+    workspaceModel,
+  })
+
+  const result = await adapter.execute({
+    resource: 'tab',
+    verb: 'open',
+    subject: 'radius://chat/',
+    options: {
+      projectPath: '/tmp/demo-worktree',
+      ifWorkspaceRevision: 4,
+    },
+  }) as Record<string, unknown>
+
+  assert.deepEqual(openInput, {
+    active: true,
+    expectedRevision: 7,
+    keepAnchorActive: false,
+    projectPath: '/tmp/demo-worktree',
+  })
+  assert.equal(result.id, 'tab_42')
+  assert.equal(result.workspaceRevision, 5)
+  assert.equal(result.nativeRevision, 8)
+})
+
+test('project-aware chat open rejects binding an existing conversation to another path', async () => {
+  const current = snapshot()
+  const workspaceModel = {
+    getLatest: () => current,
+    getSnapshot: () => current,
+  } as unknown as TabWorkspaceModel
+  const adapter = new TabAutomationAdapter({
+    manager: managerStub(),
+    navigate: async () => {},
+    openTab: async () => null,
+    openProjectChat: async () => assert.fail('project chat callback should not run'),
+    workspaceModel,
+  })
+
+  await assert.rejects(
+    adapter.execute({
+      resource: 'tab',
+      verb: 'open',
+      subject: 'radius://chat/?id=existing-conversation',
+      options: { projectPath: '/tmp/demo-worktree' },
+    }),
+    (error: unknown) => {
+      assert.equal((error as { code?: string }).code, 'INVALID_REQUEST')
+      assert.match((error as Error).message, /new radius:\/\/chat/)
+      return true
+    },
+  )
+})
+
 test('bare terminal URL uses the explicit project path and split group context', async () => {
   const group = {
     id: 'worktree-demo',

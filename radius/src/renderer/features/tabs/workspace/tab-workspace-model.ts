@@ -147,6 +147,7 @@ export type WorkspaceCreateActiveTabOptions = Pick<
   | 'pinned'
   | 'placement'
 > & {
+  workspaceGroup?: TabGroup
   workspaceGroupId?: string
 }
 
@@ -218,6 +219,7 @@ export type WorkspaceNativeCapabilities = {
       direction: BrowserShellElectronWebContentsTabSplitDirection
       activeTab: 'anchor' | 'created'
       expectedRevision?: number
+      metadata?: unknown
       size?: number
     },
   ) => WorkspaceNativeSplitCreateResult
@@ -237,6 +239,7 @@ export type WorkspaceNativeCreateResult = {
 
 export type WorkspaceNewTabGroupDestination = {
   group: BrowserShellElectronWebContentsTabGroupOptions
+  workspaceGroup: TabGroup
   workspaceGroupId: string
 }
 
@@ -947,7 +950,10 @@ export class TabWorkspaceModel {
     const createActiveTab = this.native?.createActiveTab
     if (!createActiveTab) return null
     const before = this.pending
-    const { workspaceGroupId, ...nativeOptions } = options
+    const { workspaceGroup, workspaceGroupId, ...nativeOptions } = options
+    const productGroups = workspaceGroup && !before.groups.some((group) => group.id === workspaceGroup.id)
+      ? [...before.groups, workspaceGroup]
+      : before.groups
     const cause = nativeOptions.cause ?? { source: 'radius', label: 'workspace.create-active-tab' }
     const nativeResult = await createActiveTab(url, {
       ...nativeOptions,
@@ -959,23 +965,28 @@ export class TabWorkspaceModel {
     if (!committedIds || !committedIds.includes(nativeResult.tabId)) {
       throw new Error('workspace active create committed without authoritative tab order')
     }
+    const compactState = nativeResult.state && typeof nativeResult.state === 'object'
+      ? nativeResult.state as Record<string, unknown>
+      : {}
+    const nativeGroupIdFromOptions = typeof nativeOptions.group === 'number'
+      ? nativeOptions.group
+      : nativeOptions.group && typeof nativeOptions.group === 'object'
+        ? nativeOptions.group.groupId
+        : undefined
+    const acknowledgedNativeGroupId = typeof nativeGroupIdFromOptions === 'number'
+      ? nativeGroupIdFromOptions
+      : typeof compactState.groupId === 'number' && compactState.groupId > 0
+        ? compactState.groupId
+        : undefined
     const statesById = nativeResult.snapshot
       ? new Map(nativeResult.snapshot.states.map((state) => [state.id, state]))
       : new Map(before.statesById)
     if (!nativeResult.snapshot) {
-      const nativeGroupId = typeof nativeOptions.group === 'number'
-        ? nativeOptions.group
-        : nativeOptions.group && typeof nativeOptions.group === 'object'
-          ? nativeOptions.group.groupId
-          : undefined
-      const state = nativeResult.state && typeof nativeResult.state === 'object'
-        ? nativeResult.state as Record<string, unknown>
-        : {}
       statesById.set(nativeResult.tabId, {
-        ...state,
+        ...compactState,
         highlighted: true,
         pinned: nativeOptions.pinned === true,
-        groupId: typeof nativeGroupId === 'number' ? nativeGroupId : -1,
+        groupId: acknowledgedNativeGroupId ?? -1,
       })
       for (const [tabId, previousState] of statesById) {
         if (tabId === nativeResult.tabId || !previousState || typeof previousState !== 'object') continue
@@ -986,18 +997,13 @@ export class TabWorkspaceModel {
       }
     }
     let groups = nativeResult.snapshot
-      ? projectGroupsFromCommittedSnapshot(nativeResult.snapshot, before.groups)
-      : before.groups
+      ? projectGroupsFromCommittedSnapshot(nativeResult.snapshot, productGroups)
+      : productGroups
     if (!nativeResult.snapshot && workspaceGroupId) {
       groups = addTabToGroupModel(groups, nativeResult.tabId, workspaceGroupId)
-      const nativeGroupId = typeof nativeOptions.group === 'number'
-        ? nativeOptions.group
-        : nativeOptions.group && typeof nativeOptions.group === 'object'
-          ? nativeOptions.group.groupId
-          : undefined
-      if (typeof nativeGroupId === 'number' && nativeGroupId > 0) {
+      if (typeof acknowledgedNativeGroupId === 'number') {
         groups = groups.map((group) => group.id === workspaceGroupId
-          ? { ...group, nativeGroupId }
+          ? { ...group, nativeGroupId: acknowledgedNativeGroupId }
           : group)
       }
     }
@@ -1032,15 +1038,24 @@ export class TabWorkspaceModel {
    * identity, section placement, and pinned-group metadata already applied.
    */
   resolveNewTabGroupDestination(
-    groupId: string,
+    groupOrId: string | TabGroup,
     placement?: BrowserShellElectronWebContentsPlacement,
   ): WorkspaceNewTabGroupDestination | null {
-    const groups = this.pending.groups
-    const group = groups.find((candidate) => candidate.id === groupId)
-    if (!group) return null
+    const existingGroups = this.pending.groups
+    const requestedGroup = typeof groupOrId === 'string'
+      ? existingGroups.find((candidate) => candidate.id === groupOrId)
+      : groupOrId
+    if (!requestedGroup) return null
+    const existingGroup = existingGroups.find((candidate) => candidate.id === requestedGroup.id)
+    const group = existingGroup ?? requestedGroup
+    const groups = existingGroup ? existingGroups : [...existingGroups, group]
     let nativeGroupId = this.native?.resolveLiveNativeGroupId(group) ?? null
-    if ((nativeGroupId === null || nativeGroupId <= 0) && this.native?.readNativeSnapshot) {
-      nativeGroupId = nativeGroupIdForRecordIdentity(this.native.readNativeSnapshot(), groupId)
+    if (
+      existingGroup &&
+      (nativeGroupId === null || nativeGroupId <= 0) &&
+      this.native?.readNativeSnapshot
+    ) {
+      nativeGroupId = nativeGroupIdForRecordIdentity(this.native.readNativeSnapshot(), group.id)
     }
     const color = group.color && group.color !== 'grey' ? group.color : undefined
     const common = {
@@ -1050,7 +1065,8 @@ export class TabWorkspaceModel {
     }
     if (nativeGroupId !== null && nativeGroupId > 0) {
       return {
-        workspaceGroupId: groupId,
+        workspaceGroup: group,
+        workspaceGroupId: group.id,
         group: {
           ...common,
           groupId: nativeGroupId,
@@ -1060,7 +1076,8 @@ export class TabWorkspaceModel {
     }
     const groupPlacementIndex = placementIndexForGroup(this.pending, group, groups)
     return {
-      workspaceGroupId: groupId,
+      workspaceGroup: group,
+      workspaceGroupId: group.id,
       group: {
         ...common,
         ...(placement !== undefined
@@ -1278,6 +1295,7 @@ export class TabWorkspaceModel {
       activeTab?: 'anchor' | 'created'
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
       expectedRevision?: number
+      metadata?: unknown
       size?: number
     } = {},
   ): WorkspaceSplitCreateOutcome | null {
@@ -1290,6 +1308,7 @@ export class TabWorkspaceModel {
       ...(options.expectedRevision !== undefined
         ? { expectedRevision: options.expectedRevision }
         : {}),
+      ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
       ...(options.size !== undefined ? { size: options.size } : {}),
     })
     const activeTabId = options.activeTab === 'anchor' ? anchorTabId : nativeResult.tabId

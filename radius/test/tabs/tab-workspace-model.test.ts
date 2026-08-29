@@ -1310,6 +1310,71 @@ test('new-tab destination materializes an empty pinned project group in its sect
   assert.equal(metadata.radius?.group?.projectId, 'p1')
 })
 
+test('active create seeds a new project group from the compact native acknowledgement', async () => {
+  const model = new TabWorkspaceModel()
+  const target = group({
+    id: 'project-chat:p1',
+    name: 'Project One',
+    kind: 'project-chat',
+    projectId: 'p1',
+    pinned: true,
+    tabIds: [],
+  })
+  let createOptions: Record<string, unknown> | null = null
+  let snapshotReads = 0
+  model.bindNativeCapabilities({
+    createActiveTab: async (url, options) => {
+      createOptions = options as unknown as Record<string, unknown>
+      return {
+        tabId: 3,
+        acceptedRevision: 6,
+        acceptedLayoutRevision: 2,
+        ids: [1, 3],
+        index: 1,
+        snapshotDeferred: true,
+        state: { groupId: 23, pinned: false, url },
+      }
+    },
+    readNativeSnapshot: () => {
+      snapshotReads += 1
+      return {
+        revision: 5,
+        layoutRevision: 2,
+        ids: [1],
+        states: [{ id: 1, groupId: -1, highlighted: true, pinned: false }],
+        groups: [],
+      } as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot
+    },
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({
+    revision: 5,
+    layoutRevision: 2,
+    ids: [1],
+    activeTabId: 1,
+    statesById: new Map([[1, { highlighted: true, pinned: false, groupId: -1 }]]),
+  })
+
+  const destination = model.resolveNewTabGroupDestination(target)
+  assert.ok(destination)
+  assert.equal(snapshotReads, 0)
+  const outcome = await model.createActiveTab('radius://newtab/?projectAttached=1', {
+    group: destination.group,
+    workspaceGroup: destination.workspaceGroup,
+    workspaceGroupId: destination.workspaceGroupId,
+  })
+
+  assert.ok(outcome)
+  assert.equal((createOptions?.group as { title?: string }).title, 'Project One')
+  assert.deepEqual(outcome.snapshot.orderedTabIds, [1, 3])
+  assert.equal((outcome.snapshot.statesById.get(3) as { groupId?: number }).groupId, 23)
+  const createdGroup = outcome.snapshot.groups.find((candidate) => candidate.id === target.id)
+  assert.ok(createdGroup)
+  assert.deepEqual(createdGroup.tabIds, [3])
+  assert.equal(createdGroup.nativeGroupId, 23)
+  assert.equal(createdGroup.projectId, 'p1')
+})
+
 test('closeActiveTab decides last-tab replacement in the model', async () => {
   const model = new TabWorkspaceModel()
   const events: string[] = []
