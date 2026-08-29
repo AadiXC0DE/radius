@@ -131,6 +131,16 @@ test('Cmd+Shift+A tab search keeps its search field while split-with-tab stays c
   )
   assert.match(nativeSource, /row\.highlighted = row\.menuItem == highlightedItem/)
   assert.match(nativeSource, /\[self\.helper activateSubmenuItem:self\.menuItem\];/)
+  assert.match(nativeSource, /updateSubmenuHoverAtScreenPoint:/)
+  assert.match(nativeSource, /activateSubmenuItemAtScreenPoint:/)
+  assert.match(
+    nativeSource,
+    /NSEventMaskMouseMoved \| NSEventMaskLeftMouseDragged \|[\s\S]*NSEventMaskLeftMouseDown \| NSEventMaskLeftMouseUp/,
+  )
+  assert.match(nativeSource, /NSPoint screenPoint = NSEvent\.mouseLocation;/)
+  assert.match(nativeSource, /\[contentView hitTest:windowPoint\]/)
+  assert.match(nativeSource, /\[strongHelper updateSubmenuHoverAtScreenPoint:screenPoint\];/)
+  assert.match(nativeSource, /\[NSEvent removeMonitor:pointerMonitor\];/)
   assert.match(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > menuHeight;/)
   assert.doesNotMatch(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > panelHeight;/)
   assert.match(nativeSource, /RADIUS_TAB_SEARCH_DEBUG/)

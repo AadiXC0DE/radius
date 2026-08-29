@@ -515,7 +515,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (BOOL)activateSelectedTab;
 - (void)selectSubmenuItem:(nullable NSMenuItem*)item;
 - (void)hoverSubmenuItem:(nullable NSMenuItem*)item;
-- (void)clearHoveredSubmenuItem:(NSMenuItem*)item;
+- (void)clearHoveredSubmenuItem:(nullable NSMenuItem*)item;
+- (nullable NSMenuItem*)submenuItemAtScreenPoint:(NSPoint)screenPoint;
+- (void)updateSubmenuHoverAtScreenPoint:(NSPoint)screenPoint;
+- (BOOL)activateSubmenuItemAtScreenPoint:(NSPoint)screenPoint;
 - (void)moveSubmenuSelectionByDelta:(NSInteger)delta;
 - (BOOL)activateSubmenuItem:(NSMenuItem*)item;
 - (BOOL)activateSelectedSubmenuItem;
@@ -1159,9 +1162,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // hover is visual-only and must not make Up/Down/Enter target the child.
   if (self.submenuEntered) {
     self.hoveredSubmenuItem = nil;
+    if (self.selectedSubmenuItem == item) return;
     [self selectSubmenuItem:item];
     return;
   }
+  if (self.hoveredSubmenuItem == item) return;
   self.hoveredSubmenuItem = item;
   [self updateSubmenuHighlightAppearance];
   NSUInteger index =
@@ -1177,10 +1182,43 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)clearHoveredSubmenuItem:(NSMenuItem*)item {
-  if (self.submenuEntered || self.hoveredSubmenuItem != item) return;
+  if (self.submenuEntered || !self.hoveredSubmenuItem ||
+      (item && self.hoveredSubmenuItem != item)) {
+    return;
+  }
   self.hoveredSubmenuItem = nil;
   [self updateSubmenuHighlightAppearance];
   if (self.previewHandler) self.previewHandler(nil);
+}
+
+- (NSMenuItem*)submenuItemAtScreenPoint:(NSPoint)screenPoint {
+  NSPanel* panel = self.submenuPreviewPanel;
+  NSView* contentView = panel.contentView;
+  if (!panel.isVisible || !contentView) return nil;
+  NSPoint windowPoint = [panel convertPointFromScreen:screenPoint];
+  if (!NSPointInRect(windowPoint, contentView.bounds)) return nil;
+  NSView* hitView = [contentView hitTest:windowPoint];
+  while (hitView && hitView != contentView) {
+    if ([hitView isKindOfClass:[BSTabSearchSubmenuRowView class]]) {
+      return ((BSTabSearchSubmenuRowView*)hitView).menuItem;
+    }
+    hitView = hitView.superview;
+  }
+  return nil;
+}
+
+- (void)updateSubmenuHoverAtScreenPoint:(NSPoint)screenPoint {
+  NSMenuItem* item = [self submenuItemAtScreenPoint:screenPoint];
+  if (item) {
+    [self hoverSubmenuItem:item];
+  } else {
+    [self clearHoveredSubmenuItem:nil];
+  }
+}
+
+- (BOOL)activateSubmenuItemAtScreenPoint:(NSPoint)screenPoint {
+  NSMenuItem* item = [self submenuItemAtScreenPoint:screenPoint];
+  return item ? [self activateSubmenuItem:item] : NO;
 }
 
 - (void)moveSubmenuSelectionByDelta:(NSInteger)delta {
@@ -2490,6 +2528,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   // driving the tab-row selection model independently.
   __weak BSTabSearchHeaderView* weakHeader = header;
   id keyMonitor = nil;
+  id pointerMonitor = nil;
   if (helper.searchEnabled) {
     TabSearchDebugLog([NSString
         stringWithFormat:@"menu-open rootItems=%lu tabs=%lu visibleTabs=%lu",
@@ -2648,6 +2687,32 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     }];
   }
 
+  // NSMenu runs a nested event-tracking loop and the submenu preview lives in
+  // a separate nonactivating child panel. Route pointer events from that
+  // owning loop so child rows hover and click reliably even when AppKit does
+  // not dispatch their tracking-area callbacks.
+  __weak BSTabSearchMenuHelper* weakHelper = helper;
+  pointerMonitor = [NSEvent
+      addLocalMonitorForEventsMatchingMask:
+          NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
+          NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
+                                   handler:^NSEvent*(NSEvent* event) {
+    BSTabSearchMenuHelper* strongHelper = weakHelper;
+    if (!strongHelper) return event;
+    NSPoint screenPoint = NSEvent.mouseLocation;
+    [strongHelper updateSubmenuHoverAtScreenPoint:screenPoint];
+    if (event.type == NSEventTypeLeftMouseDown &&
+        [strongHelper submenuItemAtScreenPoint:screenPoint]) {
+      // Keep the root menu's tracking loop alive for the matching mouse-up.
+      return nil;
+    }
+    if (event.type == NSEventTypeLeftMouseUp &&
+        [strongHelper activateSubmenuItemAtScreenPoint:screenPoint]) {
+      return nil;
+    }
+    return event;
+  }];
+
   // popUpMenuPositioningItem:atLocation:inView: blocks until the
   // menu's tracking loop ends. Item actions fire synchronously
   // during tracking — so by the time this returns helper.selectedTabId
@@ -2662,6 +2727,9 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
 
   if (keyMonitor) {
     [NSEvent removeMonitor:keyMonitor];
+  }
+  if (pointerMonitor) {
+    [NSEvent removeMonitor:pointerMonitor];
   }
   [TabSearchSessions() removeObjectForKey:promptId];
 
