@@ -135,11 +135,16 @@ test('Cmd+Shift+A tab search keeps its search field while split-with-tab stays c
   assert.match(nativeSource, /activateSubmenuItemAtScreenPoint:/)
   assert.match(
     nativeSource,
-    /NSEventMaskMouseMoved \| NSEventMaskLeftMouseDragged \|[\s\S]*NSEventMaskLeftMouseDown \| NSEventMaskLeftMouseUp/,
+    /NSEventMaskLeftMouseDown \| NSEventMaskLeftMouseUp/,
   )
   assert.match(nativeSource, /NSPoint screenPoint = NSEvent\.mouseLocation;/)
   assert.match(nativeSource, /\[contentView hitTest:windowPoint\]/)
-  assert.match(nativeSource, /\[strongHelper updateSubmenuHoverAtScreenPoint:screenPoint\];/)
+  assert.match(nativeSource, /submenuPointerTrackingTimer/)
+  assert.match(nativeSource, /timerWithTimeInterval:\(1\.0 \/ 60\.0\)/)
+  assert.match(nativeSource, /forMode:NSEventTrackingRunLoopMode/)
+  assert.match(nativeSource, /\[self updateSubmenuHoverAtScreenPoint:NSEvent\.mouseLocation\];/)
+  assert.match(nativeSource, /\[self startSubmenuPointerTracking\];/)
+  assert.match(nativeSource, /\[self stopSubmenuPointerTracking\];/)
   assert.match(nativeSource, /\[NSEvent removeMonitor:pointerMonitor\];/)
   assert.match(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > menuHeight;/)
   assert.doesNotMatch(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > panelHeight;/)

@@ -485,6 +485,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     NSMutableArray<BSTabSearchSubmenuRowView*>* submenuRowViews;
 @property(nonatomic, strong, nullable) NSMenuItem* selectedSubmenuItem;
 @property(nonatomic, weak, nullable) NSMenuItem* hoveredSubmenuItem;
+@property(nonatomic, strong, nullable) NSTimer* submenuPointerTrackingTimer;
 @property(nonatomic, assign) BOOL submenuEntered;
 @property(nonatomic, assign) NSTimeInterval lastHandledArrowTimestamp;
 @property(nonatomic, assign) BOOL searchEnabled;
@@ -518,6 +519,9 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)clearHoveredSubmenuItem:(nullable NSMenuItem*)item;
 - (nullable NSMenuItem*)submenuItemAtScreenPoint:(NSPoint)screenPoint;
 - (void)updateSubmenuHoverAtScreenPoint:(NSPoint)screenPoint;
+- (void)startSubmenuPointerTracking;
+- (void)stopSubmenuPointerTracking;
+- (void)pollSubmenuPointer:(NSTimer*)timer;
 - (BOOL)activateSubmenuItemAtScreenPoint:(NSPoint)screenPoint;
 - (void)moveSubmenuSelectionByDelta:(NSInteger)delta;
 - (BOOL)activateSubmenuItem:(NSMenuItem*)item;
@@ -1216,6 +1220,37 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   }
 }
 
+- (void)startSubmenuPointerTracking {
+  [self stopSubmenuPointerTracking];
+  self.submenuPointerTrackingTimer =
+      [NSTimer timerWithTimeInterval:(1.0 / 60.0)
+                              target:self
+                            selector:@selector(pollSubmenuPointer:)
+                            userInfo:nil
+                             repeats:YES];
+  [[NSRunLoop currentRunLoop] addTimer:self.submenuPointerTrackingTimer
+                               forMode:NSEventTrackingRunLoopMode];
+  [[NSRunLoop currentRunLoop] addTimer:self.submenuPointerTrackingTimer
+                               forMode:NSDefaultRunLoopMode];
+  [self pollSubmenuPointer:self.submenuPointerTrackingTimer];
+  TabSearchDebugLog(@"submenu-pointer-tracking started");
+}
+
+- (void)stopSubmenuPointerTracking {
+  if (!self.submenuPointerTrackingTimer) return;
+  [self.submenuPointerTrackingTimer invalidate];
+  self.submenuPointerTrackingTimer = nil;
+  TabSearchDebugLog(@"submenu-pointer-tracking stopped");
+}
+
+- (void)pollSubmenuPointer:(NSTimer*)timer {
+  if (timer != self.submenuPointerTrackingTimer ||
+      !self.submenuPreviewPanel.isVisible) {
+    return;
+  }
+  [self updateSubmenuHoverAtScreenPoint:NSEvent.mouseLocation];
+}
+
 - (BOOL)activateSubmenuItemAtScreenPoint:(NSPoint)screenPoint {
   NSMenuItem* item = [self submenuItemAtScreenPoint:screenPoint];
   return item ? [self activateSubmenuItem:item] : NO;
@@ -1441,6 +1476,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   self.previewedSubmenuParent = item;
   self.submenuPreviewPanel = panel;
   [rootMenuWindow addChildWindow:panel ordered:NSWindowAbove];
+  [self startSubmenuPointerTracking];
   [self updateRootHighlightAppearance];
   [self updateSubmenuHighlightAppearance];
   TabSearchDebugLog([NSString
@@ -1452,6 +1488,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)hideSubmenuPreview {
+  [self stopSubmenuPointerTracking];
   if (!self.submenuPreviewPanel) return;
   TabSearchDebugLog(@"submenu-preview hidden");
   [self.submenuPreviewPanel.parentWindow
@@ -2694,13 +2731,11 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   __weak BSTabSearchMenuHelper* weakHelper = helper;
   pointerMonitor = [NSEvent
       addLocalMonitorForEventsMatchingMask:
-          NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
           NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
                                    handler:^NSEvent*(NSEvent* event) {
     BSTabSearchMenuHelper* strongHelper = weakHelper;
     if (!strongHelper) return event;
     NSPoint screenPoint = NSEvent.mouseLocation;
-    [strongHelper updateSubmenuHoverAtScreenPoint:screenPoint];
     if (event.type == NSEventTypeLeftMouseDown &&
         [strongHelper submenuItemAtScreenPoint:screenPoint]) {
       // Keep the root menu's tracking loop alive for the matching mouse-up.
