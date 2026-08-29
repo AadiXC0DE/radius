@@ -19,7 +19,7 @@ runtime:
   label: Cursor Agent Harness
   harness: Cursor Agent SDK
   transcript:
-    interleavedTools: explore-and-edits
+    interleavedTools: all
 capabilities:
   - chat.turn.start
   - chat.turn.steer
