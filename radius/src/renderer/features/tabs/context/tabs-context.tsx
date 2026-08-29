@@ -5,6 +5,7 @@ import {
   type BrowserTabSelectionOptions,
   type MoveTabToSidebarSlotOptions,
   type MoveTabToSidebarSlotResult,
+  type SplitCellFocusOptions,
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -1054,7 +1055,7 @@ interface TabsContextProps {
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
   openOrFocusChatTab: (options: OpenOrFocusChatTabOptions) => Promise<number | null>
   openChatPanelForActiveTab: (options?: OpenChatPanelForActiveTabOptions) => Promise<number | null>
-  focusSplitCell: (cellId: string) => Promise<void>
+  focusSplitCell: (cellId: string, options?: SplitCellFocusOptions) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<void>
   /** Persist drag-resize results onto the matching `TabSlotSplit.sizes`
    *  so they survive re-renders, HMR, and tear-out/recombine. */

@@ -1532,6 +1532,10 @@ export type BrowserTabSelectionOptions = {
   focusedCellId?: string | null
 }
 
+export type SplitCellFocusOptions = {
+  origin?: 'host-intent' | 'native-guest-focus'
+}
+
 export type MoveTabToSidebarSlotOptions = {
   operationId?: string
   /**
@@ -9325,7 +9329,7 @@ export function useContentViewRuntime(options: {
   )
 
   const focusSplitCell = React.useCallback(
-    async (cellId: string) => {
+    async (cellId: string, options: SplitCellFocusOptions = {}) => {
       const focusStartedAtMs = window.performance.now()
       const handles = manager.list()
       const currentLayout = tabSlotsRef.current
@@ -9346,18 +9350,41 @@ export function useContentViewRuntime(options: {
         })
         return
       }
-      // Focus the bound native guest before React/native tab-state churn so
-      // the pointer sequence that activated this split cell still reaches it.
-      const focusedContentView = activeContentViewRegistry.getCell(cellId)
       const targetHandle = handles.find((handle) => handle.id === targetTabId) as BrowserWebContentsHandle | undefined
-      const focusedGuest = focusTerminalContentView(
-        asTerminalFocusTarget(focusedContentView ?? targetHandle),
-        targetHandle?.url ?? null,
-        { expectedWebContentsId: targetTabId },
-      ) || focusContentViewGuest(focusedContentView)
+      const alreadyFocused =
+        currentLayout.focusedCellId === cellId &&
+        activeTabIdRef.current === targetTabId
+      if (alreadyFocused) {
+        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
+          activeTabId: activeTabIdRef.current,
+          cellId,
+          focusOrigin: options.origin ?? 'host-intent',
+          tabCount: handles.length,
+        })
+        return
+      }
+
+      const shouldFocusGuest = options.origin !== 'native-guest-focus'
+      const focusedContentView = activeContentViewRegistry.getCell(cellId)
+      // Host pointer/focus intent must transfer native input ownership before
+      // React/native tab-state churn so the initiating event reaches the guest.
+      // A native guest-focus notification is already proof of that ownership;
+      // calling focusGuest() in response would create a feedback loop.
+      const focusedGuest = shouldFocusGuest && (
+        focusTerminalContentView(
+          asTerminalFocusTarget(focusedContentView ?? targetHandle),
+          targetHandle?.url ?? null,
+          { expectedWebContentsId: targetTabId },
+        ) || focusContentViewGuest(focusedContentView)
+      )
       const focusMode = resolveActiveGuestFocusMode(undefined, targetHandle?.url)
       let postedComposerFocus = false
-      if (focusMode === 'chat-composer' && targetHandle && !targetHandle.isDestroyed) {
+      if (
+        shouldFocusGuest &&
+        focusMode === 'chat-composer' &&
+        targetHandle &&
+        !targetHandle.isDestroyed
+      ) {
         fanOutInternalPageMessage(
           targetHandle as NewtabHostWebContents,
           'newtab:focus-input',
@@ -9369,24 +9396,12 @@ export function useContentViewRuntime(options: {
         cellId,
         focusMode,
         focusedGuest,
+        focusOrigin: options.origin ?? 'host-intent',
         hasContentView: Boolean(focusedContentView),
         postedComposerFocus,
         tabCount: handles.length,
         tabId: targetTabId,
       })
-      if (
-        currentLayout.focusedCellId === cellId &&
-        activeTabIdRef.current === targetTabId
-      ) {
-        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
-          activeTabId: activeTabIdRef.current,
-          cellId,
-          focusedGuest,
-          postedComposerFocus,
-          tabCount: handles.length,
-        })
-        return
-      }
       if (!targetHandle) {
         recordBenchmarkDuration('focusSplitCell.missingTargetHandle', focusStartedAtMs, {
           cellId,
