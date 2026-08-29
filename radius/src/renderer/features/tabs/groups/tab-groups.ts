@@ -112,7 +112,7 @@ export function nativeIdFromTabGroupId(groupId: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null
 }
 
-function projectChatGroupId(projectId: string): string {
+export function projectChatGroupId(projectId: string): string {
   return `project-chat:${projectId}`
 }
 

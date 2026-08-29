@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { workspaceTabDescriptorForProjectPath } from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
+
+test('workspace descriptor preserves managed worktree identity', () => {
+  const descriptor = workspaceTabDescriptorForProjectPath('/repo/.worktrees/feature/', {
+    worktrees: [{
+      id: 'workspace-42',
+      kind: 'worktree',
+      rootPath: '/repo/.worktrees/feature',
+      label: 'Feature branch',
+      createdAt: 1,
+      lastUsedAt: 2,
+      updatedAt: 3,
+      sourceProjectPath: '/repo',
+      worktree: {
+        path: '/repo/.worktrees/feature',
+        gitRoot: '/repo/.git',
+        managedBy: 'radius',
+        createdBy: 'radius',
+        status: 'ready',
+      },
+    }],
+  })
+
+  assert.deepEqual(descriptor, {
+    id: 'workspace-42',
+    rootPath: '/repo/.worktrees/feature',
+    label: 'Feature branch',
+    kind: 'worktree',
+    workspaceId: 'workspace-42',
+    sourceProjectPath: '/repo',
+  })
+})
+
+test('workspace descriptor uses recent project metadata when available', () => {
+  const descriptor = workspaceTabDescriptorForProjectPath('/repo/project', {
+    recentWorkspaces: [{
+      path: '/repo/project/',
+      name: 'Project label',
+      lastOpened: 10,
+      kind: 'project',
+      workspaceId: 'project-workspace',
+    }],
+  })
+
+  assert.equal(descriptor.rootPath, '/repo/project')
+  assert.equal(descriptor.label, 'Project label')
+  assert.equal(descriptor.kind, 'project')
+  assert.equal(descriptor.workspaceId, 'project-workspace')
+})
+
+test('workspace descriptor falls back to the path basename', () => {
+  assert.deepEqual(workspaceTabDescriptorForProjectPath('/repo/unseen-project/'), {
+    rootPath: '/repo/unseen-project',
+    label: 'unseen-project',
+    kind: 'project',
+  })
+})
