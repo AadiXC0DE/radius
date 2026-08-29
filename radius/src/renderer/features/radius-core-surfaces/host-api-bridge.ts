@@ -338,6 +338,7 @@ function getRadiusCoreSurfaceScope(
   }
   return {
     chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
+    surfaceId: typeof wc.id === 'number' && wc.id > 0 ? `radius-core:${wc.id}` : null,
     surfaceName: resolvedSurfaceName,
     href: wc.url ?? null,
     ...(browserTabId !== undefined ? { browserTabId } : {}),
@@ -369,9 +370,10 @@ function isAuthorizedSubscriptionSurfaceCurrent(
 function getPlatformApiScope(
   wc: RadiusCoreSurfaceHostApiWebContents,
   surfaceName: RadiusCoreSurfaceName | null,
-): Pick<ElectronContentViewPlatformApiContext, 'chatConversationId' | 'surfaceName' | 'href'> {
+): Pick<ElectronContentViewPlatformApiContext, 'chatConversationId' | 'surfaceId' | 'surfaceName' | 'href'> {
   return {
     chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
+    surfaceId: typeof wc.id === 'number' && wc.id > 0 ? `radius-core:${wc.id}` : null,
     surfaceName,
     href: wc.url ?? null,
   }

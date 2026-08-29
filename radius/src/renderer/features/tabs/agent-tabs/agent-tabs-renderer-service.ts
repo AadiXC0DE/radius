@@ -8,6 +8,7 @@ import type { BrowserState, BrowserTab } from '@renderer/features/tabs/hooks/use
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
+import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 
 import type { AgentTabsOwnershipStore } from './agent-tabs-ownership-store.ts'
 import {
@@ -312,11 +313,24 @@ export class AgentTabsRendererService {
         return this.responseForTab(requestId, tab)
       }
       case 'setControlState': {
+        const claimedBefore = [...this.ownership.claimedTabIds()]
         this.ownership.setOwnerControlState(this.ownerId(command), command.state)
+        debugChatSend('agent-tabs-renderer:set-control-state', {
+          ownerKey: this.ownerId(command).replace(/:[^:]+$/, ':<redacted>'),
+          state: command.state,
+          claimedBefore,
+          claimedAfter: [...this.ownership.claimedTabIds()],
+        })
         return { ok: true, requestId }
       }
       case 'releaseOwner': {
+        const claimedBefore = [...this.ownership.claimedTabIds()]
         this.ownership.deleteOwner(this.ownerId(command))
+        debugChatSend('agent-tabs-renderer:release-owner', {
+          ownerKey: this.ownerId(command).replace(/:[^:]+$/, ':<redacted>'),
+          claimedBefore,
+          claimedAfter: [...this.ownership.claimedTabIds()],
+        })
         return { ok: true, requestId }
       }
       case 'list':

@@ -904,6 +904,8 @@ import {
   CHAT_TURN_RESUME_CHANNEL,
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+  CHAT_TURN_CONTROL_DETACH_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
@@ -922,6 +924,8 @@ import {
   type BrowserShellChatResumeWarningDismissRequest,
   type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPermissionReplyResponse,
@@ -6504,6 +6508,22 @@ app.whenReady().then(async () => {
     CHAT_TURN_UNSUBSCRIBE_CHANNEL,
     (event, request: BrowserShellChatTurnSubscribeRequest) => {
       chatTurnService.unsubscribeTurn(request, event.sender)
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+    (event, request: BrowserShellChatTurnControlAttachRequest) => {
+      try {
+        return chatTurnService.attachBrowserControl(request, event.sender)
+      } catch (err) {
+        return { ok: false, active: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.on(
+    CHAT_TURN_CONTROL_DETACH_CHANNEL,
+    (event, request: BrowserShellChatTurnControlDetachRequest) => {
+      chatTurnService.detachBrowserControl(request, event.sender)
     },
   )
   ipcMain.handle(

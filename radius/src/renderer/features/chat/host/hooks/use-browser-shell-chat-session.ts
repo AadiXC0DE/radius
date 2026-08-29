@@ -33,6 +33,7 @@ import { useBrowserShellChatHost } from '../browser-shell-chat-host'
 import {
   hydrateBrowserShellChatTurnJournal,
   expandBrowserShellChatTurnHydration,
+  attachVisibleBrowserShellActiveTurnControl,
   subscribeHydratedBrowserShellActiveTurn,
 } from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
@@ -146,6 +147,7 @@ export function stopBrowserShellChatSession(
  */
 export function useBrowserShellChatSession(
   identity: ActiveConversationIdentity,
+  surfaceId?: string,
 ): BrowserShellUseChatSessionReturn {
   const host = useBrowserShellChatHost()
   const { resolveChatContext } = host
@@ -159,7 +161,7 @@ export function useBrowserShellChatSession(
     throw new Error('useBrowserShellChatSession could not resolve a chat context for the given identity')
   }
 
-  return useBoundChatSession(chatContext, resolveLatestChatContext)
+  return useBoundChatSession(chatContext, resolveLatestChatContext, surfaceId)
 }
 
 /**
@@ -186,6 +188,7 @@ export function useActiveBrowserShellChatSession(): BrowserShellUseChatSessionRe
 function useBoundChatSession(
   chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>,
   resolveLatestChatContext: () => NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']> | null,
+  surfaceId?: string,
 ): BrowserShellUseChatSessionReturn {
   const scopeId = chatContext.identity.scopeId
   const sessionId = chatContext.identity.sessionId
@@ -254,6 +257,23 @@ function useBoundChatSession(
     chatContext.identity.projectPath,
     scopeId,
     sessionId,
+  ])
+
+  React.useEffect(() => {
+    if (!surfaceId) return undefined
+    return attachVisibleBrowserShellActiveTurnControl({
+      scopeId,
+      sessionId,
+      conversationId: chatContext.identity.conversationId,
+      surfaceId,
+    }) ?? undefined
+  }, [
+    scopeId,
+    sessionId,
+    chatContext.identity.conversationId,
+    radiusTurnSnapshot.activeTurnId,
+    radiusTurnSnapshot.isStreaming,
+    surfaceId,
   ])
 
   React.useEffect(() => {

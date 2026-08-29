@@ -104,7 +104,7 @@ test('browser harness side-effect guards fail closed after release or token mism
   }
 })
 
-test('chat subscriptions own exact control attachments and stale the final detach', async () => {
+test('turn observers are separate from exact control-surface attachments', async () => {
   const source = await readFile(
     new URL('../../src/main/lib/chat/chat-turn-service.ts', import.meta.url),
     'utf8',
@@ -116,10 +116,13 @@ test('chat subscriptions own exact control attachments and stale the final detac
   )
   assert.match(
     source,
-    /active\.controlAttachments\.set\(subscriptionId, \{ webContents, state: 'active', onDestroyed \}\)/,
+    /active\.observerAttachments\.set\(subscriptionId, \{ webContents, onDestroyed \}\)/,
   )
+  assert.match(source, /attachBrowserControl\(\s*request: BrowserShellChatTurnControlAttachRequest/)
+  assert.match(source, /active\.controlAttachments\.set\(attachmentId, \{/)
+  assert.match(source, /surfaceId,/)
   assert.match(source, /this\.activateBrowserControl\(active, webContents\)/)
-  assert.match(source, /active\.controlAttachments\.delete\(subscriptionId\)/)
+  assert.match(source, /active\.controlAttachments\.delete\(attachmentId\)/)
   assert.match(source, /candidate\.state === 'active' && !candidate\.webContents\.isDestroyed\(\)/)
   assert.match(source, /else this\.deactivateBrowserControl\(active, staleReason\)/)
   assert.match(source, /attachment\.state = 'stale'/)
@@ -137,4 +140,30 @@ test('resume heartbeats are accepted only from an attached renderer and can revi
   assert.match(service, /if \(matching\.length === 0\) return false/)
   assert.match(service, /for \(const attachment of matching\) attachment\.state = 'active'/)
   assert.match(main, /chatTurnService\.resumeTurn\(request, event\.sender\)/)
+})
+
+test('background transport observes turns while mounted surfaces own control', async () => {
+  const transport = await readFile(
+    new URL('../../src/renderer/features/chat/transport/browser-shell-chat-transport.ts', import.meta.url),
+    'utf8',
+  )
+  const hydration = await readFile(
+    new URL('../../src/renderer/features/chat/host/browser-shell-chat-turn-hydration.ts', import.meta.url),
+    'utf8',
+  )
+  const chatSurface = await readFile(
+    new URL('../../src/renderer/features/chat/components/chat-surface.tsx', import.meta.url),
+    'utf8',
+  )
+  const hostApiBridge = await readFile(
+    new URL('../../src/renderer/features/radius-core-surfaces/host-api-bridge.ts', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(transport, /turnSubscription = observeBrowserShellChatTurn\(/)
+  assert.doesNotMatch(transport, /attachBrowserShellChatTurnControl\(/)
+  assert.match(hydration, /attachVisibleBrowserShellActiveTurnControl/)
+  assert.match(hydration, /attachBrowserShellChatTurnControl\(/)
+  assert.match(chatSurface, /useBrowserShellChatSession\(activeConversation, resolvedSurfaceId\)/)
+  assert.match(hostApiBridge, /surfaceId: typeof wc\.id === 'number'.*`radius-core:\$\{wc\.id\}`/)
 })

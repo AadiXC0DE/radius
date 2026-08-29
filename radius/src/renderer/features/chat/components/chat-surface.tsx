@@ -621,7 +621,12 @@ function ShellChatSurfaceControllerHost({
   const pendingSeedMentionContexts = host.pendingSeedMentionContextsByBrowserTabId[activeConversation.browserTabId] ?? []
   const pendingSeedHtmlContent = host.pendingSeedHtmlContentByBrowserTabId[activeConversation.browserTabId]
   const pendingSeedImageAttachments = host.pendingSeedImageAttachmentsByBrowserTabId[activeConversation.browserTabId] ?? []
-  const session = useBrowserShellChatSession(activeConversation)
+  const resolvedSurfaceId = surfaceId ?? (
+    activeConversation.browserViewContext
+      ? `sidechat:${activeConversation.browserViewContext.id}`
+      : `chat-page:${activeConversation.browserTabId}`
+  )
+  const session = useBrowserShellChatSession(activeConversation, resolvedSurfaceId)
   const { isStreaming, error, messages, agentRuns } = session
   const { setConversationFaviconStatus } = host
   const chatContext = session.chatContext
@@ -660,11 +665,6 @@ function ShellChatSurfaceControllerHost({
   const chatSurfaceStyle = React.useMemo(
     () => buildChatSurfaceAccentStyle(profileColor.hex),
     [profileColor.hex],
-  )
-  const resolvedSurfaceId = surfaceId ?? (
-    activeConversation.browserViewContext
-      ? `sidechat:${activeConversation.browserViewContext.id}`
-      : `chat-page:${activeConversation.browserTabId}`
   )
   const [quoteAttachmentsBySurfaceId, setQuoteAttachmentsBySurfaceId] = React.useState<
     Record<string, ChatSurfaceQuoteAttachment[]>

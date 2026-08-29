@@ -21,6 +21,14 @@ import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 import { isChatSurfaceUrl } from '../session/chat-surface-url.ts'
 
 const AGENT_TABS_TIMEOUT_MS = 8_000
+const AGENT_TABS_LIFECYCLE_DEBUG_ENABLED =
+  process.env.RADIUS_CHAT_DEBUG === '1' ||
+  process.env.RADIUS_CHAT_SEND_DEBUG === '1'
+
+function logAgentTabsLifecycle(stage: string, detail: Record<string, unknown>): void {
+  if (!AGENT_TABS_LIFECYCLE_DEBUG_ENABLED) return
+  console.info('[browser-shell:agent-tabs-lifecycle]', stage, detail)
+}
 
 type AgentTabsTurn = {
   lease?: RadiusAgentHostBrowserHarnessControlLease
@@ -84,6 +92,11 @@ export class AgentTabsController {
     hosts.add(webContents)
     this.rendererHostsByOwner.set(ownerId, hosts)
     const state = this.controlStateByOwner.get(ownerId)
+    logAgentTabsLifecycle('remember-renderer-host', {
+      webContentsId: webContents.id,
+      hostCount: hosts.size,
+      controlState: state ?? 'active',
+    })
     if (state === 'stale') {
       void this.sendTo(webContents, { kind: 'setControlState', state, ownerId })
     } else if (state === 'revoked') {
@@ -281,7 +294,14 @@ export class AgentTabsController {
     const ownerId = agentTabOwnerId(context?.controlLease)
     if (!ownerId) return Promise.resolve([])
     this.controlStateByOwner.set(ownerId, state)
-    return Promise.all(this.liveRendererHosts(ownerId).map((webContents) => (
+    const hosts = this.liveRendererHosts(ownerId)
+    logAgentTabsLifecycle('set-control-state', {
+      requestId: context?.controlLease?.requestId ?? null,
+      turnId: context?.controlLease?.turnId ?? null,
+      state,
+      rendererHostIds: hosts.map((webContents) => webContents.id),
+    })
+    return Promise.all(hosts.map((webContents) => (
       this.sendTo(webContents, { kind: 'setControlState', state, ownerId })
     )))
   }
@@ -293,6 +313,12 @@ export class AgentTabsController {
     if (!ownerId) return []
     this.controlStateByOwner.set(ownerId, 'revoked')
     const hosts = this.liveRendererHosts(ownerId)
+    logAgentTabsLifecycle('release-owner', {
+      requestId: context?.controlLease?.requestId ?? null,
+      turnId: context?.controlLease?.turnId ?? null,
+      rendererHostIds: hosts.map((webContents) => webContents.id),
+      pendingMutationCount: this.pendingMutationsByOwner.get(ownerId) ?? 0,
+    })
     const responses = await Promise.all(hosts.map((webContents) => (
       this.sendTo(webContents, { kind: 'releaseOwner', ownerId })
     )))
