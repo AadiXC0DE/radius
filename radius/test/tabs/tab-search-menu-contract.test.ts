@@ -111,8 +111,28 @@ test('Cmd+Shift+A tab search keeps its search field while split-with-tab stays c
     nativeSource,
     /self\.selectedSubmenuItem = item;[\s\S]*\[self updateRootHighlightAppearance\];[\s\S]*\[self updateSubmenuHighlightAppearance\];/,
   )
-  assert.match(nativeSource, /row\.highlighted = self\.submenuEntered/)
-  assert.match(nativeSource, /\[self\.helper activateSelectedSubmenuItem\];/)
+  assert.match(nativeSource, /hoveredSubmenuItem/)
+  assert.match(
+    nativeSource,
+    /- \(void\)mouseEntered:\(NSEvent\*\)event \{\s*\[self\.helper hoverSubmenuItem:self\.menuItem\];/,
+  )
+  assert.match(
+    nativeSource,
+    /- \(void\)mouseExited:\(NSEvent\*\)event \{\s*\[self\.helper clearHoveredSubmenuItem:self\.menuItem\];/,
+  )
+  assert.doesNotMatch(
+    nativeSource,
+    /- \(void\)mouseEntered:\(NSEvent\*\)event \{\s*\[self\.helper selectSubmenuItem:/,
+  )
+  assert.doesNotMatch(nativeSource, /self\.submenuEntered = item != nil/)
+  assert.match(
+    nativeSource,
+    /NSMenuItem\* highlightedItem =[\s\S]*self\.submenuEntered \? self\.selectedSubmenuItem : self\.hoveredSubmenuItem/,
+  )
+  assert.match(nativeSource, /row\.highlighted = row\.menuItem == highlightedItem/)
+  assert.match(nativeSource, /\[self\.helper activateSubmenuItem:self\.menuItem\];/)
+  assert.match(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > menuHeight;/)
+  assert.doesNotMatch(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > panelHeight;/)
   assert.match(nativeSource, /RADIUS_TAB_SEARCH_DEBUG/)
   assert.match(nativeSource, /RADIUS_TAB_SEARCH_DEBUG_FILE/)
   assert.match(nativeSource, /@"\/tmp\/radius-tab-search\.log"/)

@@ -484,6 +484,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong)
     NSMutableArray<BSTabSearchSubmenuRowView*>* submenuRowViews;
 @property(nonatomic, strong, nullable) NSMenuItem* selectedSubmenuItem;
+@property(nonatomic, weak, nullable) NSMenuItem* hoveredSubmenuItem;
 @property(nonatomic, assign) BOOL submenuEntered;
 @property(nonatomic, assign) NSTimeInterval lastHandledArrowTimestamp;
 @property(nonatomic, assign) BOOL searchEnabled;
@@ -513,7 +514,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)moveTabSelectionByDelta:(NSInteger)delta;
 - (BOOL)activateSelectedTab;
 - (void)selectSubmenuItem:(nullable NSMenuItem*)item;
+- (void)hoverSubmenuItem:(nullable NSMenuItem*)item;
+- (void)clearHoveredSubmenuItem:(NSMenuItem*)item;
 - (void)moveSubmenuSelectionByDelta:(NSInteger)delta;
+- (BOOL)activateSubmenuItem:(NSMenuItem*)item;
 - (BOOL)activateSelectedSubmenuItem;
 - (BOOL)openSelectedSubmenu;
 - (BOOL)openSubmenuForItem:(NSMenuItem*)item;
@@ -980,14 +984,17 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)mouseEntered:(NSEvent*)event {
-  [self.helper selectSubmenuItem:self.menuItem];
+  [self.helper hoverSubmenuItem:self.menuItem];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  [self.helper clearHoveredSubmenuItem:self.menuItem];
 }
 
 - (void)mouseUp:(NSEvent*)event {
   NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
   if (!NSPointInRect(local, self.bounds)) return;
-  [self.helper selectSubmenuItem:self.menuItem];
-  [self.helper activateSelectedSubmenuItem];
+  [self.helper activateSubmenuItem:self.menuItem];
 }
 
 @end
@@ -1015,10 +1022,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)updateSubmenuHighlightAppearance {
+  NSMenuItem* highlightedItem =
+      self.submenuEntered ? self.selectedSubmenuItem : self.hoveredSubmenuItem;
   for (BSTabSearchSubmenuRowView* row in self.submenuRowViews) {
-    row.highlighted = self.submenuEntered &&
-                      row.menuItem == self.selectedSubmenuItem;
-    if (row.highlighted) [row scrollRectToVisible:row.bounds];
+    row.highlighted = row.menuItem == highlightedItem;
+    if (self.submenuEntered && row.highlighted) {
+      [row scrollRectToVisible:row.bounds];
+    }
   }
 }
 
@@ -1032,6 +1042,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   if (item != self.previewedSubmenuParent) [self hideSubmenuPreview];
   self.submenuEntered = NO;
   self.selectedSubmenuItem = nil;
+  self.hoveredSubmenuItem = nil;
   [self updateSubmenuHighlightAppearance];
   self.selectedTabItem = item;
   [self updateRootHighlightAppearance];
@@ -1118,7 +1129,6 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
       !item.enabled) {
     item = nil;
   }
-  self.submenuEntered = item != nil;
   self.selectedSubmenuItem = item;
   [self updateRootHighlightAppearance];
   [self updateSubmenuHighlightAppearance];
@@ -1137,6 +1147,40 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   self.previewHandler([payload isKindOfClass:[NSNumber class]]
                           ? (NSNumber*)payload
                           : nil);
+}
+
+- (void)hoverSubmenuItem:(NSMenuItem*)item {
+  if (!item || ![self.displayedSubmenuItems containsObject:item] ||
+      !item.enabled) {
+    return;
+  }
+  // Pointer movement may change the active child row once keyboard ownership
+  // has explicitly entered the submenu. During a passive preview, however,
+  // hover is visual-only and must not make Up/Down/Enter target the child.
+  if (self.submenuEntered) {
+    self.hoveredSubmenuItem = nil;
+    [self selectSubmenuItem:item];
+    return;
+  }
+  self.hoveredSubmenuItem = item;
+  [self updateSubmenuHighlightAppearance];
+  NSUInteger index =
+      [self.displayedSubmenuItems indexOfObjectIdenticalTo:item];
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"hover-child index=%ld entered=0",
+                       index == NSNotFound ? -1 : (long)index]);
+  if (!self.previewHandler) return;
+  id payload = objc_getAssociatedObject(item, kTabSearchMenuPayloadKey);
+  self.previewHandler([payload isKindOfClass:[NSNumber class]]
+                          ? (NSNumber*)payload
+                          : nil);
+}
+
+- (void)clearHoveredSubmenuItem:(NSMenuItem*)item {
+  if (self.submenuEntered || self.hoveredSubmenuItem != item) return;
+  self.hoveredSubmenuItem = nil;
+  [self updateSubmenuHighlightAppearance];
+  if (self.previewHandler) self.previewHandler(nil);
 }
 
 - (void)moveSubmenuSelectionByDelta:(NSInteger)delta {
@@ -1161,10 +1205,9 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [self selectSubmenuItem:enabledItems[(NSUInteger)next]];
 }
 
-- (BOOL)activateSelectedSubmenuItem {
-  NSMenuItem* item = self.selectedSubmenuItem;
-  if (!self.submenuEntered || !item || !item.enabled || !item.target ||
-      !item.action) {
+- (BOOL)activateSubmenuItem:(NSMenuItem*)item {
+  if (!item || ![self.displayedSubmenuItems containsObject:item] ||
+      !item.enabled || !item.target || !item.action) {
     return NO;
   }
   TabSearchDebugLog([NSString
@@ -1176,6 +1219,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   #pragma clang diagnostic pop
   [self.rootMenu cancelTrackingWithoutAnimation];
   return YES;
+}
+
+- (BOOL)activateSelectedSubmenuItem {
+  if (!self.submenuEntered) return NO;
+  return [self activateSubmenuItem:self.selectedSubmenuItem];
 }
 
 - (BOOL)openSelectedSubmenu {
@@ -1311,7 +1359,9 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   scrollView.borderType = NSNoBorder;
   scrollView.drawsBackground = NO;
-  scrollView.hasVerticalScroller = contentHeight > panelHeight;
+  // The transparent panel padding only exists to make room for the shadow.
+  // Scrolling is determined by the visible menu viewport inside that padding.
+  scrollView.hasVerticalScroller = contentHeight > menuHeight;
   scrollView.autohidesScrollers = YES;
   scrollView.scrollerStyle = NSScrollerStyleOverlay;
   BSTabSearchFlippedView* documentView = [[BSTabSearchFlippedView alloc]
@@ -1372,6 +1422,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [self.submenuPreviewPanel close];
   self.submenuEntered = NO;
   self.selectedSubmenuItem = nil;
+  self.hoveredSubmenuItem = nil;
   self.displayedSubmenuItems = @[];
   [self.submenuRowViews removeAllObjects];
   self.submenuRowViews = nil;
@@ -1403,6 +1454,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
                        (unsigned long)submenuItems.count,
                        self.submenuPreviewPanel.isVisible]);
   self.submenuEntered = YES;
+  self.hoveredSubmenuItem = nil;
   NSMenuItem* firstEnabled = nil;
   for (NSMenuItem* candidate in submenuItems) {
     if (candidate.enabled) {
