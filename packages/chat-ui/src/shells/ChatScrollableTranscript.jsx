@@ -690,6 +690,7 @@ function collectFileChangeTools(items) {
 }
 function normalizeChatFileChangePath(path, projectPath) {
     let normalized = path.trim().replace(/\\/g, '/');
+    const isAbsolutePath = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized);
     const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? '';
     if (normalizedProjectPath) {
         const comparablePath = normalized.replace(/^\/+/, '');
@@ -697,15 +698,21 @@ function normalizeChatFileChangePath(path, projectPath) {
         if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
             normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '');
         }
+        else if (isAbsolutePath) {
+            return null;
+        }
     }
-    return normalized || path;
+    return normalized || null;
 }
 export function collectChatFileChanges(items) {
     const byPath = new Map();
     const addFile = (file, authoritative) => {
+        const normalizedPath = normalizeChatFileChangePath(file.path, file.projectPath);
+        if (!normalizedPath)
+            return;
         const normalizedFile = {
             ...file,
-            path: normalizeChatFileChangePath(file.path, file.projectPath),
+            path: normalizedPath,
         };
         const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`;
         const current = byPath.get(identity);
@@ -1095,7 +1102,7 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentI
 function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
     return (<div data-chat-deferred-agent-content={kind === 'deferred' ? 'true' : undefined} data-chat-suspended-agent-content={kind === 'suspended' ? 'true' : undefined} aria-hidden="true" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2')} style={{ minHeight }}/>);
 }
-function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyResponseButton = false, }) {
+function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyResponseButton = false, }) {
     const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
     const itemCount = item.entry.items.length;
     const itemKey = `agent-${item.entry.key}`;
@@ -1188,7 +1195,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const hasFinalText = finalAgentResponseParts.length > 0;
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
-    const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items]);
+    const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [fileChangeSummaryRevision, item.entry.items]);
     const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
     React.useEffect(() => {
         if (!isLastAgentRun && fileChanges.length === 0)
@@ -1428,7 +1435,7 @@ function buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeigh
             : {}),
     };
 }
-function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
+function TurnGroupContent({ group, agentFileChangeSummaryRevision, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
     const turnGroupRef = React.useRef(null);
     const stickyRef = React.useRef(null);
     const userMessageFrameRef = React.useRef(null);
@@ -1549,7 +1556,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
         </div>
       </div>
 
-      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
+      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} fileChangeSummaryRevision={agentFileChangeSummaryRevision} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
     </div>);
 }
 function areTurnGroupContentPropsEqual(prev, next) {
@@ -1559,6 +1566,7 @@ function areTurnGroupContentPropsEqual(prev, next) {
             Boolean(prev.group.agentItem) === Boolean(next.group.agentItem));
     return (prev.group.userEntry === next.group.userEntry &&
         agentEntryEqual &&
+        prev.agentFileChangeSummaryRevision === next.agentFileChangeSummaryRevision &&
         prev.group.intraTurnUserEntries === next.group.intraTurnUserEntries &&
         prev.index === next.index &&
         prev.editingIndex === next.editingIndex &&
@@ -2456,6 +2464,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                         </div>) : null}
                       {renderedTurnGroups.map((group, renderedIndex) => {
                 const index = hiddenTurnGroupCount + renderedIndex;
+                const isLastGroup = renderedIndex === renderedTurnGroups.length - 1;
                 const modelChangeEvent = modelChangeEventsByUserKey.get(group.userEntry.key);
                 const deferAgentContent = !stickyUserMessage &&
                     hiddenDeferredAgentCount > 0 &&
@@ -2468,9 +2477,13 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     : deferredAgentPlaceholderMinHeight;
                 return (<React.Fragment key={`turn-${group.userEntry.key}`}>
                             {modelChangeEvent ? (<ModelChangeDivider event={modelChangeEvent} visualStyle={visualStyle}/>) : null}
-                            <MemoizedTurnGroupContent group={group} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && renderedIndex === renderedTurnGroups.length - 1
+                            <MemoizedTurnGroupContent group={group} agentFileChangeSummaryRevision={isLastGroup && group.agentItem
+                        ? collectChatFileChanges(group.agentItem.entry.items)
+                            .map((file) => `${file.projectPath ?? ''}\0${file.path}\0${file.additions}\0${file.deletions}`)
+                            .join('\u0001')
+                        : ''} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && renderedIndex === renderedTurnGroups.length - 1
                         ? lastGroupState.minHeight
-                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={renderedIndex === renderedTurnGroups.length - 1} stickyUserMessage={stickyUserMessage} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
+                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={isLastGroup} stickyUserMessage={stickyUserMessage} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
                           </React.Fragment>);
             })}
                     </div>

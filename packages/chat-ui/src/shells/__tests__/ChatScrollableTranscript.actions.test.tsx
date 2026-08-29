@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
 
-import { ChatScrollableTranscript } from '../ChatScrollableTranscript'
+import { ChatScrollableTranscript, collectChatFileChanges } from '../ChatScrollableTranscript'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
@@ -370,6 +370,7 @@ function assistantRunWithTrailingWorktreeDiff(key: string, turnIndex: number): A
               args: {},
               result: {
                 success: {
+                  snapshotScope: 'turn',
                   files: [
                     {
                       path: 'test.md',
@@ -2124,6 +2125,173 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(summary?.textContent).toContain('+0-3')
     expect(summary?.textContent).not.toContain('/Users/test/')
     expect(summary?.textContent).not.toContain('+3-0')
+  })
+
+  it('uses the complete final turn snapshot instead of transcript edit subsets', () => {
+    const items: AgentEventItem[] = [
+      {
+        kind: 'tool',
+        key: 'direct-edit',
+        runId: 'run-1',
+        callId: 'direct-edit-call',
+        label: 'Applying patch',
+        status: 'completed',
+        toolName: 'apply_patch',
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        payload: {
+          projectPath: '/tmp/project',
+          args: { path: 'tests/direct.test.ts' },
+          result: {
+            success: {
+              path: 'tests/direct.test.ts',
+              linesAdded: 12,
+              linesRemoved: 4,
+            },
+          },
+        },
+      },
+      {
+        kind: 'tool',
+        key: 'final-turn-snapshot',
+        runId: 'run-1',
+        callId: 'turn-worktree:turn-1',
+        label: 'Edited 2 files',
+        status: 'completed',
+        toolName: 'TurnWorktreeDiff',
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        payload: {
+          projectPath: '/tmp/project',
+          args: {},
+          result: {
+            success: {
+              snapshotScope: 'turn',
+              files: [
+                {
+                  path: 'conflict.md',
+                  linesAdded: 3,
+                  linesRemoved: 11,
+                  patch: '@@ -1,11 +1,3 @@',
+                },
+                {
+                  path: 'tests/direct.test.ts',
+                  linesAdded: 13,
+                  linesRemoved: 5,
+                  patch: '@@ -1,5 +1,13 @@',
+                },
+              ],
+            },
+          },
+        },
+      },
+    ]
+
+    expect(collectChatFileChanges(items).map((file) => ({
+      path: file.path,
+      additions: file.additions,
+      deletions: file.deletions,
+    }))).toEqual([
+      { path: 'conflict.md', additions: 3, deletions: 11 },
+      { path: 'tests/direct.test.ts', additions: 13, deletions: 5 },
+    ])
+  })
+
+  it('rejects absolute turn snapshot files outside the declared project', () => {
+    const items: AgentEventItem[] = [
+      {
+        kind: 'tool',
+        key: 'final-turn-snapshot',
+        runId: 'run-1',
+        callId: 'turn-worktree:turn-1',
+        label: 'Edited 2 files',
+        status: 'completed',
+        toolName: 'TurnWorktreeDiff',
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        payload: {
+          projectPath: '/tmp/project',
+          args: {},
+          result: {
+            success: {
+              snapshotScope: 'turn',
+              files: [
+                { path: '/tmp/project/src/inside.ts', linesAdded: 2, linesRemoved: 0 },
+                { path: '/Users/test/.agents/skills/ATTEMPTS.md', linesAdded: 32, linesRemoved: 0 },
+              ],
+            },
+          },
+        },
+      },
+    ]
+
+    expect(collectChatFileChanges(items).map((file) => file.path)).toEqual(['src/inside.ts'])
+  })
+
+  it('refreshes the last turn card after an authoritative snapshot mutates in place', async () => {
+    const snapshotFiles = [
+      { path: 'src/first.ts', linesAdded: 2, linesRemoved: 0 },
+    ]
+    const run: AgentRunEntry = {
+      key: 'run-1',
+      turnIndex: 0,
+      runId: 'run-1',
+      turnId: 'turn-1',
+      items: [
+        {
+          kind: 'assistant',
+          key: 'run-1-assistant',
+          runId: 'run-1',
+          segmentId: 'run-1-assistant-segment',
+          text: 'Finished.',
+          isFinal: true,
+        },
+        {
+          kind: 'tool',
+          key: 'final-turn-snapshot',
+          runId: 'run-1',
+          callId: 'turn-worktree:turn-1',
+          label: 'Edited files',
+          status: 'completed',
+          toolName: 'TurnWorktreeDiff',
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+          payload: {
+            projectPath: '/tmp/project',
+            args: {},
+            result: {
+              success: {
+                snapshotScope: 'turn',
+                files: snapshotFiles,
+              },
+            },
+          },
+        },
+      ],
+    }
+    const renderTranscript = () => (
+      <ChatScrollableTranscript
+        userMessageEntries={[userEntry('user-1', 0, Date.UTC(2026, 7, 28, 10, 7))]}
+        agentRunEntries={[run]}
+        renderUserMessage={(entry) => <div>{entry.text}</div>}
+        renderAgentItem={renderAgentItem}
+        visualStyle="inline-start"
+        suppressEmptyState
+      />
+    )
+
+    await act(async () => root.render(renderTranscript()))
+    expect(container.textContent).toContain('Edited 1 file')
+    expect(Array.from(
+      container.querySelectorAll<HTMLElement>('[data-streaming-style-part="files-changed-summary"] .chat-diff-stat-rolling-number'),
+      (element) => element.getAttribute('aria-label'),
+    ).slice(0, 2)).toEqual(['2', '0'])
+
+    snapshotFiles.push({ path: 'src/second.ts', linesAdded: 3, linesRemoved: 1 })
+    await act(async () => root.render(renderTranscript()))
+
+    expect(container.textContent).toContain('Edited 2 files')
+    expect(container.textContent).toContain('src/second.ts')
+    expect(Array.from(
+      container.querySelectorAll<HTMLElement>('[data-streaming-style-part="files-changed-summary"] .chat-diff-stat-rolling-number'),
+      (element) => element.getAttribute('aria-label'),
+    ).slice(0, 2)).toEqual(['5', '1'])
   })
 
   it('limits changed file summary rows to three until expanded', async () => {

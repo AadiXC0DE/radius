@@ -1111,7 +1111,16 @@ interface TabsContextProps {
     options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
   ) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
-  deleteTabGroup: (groupId: string) => void
+  deleteTabGroup: (
+    groupId: string,
+    options?: {
+      deferredSnapshotDelayMs?: number
+      presentImmediately?: boolean
+      recordRecentlyClosed?: boolean
+      snapshotMode?: 'full' | 'deferred'
+      waitForBeforeUnload?: boolean
+    },
+  ) => void
   setEditingTabGroupId: (groupId: string | null) => void
   beginTabTearOutPreview: (
     tabId: number,
@@ -1995,12 +2004,41 @@ export function TabsContextProvider({
     [openWorkspaceTabWithProjectGroup, shouldPreserveActiveStreamingChat],
   )
 
-  const handleWorktreeDeleted = React.useCallback((groupId: string, rootPath: string) => {
-    // The folder is gone — close the projected group (and its tabs) and drop
-    // the workspace from the recent list so it can't be reopened.
-    runtime.deleteTabGroup(groupId)
-    recentProjectsStore.forget(rootPath)
+  const closingWorktreeGroupIdsRef = React.useRef(new Set<string>())
+  const closeAcceptedWorktreeGroup = React.useCallback((groupId: string) => {
+    if (closingWorktreeGroupIdsRef.current.has(groupId)) return
+    closingWorktreeGroupIdsRef.current.add(groupId)
+    void runtime.deleteTabGroup(groupId, {
+      deferredSnapshotDelayMs: 80,
+      presentImmediately: true,
+      recordRecentlyClosed: false,
+      snapshotMode: 'deferred',
+      waitForBeforeUnload: false,
+    }).finally(() => {
+      closingWorktreeGroupIdsRef.current.delete(groupId)
+    })
   }, [runtime])
+
+  const handleWorktreeDeleted = React.useCallback((groupId: string, _rootPath: string) => {
+    // Main has accepted deletion and blocked new workspace activity. Close the
+    // projection immediately while quiescence, hooks, and Git continue. The
+    // main-process broadcast can arrive before the invoke response, so dedupe
+    // both paths through the same in-flight group close.
+    closeAcceptedWorktreeGroup(groupId)
+  }, [closeAcceptedWorktreeGroup])
+
+  React.useEffect(() => window.browserShell.worktrees.onDeletionAccepted((payload) => {
+    const matchingGroupIds = runtime.tabGroups.flatMap((group) => {
+      const project = group.projectId ? projectsById[group.projectId] : null
+      return project && (
+        project.workspaceId === payload.workspaceId ||
+        project.rootPath === payload.rootPath
+      ) ? [group.id] : []
+    })
+    for (const groupId of matchingGroupIds) {
+      closeAcceptedWorktreeGroup(groupId)
+    }
+  }), [closeAcceptedWorktreeGroup, projectsById, runtime.tabGroups])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)

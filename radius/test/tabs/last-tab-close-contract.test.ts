@@ -108,7 +108,7 @@ test('active tab creation commits the active tab ref before syncing tab snapshot
 test('deleting the final tab group asks native close before closing the window', async () => {
   const source = await readRuntimeSource()
   const deleteGroupStart = source.indexOf(
-    'const deleteTabGroup = React.useCallback(async (groupId: string) => {',
+    'const deleteTabGroup = React.useCallback(async (',
   )
   const deleteGroupEnd = source.indexOf(
     'const beginTabTearOutPreview = React.useCallback',

@@ -10416,7 +10416,16 @@ export function useContentViewRuntime(options: {
     return createdTabId
   }, [createActiveTab, manager])
 
-  const deleteTabGroup = React.useCallback(async (groupId: string) => {
+  const deleteTabGroup = React.useCallback(async (
+    groupId: string,
+    options: {
+      deferredSnapshotDelayMs?: number
+      presentImmediately?: boolean
+      recordRecentlyClosed?: boolean
+      snapshotMode?: 'full' | 'deferred'
+      waitForBeforeUnload?: boolean
+    } = {},
+  ) => {
     const group = tabGroupsRef.current.find((candidate) => candidate.id === groupId)
     if (!group) {
       foldWorkspaceGroups((prev) => deleteTabGroupModel(prev, groupId))
@@ -10440,7 +10449,19 @@ export function useContentViewRuntime(options: {
       closingTabIds,
     )
 
-    const recentlyClosedGroupRequest: BrowserShellRecentlyClosedTabGroupRecordRequest | null = offTheRecord
+    if (options.presentImmediately) {
+      // Worktree deletion has already been accepted by main. Hide the group
+      // synchronously so native WebContents destruction and snapshot work stay
+      // off the user's perceived deletion path.
+      presentAcceptedSidebarTabClose({
+        activeTabId: nextActiveTabId,
+        closedTabIds: handlesToClose.map((handle) => handle.id),
+        removedGroupIds: [group.id],
+      })
+    }
+
+    const recentlyClosedGroupRequest: BrowserShellRecentlyClosedTabGroupRecordRequest | null =
+      offTheRecord || options.recordRecentlyClosed === false
       ? null
       : {
         groupId: group.id,
@@ -10454,15 +10475,26 @@ export function useContentViewRuntime(options: {
           ),
           groupId: group.id,
         })),
-      }
+    }
     for (const [handleIndex, handle] of handlesToClose.entries()) {
-      stashRecentlyClosedTabForRestore(handle, recentlyClosedGroupRequest?.tabs[handleIndex])
+      if (recentlyClosedGroupRequest) {
+        stashRecentlyClosedTabForRestore(handle, recentlyClosedGroupRequest.tabs[handleIndex])
+      }
       closingTabIdsRef.current.add(handle.id)
     }
     let closeResult: BrowserShellElectronWebContentsCloseTabsResult
     try {
       closeResult = await manager.requestCloseTabs(handlesToClose, {
         nextActiveTab: nextActiveTabId ?? undefined,
+        ...(options.waitForBeforeUnload !== undefined
+          ? { waitForBeforeUnload: options.waitForBeforeUnload }
+          : {}),
+        ...(options.snapshotMode !== undefined
+          ? { snapshotMode: options.snapshotMode }
+          : {}),
+        ...(options.deferredSnapshotDelayMs !== undefined
+          ? { deferredSnapshotDelayMs: options.deferredSnapshotDelayMs }
+          : {}),
         cause: { source: 'radius', label: 'runtime.delete-tab-group.close-tabs' },
       })
     } catch (error) {

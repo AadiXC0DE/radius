@@ -12,6 +12,10 @@ import type {
 import { getProjectSettingsSnapshot } from '@main/features/project-settings/project-settings-service'
 import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
 import {
+  assertWorkspaceActivityAllowed,
+  isPathWithinWorkspace,
+} from '@main/features/worktrees/workspace-activity-guard'
+import {
   buildTerminalSessionKey,
   resolveTerminalCwd,
 } from './terminal-paths.ts'
@@ -27,6 +31,7 @@ export class BrowserShellTerminalService {
   start(request: BrowserShellTerminalStartRequest): BrowserShellTerminalStartResponse {
     try {
       const projectPath = resolveTerminalCwd(request.projectPath)
+      assertWorkspaceActivityAllowed(projectPath)
       const terminalInstanceId = request.terminalInstanceId?.trim() || DEFAULT_TERMINAL_INSTANCE_ID
       const key = buildTerminalSessionKey({
         conversationId: request.conversationId,
@@ -71,6 +76,7 @@ export class BrowserShellTerminalService {
   write(request: BrowserShellTerminalWriteRequest): BrowserShellTerminalActionResponse {
     try {
       const session = this.requireSession(request.terminalId)
+      assertWorkspaceActivityAllowed(session.getSnapshot().projectPath)
       return { success: true, snapshot: session.write(request) }
     } catch (error) {
       return {
@@ -96,6 +102,7 @@ export class BrowserShellTerminalService {
     try {
       const session = this.requireSession(request.terminalId)
       const snapshot = session.getSnapshot()
+      assertWorkspaceActivityAllowed(snapshot.projectPath)
       const sourceProjectPath = resolveSourceProjectPathForWorkspace(snapshot.projectPath)
       const scripts = getProjectSettingsSnapshot(sourceProjectPath).effective.scripts
       const configured = scripts.runScripts.find((script) => script.id === request.scriptId)
@@ -176,10 +183,19 @@ export class BrowserShellTerminalService {
     }
   }
 
-  async stopProject(projectPath: string): Promise<number> {
+  hasActiveProject(projectPath: string): boolean {
+    const normalizedProjectPath = resolveTerminalCwd(projectPath)
+    return Array.from(this.sessionsById.values()).some((session) => {
+      const snapshot = session.getSnapshot()
+      return isPathWithinWorkspace(snapshot.projectPath, normalizedProjectPath) &&
+        (snapshot.state === 'starting' || snapshot.state === 'running' || snapshot.state === 'stopping')
+    })
+  }
+
+  async stopProject(projectPath: string): Promise<{ stoppedCount: number; remainingCount: number }> {
     const normalizedProjectPath = resolveTerminalCwd(projectPath)
     const matchingSessions = Array.from(this.sessionsById.values()).filter(
-      (session) => session.getSnapshot().projectPath === normalizedProjectPath,
+      (session) => isPathWithinWorkspace(session.getSnapshot().projectPath, normalizedProjectPath),
     )
     for (const session of matchingSessions) session.stop()
     const deadline = Date.now() + 1_500
@@ -196,7 +212,11 @@ export class BrowserShellTerminalService {
       const state = session.getSnapshot().state
       if (state === 'starting' || state === 'running' || state === 'stopping') session.stop()
     }
-    return matchingSessions.length
+    const remainingCount = matchingSessions.filter((session) => {
+      const state = session.getSnapshot().state
+      return state === 'starting' || state === 'running' || state === 'stopping'
+    }).length
+    return { stoppedCount: matchingSessions.length - remainingCount, remainingCount }
   }
 
   private requireSession(terminalId: string): BrowserShellTerminalSession {

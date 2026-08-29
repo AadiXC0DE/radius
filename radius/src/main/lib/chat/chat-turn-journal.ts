@@ -60,6 +60,7 @@ export interface ChatTurnFileChangeRecord {
   patch: string | null
   displayDiff: string | null
   firstChangedLine: number | null
+  snapshotScope?: 'item' | 'turn'
   isBinary: boolean
   createdAt: number
 }
@@ -226,6 +227,7 @@ function normalizeProjectPathForFileChange(value: unknown): string | null {
 function normalizeFileChangePath(value: unknown, projectPath?: unknown): string | null {
   if (typeof value !== 'string') return null
   let normalized = value.trim().replace(/\\/g, '/')
+  const isAbsolutePath = path.posix.isAbsolute(normalized) || /^[A-Za-z]:\//.test(normalized)
   const normalizedProjectPath = typeof projectPath === 'string'
     ? projectPath.trim().replace(/\\/g, '/').replace(/\/+$/, '')
     : ''
@@ -234,6 +236,8 @@ function normalizeFileChangePath(value: unknown, projectPath?: unknown): string 
     const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '')
     if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
       normalized = comparablePath.slice(comparableProjectPath.length)
+    } else if (isAbsolutePath) {
+      return null
     }
   }
   normalized = normalized.replace(/^\/+/, '')
@@ -288,12 +292,23 @@ interface JournalFileChangePayload {
   isBinary: boolean
 }
 
+type FileChangeSnapshotScope = NonNullable<ChatTurnFileChangeRecord['snapshotScope']>
+
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined
+}
+
+function fileChangeSourcePath(...records: Array<Record<string, unknown> | undefined>): string | undefined {
+  for (const record of records) {
+    if (!record) continue
+    const candidate = record.path ?? record.file_path ?? record.filePath
+    if (typeof candidate === 'string' && candidate.trim()) return candidate
+  }
+  return undefined
 }
 
 // Patch extraction/synthesis is shared with the harness normalizers via
@@ -323,7 +338,15 @@ function extractJournalFileChanges(event: CanonicalRadiusAgentEvent): JournalFil
     const file = recordValue(event.payload.file) ?? event.payload
     const change = filePatchFromPayload(file)
     if (!change) return []
-    const journalChange = journalFileChangeFromNormalizedPatch(change, event.payload.projectPath)
+    // The shared patch normalizer deliberately makes paths display-relative.
+    // Preserve the canonical event's source path for the project-boundary
+    // check so an absolute path outside this conversation's worktree cannot be
+    // turned into a plausible project-relative path by dropping its leading `/`.
+    const sourcePath = typeof file.path === 'string' ? file.path : change.path
+    const journalChange = journalFileChangeFromNormalizedPatch(
+      { ...change, path: sourcePath },
+      event.payload.projectPath,
+    )
     return journalChange ? [journalChange] : []
   }
   if (event.kind !== 'tool.completed' || event.status === 'cancelled' || event.status === 'failed') {
@@ -331,7 +354,7 @@ function extractJournalFileChanges(event: CanonicalRadiusAgentEvent): JournalFil
   }
   const tool = recordValue(event.payload.tool)
   const toolKind = event.payload.kind ?? tool?.kind
-  return filePatchesFromToolCompletion({
+  const normalizedFiles = filePatchesFromToolCompletion({
     toolName: stringValue(event.payload.toolName),
     toolLabel: stringValue(event.payload.label),
     ...(typeof toolKind === 'string' ? { toolKind } : {}),
@@ -339,8 +362,33 @@ function extractJournalFileChanges(event: CanonicalRadiusAgentEvent): JournalFil
     result: event.payload.result,
     ...(typeof event.payload.text === 'string' ? { text: event.payload.text } : {}),
   })
-    .map((file) => journalFileChangeFromNormalizedPatch(file, event.payload.projectPath))
+
+  const args = recordValue(event.payload.args)
+  const result = recordValue(event.payload.result)
+  const success = recordValue(result?.success) ?? result
+  const rawFiles = Array.isArray(success?.files)
+    ? success.files.map(recordValue).filter((file): file is Record<string, unknown> => Boolean(file))
+    : []
+
+  return normalizedFiles
+    .map((file, index) => {
+      // Apply-patch completions can carry several absolute paths. The shared
+      // normalizer makes those paths display-relative, so recover the matching
+      // raw file entry before enforcing the conversation project boundary.
+      const matchingRawFile = rawFiles.find((rawFile) => filePatchFromPayload(rawFile)?.path === file.path)
+        ?? rawFiles[index]
+      const sourcePath = fileChangeSourcePath(matchingRawFile, success, args) ?? file.path
+      return journalFileChangeFromNormalizedPatch(
+        { ...file, path: sourcePath },
+        event.payload.projectPath,
+      )
+    })
     .filter((file): file is JournalFileChangePayload => file !== null)
+}
+
+function fileChangeSnapshotScope(event: CanonicalRadiusAgentEvent): FileChangeSnapshotScope | null {
+  if (event.kind !== 'file.patch.updated') return null
+  return event.payload.snapshotScope === 'turn' ? 'turn' : 'item'
 }
 
 function minimalJournalEvent(event: CanonicalRadiusAgentEvent, reason: string): CanonicalRadiusAgentEvent {
@@ -410,6 +458,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly completeTurnStmt: StatementLike
   private readonly insertEvent: StatementLike
   private readonly insertFileChange: StatementLike
+  private readonly selectSnapshotFileChanges: StatementLike
+  private readonly deleteSnapshotFileChange: StatementLike
+  private readonly deleteLegacyToolFileChange: StatementLike
+  private readonly deleteNonTurnFileChangesForCompleteSnapshot: StatementLike
   private readonly selectEventsAfter: StatementLike
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectEventsForTurn: StatementLike
@@ -461,10 +513,41 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         patch,
         display_diff,
         first_changed_line,
+        snapshot_scope,
         is_binary,
         created_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    this.selectSnapshotFileChanges = this.db.prepare(`
+      SELECT path
+      FROM turn_file_changes
+      WHERE turn_id = ?
+        AND snapshot_scope = ?
+        AND project_path IS ?
+        AND (snapshot_scope = 'turn' OR tool_id IS ?)
+    `)
+    this.deleteSnapshotFileChange = this.db.prepare(`
+      DELETE FROM turn_file_changes
+      WHERE turn_id = ?
+        AND snapshot_scope = ?
+        AND project_path IS ?
+        AND (snapshot_scope = 'turn' OR tool_id IS ?)
+        AND path = ?
+    `)
+    this.deleteLegacyToolFileChange = this.db.prepare(`
+      DELETE FROM turn_file_changes
+      WHERE turn_id = ?
+        AND snapshot_scope IS NULL
+        AND project_path IS ?
+        AND tool_id IS ?
+        AND path = ?
+    `)
+    this.deleteNonTurnFileChangesForCompleteSnapshot = this.db.prepare(`
+      DELETE FROM turn_file_changes
+      WHERE turn_id = ?
+        AND (project_path IS ? OR project_path IS NULL)
+        AND (snapshot_scope IS NULL OR snapshot_scope != 'turn')
     `)
     this.selectEventsAfter = this.db.prepare(`
       SELECT payload_json FROM events
@@ -492,13 +575,13 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.deleteFileChangesForTurn = this.db.prepare('DELETE FROM turn_file_changes WHERE turn_id = ?')
     this.deleteTurn = this.db.prepare('DELETE FROM turns WHERE id = ?')
     this.selectFileChangesForTurn = this.db.prepare(`
-      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
+      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, snapshot_scope, is_binary, created_at
       FROM turn_file_changes
       WHERE turn_id = ?
       ORDER BY seq ASC, path ASC
     `)
     this.selectFileChangesForTurnAndProject = this.db.prepare(`
-      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
+      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, snapshot_scope, is_binary, created_at
       FROM turn_file_changes
       WHERE turn_id = ? AND (project_path = ? OR project_path IS NULL)
       ORDER BY seq ASC, path ASC
@@ -700,6 +783,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         patch?: string | null
         display_diff?: string | null
         first_changed_line?: number | null
+        snapshot_scope?: string | null
         is_binary: number
         created_at: number
       }
@@ -720,6 +804,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         firstChangedLine: typeof record.first_changed_line === 'number' && Number.isFinite(record.first_changed_line)
           ? record.first_changed_line
           : null,
+        ...(record.snapshot_scope === 'item' || record.snapshot_scope === 'turn'
+          ? { snapshotScope: record.snapshot_scope }
+          : {}),
         isBinary: record.is_binary === 1,
         createdAt: record.created_at,
       }
@@ -784,17 +871,80 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   private insertFileChangeEvent(event: CanonicalRadiusAgentEvent): void {
+    const projectPath = normalizeProjectPathForFileChange(event.payload.projectPath)
+    const toolId = normalizeProjectPathForFileChange(event.payload.toolId ?? event.parentId)
+    const snapshotScope = fileChangeSnapshotScope(event)
+    const rawSnapshotPaths = Array.isArray(event.payload.snapshotPaths)
+      ? event.payload.snapshotPaths
+      : null
+    const snapshotPaths = rawSnapshotPaths
+      ? new Set(rawSnapshotPaths.flatMap((rawPath) => {
+          if (typeof rawPath !== 'string') return []
+          const path = normalizeFileChangePath(rawPath, projectPath)
+          return path ? [path] : []
+        }))
+      : null
+
+    if (snapshotScope === 'turn' && event.payload.snapshotComplete === true) {
+      // A complete final snapshot represents the net before/after state of
+      // the turn. Tool and item records are streaming fallbacks only; keeping
+      // them would make an empty/reverted final snapshot appear non-empty.
+      this.deleteNonTurnFileChangesForCompleteSnapshot.run(event.turnId, projectPath)
+    }
+
+    if (snapshotScope && (snapshotScope === 'turn' || toolId)) {
+      const existingRows = this.selectSnapshotFileChanges.all(
+        event.turnId,
+        snapshotScope,
+        projectPath,
+        toolId,
+      ) as Array<{ path?: unknown }>
+      for (const row of existingRows) {
+        if (typeof row.path !== 'string') continue
+        if (snapshotPaths && snapshotPaths.has(row.path)) continue
+        if (!snapshotPaths) continue
+        this.deleteSnapshotFileChange.run(
+          event.turnId,
+          snapshotScope,
+          projectPath,
+          toolId,
+          row.path,
+        )
+      }
+    }
+
     for (const file of extractJournalFileChanges(event)) {
-      const path = normalizeFileChangePath(file.path)
+      const path = normalizeFileChangePath(file.path, projectPath)
       if (!path) continue
+
+      if (snapshotScope && (snapshotScope === 'turn' || toolId)) {
+        this.deleteSnapshotFileChange.run(
+          event.turnId,
+          snapshotScope,
+          projectPath,
+          toolId,
+          path,
+        )
+      }
+      if (snapshotScope === 'item' && toolId) {
+        // Completed tool events are retained as a legacy fallback, but the
+        // paired item snapshot is the authoritative representation of that
+        // tool's current file state and must replace the scraped delta.
+        this.deleteLegacyToolFileChange.run(
+          event.turnId,
+          projectPath,
+          toolId,
+          path,
+        )
+      }
 
       this.insertFileChange.run(
         event.turnId,
         event.seq,
         event.eventId,
         event.runId,
-        normalizeProjectPathForFileChange(event.payload.projectPath),
-        normalizeProjectPathForFileChange(event.payload.toolId ?? event.parentId),
+        projectPath,
+        toolId,
         path,
         file.status,
         file.additions,
@@ -802,6 +952,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         typeof file.patch === 'string' && file.patch.length > 0 ? file.patch : null,
         typeof file.displayDiff === 'string' && file.displayDiff.length > 0 ? file.displayDiff : null,
         typeof file.firstChangedLine === 'number' && Number.isFinite(file.firstChangedLine) ? file.firstChangedLine : null,
+        snapshotScope,
         file.isBinary ? 1 : 0,
         sqliteNumber(event.createdAt, Date.now()),
       )

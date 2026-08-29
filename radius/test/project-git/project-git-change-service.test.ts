@@ -12,6 +12,7 @@ import {
   _getBranchDiffEnumerateCacheSizeForTests,
 } from '../../src/main/lib/project-git/branch-diff.ts'
 import {
+  closeProjectGitChangeWatches,
   notifyProjectGitChanged,
   onProjectGitChanged,
   unwatchProjectGitChanges,
@@ -261,6 +262,40 @@ test('project git change service uses one native recursive project watcher', asy
     await unwatchProjectGitChanges(watch.watchId)
     assert.equal(projectCloseCount, 1)
     assert.equal(gitCloseCount, 1)
+  } finally {
+    await _resetProjectGitChangeServiceForTests()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('project git change service closes every watch id for one workspace path', async () => {
+  await _resetProjectGitChangeServiceForTests()
+  const dir = makeTempRepo('close-project')
+  let projectCloseCount = 0
+  let gitCloseCount = 0
+  _setProjectGitChangeWatcherFactoriesForTests({
+    createProjectWatcher: () => createNoopProjectWatcher(() => {
+      projectCloseCount += 1
+    }) as never,
+    createGitMetadataWatcher: () => createReadyGitWatcher(() => {
+      gitCloseCount += 1
+    }) as never,
+  })
+
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'tracked.txt': 'base\n' }, 'init')
+    const first = await watchProjectGitChanges(dir)
+    const second = await watchProjectGitChanges(dir)
+    assert.equal(first.success, true)
+    assert.equal(second.success, true)
+
+    assert.equal(await closeProjectGitChangeWatches(dir), 1)
+    assert.equal(projectCloseCount, 1)
+    assert.equal(gitCloseCount, 1)
+    assert.deepEqual(_getProjectGitChangeServiceSnapshotForTests().activeProjects, [])
+    if (first.success) assert.equal((await unwatchProjectGitChanges(first.watchId)).success, false)
+    if (second.success) assert.equal((await unwatchProjectGitChanges(second.watchId)).success, false)
   } finally {
     await _resetProjectGitChangeServiceForTests()
     rmSync(dir, { recursive: true, force: true })

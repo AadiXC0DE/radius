@@ -67,6 +67,10 @@ import {
   redactHarnessLogText,
   warnHarnessRuntime,
 } from '@main/lib/agent-runtime/harness-debug-log.ts'
+import {
+  blockedWorkspaceActivity,
+  isPathWithinWorkspace,
+} from '@main/features/worktrees/workspace-activity-guard'
 
 interface StartTurnOptions {
   requestId: string
@@ -127,6 +131,7 @@ interface TaskRegistryEntry {
 
 interface ClaudeCodeSession {
   conversationId: string
+  cwd: string
   /** Options that cannot change on a live SDK process; mismatch ⇒ restart. */
   fingerprint: string
   client: ClaudeCodeSdkClientLike
@@ -591,6 +596,15 @@ export class ClaudeCodeSessionManager {
     const { requestId, cwd, request, sink } = opts
     const runId = opts.runId ?? `claude-run-${randomUUID()}`
 
+    if (blockedWorkspaceActivity(cwd)) {
+      sink.end({
+        ok: false,
+        reason: 'error',
+        message: 'This workspace is being deleted and cannot start new activity.',
+      })
+      return
+    }
+
     const resolveNativeConfig = this.hooks.resolveNativeConfig ?? resolveClaudeCodeNativeConfigForRequest
     let nativeConfig: Awaited<ReturnType<typeof resolveClaudeCodeNativeConfigForRequest>>
     try {
@@ -897,6 +911,24 @@ export class ClaudeCodeSessionManager {
     await session.pump.catch(() => {})
   }
 
+  hasActiveProject(projectPath: string): boolean {
+    return [...this.sessions.values()].some(
+      (session) => !session.closed && isPathWithinWorkspace(session.cwd, projectPath),
+    )
+  }
+
+  async stopProject(
+    projectPath: string,
+    reason: string,
+  ): Promise<{ stoppedCount: number; remainingCount: number }> {
+    const targets = [...this.sessions.values()].filter(
+      (session) => !session.closed && isPathWithinWorkspace(session.cwd, projectPath),
+    )
+    await Promise.all(targets.map((session) => this.stopSession(session.conversationId, reason)))
+    const remainingCount = targets.filter((session) => this.sessions.get(session.conversationId) === session).length
+    return { stoppedCount: targets.length - remainingCount, remainingCount }
+  }
+
   async closeAll(): Promise<void> {
     await Promise.allSettled(
       [...this.sessions.keys()].map((conversationId) => this.stopSession(conversationId, 'app-quit')),
@@ -1183,6 +1215,7 @@ export class ClaudeCodeSessionManager {
     const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
     const created: ClaudeCodeSession = {
       conversationId: args.conversationId,
+      cwd: args.cwd,
       fingerprint,
       client,
       normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true, args.cwd),

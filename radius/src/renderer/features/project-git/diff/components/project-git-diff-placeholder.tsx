@@ -105,12 +105,12 @@ export function DiffFilePlaceholderBody({
       style={placeholderSurfaceStyle}
     >
       {isError ? (
-        <div className="px-4 py-2 text-red-500 dark:text-red-400">
+        <div className="px-4 py-2 leading-4 text-red-500 dark:text-red-400">
           {entry.load.kind === 'error' ? entry.load.message : 'Failed to load.'}{' '}
           <button type="button" className="underline" onClick={onRetry}>Retry</button>
         </div>
       ) : isBinary ? (
-        <div className="px-4 py-2 text-neutral-500 dark:text-neutral-400">Binary file not shown.</div>
+        <div className="px-4 py-2 leading-4 text-neutral-500 dark:text-neutral-400">Binary file not shown.</div>
       ) : isTooLarge ? (
         <TooLargeDiffBody entry={entry} />
       ) : isDeferred ? (

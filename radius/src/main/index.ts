@@ -779,12 +779,21 @@ import {
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
-import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
+import {
+  closeAllProjectGitChangeWatches,
+  closeProjectGitChangeWatches,
+  hasActiveProjectGitChangeWatch,
+} from '@main/lib/project-git/project-git-change-service'
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
 import { browserShellWorktreeSetupService } from '@main/features/worktrees/worktree-setup-service'
-import { setWorktreeMetadataChangeListener } from '@main/features/worktrees/worktree-service'
+import { setWorkspaceActivityOwners } from '@main/features/worktrees/workspace-activity-owners'
+import {
+  reconcileInterruptedRadiusWorktreeDeletions,
+  setWorktreeMetadataChangeListener,
+  waitForActiveWorktreeDeletions,
+} from '@main/features/worktrees/worktree-service'
 import { registerProjectSettingsHandlers } from '@main/features/project-settings/project-settings-ipc'
 import { shutdownProjectSettingsWatchers } from '@main/features/project-settings/project-settings-service'
 import { registerRecentWorkspaceHandlers } from '@main/features/workspaces/recent-workspaces-ipc'
@@ -946,6 +955,7 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
@@ -5990,6 +6000,18 @@ app.whenReady().then(async () => {
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
+  setWorkspaceActivityOwners({
+    setup: browserShellWorktreeSetupService,
+    terminal: browserShellTerminalService,
+    chat: chatTurnService,
+    claude: claudeCodeSessionManager,
+    projectGit: {
+      hasActiveProjectGitChangeWatch,
+      closeProjectGitChangeWatches,
+    },
+  })
+  const worktreeDeletionRecovery = await reconcileInterruptedRadiusWorktreeDeletions()
+  startupDebug('main:worktree-deletion-reconciled', worktreeDeletionRecovery)
   // Hand edits to ~/.radius/settings.toml (declared chat defaults) propagate to
   // open surfaces through the same settings-preferences broadcast.
   watchRadiusSettingsToml(broadcastSettingsPreferencesUpdated)
@@ -6783,6 +6805,7 @@ async function runAppQuitCleanup(): Promise<void> {
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
     browserShellWorktreeSetupService.stopAll(),
+    waitForActiveWorktreeDeletions(),
     shutdownSettingsRouter(),
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.

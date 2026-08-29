@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -23,6 +24,13 @@ const AUTHOR = { name: 'Radius Test', email: 'radius-test@example.com' } as cons
 
 function makeTempRepo(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `radius-iso-${prefix}-`))
+}
+
+function runGit(cwd: string, args: string[]): string {
+  return execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
 }
 
 async function initRepo(dir: string): Promise<void> {
@@ -508,6 +516,107 @@ test('enumerateBranchDiff resolves merge-base when on a feature branch', async (
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('linked attached worktrees resolve common refs for branch and staged modes', async () => {
+  const parent = makeTempRepo('linked-attached')
+  const mainDir = join(parent, 'main')
+  const worktreeDir = join(parent, 'feature')
+
+  try {
+    mkdirSync(mainDir)
+    await initRepo(mainDir)
+    const baseCommit = await writeAndCommit(mainDir, {
+      'branch.txt': 'main branch\n',
+      'staged.txt': 'base staged\n',
+      'unstaged.txt': 'base unstaged\n',
+    }, 'init')
+
+    runGit(mainDir, ['worktree', 'add', '-b', 'feature', worktreeDir])
+    writeFileSync(join(worktreeDir, 'branch.txt'), 'feature branch\n')
+    runGit(worktreeDir, ['add', 'branch.txt'])
+    runGit(worktreeDir, ['commit', '-m', 'feature change'])
+
+    writeFileSync(join(worktreeDir, 'staged.txt'), 'staged change\n')
+    runGit(worktreeDir, ['add', 'staged.txt'])
+    writeFileSync(join(worktreeDir, 'unstaged.txt'), 'unstaged change\n')
+
+    const branch = await enumerateBranchDiff(worktreeDir, null, 'branch')
+    assert.equal(branch.success, true)
+    if (!branch.success) return
+    assert.equal(branch.currentBranch, 'feature')
+    assert.equal(branch.baseBranch, 'main')
+    assert.equal(branch.baseCommitOid, baseCommit)
+    assert.deepEqual(branch.files.map((file) => file.path).sort(), [
+      'branch.txt',
+      'staged.txt',
+      'unstaged.txt',
+    ])
+
+    const staged = await enumerateBranchDiff(worktreeDir, null, 'staged')
+    assert.equal(staged.success, true)
+    if (!staged.success) return
+    assert.equal(staged.currentBranch, 'feature')
+    assert.deepEqual(staged.files.map((file) => file.path), ['staged.txt'])
+
+    const unstaged = await enumerateBranchDiff(worktreeDir, null, 'unstaged')
+    assert.equal(unstaged.success, true)
+    if (!unstaged.success) return
+    assert.equal(unstaged.currentBranch, 'feature')
+    assert.deepEqual(unstaged.files.map((file) => file.path), ['unstaged.txt'])
+
+    const unresolved = await enumerateBranchDiff(worktreeDir, 'missing-base', 'branch')
+    assert.equal(unresolved.success, false)
+    if (!unresolved.success) {
+      assert.equal(unresolved.errorType, 'git-command-failed')
+      assert.match(unresolved.error, /Could not resolve comparison branch "missing-base"/)
+    }
+  } finally {
+    rmSync(parent, { recursive: true, force: true })
+  }
+})
+
+test('linked detached worktrees keep branch mode distinct from unstaged mode', async () => {
+  const parent = makeTempRepo('linked-detached')
+  const mainDir = join(parent, 'main')
+  const featureDir = join(parent, 'feature')
+  const detachedDir = join(parent, 'detached')
+
+  try {
+    mkdirSync(mainDir)
+    await initRepo(mainDir)
+    const baseCommit = await writeAndCommit(mainDir, {
+      'branch.txt': 'main branch\n',
+      'detached.txt': 'base detached\n',
+    }, 'init')
+
+    runGit(mainDir, ['worktree', 'add', '-b', 'feature', featureDir])
+    writeFileSync(join(featureDir, 'branch.txt'), 'feature branch\n')
+    runGit(featureDir, ['add', 'branch.txt'])
+    runGit(featureDir, ['commit', '-m', 'feature change'])
+    runGit(mainDir, ['worktree', 'add', '--detach', detachedDir, 'feature'])
+
+    writeFileSync(join(detachedDir, 'detached.txt'), 'dirty detached\n')
+
+    const branch = await enumerateBranchDiff(detachedDir, 'main', 'branch')
+    assert.equal(branch.success, true)
+    if (!branch.success) return
+    assert.equal(branch.currentBranch, null)
+    assert.equal(branch.baseBranch, 'main')
+    assert.equal(branch.baseCommitOid, baseCommit)
+    assert.deepEqual(branch.files.map((file) => file.path).sort(), [
+      'branch.txt',
+      'detached.txt',
+    ])
+
+    const unstaged = await enumerateBranchDiff(detachedDir, null, 'unstaged')
+    assert.equal(unstaged.success, true)
+    if (!unstaged.success) return
+    assert.equal(unstaged.currentBranch, null)
+    assert.deepEqual(unstaged.files.map((file) => file.path), ['detached.txt'])
+  } finally {
+    rmSync(parent, { recursive: true, force: true })
   }
 })
 

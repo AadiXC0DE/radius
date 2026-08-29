@@ -280,10 +280,210 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
         patch,
         displayDiff: '-1 old\n+1 new',
         firstChangedLine: 1,
+        snapshotScope: 'item',
         isBinary: false,
         createdAt: 1,
       },
     ])
+  })
+})
+
+test('chat turn journal replaces cumulative turn snapshots and preserves the latest snapshot after reload', async () => {
+  await withJournal((journal, db) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    const firstPatch = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1,2 @@',
+      ' old',
+      '+first',
+    ].join('\n')
+    const finalPatch = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1,3 @@',
+      ' old',
+      '+first',
+      '+second',
+    ].join('\n')
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-1',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 1,
+          linesRemoved: 0,
+          patch: firstPatch,
+        },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-2',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 0,
+          patch: finalPatch,
+        },
+      }),
+    ])
+    journal.completeTurn('turn-1', 'completed')
+
+    const reloaded = openChatTurnJournal({ db })
+    assert.deepEqual(reloaded.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      seq: change.seq,
+      toolId: change.toolId,
+      path: change.path,
+      additions: change.additions,
+      deletions: change.deletions,
+      patch: change.patch,
+      snapshotScope: change.snapshotScope,
+    })), [{
+      seq: 2,
+      toolId: 'exec-2',
+      path: 'src/app.ts',
+      additions: 2,
+      deletions: 0,
+      patch: finalPatch,
+      snapshotScope: 'turn',
+    }])
+  })
+})
+
+test('chat turn journal removes paths omitted from a newer cumulative turn snapshot', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    const snapshotPaths = ['src/app.ts', 'src/reverted.ts']
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-1',
+        snapshotScope: 'turn',
+        snapshotPaths,
+        file: { path: 'src/app.ts', kind: 'modify', linesAdded: 1, linesRemoved: 0, patch: 'patch-a-1' },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-1',
+        snapshotScope: 'turn',
+        snapshotPaths,
+        file: { path: 'src/reverted.ts', kind: 'modify', linesAdded: 1, linesRemoved: 0, patch: 'patch-b-1' },
+      }),
+      event(3, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-2',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: { path: 'src/app.ts', kind: 'modify', linesAdded: 2, linesRemoved: 0, patch: 'patch-a-2' },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      path: change.path,
+      additions: change.additions,
+      snapshotScope: change.snapshotScope,
+    })), [{ path: 'src/app.ts', additions: 2, snapshotScope: 'turn' }])
+
+    journal.appendEvents([
+      event(4, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-3',
+        snapshotScope: 'turn',
+        snapshotPaths: [],
+        snapshotComplete: true,
+        snapshotCleared: true,
+      }),
+    ])
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work'), [])
+  })
+})
+
+test('chat turn journal complete final snapshot replaces item records and can represent a reverted turn', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai/gpt-5.6-sol',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'write-1',
+        snapshotScope: 'item',
+        snapshotPaths: ['src/transient.ts'],
+        file: {
+          path: 'src/transient.ts',
+          kind: 'modify',
+          linesAdded: 1,
+          linesRemoved: 0,
+          patch: 'transient-patch',
+        },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'turn-worktree:turn-1',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/final.ts'],
+        snapshotComplete: true,
+        file: {
+          path: 'src/final.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 1,
+          patch: 'final-patch',
+        },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      path: change.path,
+      snapshotScope: change.snapshotScope,
+    })), [{ path: 'src/final.ts', snapshotScope: 'turn' }])
+
+    journal.appendEvents([
+      event(3, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'turn-worktree:turn-1',
+        snapshotScope: 'turn',
+        snapshotPaths: [],
+        snapshotComplete: true,
+        snapshotCleared: true,
+      }),
+    ])
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work'), [])
   })
 })
 
@@ -327,6 +527,101 @@ test('chat turn journal normalizes absolute canonical paths and patch headers to
     assert.match(String(change.patch), /^diff --git a\/test\.md b\/test\.md/m)
     assert.match(String(change.patch), /^--- a\/test\.md$/m)
     assert.doesNotMatch(String(change.patch), /tmp\/work\/test\.md/)
+  })
+})
+
+test('chat turn journal rejects absolute canonical paths outside the declared project', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: '/Users/test/.agents/skills/ATTEMPTS.md',
+          kind: 'modify',
+          linesAdded: 3,
+          linesRemoved: 1,
+          patch: '@@ -1 +1,3 @@',
+        },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: '/tmp/work/src/inside.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 0,
+          patch: '@@ -0,0 +1,2 @@',
+        },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => change.path), [
+      'src/inside.ts',
+    ])
+  })
+})
+
+test('chat turn journal rejects completed-tool file patches outside the declared project', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        toolName: 'CodexApplyPatch',
+        label: 'Applying patch',
+        args: {},
+        result: {
+          success: {
+            path: '2 files',
+            files: [
+              {
+                path: '/Users/test/.agents/skills/ATTEMPTS.md',
+                kind: 'modify',
+                patch: '@@ -1 +1,3 @@\n-old\n+new\n+lines',
+                linesAdded: 2,
+                linesRemoved: 1,
+              },
+              {
+                path: '/tmp/work/src/inside.ts',
+                kind: 'modify',
+                patch: '@@ -1 +1 @@\n-old\n+new',
+                linesAdded: 1,
+                linesRemoved: 1,
+              },
+            ],
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      path: change.path,
+      additions: change.additions,
+      deletions: change.deletions,
+    })), [{ path: 'src/inside.ts', additions: 1, deletions: 1 }])
   })
 })
 
@@ -565,10 +860,10 @@ test('chat turn journal synthesizes a patch for Claude-style edits carrying only
         toolName: 'Edit',
         label: 'Edited file',
         kind: 'edit',
-        args: { file_path: '/repo/src/app.ts', old_string: 'old line', new_string: 'new line' },
+        args: { file_path: '/tmp/work/src/app.ts', old_string: 'old line', new_string: 'new line' },
         result: {
           success: {
-            path: '/repo/src/app.ts',
+            path: '/tmp/work/src/app.ts',
             beforeFullFileContent: 'old line',
             afterFullFileContent: 'new line',
             linesAdded: 1,
@@ -582,13 +877,13 @@ test('chat turn journal synthesizes a patch for Claude-style edits carrying only
 
     const [record] = journal.getFileChangesForTurn('turn-1', '/tmp/work')
     assert.ok(record)
-    assert.equal(record.path, 'repo/src/app.ts')
+    assert.equal(record.path, 'src/app.ts')
     assert.equal(record.status, 'modified')
     assert.equal(record.firstChangedLine, 42)
     assert.equal(record.patch, [
-      'diff --git a/repo/src/app.ts b/repo/src/app.ts',
-      '--- a/repo/src/app.ts',
-      '+++ b/repo/src/app.ts',
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
       '@@ -42,1 +42,1 @@',
       '-old line',
       '+new line',

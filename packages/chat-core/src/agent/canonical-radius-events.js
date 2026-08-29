@@ -169,10 +169,13 @@ function normalizePatchKind(value, payload) {
         return 'add';
     if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed')
         return 'delete';
-    if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated')
-        return 'modify';
+    // Some harnesses report a generic `modify` kind even when their stronger
+    // new-file signal is true. Preserve explicit add/delete operations, then
+    // let newFile win over that legacy generic classification.
     if (payload.newFile === true)
         return 'add';
+    if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated')
+        return 'modify';
     if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string')
         return 'add';
     if (typeof payload.beforeFullFileContent === 'string' && typeof payload.afterFullFileContent !== 'string')
