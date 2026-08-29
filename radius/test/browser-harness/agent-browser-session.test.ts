@@ -274,11 +274,19 @@ test('bindWebContents reuses an existing live page for the same WebContents', as
   const harness = makeHarness()
   const userTab = new FakeWebContents(21, 'https://docs.example/')
   harness.addTracked(userTab)
+  const context = makeHarnessContext({})
 
   const first = harness.session.bindWebContents(userTab.asWebContents())
-  const second = harness.session.bindWebContents(userTab.asWebContents(), { rendererManaged: true })
+  const second = harness.session.bindWebContents(userTab.asWebContents(), {
+    rendererManaged: true,
+    context,
+  })
   assert.equal(second, first)
   assert.equal(first.rendererManaged, true)
+  assert.equal(
+    first.rendererOwnerId,
+    `${context.controlLease?.requestId}:${context.controlLease?.turnId}:${context.controlLease?.token}`,
+  )
   assert.equal(harness.session.activePage, first)
 })
 

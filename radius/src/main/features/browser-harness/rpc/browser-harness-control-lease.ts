@@ -2,13 +2,16 @@ import { randomUUID } from 'node:crypto'
 
 import type { RadiusAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
 
-const CONTROL_LEASE_GRACE_MS = 20_000
+export const BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS = 20_000
+
+export type BrowserHarnessControlLeaseState = 'active' | 'stale'
 
 type BrowserHarnessControlLeaseRecord = {
   requestId: string
   turnId: string
   token: string
   lastRefreshAt: number
+  state: BrowserHarnessControlLeaseState
 }
 
 // A stale lease remains addressable while its turn is active so an authorized
@@ -21,7 +24,7 @@ function leaseKey(lease: Pick<RadiusAgentHostBrowserHarnessControlLease, 'reques
 }
 
 function isLeaseRecordExpired(record: BrowserHarnessControlLeaseRecord, now: number): boolean {
-  return now - record.lastRefreshAt > CONTROL_LEASE_GRACE_MS
+  return now - record.lastRefreshAt > BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS
 }
 
 function getLeaseRecord(
@@ -47,6 +50,7 @@ export function createBrowserHarnessControlLease(input: {
   leasesByKey.set(leaseKey(lease), {
     ...lease,
     lastRefreshAt: now,
+    state: 'active',
   })
   return lease
 }
@@ -56,7 +60,7 @@ export function refreshBrowserHarnessControlLease(
   now = Date.now(),
 ): boolean {
   const record = getLeaseRecord(lease)
-  if (!record || isLeaseRecordExpired(record, now)) return false
+  if (!record || record.state !== 'active' || isLeaseRecordExpired(record, now)) return false
   record.lastRefreshAt = now
   return true
 }
@@ -73,7 +77,17 @@ export function reactivateBrowserHarnessControlLease(
 ): boolean {
   const record = getLeaseRecord(lease)
   if (!record) return false
+  record.state = 'active'
   record.lastRefreshAt = now
+  return true
+}
+
+export function deactivateBrowserHarnessControlLease(
+  lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
+): boolean {
+  const record = getLeaseRecord(lease)
+  if (!record) return false
+  record.state = 'stale'
   return true
 }
 
@@ -91,7 +105,7 @@ export function isBrowserHarnessControlLeaseActive(
   now = Date.now(),
 ): boolean {
   const record = getLeaseRecord(lease)
-  return Boolean(record && !isLeaseRecordExpired(record, now))
+  return Boolean(record && record.state === 'active' && !isLeaseRecordExpired(record, now))
 }
 
 export function assertBrowserHarnessControlLeaseActive(

@@ -1241,6 +1241,7 @@ export function installChatCommandBridge(
     unsubscribeHydratedActiveTurn = subscribeHydratedBrowserShellActiveTurn({
       scopeId: context.identity.scopeId,
       sessionId: context.identity.sessionId,
+      conversationId: context.identity.conversationId,
     })
   }
 

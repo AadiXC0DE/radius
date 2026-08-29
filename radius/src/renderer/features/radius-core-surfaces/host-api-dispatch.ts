@@ -17,6 +17,7 @@ import type {
   NativeBrowserTabsSnapshot,
   NativeBrowserTabSnapshot,
 } from '@shared/native-browser/contracts'
+import { subscribeBrowserShellChatTurn } from '@renderer/features/chat/transport/browser-shell-chat-turn-subscription'
 
 const runtimeMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('runtime'))
 const capabilityMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('capabilities'))
@@ -382,22 +383,10 @@ export function subscribeChatTurnStream(
   const off = kind === 'events'
     ? shell.onChatTurnEvents(turnId, (payload) => emit(payload))
     : shell.onChatTurnEnd(turnId, (payload) => emit(payload))
-  let leased = false
-  let disposed = false
-  void shell.chatTurnSubscribe({ turnId, conversationId })
-    .then((response) => {
-      if (!response?.ok || response.active === false) return
-      if (disposed) shell.chatTurnUnsubscribe({ turnId, conversationId })
-      else leased = true
-    })
-    .catch(() => undefined)
+  const subscription = subscribeBrowserShellChatTurn(turnId, conversationId)
   return () => {
-    disposed = true
     off()
-    if (leased) {
-      leased = false
-      shell.chatTurnUnsubscribe({ turnId, conversationId })
-    }
+    subscription.release()
   }
 }
 

@@ -325,12 +325,16 @@ export interface BrowserShellChatTurnSubscribeRequest {
    * the subscriber if the turn belongs to that conversation.
    */
   conversationId?: string
+  /** Exact attachment granted by main; required when releasing that attachment. */
+  subscriptionId?: string
 }
 
 export interface BrowserShellChatTurnSubscribeResponse {
   ok: boolean
   /** True when the turn is still live in main; false when it already ended (resume from journal to backfill). */
   active: boolean
+  /** Opaque attachment id returned for an active subscription. */
+  subscriptionId?: string
   error?: string
 }
 

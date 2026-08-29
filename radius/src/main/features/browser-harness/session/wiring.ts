@@ -2,6 +2,7 @@ import { BrowserWindow, webContents, type WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
@@ -125,6 +126,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         rendererManaged: true,
       })
       page.rendererTab = rendererTabIdentity(response.tab)
+      page.rendererOwnerId = agentTabOwnerId(context?.controlLease)
       wireVisibilityEmulation(page)
       await page.applyBackgroundEmulation()
       page.markReady()
@@ -154,6 +156,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         tabId: page.rendererTab.tabId,
         browserTabId: page.rendererTab.browserTabId,
         closeOwned: options.closeOwned,
+        ...(page.rendererOwnerId ? { ownerId: page.rendererOwnerId } : {}),
       }
       const turn = getBrowserHarnessTurn(context?.controlLease)
       if (turn) {

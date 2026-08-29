@@ -257,10 +257,15 @@ function useBoundChatSession(
   ])
 
   React.useEffect(() => {
-    return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined
+    return subscribeHydratedBrowserShellActiveTurn({
+      scopeId,
+      sessionId,
+      conversationId: chatContext.identity.conversationId,
+    }) ?? undefined
   }, [
     scopeId,
     sessionId,
+    chatContext.identity.conversationId,
     radiusTurnSnapshot.activeTurnHydrated,
     radiusTurnSnapshot.activeTurnId,
     radiusTurnSnapshot.isStreaming,

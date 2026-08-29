@@ -6462,9 +6462,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_TURN_RESUME_CHANNEL,
-    (_event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
+    (event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
       try {
-        const response = chatTurnService.resumeTurn(request)
+        const response = chatTurnService.resumeTurn(request, event.sender)
         if (!response.ok || response.events.length > 0 || response.end) {
           recordChatSendDebugEvent('main-ipc:chat-turn-resume-response', {
             turnId: request.turnId,

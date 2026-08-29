@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import {
   assertBrowserHarnessControlLeaseActive,
   createBrowserHarnessControlLease,
+  deactivateBrowserHarnessControlLease,
   forgetBrowserHarnessControlLeaseForTest,
   isBrowserHarnessControlLeaseActive,
   reactivateBrowserHarnessControlLease,
@@ -62,6 +63,25 @@ test('an expired lease can be reactivated only by a trusted chat reconnection', 
   }
 })
 
+test('an explicitly stale lease rejects heartbeats until a trusted chat attachment returns', () => {
+  const lease = createBrowserHarnessControlLease({
+    requestId: 'request-detached',
+    turnId: 'turn-detached',
+    now: 1_000,
+  })
+
+  try {
+    assert.equal(deactivateBrowserHarnessControlLease(lease), true)
+    assert.equal(isBrowserHarnessControlLeaseActive(lease, 1_001), false)
+    assert.equal(refreshBrowserHarnessControlLease(lease, 1_001), false)
+    assert.equal(reactivateBrowserHarnessControlLease(lease, 1_001), true)
+    assert.equal(refreshBrowserHarnessControlLease(lease, 1_002), true)
+    assert.equal(isBrowserHarnessControlLeaseActive(lease, 1_002), true)
+  } finally {
+    forgetBrowserHarnessControlLeaseForTest(lease)
+  }
+})
+
 test('browser harness side-effect guards fail closed after release or token mismatch', () => {
   const lease = createBrowserHarnessControlLease({
     requestId: 'request-2',
@@ -84,7 +104,7 @@ test('browser harness side-effect guards fail closed after release or token mism
   }
 })
 
-test('chat subscription reactivates a lease only for the owning conversation', async () => {
+test('chat subscriptions own exact control attachments and stale the final detach', async () => {
   const source = await readFile(
     new URL('../../src/main/lib/chat/chat-turn-service.ts', import.meta.url),
     'utf8',
@@ -96,6 +116,25 @@ test('chat subscription reactivates a lease only for the owning conversation', a
   )
   assert.match(
     source,
-    /if \(request\.conversationId === active\.conversationId\) \{\s*reactivateBrowserHarnessControlLease\(active\.controlLease\)\s*\}/,
+    /active\.controlAttachments\.set\(subscriptionId, \{ webContents, state: 'active', onDestroyed \}\)/,
   )
+  assert.match(source, /this\.activateBrowserControl\(active, webContents\)/)
+  assert.match(source, /active\.controlAttachments\.delete\(subscriptionId\)/)
+  assert.match(source, /candidate\.state === 'active' && !candidate\.webContents\.isDestroyed\(\)/)
+  assert.match(source, /else this\.deactivateBrowserControl\(active, staleReason\)/)
+  assert.match(source, /attachment\.state = 'stale'/)
+  assert.match(source, /webContents\.once\('destroyed', onDestroyed\)/)
+})
+
+test('resume heartbeats are accepted only from an attached renderer and can revive its stale attachment', async () => {
+  const service = await readFile(
+    new URL('../../src/main/lib/chat/chat-turn-service.ts', import.meta.url),
+    'utf8',
+  )
+  const main = await readFile(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+
+  assert.match(service, /resumeTurn\(\s*request: BrowserShellChatTurnResumeRequest,\s*webContents\?: WebContents/)
+  assert.match(service, /if \(matching\.length === 0\) return false/)
+  assert.match(service, /for \(const attachment of matching\) attachment\.state = 'active'/)
+  assert.match(main, /chatTurnService\.resumeTurn\(request, event\.sender\)/)
 })

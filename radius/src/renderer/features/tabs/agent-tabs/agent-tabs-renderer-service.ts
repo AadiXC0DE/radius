@@ -2,6 +2,7 @@ import type {
   AgentTabsCommand,
   AgentTabsResponse,
 } from '@shared/tabs/agent-tabs'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import type { BrowserState, BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -211,11 +212,8 @@ export class AgentTabsRendererService {
     }
   }
 
-  private recordOwnedTab(tabId: number, groupTitle: string): void {
-    this.ownership.set(tabId, {
-      ownership: 'owned',
-      groupTitle,
-    })
+  private ownerId(command: AgentTabsCommand): string {
+    return command.ownerId || agentTabOwnerId(command.controlLease) || 'legacy'
   }
 
   private responseForTab(
@@ -257,7 +255,11 @@ export class AgentTabsRendererService {
         const tab = tabId === null ? null : this.tabByRendererId(tabId, { active: activate })
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not open a browser tab.' }
         const { groupId, title } = this.ensureAgentTaskGroup(tab, command.groupTitle)
-        this.recordOwnedTab(tab.tabId, title)
+        this.ownership.set(tab.tabId, {
+          ownership: 'owned',
+          groupTitle: title,
+          controlState: 'active',
+        }, this.ownerId(command))
         return this.responseForTab(requestId, tab, groupId)
       }
       case 'claim': {
@@ -288,23 +290,34 @@ export class AgentTabsRendererService {
         }
         if (materialized.frozen === true) materialized.setFrozen?.(false)
         const materializedTab = materializedTabFromWebContents(tab, wc, current)
-        const existing = this.ownership.get(tab.tabId)
+        const ownerId = this.ownerId(command)
+        const existing = this.ownership.get(tab.tabId, ownerId)
         if (!existing) {
-          this.ownership.set(tab.tabId, { ownership: 'borrowed' })
+          this.ownership.set(tab.tabId, { ownership: 'borrowed', controlState: 'active' }, ownerId)
+        } else if (existing.controlState !== 'active') {
+          this.ownership.set(tab.tabId, { ...existing, controlState: 'active' }, ownerId)
         }
         return this.responseForTab(requestId, materializedTab)
       }
       case 'release': {
         const tab = this.tabForCommand(command)
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not find a matching tab to release.' }
-        const record = this.ownership.delete(tab.tabId)
+        const record = this.ownership.delete(tab.tabId, this.ownerId(command))
         if (record?.ownership === 'borrowed') {
           return this.responseForTab(requestId, tab)
-        } else if (record?.ownership === 'owned' && command.closeOwned) {
+        } else if (record?.ownership === 'owned' && command.closeOwned && !this.ownership.get(tab.tabId)) {
           await current.closeTab(tab.tabId)
           return { ok: true, requestId, tab: null }
         }
         return this.responseForTab(requestId, tab)
+      }
+      case 'setControlState': {
+        this.ownership.setOwnerControlState(this.ownerId(command), command.state)
+        return { ok: true, requestId }
+      }
+      case 'releaseOwner': {
+        this.ownership.deleteOwner(this.ownerId(command))
+        return { ok: true, requestId }
       }
       case 'list':
         return this.listTabs(requestId)
@@ -318,10 +331,7 @@ export class AgentTabsRendererService {
     if (!source) return
     const tab = this.tabByRendererId(event.tabId)
     if (!tab) return
-    this.ownership.set(tab.tabId, {
-      ownership: source.ownership,
-      ...(source.groupTitle ? { groupTitle: source.groupTitle } : {}),
-    })
+    this.ownership.copyOwners(event.sourceTabId, tab.tabId)
     if (source.ownership === 'owned') {
       this.ensureAgentTaskGroup(tab, source.groupTitle)
     }

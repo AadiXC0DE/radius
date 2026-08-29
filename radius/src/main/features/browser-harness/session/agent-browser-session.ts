@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import type { AgentPage, AgentPagePresentation } from './agent-page.ts'
 import { isChatSurfaceUrl } from './chat-surface-url.ts'
@@ -220,13 +221,17 @@ export class AgentBrowserSession {
     this.deps.noteShell(options.context)
     const existing = this.pages.get(wc.id)
     if (existing?.isLive()) {
-      if (options.rendererManaged) existing.rendererManaged = true
+      if (options.rendererManaged) {
+        existing.rendererManaged = true
+        existing.rendererOwnerId = agentTabOwnerId(options.context?.controlLease)
+      }
       this.lostActivePage = null
       this.bind(existing)
       return existing
     }
     const page = this.deps.wrapBorrowedPage(wc)
     if (options.rendererManaged) page.rendererManaged = true
+    if (options.rendererManaged) page.rendererOwnerId = agentTabOwnerId(options.context?.controlLease)
     this.lostActivePage = null
     this.adoptPage(page)
     this.bind(page)

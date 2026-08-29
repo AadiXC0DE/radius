@@ -19,6 +19,7 @@ import {
   runtimeSelectionForProviderExecution,
 } from '../runtime/browser-shell-runtime-selection'
 import { resolveChatRequestActiveTurnIndex } from './chat-turn-index'
+import { subscribeBrowserShellChatTurn } from './browser-shell-chat-turn-subscription'
 
 interface AsyncChunkQueue<T> {
   push(chunk: T): void
@@ -358,6 +359,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     let flushScheduled = false
     const controlKey = activeTurnControlKey(context.identity.scopeId, sessionId)
     let abortListener: (() => void) | undefined
+    let turnSubscription: ReturnType<typeof subscribeBrowserShellChatTurn> | null = null
 
     debugChatSend('chat-transport:context-resolved', {
       requestId,
@@ -508,6 +510,8 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       offEvents = undefined
       offEnd?.()
       offEnd = undefined
+      turnSubscription?.release()
+      turnSubscription = null
       activeTurnControls.delete(controlKey)
       if (abortListener && options?.signal) {
         options.signal.removeEventListener('abort', abortListener)
@@ -778,6 +782,10 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       conversationId: context.identity.conversationId,
       projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,
     })
+    turnSubscription = subscribeBrowserShellChatTurn(
+      activeTurnId,
+      context.identity.conversationId,
+    )
     installTurnListeners(turnId)
     startResumePoll()
     if (finished || options?.signal?.aborted) {

@@ -4,10 +4,12 @@ import {
   CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
   CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
 } from '@shared/chat/contracts'
+import { subscribeBrowserShellChatTurn } from '../transport/browser-shell-chat-turn-subscription'
 
 export interface BrowserShellChatTurnSessionRef {
   scopeId: string
   sessionId: string
+  conversationId: string
 }
 
 export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSessionRef {
@@ -21,12 +23,14 @@ export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSe
 export function subscribeHydratedBrowserShellActiveTurn({
   scopeId,
   sessionId,
+  conversationId,
 }: BrowserShellChatTurnSessionRef): (() => void) | null {
   const snapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
   const activeTurnId = snapshot.activeTurnId
   if (!snapshot.activeTurnHydrated || !snapshot.isStreaming || !activeTurnId) return null
 
   let disposed = false
+  const subscription = subscribeBrowserShellChatTurn(activeTurnId, conversationId)
   const latestSeq = () => {
     const current = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
     return current.state.events.reduce((max, event) => (
@@ -85,6 +89,7 @@ export function subscribeHydratedBrowserShellActiveTurn({
     offEvents()
     offEnd()
     window.clearInterval(poll)
+    subscription.release()
   }
 }
 
