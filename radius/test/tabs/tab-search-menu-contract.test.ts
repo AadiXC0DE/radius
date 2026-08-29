@@ -52,6 +52,111 @@ test('Cmd+Shift+A tab search keeps its search field while split-with-tab stays c
   assert.match(nativeSource, /NSTextView\* editor = \[strongHeader activeFieldEditor\];/)
   assert.match(nativeSource, /NSMutableArray<NSMenuItem\*>\* navigableItems;/)
   assert.match(nativeSource, /for \(NSMenuItem\* item in self\.navigableItems\)/)
+  assert.match(nativeSource, /submenuParentHighlighted/)
+  assert.match(nativeSource, /NSColor\.controlAccentColor colorWithAlphaComponent:0\.24/)
+  assert.match(nativeSource, /NSColor\.unemphasizedSelectedTextColor/)
+  assert.match(nativeSource, /\[item\.view isKindOfClass:\[BSTabSearchTabItemView class\]\]/)
+  assert.match(nativeSource, /\[helper\.navigableItems addObject:showAllItem\];/)
+  assert.match(nativeSource, /\[view installSubmenuArrow\];/)
+  assert.match(nativeSource, /kTabSearchSubmenuItemsKey/)
+  assert.match(nativeSource, /case 124:[\s\S]*\[strongHeader\.helper openSelectedSubmenu\]/)
+  assert.match(nativeSource, /helper\.rootMenu = menu;/)
+  assert.match(nativeSource, /BuildNativeTabSubmenuRowItem\(entry, helper, width\)/)
+  assert.match(nativeSource, /BuildNativeRecentlyClosedSubmenuRowItem\(entry, helper, width\)/)
+  assert.match(nativeSource, /item\.view = nil;/)
+  assert.match(
+    nativeSource,
+    /if \(self\.submenuEntered\) \{[\s\S]*\[self moveSubmenuSelectionByDelta:delta\];/,
+  )
+  assert.match(nativeSource, /activateSelectedSubmenuItem/)
+  assert.match(nativeSource, /selectSubmenuItem:firstEnabled/)
+  assert.doesNotMatch(nativeSource, /postNativeMenuKeyCode/)
+  assert.doesNotMatch(nativeSource, /nativeSubmenuAlignment/)
+  assert.doesNotMatch(nativeSource, /forwardedMenuEvent/)
+  assert.doesNotMatch(nativeSource, /keyboardSubmenu/)
+  assert.match(nativeSource, /kTabSearchSubmenuRevealDelay = 0\.18/)
+  assert.match(nativeSource, /scheduleSubmenuRevealForItem/)
+  assert.match(
+    nativeSource,
+    /revealPendingSubmenu[\s\S]*showSubmenuPreviewForItem:item/,
+  )
+  assert.match(nativeSource, /NSWindowStyleMaskNonactivatingPanel/)
+  assert.match(nativeSource, /NSVisualEffectMaterialMenu/)
+  assert.doesNotMatch(nativeSource, /background\.layer\.borderWidth/)
+  assert.doesNotMatch(nativeSource, /background\.layer\.borderColor/)
+  assert.match(nativeSource, /panel\.hasShadow = NO/)
+  assert.doesNotMatch(nativeSource, /\[panel invalidateShadow\]/)
+  assert.match(nativeSource, /kTabSearchSubmenuShadowInset = 16\.0/)
+  assert.match(nativeSource, /BSTabSearchSubmenuPanelContentView/)
+  assert.match(nativeSource, /NSShadow\* shadow = \[\[NSShadow alloc\] init\]/)
+  assert.match(nativeSource, /shadow\.shadowColor = \[NSColor\.blackColor colorWithAlphaComponent:0\.32\]/)
+  assert.match(nativeSource, /shadow\.shadowBlurRadius = 12\.0/)
+  assert.match(nativeSource, /bezierPathWithRoundedRect:self\.shadowFrame/)
+  assert.doesNotMatch(nativeSource, /shadowHost\.layer\.shadowPath/)
+  assert.doesNotMatch(nativeSource, /NSMenuItemCell/)
+  assert.match(nativeSource, /BSTabSearchSubmenuRowView/)
+  assert.match(nativeSource, /kTabRowIconSize[\s\S]*titleWidth/)
+  assert.match(nativeSource, /panel\.ignoresMouseEvents = NO/)
+  assert.match(nativeSource, /\[rootMenuWindow addChildWindow:panel ordered:NSWindowAbove\]/)
+  assert.match(nativeSource, /submenu-preview shown/)
+  assert.match(
+    nativeSource,
+    /commandSelector == @selector\(insertNewline:\)[\s\S]*\[self activateSelectedTab\];/,
+  )
+  assert.match(nativeSource, /case 36:[\s\S]*\[strongHeader\.helper activateSelectedTab\];/)
+  assert.match(nativeSource, /BOOL childOwnsSelection = isPreviewParent && self\.submenuEntered/)
+  assert.match(nativeSource, /view\.highlighted = isSelected && !childOwnsSelection/)
+  assert.match(nativeSource, /view\.submenuParentHighlighted = isSelected && childOwnsSelection/)
+  assert.match(
+    nativeSource,
+    /self\.selectedSubmenuItem = item;[\s\S]*\[self updateRootHighlightAppearance\];[\s\S]*\[self updateSubmenuHighlightAppearance\];/,
+  )
+  assert.match(nativeSource, /hoveredSubmenuItem/)
+  assert.match(
+    nativeSource,
+    /- \(void\)mouseEntered:\(NSEvent\*\)event \{\s*\[self\.helper hoverSubmenuItem:self\.menuItem\];/,
+  )
+  assert.match(
+    nativeSource,
+    /- \(void\)mouseExited:\(NSEvent\*\)event \{\s*\[self\.helper clearHoveredSubmenuItem:self\.menuItem\];/,
+  )
+  assert.doesNotMatch(
+    nativeSource,
+    /- \(void\)mouseEntered:\(NSEvent\*\)event \{\s*\[self\.helper selectSubmenuItem:/,
+  )
+  assert.doesNotMatch(nativeSource, /self\.submenuEntered = item != nil/)
+  assert.match(
+    nativeSource,
+    /NSMenuItem\* highlightedItem =[\s\S]*self\.submenuEntered \? self\.selectedSubmenuItem : self\.hoveredSubmenuItem/,
+  )
+  assert.match(nativeSource, /row\.highlighted = row\.menuItem == highlightedItem/)
+  assert.match(nativeSource, /\[self\.helper activateSubmenuItem:self\.menuItem\];/)
+  assert.match(nativeSource, /updateSubmenuHoverAtScreenPoint:/)
+  assert.match(nativeSource, /activateSubmenuItemAtScreenPoint:/)
+  assert.match(
+    nativeSource,
+    /NSEventMaskLeftMouseDown \| NSEventMaskLeftMouseUp/,
+  )
+  assert.match(nativeSource, /NSPoint screenPoint = NSEvent\.mouseLocation;/)
+  assert.match(nativeSource, /\[contentView hitTest:windowPoint\]/)
+  assert.match(nativeSource, /submenuPointerTrackingTimer/)
+  assert.match(nativeSource, /timerWithTimeInterval:\(1\.0 \/ 60\.0\)/)
+  assert.match(nativeSource, /forMode:NSEventTrackingRunLoopMode/)
+  assert.match(nativeSource, /\[self updateSubmenuHoverAtScreenPoint:NSEvent\.mouseLocation\];/)
+  assert.match(nativeSource, /\[self startSubmenuPointerTracking\];/)
+  assert.match(nativeSource, /\[self stopSubmenuPointerTracking\];/)
+  assert.match(nativeSource, /\[NSEvent removeMonitor:pointerMonitor\];/)
+  assert.match(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > menuHeight;/)
+  assert.doesNotMatch(nativeSource, /scrollView\.hasVerticalScroller = contentHeight > panelHeight;/)
+  assert.match(nativeSource, /RADIUS_TAB_SEARCH_DEBUG/)
+  assert.match(nativeSource, /RADIUS_TAB_SEARCH_DEBUG_FILE/)
+  assert.match(nativeSource, /@"\/tmp\/radius-tab-search\.log"/)
+  assert.match(nativeSource, /TabSearchDebugLog\(\[NSString[\s\S]*@"move-root delta=/)
+  assert.match(nativeSource, /@"enter-child items=%lu panelVisible=%d"/)
+  assert.match(
+    nativeSource,
+    /NSInteger keyCode =[\s\S]*event\.type == NSEventTypeKeyDown \? \(NSInteger\)event\.keyCode : -1;/,
+  )
   assert.match(nativeSource, /\[helper\.navigableItems addObject:recentItem\];/)
   assert.match(nativeSource, /\[helper\.navigableItems addObject:historyItem\];/)
   assert.match(nativeSource, /\[helper\.navigableItems addObject:bookmarksItem\];/)

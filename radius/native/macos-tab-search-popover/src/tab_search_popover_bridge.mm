@@ -47,6 +47,7 @@
 #include <memory>
 
 static const void* kTabSearchMenuPayloadKey = &kTabSearchMenuPayloadKey;
+static const void* kTabSearchSubmenuItemsKey = &kTabSearchSubmenuItemsKey;
 #include <string>
 
 namespace {
@@ -63,6 +64,70 @@ constexpr CGFloat kTabRowIconSize = 16.0;
 constexpr CGFloat kTabRowIconTextGap = 6.0;
 constexpr CGFloat kTabRowSelectionHorizontalInset = 5.0;
 constexpr CGFloat kTabRowSelectionVerticalInset = 1.5;
+constexpr CGFloat kTabSearchSubmenuCornerRadius = 8.0;
+constexpr CGFloat kTabSearchSubmenuShadowInset = 16.0;
+constexpr NSTimeInterval kTabSearchSubmenuRevealDelay = 0.18;
+
+BOOL TabSearchDebugLoggingEnabled() {
+  NSString* value =
+      NSProcessInfo.processInfo.environment[@"RADIUS_TAB_SEARCH_DEBUG"];
+  if (value.length == 0) return NO;
+  NSString* normalized = value.lowercaseString;
+  return [normalized isEqualToString:@"1"] ||
+         [normalized isEqualToString:@"true"] ||
+         [normalized isEqualToString:@"yes"];
+}
+
+void TabSearchDebugLog(NSString* message) {
+  if (!TabSearchDebugLoggingEnabled()) return;
+  NSLog(@"[radius][tab-search] %@", message);
+  NSDictionary<NSString*, NSString*>* environment =
+      NSProcessInfo.processInfo.environment;
+  NSString* path = environment[@"RADIUS_TAB_SEARCH_DEBUG_FILE"];
+  if (path.length == 0) path = @"/tmp/radius-tab-search.log";
+  NSString* line = [NSString
+      stringWithFormat:@"%.3f pid=%d %@\n",
+                       NSDate.date.timeIntervalSince1970,
+                       NSProcessInfo.processInfo.processIdentifier, message];
+  NSData* data = [line dataUsingEncoding:NSUTF8StringEncoding];
+  if (!data) return;
+  @try {
+    NSFileManager* fileManager = NSFileManager.defaultManager;
+    if (![fileManager fileExistsAtPath:path]) {
+      [fileManager createFileAtPath:path contents:nil attributes:nil];
+    }
+    NSFileHandle* handle = [NSFileHandle fileHandleForWritingAtPath:path];
+    [handle seekToEndOfFile];
+    [handle writeData:data];
+    [handle closeFile];
+  } @catch (NSException* exception) {
+    NSLog(@"[radius][tab-search] failed to write debug file: %@",
+          exception.reason);
+  }
+}
+
+NSString* TabSearchDebugItemKind(NSMenuItem* item) {
+  if (!item) return @"none";
+  NSArray<NSMenuItem*>* submenuItems =
+      objc_getAssociatedObject(item, kTabSearchSubmenuItemsKey);
+  if (item.submenu || submenuItems.count > 0) return @"submenu";
+  id payload = objc_getAssociatedObject(item, kTabSearchMenuPayloadKey);
+  if ([payload isKindOfClass:[NSNumber class]]) return @"tab";
+  if ([payload isKindOfClass:[NSDictionary class]]) return @"recent";
+  return item.action ? @"action" : @"other";
+}
+
+NSArray<NSMenuItem*>* TabSearchSubmenuItems(NSMenuItem* item) {
+  id value = item
+                 ? objc_getAssociatedObject(item, kTabSearchSubmenuItemsKey)
+                 : nil;
+  return [value isKindOfClass:[NSArray class]] ? (NSArray<NSMenuItem*>*)value
+                                               : @[];
+}
+
+BOOL TabSearchItemHasManagedSubmenu(NSMenuItem* item) {
+  return TabSearchSubmenuItems(item).count > 0;
+}
 
 NSString* GetStringArgument(napi_env env, napi_value value) {
   size_t length = 0;
@@ -320,8 +385,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
 @property(nonatomic, strong) NSImageView* iconView;
 @property(nonatomic, strong) NSTextField* titleLabel;
+@property(nonatomic, strong, nullable) NSImageView* submenuArrowView;
 @property(nonatomic, strong) CALayer* highlightLayer;
 @property(nonatomic, assign) BOOL highlighted;
+@property(nonatomic, assign) BOOL submenuParentHighlighted;
 @property(nonatomic, strong, nullable) NSTrackingArea* trackingArea;
 + (instancetype)itemViewWithTitle:(NSString*)title
                             image:(nullable NSImage*)image
@@ -330,6 +397,66 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 + (instancetype)itemViewWithEntry:(BSTabSearchEntry*)entry
                             width:(CGFloat)width
                            helper:(BSTabSearchMenuHelper*)helper;
+- (void)installSubmenuArrow;
+- (void)updateHighlightAppearance;
+@end
+
+@interface BSTabSearchSubmenuRowView : NSView
+@property(nonatomic, weak) NSMenuItem* menuItem;
+@property(nonatomic, weak) BSTabSearchMenuHelper* helper;
+@property(nonatomic, strong) NSImageView* iconView;
+@property(nonatomic, strong) NSTextField* titleLabel;
+@property(nonatomic, strong) CALayer* highlightLayer;
+@property(nonatomic, assign) BOOL highlighted;
+@property(nonatomic, strong, nullable) NSTrackingArea* trackingArea;
++ (instancetype)rowWithMenuItem:(NSMenuItem*)item
+                          frame:(NSRect)frame
+                         helper:(BSTabSearchMenuHelper*)helper;
+@end
+
+@interface BSTabSearchFlippedView : NSView
+@end
+
+@implementation BSTabSearchFlippedView
+- (BOOL)isFlipped {
+  return YES;
+}
+@end
+
+@interface BSTabSearchSubmenuPanelContentView : NSView
+@property(nonatomic, assign) NSRect interactiveFrame;
+@property(nonatomic, assign) NSRect shadowFrame;
+@property(nonatomic, assign) CGFloat shadowCornerRadius;
+@end
+
+@implementation BSTabSearchSubmenuPanelContentView
+- (BOOL)isOpaque {
+  return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  [super drawRect:dirtyRect];
+  if (NSIsEmptyRect(self.shadowFrame)) return;
+
+  [NSGraphicsContext saveGraphicsState];
+  NSShadow* shadow = [[NSShadow alloc] init];
+  shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:0.32];
+  shadow.shadowBlurRadius = 12.0;
+  shadow.shadowOffset = NSMakeSize(0, -2.0);
+  [shadow set];
+  [NSColor.windowBackgroundColor setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:self.shadowFrame
+                                   xRadius:self.shadowCornerRadius
+                                   yRadius:self.shadowCornerRadius] fill];
+  [NSGraphicsContext restoreGraphicsState];
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  // The panel includes transparent padding so the rounded content shadow can
+  // render without clipping. Keep that padding out of the interaction region.
+  if (!NSPointInRect(point, self.interactiveFrame)) return nil;
+  return [super hitTest:point];
+}
 @end
 
 // MARK: - Helper that owns the menu's target/action lifetime.
@@ -349,6 +476,17 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong, nullable) NSTimer* caretBlinkTimer;
 @property(nonatomic, weak, nullable) NSTextView* observedFieldEditor;
 @property(nonatomic, strong, nullable) NSMenuItem* selectedTabItem;
+@property(nonatomic, weak, nullable) NSMenu* rootMenu;
+@property(nonatomic, weak, nullable) NSMenuItem* pendingSubmenuItem;
+@property(nonatomic, strong, nullable) NSPanel* submenuPreviewPanel;
+@property(nonatomic, weak, nullable) NSMenuItem* previewedSubmenuParent;
+@property(nonatomic, copy) NSArray<NSMenuItem*>* displayedSubmenuItems;
+@property(nonatomic, strong)
+    NSMutableArray<BSTabSearchSubmenuRowView*>* submenuRowViews;
+@property(nonatomic, strong, nullable) NSMenuItem* selectedSubmenuItem;
+@property(nonatomic, weak, nullable) NSMenuItem* hoveredSubmenuItem;
+@property(nonatomic, strong, nullable) NSTimer* submenuPointerTrackingTimer;
+@property(nonatomic, assign) BOOL submenuEntered;
 @property(nonatomic, assign) NSTimeInterval lastHandledArrowTimestamp;
 @property(nonatomic, assign) BOOL searchEnabled;
 @property(nonatomic, assign) NSUInteger defaultVisibleOpenTabCount;
@@ -376,6 +514,28 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)selectFirstVisibleTabItem;
 - (void)moveTabSelectionByDelta:(NSInteger)delta;
 - (BOOL)activateSelectedTab;
+- (void)selectSubmenuItem:(nullable NSMenuItem*)item;
+- (void)hoverSubmenuItem:(nullable NSMenuItem*)item;
+- (void)clearHoveredSubmenuItem:(nullable NSMenuItem*)item;
+- (nullable NSMenuItem*)submenuItemAtScreenPoint:(NSPoint)screenPoint;
+- (void)updateSubmenuHoverAtScreenPoint:(NSPoint)screenPoint;
+- (void)startSubmenuPointerTracking;
+- (void)stopSubmenuPointerTracking;
+- (void)pollSubmenuPointer:(NSTimer*)timer;
+- (BOOL)activateSubmenuItemAtScreenPoint:(NSPoint)screenPoint;
+- (void)moveSubmenuSelectionByDelta:(NSInteger)delta;
+- (BOOL)activateSubmenuItem:(NSMenuItem*)item;
+- (BOOL)activateSelectedSubmenuItem;
+- (BOOL)openSelectedSubmenu;
+- (BOOL)openSubmenuForItem:(NSMenuItem*)item;
+- (BOOL)closeKeyboardSubmenu;
+- (void)updateRootHighlightAppearance;
+- (void)updateSubmenuHighlightAppearance;
+- (void)showSubmenuPreviewForItem:(NSMenuItem*)item;
+- (void)hideSubmenuPreview;
+- (void)scheduleSubmenuRevealForItem:(NSMenuItem*)item;
+- (void)cancelPendingSubmenuReveal;
+- (void)revealPendingSubmenu;
 @end
 
 // MARK: - Header view (search field hosted in an NSMenuItem.view)
@@ -651,15 +811,56 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   return view;
 }
 
+- (void)installSubmenuArrow {
+  if (self.submenuArrowView) return;
+  const CGFloat arrowWidth = 7.0;
+  const CGFloat arrowHeight = 11.0;
+  const CGFloat arrowX = NSWidth(self.bounds) - kTabRowTrailingInset - arrowWidth;
+  NSImageView* arrow = [[NSImageView alloc]
+      initWithFrame:NSMakeRect(arrowX,
+                               round((kTabRowHeight - arrowHeight) / 2.0),
+                               arrowWidth, arrowHeight)];
+  arrow.imageScaling = NSImageScaleProportionallyUpOrDown;
+  arrow.image = SystemSymbolImage(@"chevron.right");
+  arrow.contentTintColor = NSColor.tertiaryLabelColor;
+  arrow.autoresizingMask = NSViewMinXMargin;
+  [self addSubview:arrow];
+  self.submenuArrowView = arrow;
+
+  NSRect titleFrame = self.titleLabel.frame;
+  titleFrame.size.width =
+      MAX(0, arrowX - kTabRowIconTextGap - NSMinX(titleFrame));
+  self.titleLabel.frame = titleFrame;
+}
+
 - (void)setHighlighted:(BOOL)highlighted {
   if (_highlighted == highlighted) return;
   _highlighted = highlighted;
-  if (highlighted) {
+  [self updateHighlightAppearance];
+}
+
+- (void)setSubmenuParentHighlighted:(BOOL)submenuParentHighlighted {
+  if (_submenuParentHighlighted == submenuParentHighlighted) return;
+  _submenuParentHighlighted = submenuParentHighlighted;
+  [self updateHighlightAppearance];
+}
+
+- (void)updateHighlightAppearance {
+  if (self.highlighted) {
     self.highlightLayer.backgroundColor = NSColor.controlAccentColor.CGColor;
     self.titleLabel.textColor = NSColor.alternateSelectedControlTextColor;
+    self.submenuArrowView.contentTintColor =
+        NSColor.alternateSelectedControlTextColor;
+  } else if (self.submenuParentHighlighted) {
+    self.highlightLayer.backgroundColor =
+        [NSColor.controlAccentColor colorWithAlphaComponent:0.24].CGColor;
+    self.titleLabel.textColor = NSColor.unemphasizedSelectedTextColor;
+    self.submenuArrowView.contentTintColor =
+        NSColor.unemphasizedSelectedTextColor;
   } else {
     self.highlightLayer.backgroundColor = [NSColor.clearColor CGColor];
     self.titleLabel.textColor = NSColor.labelColor;
+    self.submenuArrowView.contentTintColor = NSColor.tertiaryLabelColor;
   }
 }
 
@@ -690,6 +891,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   if (!NSPointInRect(local, self.bounds)) return;
   NSMenuItem* item = self.enclosingItem;
   NSMenu* menu = item.menu;
+  if (TabSearchItemHasManagedSubmenu(item)) {
+    [self.helper showSubmenuPreviewForItem:item];
+    return;
+  }
   if (item.target && item.action) {
     // Fire the action FIRST so the helper records the selectedTabId,
     // then end the menu's tracking session — that way ShowMenuImpl's
@@ -704,21 +909,165 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 
 @end
 
+@implementation BSTabSearchSubmenuRowView
+
++ (instancetype)rowWithMenuItem:(NSMenuItem*)item
+                          frame:(NSRect)frame
+                         helper:(BSTabSearchMenuHelper*)helper {
+  BSTabSearchSubmenuRowView* row =
+      [[BSTabSearchSubmenuRowView alloc] initWithFrame:frame];
+  row.menuItem = item;
+  row.helper = helper;
+  row.wantsLayer = YES;
+  row.autoresizingMask = NSViewWidthSizable;
+
+  CALayer* highlight = [CALayer layer];
+  highlight.cornerRadius = 5.0;
+  if (@available(macOS 10.15, *)) {
+    highlight.cornerCurve = kCACornerCurveContinuous;
+  }
+  highlight.backgroundColor = NSColor.clearColor.CGColor;
+  highlight.actions = @{ @"backgroundColor" : [NSNull null] };
+  highlight.frame = NSInsetRect(row.bounds, kTabRowSelectionHorizontalInset,
+                                kTabRowSelectionVerticalInset);
+  highlight.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+  [row.layer addSublayer:highlight];
+  row.highlightLayer = highlight;
+
+  NSImageView* icon = [[NSImageView alloc]
+      initWithFrame:NSMakeRect(kTabRowLeadingInset,
+                               (NSHeight(frame) - kTabRowIconSize) / 2.0,
+                               kTabRowIconSize, kTabRowIconSize)];
+  icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+  icon.image = item.image ?: FallbackFaviconImage();
+  if (icon.image.isTemplate) icon.contentTintColor = NSColor.tertiaryLabelColor;
+  [row addSubview:icon];
+  row.iconView = icon;
+
+  CGFloat titleX =
+      kTabRowLeadingInset + kTabRowIconSize + kTabRowIconTextGap;
+  NSTextField* title = [NSTextField labelWithString:item.title ?: @""];
+  title.font = [NSFont menuFontOfSize:0];
+  title.textColor = NSColor.labelColor;
+  title.lineBreakMode = NSLineBreakByTruncatingTail;
+  title.cell.usesSingleLineMode = YES;
+  [title sizeToFit];
+  CGFloat titleHeight = ceil(NSHeight(title.frame));
+  title.frame = NSMakeRect(
+      titleX, round((NSHeight(frame) - titleHeight) / 2.0),
+      MAX(0, NSWidth(frame) - titleX - kTabRowTrailingInset), titleHeight);
+  title.autoresizingMask = NSViewWidthSizable;
+  [row addSubview:title];
+  row.titleLabel = title;
+  return row;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+  if (_highlighted == highlighted) return;
+  _highlighted = highlighted;
+  self.highlightLayer.backgroundColor =
+      highlighted ? NSColor.controlAccentColor.CGColor
+                  : NSColor.clearColor.CGColor;
+  self.titleLabel.textColor =
+      highlighted ? NSColor.alternateSelectedControlTextColor
+                  : NSColor.labelColor;
+  if (self.iconView.image.isTemplate) {
+    self.iconView.contentTintColor =
+        highlighted ? NSColor.alternateSelectedControlTextColor
+                    : NSColor.tertiaryLabelColor;
+  }
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) [self removeTrackingArea:self.trackingArea];
+  self.trackingArea = [[NSTrackingArea alloc]
+      initWithRect:NSZeroRect
+           options:NSTrackingActiveAlways | NSTrackingMouseEnteredAndExited |
+                   NSTrackingInVisibleRect
+             owner:self
+          userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  [self.helper hoverSubmenuItem:self.menuItem];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  [self.helper clearHoveredSubmenuItem:self.menuItem];
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
+  if (!NSPointInRect(local, self.bounds)) return;
+  [self.helper activateSubmenuItem:self.menuItem];
+}
+
+@end
+
 @implementation BSTabSearchMenuHelper
 
-- (void)selectTabItem:(NSMenuItem*)item {
-  if (item && (item.hidden || !item.enabled ||
-               ![self.navigableItems containsObject:item])) {
-    item = nil;
-  }
+- (void)updateRootHighlightAppearance {
+  BOOL previewVisible = self.submenuPreviewPanel.isVisible;
   for (NSMenuItem* candidate in self.navigableItems) {
     BSTabSearchTabItemView* view =
         [candidate.view isKindOfClass:[BSTabSearchTabItemView class]]
             ? (BSTabSearchTabItemView*)candidate.view
             : nil;
-    view.highlighted = candidate == item;
+    BOOL isSelected = candidate == self.selectedTabItem;
+    BOOL isPreviewParent =
+        previewVisible && candidate == self.previewedSubmenuParent;
+    // A visible child panel is only a preview until Right Arrow transfers
+    // keyboard ownership into it. Keep the root row strongly selected during
+    // that passive preview; use the secondary parent treatment only while a
+    // child row owns the active selection.
+    BOOL childOwnsSelection = isPreviewParent && self.submenuEntered;
+    view.highlighted = isSelected && !childOwnsSelection;
+    view.submenuParentHighlighted = isSelected && childOwnsSelection;
   }
+}
+
+- (void)updateSubmenuHighlightAppearance {
+  NSMenuItem* highlightedItem =
+      self.submenuEntered ? self.selectedSubmenuItem : self.hoveredSubmenuItem;
+  for (BSTabSearchSubmenuRowView* row in self.submenuRowViews) {
+    row.highlighted = row.menuItem == highlightedItem;
+    if (self.submenuEntered && row.highlighted) {
+      [row scrollRectToVisible:row.bounds];
+    }
+  }
+}
+
+- (void)selectTabItem:(NSMenuItem*)item {
+  BOOL hasHighlightableRowView =
+      item && [item.view isKindOfClass:[BSTabSearchTabItemView class]];
+  if (item && (item.hidden || !item.enabled ||
+               !hasHighlightableRowView)) {
+    item = nil;
+  }
+  if (item != self.previewedSubmenuParent) [self hideSubmenuPreview];
+  self.submenuEntered = NO;
+  self.selectedSubmenuItem = nil;
+  self.hoveredSubmenuItem = nil;
+  [self updateSubmenuHighlightAppearance];
   self.selectedTabItem = item;
+  [self updateRootHighlightAppearance];
+  NSUInteger rootIndexValue =
+      item ? [self.navigableItems indexOfObjectIdenticalTo:item] : NSNotFound;
+  NSInteger rootIndex =
+      rootIndexValue == NSNotFound ? -1 : (NSInteger)rootIndexValue;
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"select-root kind=%@ rootIndex=%ld preview=%d pending=%d window=%d mode=%@",
+                       TabSearchDebugItemKind(item), (long)rootIndex,
+                       self.submenuPreviewPanel != nil,
+                       self.pendingSubmenuItem != nil, item.view.window != nil,
+                       NSRunLoop.currentRunLoop.currentMode ?: @"none"]);
+  if (TabSearchItemHasManagedSubmenu(item)) {
+    [self scheduleSubmenuRevealForItem:item];
+  } else if (item != self.pendingSubmenuItem) {
+    [self cancelPendingSubmenuReveal];
+  }
   if (!self.previewHandler) return;
   id payload = item
                    ? objc_getAssociatedObject(item, kTabSearchMenuPayloadKey)
@@ -739,6 +1088,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)moveTabSelectionByDelta:(NSInteger)delta {
+  if (self.submenuEntered) {
+    [self moveSubmenuSelectionByDelta:delta];
+    return;
+  }
   NSMutableArray<NSMenuItem*>* visibleItems = [NSMutableArray array];
   for (NSMenuItem* item in self.navigableItems) {
     if (!item.hidden && item.enabled) [visibleItems addObject:item];
@@ -755,11 +1108,18 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     next = ((NSInteger)current + delta + (NSInteger)visibleItems.count) %
            (NSInteger)visibleItems.count;
   }
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"move-root delta=%ld current=%ld next=%ld count=%lu",
+                       (long)delta,
+                       current == NSNotFound ? -1 : (long)current, (long)next,
+                       (unsigned long)visibleItems.count]);
   [self selectTabItem:visibleItems[(NSUInteger)next]];
 }
 
 - (BOOL)activateSelectedTab {
+  if (self.submenuEntered) return [self activateSelectedSubmenuItem];
   NSMenuItem* item = self.selectedTabItem;
+  if (TabSearchItemHasManagedSubmenu(item)) return NO;
   if (!item || item.hidden || !item.enabled || !item.target || !item.action) {
     return NO;
   }
@@ -771,9 +1131,435 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   return YES;
 }
 
+- (void)selectSubmenuItem:(NSMenuItem*)item {
+  if (!item || ![self.displayedSubmenuItems containsObject:item] ||
+      !item.enabled) {
+    item = nil;
+  }
+  self.selectedSubmenuItem = item;
+  [self updateRootHighlightAppearance];
+  [self updateSubmenuHighlightAppearance];
+  NSUInteger index = item
+                         ? [self.displayedSubmenuItems
+                               indexOfObjectIdenticalTo:item]
+                         : NSNotFound;
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"select-child index=%ld entered=%d",
+                       index == NSNotFound ? -1 : (long)index,
+                       self.submenuEntered]);
+  if (!self.previewHandler) return;
+  id payload = item
+                   ? objc_getAssociatedObject(item, kTabSearchMenuPayloadKey)
+                   : nil;
+  self.previewHandler([payload isKindOfClass:[NSNumber class]]
+                          ? (NSNumber*)payload
+                          : nil);
+}
+
+- (void)hoverSubmenuItem:(NSMenuItem*)item {
+  if (!item || ![self.displayedSubmenuItems containsObject:item] ||
+      !item.enabled) {
+    return;
+  }
+  // Pointer movement may change the active child row once keyboard ownership
+  // has explicitly entered the submenu. During a passive preview, however,
+  // hover is visual-only and must not make Up/Down/Enter target the child.
+  if (self.submenuEntered) {
+    self.hoveredSubmenuItem = nil;
+    if (self.selectedSubmenuItem == item) return;
+    [self selectSubmenuItem:item];
+    return;
+  }
+  if (self.hoveredSubmenuItem == item) return;
+  self.hoveredSubmenuItem = item;
+  [self updateSubmenuHighlightAppearance];
+  NSUInteger index =
+      [self.displayedSubmenuItems indexOfObjectIdenticalTo:item];
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"hover-child index=%ld entered=0",
+                       index == NSNotFound ? -1 : (long)index]);
+  if (!self.previewHandler) return;
+  id payload = objc_getAssociatedObject(item, kTabSearchMenuPayloadKey);
+  self.previewHandler([payload isKindOfClass:[NSNumber class]]
+                          ? (NSNumber*)payload
+                          : nil);
+}
+
+- (void)clearHoveredSubmenuItem:(NSMenuItem*)item {
+  if (self.submenuEntered || !self.hoveredSubmenuItem ||
+      (item && self.hoveredSubmenuItem != item)) {
+    return;
+  }
+  self.hoveredSubmenuItem = nil;
+  [self updateSubmenuHighlightAppearance];
+  if (self.previewHandler) self.previewHandler(nil);
+}
+
+- (NSMenuItem*)submenuItemAtScreenPoint:(NSPoint)screenPoint {
+  NSPanel* panel = self.submenuPreviewPanel;
+  NSView* contentView = panel.contentView;
+  if (!panel.isVisible || !contentView) return nil;
+  NSPoint windowPoint = [panel convertPointFromScreen:screenPoint];
+  if (!NSPointInRect(windowPoint, contentView.bounds)) return nil;
+  NSView* hitView = [contentView hitTest:windowPoint];
+  while (hitView && hitView != contentView) {
+    if ([hitView isKindOfClass:[BSTabSearchSubmenuRowView class]]) {
+      return ((BSTabSearchSubmenuRowView*)hitView).menuItem;
+    }
+    hitView = hitView.superview;
+  }
+  return nil;
+}
+
+- (void)updateSubmenuHoverAtScreenPoint:(NSPoint)screenPoint {
+  NSMenuItem* item = [self submenuItemAtScreenPoint:screenPoint];
+  if (item) {
+    [self hoverSubmenuItem:item];
+  } else {
+    [self clearHoveredSubmenuItem:nil];
+  }
+}
+
+- (void)startSubmenuPointerTracking {
+  [self stopSubmenuPointerTracking];
+  self.submenuPointerTrackingTimer =
+      [NSTimer timerWithTimeInterval:(1.0 / 60.0)
+                              target:self
+                            selector:@selector(pollSubmenuPointer:)
+                            userInfo:nil
+                             repeats:YES];
+  [[NSRunLoop currentRunLoop] addTimer:self.submenuPointerTrackingTimer
+                               forMode:NSEventTrackingRunLoopMode];
+  [[NSRunLoop currentRunLoop] addTimer:self.submenuPointerTrackingTimer
+                               forMode:NSDefaultRunLoopMode];
+  [self pollSubmenuPointer:self.submenuPointerTrackingTimer];
+  TabSearchDebugLog(@"submenu-pointer-tracking started");
+}
+
+- (void)stopSubmenuPointerTracking {
+  if (!self.submenuPointerTrackingTimer) return;
+  [self.submenuPointerTrackingTimer invalidate];
+  self.submenuPointerTrackingTimer = nil;
+  TabSearchDebugLog(@"submenu-pointer-tracking stopped");
+}
+
+- (void)pollSubmenuPointer:(NSTimer*)timer {
+  if (timer != self.submenuPointerTrackingTimer ||
+      !self.submenuPreviewPanel.isVisible) {
+    return;
+  }
+  [self updateSubmenuHoverAtScreenPoint:NSEvent.mouseLocation];
+}
+
+- (BOOL)activateSubmenuItemAtScreenPoint:(NSPoint)screenPoint {
+  NSMenuItem* item = [self submenuItemAtScreenPoint:screenPoint];
+  return item ? [self activateSubmenuItem:item] : NO;
+}
+
+- (void)moveSubmenuSelectionByDelta:(NSInteger)delta {
+  if (!self.submenuEntered || self.displayedSubmenuItems.count == 0) return;
+  NSMutableArray<NSMenuItem*>* enabledItems = [NSMutableArray array];
+  for (NSMenuItem* item in self.displayedSubmenuItems) {
+    if (item.enabled) [enabledItems addObject:item];
+  }
+  if (enabledItems.count == 0) return;
+  NSUInteger current =
+      [enabledItems indexOfObjectIdenticalTo:self.selectedSubmenuItem];
+  NSInteger next = current == NSNotFound
+                       ? (delta < 0 ? (NSInteger)enabledItems.count - 1 : 0)
+                       : ((NSInteger)current + delta +
+                          (NSInteger)enabledItems.count) %
+                             (NSInteger)enabledItems.count;
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"move-child delta=%ld current=%ld next=%ld count=%lu",
+                       (long)delta,
+                       current == NSNotFound ? -1 : (long)current, (long)next,
+                       (unsigned long)enabledItems.count]);
+  [self selectSubmenuItem:enabledItems[(NSUInteger)next]];
+}
+
+- (BOOL)activateSubmenuItem:(NSMenuItem*)item {
+  if (!item || ![self.displayedSubmenuItems containsObject:item] ||
+      !item.enabled || !item.target || !item.action) {
+    return NO;
+  }
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"activate-child kind=%@",
+                       TabSearchDebugItemKind(item)]);
+  #pragma clang diagnostic push
+  #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+  [item.target performSelector:item.action withObject:item];
+  #pragma clang diagnostic pop
+  [self.rootMenu cancelTrackingWithoutAnimation];
+  return YES;
+}
+
+- (BOOL)activateSelectedSubmenuItem {
+  if (!self.submenuEntered) return NO;
+  return [self activateSubmenuItem:self.selectedSubmenuItem];
+}
+
+- (BOOL)openSelectedSubmenu {
+  return [self openSubmenuForItem:self.selectedTabItem];
+}
+
+- (void)scheduleSubmenuRevealForItem:(NSMenuItem*)item {
+  if (!TabSearchItemHasManagedSubmenu(item) || item.hidden || !item.enabled ||
+      self.pendingSubmenuItem == item) {
+    return;
+  }
+  [self cancelPendingSubmenuReveal];
+  self.pendingSubmenuItem = item;
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"schedule-submenu-reveal delayMs=%.0f selected=%@",
+                       kTabSearchSubmenuRevealDelay * 1000.0,
+                       TabSearchDebugItemKind(self.selectedTabItem)]);
+  [self performSelector:@selector(revealPendingSubmenu)
+             withObject:nil
+             afterDelay:kTabSearchSubmenuRevealDelay
+                inModes:@[ NSEventTrackingRunLoopMode,
+                            NSDefaultRunLoopMode ]];
+}
+
+- (void)cancelPendingSubmenuReveal {
+  if (!self.pendingSubmenuItem) return;
+  [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                           selector:@selector(revealPendingSubmenu)
+                                             object:nil];
+  self.pendingSubmenuItem = nil;
+}
+
+- (void)revealPendingSubmenu {
+  NSMenuItem* item = self.pendingSubmenuItem;
+  self.pendingSubmenuItem = nil;
+  if (!item || item != self.selectedTabItem || self.submenuEntered) return;
+  TabSearchDebugLog(@"reveal-pending-submenu");
+  [self showSubmenuPreviewForItem:item];
+}
+
+- (void)showSubmenuPreviewForItem:(NSMenuItem*)item {
+  if (self.previewedSubmenuParent == item &&
+      self.submenuPreviewPanel.isVisible) {
+    return;
+  }
+  [self hideSubmenuPreview];
+
+  NSArray<NSMenuItem*>* submenuItems = TabSearchSubmenuItems(item);
+  NSView* rowView = item.view;
+  NSWindow* rootMenuWindow = rowView.window;
+  if (submenuItems.count == 0 || !rootMenuWindow) return;
+
+  NSRect rowWindowRect = [rowView convertRect:rowView.bounds toView:nil];
+  NSRect rowScreenRect =
+      [rootMenuWindow convertRectToScreen:rowWindowRect];
+  NSScreen* screen = rootMenuWindow.screen ?: NSScreen.mainScreen;
+  NSRect visibleFrame = screen.visibleFrame;
+  const CGFloat rowHeight = kTabRowHeight;
+  const CGFloat verticalInset = 5.0;
+  CGFloat measuredContentWidth = 0;
+  for (NSMenuItem* submenuItem in submenuItems) {
+    NSSize titleSize = [(submenuItem.title ?: @"")
+        sizeWithAttributes:@{
+          NSFontAttributeName : [NSFont menuFontOfSize:0],
+        }];
+    CGFloat titleWidth = ceil(titleSize.width);
+    CGFloat rowWidth = kTabRowLeadingInset + kTabRowIconSize +
+                       kTabRowIconTextGap + titleWidth +
+                       kTabRowTrailingInset;
+    measuredContentWidth = MAX(measuredContentWidth, rowWidth);
+  }
+  CGFloat menuWidth = MAX(180.0, measuredContentWidth + 12.0);
+  CGFloat previewRowHeight = rowHeight;
+  CGFloat contentHeight =
+      verticalInset * 2 + submenuItems.count * previewRowHeight;
+  CGFloat menuHeight =
+      MIN(contentHeight, MAX(rowHeight + verticalInset * 2,
+                             NSHeight(visibleFrame) -
+                                 kTabSearchSubmenuShadowInset * 2 - 16.0));
+  CGFloat panelWidth = menuWidth + kTabSearchSubmenuShadowInset * 2;
+  CGFloat panelHeight = menuHeight + kTabSearchSubmenuShadowInset * 2;
+
+  NSPanel* panel = [[NSPanel alloc]
+      initWithContentRect:NSMakeRect(0, 0, panelWidth, panelHeight)
+                styleMask:NSWindowStyleMaskBorderless |
+                          NSWindowStyleMaskNonactivatingPanel
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+  panel.opaque = NO;
+  panel.backgroundColor = NSColor.clearColor;
+  panel.appearance = rootMenuWindow.appearance;
+  // Keep the WindowServer shadow disabled: it follows the rectangular panel
+  // surface. The rounded content view below owns an explicit shadow path.
+  panel.hasShadow = NO;
+  panel.level = NSPopUpMenuWindowLevel;
+  panel.ignoresMouseEvents = NO;
+  panel.acceptsMouseMovedEvents = YES;
+  panel.hidesOnDeactivate = YES;
+  panel.releasedWhenClosed = NO;
+  panel.collectionBehavior = NSWindowCollectionBehaviorTransient |
+                             NSWindowCollectionBehaviorIgnoresCycle |
+                             NSWindowCollectionBehaviorFullScreenAuxiliary;
+
+  BSTabSearchSubmenuPanelContentView* panelContent =
+      [[BSTabSearchSubmenuPanelContentView alloc]
+          initWithFrame:NSMakeRect(0, 0, panelWidth, panelHeight)];
+  panelContent.wantsLayer = YES;
+  panelContent.layer.backgroundColor = NSColor.clearColor.CGColor;
+
+  NSRect menuFrame = NSMakeRect(kTabSearchSubmenuShadowInset,
+                                kTabSearchSubmenuShadowInset, menuWidth,
+                                menuHeight);
+  panelContent.interactiveFrame = menuFrame;
+  panelContent.shadowFrame = menuFrame;
+  panelContent.shadowCornerRadius = kTabSearchSubmenuCornerRadius;
+  NSView* menuHost = [[NSView alloc] initWithFrame:menuFrame];
+  [panelContent addSubview:menuHost];
+
+  NSVisualEffectView* background = [[NSVisualEffectView alloc]
+      initWithFrame:menuHost.bounds];
+  background.material = NSVisualEffectMaterialMenu;
+  background.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  background.state = NSVisualEffectStateActive;
+  background.wantsLayer = YES;
+  background.layer.cornerRadius = kTabSearchSubmenuCornerRadius;
+  if (@available(macOS 10.15, *)) {
+    background.layer.cornerCurve = kCACornerCurveContinuous;
+  }
+  background.layer.masksToBounds = YES;
+  [menuHost addSubview:background];
+
+  NSScrollView* scrollView = [[NSScrollView alloc] initWithFrame:background.bounds];
+  scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  scrollView.borderType = NSNoBorder;
+  scrollView.drawsBackground = NO;
+  // The transparent panel padding only exists to make room for the shadow.
+  // Scrolling is determined by the visible menu viewport inside that padding.
+  scrollView.hasVerticalScroller = contentHeight > menuHeight;
+  scrollView.autohidesScrollers = YES;
+  scrollView.scrollerStyle = NSScrollerStyleOverlay;
+  BSTabSearchFlippedView* documentView = [[BSTabSearchFlippedView alloc]
+      initWithFrame:NSMakeRect(0, 0, menuWidth, contentHeight)];
+
+  self.submenuRowViews =
+      [NSMutableArray arrayWithCapacity:submenuItems.count];
+  self.displayedSubmenuItems = submenuItems;
+  for (NSUInteger index = 0; index < submenuItems.count; index++) {
+    NSMenuItem* submenuItem = submenuItems[index];
+    CGFloat rowY = verticalInset + (CGFloat)index * previewRowHeight;
+    BSTabSearchSubmenuRowView* row = [BSTabSearchSubmenuRowView
+        rowWithMenuItem:submenuItem
+                  frame:NSMakeRect(0, rowY, menuWidth, previewRowHeight)
+                 helper:self];
+    [documentView addSubview:row];
+    [self.submenuRowViews addObject:row];
+  }
+  scrollView.documentView = documentView;
+  [background addSubview:scrollView];
+  panel.contentView = panelContent;
+
+  CGFloat menuX = NSMaxX(rowScreenRect) - 4.0;
+  if (menuX + menuWidth + kTabSearchSubmenuShadowInset >
+      NSMaxX(visibleFrame) - 4.0) {
+    menuX = NSMinX(rowScreenRect) - menuWidth + 4.0;
+  }
+  menuX = MAX(NSMinX(visibleFrame) + kTabSearchSubmenuShadowInset + 4.0,
+              MIN(menuX, NSMaxX(visibleFrame) - menuWidth -
+                             kTabSearchSubmenuShadowInset - 4.0));
+  CGFloat menuY = NSMaxY(rowScreenRect) + 5.0 - menuHeight;
+  menuY = MAX(NSMinY(visibleFrame) + kTabSearchSubmenuShadowInset + 4.0,
+              MIN(menuY, NSMaxY(visibleFrame) - menuHeight -
+                             kTabSearchSubmenuShadowInset - 4.0));
+  CGFloat panelX = menuX - kTabSearchSubmenuShadowInset;
+  CGFloat panelY = menuY - kTabSearchSubmenuShadowInset;
+  [panel setFrameOrigin:NSMakePoint(round(panelX), round(panelY))];
+
+  self.previewedSubmenuParent = item;
+  self.submenuPreviewPanel = panel;
+  [rootMenuWindow addChildWindow:panel ordered:NSWindowAbove];
+  [self startSubmenuPointerTracking];
+  [self updateRootHighlightAppearance];
+  [self updateSubmenuHighlightAppearance];
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"submenu-preview shown items=%lu visible=%lu menuFrame=(%.0f,%.0f %.0fx%.0f) panelFrame=(%.0f,%.0f %.0fx%.0f)",
+                       (unsigned long)submenuItems.count,
+                       (unsigned long)self.displayedSubmenuItems.count, menuX,
+                       menuY, menuWidth, menuHeight, panelX, panelY, panelWidth,
+                       panelHeight]);
+}
+
+- (void)hideSubmenuPreview {
+  [self stopSubmenuPointerTracking];
+  if (!self.submenuPreviewPanel) return;
+  TabSearchDebugLog(@"submenu-preview hidden");
+  [self.submenuPreviewPanel.parentWindow
+      removeChildWindow:self.submenuPreviewPanel];
+  [self.submenuPreviewPanel orderOut:nil];
+  [self.submenuPreviewPanel close];
+  self.submenuEntered = NO;
+  self.selectedSubmenuItem = nil;
+  self.hoveredSubmenuItem = nil;
+  self.displayedSubmenuItems = @[];
+  [self.submenuRowViews removeAllObjects];
+  self.submenuRowViews = nil;
+  self.submenuPreviewPanel = nil;
+  self.previewedSubmenuParent = nil;
+  [self updateRootHighlightAppearance];
+}
+
+- (BOOL)openSubmenuForItem:(NSMenuItem*)item {
+  if (!TabSearchItemHasManagedSubmenu(item)) return NO;
+  if (self.submenuEntered && self.previewedSubmenuParent == item) return YES;
+  [self cancelPendingSubmenuReveal];
+  if (self.previewedSubmenuParent != item ||
+      !self.submenuPreviewPanel.isVisible) {
+    [self showSubmenuPreviewForItem:item];
+  }
+  NSArray<NSMenuItem*>* submenuItems = self.displayedSubmenuItems;
+  NSView* rowView = item.view;
+  if (submenuItems.count == 0 || !rowView.window) {
+    TabSearchDebugLog([NSString
+        stringWithFormat:@"open-submenu rejected kind=%@ items=%lu hasView=%d",
+                         TabSearchDebugItemKind(item),
+                         (unsigned long)submenuItems.count,
+                         rowView.window != nil]);
+    return NO;
+  }
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"enter-child items=%lu panelVisible=%d",
+                       (unsigned long)submenuItems.count,
+                       self.submenuPreviewPanel.isVisible]);
+  self.submenuEntered = YES;
+  self.hoveredSubmenuItem = nil;
+  NSMenuItem* firstEnabled = nil;
+  for (NSMenuItem* candidate in submenuItems) {
+    if (candidate.enabled) {
+      firstEnabled = candidate;
+      break;
+    }
+  }
+  [self selectSubmenuItem:firstEnabled];
+  [self keepSearchFieldActive];
+  return firstEnabled != nil;
+}
+
+- (BOOL)closeKeyboardSubmenu {
+  if (!self.submenuEntered) return NO;
+  TabSearchDebugLog(@"leave-child requested-by-key");
+  self.submenuEntered = NO;
+  self.selectedSubmenuItem = nil;
+  [self updateSubmenuHighlightAppearance];
+  [self updateRootHighlightAppearance];
+  if (self.previewHandler) self.previewHandler(nil);
+  [self keepSearchFieldActive];
+  return YES;
+}
+
 - (void)didSelectTab:(NSMenuItem*)sender {
   id payload = objc_getAssociatedObject(sender, kTabSearchMenuPayloadKey);
   if ([payload isKindOfClass:[NSNumber class]]) {
+    TabSearchDebugLog([NSString
+        stringWithFormat:@"activate-tab source=menu-action submenu=%d",
+                         sender.menu != self.rootMenu]);
     self.selectedTabId = (NSNumber*)payload;
     self.selectedAction = @"select";
   }
@@ -821,7 +1607,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 // MARK: NSMenuDelegate
 
 - (void)menuWillOpen:(NSMenu*)menu {
-  if (!self.searchEnabled) return;
+  if (!self.searchEnabled || menu != self.rootMenu) return;
   // The menu is about to begin tracking. Schedule -focusSearchField on
   // the next runloop tick of NSEventTrackingRunLoopMode (the mode that
   // NSMenu's tracking session runs in). dispatch_async to the main
@@ -964,6 +1750,9 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)menuDidClose:(NSMenu*)menu {
+  if (menu != self.rootMenu) return;
+  [self cancelPendingSubmenuReveal];
+  [self hideSubmenuPreview];
   [self.caretBlinkTimer invalidate];
   self.caretBlinkTimer = nil;
   [self.headerView hideInsertionIndicator];
@@ -983,7 +1772,14 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 }
 
 - (void)menu:(NSMenu*)menu willHighlightItem:(NSMenuItem*)item {
+  if (menu != self.rootMenu) return;
   NSEvent* event = NSApp.currentEvent;
+  NSInteger keyCode =
+      event.type == NSEventTypeKeyDown ? (NSInteger)event.keyCode : -1;
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"native-highlight kind=%@ eventType=%ld keyCode=%ld childEntered=%d",
+                       TabSearchDebugItemKind(item), (long)event.type,
+                       (long)keyCode, self.submenuEntered]);
   BOOL keyboardNavigation =
       event.type == NSEventTypeKeyDown &&
       (event.keyCode == 125 || event.keyCode == 126);
@@ -1006,15 +1802,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     return;
   }
 
-  // Keep native hover selection and the custom tab-row selection in sync.
-  // Actionable non-tab rows clear the tab selection so two rows never paint
-  // as selected at once.
-  id payload = item
-                   ? objc_getAssociatedObject(item, kTabSearchMenuPayloadKey)
-                   : nil;
-  if ([payload isKindOfClass:[NSNumber class]]) {
+  // Keep native hover selection and the custom row selection in sync.
+  // Standard actionable rows clear the custom selection so two rows never
+  // paint as selected at once.
+  if ([item.view isKindOfClass:[BSTabSearchTabItemView class]]) {
     [self selectTabItem:item];
-  } else if (item.enabled && item.action) {
+  } else if (item.enabled &&
+             (item.action || TabSearchItemHasManagedSubmenu(item))) {
     [self selectTabItem:nil];
   }
 }
@@ -1023,6 +1817,11 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
         textView:(NSTextView*)textView
     doCommandBySelector:(SEL)commandSelector {
   if (control != self.headerView.searchField) return NO;
+  TabSearchDebugLog([NSString
+      stringWithFormat:@"field-command selector=%@ selected=%@ childEntered=%d",
+                       NSStringFromSelector(commandSelector),
+                       TabSearchDebugItemKind(self.selectedTabItem),
+                       self.submenuEntered]);
 
   // NSMenu's tracking loop can route Return and arrow keys directly through
   // the field editor without passing them through our local event monitor.
@@ -1043,6 +1842,12 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     [self moveTabSelectionByDelta:-1];
     [self keepSearchFieldActive];
     return YES;
+  }
+  if (commandSelector == @selector(moveRight:)) {
+    return [self openSelectedSubmenu];
+  }
+  if (commandSelector == @selector(moveLeft:)) {
+    return [self closeKeyboardSubmenu];
   }
   return NO;
 }
@@ -1375,6 +2180,26 @@ NSMenuItem* BuildTabRowItem(BSTabSearchEntry* entry,
   return item;
 }
 
+NSMenuItem* BuildNativeTabSubmenuRowItem(BSTabSearchEntry* entry,
+                                         BSTabSearchMenuHelper* helper,
+                                         CGFloat width) {
+  NSString* title = entry.title.length > 0
+                        ? entry.title
+                        : (entry.host.length > 0 ? entry.host : entry.url);
+  if (title.length == 0) title = @"Untitled";
+  const CGFloat kMenuChromeReserve = 50.0;
+  CGFloat maxTitleWidth = MAX(80.0, width - kMenuChromeReserve);
+  title = TruncateTitleToWidth(title, maxTitleWidth);
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                               action:@selector(didSelectTab:)
+                                        keyEquivalent:@""];
+  item.target = helper;
+  item.image = entry.favicon ?: FallbackFaviconImage();
+  objc_setAssociatedObject(item, kTabSearchMenuPayloadKey, @(entry.tabId),
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  return item;
+}
+
 NSMenuItem* BuildRecentlyClosedRowItem(
     BSTabSearchRecentlyClosedEntry* entry,
     BSTabSearchMenuHelper* helper,
@@ -1398,6 +2223,18 @@ NSMenuItem* BuildRecentlyClosedRowItem(
       },
       OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   AttachNavigableRowView(item, title, image, helper, width);
+  return item;
+}
+
+NSMenuItem* BuildNativeRecentlyClosedSubmenuRowItem(
+    BSTabSearchRecentlyClosedEntry* entry,
+    BSTabSearchMenuHelper* helper,
+    CGFloat width) {
+  NSMenuItem* item = BuildRecentlyClosedRowItem(entry, helper, width);
+  // Native nested-menu tracking does not invoke Return actions for custom
+  // NSMenuItem views. Let AppKit render submenu rows so arrows, Return, and
+  // dismissal all use its standard action path.
+  item.view = nil;
   return item;
 }
 
@@ -1425,12 +2262,31 @@ NSMenuItem* BuildTabSubmenuItem(NSString* title,
                                                action:nil
                                         keyEquivalent:@""];
   item.image = SystemSymbolImage(symbolName);
-  NSMenu* submenu = [[NSMenu alloc] initWithTitle:title];
+  NSMenu* submenu = helper.searchEnabled
+                        ? nil
+                        : [[NSMenu alloc] initWithTitle:title];
   submenu.autoenablesItems = NO;
+  NSMutableArray<NSMenuItem*>* submenuItems =
+      [NSMutableArray arrayWithCapacity:entries.count];
   for (BSTabSearchEntry* entry in entries) {
-    [submenu addItem:BuildTabRowItem(entry, helper, width)];
+    NSMenuItem* submenuItem =
+        BuildNativeTabSubmenuRowItem(entry, helper, width);
+    if (submenu) [submenu addItem:submenuItem];
+    [submenuItems addObject:submenuItem];
   }
-  item.submenu = submenu;
+  objc_setAssociatedObject(item, kTabSearchSubmenuItemsKey,
+                           [submenuItems copy],
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (helper.searchEnabled) {
+    AttachNavigableRowView(item, title, item.image, helper, width);
+    BSTabSearchTabItemView* view =
+        [item.view isKindOfClass:[BSTabSearchTabItemView class]]
+            ? (BSTabSearchTabItemView*)item.view
+            : nil;
+    [view installSubmenuArrow];
+  } else {
+    item.submenu = submenu;
+  }
   return item;
 }
 
@@ -1444,12 +2300,31 @@ NSMenuItem* BuildRecentlyClosedSubmenuItem(
                                                action:nil
                                         keyEquivalent:@""];
   item.image = SystemSymbolImage(symbolName);
-  NSMenu* submenu = [[NSMenu alloc] initWithTitle:title];
+  NSMenu* submenu = helper.searchEnabled
+                        ? nil
+                        : [[NSMenu alloc] initWithTitle:title];
   submenu.autoenablesItems = NO;
+  NSMutableArray<NSMenuItem*>* submenuItems =
+      [NSMutableArray arrayWithCapacity:entries.count];
   for (BSTabSearchRecentlyClosedEntry* entry in entries) {
-    [submenu addItem:BuildRecentlyClosedRowItem(entry, helper, width)];
+    NSMenuItem* submenuItem =
+        BuildNativeRecentlyClosedSubmenuRowItem(entry, helper, width);
+    if (submenu) [submenu addItem:submenuItem];
+    [submenuItems addObject:submenuItem];
   }
-  item.submenu = submenu;
+  objc_setAssociatedObject(item, kTabSearchSubmenuItemsKey,
+                           [submenuItems copy],
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (helper.searchEnabled) {
+    AttachNavigableRowView(item, title, item.image, helper, width);
+    BSTabSearchTabItemView* view =
+        [item.view isKindOfClass:[BSTabSearchTabItemView class]]
+            ? (BSTabSearchTabItemView*)item.view
+            : nil;
+    [view installSubmenuArrow];
+  } else {
+    item.submenu = submenu;
+  }
   return item;
 }
 
@@ -1550,6 +2425,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   menu.autoenablesItems = NO;
   menu.minimumWidth = kMenuMinWidth;
   menu.delegate = helper;
+  helper.rootMenu = menu;
   NSAppearance* appearance = AppearanceForPayload(payload);
   if (appearance && [menu respondsToSelector:@selector(setAppearance:)]) {
     [(id)menu setAppearance:appearance];
@@ -1619,6 +2495,9 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
                             kMenuMinWidth);
     [menu addItem:showAllItem];
     helper.showAllOpenTabsItem = showAllItem;
+    if (helper.searchEnabled) {
+      [helper.navigableItems addObject:showAllItem];
+    }
   }
 
   // Empty-state row (shown when filtering zeroes out open tabs).
@@ -1655,9 +2534,11 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
             [recentlyClosedEntries subarrayWithRange:NSMakeRange(
                 visibleRecentlyClosedCount,
                 recentlyClosedEntries.count - visibleRecentlyClosedCount)];
-        [menu addItem:BuildRecentlyClosedSubmenuItem(
-                          @"Show More", @"ellipsis", hiddenRecentEntries,
-                          helper, kMenuMinWidth)];
+        NSMenuItem* showMoreRecentItem = BuildRecentlyClosedSubmenuItem(
+            @"Show More", @"ellipsis", hiddenRecentEntries, helper,
+            kMenuMinWidth);
+        [menu addItem:showMoreRecentItem];
+        [helper.navigableItems addObject:showMoreRecentItem];
       }
     }
 
@@ -1684,13 +2565,30 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   // driving the tab-row selection model independently.
   __weak BSTabSearchHeaderView* weakHeader = header;
   id keyMonitor = nil;
+  id pointerMonitor = nil;
   if (helper.searchEnabled) {
+    TabSearchDebugLog([NSString
+        stringWithFormat:@"menu-open rootItems=%lu tabs=%lu visibleTabs=%lu",
+                         (unsigned long)helper.navigableItems.count,
+                         (unsigned long)entries.count,
+                         (unsigned long)visibleOpenTabCount]);
     keyMonitor = [NSEvent
         addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                      handler:^NSEvent*(NSEvent* event) {
     BSTabSearchHeaderView* strongHeader = weakHeader;
     if (!strongHeader) return event;
     NSTextView* editor = [strongHeader activeFieldEditor];
+    if (event.keyCode == 36 || event.keyCode == 76 ||
+        event.keyCode == 123 || event.keyCode == 124 ||
+        event.keyCode == 125 || event.keyCode == 126 ||
+        event.keyCode == 53) {
+      TabSearchDebugLog([NSString
+          stringWithFormat:@"key code=%hu selected=%@ childEntered=%d",
+                           event.keyCode,
+                           TabSearchDebugItemKind(
+                               strongHeader.helper.selectedTabItem),
+                           strongHeader.helper.submenuEntered]);
+    }
     switch (event.keyCode) {
       case 36:  // Return
       case 76:  // Enter
@@ -1708,7 +2606,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
         [strongHeader.helper keepSearchFieldActive];
         return nil;
       case 123:  // ArrowLeft
-      case 124:  // ArrowRight
+        if ([strongHeader.helper closeKeyboardSubmenu]) return nil;
         [strongHeader.helper keepSearchFieldActive];
         editor = [strongHeader activeFieldEditor];
         if (editor) {
@@ -1720,11 +2618,29 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
           NSString* value = strongHeader.searchField.stringValue ?: @"";
           NSUInteger location = MIN(strongHeader.insertionLocation,
                                     value.length);
-          if (event.keyCode == 123 && location > 0) {
+          if (location > 0) {
             NSRange previous =
                 [value rangeOfComposedCharacterSequenceAtIndex:location - 1];
             location = previous.location;
-          } else if (event.keyCode == 124 && location < value.length) {
+          }
+          strongHeader.insertionLocation = location;
+          [strongHeader updateInsertionIndicator];
+          return nil;
+        }
+      case 124:  // ArrowRight
+        if ([strongHeader.helper openSelectedSubmenu]) return nil;
+        [strongHeader.helper keepSearchFieldActive];
+        editor = [strongHeader activeFieldEditor];
+        if (editor) {
+          [editor keyDown:event];
+          [strongHeader updateInsertionIndicator];
+          return nil;
+        }
+        {
+          NSString* value = strongHeader.searchField.stringValue ?: @"";
+          NSUInteger location = MIN(strongHeader.insertionLocation,
+                                    value.length);
+          if (location < value.length) {
             NSRange next =
                 [value rangeOfComposedCharacterSequenceAtIndex:location];
             location = NSMaxRange(next);
@@ -1767,6 +2683,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
           return nil;
         }
       case 53:  // Escape
+        if ([strongHeader.helper closeKeyboardSubmenu]) return nil;
         return event;
       default:
         break;
@@ -1807,6 +2724,30 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     }];
   }
 
+  // NSMenu runs a nested event-tracking loop and the submenu preview lives in
+  // a separate nonactivating child panel. Route pointer events from that
+  // owning loop so child rows hover and click reliably even when AppKit does
+  // not dispatch their tracking-area callbacks.
+  __weak BSTabSearchMenuHelper* weakHelper = helper;
+  pointerMonitor = [NSEvent
+      addLocalMonitorForEventsMatchingMask:
+          NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
+                                   handler:^NSEvent*(NSEvent* event) {
+    BSTabSearchMenuHelper* strongHelper = weakHelper;
+    if (!strongHelper) return event;
+    NSPoint screenPoint = NSEvent.mouseLocation;
+    if (event.type == NSEventTypeLeftMouseDown &&
+        [strongHelper submenuItemAtScreenPoint:screenPoint]) {
+      // Keep the root menu's tracking loop alive for the matching mouse-up.
+      return nil;
+    }
+    if (event.type == NSEventTypeLeftMouseUp &&
+        [strongHelper activateSubmenuItemAtScreenPoint:screenPoint]) {
+      return nil;
+    }
+    return event;
+  }];
+
   // popUpMenuPositioningItem:atLocation:inView: blocks until the
   // menu's tracking loop ends. Item actions fire synchronously
   // during tracking — so by the time this returns helper.selectedTabId
@@ -1821,6 +2762,9 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
 
   if (keyMonitor) {
     [NSEvent removeMonitor:keyMonitor];
+  }
+  if (pointerMonitor) {
+    [NSEvent removeMonitor:pointerMonitor];
   }
   [TabSearchSessions() removeObjectForKey:promptId];
 
