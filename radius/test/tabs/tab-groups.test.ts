@@ -811,6 +811,42 @@ test('persistent group placement records stable order inside each sidebar sectio
   ])
 })
 
+test('session serialization preserves distinct project-group section order', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-a', name: 'Project A', tabIds: [1], collapsed: false, createdAt: 1,
+      pinned: true, kind: 'project-chat', projectId: 'project-a',
+    },
+    {
+      id: 'project-empty', name: 'Empty Project', tabIds: [], collapsed: false, createdAt: 2,
+      pinned: true, kind: 'project-chat', projectId: 'project-empty', emptyGroupOrderIndex: 1,
+    },
+    {
+      id: 'project-b', name: 'Project B', tabIds: [2], collapsed: false, createdAt: 3,
+      pinned: true, kind: 'project-chat', projectId: 'project-b',
+    },
+  ]
+
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 1, url: 'https://a.test' },
+      { tabId: 2, url: 'https://b.test' },
+    ],
+    groups,
+    1,
+  )
+
+  assert.deepEqual(
+    snapshot.groups.map((group) =>
+      nativePersistentTabGroupPlacementFromMetadata(group.metadata)),
+    [
+      { sectionRank: 0, sectionOrder: 0 },
+      { sectionRank: 0, sectionOrder: 1 },
+      { sectionRank: 0, sectionOrder: 2 },
+    ],
+  )
+})
+
 test('native snapshot reconciliation keeps renderer-pinned group collapse state stable', () => {
   const groups: TabGroup[] = [
     {
