@@ -1,4 +1,6 @@
 import {
+  findSlotContainingTab,
+  flattenLeaves,
   tabToActivateAfterClosingTabSlot,
   type TabSlotsState,
 } from './tab-slots'
@@ -14,6 +16,8 @@ export function resolvePinnedTabCloseShortcutTarget(
   splitLayout: TabSlotsState,
 ): number | null | undefined {
   if (!activeTab?.pinned) return undefined
+  const activeSlot = findSlotContainingTab(splitLayout, activeTab.tabId)
+  if (activeSlot && flattenLeaves(activeSlot.root).length > 1) return undefined
 
   return tabToActivateAfterClosingTabSlot(
     splitLayout,

@@ -150,6 +150,7 @@ import {
   projectNativeTabSessionSnapshot,
   pruneTabGroups,
   pruneTabGroupsAfterRemovingTabs,
+  radiusGroupIdFromNativeGroupMetadata,
   resolveEmptyProjectFolderGroupGlobalInsertionIndex,
   restoreTabGroupsFromSnapshot,
   serializeTabGroupsSnapshot,
@@ -240,10 +241,18 @@ import type {
 } from '@shared/tabs/recently-closed'
 import {
   captureSidebarVisualDebugState,
+  isSidebarDragDebugAlwaysEnabled,
   isSidebarDragDebugEnabled,
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  createProjectGroupOrderTraceId,
+  logProjectGroupOrderDebug,
+  projectGroupOrderTraceIdFromCause,
+  summarizeProjectGroupNativeSnapshot,
+  summarizeProjectGroupOrder,
+} from '@renderer/features/tabs/lib/project-group-order-debug-log'
 import { SidebarNativeTransactionSnapshotGate } from '@renderer/features/tabs/lib/sidebar-native-transaction-snapshot-gate'
 import {
   isTabFlickerDebugEnabled,
@@ -709,11 +718,20 @@ function resolveLiveNativeTabGroupId(
   anchor?: WebContentsHandle | null,
 ): number | null {
   const nativeGroupId = resolveNativeTabGroupId(group)
-  if (nativeGroupId === null || nativeGroupId <= 0) return null
-  const isLive = getNativeTabGroups(anchor).some((nativeGroup) => (
-    Number(nativeGroup.groupId ?? nativeGroup.id) === nativeGroupId
-  ))
-  return isLive ? nativeGroupId : null
+  const nativeGroups = getNativeTabGroups(anchor)
+  if (
+    nativeGroupId !== null &&
+    nativeGroupId > 0 &&
+    nativeGroups.some((nativeGroup) => Number(nativeGroup.groupId ?? nativeGroup.id) === nativeGroupId)
+  ) {
+    return nativeGroupId
+  }
+  const workspaceGroupId = typeof group === 'string' ? group : group?.id
+  if (!workspaceGroupId) return null
+  const matchingGroup = nativeGroups.find((nativeGroup) =>
+    radiusGroupIdFromNativeGroupMetadata(nativeGroup.metadata) === workspaceGroupId)
+  const resolved = Number(matchingGroup?.groupId ?? matchingGroup?.id)
+  return Number.isInteger(resolved) && resolved > 0 ? resolved : null
 }
 
 function nativeTabGroupColorFor(group: TabGroup): string | undefined {
@@ -991,6 +1009,8 @@ function restoreNativeTabGroupModels(restoredGroups: readonly TabGroup[]): TabGr
         id: tabGroupIdFromNativeId(nativeGroupId),
         nativeGroupId,
       }
+      const groupsWithRestoredGroup = restoredGroups.map((candidate) =>
+        candidate.id === group.id ? restoredGroup : candidate)
       applyNativeTabTransaction({
         label: 'runtime.restore-native-tab-group-models.metadata',
         operations: [{
@@ -998,7 +1018,7 @@ function restoreNativeTabGroupModels(restoredGroups: readonly TabGroup[]): TabGr
           groupId: nativeGroupId,
           properties: {
             collapsed: group.collapsed,
-            ...nativeTabGroupTitleProperties(restoredGroup),
+            ...nativeTabGroupTitleProperties(restoredGroup, groupsWithRestoredGroup),
             ...(nativeTabGroupColorFor(group) ? { color: nativeTabGroupColorFor(group) } : {}),
           },
         }],
@@ -1542,6 +1562,10 @@ export type BrowserTabSelectionOptions = {
   focus?: ActiveGuestFocusMode
   forceFocus?: boolean
   focusedCellId?: string | null
+}
+
+export type SplitCellFocusOptions = {
+  origin?: 'host-intent' | 'native-guest-focus'
 }
 
 export type MoveTabToSidebarSlotOptions = {
@@ -5552,7 +5576,7 @@ export function useContentViewRuntime(options: {
               properties: {
                 collapsed: pendingGroup.collapsed,
                 ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-                ...nativeTabGroupTitleProperties(movedGroup),
+                ...nativeTabGroupTitleProperties(movedGroup, [...tabGroupsRef.current, movedGroup]),
               },
             }],
           })
@@ -5608,7 +5632,7 @@ export function useContentViewRuntime(options: {
                 properties: {
                   collapsed: pendingGroup.collapsed,
                   ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-                  ...nativeTabGroupTitleProperties(nextGroup),
+                  ...nativeTabGroupTitleProperties(nextGroup, [...tabGroupsRef.current, nextGroup]),
                 },
               }],
             })
@@ -6180,6 +6204,31 @@ export function useContentViewRuntime(options: {
         nativeGroups,
         snapshot.ids,
       )
+      const projectGroupOrderTraceId = projectGroupOrderTraceIdFromCause(snapshot.cause)
+      logProjectGroupOrderDebug(projectGroupOrderTraceId, 'runtime-reconcile', 'snapshot-projected', {
+        currentGroups: summarizeProjectGroupOrder(tabGroupsRef.current, currentIds),
+        nativeSnapshot: summarizeProjectGroupNativeSnapshot(snapshot),
+        projectedGroups: summarizeProjectGroupOrder(projectedGroups, snapshot.ids),
+      })
+      if (projectGroupOrderTraceId) {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            logProjectGroupOrderDebug(
+              projectGroupOrderTraceId,
+              'sidebar-render',
+              'post-snapshot-frame',
+              {
+                browserTabIds: browserDebugRef.current.tabs.map((tab) => tab.tabId),
+                modelGroups: summarizeProjectGroupOrder(
+                  tabGroupsRef.current,
+                  browserDebugRef.current.tabs.map((tab) => tab.tabId),
+                ),
+                visualRows: captureSidebarVisualDebugState(),
+              },
+            )
+          })
+        })
+      }
       if (!areTabGroupsEqual(tabGroupsRef.current, projectedGroups)) return false
       const snapshotPinnedTabIds = snapshot.states
         .filter((state) => state.pinned === true)
@@ -6361,6 +6410,36 @@ export function useContentViewRuntime(options: {
         nativeGroups,
         snapshot.ids,
       )
+      const projectGroupOrderTraceId = projectGroupOrderTraceIdFromCause(snapshot.cause)
+      logProjectGroupOrderDebug(
+        projectGroupOrderTraceId,
+        'runtime-reconcile',
+        'canonical-snapshot-projected',
+        {
+          currentGroups: summarizeProjectGroupOrder(tabGroupsRef.current, currentIds),
+          nativeSnapshot: summarizeProjectGroupNativeSnapshot(snapshot),
+          projectedGroups: summarizeProjectGroupOrder(projectedGroups, snapshot.ids),
+        },
+      )
+      if (projectGroupOrderTraceId) {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            logProjectGroupOrderDebug(
+              projectGroupOrderTraceId,
+              'sidebar-render',
+              'post-canonical-snapshot-frame',
+              {
+                browserTabIds: browserDebugRef.current.tabs.map((tab) => tab.tabId),
+                modelGroups: summarizeProjectGroupOrder(
+                  tabGroupsRef.current,
+                  browserDebugRef.current.tabs.map((tab) => tab.tabId),
+                ),
+                visualRows: captureSidebarVisualDebugState(),
+              },
+            )
+          })
+        })
+      }
       const idsMatch = orderedNumberListsEqual(snapshot.ids, currentIds)
       const activeMatches = snapshotActiveTabId === activeTabIdRef.current
       const layoutMatches = tabSlotsStateEqual(tabSlotsRef.current, projectedLayout)
@@ -7198,6 +7277,7 @@ export function useContentViewRuntime(options: {
         onTabCreated?: (tabId: number) => void
         tabExtras?: BrowserShellTabExtras
         workspaceGroupId?: string
+        cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
       } = {},
     ) => {
       if (!webContentsReady) return null
@@ -7245,6 +7325,7 @@ export function useContentViewRuntime(options: {
         group: options.group,
         pinned: options.pinned,
         ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+        ...(options.cause ? { cause: options.cause } : {}),
         ...(newtabMetadata !== undefined ? { metadata: newtabMetadata } : {}),
         ...(newtabInitialObservedState ? { initialObservedState: newtabInitialObservedState } : {}),
       })
@@ -7290,6 +7371,196 @@ export function useContentViewRuntime(options: {
     [webContentsReady, initialUrl, clearAutoLastTabReplacement, manager, logTabSelectionDebug, refreshTabPresentation, stageActiveTabCursor, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
   )
   openUrlInTabRef.current = (url: string) => createTab(url, true)
+
+  const createTabInNewGroup = React.useCallback(async (
+    rawValue: string,
+    activate: boolean,
+    groupOptions: {
+      name: string
+      kind?: TabGroup['kind']
+      managed?: boolean
+      collapsed?: boolean
+      pinned?: boolean
+      pinnedGroupIndex?: number
+      projectId?: string
+      workspaceKind?: TabGroup['workspaceKind']
+      operationId?: string
+      tabExtras?: BrowserShellTabExtras
+    },
+  ): Promise<{ tabId: number; groupId: string } | null> => {
+    if (!webContentsReady) return null
+    const target = resolveTargetUrl(rawValue.trim(), initialUrl)
+    if (!target) return null
+    const loadTarget = withCurrentNewtabPresentation(
+      resolveInternalPageAlias(target),
+      currentNewtabPresentationSeedRef.current,
+    )
+    const baseMetadata = metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl(undefined, loadTarget)
+    const metadata = browserShellMetadataWithTabExtras(
+      baseMetadata,
+      groupOptions.tabExtras,
+      false,
+    )
+    const initialObservedState = {
+      url: loadTarget,
+      title: DEFAULT_CHAT_CHROME_TITLE,
+      loading: false,
+      loadProgress: 1,
+      canGoBack: false,
+      canGoForward: false,
+      ...(metadata !== undefined ? { metadata } : {}),
+    } satisfies WebContentsObservedState
+    clearAutoLastTabReplacement('tab-created')
+
+    const { tabExtras: _tabExtras, ...workspaceGroupOptions } = groupOptions
+    const committed = workspaceModel.createTabInNewGroup({
+      createTab: {
+        url: loadTarget,
+        partition: manager.partition,
+        allowPopups: true,
+        allowChromeHistory: manager.allowChromeHistory,
+        allowChromeSettings: manager.allowChromeSettings,
+        allowChromeWebUI: manager.allowChromeWebUI,
+        browserName: manager.browserName,
+        browserLogo: manager.browserLogo,
+        webPreferences: radiusContentWebPreferences(),
+        preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+        active: activate,
+        initialHydration: 'none',
+        initialObservedState,
+        ...(metadata !== undefined ? { metadata } : {}),
+      },
+      ...workspaceGroupOptions,
+    })
+    if (!committed) return null
+
+    const handle = manager.list().find((candidate) => candidate.id === committed.tabId)
+      ?? getWebContentsNamespace().fromId(committed.tabId, { adopt: true })
+    if (handle && !manager.has(handle)) manager.adopt(handle)
+    manager.foldNativeSnapshotOrder(
+      committed.snapshot.orderedTabIds,
+      handle ? [handle] : [],
+    )
+    tabGroupsRef.current = committed.groups as TabGroup[]
+    foldWorkspaceGroups(committed.groups as TabGroup[])
+    acceptedNativeTabRevisionRef.current = Math.max(
+      acceptedNativeTabRevisionRef.current,
+      committed.nativeResult.acceptedRevision,
+    )
+    acceptedNativeLayoutRevisionRef.current = Math.max(
+      acceptedNativeLayoutRevisionRef.current,
+      committed.nativeResult.acceptedLayoutRevision,
+    )
+    if (activate) {
+      activeTabIdRef.current = committed.tabId
+      stageActiveTabCursor(committed.tabId)
+    }
+    foldWorkspaceSplits(committed.snapshot.splits)
+    refreshTabPresentation({}, activate ? committed.tabId : undefined)
+    scheduleDeferredTabPresentationRefresh(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, {
+      reason: 'create-tab-in-new-group-native-snapshot',
+      syncNativeHighlight: false,
+    })
+    return { tabId: committed.tabId, groupId: committed.groupId }
+  }, [
+    clearAutoLastTabReplacement,
+    foldWorkspaceGroups,
+    foldWorkspaceSplits,
+    initialUrl,
+    manager,
+    refreshTabPresentation,
+    scheduleDeferredTabPresentationRefresh,
+    stageActiveTabCursor,
+    webContentsReady,
+    workspaceModel,
+  ])
+
+  const createTabInExistingGroup = React.useCallback(async (
+    rawValue: string,
+    activate: boolean,
+    groupId: string,
+    operationId?: string,
+    tabExtras?: BrowserShellTabExtras,
+  ): Promise<{ tabId: number; groupId: string } | null> => {
+    if (!webContentsReady) return null
+    const target = resolveTargetUrl(rawValue.trim(), initialUrl)
+    if (!target) return null
+    const loadTarget = withCurrentNewtabPresentation(
+      resolveInternalPageAlias(target),
+      currentNewtabPresentationSeedRef.current,
+    )
+    const baseMetadata = metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl(undefined, loadTarget)
+    const metadata = browserShellMetadataWithTabExtras(baseMetadata, tabExtras, false)
+    const initialObservedState = {
+      url: loadTarget,
+      title: DEFAULT_CHAT_CHROME_TITLE,
+      loading: false,
+      loadProgress: 1,
+      canGoBack: false,
+      canGoForward: false,
+      ...(metadata !== undefined ? { metadata } : {}),
+    } satisfies WebContentsObservedState
+    clearAutoLastTabReplacement('tab-created')
+
+    const committed = workspaceModel.createTabInExistingGroup({
+      createTab: {
+        url: loadTarget,
+        partition: manager.partition,
+        allowPopups: true,
+        allowChromeHistory: manager.allowChromeHistory,
+        allowChromeSettings: manager.allowChromeSettings,
+        allowChromeWebUI: manager.allowChromeWebUI,
+        browserName: manager.browserName,
+        browserLogo: manager.browserLogo,
+        webPreferences: radiusContentWebPreferences(),
+        preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+        active: activate,
+        initialHydration: 'none',
+        initialObservedState,
+        ...(metadata !== undefined ? { metadata } : {}),
+      },
+      groupId,
+      ...(operationId ? { operationId } : {}),
+    })
+    if (!committed) return null
+
+    const handle = manager.list().find((candidate) => candidate.id === committed.tabId)
+      ?? getWebContentsNamespace().fromId(committed.tabId, { adopt: true })
+    if (handle && !manager.has(handle)) manager.adopt(handle)
+    manager.foldNativeSnapshotOrder(committed.snapshot.orderedTabIds, handle ? [handle] : [])
+    tabGroupsRef.current = committed.groups as TabGroup[]
+    foldWorkspaceGroups(committed.groups as TabGroup[])
+    foldWorkspaceSplits(committed.snapshot.splits)
+    acceptedNativeTabRevisionRef.current = Math.max(
+      acceptedNativeTabRevisionRef.current,
+      committed.nativeResult.acceptedRevision,
+    )
+    acceptedNativeLayoutRevisionRef.current = Math.max(
+      acceptedNativeLayoutRevisionRef.current,
+      committed.nativeResult.acceptedLayoutRevision,
+    )
+    if (activate) {
+      activeTabIdRef.current = committed.tabId
+      stageActiveTabCursor(committed.tabId)
+    }
+    refreshTabPresentation({}, activate ? committed.tabId : undefined)
+    scheduleDeferredTabPresentationRefresh(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, {
+      reason: 'create-tab-in-existing-group-native-snapshot',
+      syncNativeHighlight: false,
+    })
+    return { tabId: committed.tabId, groupId: committed.groupId }
+  }, [
+    clearAutoLastTabReplacement,
+    foldWorkspaceGroups,
+    foldWorkspaceSplits,
+    initialUrl,
+    manager,
+    refreshTabPresentation,
+    scheduleDeferredTabPresentationRefresh,
+    stageActiveTabCursor,
+    webContentsReady,
+    workspaceModel,
+  ])
 
   const createActiveTab = React.useCallback(
     async (
@@ -8564,6 +8835,7 @@ export function useContentViewRuntime(options: {
         return false
       }
       closingTabIdsRef.current.add(tabId)
+      const orderTraceId = createProjectGroupOrderTraceId('close-tab')
       const tabCloseGroupDebugEnabled = isTabCloseGroupDebugEnabled()
       const sidebarDragDebugEnabled = isSidebarDragDebugEnabled()
       try {
@@ -8575,6 +8847,11 @@ export function useContentViewRuntime(options: {
         const closeBaseSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot()
         const orderedTabIdsBeforeClose = [...closeBaseSnapshot.ids]
         if (!orderedTabIdsBeforeClose.includes(tabId)) return false
+        logProjectGroupOrderDebug(orderTraceId, 'runtime-command', 'close-tab:start', {
+          groupsBefore: summarizeProjectGroupOrder(tabGroupsRef.current, orderedTabIdsBeforeClose),
+          nativeSnapshotBefore: summarizeProjectGroupNativeSnapshot(closeBaseSnapshot),
+          tabId,
+        })
         const knownTabs = manager.list()
         const snapshotStatesById = new Map<number, WebContentsObservedState>(
           closeBaseSnapshot.states.map((state) => [
@@ -8597,7 +8874,11 @@ export function useContentViewRuntime(options: {
             : recentlyClosedTabRequestForHandle(onlyTab, 0)
           const closeOutcome = await workspaceModel.closeActiveTab({
             activeTabId: tabId,
-            cause: { source: 'radius', label: 'runtime.close-tab.last' },
+            cause: {
+              source: 'radius',
+              label: 'runtime.close-tab.last',
+              ...(orderTraceId ? { operationId: orderTraceId } : {}),
+            },
             closeWindowOnLastTab,
             beforeClose: (_closingTabId, context) => {
               if (context.phase === 'beforeunload-retry') {
@@ -8619,6 +8900,11 @@ export function useContentViewRuntime(options: {
           tabGroupsRef.current = nextGroups
           foldWorkspaceGroups((current) => areTabGroupsEqual(current, nextGroups) ? current : [...nextGroups])
           presentAcceptedClose(previousGroups, nextGroups, [tabId])
+          logProjectGroupOrderDebug(orderTraceId, 'runtime-command', 'close-tab:committed', {
+            closedTabIds: closeOutcome.closedTabIds,
+            groupsAfter: summarizeProjectGroupOrder(nextGroups, closeOutcome.snapshot.orderedTabIds),
+            tabId,
+          })
           if (closeOutcome.lastTabDisposition === 'close-window') {
             window.close()
             return true
@@ -8700,7 +8986,11 @@ export function useContentViewRuntime(options: {
           : recentlyClosedTabRequestForHandle(wc, index)
         stashRecentlyClosedTabForRestore(wc, recentlyClosedRequest)
         const closeOutcome = await workspaceModel.closeTabs([tabId], {
-          cause: { source: 'radius', label: 'runtime.close-tab' },
+          cause: {
+            source: 'radius',
+            label: 'runtime.close-tab',
+            ...(orderTraceId ? { operationId: orderTraceId } : {}),
+          },
         })
         if (!closeOutcome || !closeOutcome.closedTabIds.includes(tabId)) return false
         const closeResult = closeOutcome.closeResult
@@ -8729,6 +9019,12 @@ export function useContentViewRuntime(options: {
         tabGroupsRef.current = nextGroups
         foldWorkspaceGroups((current) => areTabGroupsEqual(current, nextGroups) ? current : [...nextGroups])
         presentAcceptedClose(previousGroups, nextGroups, [tabId])
+        logProjectGroupOrderDebug(orderTraceId, 'runtime-command', 'close-tab:committed', {
+          closedTabIds: closeOutcome.closedTabIds,
+          groupsAfter: summarizeProjectGroupOrder(nextGroups, closeOutcome.snapshot.orderedTabIds),
+          nativeCloseResult: summarizeProjectGroupNativeSnapshot(closeOutcome.closeResult.snapshot),
+          tabId,
+        })
         if (tabCloseGroupDebugEnabled) {
           // #region DEBUG
           logTabCloseGroupDebug('H2', 'close-tab:prune-groups-after-native-close', {
@@ -8768,6 +9064,7 @@ export function useContentViewRuntime(options: {
   const closeActiveTab = React.useCallback(async (): Promise<boolean> => {
     const interactionStartedAtMs = window.performance.now()
     const tabsBeforeClose = manager.list()
+    const orderTraceId = createProjectGroupOrderTraceId('close-active-tab')
     const traceId = beginBenchmarkInteractionTrace('tabs.close-active', {
       activeTabId: activeTabIdRef.current,
       tabCountBefore: tabsBeforeClose.length,
@@ -8795,6 +9092,13 @@ export function useContentViewRuntime(options: {
       return false
     }
     const fallbackActiveTabId = closeTarget.handle.id
+    logProjectGroupOrderDebug(orderTraceId, 'runtime-command', 'close-active-tab:start', {
+      groupsBefore: summarizeProjectGroupOrder(
+        tabGroupsRef.current,
+        browserDebugRef.current.tabs.map((tab) => tab.tabId),
+      ),
+      tabId: fallbackActiveTabId,
+    })
     let lastTabDisposition: WorkspaceLastTabDisposition = 'none'
 
     const recentlyClosedRequestsByTabId = new Map<number, BrowserShellRecentlyClosedTabRecordRequest | null>()
@@ -8807,7 +9111,11 @@ export function useContentViewRuntime(options: {
       const managerCloseStartedAtMs = window.performance.now()
       workspaceCloseOutcome = await workspaceModel.closeActiveTab({
         activeTabId: fallbackActiveTabId,
-        cause: { source: 'radius', label: 'runtime.close-active-tab', operationId: traceId },
+        cause: {
+          source: 'radius',
+          label: 'runtime.close-active-tab',
+          operationId: orderTraceId ?? traceId,
+        },
         closeWindowOnLastTab,
         beforeClose: (tabId, context) => {
           const wc = manager.list().find((candidate) => candidate.id === tabId) ?? closeTarget.handle
@@ -8916,6 +9224,15 @@ export function useContentViewRuntime(options: {
     tabGroupsRef.current = nextGroups
     foldWorkspaceGroups((current) => areTabGroupsEqual(current, nextGroups) ? current : [...nextGroups])
     presentAcceptedClose(previousGroups, nextGroups, closedTabIds)
+    logProjectGroupOrderDebug(orderTraceId, 'runtime-command', 'close-active-tab:committed', {
+      closedTabIds,
+      groupsAfter: summarizeProjectGroupOrder(
+        nextGroups,
+        workspaceCloseOutcome?.snapshot.orderedTabIds ?? [],
+      ),
+      nativeCloseResult: summarizeProjectGroupNativeSnapshot(closeResult.snapshot),
+      tabId: fallbackActiveTabId,
+    })
     recordBenchmarkDuration('closeActiveTab.postCloseState', postCloseStateStartedAtMs, {
       closedTabIds,
       traceId,
@@ -9404,7 +9721,7 @@ export function useContentViewRuntime(options: {
   )
 
   const focusSplitCell = React.useCallback(
-    async (cellId: string) => {
+    async (cellId: string, options: SplitCellFocusOptions = {}) => {
       const focusStartedAtMs = window.performance.now()
       const handles = manager.list()
       const currentLayout = tabSlotsRef.current
@@ -9425,18 +9742,41 @@ export function useContentViewRuntime(options: {
         })
         return
       }
-      // Focus the bound native guest before React/native tab-state churn so
-      // the pointer sequence that activated this split cell still reaches it.
-      const focusedContentView = activeContentViewRegistry.getCell(cellId)
       const targetHandle = handles.find((handle) => handle.id === targetTabId) as BrowserWebContentsHandle | undefined
-      const focusedGuest = focusTerminalContentView(
-        asTerminalFocusTarget(focusedContentView ?? targetHandle),
-        targetHandle?.url ?? null,
-        { expectedWebContentsId: targetTabId },
-      ) || focusContentViewGuest(focusedContentView)
+      const alreadyFocused =
+        currentLayout.focusedCellId === cellId &&
+        activeTabIdRef.current === targetTabId
+      if (alreadyFocused) {
+        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
+          activeTabId: activeTabIdRef.current,
+          cellId,
+          focusOrigin: options.origin ?? 'host-intent',
+          tabCount: handles.length,
+        })
+        return
+      }
+
+      const shouldFocusGuest = options.origin !== 'native-guest-focus'
+      const focusedContentView = activeContentViewRegistry.getCell(cellId)
+      // Host pointer/focus intent must transfer native input ownership before
+      // React/native tab-state churn so the initiating event reaches the guest.
+      // A native guest-focus notification is already proof of that ownership;
+      // calling focusGuest() in response would create a feedback loop.
+      const focusedGuest = shouldFocusGuest && (
+        focusTerminalContentView(
+          asTerminalFocusTarget(focusedContentView ?? targetHandle),
+          targetHandle?.url ?? null,
+          { expectedWebContentsId: targetTabId },
+        ) || focusContentViewGuest(focusedContentView)
+      )
       const focusMode = resolveActiveGuestFocusMode(undefined, targetHandle?.url)
       let postedComposerFocus = false
-      if (focusMode === 'chat-composer' && targetHandle && !targetHandle.isDestroyed) {
+      if (
+        shouldFocusGuest &&
+        focusMode === 'chat-composer' &&
+        targetHandle &&
+        !targetHandle.isDestroyed
+      ) {
         fanOutInternalPageMessage(
           targetHandle as NewtabHostWebContents,
           'newtab:focus-input',
@@ -9448,24 +9788,12 @@ export function useContentViewRuntime(options: {
         cellId,
         focusMode,
         focusedGuest,
+        focusOrigin: options.origin ?? 'host-intent',
         hasContentView: Boolean(focusedContentView),
         postedComposerFocus,
         tabCount: handles.length,
         tabId: targetTabId,
       })
-      if (
-        currentLayout.focusedCellId === cellId &&
-        activeTabIdRef.current === targetTabId
-      ) {
-        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
-          activeTabId: activeTabIdRef.current,
-          cellId,
-          focusedGuest,
-          postedComposerFocus,
-          tabCount: handles.length,
-        })
-        return
-      }
       if (!targetHandle) {
         recordBenchmarkDuration('focusSplitCell.missingTargetHandle', focusStartedAtMs, {
           cellId,
@@ -9626,6 +9954,8 @@ export function useContentViewRuntime(options: {
       const result = await manager.requestCreateActiveTab(url, options)
       return {
         tabId: result.tab.id,
+        groupId: result.groupId,
+        activeTabId: result.activeTabId,
         acceptedRevision: result.acceptedRevision,
         acceptedLayoutRevision: result.acceptedLayoutRevision,
         snapshot: result.snapshot,
@@ -9636,6 +9966,28 @@ export function useContentViewRuntime(options: {
         timing: result.timing,
       }
     },
+    createGroupedTab: (options) => {
+      const result = getWebContentsNamespace().createGroupedTab(options)
+      if (!manager.has(result.tab)) {
+        manager.adopt(result.tab, {
+          active: result.activeTabId === result.tab.id,
+          index: result.index,
+          initialObservedState: result.state,
+          seedFromNative: false,
+        })
+      }
+      return {
+        tabId: result.tab.id,
+        groupId: result.groupId,
+        activeTabId: result.activeTabId,
+        acceptedRevision: result.acceptedRevision,
+        acceptedLayoutRevision: result.acceptedLayoutRevision,
+        snapshotDeferred: result.snapshotDeferred,
+        index: result.index,
+        state: result.state ?? manager.observedState(result.tab),
+        timing: result.timing,
+      }
+    },
     promoteActiveTab: (tabId, options) => {
       const handle = getWebContentsNamespace().fromId(tabId)
       if (!handle || handle.isDestroyed) {
@@ -9643,15 +9995,12 @@ export function useContentViewRuntime(options: {
       }
       const result = manager.adoptWarmNewtabSurface(handle, {
         cause: options.cause,
-        ...(options.group ? { group: options.group } : {}),
-        ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
         placement: options.placement,
       })
       return {
         tabId,
         acceptedRevision: result.acceptedRevision,
         acceptedLayoutRevision: result.acceptedLayoutRevision,
-        snapshot: result.snapshot,
         ids: result.ids,
         index: result.index,
         state: manager.observedState(handle),
@@ -9906,7 +10255,9 @@ export function useContentViewRuntime(options: {
 
     const pinnedProjectGroups = projectGroups.filter((group) => group.pinned === true)
     projectGroups.forEach((group) => {
-      const position = pinnedProjectGroups.findIndex((candidate) => candidate.projectId === group.projectId)
+      const projectId = group.projectId
+      if (!projectId) return
+      const position = pinnedProjectGroups.findIndex((candidate) => candidate.projectId === projectId)
       const nativeGroupId = typeof group.nativeGroupId === 'number' && liveNativeGroupIds.has(group.nativeGroupId)
         ? group.nativeGroupId
         : null
@@ -9917,7 +10268,7 @@ export function useContentViewRuntime(options: {
           : undefined
       const request = {
         ...(group.savedGroupId ? { id: group.savedGroupId } : {}),
-        projectId: group.projectId,
+        projectId,
         title: group.name,
         ...(group.color ? { color: group.color } : {}),
         pinned: group.pinned === true,
@@ -9925,31 +10276,29 @@ export function useContentViewRuntime(options: {
         ...(localGroupId !== undefined ? { localGroupId } : {}),
       }
       const signature = JSON.stringify(request)
-      if (savedProjectGroupSyncSignaturesRef.current.get(group.projectId) === signature) {
+      if (savedProjectGroupSyncSignaturesRef.current.get(projectId) === signature) {
         return
       }
-      savedProjectGroupSyncSignaturesRef.current.set(group.projectId, signature)
+      savedProjectGroupSyncSignaturesRef.current.set(projectId, signature)
 
       void ensureSavedTabGroup(request).then((savedGroup) => {
+        if (savedProjectGroupSyncSignaturesRef.current.get(projectId) !== signature) return
         if (!savedGroup) {
-          if (savedProjectGroupSyncSignaturesRef.current.get(group.projectId) === signature) {
-            savedProjectGroupSyncSignaturesRef.current.delete(group.projectId)
+          if (savedProjectGroupSyncSignaturesRef.current.get(projectId) === signature) {
+            savedProjectGroupSyncSignaturesRef.current.delete(projectId)
           }
           return
         }
 
-        foldWorkspaceGroups((prev) => {
-          let changed = false
-          const next = prev.map((candidate) => {
-            if (!isProjectFolderTabGroup(candidate) || candidate.projectId !== group.projectId) {
-              return candidate
-            }
-            if (candidate.savedGroupId === savedGroup.id) return candidate
-            changed = true
-            return { ...candidate, savedGroupId: savedGroup.id }
-          })
-          return changed ? next : prev
+        const groupsWithSavedIdentity = tabGroupsRef.current.map((candidate) => {
+          if (!isProjectFolderTabGroup(candidate) || candidate.projectId !== projectId) {
+            return candidate
+          }
+          return candidate.savedGroupId === savedGroup.id
+            ? candidate
+            : { ...candidate, savedGroupId: savedGroup.id }
         })
+        foldWorkspaceGroups(groupsWithSavedIdentity as TabGroup[])
 
         // This resolves after an async IPC round trip, so the closure's
         // record and native id can be stale by several native commits.
@@ -9958,8 +10307,8 @@ export function useContentViewRuntime(options: {
         // group (the cross-group membership corruption): re-resolve the
         // record by project at write time and bail unless it still owns the
         // same live native group.
-        const freshGroup = tabGroupsRef.current.find((candidate) =>
-          isProjectFolderTabGroup(candidate) && candidate.projectId === group.projectId)
+        const freshGroup = groupsWithSavedIdentity.find((candidate) =>
+          isProjectFolderTabGroup(candidate) && candidate.projectId === projectId)
         if (
           freshGroup &&
           nativeGroupId !== null &&
@@ -9968,28 +10317,56 @@ export function useContentViewRuntime(options: {
           group.savedGroupId !== savedGroup.id
         ) {
           try {
-            applyNativeTabTransactionAndSync({
+            const anchorTabId = freshGroup.tabIds[0]
+            const anchor = typeof anchorTabId === 'number'
+              ? manager.list().find((candidate) => candidate.id === anchorTabId)
+                ?? getWebContentsNamespace().fromId(anchorTabId)
+              : null
+            if (!anchor || anchor.isDestroyed || anchor.groupId !== nativeGroupId) return
+            const linkedGroup = { ...freshGroup, savedGroupId: savedGroup.id, nativeGroupId }
+            const cause = {
+              source: 'radius' as const,
               label: 'runtime.link-project-saved-tab-group',
-              operations: [{
-                type: 'updateTabGroup',
-                groupId: nativeGroupId,
-                properties: nativeTabGroupTitleProperties(
-                  { ...freshGroup, savedGroupId: savedGroup.id, nativeGroupId },
-                ),
-              }],
+            }
+            const result = getWebContentsNamespace().updateTabGroupMetadata(
+              nativeGroupId,
+              nativeTabGroupTitleProperties(linkedGroup, groupsWithSavedIdentity).metadata,
+              {
+                anchor,
+                cause,
+              },
+            )
+            acceptedNativeTabRevisionRef.current = Math.max(
+              acceptedNativeTabRevisionRef.current,
+              result.acceptedRevision,
+            )
+            acceptedNativeLayoutRevisionRef.current = Math.max(
+              acceptedNativeLayoutRevisionRef.current,
+              result.acceptedLayoutRevision,
+            )
+            const latest = workspaceModel.getLatest()
+            workspaceModel.foldNativeCommit({
+              revision: result.acceptedRevision,
+              layoutRevision: result.acceptedLayoutRevision,
+              ids: latest.orderedTabIds,
+              statesById: latest.statesById,
+              activeTabId: latest.activeTabId,
+              cause,
+            }, {
+              groups: groupsWithSavedIdentity as TabGroup[],
             })
           } catch (error) {
             console.warn('[browser-shell] failed to link native project group to saved group', error)
           }
         }
       }).catch((error) => {
-        if (savedProjectGroupSyncSignaturesRef.current.get(group.projectId) === signature) {
-          savedProjectGroupSyncSignaturesRef.current.delete(group.projectId)
+        if (savedProjectGroupSyncSignaturesRef.current.get(projectId) === signature) {
+          savedProjectGroupSyncSignaturesRef.current.delete(projectId)
         }
         console.warn('[browser-shell] failed to sync project saved tab group', error)
       })
     })
-  }, [applyNativeTabTransactionAndSync, foldWorkspaceGroups, tabGroups])
+  }, [foldWorkspaceGroups, manager, tabGroups, workspaceModel])
 
   // Stage-B write-through (spec §10): the workspace model owns group
   // creation; the command cursor adopts the returned generation.
@@ -10002,14 +10379,32 @@ export function useContentViewRuntime(options: {
     pinnedGroupIndex?: number
     projectId?: string
     workspaceKind?: TabGroup['workspaceKind']
+    operationId?: string
   }) => {
     const model = workspaceModelRef.current
     if (!model) return null
+    logProjectGroupOrderDebug(options?.operationId, 'runtime-command', 'create-group:start', {
+      groupsBefore: summarizeProjectGroupOrder(
+        tabGroupsRef.current,
+        browserDebugRef.current.tabs.map((tab) => tab.tabId),
+      ),
+      pinned: options?.pinned === true,
+      pinnedGroupIndex: options?.pinnedGroupIndex ?? null,
+      tabId,
+    })
     const committed = model.createGroup(tabId, options)
     if (!committed) return null
     tabGroupsRef.current = committed.groups as TabGroup[]
     foldWorkspaceGroups(committed.groups as TabGroup[])
     refreshTabPresentation()
+    logProjectGroupOrderDebug(options?.operationId, 'runtime-command', 'create-group:committed', {
+      groupId: committed.groupId,
+      groupsAfter: summarizeProjectGroupOrder(
+        committed.groups,
+        browserDebugRef.current.tabs.map((tab) => tab.tabId),
+      ),
+      tabId,
+    })
     return committed.groupId
   }, [foldWorkspaceGroups, refreshTabPresentation])
 
@@ -10407,11 +10802,14 @@ export function useContentViewRuntime(options: {
       } = {},
     ) => {
       const handles = manager.list()
-      const wc = handles.find((candidate) => candidate.id === tabId)
-      if (!wc) return
+      const sourceSlot = findSlotContainingTab(tabSlotsRef.current, tabId)
+      const targetTabIds = sourceSlot ? visibleTabIds(sourceSlot.root) : [tabId]
+      const targetTabIdSet = new Set(targetTabIds)
+      const targetHandles = handles.filter((candidate) => targetTabIdSet.has(candidate.id))
+      if (targetHandles.length !== targetTabIdSet.size) return
 
       const currentPinnedTabIds = latestPinnedTabIdSet()
-      const isPinned = currentPinnedTabIds.has(tabId)
+      const isPinned = targetTabIds.every((candidate) => currentPinnedTabIds.has(candidate))
       const shouldReorderPinned =
         isPinned &&
         pinned &&
@@ -10421,7 +10819,7 @@ export function useContentViewRuntime(options: {
         )
       const remainingPinnedTabIds = handles
         .map((handle) => handle.id)
-        .filter((candidate) => candidate !== tabId && currentPinnedTabIds.has(candidate))
+        .filter((candidate) => !targetTabIdSet.has(candidate) && currentPinnedTabIds.has(candidate))
       const targetPinnedIndex = Math.max(
         0,
         Math.min(
@@ -10435,7 +10833,7 @@ export function useContentViewRuntime(options: {
           .flatMap((group) => group.tabIds),
       )
       const remainingPinnedAreaTabCount = handles.filter((handle) =>
-        handle.id !== tabId &&
+        !targetTabIdSet.has(handle.id) &&
         (currentPinnedTabIds.has(handle.id) || pinnedGroupTabIds.has(handle.id)),
       ).length
       const targetNormalIndex = Math.max(
@@ -10456,25 +10854,31 @@ export function useContentViewRuntime(options: {
         if (!options.order) {
           return [
             ...remainingPinnedTabIds.slice(0, targetPinnedIndex),
-            tabId,
+            ...targetTabIds,
             ...remainingPinnedTabIds.slice(targetPinnedIndex),
           ]
         }
 
         const liveHandleIds = new Set(handles.map((handle) => handle.id))
+        const finalPinnedTabIds = new Set([...remainingPinnedTabIds, ...targetTabIds])
         const nextIds: number[] = []
         const seen = new Set<number>()
         for (const orderedTabId of options.order) {
-          if (seen.has(orderedTabId)) continue
-          if (!liveHandleIds.has(orderedTabId)) continue
-          if (orderedTabId !== tabId && !currentPinnedTabIds.has(orderedTabId)) continue
-          nextIds.push(orderedTabId)
-          seen.add(orderedTabId)
+          const orderedSlot = findSlotContainingTab(tabSlotsRef.current, orderedTabId)
+          const orderedSlotTabIds = orderedSlot ? visibleTabIds(orderedSlot.root) : [orderedTabId]
+          for (const orderedSlotTabId of orderedSlotTabIds) {
+            if (seen.has(orderedSlotTabId)) continue
+            if (!liveHandleIds.has(orderedSlotTabId)) continue
+            if (!finalPinnedTabIds.has(orderedSlotTabId)) continue
+            nextIds.push(orderedSlotTabId)
+            seen.add(orderedSlotTabId)
+          }
         }
-        if (!seen.has(tabId)) {
+        if (targetTabIds.some((targetTabId) => !seen.has(targetTabId))) {
           const fallbackIndex = Math.max(0, Math.min(nextIds.length, targetPinnedIndex))
-          nextIds.splice(fallbackIndex, 0, tabId)
-          seen.add(tabId)
+          const missingTargetTabIds = targetTabIds.filter((targetTabId) => !seen.has(targetTabId))
+          nextIds.splice(fallbackIndex, 0, ...missingTargetTabIds)
+          for (const targetTabId of missingTargetTabIds) seen.add(targetTabId)
         }
         for (const pinnedTabId of remainingPinnedTabIds) {
           if (seen.has(pinnedTabId)) continue
@@ -10499,6 +10903,7 @@ export function useContentViewRuntime(options: {
           pinnedOrderUnchanged,
           requestedPinnedTabIds,
           tabId,
+          targetTabIds,
         })
         return
       }
@@ -10509,6 +10914,7 @@ export function useContentViewRuntime(options: {
         pinned,
         remainingPinnedTabIds,
         tabId,
+        targetTabIds,
         targetNormalIndex,
         targetPinnedIndex,
       })
@@ -10520,7 +10926,7 @@ export function useContentViewRuntime(options: {
           label: 'runtime.set-tab-pinned',
           operations: [{
             type: 'setPinned',
-            tab: wc,
+            tabs: targetHandles,
             pinned,
             options: {
               placement: !options.preserveOrder && !nativePinnedOrder
@@ -10537,15 +10943,50 @@ export function useContentViewRuntime(options: {
         console.warn('[browser-shell] failed to sync native pinned tab state', error)
         return
       }
-      if (pinned) {
-        foldWorkspaceGroups((prev) => ungroupTabModel(prev, tabId))
+      const tracePinnedCommit = isSidebarDragDebugAlwaysEnabled()
+      if (tracePinnedCommit) {
+        logSidebarDragDebugAlways('runtime:set-tab-pinned:native-committed', {
+          acceptedLayoutRevision: result.acceptedLayoutRevision,
+          acceptedRevision: result.acceptedRevision,
+          activeTabId: result.snapshot.activeTabId,
+          nativeOrder: result.snapshot.ids,
+          nativePinnedOrder: result.snapshot.states
+            .filter((state) => state.pinned)
+            .map((state) => state.id),
+          pinned,
+          requestedPinnedTabIds,
+          snapshotLayoutRevision: result.snapshot.layoutRevision,
+          snapshotRevision: result.snapshot.revision,
+          tabId,
+          targetTabIds,
+        })
       }
-      manager.updateObservedState(wc, { pinned })
+      if (pinned) {
+        foldWorkspaceGroups((prev) => targetTabIds.reduce(
+          (next, targetTabId) => ungroupTabModel(next, targetTabId),
+          prev,
+        ))
+      }
+      for (const targetHandle of targetHandles) {
+        manager.updateObservedState(targetHandle, { pinned })
+      }
       const nextHandleOrder = manager.list().map((handle) => handle.id)
       foldWorkspaceSplits((prev) => {
         return orderTabSlotsByTabIds(prev, nextHandleOrder)
       })
       refreshTabPresentation({}, undefined, { nativeSnapshot: result.snapshot })
+      if (tracePinnedCommit) {
+        logSidebarDragDebugAlways('runtime:set-tab-pinned:renderer-projection-enqueued', {
+          managerOrder: nextHandleOrder,
+          pinned,
+          requestedPinnedTabIds,
+          snapshotPinnedOrder: result.snapshot.states
+            .filter((state) => state.pinned)
+            .map((state) => state.id),
+          tabId,
+          targetTabIds,
+        })
+      }
     },
     [manager, tabGroups, latestPinnedTabIdSet, foldWorkspaceSplits, refreshTabPresentation, applyNativeTabTransactionAndSync, foldWorkspaceGroups],
   )
@@ -11443,6 +11884,8 @@ export function useContentViewRuntime(options: {
     closeSplitCell,
     setSplitSizes,
     createGroupWithTab,
+    createTabInNewGroup,
+    createTabInExistingGroup,
     addTabToGroup,
     addTabToGroupRight,
     renameTabGroup,
@@ -11514,6 +11957,8 @@ export function useContentViewRuntime(options: {
     commitTabTearOut,
     copyCurrentUrl,
     createGroupWithTab,
+    createTabInExistingGroup,
+    createTabInNewGroup,
     createActiveTab,
     createTab,
     deleteTabGroup,

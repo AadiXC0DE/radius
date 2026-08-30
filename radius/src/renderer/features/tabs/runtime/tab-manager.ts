@@ -147,6 +147,8 @@ export interface TabManagerCloseActiveTabResult {
 
 export interface TabManagerCreateActiveTabResult {
   readonly tab: WebContentsHandle
+  readonly groupId?: number
+  readonly activeTabId?: number | null
   readonly acceptedRevision: number
   readonly acceptedLayoutRevision: number
   readonly snapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot
@@ -330,7 +332,7 @@ function scheduleManagerSnapshotEmit(callback: () => void): void {
 }
 
 type TabAttachOptions = {
-  initialObservedState?: WebContentsObservedState
+  initialObservedState?: Partial<WebContentsObservedState>
   seedFromNative?: boolean
   /**
    * Skip the external-store notification when the caller already owns the
@@ -351,6 +353,7 @@ type TabAttachOptions = {
   deferredLoadDelayMs?: number
   deferredLoadOnlyIfHighlighted?: boolean
   expectedRevision?: number
+  cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
 }
 
 type ContiguousTabBlockMove = {
@@ -1282,6 +1285,7 @@ export class TabManager {
     }
     const result = this.applyNativeTabTransaction({
       ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+      ...(options.cause ? { cause: options.cause } : {}),
       label: 'tab-manager.open',
       operations: [{ type: 'createTab', options: createOptions, ref: 'tab' }],
     })
@@ -2053,6 +2057,8 @@ export class TabManager {
     })
     return {
       tab: result.tab,
+      groupId: result.groupId,
+      activeTabId: result.activeTabId,
       acceptedRevision: result.acceptedRevision,
       acceptedLayoutRevision: result.acceptedLayoutRevision,
       snapshot: result.snapshot,

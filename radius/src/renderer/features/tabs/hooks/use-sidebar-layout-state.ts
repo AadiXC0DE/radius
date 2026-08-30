@@ -35,7 +35,7 @@ import {
   type TabSlotEntry,
 } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import { assertSidebarPendingDropProjectedSlotsInvariant } from '@renderer/features/tabs/lib/sidebar-drag-projection'
-import { filterStandalonePinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
+import { filterPinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
 import {
   isProjectFolderTabGroup,
   type TabGroup,
@@ -152,7 +152,7 @@ export function useSidebarLayoutState({
   const pinnedTabSlotEntries = useMemo(
     () => benchmarkTime(
       'tabsSidebar.projection.pinnedTabSlotEntries',
-      () => filterStandalonePinnedTabSlotEntries(tabSlotEntries, pinnedGroupTabIds),
+      () => filterPinnedTabSlotEntries(tabSlotEntries, pinnedGroupTabIds),
       {
         pinnedGroupTabCount: pinnedGroupTabIds.size,
         tabSlotEntryCount: tabSlotEntries.length,

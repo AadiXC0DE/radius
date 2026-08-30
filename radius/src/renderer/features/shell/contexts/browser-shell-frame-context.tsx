@@ -1,6 +1,9 @@
 import * as React from 'react'
 
-import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type {
+  BrowserTab,
+  SplitCellFocusOptions,
+} from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 
@@ -52,7 +55,7 @@ export interface BrowserShellFrameContextValue {
     element: ContentViewElement | null,
   ) => void
   /** Focus a cell (sets active cell + tab in tab routing). */
-  focusCell: (cellId: string) => void
+  focusCell: (cellId: string, options?: SplitCellFocusOptions) => void
   /** Close the cell's tab; collapses the split if last sibling. */
   closeCell: (cellId: string) => void
 
