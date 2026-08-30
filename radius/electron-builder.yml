@@ -46,6 +46,10 @@ files:
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
 extraResources:
+  - from: resources/licenses
+    to: licenses
+    filter:
+      - '**/*'
   - from: resources/radius-cli
     to: cli
     filter:
@@ -93,6 +97,7 @@ extraResources:
     to: native
     filter:
       - '*/build/Release/*.node'
+      - '*/build/Release/*.dylib'
   - from: ../memories
     to: memories
     filter:

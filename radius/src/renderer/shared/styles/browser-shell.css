@@ -64,6 +64,14 @@
   --tabs-sidebar-toggle-duration: 180ms;
   --tabs-sidebar-traffic-light-inset: 72px;
   --tabs-sidebar-profile-control-margin-left: 6px;
+  --tabs-sidebar-row-left-inset: 8px;
+  --tabs-sidebar-row-right-inset: 2px;
+  --tabs-sidebar-group-header-right-inset: 8px;
+  --tabs-sidebar-group-tab-right-inset: 6px;
+  --tabs-sidebar-pinned-tile-height: 40px;
+  --tabs-sidebar-pinned-tile-min-width: 50px;
+  --tabs-sidebar-pinned-grid-gap: 6px;
+  --tabs-sidebar-pinned-radius: 11px;
 
   /* Typography weights */
   --window-titlebar-font-weight: 500;
@@ -3602,10 +3610,6 @@ html, body, #app {
   );
   --tabs-sidebar-pinned-tile-background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(255, 255, 255, 0.42));
-  --tabs-sidebar-row-left-inset: 8px;
-  --tabs-sidebar-row-right-inset: 2px;
-  --tabs-sidebar-group-header-right-inset: 8px;
-  --tabs-sidebar-group-tab-right-inset: 6px;
   background: var(--tabs-sidebar-surface-background);
   color: var(--theme-fg-primary);
   user-select: none;
@@ -4235,18 +4239,17 @@ html, body, #app {
 
 .tabs-sidebar__pinned-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(50px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(var(--tabs-sidebar-pinned-tile-min-width), 1fr));
+  gap: var(--tabs-sidebar-pinned-grid-gap);
 }
 
 .tabs-sidebar__pinned-tab {
-  --tabs-sidebar-pinned-radius: 11px;
   --tabs-sidebar-pinned-active-border-width: 3px;
   display: flex;
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 40px;
+  height: var(--tabs-sidebar-pinned-tile-height);
   align-items: center;
   justify-content: center;
   border: 1px solid color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 18%, rgba(15, 23, 42, 0.11));

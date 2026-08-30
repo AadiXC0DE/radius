@@ -1,8 +1,6 @@
 import { loadNativeModule } from '@main/lib/native/load-native-module'
-import type {
-  NativeBrowserShellIntent,
-  NativeBrowserShellState,
-} from '@shared/native-shell/contracts'
+import type { NativeBrowserShellIntent, NativeBrowserShellState } from '@shared/native-shell/contracts'
+import { parseNativeBrowserShellIntent } from '@shared/native-shell/intents'
 
 interface NativeBrowserShellModule {
   showNativeBrowserShell: (
@@ -36,42 +34,6 @@ function load(): NativeBrowserShellModule | null {
   )
 }
 
-function parseIntent(raw: string): NativeBrowserShellIntent | null {
-  try {
-    const value = JSON.parse(raw) as Partial<NativeBrowserShellIntent>
-    const shellId = typeof value.shellId === 'string' ? value.shellId.slice(0, 256) : ''
-    if (!shellId) return null
-    if (
-      value.action === 'activate-tab' ||
-      value.action === 'close-tab'
-    ) {
-      const tabId = Number(value.tabId)
-      return Number.isInteger(tabId) && tabId > 0
-        ? { shellId, action: value.action, tabId }
-        : null
-    }
-    if (
-      value.action === 'new-tab' ||
-      value.action === 'go-back' ||
-      value.action === 'go-forward' ||
-      value.action === 'reload' ||
-      value.action === 'stop'
-    ) {
-      return { shellId, action: value.action }
-    }
-    if (value.action === 'navigate') {
-      return {
-        shellId,
-        action: 'navigate',
-        value: typeof value.value === 'string' ? value.value.slice(0, 16_384) : '',
-      }
-    }
-  } catch {
-    // Malformed native callbacks are ignored at the bridge boundary.
-  }
-  return null
-}
-
 export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
   const moduleRef = load()
   return {
@@ -83,7 +45,7 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
         sourceWindowHandle,
         JSON.stringify(state),
         (intentJson) => {
-          const intent = parseIntent(intentJson)
+          const intent = parseNativeBrowserShellIntent(intentJson)
           if (intent) onIntent(intent)
         },
       )

@@ -949,7 +949,11 @@ function AppShell() {
       initialUrl={standaloneInitialUrl}
     >
       {useNativeBrowserShell ? (
-        <NativeBrowserShell onUnavailable={handleNativeShellUnavailable} />
+        <NativeBrowserShell
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={handleToggleSidebar}
+          onUnavailable={handleNativeShellUnavailable}
+        />
       ) : (
         <>
           <ActivePageTintFrameSync enabled={!isStandaloneWindow && !isSidebar && !privateBrowsing} />
