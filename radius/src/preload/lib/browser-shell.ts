@@ -265,6 +265,15 @@ import {
   type SidebarOverlayShowRequest,
 } from '@shared/sidebar-overlay/contracts'
 import {
+  NATIVE_BROWSER_SHELL_HIDE_CHANNEL,
+  NATIVE_BROWSER_SHELL_FOCUS_ADDRESS_CHANNEL,
+  NATIVE_BROWSER_SHELL_INTENT_EVENT,
+  NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
+  NATIVE_BROWSER_SHELL_UPDATE_CHANNEL,
+  type NativeBrowserShellIntent,
+  type NativeBrowserShellState,
+} from '@shared/native-shell/contracts'
+import {
   OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL,
   OMNIBAR_OVERLAY_HIDE_CHANNEL,
   OMNIBAR_OVERLAY_INPUT_EVENT,
@@ -2544,6 +2553,27 @@ export const browserShell = {
     ipcRenderer.on(SIDEBAR_OVERLAY_INTENT_EVENT, handler)
     return () => {
       ipcRenderer.removeListener(SIDEBAR_OVERLAY_INTENT_EVENT, handler)
+    }
+  },
+  showNativeBrowserShell: (state: NativeBrowserShellState) => {
+    return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_SHOW_CHANNEL, state) as Promise<boolean>
+  },
+  updateNativeBrowserShell: (state: NativeBrowserShellState) => {
+    return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_UPDATE_CHANNEL, state) as Promise<boolean>
+  },
+  hideNativeBrowserShell: (shellId: string) => {
+    return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_HIDE_CHANNEL, shellId) as Promise<boolean>
+  },
+  focusNativeBrowserShellAddress: (shellId: string) => {
+    return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_FOCUS_ADDRESS_CHANNEL, shellId) as Promise<boolean>
+  },
+  onNativeBrowserShellIntent: (callback: (intent: NativeBrowserShellIntent) => void) => {
+    const handler = (_event: IpcRendererEvent, intent: NativeBrowserShellIntent) => {
+      callback(intent)
+    }
+    ipcRenderer.on(NATIVE_BROWSER_SHELL_INTENT_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(NATIVE_BROWSER_SHELL_INTENT_EVENT, handler)
     }
   },
   showOmnibarOverlay: (request: OmnibarOverlayShowRequest) => {

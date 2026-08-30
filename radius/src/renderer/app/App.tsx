@@ -10,6 +10,7 @@ import { ChatPanelProvider, useChatPanelSurfaceState } from '@renderer/features/
 import { ChatConversationsProvider } from '@renderer/features/chat/context/chat-conversations-context'
 import { BrowserShellChatHostProvider } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { ChatSidePanel } from '@renderer/features/chat/components/chat-side-panel'
+import { NativeBrowserShell } from '@renderer/features/native-shell/native-browser-shell'
 import { TwoPaneLayout } from '@renderer/features/shell/components/two-pane-layout'
 import { TabsBar } from '@renderer/features/tabs/components/tabs-bar'
 import { TabsSidebar } from '@renderer/features/tabs/components/tabs-sidebar'
@@ -47,6 +48,7 @@ import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 import { AuthGate } from './AuthGate'
 
 const SIDEBAR_OVERLAY_PROMPT_ID = 'sidebar-overlay:hover'
+const NATIVE_BROWSER_SHELL_ENABLED = import.meta.env.VITE_RADIUS_NATIVE_SHELL === '1'
 
 function generateSidebarOverlayTabSearchPromptId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -854,11 +856,14 @@ function AppShell() {
   const focusModeTabsOverlayEnabled = useFocusModeTabsOverlayGate()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [windowFullscreen, setWindowFullscreen] = useState(false)
+  const [nativeShellUnavailable, setNativeShellUnavailable] = useState(false)
   const chatPanel = useChatPanelSurfaceState()
   const chatPanelOpen = chatPanel.mode !== 'closed'
   const isPwaWindow = windowContext.mode === 'pwa'
   const isPagePopupWindow = windowContext.mode === 'page-popup'
   const isStandaloneWindow = isPwaWindow || isPagePopupWindow
+  const useNativeBrowserShell =
+    NATIVE_BROWSER_SHELL_ENABLED && !isStandaloneWindow && !nativeShellUnavailable
   const macOSTitlebarSpacing = usesExpandedMacOSTitlebarSpacing(
     window.browserShell.platform.macOSMajorVersion,
   )
@@ -874,6 +879,9 @@ function AppShell() {
   }, [])
   const handleEnterFocusMode = useCallback(() => {
     setSidebarCollapsed(true)
+  }, [])
+  const handleNativeShellUnavailable = useCallback(() => {
+    setNativeShellUnavailable(true)
   }, [])
 
   useEffect(() => {
@@ -897,9 +905,12 @@ function AppShell() {
 
   useEffect(() => {
     void window.browserShell.setTrafficLightsVisible(
-      !(isPwaWindow || (!isStandaloneWindow && isSidebar && sidebarCollapsed)),
+      !(
+        isPwaWindow ||
+        (!useNativeBrowserShell && !isStandaloneWindow && isSidebar && sidebarCollapsed)
+      ),
     )
-  }, [isPwaWindow, isSidebar, isStandaloneWindow, sidebarCollapsed])
+  }, [isPwaWindow, isSidebar, isStandaloneWindow, sidebarCollapsed, useNativeBrowserShell])
 
   useEffect(() => {
     let disposed = false
@@ -937,81 +948,87 @@ function AppShell() {
       closeWindowOnLastTab={isPagePopupWindow}
       initialUrl={standaloneInitialUrl}
     >
-      <ActivePageTintFrameSync enabled={!isStandaloneWindow && !isSidebar && !privateBrowsing} />
-      <div
-        className="window-frame"
-        data-app-mode={windowContext.mode}
-        data-macos-titlebar-spacing={macOSTitlebarSpacing}
-        data-private-browsing={privateBrowsing ? 'true' : 'false'}
-        data-tab-layout={isStandaloneWindow ? 'top' : tabLayout}
-        data-window-fullscreen={windowFullscreen ? 'true' : 'false'}
-        data-sidebar-collapsed={
-          !isStandaloneWindow && isSidebar && sidebarCollapsed ? 'true' : 'false'
-        }
-        style={frameStyle}
-      >
-        <SidebarOverlayEntryPoints
-          enabled={
-            focusModeTabsOverlayEnabled && !isStandaloneWindow && isSidebar && sidebarCollapsed
-          }
-        />
-        {isPagePopupWindow ? null : isPwaWindow ? (
-          <div className="window-titlebar window-titlebar--pwa" />
-        ) : isSidebar ? (
-          // Sidebar layout: tabs are pinned to the left, the content
-          // pane reclaims the full vertical strip on the right (its
-          // own `BrowserTopBar` still drives URL / nav controls).
-          <BrowserBenchmarkProfiler id="TabsSidebar">
-            <TabsSidebar
-              collapsed={sidebarCollapsed}
-              onEnterFocusMode={handleEnterFocusMode}
+      {useNativeBrowserShell ? (
+        <NativeBrowserShell onUnavailable={handleNativeShellUnavailable} />
+      ) : (
+        <>
+          <ActivePageTintFrameSync enabled={!isStandaloneWindow && !isSidebar && !privateBrowsing} />
+          <div
+            className="window-frame"
+            data-app-mode={windowContext.mode}
+            data-macos-titlebar-spacing={macOSTitlebarSpacing}
+            data-private-browsing={privateBrowsing ? 'true' : 'false'}
+            data-tab-layout={isStandaloneWindow ? 'top' : tabLayout}
+            data-window-fullscreen={windowFullscreen ? 'true' : 'false'}
+            data-sidebar-collapsed={
+              !isStandaloneWindow && isSidebar && sidebarCollapsed ? 'true' : 'false'
+            }
+            style={frameStyle}
+          >
+            <SidebarOverlayEntryPoints
+              enabled={
+                focusModeTabsOverlayEnabled && !isStandaloneWindow && isSidebar && sidebarCollapsed
+              }
             />
-          </BrowserBenchmarkProfiler>
-        ) : (
-          // Top-of-window layout: tabs ride in the macOS titlebar.
-          <div className="window-titlebar">
-            <BrowserBenchmarkProfiler id="TabsBar">
-              <TabsBar />
-            </BrowserBenchmarkProfiler>
-          </div>
-        )}
-        <div
-          className={
-            !isStandaloneWindow && isSidebar
-              ? 'window-content window-content--sidebar'
-              : 'window-content'
-          }
-        >
-          <TwoPaneLayout
-            open={!isStandaloneWindow && chatPanelOpen}
-            openStateKey={chatPanel.activeBrowserViewId}
-            mode={chatPanel.mode}
-            onOpenChange={(open) => {
-              if (open) return
-              chatPanel.close()
-            }}
-            leftContent={
-              <BrowserBenchmarkProfiler id="BrowserFrame">
-                <BrowserFrame
-                  chromeVisible={!isPwaWindow}
-                  chromeVariant={isPagePopupWindow ? 'page-popup' : 'browser'}
-                  closeWindowOnLastTab={isPagePopupWindow}
-                  showSidebarToggle={!isStandaloneWindow && isSidebar}
-                  sidebarCollapsed={sidebarCollapsed}
-                  onToggleSidebar={handleToggleSidebar}
+            {isPagePopupWindow ? null : isPwaWindow ? (
+              <div className="window-titlebar window-titlebar--pwa" />
+            ) : isSidebar ? (
+              // Sidebar layout: tabs are pinned to the left, the content
+              // pane reclaims the full vertical strip on the right (its
+              // own `BrowserTopBar` still drives URL / nav controls).
+              <BrowserBenchmarkProfiler id="TabsSidebar">
+                <TabsSidebar
+                  collapsed={sidebarCollapsed}
+                  onEnterFocusMode={handleEnterFocusMode}
                 />
               </BrowserBenchmarkProfiler>
-            }
-            rightContent={
-              isPwaWindow || isPagePopupWindow ? undefined : (
-                <BrowserBenchmarkProfiler id="ChatSidePanel">
-                  <ChatSidePanel />
+            ) : (
+              // Top-of-window layout: tabs ride in the macOS titlebar.
+              <div className="window-titlebar">
+                <BrowserBenchmarkProfiler id="TabsBar">
+                  <TabsBar />
                 </BrowserBenchmarkProfiler>
-              )
-            }
-          />
-        </div>
-      </div>
+              </div>
+            )}
+            <div
+              className={
+                !isStandaloneWindow && isSidebar
+                  ? 'window-content window-content--sidebar'
+                  : 'window-content'
+              }
+            >
+              <TwoPaneLayout
+                open={!isStandaloneWindow && chatPanelOpen}
+                openStateKey={chatPanel.activeBrowserViewId}
+                mode={chatPanel.mode}
+                onOpenChange={(open) => {
+                  if (open) return
+                  chatPanel.close()
+                }}
+                leftContent={
+                  <BrowserBenchmarkProfiler id="BrowserFrame">
+                    <BrowserFrame
+                      chromeVisible={!isPwaWindow}
+                      chromeVariant={isPagePopupWindow ? 'page-popup' : 'browser'}
+                      closeWindowOnLastTab={isPagePopupWindow}
+                      showSidebarToggle={!isStandaloneWindow && isSidebar}
+                      sidebarCollapsed={sidebarCollapsed}
+                      onToggleSidebar={handleToggleSidebar}
+                    />
+                  </BrowserBenchmarkProfiler>
+                }
+                rightContent={
+                  isPwaWindow || isPagePopupWindow ? undefined : (
+                    <BrowserBenchmarkProfiler id="ChatSidePanel">
+                      <ChatSidePanel />
+                    </BrowserBenchmarkProfiler>
+                  )
+                }
+              />
+            </div>
+          </div>
+        </>
+      )}
     </TabsContextProvider>
   )
 }

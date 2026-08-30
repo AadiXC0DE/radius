@@ -1002,6 +1002,7 @@ import { registerSecurityInterstitialHandlers } from '@main/features/security/se
 import { installTextContextMenu } from '@main/lib/text-context-menu'
 import { registerSiteMenuHandlers } from '@main/features/site-menu/site-menu'
 import { registerSidebarOverlayHandlers } from '@main/features/sidebar/sidebar-overlay'
+import { registerNativeBrowserShellHandlers } from '@main/features/native-shell/native-browser-shell'
 import { registerSplitWithTabHandlers } from '@main/features/tabs/split-with-tab'
 import { registerTabHoverCardHandlers } from '@main/features/tabs/tab-hover-card'
 import { registerTabContextMenuHandlers } from '@main/features/tabs/tab-context-menu'
@@ -6031,6 +6032,7 @@ app.whenReady().then(async () => {
   registerNavigationHistoryMenuHandlers()
   registerSiteMenuHandlers()
   registerSidebarOverlayHandlers()
+  registerNativeBrowserShellHandlers()
   registerBookmarkHandlers()
   const chatDatabase = openAgentChatDatabase()
   const chatConversationIndex = new SqliteChatConversationIndexStore(chatDatabase)

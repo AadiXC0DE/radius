@@ -174,6 +174,10 @@ import type {
   SidebarOverlayShowRequest,
 } from '@shared/sidebar-overlay/contracts'
 import type {
+  NativeBrowserShellIntent,
+  NativeBrowserShellState,
+} from '@shared/native-shell/contracts'
+import type {
   OmnibarOverlayHideRequest,
   OmnibarOverlayInputEvent,
   OmnibarOverlayShowRequest,
@@ -1527,6 +1531,7 @@ declare global {
   }
 
   interface ElectronWebContentsNamespace {
+    createViewport(): ElectronWebContentsViewport
     create(options: {
       url?: string
       partition?: string
@@ -1828,6 +1833,35 @@ declare global {
       groupId: number,
       anchor?: BrowserShellElectronWebContentsRef,
     ): boolean
+  }
+
+  interface ElectronWebContentsViewport {
+    readonly boundWebContentsId: number | null
+    bind(webContents: BrowserShellElectronWebContentsRef): Promise<{
+      success: boolean
+      error: string
+      previousWebContentsId: number
+      frameSinkIdValid: boolean
+      localSurfaceIdValid: boolean
+      retainedFramePreviewAvailable: boolean
+      retainedFramePreviewShown: boolean
+      nativeBindMs: number
+      nativeAttachViewMs: number
+      bindRoundTripMs: number
+    }>
+    unbind(): void
+    setBounds(bounds: { x: number; y: number; width: number; height: number }): void
+    setCornerRadii(radii?: {
+      topLeft?: number
+      topRight?: number
+      bottomRight?: number
+      bottomLeft?: number
+    }): void
+    setVisible(visible: boolean): void
+    setEventCallback(callback: ((event: { type: string; [key: string]: unknown }) => void) | null): void
+    focus(): void
+    blur(): void
+    destroy(): void
   }
 
   interface ContentViewElement extends HTMLElement {
@@ -2316,6 +2350,13 @@ declare global {
       hideSidebarOverlay: (promptId: string) => Promise<boolean>
       onSidebarOverlayIntent: (
         callback: (event: SidebarOverlayIntentEvent) => void,
+      ) => () => void
+      showNativeBrowserShell: (state: NativeBrowserShellState) => Promise<boolean>
+      updateNativeBrowserShell: (state: NativeBrowserShellState) => Promise<boolean>
+      hideNativeBrowserShell: (shellId: string) => Promise<boolean>
+      focusNativeBrowserShellAddress: (shellId: string) => Promise<boolean>
+      onNativeBrowserShellIntent: (
+        callback: (intent: NativeBrowserShellIntent) => void,
       ) => () => void
       showOmnibarOverlay: (
         request: OmnibarOverlayShowRequest,
