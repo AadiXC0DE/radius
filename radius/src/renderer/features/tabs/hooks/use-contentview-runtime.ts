@@ -241,6 +241,7 @@ import type {
 } from '@shared/tabs/recently-closed'
 import {
   captureSidebarVisualDebugState,
+  isSidebarDragDebugAlwaysEnabled,
   isSidebarDragDebugEnabled,
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
@@ -1561,6 +1562,10 @@ export type BrowserTabSelectionOptions = {
   focus?: ActiveGuestFocusMode
   forceFocus?: boolean
   focusedCellId?: string | null
+}
+
+export type SplitCellFocusOptions = {
+  origin?: 'host-intent' | 'native-guest-focus'
 }
 
 export type MoveTabToSidebarSlotOptions = {
@@ -9716,7 +9721,7 @@ export function useContentViewRuntime(options: {
   )
 
   const focusSplitCell = React.useCallback(
-    async (cellId: string) => {
+    async (cellId: string, options: SplitCellFocusOptions = {}) => {
       const focusStartedAtMs = window.performance.now()
       const handles = manager.list()
       const currentLayout = tabSlotsRef.current
@@ -9737,18 +9742,41 @@ export function useContentViewRuntime(options: {
         })
         return
       }
-      // Focus the bound native guest before React/native tab-state churn so
-      // the pointer sequence that activated this split cell still reaches it.
-      const focusedContentView = activeContentViewRegistry.getCell(cellId)
       const targetHandle = handles.find((handle) => handle.id === targetTabId) as BrowserWebContentsHandle | undefined
-      const focusedGuest = focusTerminalContentView(
-        asTerminalFocusTarget(focusedContentView ?? targetHandle),
-        targetHandle?.url ?? null,
-        { expectedWebContentsId: targetTabId },
-      ) || focusContentViewGuest(focusedContentView)
+      const alreadyFocused =
+        currentLayout.focusedCellId === cellId &&
+        activeTabIdRef.current === targetTabId
+      if (alreadyFocused) {
+        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
+          activeTabId: activeTabIdRef.current,
+          cellId,
+          focusOrigin: options.origin ?? 'host-intent',
+          tabCount: handles.length,
+        })
+        return
+      }
+
+      const shouldFocusGuest = options.origin !== 'native-guest-focus'
+      const focusedContentView = activeContentViewRegistry.getCell(cellId)
+      // Host pointer/focus intent must transfer native input ownership before
+      // React/native tab-state churn so the initiating event reaches the guest.
+      // A native guest-focus notification is already proof of that ownership;
+      // calling focusGuest() in response would create a feedback loop.
+      const focusedGuest = shouldFocusGuest && (
+        focusTerminalContentView(
+          asTerminalFocusTarget(focusedContentView ?? targetHandle),
+          targetHandle?.url ?? null,
+          { expectedWebContentsId: targetTabId },
+        ) || focusContentViewGuest(focusedContentView)
+      )
       const focusMode = resolveActiveGuestFocusMode(undefined, targetHandle?.url)
       let postedComposerFocus = false
-      if (focusMode === 'chat-composer' && targetHandle && !targetHandle.isDestroyed) {
+      if (
+        shouldFocusGuest &&
+        focusMode === 'chat-composer' &&
+        targetHandle &&
+        !targetHandle.isDestroyed
+      ) {
         fanOutInternalPageMessage(
           targetHandle as NewtabHostWebContents,
           'newtab:focus-input',
@@ -9760,24 +9788,12 @@ export function useContentViewRuntime(options: {
         cellId,
         focusMode,
         focusedGuest,
+        focusOrigin: options.origin ?? 'host-intent',
         hasContentView: Boolean(focusedContentView),
         postedComposerFocus,
         tabCount: handles.length,
         tabId: targetTabId,
       })
-      if (
-        currentLayout.focusedCellId === cellId &&
-        activeTabIdRef.current === targetTabId
-      ) {
-        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
-          activeTabId: activeTabIdRef.current,
-          cellId,
-          focusedGuest,
-          postedComposerFocus,
-          tabCount: handles.length,
-        })
-        return
-      }
       if (!targetHandle) {
         recordBenchmarkDuration('focusSplitCell.missingTargetHandle', focusStartedAtMs, {
           cellId,
@@ -10786,11 +10802,14 @@ export function useContentViewRuntime(options: {
       } = {},
     ) => {
       const handles = manager.list()
-      const wc = handles.find((candidate) => candidate.id === tabId)
-      if (!wc) return
+      const sourceSlot = findSlotContainingTab(tabSlotsRef.current, tabId)
+      const targetTabIds = sourceSlot ? visibleTabIds(sourceSlot.root) : [tabId]
+      const targetTabIdSet = new Set(targetTabIds)
+      const targetHandles = handles.filter((candidate) => targetTabIdSet.has(candidate.id))
+      if (targetHandles.length !== targetTabIdSet.size) return
 
       const currentPinnedTabIds = latestPinnedTabIdSet()
-      const isPinned = currentPinnedTabIds.has(tabId)
+      const isPinned = targetTabIds.every((candidate) => currentPinnedTabIds.has(candidate))
       const shouldReorderPinned =
         isPinned &&
         pinned &&
@@ -10800,7 +10819,7 @@ export function useContentViewRuntime(options: {
         )
       const remainingPinnedTabIds = handles
         .map((handle) => handle.id)
-        .filter((candidate) => candidate !== tabId && currentPinnedTabIds.has(candidate))
+        .filter((candidate) => !targetTabIdSet.has(candidate) && currentPinnedTabIds.has(candidate))
       const targetPinnedIndex = Math.max(
         0,
         Math.min(
@@ -10814,7 +10833,7 @@ export function useContentViewRuntime(options: {
           .flatMap((group) => group.tabIds),
       )
       const remainingPinnedAreaTabCount = handles.filter((handle) =>
-        handle.id !== tabId &&
+        !targetTabIdSet.has(handle.id) &&
         (currentPinnedTabIds.has(handle.id) || pinnedGroupTabIds.has(handle.id)),
       ).length
       const targetNormalIndex = Math.max(
@@ -10835,25 +10854,31 @@ export function useContentViewRuntime(options: {
         if (!options.order) {
           return [
             ...remainingPinnedTabIds.slice(0, targetPinnedIndex),
-            tabId,
+            ...targetTabIds,
             ...remainingPinnedTabIds.slice(targetPinnedIndex),
           ]
         }
 
         const liveHandleIds = new Set(handles.map((handle) => handle.id))
+        const finalPinnedTabIds = new Set([...remainingPinnedTabIds, ...targetTabIds])
         const nextIds: number[] = []
         const seen = new Set<number>()
         for (const orderedTabId of options.order) {
-          if (seen.has(orderedTabId)) continue
-          if (!liveHandleIds.has(orderedTabId)) continue
-          if (orderedTabId !== tabId && !currentPinnedTabIds.has(orderedTabId)) continue
-          nextIds.push(orderedTabId)
-          seen.add(orderedTabId)
+          const orderedSlot = findSlotContainingTab(tabSlotsRef.current, orderedTabId)
+          const orderedSlotTabIds = orderedSlot ? visibleTabIds(orderedSlot.root) : [orderedTabId]
+          for (const orderedSlotTabId of orderedSlotTabIds) {
+            if (seen.has(orderedSlotTabId)) continue
+            if (!liveHandleIds.has(orderedSlotTabId)) continue
+            if (!finalPinnedTabIds.has(orderedSlotTabId)) continue
+            nextIds.push(orderedSlotTabId)
+            seen.add(orderedSlotTabId)
+          }
         }
-        if (!seen.has(tabId)) {
+        if (targetTabIds.some((targetTabId) => !seen.has(targetTabId))) {
           const fallbackIndex = Math.max(0, Math.min(nextIds.length, targetPinnedIndex))
-          nextIds.splice(fallbackIndex, 0, tabId)
-          seen.add(tabId)
+          const missingTargetTabIds = targetTabIds.filter((targetTabId) => !seen.has(targetTabId))
+          nextIds.splice(fallbackIndex, 0, ...missingTargetTabIds)
+          for (const targetTabId of missingTargetTabIds) seen.add(targetTabId)
         }
         for (const pinnedTabId of remainingPinnedTabIds) {
           if (seen.has(pinnedTabId)) continue
@@ -10878,6 +10903,7 @@ export function useContentViewRuntime(options: {
           pinnedOrderUnchanged,
           requestedPinnedTabIds,
           tabId,
+          targetTabIds,
         })
         return
       }
@@ -10888,6 +10914,7 @@ export function useContentViewRuntime(options: {
         pinned,
         remainingPinnedTabIds,
         tabId,
+        targetTabIds,
         targetNormalIndex,
         targetPinnedIndex,
       })
@@ -10899,7 +10926,7 @@ export function useContentViewRuntime(options: {
           label: 'runtime.set-tab-pinned',
           operations: [{
             type: 'setPinned',
-            tab: wc,
+            tabs: targetHandles,
             pinned,
             options: {
               placement: !options.preserveOrder && !nativePinnedOrder
@@ -10916,15 +10943,50 @@ export function useContentViewRuntime(options: {
         console.warn('[browser-shell] failed to sync native pinned tab state', error)
         return
       }
-      if (pinned) {
-        foldWorkspaceGroups((prev) => ungroupTabModel(prev, tabId))
+      const tracePinnedCommit = isSidebarDragDebugAlwaysEnabled()
+      if (tracePinnedCommit) {
+        logSidebarDragDebugAlways('runtime:set-tab-pinned:native-committed', {
+          acceptedLayoutRevision: result.acceptedLayoutRevision,
+          acceptedRevision: result.acceptedRevision,
+          activeTabId: result.snapshot.activeTabId,
+          nativeOrder: result.snapshot.ids,
+          nativePinnedOrder: result.snapshot.states
+            .filter((state) => state.pinned)
+            .map((state) => state.id),
+          pinned,
+          requestedPinnedTabIds,
+          snapshotLayoutRevision: result.snapshot.layoutRevision,
+          snapshotRevision: result.snapshot.revision,
+          tabId,
+          targetTabIds,
+        })
       }
-      manager.updateObservedState(wc, { pinned })
+      if (pinned) {
+        foldWorkspaceGroups((prev) => targetTabIds.reduce(
+          (next, targetTabId) => ungroupTabModel(next, targetTabId),
+          prev,
+        ))
+      }
+      for (const targetHandle of targetHandles) {
+        manager.updateObservedState(targetHandle, { pinned })
+      }
       const nextHandleOrder = manager.list().map((handle) => handle.id)
       foldWorkspaceSplits((prev) => {
         return orderTabSlotsByTabIds(prev, nextHandleOrder)
       })
       refreshTabPresentation({}, undefined, { nativeSnapshot: result.snapshot })
+      if (tracePinnedCommit) {
+        logSidebarDragDebugAlways('runtime:set-tab-pinned:renderer-projection-enqueued', {
+          managerOrder: nextHandleOrder,
+          pinned,
+          requestedPinnedTabIds,
+          snapshotPinnedOrder: result.snapshot.states
+            .filter((state) => state.pinned)
+            .map((state) => state.id),
+          tabId,
+          targetTabIds,
+        })
+      }
     },
     [manager, tabGroups, latestPinnedTabIdSet, foldWorkspaceSplits, refreshTabPresentation, applyNativeTabTransactionAndSync, foldWorkspaceGroups],
   )

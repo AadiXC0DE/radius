@@ -247,8 +247,8 @@ export function useBrowserShellFrameSession({
   }, [htmlFullscreenWebContentsId])
 
   const focusCell = React.useCallback(
-    (cellId: string) => {
-      void focusSplitCell(cellId)
+    (cellId: string, options?: Parameters<typeof focusSplitCell>[1]) => {
+      void focusSplitCell(cellId, options)
     },
     [focusSplitCell],
   )

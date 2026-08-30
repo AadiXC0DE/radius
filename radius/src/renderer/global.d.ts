@@ -1387,12 +1387,14 @@ declare global {
          */
         groupIntent?: BrowserShellElectronWebContentsPlacementGroupIntent
       }
-    | {
+    | ({
         type: 'setPinned'
-        tab: BrowserShellElectronWebContentsTabTransactionRef
         pinned: boolean
         options?: BrowserShellElectronWebContentsSetTabPinnedOptions
-      }
+      } & (
+        | { tab: BrowserShellElectronWebContentsTabTransactionRef; tabs?: never }
+        | { tabs: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionRef>; tab?: never }
+      ))
     | {
         type: 'activateTab'
         tab: BrowserShellElectronWebContentsTabTransactionRef
