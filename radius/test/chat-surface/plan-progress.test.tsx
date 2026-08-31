@@ -468,6 +468,7 @@ test('renders the compact progress pill and complete hover list', () => {
   const html = renderToStaticMarkup(<PlanProgressPill plan={plan} />)
 
   assert.match(html, /data-chat-plan-progress="true"/)
+  assert.match(html, /group\/plan-progress pointer-events-auto/)
   assert.match(html, /Step 2 \/ 3/)
   assert.match(html, /Plan progress: step 2 of 3/)
   assert.match(html, /role="tooltip"/)

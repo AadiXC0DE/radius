@@ -829,7 +829,7 @@ export function ChatInput({ value, onChange, activityContent, placeholder = 'Pla
       {contextUsageFeature ? (<ContextUsageIndicatorMini contextState={contextUsageFeature.contextState} className="shrink-0"/>) : null}
     </>);
     return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
-      {hasAboveComposerContent ? (<div data-chat-above-composer-stack="" className="pointer-events-auto relative z-40 -mx-2">
+      {hasAboveComposerContent ? (<div data-chat-above-composer-stack="" className="pointer-events-none relative z-40 -mx-2">
           <div className="flex flex-col">
             {activityContent ? (<div data-chat-composer-activity="">
                 {activityContent}
@@ -845,8 +845,8 @@ export function ChatInput({ value, onChange, activityContent, placeholder = 'Pla
           </div>
         </div>) : null}
 
-      {showPlanPrompt && !hasAboveComposerContent ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 mb-2 flex justify-center px-2">
-          <div className="inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--chat-toolbar-icon-hover)] shadow-[var(--chat-input-shadow)]">
+      {showPlanPrompt && !hasAboveComposerContent ? (<div className="pointer-events-none absolute bottom-full left-0 right-0 z-40 mb-2 flex justify-center px-2">
+          <div className="pointer-events-auto inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--chat-toolbar-icon-hover)] shadow-[var(--chat-input-shadow)]">
             <Lightbulb className="size-3.5 shrink-0 text-[var(--chat-toolbar-icon)]" strokeWidth={1.9}/>
             <span className="shrink-0 font-medium">Tip:</span>
             <span className="shrink-0 rounded-md bg-[var(--chat-surface-muted)] px-1.5 py-0.5 text-[12px] leading-4 text-[var(--chat-toolbar-icon)]">

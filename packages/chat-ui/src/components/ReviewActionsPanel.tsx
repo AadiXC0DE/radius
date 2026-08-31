@@ -60,7 +60,7 @@ export function ReviewActionsPanel({
 
   return (
     <div
-      className="z-[1] mx-[5px] -mb-px flex flex-col rounded-t-lg border-t border-l border-r bg-(--chat-surface-elevated)"
+      className="pointer-events-auto z-[1] mx-[5px] -mb-px flex flex-col rounded-t-lg border-t border-l border-r bg-(--chat-surface-elevated)"
       style={{
         borderTop: '0.5px solid var(--chat-surface-border)',
         borderLeft: '0.5px solid var(--chat-surface-border)',
