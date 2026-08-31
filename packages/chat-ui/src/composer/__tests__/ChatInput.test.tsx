@@ -313,6 +313,29 @@ describe('ChatInput runtime controls', () => {
     expect(inputShellAnchor?.contains(aboveComposerStack)).toBe(false)
   })
 
+  it('shows the plan suggestion when there is no above-composer activity', async () => {
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value="make a plan for this change"
+          onChange={() => {}}
+          activityContent={null}
+          providers={{
+            value: 'agent',
+            presentation: 'plan-toggle',
+            options: [
+              { id: 'agent', label: 'Agent' },
+              { id: 'plan', label: 'Plan' },
+            ],
+          }}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('to use Plan Mode')
+    expect(container.querySelector('[data-chat-above-composer-stack]')).toBeNull()
+  })
+
   it('cycles from Extra High to Max only when the selected model advertises Max', async () => {
     const onIntelligenceChange = vi.fn()
 

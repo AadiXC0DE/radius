@@ -595,9 +595,10 @@ test('branch picker stays above queued composer messages', async () => {
 })
 
 test('composer activity and queued messages share one above-composer stack', async () => {
-  const [chatSurfaceSource, chatInputSource] = await Promise.all([
+  const [chatSurfaceSource, chatInputSource, internalChatSource] = await Promise.all([
     readFile(chatSurfacePath, 'utf8'),
     readFile(chatInputPath, 'utf8'),
+    readFile(chatInternalPagePath, 'utf8'),
   ])
 
   assert.match(
@@ -619,6 +620,16 @@ test('composer activity and queued messages share one above-composer stack', asy
     chatInputSource,
     /data-chat-above-composer-stack=""[\s\S]{0,160}absolute bottom-full/,
     'the shared stack should reserve height instead of covering preceding composer activity',
+  )
+  assert.match(
+    chatSurfaceSource,
+    /const composerActivityContent = planProgressState\.activePlan \|\| backgroundTasksContent[\s\S]*?\? \([\s\S]*?<PlanProgressActivity/,
+    'the host composer should pass null instead of a truthy empty activity element',
+  )
+  assert.match(
+    internalChatSource,
+    /activityContent: planProgressState\.activePlan \|\| backgroundTaskEntries\.length > 0[\s\S]*?\? \([\s\S]*?<PlanProgressActivity/,
+    'the internal chat composer should pass null instead of a truthy empty activity element',
   )
 })
 

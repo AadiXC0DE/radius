@@ -1274,11 +1274,13 @@ function ShellChatSurfaceControllerHost({
     [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns, session.planProgress],
   )
   const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
-  const composerActivityContent = (
-    <PlanProgressActivity plan={planProgressState.activePlan}>
-      {backgroundTasksContent}
-    </PlanProgressActivity>
-  )
+  const composerActivityContent = planProgressState.activePlan || backgroundTasksContent
+    ? (
+        <PlanProgressActivity plan={planProgressState.activePlan}>
+          {backgroundTasksContent}
+        </PlanProgressActivity>
+      )
+    : null
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
   React.useEffect(() => {
