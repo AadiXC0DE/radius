@@ -32,7 +32,7 @@ export function ChatStatusBanner({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 8 }}
           transition={{ duration: transitionDuration }}
-          className="absolute bottom-[calc(100%+8px)] left-2 right-2 z-30"
+          className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-2 right-2 z-30"
         >
           <div
             className={cx(

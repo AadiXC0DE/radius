@@ -45,7 +45,7 @@ export function PreSendNoticePanel({ notice }: PreSendNoticePanelProps) {
 
   return (
     <div
-      className={`mb-1.5 ${actionCardSurfaceClassName}`}
+      className={`pointer-events-auto mb-1.5 ${actionCardSurfaceClassName}`}
       data-pre-send-notice-card=""
     >
       <div className="flex items-start gap-2 px-1 pb-1.5">

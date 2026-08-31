@@ -109,7 +109,7 @@ export function BrowserShellChatComposerFrame({
 
   return (
     <div
-      className={constrainWidth ? 'pointer-events-auto relative mx-auto w-full max-w-3xl' : 'relative w-full'}
+      className={constrainWidth ? 'pointer-events-none relative mx-auto w-full max-w-3xl' : 'pointer-events-none relative w-full'}
     >
       {permissionBanner ? (
         <div className="px-2">
@@ -122,7 +122,7 @@ export function BrowserShellChatComposerFrame({
         ref={setDropZoneRef}
         data-chat-input-drop-zone=""
         data-chat-input-frame-drop-active={isDragOver ? 'true' : undefined}
-        className="rounded-2xl transition-colors"
+        className="pointer-events-none rounded-2xl transition-colors"
         {...dragHandlers}
       >
         {fileInput}

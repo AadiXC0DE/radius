@@ -217,7 +217,7 @@ export const PermissionApprovalCard = ({ item }) => {
         <CornerDownLeft className="size-3.5 opacity-70"/>
       </button>
     </div>);
-    return (<div className={`my-1.5 ${actionCardSurfaceClassName}`} data-permission-approval-card="" data-provider={request.provider}>
+    return (<div className={`pointer-events-auto my-1.5 ${actionCardSurfaceClassName}`} data-permission-approval-card="" data-provider={request.provider}>
       <div className="px-1 pb-1.5">
         <div className={actionCardHeadingClassName}>
           {request.summary}

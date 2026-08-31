@@ -30,7 +30,7 @@ export function PreSendNoticePanel({ notice }) {
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [options, onDismiss, onSelect]);
-    return (<div className={`mb-1.5 ${actionCardSurfaceClassName}`} data-pre-send-notice-card="">
+    return (<div className={`pointer-events-auto mb-1.5 ${actionCardSurfaceClassName}`} data-pre-send-notice-card="">
       <div className="flex items-start gap-2 px-1 pb-1.5">
         <div className="min-w-0 flex-1">
           <div className={actionCardHeadingClassName}>

@@ -192,8 +192,13 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /className=\{constrainWidth \? 'pointer-events-auto relative mx-auto w-full max-w-3xl' : 'relative w-full'\}/,
-    'shared composer frame should preserve docked full-width and fullscreen centered geometry',
+    /className=\{constrainWidth \? 'pointer-events-none relative mx-auto w-full max-w-3xl' : 'pointer-events-none relative w-full'\}/,
+    'shared composer frame should preserve geometry without intercepting transparent areas',
+  )
+  assert.match(
+    source,
+    /data-chat-input-frame-drop-active=\{isDragOver \? 'true' : undefined\}[\s\S]*?className="pointer-events-none rounded-2xl transition-colors"/,
+    'the frame drop zone should let transparent composer rows pass pointer input through',
   )
   assert.match(
     cssSource,
@@ -227,11 +232,12 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
 })
 
-test('fullscreen composer backing fades in above the card and covers through the footer', async () => {
-  const [layoutSource, bootShellSource, cssSource] = await Promise.all([
+test('fullscreen composer backing stays anchored to the input card and covers through the footer', async () => {
+  const [layoutSource, bootShellSource, cssSource, chatInputSource] = await Promise.all([
     readFile(layoutPath, 'utf8'),
     readFile(chatBootShellPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
+    readFile(chatInputPath, 'utf8'),
   ])
 
   for (const source of [layoutSource, bootShellSource]) {
@@ -243,13 +249,33 @@ test('fullscreen composer backing fades in above the card and covers through the
   }
 
   assert.match(
+    chatInputSource,
+    /data-chat-input-shell-anchor=""[\s\S]*data-chat-input-backing=""[\s\S]*data-chat-input-shell=""/,
+    'the backing should share an anchor with the input card instead of the variable-height activity stack',
+  )
+  assert.match(
+    bootShellSource,
+    /data-chat-input-shell-anchor=""[\s\S]*data-chat-input-backing=""[\s\S]*data-chat-input-shell=""/,
+    'the prelaunch composer should use the same input-card backing anchor',
+  )
+  assert.doesNotMatch(
     cssSource,
-    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% - 2rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
-    'fullscreen frame backing should fade in across the top gap and remain opaque through the footer',
+    /\[data-chat-input-frame\]::before/,
+    'the gradient origin must not track the variable-height input frame',
   )
   assert.match(
     cssSource,
-    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before,[\s\S]*:root\[data-theme='dark'\] \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*linear-gradient\(to bottom, transparent 0, #000000 16px, #000000 100%\);/s,
+    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\]\s*\{[^}]*top:\s*-16px;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% \+ 1rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
+    'fullscreen backing should keep its fade edge fixed immediately above the input card',
+  )
+  assert.match(
+    cssSource,
+    /browser-shell-chat-composer-stack--with-branch[\s\S]*\[data-chat-input-backing\]\s*\{[^}]*bottom:\s*-29px;/,
+    'fullscreen backing should remain opaque through the branch footer',
+  )
+  assert.match(
+    cssSource,
+    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\],[\s\S]*:root\[data-theme='dark'\] \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\]\s*\{[^}]*linear-gradient\(to bottom, transparent 0, #000000 16px, #000000 100%\);/s,
     'fullscreen frame backing should match the dark page canvas',
   )
 })
@@ -557,7 +583,7 @@ test('branch picker stays above queued composer messages', async () => {
     /\.browser-shell-chat-branch\s*\{[^}]*z-index:\s*(\d+);/s,
   )?.[1]
   const queuedMessagesLayer = chatInputSource.match(
-    /pointer-events-auto absolute bottom-full left-0 right-0 z-(\d+) px-2/,
+    /data-chat-above-composer-stack=""[\s\S]*?className="[^"]*z-(\d+)/,
   )?.[1]
 
   assert.ok(branchLayer, 'branch row should define a stacking layer')
@@ -565,6 +591,45 @@ test('branch picker stays above queued composer messages', async () => {
   assert.ok(
     Number(branchLayer) > Number(queuedMessagesLayer),
     'branch menu stacking context should stay above queued messages',
+  )
+})
+
+test('composer activity and queued messages share one above-composer stack', async () => {
+  const [chatSurfaceSource, chatInputSource, internalChatSource] = await Promise.all([
+    readFile(chatSurfacePath, 'utf8'),
+    readFile(chatInputPath, 'utf8'),
+    readFile(chatInternalPagePath, 'utf8'),
+  ])
+
+  assert.match(
+    chatSurfaceSource,
+    /<ChatInput[\s\S]*activityContent=\{controller\.activityContent\}/,
+    'composer activity should be delegated to the ChatInput-owned overlay stack',
+  )
+  assert.doesNotMatch(
+    chatSurfaceSource,
+    /\{controller\.activityContent\}\s*<ChatInput/,
+    'composer activity should not remain a separate sibling above ChatInput',
+  )
+  assert.match(
+    chatInputSource,
+    /data-chat-above-composer-stack=""[\s\S]*data-chat-composer-activity=""[\s\S]*\{queuedMessagesPanel\}/,
+    'activity and queued messages should render in the same ordered above-composer stack',
+  )
+  assert.doesNotMatch(
+    chatInputSource,
+    /data-chat-above-composer-stack=""[\s\S]{0,160}absolute bottom-full/,
+    'the shared stack should reserve height instead of covering preceding composer activity',
+  )
+  assert.match(
+    chatSurfaceSource,
+    /const composerActivityContent = planProgressState\.activePlan \|\| backgroundTasksContent[\s\S]*?\? \([\s\S]*?<PlanProgressActivity/,
+    'the host composer should pass null instead of a truthy empty activity element',
+  )
+  assert.match(
+    internalChatSource,
+    /activityContent: planProgressState\.activePlan \|\| backgroundTaskEntries\.length > 0[\s\S]*?\? \([\s\S]*?<PlanProgressActivity/,
+    'the internal chat composer should pass null instead of a truthy empty activity element',
   )
 })
 

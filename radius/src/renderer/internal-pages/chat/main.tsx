@@ -3396,18 +3396,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
-    activityContent: (
-      <PlanProgressActivity plan={planProgressState.activePlan}>
-        {backgroundTaskEntries.length > 0 ? (
-          <div className="px-2 pb-1">
-            <BackgroundTasksStrip
-              tasks={backgroundTaskEntries}
-              onStopTask={handleStopBackgroundTask}
-            />
-          </div>
-        ) : null}
-      </PlanProgressActivity>
-    ),
+    activityContent: planProgressState.activePlan || backgroundTaskEntries.length > 0
+      ? (
+          <PlanProgressActivity plan={planProgressState.activePlan}>
+            {backgroundTaskEntries.length > 0 ? (
+              <div className="px-2 pb-1">
+                <BackgroundTasksStrip
+                  tasks={backgroundTaskEntries}
+                  onStopTask={handleStopBackgroundTask}
+                />
+              </div>
+            ) : null}
+          </PlanProgressActivity>
+        )
+      : null,
     input: draft,
     setInput: updateDraft,
     isStreaming,

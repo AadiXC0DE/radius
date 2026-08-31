@@ -280,7 +280,7 @@ export const PermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ 
 
   return (
     <div
-      className={`my-1.5 ${actionCardSurfaceClassName}`}
+      className={`pointer-events-auto my-1.5 ${actionCardSurfaceClassName}`}
       data-permission-approval-card=""
       data-provider={request.provider}
     >

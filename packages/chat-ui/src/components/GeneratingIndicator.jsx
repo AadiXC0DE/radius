@@ -28,7 +28,7 @@ export function GeneratingIndicator({ isStreaming, onStop, onReview, showReview,
     }, [isStreaming, onStop]);
     if (!isStreaming)
         return null;
-    return (<div className="generating-indicator relative z-[1] mx-[13px] -mb-px flex items-center justify-between rounded-t-lg px-3 py-[3px]" style={{
+    return (<div className="generating-indicator pointer-events-auto relative z-[1] mx-[13px] -mb-px flex items-center justify-between rounded-t-lg px-3 py-[3px]" style={{
             background: 'var(--chat-tab-active-bg)',
             borderTop: '0.5px solid var(--chat-tab-active-border)',
             borderLeft: '0.5px solid var(--chat-tab-active-border)',

@@ -203,6 +203,8 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): s
   return (
     `<div class="pointer-events-auto relative mx-auto w-full max-w-3xl">`
     + `<div data-chat-input-drop-zone="" class="rounded-2xl transition-colors">`
+    + `<div data-chat-input-shell-anchor="" class="relative w-full">`
+    + `<div aria-hidden="true" data-chat-input-backing="" class="pointer-events-none absolute"></div>`
     + `<div data-chat-input-shell="" class="${COMPOSER_CARD_CLASS}">`
     + `<div class="flex flex-col">`
     + `<div class="flex flex-col gap-1">`
@@ -228,7 +230,7 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): s
     + `<div class="flex shrink-0 items-center justify-end gap-1">`
     + `<button type="button" disabled data-radius-boot-composer-send="" aria-label="Send message" `
     + `class="inline-flex items-center justify-center size-8 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] disabled:pointer-events-none disabled:opacity-50 transition-none">${ARROW_UP_ICON}</button>`
-    + `</div></div></div>`
+    + `</div></div></div></div>`
     + `</div></div></div>`
   )
 }

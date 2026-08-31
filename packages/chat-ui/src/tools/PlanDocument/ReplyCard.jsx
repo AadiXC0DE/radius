@@ -153,7 +153,7 @@ const PlanReplyCardContent = ({ markdown, proposal, planIdentity }) => {
         event.stopPropagation();
         void submitPlanReply();
     }, [selectRelativeAction, selectedAction, submitDisabled, submitPlanReply, trimmedGuidance]);
-    return (<div ref={cardRef} className={`w-full focus:outline-none ${actionCardSurfaceClassName}`} data-plan-reply-card="" role="group" aria-label={proposal.interaction === 'blocking-current-turn' ? 'Approve plan' : 'Implement plan'} tabIndex={-1} onKeyDown={handleCardKeyDown}>
+    return (<div ref={cardRef} className={`pointer-events-auto w-full focus:outline-none ${actionCardSurfaceClassName}`} data-plan-reply-card="" role="group" aria-label={proposal.interaction === 'blocking-current-turn' ? 'Approve plan' : 'Implement plan'} tabIndex={-1} onKeyDown={handleCardKeyDown}>
       <div className="px-1 pb-1.5">
         <div className={actionCardHeadingClassName}>
           {proposal.interaction === 'blocking-current-turn' ? 'Approve plan?' : 'Implement plan?'}
