@@ -1985,6 +1985,47 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(container.textContent).toContain('Worked for 3s')
   })
 
+  it('reports hour-long active and completed work in hours', async () => {
+    vi.useFakeTimers()
+    const startedAtMs = Date.UTC(2026, 5, 22, 20)
+    const completedAtMs = startedAtMs + (60 * 60 + 16) * 1000
+    vi.setSystemTime(completedAtMs)
+    const renderWorkItem = (item: AgentEventItem): React.ReactNode => (
+      item.kind === 'assistant' ? <p>{item.text}</p> : <div data-work-item="true">{item.kind}</div>
+    )
+
+    const renderTranscript = (isStreaming: boolean) => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, startedAtMs - 60_000),
+          ]}
+          agentRunEntries={[
+            timedInterleavedWorkRun('run-1', 0, startedAtMs, isStreaming ? undefined : completedAtMs),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderWorkItem}
+          visualStyle="inline-start"
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderTranscript(true)
+    })
+
+    expect(container.textContent).toContain('Working for 1h 16s')
+    expect(container.textContent).not.toContain('Working for 60m 16s')
+
+    await act(async () => {
+      renderTranscript(false)
+    })
+
+    expect(container.textContent).toContain('Worked for 1h 16s')
+  })
+
   it('renders compaction dividers with the model change divider chrome', async () => {
     await act(async () => {
       root.render(
