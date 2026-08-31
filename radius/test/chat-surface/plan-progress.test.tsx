@@ -472,6 +472,8 @@ test('renders the compact progress pill and complete hover list', () => {
   assert.match(html, /Step 2 \/ 3/)
   assert.match(html, /Plan progress: step 2 of 3/)
   assert.match(html, /role="tooltip"/)
+  assert.match(html, /data-chat-plan-progress-hover-bridge="true"/)
+  assert.match(html, /clip-path:polygon\(0 0, 100% 0, calc\(50% \+ 3rem\) 100%, calc\(50% - 3rem\) 100%\)/)
   assert.match(html, /animate-spin/)
   assert.match(html, /max-w-80/)
   assert.match(html, /absolute inset-x-0 bottom-1 flex min-h-7/)
