@@ -2087,8 +2087,9 @@ export function TabsContextProvider({
         },
       )
       if (!created) return null
-      attachWorkspaceToBrowserTab(created.tabId, workspace)
+      // Cleanup clears tab extras, so it must precede the final workspace attachment.
       removeBrowserTab(created.tabId)
+      attachWorkspaceToBrowserTab(created.tabId, workspace)
       logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:complete', {
         activated: options.activate !== false,
         groupId: created.groupId,
@@ -2129,8 +2130,9 @@ export function TabsContextProvider({
     logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:tab-created', {
       tabId,
     })
-    const project = attachWorkspaceToBrowserTab(tabId, workspace)
+    // Cleanup clears tab extras, so it must precede the final workspace attachment.
     removeBrowserTab(tabId)
+    const project = attachWorkspaceToBrowserTab(tabId, workspace)
     logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:group-attached', {
       groupId: created.groupId,
       tabId,
