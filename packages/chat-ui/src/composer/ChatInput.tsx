@@ -1330,7 +1330,7 @@ export function ChatInput({
       onDragLeave={attachmentFeature?.onDragLeave}
       onDrop={attachmentFeature?.onDrop}
       className={cn(
-        'relative overflow-visible px-2 transition-all duration-120 ease-in-out',
+        'pointer-events-none relative overflow-visible px-2 transition-all duration-120 ease-in-out',
         minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5',
       )}
     >
@@ -1404,7 +1404,7 @@ export function ChatInput({
           ref={containerRef}
           data-chat-input-shell=""
           className={cn(
-            'relative z-30 mt-0 w-full self-start transition-colors',
+            'pointer-events-auto relative z-30 mt-0 w-full self-start transition-colors',
             containerClasses,
             isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]',
             shellClassName,

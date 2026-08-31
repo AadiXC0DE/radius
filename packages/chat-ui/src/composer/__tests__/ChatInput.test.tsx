@@ -286,6 +286,7 @@ describe('ChatInput runtime controls', () => {
     })
 
     const aboveComposerStack = container.querySelector<HTMLElement>('[data-chat-above-composer-stack]')
+    const inputDropZone = container.querySelector<HTMLElement>('[data-chat-input-drop-zone]')
     const activity = container.querySelector<HTMLElement>('[data-chat-composer-activity]')
     const queuedMessage = container.querySelector<HTMLElement>('[data-chat-queued-message]')
     const inputShellAnchor = container.querySelector<HTMLElement>('[data-chat-input-shell-anchor]')
@@ -293,6 +294,7 @@ describe('ChatInput runtime controls', () => {
     const inputShell = container.querySelector<HTMLElement>('[data-chat-input-shell]')
 
     expect(aboveComposerStack).not.toBeNull()
+    expect(inputDropZone?.className).toContain('pointer-events-none')
     expect(activity).not.toBeNull()
     expect(queuedMessage).not.toBeNull()
     expect(aboveComposerStack?.className).toContain('relative')
@@ -307,6 +309,7 @@ describe('ChatInput runtime controls', () => {
       .toBeTruthy()
     expect(inputShellAnchor?.contains(inputBacking)).toBe(true)
     expect(inputShellAnchor?.contains(inputShell)).toBe(true)
+    expect(inputShell?.className).toContain('pointer-events-auto')
     expect(inputShellAnchor?.contains(aboveComposerStack)).toBe(false)
   })
 

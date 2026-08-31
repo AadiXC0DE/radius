@@ -192,8 +192,13 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /className=\{constrainWidth \? 'pointer-events-auto relative mx-auto w-full max-w-3xl' : 'relative w-full'\}/,
-    'shared composer frame should preserve docked full-width and fullscreen centered geometry',
+    /className=\{constrainWidth \? 'pointer-events-none relative mx-auto w-full max-w-3xl' : 'pointer-events-none relative w-full'\}/,
+    'shared composer frame should preserve geometry without intercepting transparent areas',
+  )
+  assert.match(
+    source,
+    /data-chat-input-frame-drop-active=\{isDragOver \? 'true' : undefined\}[\s\S]*?className="pointer-events-none rounded-2xl transition-colors"/,
+    'the frame drop zone should let transparent composer rows pass pointer input through',
   )
   assert.match(
     cssSource,

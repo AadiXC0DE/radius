@@ -828,7 +828,7 @@ export function ChatInput({ value, onChange, activityContent, placeholder = 'Pla
       {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon filledBars={thinkingLevelIndicator?.filledBars ?? 0} totalBars={thinkingLevelIndicator?.totalBars ?? 1}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}
       {contextUsageFeature ? (<ContextUsageIndicatorMini contextState={contextUsageFeature.contextState} className="shrink-0"/>) : null}
     </>);
-    return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
+    return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('pointer-events-none relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
       {hasAboveComposerContent ? (<div data-chat-above-composer-stack="" className="pointer-events-none relative z-40 -mx-2">
           <div className="flex flex-col">
             {activityContent ? (<div data-chat-composer-activity="">
@@ -863,7 +863,7 @@ export function ChatInput({ value, onChange, activityContent, placeholder = 'Pla
 
       <div data-chat-input-shell-anchor="" className="relative w-full">
         <div aria-hidden="true" data-chat-input-backing="" className="pointer-events-none absolute"/>
-        <div ref={containerRef} data-chat-input-shell="" className={cn('relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
+        <div ref={containerRef} data-chat-input-shell="" className={cn('pointer-events-auto relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
           <div className="flex flex-col">
             <div className="flex flex-col gap-1">
             {attachmentItems.length > 0 ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

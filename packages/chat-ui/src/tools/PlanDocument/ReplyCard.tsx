@@ -194,7 +194,7 @@ const PlanReplyCardContent: React.FC<PlanReplyCardContentProps> = ({ markdown, p
   return (
     <div
       ref={cardRef}
-      className={`w-full focus:outline-none ${actionCardSurfaceClassName}`}
+      className={`pointer-events-auto w-full focus:outline-none ${actionCardSurfaceClassName}`}
       data-plan-reply-card=""
       role="group"
       aria-label={proposal.interaction === 'blocking-current-turn' ? 'Approve plan' : 'Implement plan'}
