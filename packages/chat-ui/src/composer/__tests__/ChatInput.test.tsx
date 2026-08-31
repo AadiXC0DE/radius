@@ -271,6 +271,36 @@ describe('ChatInput runtime controls', () => {
     }
   })
 
+  it('renders activity and queued messages in one above-composer stack', async () => {
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value=""
+          onChange={() => {}}
+          activityContent={<div data-testid="plan-progress">Step 2 / 3</div>}
+          queue={{
+            messages: [{ id: 'queued-1', text: 'Run the verification suite' }],
+          }}
+        />,
+      )
+    })
+
+    const aboveComposerStack = container.querySelector<HTMLElement>('[data-chat-above-composer-stack]')
+    const activity = container.querySelector<HTMLElement>('[data-chat-composer-activity]')
+    const queuedMessage = container.querySelector<HTMLElement>('[data-chat-queued-message]')
+
+    expect(aboveComposerStack).not.toBeNull()
+    expect(activity).not.toBeNull()
+    expect(queuedMessage).not.toBeNull()
+    expect(aboveComposerStack?.className).toContain('relative')
+    expect(aboveComposerStack?.className).not.toContain('absolute')
+    expect(aboveComposerStack?.className).not.toContain('bottom-full')
+    expect(aboveComposerStack?.contains(activity)).toBe(true)
+    expect(aboveComposerStack?.contains(queuedMessage)).toBe(true)
+    expect(activity?.compareDocumentPosition(queuedMessage as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy()
+  })
+
   it('cycles from Extra High to Max only when the selected model advertises Max', async () => {
     const onIntelligenceChange = vi.fn()
 

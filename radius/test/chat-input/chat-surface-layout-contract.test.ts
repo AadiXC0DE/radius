@@ -557,7 +557,7 @@ test('branch picker stays above queued composer messages', async () => {
     /\.browser-shell-chat-branch\s*\{[^}]*z-index:\s*(\d+);/s,
   )?.[1]
   const queuedMessagesLayer = chatInputSource.match(
-    /pointer-events-auto absolute bottom-full left-0 right-0 z-(\d+) px-2/,
+    /data-chat-above-composer-stack=""[\s\S]*?className="[^"]*z-(\d+)/,
   )?.[1]
 
   assert.ok(branchLayer, 'branch row should define a stacking layer')
@@ -565,6 +565,34 @@ test('branch picker stays above queued composer messages', async () => {
   assert.ok(
     Number(branchLayer) > Number(queuedMessagesLayer),
     'branch menu stacking context should stay above queued messages',
+  )
+})
+
+test('composer activity and queued messages share one above-composer stack', async () => {
+  const [chatSurfaceSource, chatInputSource] = await Promise.all([
+    readFile(chatSurfacePath, 'utf8'),
+    readFile(chatInputPath, 'utf8'),
+  ])
+
+  assert.match(
+    chatSurfaceSource,
+    /<ChatInput[\s\S]*activityContent=\{controller\.activityContent\}/,
+    'composer activity should be delegated to the ChatInput-owned overlay stack',
+  )
+  assert.doesNotMatch(
+    chatSurfaceSource,
+    /\{controller\.activityContent\}\s*<ChatInput/,
+    'composer activity should not remain a separate sibling above ChatInput',
+  )
+  assert.match(
+    chatInputSource,
+    /data-chat-above-composer-stack=""[\s\S]*data-chat-composer-activity=""[\s\S]*\{queuedMessagesPanel\}/,
+    'activity and queued messages should render in the same ordered above-composer stack',
+  )
+  assert.doesNotMatch(
+    chatInputSource,
+    /data-chat-above-composer-stack=""[\s\S]{0,160}absolute bottom-full/,
+    'the shared stack should reserve height instead of covering preceding composer activity',
   )
 })
 

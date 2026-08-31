@@ -2678,10 +2678,10 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className={composerStackClassName}>
-      {controller.activityContent}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
+        activityContent={controller.activityContent}
         placeholder={controller.placeholder}
         isStreaming={controller.isStreaming}
         onStop={controller.onStop}
