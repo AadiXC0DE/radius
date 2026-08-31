@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { preprocessThinkingText } from '../streamingTextUtils'
+import { formatDurationShort, preprocessThinkingText } from '../streamingTextUtils'
+
+describe('formatDurationShort', () => {
+  it('uses hours instead of accumulating minutes', () => {
+    expect(formatDurationShort(60 * 60 * 1000)).toBe('1h')
+    expect(formatDurationShort((60 * 60 + 16) * 1000)).toBe('1h 16s')
+    expect(formatDurationShort((61 * 60 + 16) * 1000)).toBe('1h 1m 16s')
+    expect(formatDurationShort((2 * 60 * 60 + 5 * 60) * 1000)).toBe('2h 5m')
+  })
+})
 
 describe('preprocessThinkingText', () => {
   it('preserves consecutive bold thinking headings separated by paragraphs', () => {

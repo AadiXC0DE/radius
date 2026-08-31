@@ -3,20 +3,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronDown, ChevronRight, CircleCheck, CircleX } from 'lucide-react';
 import { normalizeCodeFencesShared } from '../../helpers/markdownHelpers';
+import { formatDurationShort } from '../../helpers/streamingTextUtils';
 import { BoundedStreamView } from '../../components/BoundedStreamView';
 import { GradientSpinner } from '../../components/GradientSpinner';
-function formatDurationShort(ms) {
-    if (ms < 1000) {
-        const fractionalSeconds = Math.max(0.1, ms / 1000);
-        return `${fractionalSeconds.toFixed(1).replace(/\.0$/, '')}s`;
-    }
-    const seconds = Math.round(ms / 1000);
-    if (seconds < 60)
-        return `${seconds}s`;
-    const minutes = Math.floor(seconds / 60);
-    const remainder = seconds % 60;
-    return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`;
-}
 function groupContentHistory(entries) {
     const groups = [];
     for (const entry of entries) {

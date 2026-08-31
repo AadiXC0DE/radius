@@ -29,7 +29,15 @@ export function formatDurationShort(ms: number): string {
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   const rem = seconds % 60
-  return rem ? `${minutes}m ${rem}s` : `${minutes}m`
+  if (minutes < 60) return rem ? `${minutes}m ${rem}s` : `${minutes}m`
+
+  const hours = Math.floor(minutes / 60)
+  const remainingMinutes = minutes % 60
+  return [
+    `${hours}h`,
+    remainingMinutes ? `${remainingMinutes}m` : '',
+    rem ? `${rem}s` : '',
+  ].filter(Boolean).join(' ')
 }
 
 const SUB_SECOND_THOUGHT_TITLES = [
