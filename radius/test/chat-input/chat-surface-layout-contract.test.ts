@@ -227,11 +227,12 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
 })
 
-test('fullscreen composer backing fades in above the card and covers through the footer', async () => {
-  const [layoutSource, bootShellSource, cssSource] = await Promise.all([
+test('fullscreen composer backing stays anchored to the input card and covers through the footer', async () => {
+  const [layoutSource, bootShellSource, cssSource, chatInputSource] = await Promise.all([
     readFile(layoutPath, 'utf8'),
     readFile(chatBootShellPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
+    readFile(chatInputPath, 'utf8'),
   ])
 
   for (const source of [layoutSource, bootShellSource]) {
@@ -243,13 +244,33 @@ test('fullscreen composer backing fades in above the card and covers through the
   }
 
   assert.match(
+    chatInputSource,
+    /data-chat-input-shell-anchor=""[\s\S]*data-chat-input-backing=""[\s\S]*data-chat-input-shell=""/,
+    'the backing should share an anchor with the input card instead of the variable-height activity stack',
+  )
+  assert.match(
+    bootShellSource,
+    /data-chat-input-shell-anchor=""[\s\S]*data-chat-input-backing=""[\s\S]*data-chat-input-shell=""/,
+    'the prelaunch composer should use the same input-card backing anchor',
+  )
+  assert.doesNotMatch(
     cssSource,
-    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% - 2rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
-    'fullscreen frame backing should fade in across the top gap and remain opaque through the footer',
+    /\[data-chat-input-frame\]::before/,
+    'the gradient origin must not track the variable-height input frame',
   )
   assert.match(
     cssSource,
-    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before,[\s\S]*:root\[data-theme='dark'\] \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\]::before\s*\{[^}]*linear-gradient\(to bottom, transparent 0, #000000 16px, #000000 100%\);/s,
+    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\]\s*\{[^}]*top:\s*-16px;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% \+ 1rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
+    'fullscreen backing should keep its fade edge fixed immediately above the input card',
+  )
+  assert.match(
+    cssSource,
+    /browser-shell-chat-composer-stack--with-branch[\s\S]*\[data-chat-input-backing\]\s*\{[^}]*bottom:\s*-29px;/,
+    'fullscreen backing should remain opaque through the branch footer',
+  )
+  assert.match(
+    cssSource,
+    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\],[\s\S]*:root\[data-theme='dark'\] \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\]\s*\{[^}]*linear-gradient\(to bottom, transparent 0, #000000 16px, #000000 100%\);/s,
     'fullscreen frame backing should match the dark page canvas',
   )
 })

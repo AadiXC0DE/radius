@@ -288,6 +288,9 @@ describe('ChatInput runtime controls', () => {
     const aboveComposerStack = container.querySelector<HTMLElement>('[data-chat-above-composer-stack]')
     const activity = container.querySelector<HTMLElement>('[data-chat-composer-activity]')
     const queuedMessage = container.querySelector<HTMLElement>('[data-chat-queued-message]')
+    const inputShellAnchor = container.querySelector<HTMLElement>('[data-chat-input-shell-anchor]')
+    const inputBacking = container.querySelector<HTMLElement>('[data-chat-input-backing]')
+    const inputShell = container.querySelector<HTMLElement>('[data-chat-input-shell]')
 
     expect(aboveComposerStack).not.toBeNull()
     expect(activity).not.toBeNull()
@@ -299,6 +302,9 @@ describe('ChatInput runtime controls', () => {
     expect(aboveComposerStack?.contains(queuedMessage)).toBe(true)
     expect(activity?.compareDocumentPosition(queuedMessage as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy()
+    expect(inputShellAnchor?.contains(inputBacking)).toBe(true)
+    expect(inputShellAnchor?.contains(inputShell)).toBe(true)
+    expect(inputShellAnchor?.contains(aboveComposerStack)).toBe(false)
   })
 
   it('cycles from Extra High to Max only when the selected model advertises Max', async () => {
