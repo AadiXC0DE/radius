@@ -35,6 +35,9 @@ import {
   setPrelaunchComposerComposing,
 } from './prelaunch-composer'
 import radiusLogoMarkUrl from '@inspector/brand/assets/logos/logomark-outline.svg'
+import {
+  measureChatInputBackingBottomExtensionPx,
+} from '@renderer/features/chat/components/chat-input-backing-geometry'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 
 const BOOT_SHELL_ELEMENT_ID = 'radius-chat-boot-shell'
@@ -371,6 +374,7 @@ function syncBootShellInputFrameGeometry(container: HTMLElement): void {
   const inputFrameHeight = inputFrame.getBoundingClientRect().height
   if (!(inputFrameHeight > 0)) return
   const nextHeight = Math.ceil(inputFrameHeight)
+  const inputBackingBottomExtension = measureChatInputBackingBottomExtensionPx(inputFrame)
   const surfaceRect = surface.getBoundingClientRect()
   const surfaceHeight = surfaceRect.height || window.innerHeight
   const surfaceWidth = surfaceRect.width || window.innerWidth
@@ -392,6 +396,10 @@ function syncBootShellInputFrameGeometry(container: HTMLElement): void {
 
   surface.style.setProperty('--chat-input-frame-height', `${nextHeight}px`)
   surface.style.setProperty('--chat-input-frame-half-height', `${nextHeight / 2}px`)
+  surface.style.setProperty(
+    '--chat-input-backing-bottom-extension',
+    `${inputBackingBottomExtension}px`,
+  )
   surface.style.setProperty('--internal-chat-start-logo-height', `${logoHeight}px`)
   surface.style.setProperty('--internal-chat-start-input-top', `${inputTop + inputFrameHeight / 2}px`)
   surface.style.setProperty('--internal-chat-start-input-translate-y', `${startTranslateY}px`)
