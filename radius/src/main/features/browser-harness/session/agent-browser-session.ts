@@ -258,6 +258,9 @@ export class AgentBrowserSession {
         expectedUrl: options.expectedUrl,
         emulateBackground: options.emulateBackground,
       })
+      if (this.disposed) {
+        throw new Error('Browser session was disposed while preparing the claim target.')
+      }
       if (options.rendererManaged) existing.rendererManaged = true
       this.lostActivePage = null
       this.bind(existing)

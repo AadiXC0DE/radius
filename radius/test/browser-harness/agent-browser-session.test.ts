@@ -331,6 +331,36 @@ test('failed preparation of an existing page preserves its prior renderer owners
   assert.deepEqual(harness.releases, [])
 })
 
+test('disposal during existing-page preparation cannot rebind the released page', async () => {
+  const harness = makeHarness()
+  const claimTarget = new FakeWebContents(24, 'https://x.com/home')
+  harness.addTracked(claimTarget)
+
+  const existing = harness.session.bindWebContents(claimTarget.asWebContents(), {
+    rendererManaged: true,
+  })
+  let finishPreparation: (() => void) | null = null
+  existing.prepareForControl = () => new Promise<void>((resolve) => {
+    finishPreparation = resolve
+  })
+
+  const binding = harness.session.bindWebContentsForControl(claimTarget.asWebContents(), {
+    rendererManaged: true,
+    expectedUrl: 'https://x.com/home',
+  })
+  await Promise.resolve()
+  assert.ok(finishPreparation)
+
+  await harness.session.dispose('conversation-closed')
+  finishPreparation()
+
+  await assert.rejects(binding, /disposed while preparing/)
+  assert.equal(harness.session.activePage, null)
+  assert.equal(harness.session.pages.size, 0)
+  assert.deepEqual(harness.releases, [{ wcId: 24, closeOwned: false }])
+  assert.equal(harness.borrowedCdps.get(24)?.detached, 1)
+})
+
 test('releasePage unbinds and releases renderer-managed tab UI without closing borrowed tabs', async () => {
   const harness = makeHarness()
   const userTab = new FakeWebContents(22, 'https://docs.example/')
