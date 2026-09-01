@@ -965,7 +965,7 @@ export class ClaudeCodeSessionManager {
 
   private sessionFingerprint(
     cwd: string,
-    options: Pick<Options, 'additionalDirectories' | 'allowDangerouslySkipPermissions' | 'plugins' | 'skills'>,
+    options: Pick<Options, 'additionalDirectories' | 'allowDangerouslySkipPermissions' | 'fallbackModel' | 'plugins' | 'skills'>,
     env: NodeJS.ProcessEnv | undefined,
   ): string {
     const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
@@ -982,24 +982,27 @@ export class ClaudeCodeSessionManager {
         : options.skills ?? null,
     })
     const bypassCapability = options.allowDangerouslySkipPermissions === true ? 'enabled' : 'disabled'
-    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${this.sessionEnvFingerprint(env)}`
+    const fallbackModel = options.fallbackModel ?? ''
+    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${fallbackModel}\0${this.sessionEnvFingerprint(env)}`
   }
 
   /**
    * Name WHICH spawn-time property forced the restart. Fingerprints are
-   * NUL-joined `cwd\0roots\0skills\0bypassCapability\0envJson` (see sessionFingerprint).
+   * NUL-joined `cwd\0roots\0skills\0bypassCapability\0fallbackModel\0envJson`
+   * (see sessionFingerprint).
    */
   private describeFingerprintChange(
     oldFingerprint: string,
     newFingerprint: string,
-  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'env' {
-    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldEnv] = oldFingerprint.split('\0')
-    const [newCwd, newRoots, newSkills, newBypassCapability, newEnv] = newFingerprint.split('\0')
+  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' {
+    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldFallbackModel, oldEnv] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newSkills, newBypassCapability, newFallbackModel, newEnv] = newFingerprint.split('\0')
     debugHarnessRuntime('claude-code:session-fingerprint-changed', {
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
       skillsChanged: oldSkills !== newSkills,
       permissionsChanged: oldBypassCapability !== newBypassCapability,
+      fallbackChanged: oldFallbackModel !== newFallbackModel,
       envChanged: oldEnv !== newEnv,
       oldCwd,
       newCwd,
@@ -1008,6 +1011,7 @@ export class ClaudeCodeSessionManager {
     if (oldRoots !== newRoots) return 'roots'
     if (oldSkills !== newSkills) return 'skills'
     if (oldBypassCapability !== newBypassCapability) return 'permissions'
+    if (oldFallbackModel !== newFallbackModel) return 'fallback'
     return 'env'
   }
 
@@ -1021,7 +1025,7 @@ export class ClaudeCodeSessionManager {
    * casualty the user can observe, so it is named.
    */
   private restartNotice(
-    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'env',
+    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env',
     stoppedTaskDescriptions: string[],
   ): string | undefined {
     const base = cause === 'cwd'
@@ -1032,6 +1036,10 @@ export class ClaudeCodeSessionManager {
           ? 'Restarted the Claude Code session for updated skills'
           : cause === 'permissions'
             ? 'Restarted the Claude Code session for updated permission settings'
+            : cause === 'fallback'
+              ? stoppedTaskDescriptions.length > 0
+                ? 'Restarted the Claude Code session to apply the selected model fallback'
+                : undefined
             : stoppedTaskDescriptions.length > 0
               ? 'Restarted the Claude Code session to apply updated environment settings'
               : undefined
