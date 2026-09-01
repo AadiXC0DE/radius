@@ -3,6 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import {
+  getChatInputBackingBottomExtensionPx,
+} from '../../src/renderer/features/chat/components/chat-input-backing-geometry'
+
 const layoutPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface-layout.tsx',
@@ -233,11 +237,18 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
 })
 
 test('fullscreen composer backing stays anchored to the input card and covers through the footer', async () => {
-  const [layoutSource, bootShellSource, cssSource, chatInputSource] = await Promise.all([
+  const [
+    layoutSource,
+    bootShellSource,
+    cssSource,
+    chatInputSource,
+    inputFrameHeightVarSource,
+  ] = await Promise.all([
     readFile(layoutPath, 'utf8'),
     readFile(chatBootShellPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
     readFile(chatInputPath, 'utf8'),
+    readFile(inputFrameHeightVarHookPath, 'utf8'),
   ])
 
   for (const source of [layoutSource, bootShellSource]) {
@@ -265,18 +276,46 @@ test('fullscreen composer backing stays anchored to the input card and covers th
   )
   assert.match(
     cssSource,
-    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\]\s*\{[^}]*top:\s*-16px;[^}]*bottom:\s*0;[^}]*width:\s*calc\(100% \+ 1rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
+    /\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\]\s*\{[^}]*top:\s*-16px;[^}]*bottom:\s*calc\(-1 \* var\(--chat-input-backing-bottom-extension, 0px\)\);[^}]*width:\s*calc\(100% \+ 1rem\);[^}]*max-width:\s*48rem;[^}]*linear-gradient\(to bottom, transparent 0, #fffefe 16px, #fffefe 100%\);/s,
     'fullscreen backing should keep its fade edge fixed immediately above the input card',
   )
   assert.match(
+    inputFrameHeightVarSource,
+    /measureChatInputBackingBottomExtensionPx\(inputFrame\)[\s\S]*surface\.style\.setProperty\(\s*'--chat-input-backing-bottom-extension',\s*`\$\{inputBackingBottomExtension\}px`,\s*\)/,
+    'the hydrated composer should measure the distance from the input card through the frame footer',
+  )
+  assert.match(
+    bootShellSource,
+    /measureChatInputBackingBottomExtensionPx\(inputFrame\)[\s\S]*surface\.style\.setProperty\(\s*'--chat-input-backing-bottom-extension',\s*`\$\{inputBackingBottomExtension\}px`,\s*\)/,
+    'the prelaunch composer should publish the same measured footer coverage',
+  )
+  assert.doesNotMatch(
     cssSource,
-    /browser-shell-chat-composer-stack--with-branch[\s\S]*\[data-chat-input-backing\]\s*\{[^}]*bottom:\s*-29px;/,
-    'fullscreen backing should remain opaque through the branch footer',
+    /browser-shell-chat-composer-stack--with-branch[\s\S]*\[data-chat-input-backing\][\s\S]*bottom:\s*-29px/,
+    'footer coverage should not depend on a hard-coded branch-row height',
   )
   assert.match(
     cssSource,
     /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\],[\s\S]*:root\[data-theme='dark'\] \[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-backing\]\s*\{[^}]*linear-gradient\(to bottom, transparent 0, #000000 16px, #000000 100%\);/s,
     'fullscreen frame backing should match the dark page canvas',
+  )
+})
+
+test('composer backing geometry covers the full rendered footer without moving its top edge', () => {
+  assert.equal(
+    getChatInputBackingBottomExtensionPx({ bottom: 900 }, { bottom: 863 }),
+    37,
+    'branch footer and frame padding should be covered to the frame bottom',
+  )
+  assert.equal(
+    getChatInputBackingBottomExtensionPx({ bottom: 900.2 }, { bottom: 894 }),
+    7,
+    'fractional layout pixels should round outward so no transcript sliver remains',
+  )
+  assert.equal(
+    getChatInputBackingBottomExtensionPx({ bottom: 900 }, { bottom: 901 }),
+    0,
+    'unexpected inverted geometry should never pull the backing upward',
   )
 })
 
@@ -787,6 +826,21 @@ test('internal start-chat permissions menu stacks above project controls without
     css,
     /\.newtab-controls\s*\{[^}]*z-index:\s*0;/s,
     'the project control row should not create a stacking layer above portalled menus',
+  )
+  assert.match(
+    css,
+    /\.newtab-bottom-control\s*\{[^}]*pointer-events:\s*auto;/s,
+    'project and branch triggers should remain clickable inside the pass-through composer frame',
+  )
+  assert.match(
+    css,
+    /\.newtab-bottom-control:hover,\s*\.newtab-bottom-control\[aria-expanded='true'\]\s*\{[^}]*background:\s*var\(--newtab-control-hover-bg\);/s,
+    'open project and branch triggers should retain the same background as their hover state',
+  )
+  assert.match(
+    css,
+    /\.newtab-project-control:hover,\s*\.newtab-project-control\[aria-expanded='true'\]\s*\{[^}]*background:\s*var\(--newtab-control-hover-bg\);/s,
+    'the project trigger-specific hover rule should also remain active while its menu is open',
   )
   assert.match(permissionSelectorSource, /import \{ createPortal \} from 'react-dom'/)
   assert.match(permissionSelectorSource, /createPortal\(/)

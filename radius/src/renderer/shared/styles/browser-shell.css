@@ -2337,19 +2337,13 @@ html, body, #app {
   position: absolute;
   z-index: 0;
   top: -16px;
-  bottom: 0;
+  bottom: calc(-1 * var(--chat-input-backing-bottom-extension, 0px));
   left: 50%;
   width: calc(100% + 1rem);
   max-width: 48rem;
   transform: translateX(-50%);
   background: linear-gradient(to bottom, transparent 0, #fffefe 16px, #fffefe 100%);
   pointer-events: none;
-}
-
-[data-browser-shell-chat-presentation='fullscreen']
-  .browser-shell-chat-composer-stack--with-branch
-  [data-chat-input-backing] {
-  bottom: -29px;
 }
 
 :root.dark [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-backing],
@@ -9948,15 +9942,15 @@ diffs-container {
 .newtab-icon-button:hover,
 .newtab-control-pill:hover,
 .newtab-model-pill:hover,
-.newtab-bottom-control:hover {
+.newtab-bottom-control:hover,
+.newtab-bottom-control[aria-expanded='true'] {
   background: var(--newtab-control-hover-bg);
   border-color: transparent;
   color: var(--newtab-fg);
 }
 
 .newtab-control-pill[aria-expanded='true'],
-.newtab-model-pill[aria-expanded='true'],
-.newtab-bottom-control[aria-expanded='true'] {
+.newtab-model-pill[aria-expanded='true'] {
   background: var(--newtab-control-active-bg);
   border-color: transparent;
   color: var(--newtab-fg);
@@ -9965,7 +9959,8 @@ diffs-container {
 .newtab-permission-pill:hover,
 .newtab-context-button:hover,
 .newtab-model-selector-pill:hover,
-.newtab-project-control:hover {
+.newtab-project-control:hover,
+.newtab-project-control[aria-expanded='true'] {
   background: var(--newtab-control-hover-bg);
   border-color: transparent;
   color: var(--newtab-fg);
@@ -9973,8 +9968,7 @@ diffs-container {
 
 .newtab-permission-pill[aria-expanded='true'],
 .newtab-context-button[aria-expanded='true'],
-.newtab-model-selector-pill[aria-expanded='true'],
-.newtab-project-control[aria-expanded='true'] {
+.newtab-model-selector-pill[aria-expanded='true'] {
   background: var(--newtab-control-active-bg);
   border-color: transparent;
   color: var(--newtab-fg);
@@ -11626,6 +11620,7 @@ diffs-container {
 }
 
 .newtab-bottom-control {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
