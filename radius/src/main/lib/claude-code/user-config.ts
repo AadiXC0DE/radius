@@ -381,6 +381,11 @@ export async function buildClaudeCodeEnv(args: {
   const env: NodeJS.ProcessEnv = {
     ...scopedEnv,
     CLAUDE_AGENT_SDK_CLIENT_APP: 'radius-browser',
+    // Agent SDK 0.3.233 removed task/Todo tools from the default surface for
+    // current Claude models. Radius renders these events as native plan/task
+    // progress, so preserve the pre-upgrade tool surface unless the user has
+    // explicitly configured otherwise.
+    CLAUDE_CODE_ENABLE_TODO_TOOLS: scopedEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? '1',
   }
   if (args.disableExperimentalBetas) {
     env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = '1'

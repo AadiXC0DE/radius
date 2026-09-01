@@ -372,6 +372,50 @@ function pushSubagentLaunch(client: FakeSdkClient, conversationTag: string): voi
   client.push({ type: 'system', subtype: 'task_started', task_id: `task-${conversationTag}`, tool_use_id: `agent-${conversationTag}`, description: 'audit then report', subagent_type: 'Explore' })
 }
 
+test('ambient SDK housekeeping tasks stay out of the task tray and never mint follow-up turns', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return { requestId: 'agent-req-ambient', runId: 'agent-run-ambient', sink: recorder.sink }
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-ambient' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  clients[0].push({
+    type: 'system',
+    subtype: 'task_started',
+    task_id: 'task-ambient',
+    description: 'SDK housekeeping',
+    task_type: 'remote_agent',
+    ambient: true,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(manager.getBackgroundTasks('conv-ambient'), [])
+  assert.equal(human.events.length, 0)
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+
+  // Retain launch-time ambient classification even if a terminal frame omits it.
+  clients[0].push({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: 'task-ambient',
+    status: 'completed',
+    summary: 'done',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(agentTurns.length, 0)
+  assert.deepEqual(manager.getBackgroundTasks('conv-ambient'), [])
+  await manager.closeAll()
+})
+
 test('turn holds open while background tasks run and completes when they drain', async () => {
   const { manager, clients } = managerWithFakes({
     startAgentTurn: () => {

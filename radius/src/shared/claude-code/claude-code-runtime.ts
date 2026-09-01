@@ -78,6 +78,18 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     supportsPrioritySpeed: true,
   },
   {
+    modelId: 'fable-5-1',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}fable-5-1`,
+    sdkModel: 'claude-fable-5-1',
+    canonicalModelId: 'claude-fable-5-1',
+    label: 'Fable 5.1',
+    description: 'Use Claude Fable 5.1 for demanding long-horizon coding, research, and knowledge work through the Claude Code harness.',
+    rank: 'Featured',
+    supportsThinkingOff: false,
+    supportedIntelligenceLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    fallbackSdkModel: 'claude-opus-5',
+  },
+  {
     modelId: 'fable-5',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}fable-5`,
     sdkModel: 'claude-fable-5',

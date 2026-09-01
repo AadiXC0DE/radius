@@ -115,6 +115,8 @@ interface TaskRegistryEntry {
   description: string
   startedAt: number
   lastActivity?: string
+  /** SDK-owned housekeeping task: track only to suppress later terminal frames. */
+  ambient: boolean
   /** Launch-time SDK visibility. Terminal frames may set skip_transcript independently. */
   skipTranscript: boolean
   /** SDK task kind (`task_type`/`subagent_type`), for kind-aware hold policy. */
@@ -464,6 +466,7 @@ function taskFieldsFromMessage(message: SDKMessage): {
   subagentType?: string
   taskType?: string
   skipTranscript?: boolean
+  ambient?: boolean
 } | null {
   const evt = message as {
     type?: string
@@ -475,6 +478,7 @@ function taskFieldsFromMessage(message: SDKMessage): {
     task_type?: unknown
     subagent_type?: unknown
     skip_transcript?: unknown
+    ambient?: unknown
     patch?: { status?: unknown; description?: unknown }
   }
   if (evt.type !== 'system' || typeof evt.subtype !== 'string' || !evt.subtype.startsWith('task_')) return null
@@ -493,7 +497,8 @@ function taskFieldsFromMessage(message: SDKMessage): {
     kind: subagentType ?? taskType,
     subagentType,
     taskType,
-    skipTranscript: evt.skip_transcript === true,
+    ambient: evt.ambient === true,
+    skipTranscript: evt.skip_transcript === true || evt.ambient === true,
   }
 }
 
@@ -553,7 +558,7 @@ export class ClaudeCodeSessionManager {
     const session = this.sessions.get(conversationId)
     if (!session || session.closed) return []
     return [...session.backgroundTasks.values()]
-      .filter((entry) => entry.status === 'running')
+      .filter((entry) => entry.status === 'running' && !entry.ambient)
       .map((entry) => ({
         taskId: entry.taskId,
         provider: 'claude-code' as const,
@@ -1539,11 +1544,12 @@ export class ClaudeCodeSessionManager {
         status: 'running',
         description: task.description ?? 'background task',
         startedAt: Date.now(),
+        ambient: task.ambient === true,
         skipTranscript: task.skipTranscript === true,
         ...(task.kind ? { kind: task.kind } : {}),
-        holdsTurn: taskHoldsTurn(task),
+        holdsTurn: task.ambient !== true && taskHoldsTurn(task),
       })
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (task.ambient !== true) this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     const entry = session.backgroundTasks.get(task.taskId)
@@ -1554,12 +1560,12 @@ export class ClaudeCodeSessionManager {
     if (entry.status !== 'running') return
     if (task.subtype === 'task_notification') {
       entry.status = task.status === 'failed' ? 'failed' : task.status === 'stopped' ? 'stopped' : 'completed'
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (!entry.ambient) this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     if (task.subtype === 'task_progress') {
       entry.lastActivity = task.summary ?? task.description ?? entry.lastActivity
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (!entry.ambient) this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     if (task.subtype === 'task_updated') {
@@ -1570,14 +1576,14 @@ export class ClaudeCodeSessionManager {
       // and orphan the completion + follow-up (observed live: updated at
       // T+0ms, result at T+896ms, notification at T+898ms).
       if (task.description) entry.description = task.description
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (!entry.ambient) this.emitBackgroundTasksChanged(session.conversationId)
     }
   }
 
   private runningTaskCount(session: ClaudeCodeSession): number {
     let count = 0
     for (const entry of session.backgroundTasks.values()) {
-      if (entry.status === 'running') count += 1
+      if (entry.status === 'running' && !entry.ambient) count += 1
     }
     return count
   }

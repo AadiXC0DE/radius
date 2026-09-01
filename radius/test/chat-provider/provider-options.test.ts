@@ -80,7 +80,7 @@ test('initial runtime selection seeds from the enabled catalog default when noth
 test('each harness promotes three developer-configured models before More Models', () => {
   assert.deepEqual(
     primaryNewtabModelOptions(CLAUDE_CODE_PROVIDER_ID).map((model) => model.label),
-    ['Fable 5', 'Opus 5', 'Sonnet 5'],
+    ['Fable 5.1', 'Opus 5', 'Sonnet 5'],
   )
   assert.deepEqual(
     primaryNewtabModelOptions(CODEX_BRIDGE_PROVIDER_ID).map((model) => model.label),
