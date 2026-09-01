@@ -39,7 +39,11 @@ export async function bindSnapshotToSession(
   if (isChatSurfaceUrl(wc.getURL())) {
     throw new Error('browser_claim_tab cannot claim the chat page target.')
   }
-  const page = session.bindWebContents(wc, { rendererManaged: true, context })
+  const page = await session.bindWebContentsForControl(wc, {
+    rendererManaged: true,
+    context,
+    expectedUrl: snapshot.url,
+  })
   page.rendererTab = rendererTabIdentity(snapshot)
   return page
 }
@@ -139,6 +143,7 @@ function sessionPageTabFields(page: AgentPage) {
     webContentsId: page.wc.id,
     title: page.title,
     url: page.url,
+    ...(page.rendererTab?.favicon ? { favicon: page.rendererTab.favicon } : {}),
     active: false,
     ownership: page.kind,
     groupId: null,

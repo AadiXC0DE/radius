@@ -105,6 +105,10 @@ export function scopeRootForConversation(args: {
 export function toBrowserTabContext(tab: BrowserShellHostBrowserTab): BrowserTabContext {
   return {
     tabId: String(tab.tabId),
+    ...(tab.browserTabId !== undefined ? { browserTabId: String(tab.browserTabId) } : {}),
+    ...(tab.rendererWebContentsId !== undefined && tab.rendererWebContentsId !== null
+      ? { rendererWebContentsId: tab.rendererWebContentsId }
+      : {}),
     title: tab.title || 'Untitled',
     url: tab.url || '',
     ...(tab.favicon ? { favicon: tab.favicon } : {}),

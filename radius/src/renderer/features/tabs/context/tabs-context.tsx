@@ -30,10 +30,7 @@ import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { buildNewtabPresentationSeed } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-agent-auth-statuses'
-import {
-  browserHostTabFromBrowserTab,
-  useActiveTabHostSync,
-} from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
+import { useActiveTabHostSync } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
 import { useProjectGitDiffTabStatsBridge } from '@renderer/features/tabs/hooks/use-project-git-diff-tab-stats-bridge'
@@ -2362,11 +2359,11 @@ export function TabsContextProvider({
     }, chatLinkNavigationStateRef.current)
   }, [addTabToGroupRight, runtime])
 
-  const hostBrowserTabs = useMemo(
-    () => runtime.browser.tabs.map(browserHostTabFromBrowserTab),
-    [runtime.browser.tabs],
+  const hostBrowserTabs = useActiveTabHostSync(
+    runtime.browser.tabs,
+    activeTab,
+    activeBrowserViewContext,
   )
-  useActiveTabHostSync(runtime.browser.tabs, activeTab, activeBrowserViewContext)
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,

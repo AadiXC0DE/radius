@@ -26,6 +26,7 @@ import {
 import {
   buildBrowserHarnessPayloadView as browserHarnessPayloadView,
   getBrowserHarnessDetailLabel,
+  getBrowserHarnessTargetFromPayload,
   getBrowserHarnessTargetLabel,
   getBrowserHarnessTranscriptTitle,
   isBrowserHarnessToolName,
@@ -40,6 +41,7 @@ import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUt
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 import { useToolHostContext } from '../tools/ToolHostContext'
+import { BrowserActivityIcon } from './BrowserActivityIcon'
 
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline'
 
@@ -404,6 +406,15 @@ function pushSummaryPart(parts: string[], verb: WorkVerb, count: number, noun: s
 function pushBrowserSummaryPart(parts: string[], details: WorkDetail[], active = false) {
   const count = details.length
   if (count <= 0) return
+  if (count === 1 && details[0]?.tool) {
+    const tool = details[0].tool
+    parts.push(getBrowserHarnessTranscriptTitle(
+      tool.toolName,
+      active ? 'started' : tool.status,
+      tool.payload,
+    ))
+    return
+  }
   const targets = uniqueNonEmpty(details.map((detail) => (
     detail.tool ? getBrowserHarnessTargetLabel(detail.tool.toolName, detail.tool.payload) : ''
   )))
@@ -904,6 +915,7 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
     [detail.label, tool],
   )
   const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status, tool.payload) : detailTitle(detail, active)
+  const target = tool ? getBrowserHarnessTargetFromPayload(tool.toolName, tool.payload) : undefined
   const statusText = active
     ? 'Running'
     : payload.hasError
@@ -929,6 +941,7 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
         className="group/browser-harness-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
         onClick={() => setOpen((prev) => !prev)}
       >
+        <BrowserActivityIcon target={target} className="size-3.5 shrink-0 text-current opacity-75" />
         <span
           className="min-w-0 truncate"
           style={active ? shimmerTextStyles : undefined}
@@ -1283,6 +1296,10 @@ export function SharedInterleavedExploreView({
 
   const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
   const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
+  const isBrowserActivity = Boolean(latestDetail && isBrowserHarnessDetail(latestDetail))
+  const browserActivityTarget = isBrowserActivity && latestDetail?.tool
+    ? getBrowserHarnessTargetFromPayload(latestDetail.tool.toolName, latestDetail.tool.payload)
+    : undefined
   const hasDetailRows = workModel.details.length > 0
   const directCommandShellDetail = getDirectCommandShellDetail(workModel)
   const directFileChangeDetail = getDirectFileChangeDetail(workModel)
@@ -1379,7 +1396,11 @@ export function SharedInterleavedExploreView({
   )
   const summaryContent = (
     <>
-      <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+      {isBrowserActivity ? (
+        <BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75" />
+      ) : (
+        <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+      )}
       <span
         data-streaming-style-part="interleaved-header"
         className={clsx(

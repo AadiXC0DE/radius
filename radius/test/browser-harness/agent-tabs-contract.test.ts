@@ -68,6 +68,40 @@ test('cold native tabs do not report the browser tab id as a renderer WebContent
   assert.equal(snapshot.identity.browserTabId, '9')
 })
 
+test('restored X and Reddit tabs retain favicons across distinct identity namespaces', () => {
+  const x = snapshotTab(fakeBrowserTab({
+    tabId: 25,
+    rendererWebContentsId: 125,
+    webContentsId: 125,
+    browserTabId: 81,
+    title: 'Home / X',
+    url: 'https://x.com/home',
+    favicons: ['https://abs.twimg.com/favicons/twitter.3.ico'],
+  }), null, null)
+  const reddit = snapshotTab(fakeBrowserTab({
+    tabId: 32,
+    rendererWebContentsId: 132,
+    webContentsId: 132,
+    browserTabId: 96,
+    title: 'programming - Reddit',
+    url: 'https://www.reddit.com/r/programming/',
+    favicons: ['https://www.redditstatic.com/shreddit/assets/favicon/64x64.png'],
+  }), null, null)
+
+  assert.deepEqual({
+    tabId: x.tabId,
+    browserTabId: x.browserTabId,
+    rendererWebContentsId: x.identity.rendererWebContentsId,
+    favicon: x.favicon,
+  }, {
+    tabId: '25',
+    browserTabId: '81',
+    rendererWebContentsId: 125,
+    favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+  })
+  assert.equal(reddit.favicon, 'https://www.redditstatic.com/shreddit/assets/favicon/64x64.png')
+})
+
 test('agent tabs unavailable detection prefers the typed error sentinel', async () => {
   const shared = await source('radius/src/main/features/browser-harness/operations/shared.ts')
   const controller = await source('radius/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
@@ -144,6 +178,7 @@ test('browser_claim_tab may start from a chat context while claiming a browser t
   assert.match(claimTab, /agentTabsController\.claim\(context, \{ tabId, browserTabId, targetId, url \}\)/)
   assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
   assert.match(claimTab, /normalizeAgentTabSnapshot\(live\.tab\)/)
+  assert.match(claimTab, /statePart\('browser_claim_tab observation', observe\(webContents, context\)\)/)
   // Claiming never asserts on the STARTING context (the chat page is a legal
   // starting point); the chat-surface guard applies to the claim TARGET, both
   // before renderer ownership is committed and after WebContents resolution.
@@ -310,6 +345,7 @@ test('renderer claim materializes a cold background tab without focusing it', as
     }),
   ]
   const materializedIds: number[] = []
+  const frozenStates: boolean[] = []
   const focusedIds: number[] = []
   const runtime = {
     browser: { tabs },
@@ -329,6 +365,11 @@ test('renderer claim materializes a cold background tab without focusing it', as
         browserTabId: 44,
         browserWindowId: 9,
         getBrowserIdentity: () => ({ browserTabId: 11, browserWindowId: 1 }),
+        frozen: true,
+        setFrozen: (frozen: boolean) => {
+          frozenStates.push(frozen)
+          return true
+        },
         loading: false,
         canGoBack: false,
         canGoForward: false,
@@ -356,6 +397,7 @@ test('renderer claim materializes a cold background tab without focusing it', as
   assert.equal(committed.ok ? committed.tab?.identity.browserWindowId : null, '1')
   assert.equal(committed.ok ? committed.tab?.active : null, false)
   assert.deepEqual(materializedIds, [11])
+  assert.deepEqual(frozenStates, [false])
   assert.deepEqual(focusedIds, [])
 })
 
@@ -578,6 +620,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
       browserTabId: 3,
       title: 'Example Domain',
       url: 'https://example.com/',
+      favicons: ['https://example.com/favicon.ico'],
       active: false,
     }),
   ]
@@ -604,6 +647,8 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
   assert.equal(listed.ok, true)
   const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
   assert.deepEqual(urls, ['radius://chat/', 'https://example.com/'])
+  const example = listed.ok ? listed.tabs?.find((tab) => tab.url === 'https://example.com/') : undefined
+  assert.equal(example?.favicon, 'https://example.com/favicon.ico')
 })
 
 type FakeRuntimeCall = { kind: string; tabId?: number; groupId?: string | null; options?: unknown }

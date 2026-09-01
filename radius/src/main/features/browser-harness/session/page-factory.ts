@@ -2,6 +2,8 @@ import type { WebContents } from 'electron'
 
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
 
+import type { BrowserHarnessRendererTabIdentity } from './renderer-tab-identity.ts'
+
 /**
  * Deterministic owned-page target resolution. The renderer constructs the tab
  * (it owns the fork-specific creation options: partition, popups, preload) and
@@ -193,9 +195,10 @@ export async function resolveOwnedPageWebContents(
   )
 }
 
-export function rendererTabIdentity(snapshot: AgentTabSnapshot): { tabId: string; browserTabId: string } {
+export function rendererTabIdentity(snapshot: AgentTabSnapshot): BrowserHarnessRendererTabIdentity {
   return {
     tabId: snapshot.identity?.tabId ?? snapshot.tabId,
     browserTabId: snapshot.identity?.browserTabId ?? snapshot.browserTabId,
+    ...(snapshot.favicon ? { favicon: snapshot.favicon } : {}),
   }
 }

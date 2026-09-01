@@ -100,6 +100,7 @@ export function createBrowserHarnessToolDefinitions(
       promptSnippet:
         'browser_run: execute a persistent JavaScript cell with browser, tab, tab.radiuswright, tab.inspectRoutes, tab.playwright, tab.storage, page, helpers, context, sleep, fetch, and cdp. Use globalThis.* for state across calls and return the value you want to inspect.',
       promptGuidelines: [
+        'Always include title: a short user-facing description of the browser action being performed (for example, "Read assignment requirements" or "Open billing settings"). Keep it under 80 characters and describe the task, not the implementation.',
         'If the Browser Context already names the active currentBrowserTab, use browser_run immediately; do not spend a tool call on browser_tabs or browser_claim_tab just to confirm it.',
         'Use tab.inspect() or tab.inspectRoutes({ urls, limit }) first for safe page audits, route crawls, form summaries, and button inventories; they avoid hidden/password values and restore the starting URL by default.',
         'Use tab.radiuswright.getByRole/getByText/getByLabel/locator as the default interaction layer; its terminal actions are backed by the browser transport instead of ad hoc page strings.',

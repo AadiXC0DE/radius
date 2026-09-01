@@ -138,6 +138,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         presentation: 'projected',
         cdp: getBrowserPageSession(wc),
       })
+      wireVisibilityEmulation(page)
       page.markReady()
       return page
     },

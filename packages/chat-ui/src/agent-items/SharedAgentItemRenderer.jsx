@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { AlertCircle, Check, ChevronRight, Copy } from 'lucide-react';
-import { getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, redactBrowserHarnessArgs, redactBrowserHarnessValue, } from '@inspector/chat-core/agent/browser-harness';
+import { getBrowserHarnessTargetFromPayload, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, redactBrowserHarnessArgs, redactBrowserHarnessValue, } from '@inspector/chat-core/agent/browser-harness';
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage';
 import { BoundedStreamView } from '../components/BoundedStreamView';
 import { CodeBlock } from '../markdown/CodeBlock';
@@ -17,6 +17,7 @@ import { WebFetchToolPresentation } from '../tools/WebFetch';
 import { WebSearchToolPresentation } from '../tools/WebSearch';
 import { WriteToolPresentation } from '../tools/Write';
 import { SharedAssistantTextView } from './SharedAssistantTextView';
+import { BrowserActivityIcon } from './BrowserActivityIcon';
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents';
 import { bytesWrittenFromToolContent, commandOutputToString, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, mergeToolResultDetails, toolContentToString, } from '../helpers/toolViewUtils';
 import { normalizeLanguage } from '../helpers/diffUtils';
@@ -146,7 +147,8 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
         const displayArgs = redactBrowserHarnessArgs(toolName, args);
         const displayResult = payload.result ? redactBrowserHarnessValue(payload.result) : undefined;
         const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload);
-        return (<GenericToolPresentation label={transcriptTitle} status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'} activeLabel={transcriptTitle} summary={{
+        const browserTarget = getBrowserHarnessTargetFromPayload(toolName, item.payload);
+        return (<GenericToolPresentation label={transcriptTitle} status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'} activeLabel={transcriptTitle} leading={<BrowserActivityIcon target={browserTarget} className="size-4 shrink-0"/>} summary={{
                 label: hasError || wasCancelled ? 'Failed' : 'Completed',
                 detail: Object.keys(args).length > 0 ? Object.keys(args).join(', ') : undefined,
                 success: !hasError && !wasCancelled,

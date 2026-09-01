@@ -4,7 +4,7 @@ import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, Penci
 import { Claude } from '@lobehub/icons';
 import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
-import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
+import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetFromPayload, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { describeFileChange } from './fileChangeModel';
 import { RollingDiffStats } from '../components/RollingDiffStats';
@@ -13,6 +13,7 @@ import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUt
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
 import { useToolHostContext } from '../tools/ToolHostContext';
+import { BrowserActivityIcon } from './BrowserActivityIcon';
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
 function isToolVisible(tool) {
     if (tool.status === 'started' || tool.status === 'streaming') {
@@ -299,6 +300,11 @@ function pushBrowserSummaryPart(parts, details, active = false) {
     const count = details.length;
     if (count <= 0)
         return;
+    if (count === 1 && details[0]?.tool) {
+        const tool = details[0].tool;
+        parts.push(getBrowserHarnessTranscriptTitle(tool.toolName, active ? 'started' : tool.status, tool.payload));
+        return;
+    }
     const targets = uniqueNonEmpty(details.map((detail) => (detail.tool ? getBrowserHarnessTargetLabel(detail.tool.toolName, detail.tool.payload) : '')));
     if (targets.length === 1) {
         const prefix = parts.length === 0
@@ -629,6 +635,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
         summary: [],
     }, [detail.label, tool]);
     const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status, tool.payload) : detailTitle(detail, active);
+    const target = tool ? getBrowserHarnessTargetFromPayload(tool.toolName, tool.payload) : undefined;
     const statusText = active
         ? 'Running'
         : payload.hasError
@@ -645,6 +652,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
     }, [payload.copyText]);
     return (<div data-streaming-style-part="interleaved-browser-harness-row" className="min-w-0">
       <button type="button" data-streaming-style-part="interleaved-browser-harness-title" aria-expanded={open} className="group/browser-harness-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen((prev) => !prev)}>
+        <BrowserActivityIcon target={target} className="size-3.5 shrink-0 text-current opacity-75"/>
         <span className="min-w-0 truncate" style={active ? shimmerTextStyles : undefined} title={title}>
           {title}
         </span>
@@ -870,6 +878,10 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary]);
     const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail);
     const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive);
+    const isBrowserActivity = Boolean(latestDetail && isBrowserHarnessDetail(latestDetail));
+    const browserActivityTarget = isBrowserActivity && latestDetail?.tool
+        ? getBrowserHarnessTargetFromPayload(latestDetail.tool.toolName, latestDetail.tool.payload)
+        : undefined;
     const hasDetailRows = workModel.details.length > 0;
     const directCommandShellDetail = getDirectCommandShellDetail(workModel);
     const directFileChangeDetail = getDirectFileChangeDetail(workModel);
@@ -946,7 +958,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
       {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
-      <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
+      {isBrowserActivity ? (<BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75"/>) : (<ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>)}
       <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}

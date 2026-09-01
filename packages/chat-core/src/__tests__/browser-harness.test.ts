@@ -40,4 +40,76 @@ describe('browser harness tool metadata', () => {
       browserTabId: null,
     })
   })
+
+  it('merges restored claim metadata so favicon and live target identity both survive', () => {
+    const info = getBrowserHarnessToolInfo('browser_claim_tab', undefined, {
+      success: {
+        details: {
+          claimed: {
+            tabId: '25',
+            browserTabId: '81',
+            webContentsId: 125,
+            url: 'https://x.com/home',
+            title: 'Home / X',
+            favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+          },
+          target: {
+            id: 410,
+            webContentsId: 410,
+            targetId: 'wc:410',
+            browserTabId: '81',
+            url: 'https://x.com/i/lists',
+            title: 'Lists / X',
+          },
+          observation: {
+            tab: {
+              id: 410,
+              webContentsId: 410,
+              targetId: 'wc:410',
+              browserTabId: '81',
+              url: 'https://x.com/i/lists',
+              title: 'Lists / X',
+            },
+          },
+        },
+      },
+    })
+
+    expect(info?.target).toEqual({
+      tabId: '25',
+      id: 410,
+      webContentsId: 410,
+      targetId: 'wc:410',
+      browserTabId: '81',
+      url: 'https://x.com/i/lists',
+      title: 'Lists / X',
+      favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+      host: 'x.com',
+      label: 'x.com',
+    })
+  })
+
+  it('uses the current browser tab favicon for browser_tabs results', () => {
+    const info = getBrowserHarnessToolInfo('browser_tabs', undefined, {
+      success: {
+        details: {
+          currentBrowserTab: {
+            tabId: '32',
+            browserTabId: '96',
+            rendererWebContentsId: 132,
+            url: 'https://www.reddit.com/r/programming/',
+            title: 'programming - Reddit',
+            favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/64x64.png',
+          },
+        },
+      },
+    })
+
+    expect(info?.target).toMatchObject({
+      tabId: '32',
+      browserTabId: '96',
+      url: 'https://www.reddit.com/r/programming/',
+      favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/64x64.png',
+    })
+  })
 })

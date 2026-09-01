@@ -15,6 +15,7 @@ const CHAT_SURFACE_URL = 'radius://chat/?id=chat%3Aabc'
 type Harness = {
   session: AgentBrowserSession
   tracked: Map<number, FakeWebContents>
+  borrowedCdps: Map<number, FakeCdp>
   createdPages: AgentPage[]
   createdPageOptions: CreateOwnedPageOptions[]
   releases: Array<{ wcId: number; closeOwned: boolean }>
@@ -26,6 +27,7 @@ type Harness = {
 
 function makeHarness(): Harness {
   const tracked = new Map<number, FakeWebContents>()
+  const borrowedCdps = new Map<number, FakeCdp>()
   const browserTabs = new Map<number, FakeWebContents>()
   const createdPages: AgentPage[] = []
   const createdPageOptions: CreateOwnedPageOptions[] = []
@@ -55,11 +57,14 @@ function makeHarness(): Harness {
       return page
     },
     wrapBorrowedPage: (wc: WebContents) => {
+      const cdp = new FakeCdp()
+      cdp.evaluatePageFunctionImpl = async () => wc.getURL()
+      borrowedCdps.set(wc.id, cdp)
       const page = new AgentPage({
         wc,
         kind: 'borrowed',
         presentation: 'projected',
-        cdp: new FakeCdp(),
+        cdp,
       })
       page.markReady()
       return page
@@ -80,6 +85,7 @@ function makeHarness(): Harness {
   return {
     session: new AgentBrowserSession('scope-1::conv-1', deps),
     tracked,
+    borrowedCdps,
     createdPages,
     createdPageOptions,
     releases,
@@ -274,6 +280,28 @@ test('bindWebContents reuses an existing live page for the same WebContents', as
   assert.equal(second, first)
   assert.equal(first.rendererManaged, true)
   assert.equal(harness.session.activePage, first)
+})
+
+test('claim binding prepares a restored background tab before adopting it', async () => {
+  const harness = makeHarness()
+  const userTab = new FakeWebContents(24, 'https://x.com/home')
+  harness.addTracked(userTab)
+
+  const page = await harness.session.bindWebContentsForControl(userTab.asWebContents(), {
+    rendererManaged: true,
+    expectedUrl: 'https://x.com/',
+    emulateBackground: true,
+  })
+
+  assert.equal(harness.session.activePage, page)
+  assert.equal(harness.session.pages.get(24), page)
+  assert.equal(page.rendererManaged, true)
+  assert.equal(page.hasBackgroundEmulation(), true)
+  assert.equal(userTab.backgroundThrottling, false)
+  assert.deepEqual(harness.borrowedCdps.get(24)?.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.setFocusEmulationEnabled',
+  ])
 })
 
 test('releasePage unbinds and releases renderer-managed tab UI without closing borrowed tabs', async () => {

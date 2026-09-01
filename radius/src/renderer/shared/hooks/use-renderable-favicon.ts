@@ -9,6 +9,7 @@ import {
 
 export function useRenderableFavicon(rawFavicon: string | undefined | null): {
   faviconSrc: string | undefined
+  faviconFailed: boolean
   handleFaviconError: () => void
 } {
   useSyncExternalStore(
@@ -20,17 +21,30 @@ export function useRenderableFavicon(rawFavicon: string | undefined | null): {
   const renderableSrc = getRenderableFaviconSrc(rawFavicon)
   const preferredPixelSize = getPreferredFaviconPixelSize()
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const [failedRawFavicon, setFailedRawFavicon] = useState<string | null>(null)
   const faviconSrc = renderableSrc && failedSrc !== renderableSrc ? renderableSrc : undefined
 
   useEffect(() => {
     setFailedSrc(null)
+    setFailedRawFavicon(null)
     if (!rawFavicon) return
-    void ensureFaviconDataUri(rawFavicon, preferredPixelSize)
+    let cancelled = false
+    void ensureFaviconDataUri(rawFavicon, preferredPixelSize).then((resolved) => {
+      if (!cancelled && !resolved) setFailedRawFavicon(rawFavicon)
+    })
+    return () => {
+      cancelled = true
+    }
   }, [preferredPixelSize, rawFavicon])
 
   const handleFaviconError = useCallback(() => {
     if (renderableSrc) setFailedSrc(renderableSrc)
   }, [renderableSrc])
 
-  return { faviconSrc, handleFaviconError }
+  const faviconFailed = Boolean(
+    (renderableSrc && failedSrc === renderableSrc) ||
+    (rawFavicon && failedRawFavicon === rawFavicon && !renderableSrc),
+  )
+
+  return { faviconSrc, faviconFailed, handleFaviconError }
 }
