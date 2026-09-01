@@ -254,11 +254,11 @@ export class AgentBrowserSession {
     this.deps.noteShell(options.context)
     const existing = this.pages.get(wc.id)
     if (existing?.isLive()) {
-      if (options.rendererManaged) existing.rendererManaged = true
       await existing.prepareForControl({
         expectedUrl: options.expectedUrl,
         emulateBackground: options.emulateBackground,
       })
+      if (options.rendererManaged) existing.rendererManaged = true
       this.lostActivePage = null
       this.bind(existing)
       return existing

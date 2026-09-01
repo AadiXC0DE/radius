@@ -304,6 +304,33 @@ test('claim binding prepares a restored background tab before adopting it', asyn
   ])
 })
 
+test('failed preparation of an existing page preserves its prior renderer ownership', async () => {
+  const harness = makeHarness()
+  const claimTarget = new FakeWebContents(24, 'https://x.com/home')
+  const currentTarget = new FakeWebContents(25, 'https://example.com/current')
+  harness.addTracked(claimTarget)
+  harness.addTracked(currentTarget)
+
+  const existing = harness.session.bindWebContents(claimTarget.asWebContents())
+  const current = harness.session.bindWebContents(currentTarget.asWebContents())
+  existing.prepareForControl = async () => {
+    throw new Error('restored document did not become ready')
+  }
+
+  await assert.rejects(
+    harness.session.bindWebContentsForControl(claimTarget.asWebContents(), {
+      rendererManaged: true,
+      expectedUrl: 'https://x.com/home',
+    }),
+    /restored document did not become ready/,
+  )
+
+  assert.equal(existing.rendererManaged, false)
+  assert.equal(harness.session.activePage, current)
+  assert.equal(await harness.session.releaseAgentControlledTabsAtTurnEnd(), 0)
+  assert.deepEqual(harness.releases, [])
+})
+
 test('releasePage unbinds and releases renderer-managed tab UI without closing borrowed tabs', async () => {
   const harness = makeHarness()
   const userTab = new FakeWebContents(22, 'https://docs.example/')
