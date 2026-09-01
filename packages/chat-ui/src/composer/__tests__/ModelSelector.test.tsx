@@ -19,10 +19,11 @@ const groupedModels: ReadonlyArray<ChatInputModelGroup> = [
     defaultModelId: 'opus-5',
     presentationPolicy: {
       maxPrimaryModels: 3,
-      primaryCanonicalModelIds: ['claude-fable-5', 'claude-opus-5', 'claude-sonnet-5'],
+      primaryCanonicalModelIds: ['claude-fable-5-1', 'claude-opus-5', 'claude-sonnet-5'],
     },
     options: [
       { id: 'opus-4.8', label: 'Opus 4.8' },
+      { id: 'fable-5-1', canonicalModelId: 'claude-fable-5-1', label: 'Fable 5.1', rank: 'Featured' },
       { id: 'fable-5', canonicalModelId: 'claude-fable-5', label: 'Fable 5', rank: 'Featured' },
       { id: 'opus-5', canonicalModelId: 'claude-opus-5', label: 'Opus 5', rank: 'Default' },
       { id: 'sonnet-5', canonicalModelId: 'claude-sonnet-5', label: 'Sonnet 5', rank: 'Featured' },
@@ -119,7 +120,7 @@ describe('ModelSelector', () => {
 
     expect(document.body.textContent).toContain('More Models')
     const menuText = document.body.querySelector('#model-selector-dropdown')?.textContent ?? ''
-    expect(menuText.indexOf('Fable 5')).toBeLessThan(menuText.indexOf('Opus 5'))
+    expect(menuText.indexOf('Fable 5.1')).toBeLessThan(menuText.indexOf('Opus 5'))
     expect(menuText.indexOf('Opus 5')).toBeLessThan(menuText.indexOf('Sonnet 5'))
     expect(menuText.indexOf('GPT-5.6 Sol')).toBeLessThan(menuText.indexOf('GPT-5.6 Terra'))
     expect(menuText.indexOf('GPT-5.6 Terra')).toBeLessThan(menuText.indexOf('GPT-5.6 Luna'))

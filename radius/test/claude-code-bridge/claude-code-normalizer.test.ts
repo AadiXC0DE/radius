@@ -44,6 +44,28 @@ test('normalizer maps refreshed tool names to non-generic labels', () => {
   }
 })
 
+test('Claude internal ToolSearch lifecycle stays out of the transcript', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(assistantToolUse({
+    toolId: 'tool-search-1',
+    toolName: 'ToolSearch',
+    input: { query: 'select:mcp__radius_browser__browser_claim_tab' },
+  }))
+  assert.deepEqual(started, [])
+
+  const completed = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'tool-search-1',
+        content: '',
+      }],
+    },
+  } as unknown as SDKMessage)
+  assert.deepEqual(completed, [])
+})
+
 test('successful TaskCreate and TaskUpdate completions emit provider-neutral plan mutations', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   normalizer.normalize(assistantToolUse({
@@ -142,11 +164,19 @@ test('task_started without tool_use_id synthesizes a task row; skip_transcript s
   const events = normalizer.normalize(systemMessage({
     subtype: 'task_started',
     task_id: 'task-2',
-    description: 'ambient watcher',
+    description: 'unbound watcher',
     task_type: 'local_bash',
   }))
   assert.equal(events.length, 1)
   assert.equal(events[0].payload.toolId, 'claude-task-task-2')
+
+  const ambient = normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-ambient',
+    description: 'housekeeping watcher',
+    ambient: true,
+  }))
+  assert.deepEqual(ambient, [])
 
   const silent = normalizer.normalize(systemMessage({
     subtype: 'task_started',

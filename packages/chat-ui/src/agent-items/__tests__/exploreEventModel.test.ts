@@ -90,6 +90,22 @@ describe('explore event model', () => {
     }), 'Searching for plan mode', 'workspace')).toBe('for plan mode')
   })
 
+  it('hides Claude ToolSearch bookkeeping from summaries and detail rows', () => {
+    const toolSearch = tool({
+      callId: 'tool-search',
+      toolName: 'ToolSearch',
+      label: 'Ran tool',
+      payload: {
+        args: { query: 'select:mcp__radius_browser__browser_claim_tab' },
+        result: { success: { text: '' } },
+      },
+      tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+    })
+
+    expect(generateExploreSummary([toolSearch])).toBe('')
+    expect(__sharedInterleavedExploreViewTest.buildWorkModel([toolSearch]).details).toEqual([])
+  })
+
   it('selects the last subevent icon from the current category', () => {
     expect(getLastExploreToolIcon([tool({ label: 'Searched for "x"', tool: { kind: 'grep', protocol: 'native', isExploreLike: true } })])).toBe(Search)
     expect(getLastExploreToolIcon([tool({ label: 'Searched web for "x"', tool: { kind: 'search', protocol: 'web', isExploreLike: true } })])).toBe(Globe)

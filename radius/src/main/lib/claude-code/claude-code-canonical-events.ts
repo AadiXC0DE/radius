@@ -68,6 +68,7 @@ interface ClaudeTaskMessage {
   output_file?: string
   summary?: string
   skip_transcript?: boolean
+  ambient?: boolean
   usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number }
   last_tool_name?: string
   patch?: {
@@ -278,6 +279,11 @@ const COMPACTION_TOOL_METADATA: ToolMetadata = {
   kind: 'compaction',
   protocol: 'native',
   isExploreLike: false,
+}
+
+/** Claude-internal bookkeeping tools that should never become transcript rows. */
+function isHiddenInternalTool(toolName: string): boolean {
+  return toolName === 'ToolSearch'
 }
 
 /** Strip the Radius browser MCP prefix so a tool reads as `browser_click`, not the raw MCP id. */
@@ -1076,6 +1082,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const existing = this.toolInfoByCallId.get(toolId)
     const merged = { ...(existing?.args ?? {}), ...args }
     this.toolInfoByCallId.set(toolId, { name: toolName, args: merged })
+    if (isHiddenInternalTool(toolName)) return []
     this.seedSubagentActivity(toolName, toolId)
     if (!this.streamStartedToolIds.has(toolId)) {
       this.streamStartedToolIds.add(toolId)
@@ -1154,6 +1161,11 @@ export class ClaudeCodeCanonicalEventNormalizer {
       const toolName = info?.name ?? 'tool'
       const toolId = toolUseId || `claude-tool-${Date.now()}`
       const isError = block.is_error === true
+      if (isHiddenInternalTool(toolName)) {
+        this.toolInfoByCallId.delete(toolUseId)
+        this.streamStartedToolIds.delete(toolUseId)
+        continue
+      }
       const kind = claudeToolKind(toolName)
       // For file tools, enrich result.success with renderer-shaped metadata built
       // from the captured args so the completed card shows +N -M and a diff panel.
@@ -1600,7 +1612,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolId: evt.tool_use_id ?? `claude-task-${taskId}`,
       toolName: spawningTool?.name ?? taskToolNameForTaskType(evt.task_type, evt.subagent_type),
       description: evt.description?.trim() || 'background task',
-      skipTranscript: evt.skip_transcript === true,
+      skipTranscript: evt.skip_transcript === true || evt.ambient === true,
     }
     this.taskInfoByTaskId.set(taskId, info)
     return info
