@@ -69,6 +69,7 @@ const {
 type ChatInputProps = {
   value: string
   onChange: (value: string) => void
+  activityContent?: React.ReactNode
   placeholder?: string
   disabled?: boolean
   sendDisabled?: boolean
@@ -614,6 +615,7 @@ function attachmentCountsForSubmit(item: ChatInputAttachmentItem) {
 export function ChatInput({
   value,
   onChange,
+  activityContent,
   placeholder = 'Plan, @ for context, / for skills, ...',
   disabled = false,
   sendDisabled = false,
@@ -1232,9 +1234,10 @@ export function ChatInput({
     ? <QueuedMessagesPanel queueFeature={queuePanelFeature} />
     : null
   const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming
-  const hasComposerOverlay = Boolean(
+  const hasInputOverlayContent = Boolean(
     reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature,
   )
+  const hasAboveComposerContent = Boolean(activityContent || hasInputOverlayContent)
   const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments)
 
   const containerClasses = minimal
@@ -1327,36 +1330,50 @@ export function ChatInput({
       onDragLeave={attachmentFeature?.onDragLeave}
       onDrop={attachmentFeature?.onDrop}
       className={cn(
-        'relative overflow-visible px-2 transition-all duration-120 ease-in-out',
+        'pointer-events-none relative overflow-visible px-2 transition-all duration-120 ease-in-out',
         minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5',
       )}
     >
-      {hasComposerOverlay ? (
-        <div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
+      {hasAboveComposerContent ? (
+        <div
+          data-chat-above-composer-stack=""
+          className="pointer-events-none relative z-40 -mx-2"
+        >
           <div className="flex flex-col">
-            {reviewFeature?.visible ? (
-              <ReviewActionsPanel
-                onUndoAll={reviewFeature.onUndoAll}
-                onKeepAll={reviewFeature.onKeepAll}
-                onStop={reviewFeature.onStop}
-                files={reviewFeature.files}
-                fileCount={reviewFeature.fileCount}
-                isProcessing={reviewFeature.isProcessing}
-                isStreaming={reviewFeature.isStreaming}
-              />
+            {activityContent ? (
+              <div data-chat-composer-activity="">
+                {activityContent}
+              </div>
             ) : null}
-            {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature} /> : null}
-            {queuedMessagesPanel}
-            {showGeneratingIndicator ? (
-              <GeneratingIndicator isStreaming={isStreaming} onStop={onStop} />
+            {hasInputOverlayContent ? (
+              <div className="px-2">
+                <div className="flex flex-col">
+                  {reviewFeature?.visible ? (
+                    <ReviewActionsPanel
+                      onUndoAll={reviewFeature.onUndoAll}
+                      onKeepAll={reviewFeature.onKeepAll}
+                      onStop={reviewFeature.onStop}
+                      files={reviewFeature.files}
+                      fileCount={reviewFeature.fileCount}
+                      isProcessing={reviewFeature.isProcessing}
+                      isStreaming={reviewFeature.isStreaming}
+                    />
+                  ) : null}
+                  {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature} /> : null}
+                  {queuedMessagesPanel}
+                  {showGeneratingIndicator ? (
+                    <GeneratingIndicator isStreaming={isStreaming} onStop={onStop} />
+                  ) : null}
+                </div>
+              </div>
             ) : null}
           </div>
         </div>
       ) : null}
 
-      {showPlanPrompt && !hasComposerOverlay ? (
-        <div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 mb-2 flex justify-center px-2">
-          <div className="inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--chat-toolbar-icon-hover)] shadow-[var(--chat-input-shadow)]">
+      {showPlanPrompt && !hasAboveComposerContent ? (
+        <div className="pointer-events-none absolute bottom-full left-0 right-0 z-40 mb-2 flex justify-center px-2">
+          <div className="pointer-events-auto inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--chat-toolbar-icon-hover)] shadow-[var(--chat-input-shadow)]">
             <Lightbulb className="size-3.5 shrink-0 text-[var(--chat-toolbar-icon)]" strokeWidth={1.9} />
             <span className="shrink-0 font-medium">Tip:</span>
             <span className="shrink-0 rounded-md bg-[var(--chat-surface-muted)] px-1.5 py-0.5 text-[12px] leading-4 text-[var(--chat-toolbar-icon)]">
@@ -1381,18 +1398,20 @@ export function ChatInput({
         </div>
       ) : null}
 
-      <div
-        ref={containerRef}
-        data-chat-input-shell=""
-        className={cn(
-          'relative z-30 mt-0 w-full self-start transition-colors',
-          containerClasses,
-          isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]',
-          shellClassName,
-        )}
-        data-chat-input-drop-active={isDragOver ? 'true' : undefined}
-      >
-        <div className="flex flex-col">
+      <div data-chat-input-shell-anchor="" className="relative w-full">
+        <div aria-hidden="true" data-chat-input-backing="" className="pointer-events-none absolute" />
+        <div
+          ref={containerRef}
+          data-chat-input-shell=""
+          className={cn(
+            'pointer-events-auto relative z-30 mt-0 w-full self-start transition-colors',
+            containerClasses,
+            isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]',
+            shellClassName,
+          )}
+          data-chat-input-drop-active={isDragOver ? 'true' : undefined}
+        >
+          <div className="flex flex-col">
             <div className="flex flex-col gap-1">
             {attachmentItems.length > 0 ? (
               <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -1610,7 +1629,8 @@ export function ChatInput({
             </div>
             </div>
           </div>
+          </div>
+        </div>
       </div>
-    </div>
   )
 }

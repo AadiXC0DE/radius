@@ -34,11 +34,12 @@ test('turn worktree snapshots preserve terminal-driven deletion patches without 
     const after = await captureTurnWorktreeSnapshot(dir)
     assert.ok(after)
 
-    const changes = await diffTurnWorktreeSnapshots(before, after)
+    const { changes, complete } = await diffTurnWorktreeSnapshots(before, after)
     await Promise.all([
       disposeTurnWorktreeSnapshot(before),
       disposeTurnWorktreeSnapshot(after),
     ])
+    assert.equal(complete, true)
     assert.deepEqual(changes.map((change) => ({
       path: change.path,
       kind: change.kind,
@@ -79,14 +80,132 @@ test('turn worktree snapshots scope paths to an attached nested project', async 
     const after = await captureTurnWorktreeSnapshot(projectPath)
     assert.ok(after)
 
-    const changes = await diffTurnWorktreeSnapshots(before, after)
+    const { changes, complete } = await diffTurnWorktreeSnapshots(before, after)
     await Promise.all([
       disposeTurnWorktreeSnapshot(before),
       disposeTurnWorktreeSnapshot(after),
     ])
+    assert.equal(complete, true)
     assert.deepEqual(changes.map((change) => [change.path, change.kind]), [
       ['inside.md', 'delete'],
     ])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('turn worktree snapshots retain changes committed before the turn ends', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-turn-worktree-commit-test-'))
+  try {
+    git(dir, ['init', '-q'])
+    git(dir, ['config', 'user.email', 'test@example.com'])
+    git(dir, ['config', 'user.name', 'Test'])
+    await writeFile(join(dir, 'tracked.md'), '# Before\n')
+    git(dir, ['add', 'tracked.md'])
+    git(dir, ['commit', '-qm', 'initial'])
+
+    const before = await captureTurnWorktreeSnapshot(dir)
+    assert.ok(before)
+    await writeFile(join(dir, 'tracked.md'), '# After\n\nCommitted during the turn.\n')
+    git(dir, ['add', 'tracked.md'])
+    git(dir, ['commit', '-qm', 'turn change'])
+    const after = await captureTurnWorktreeSnapshot(dir)
+    assert.ok(after)
+
+    const result = await diffTurnWorktreeSnapshots(before, after)
+    await Promise.all([
+      disposeTurnWorktreeSnapshot(before),
+      disposeTurnWorktreeSnapshot(after),
+    ])
+    assert.equal(result.complete, true)
+    assert.deepEqual(result.changes.map((change) => ({
+      path: change.path,
+      kind: change.kind,
+      linesAdded: change.linesAdded,
+      linesRemoved: change.linesRemoved,
+    })), [{
+      path: 'tracked.md',
+      kind: 'modify',
+      linesAdded: 3,
+      linesRemoved: 1,
+    }])
+    assert.match(result.changes[0]?.patch ?? '', /-# Before/)
+    assert.match(result.changes[0]?.patch ?? '', /\+# After/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('turn worktree snapshots preserve conflict-marker resolution after a merge commit', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-turn-worktree-conflict-test-'))
+  try {
+    git(dir, ['init', '-q'])
+    git(dir, ['config', 'user.email', 'test@example.com'])
+    git(dir, ['config', 'user.name', 'Test'])
+    await writeFile(join(dir, 'conflict.md'), '# Status\nbase\n')
+    git(dir, ['add', 'conflict.md'])
+    git(dir, ['commit', '-qm', 'initial'])
+    git(dir, ['branch', 'feature'])
+
+    await writeFile(join(dir, 'conflict.md'), '# Status\nmain\n')
+    git(dir, ['commit', '-qam', 'main change'])
+    git(dir, ['checkout', '-q', 'feature'])
+    await writeFile(join(dir, 'conflict.md'), '# Status\nfeature\n')
+    git(dir, ['commit', '-qam', 'feature change'])
+    git(dir, ['checkout', '-q', '-'])
+    assert.throws(() => git(dir, ['merge', 'feature']))
+
+    const before = await captureTurnWorktreeSnapshot(dir)
+    assert.ok(before)
+    await writeFile(join(dir, 'conflict.md'), '# Status\nmain and feature\n')
+    git(dir, ['add', 'conflict.md'])
+    git(dir, ['commit', '-qm', 'resolve merge'])
+    const after = await captureTurnWorktreeSnapshot(dir)
+    assert.ok(after)
+
+    const result = await diffTurnWorktreeSnapshots(before, after)
+    await Promise.all([
+      disposeTurnWorktreeSnapshot(before),
+      disposeTurnWorktreeSnapshot(after),
+    ])
+    assert.equal(result.complete, true)
+    assert.deepEqual(result.changes.map((change) => change.path), ['conflict.md'])
+    assert.match(result.changes[0]?.patch ?? '', /-<<<<<<< HEAD/)
+    assert.match(result.changes[0]?.patch ?? '', /-=======/)
+    assert.match(result.changes[0]?.patch ?? '', /->>>>>>> feature/)
+    assert.match(result.changes[0]?.patch ?? '', /\+main and feature/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('turn worktree snapshots refuse to publish a truncated committed snapshot', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-turn-worktree-limit-test-'))
+  try {
+    git(dir, ['init', '-q'])
+    git(dir, ['config', 'user.email', 'test@example.com'])
+    git(dir, ['config', 'user.name', 'Test'])
+    await writeFile(join(dir, 'seed.txt'), 'seed\n')
+    git(dir, ['add', 'seed.txt'])
+    git(dir, ['commit', '-qm', 'initial'])
+
+    const before = await captureTurnWorktreeSnapshot(dir)
+    assert.ok(before)
+    await Promise.all(Array.from({ length: 501 }, (_, index) => (
+      writeFile(join(dir, `generated-${index}.txt`), `${index}\n`)
+    )))
+    git(dir, ['add', '.'])
+    git(dir, ['commit', '-qm', 'large turn'])
+    const after = await captureTurnWorktreeSnapshot(dir)
+    assert.ok(after)
+
+    const result = await diffTurnWorktreeSnapshots(before, after)
+    await Promise.all([
+      disposeTurnWorktreeSnapshot(before),
+      disposeTurnWorktreeSnapshot(after),
+    ])
+    assert.equal(result.complete, false)
+    assert.deepEqual(result.changes, [])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

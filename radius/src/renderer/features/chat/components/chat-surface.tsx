@@ -1274,11 +1274,13 @@ function ShellChatSurfaceControllerHost({
     [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns, session.planProgress],
   )
   const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
-  const composerActivityContent = (
-    <PlanProgressActivity plan={planProgressState.activePlan}>
-      {backgroundTasksContent}
-    </PlanProgressActivity>
-  )
+  const composerActivityContent = planProgressState.activePlan || backgroundTasksContent
+    ? (
+        <PlanProgressActivity plan={planProgressState.activePlan}>
+          {backgroundTasksContent}
+        </PlanProgressActivity>
+      )
+    : null
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
   React.useEffect(() => {
@@ -2678,10 +2680,10 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className={composerStackClassName}>
-      {controller.activityContent}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
+        activityContent={controller.activityContent}
         placeholder={controller.placeholder}
         isStreaming={controller.isStreaming}
         onStop={controller.onStop}

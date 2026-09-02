@@ -15,6 +15,7 @@
 import * as React from 'react'
 
 import type { ProjectGitChangedEvent } from '@shared/project-git/contracts'
+import { acquireProjectGitChangeWatch } from '../../state/project-git-watch-registry'
 
 /** Coalesce bursts of change events into one background re-enumerate. */
 const PREWARM_REENUMERATE_DEBOUNCE_MS = 1_000
@@ -83,7 +84,6 @@ export function acquireProjectGitDiffPrewarm(
 function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => void {
   const debounceMs = api.reenumerateDebounceMs ?? PREWARM_REENUMERATE_DEBOUNCE_MS
   let disposed = false
-  let watchId: string | null = null
   let reenumerateTimer: ReturnType<typeof setTimeout> | null = null
   let pendingWhileHidden = false
   let activeRequestId: string | null = null
@@ -111,28 +111,20 @@ function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => voi
     enumerateNowOrWhenVisible()
   }) ?? null
 
-  const stopChangeListener = api.onChanged((event) => {
-    if (disposed) return
-    if (watchId === null || event.watchId !== watchId) return
-    if (reenumerateTimer) clearTimeout(reenumerateTimer)
-    reenumerateTimer = setTimeout(() => {
-      reenumerateTimer = null
+  const releaseWatch = acquireProjectGitChangeWatch(projectPath, api, {
+    onReady: () => {
+      // Enumerate only after the watch is registered: the main process only
+      // caches enumerate responses for actively watched projects.
       enumerateNowOrWhenVisible()
-    }, debounceMs)
-  })
-
-  void api.watchChanges({ projectPath }).then((response) => {
-    if (!response?.success || !response.watchId) return
-    if (disposed) {
-      api.unwatchChanges({ watchId: response.watchId })
-      return
-    }
-    watchId = response.watchId
-    // Enumerate only after the watch is registered: the main process only
-    // caches enumerate responses for actively watched projects.
-    enumerateNowOrWhenVisible()
-  }).catch(() => {
-    // Prewarm is best-effort: without the watch the panel just loads cold.
+    },
+    onChanged: () => {
+      if (disposed) return
+      if (reenumerateTimer) clearTimeout(reenumerateTimer)
+      reenumerateTimer = setTimeout(() => {
+        reenumerateTimer = null
+        enumerateNowOrWhenVisible()
+      }, debounceMs)
+    },
   })
 
   return () => {
@@ -141,13 +133,9 @@ function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => voi
       clearTimeout(reenumerateTimer)
       reenumerateTimer = null
     }
-    stopChangeListener()
     stopVisibilityListener?.()
     cancelActiveRequest()
-    if (watchId) {
-      api.unwatchChanges({ watchId })
-      watchId = null
-    }
+    releaseWatch()
   }
 }
 

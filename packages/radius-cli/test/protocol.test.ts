@@ -25,4 +25,5 @@ test('public capabilities include reusable group creation and tab opening', () =
   assert.equal(RADIUS_AUTOMATION_CAPABILITIES['events.subscribe'], 1)
   assert.equal(RADIUS_AUTOMATION_CAPABILITIES['groups.create'], 1)
   assert.equal(RADIUS_AUTOMATION_CAPABILITIES['tabs.open'], 1)
+  assert.equal(RADIUS_AUTOMATION_CAPABILITIES['tabs.openProjectChat'], 1)
 })

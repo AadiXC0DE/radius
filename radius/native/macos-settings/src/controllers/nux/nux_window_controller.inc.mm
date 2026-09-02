@@ -1625,6 +1625,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, copy) NSString* firstName;
 @property(nonatomic, copy) NSString* lastName;
 @property(nonatomic, copy) NSString* phase;
+@property(nonatomic, copy) NSString* analyticsPhase;
 @property(nonatomic, assign) NSInteger cardFrameIndex;
 @property(nonatomic, assign) NSInteger readingCardStep;
 @property(nonatomic, assign) BOOL stampConfettiShown;
@@ -1708,6 +1709,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)cancelLaunchOverlay;
 - (void)dismissLaunchScrimAnimated:(BOOL)animated;
 - (void)updateWindowControlsForPhase:(NSString*)phase animated:(BOOL)animated;
+- (void)emitAnalyticsStepViewedIfNeeded:(NSString*)phase;
 - (void)renderSplashScene;
 - (void)registerDisplayFontFromAssets;
 - (BOOL)focus;
@@ -2232,6 +2234,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.lastName = NativeString(DictionaryValue(data, @"lastName"), @"");
   NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
   requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
+  self.phase = @"";
+  self.analyticsPhase = @"";
   self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"privacy"] || [requestedPhase isEqualToString:@"default-browser"] || [requestedPhase isEqualToString:@"stamp"];
   self.startupAnimationCompletionEmitted = NO;
   self.selectedPrivacyChoice = @"";
@@ -3039,6 +3043,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   return self.sceneView.subviews.count > 0 && ![self.phase isEqualToString:phase ?: @""];
 }
 
+- (void)emitAnalyticsStepViewedIfNeeded:(NSString*)phase {
+  NSString* normalizedPhase = phase ?: @"";
+  if ([self.analyticsPhase isEqualToString:normalizedPhase]) return;
+  self.analyticsPhase = normalizedPhase;
+  if (normalizedPhase.length > 0) {
+    EmitNuxActionPayload(@{
+      @"type" : @"analytics-step-viewed",
+      @"step" : normalizedPhase,
+    });
+  }
+}
+
 - (void)updateWindowControlsForPhase:(NSString*)phase animated:(BOOL)animated {
   if (!self.panel) return;
 
@@ -3107,6 +3123,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   incoming.wantsLayer = YES;
   incoming.layer.backgroundColor = NSColor.clearColor.CGColor;
   self.phase = phase ?: @"";
+  [self emitAnalyticsStepViewedIfNeeded:self.phase];
   [self updateWindowControlsForPhase:self.phase animated:animated];
   self.currentSceneContainer = incoming;
 
@@ -4125,6 +4142,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     void (^applySharedReveal)(BOOL) = ^(BOOL reveals) {
       __typeof__(self) strongSelf = weakSelf;
       if (!strongSelf) return;
+      EmitNuxAnalyticsInteraction(@"auth_password_visibility_toggled", @{
+        @"enabled" : @(reveals),
+      });
       if ([strongSelf.authPasswordHost isKindOfClass:RadiusNuxAuthFieldHost.class]) {
         [(RadiusNuxAuthFieldHost*)strongSelf.authPasswordHost applyRevealsSecureText:reveals];
       }
@@ -4266,6 +4286,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSRect movingCardTargetFrame = RadiusNuxWelcomeClosedLetterFrame(bounds, letter);
   NSRect movingCardHoverFrame = RadiusNuxWelcomePreviewLetterFrame(bounds, letter, previewFramePath, previewFrame);
   self.phase = @"welcome";
+  [self emitAnalyticsStepViewedIfNeeded:self.phase];
   [self refreshBottomNavigationState];
 
   RadiusNuxOpenCardHintButton* openHint = [[RadiusNuxOpenCardHintButton alloc] initWithFrame:RadiusNuxOpenCardHintFrameForLetterFrame(movingCardTargetFrame)
@@ -4445,6 +4466,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* code = self.subscriptionDeviceCode ?: @"";
   if (code.length == 0) return;
 
+  EmitNuxAnalyticsInteraction(@"device_code_copied", @{
+    @"harnessId" : self.subscriptionDeviceCodeProvider ?: @"",
+  });
+
   [[NSPasteboard generalPasteboard] clearContents];
   [[NSPasteboard generalPasteboard] setString:code forType:NSPasteboardTypeString];
 
@@ -4608,6 +4633,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)dismissSubscriptionDeviceCodeModal:(id)sender {
   (void)sender;
+  EmitNuxAnalyticsInteraction(@"device_code_modal_dismissed", @{
+    @"harnessId" : self.subscriptionDeviceCodeProvider ?: @"",
+  });
   [self hideSubscriptionDeviceCodeModalAnimated:YES];
 }
 
@@ -5278,6 +5306,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     scene = [self sceneContainerForPhase:@"postcard" animated:YES direction:1.0 resetTimers:NO];
   } else {
     self.phase = @"postcard";
+    [self emitAnalyticsStepViewedIfNeeded:self.phase];
     scene = [self activeContentContainer];
     [self removeActiveContentSubviews];
   }
@@ -5354,6 +5383,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     scene = [self sceneContainerForPhase:@"postcard" animated:YES direction:1.0 resetTimers:NO];
   } else {
     self.phase = @"postcard";
+    [self emitAnalyticsStepViewedIfNeeded:self.phase];
     scene = [self activeContentContainer];
     [self removeActiveContentSubviews];
   }
@@ -5409,6 +5439,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   (void)sender;
   if (![self canNavigateBackward]) return;
 
+  EmitNuxAnalyticsInteraction(@"navigation_back_selected", nil);
+
   NSString* phase = self.phase ?: @"";
   if ([phase isEqualToString:@"intro"]) {
     [self renderSplashScene];
@@ -5462,6 +5494,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)navigateForward:(id)sender {
   (void)sender;
   if (![self canNavigateForward]) return;
+
+  EmitNuxAnalyticsInteraction(@"navigation_forward_selected", nil);
 
   NSString* phase = self.phase ?: @"";
   if ([phase isEqualToString:@"splash"]) {
@@ -5521,12 +5555,20 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   (void)sender;
   NSString* email = self.authEmailField.stringValue ?: @"";
   NSString* nextMode = self.authSignupMode ? @"signin" : @"signup";
+  EmitNuxAnalyticsInteraction(@"auth_mode_toggled", @{
+    @"authMode" : nextMode,
+  });
   [self renderAuthFormSceneWithMode:nextMode email:email error:@"" busy:NO];
 }
 
 - (void)submitAuthForm:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+
+  EmitNuxAnalyticsInteraction(@"auth_submit_selected", @{
+    @"authMode" : self.authSignupMode ? @"signup" : @"signin",
+    @"authMethod" : @"password",
+  });
 
   NSString* email = [self.authEmailField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
   NSString* password = self.authPasswordField.stringValue ?: @"";
@@ -5554,6 +5596,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   (void)sender;
   if (self.authBusy) return;
 
+  EmitNuxAnalyticsInteraction(@"auth_verification_submit_selected", @{
+    @"authMethod" : @"email_verification",
+  });
+
   NSString* code = [self.authVerificationCodeField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
   if (code.length == 0) {
     [self showAuthError:@"Enter the verification code from your email."];
@@ -5578,6 +5624,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)startGoogleAuth:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  EmitNuxAnalyticsInteraction(@"auth_oauth_selected", @{
+    @"authMode" : self.authSignupMode ? @"signup" : @"signin",
+    @"authMethod" : @"oauth",
+    @"provider" : @"google",
+  });
   [self showAuthError:@""];
   [self setAuthBusy:YES];
   self.authGoogleButton.title = @"Opening...";
@@ -5593,6 +5644,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)startGitHubAuth:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  EmitNuxAnalyticsInteraction(@"auth_oauth_selected", @{
+    @"authMode" : self.authSignupMode ? @"signup" : @"signin",
+    @"authMethod" : @"oauth",
+    @"provider" : @"github",
+  });
   [self showAuthError:@""];
   [self setAuthBusy:YES];
   self.authGithubButton.title = @"Opening...";
@@ -5607,6 +5663,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)openPostcard:(id)sender {
   (void)sender;
+  EmitNuxAnalyticsInteraction(@"postcard_opened", nil);
   [self startCardOpeningScene];
 }
 
@@ -5792,6 +5849,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)shareStamp:(id)sender {
+  EmitNuxAnalyticsInteraction(@"stamp_share_selected", nil);
   NSString* exportPath = [self personalizedStampExportPath];
   if (exportPath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:exportPath]) return;
   NSURL* fileUrl = [NSURL fileURLWithPath:exportPath];
@@ -5802,13 +5860,19 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)downloadStamp:(id)sender {
   (void)sender;
+  EmitNuxAnalyticsInteraction(@"stamp_download_selected", nil);
   NSString* exportPath = [self personalizedStampExportPath];
-  if (exportPath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:exportPath]) return;
+  if (exportPath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:exportPath]) {
+    EmitNuxAnalyticsInteraction(@"stamp_download_failed", nil);
+    return;
+  }
   NSString* destination = [self stampDownloadDestinationPathForSourcePath:exportPath];
   if ([NSFileManager.defaultManager copyItemAtPath:exportPath toPath:destination error:nil]) {
     self.stampStatusLabel.stringValue = @"Saved to Downloads";
+    EmitNuxAnalyticsInteraction(@"stamp_download_succeeded", nil);
   } else {
     self.stampStatusLabel.stringValue = @"Could not save stamp";
+    EmitNuxAnalyticsInteraction(@"stamp_download_failed", nil);
   }
 }
 
@@ -5859,6 +5923,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     provider = [(NSButton*)sender identifier] ?: @"";
   }
   if (provider.length == 0 || !self.subscriptionOptionButtons[provider]) return;
+  EmitNuxAnalyticsInteraction(@"subscription_provider_selected", @{
+    @"harnessId" : provider,
+  });
   self.pendingHarnessId = provider;
   [self showAuthMethodModalForSelectedProvider];
 }
@@ -5868,6 +5935,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* provider = self.selectedSubscriptionProvider ?: @"";
   if (provider.length == 0) return;
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
+  EmitNuxActionPayload(@{
+    @"type" : @"subscription-continued",
+    @"harnessId" : provider,
+  });
   [self renderPrivacyScene];
 }
 
@@ -5887,6 +5958,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)skipSubscription:(id)sender {
   (void)sender;
+  EmitNuxAnalyticsInteraction(@"subscription_skip_selected", nil);
   [self showSkipSubscriptionConfirmation];
 }
 
@@ -6009,6 +6081,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)dismissSkipSubscriptionConfirmation:(id)sender {
   (void)sender;
+  EmitNuxAnalyticsInteraction(@"subscription_skip_cancelled", nil);
   [self hideSkipSubscriptionConfirmationAnimated:YES];
 }
 
@@ -6016,6 +6089,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   (void)sender;
   [self hideSkipSubscriptionConfirmationAnimated:NO];
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
+  EmitNuxActionPayload(@{@"type" : @"subscription-skipped"});
   [self renderPrivacyScene];
 }
 
@@ -6028,6 +6102,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     choice = ((RadiusNuxDefaultBrowserOptionButton*)sender).identifier ?: @"";
   }
 
+  EmitNuxAnalyticsInteraction(@"privacy_option_selected", @{
+    @"enabled" : @([choice isEqualToString:@"yes"]),
+  });
   [self selectPrivacyChoice:choice];
 }
 
@@ -6057,6 +6134,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   (void)sender;
   NSString* choice = self.selectedPrivacyChoice ?: @"";
   if (choice.length == 0) return;
+  EmitNuxAnalyticsInteraction(@"privacy_continue_selected", @{
+    @"enabled" : @([choice isEqualToString:@"yes"]),
+  });
   EmitNuxActionPayload(@{
     @"type" : @"set-content-blocking",
     @"enabled" : @([choice isEqualToString:@"yes"]),
@@ -6072,6 +6152,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     choice = ((RadiusNuxDefaultBrowserOptionButton*)sender).identifier ?: @"";
   }
 
+  EmitNuxAnalyticsInteraction(@"default_browser_option_selected", @{
+    @"enabled" : @([choice isEqualToString:@"yes"]),
+  });
   [self selectDefaultBrowserChoice:choice];
 }
 
@@ -6101,6 +6184,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   (void)sender;
   NSString* choice = self.selectedDefaultBrowserChoice ?: @"";
   if (choice.length == 0) return;
+  EmitNuxAnalyticsInteraction(@"default_browser_continue_selected", @{
+    @"enabled" : @([choice isEqualToString:@"yes"]),
+  });
   if ([choice isEqualToString:@"yes"]) {
     EmitNuxActionPayload(@{@"type" : @"set-default-browser"});
     return;
@@ -6174,6 +6260,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* helpDescription = NativeString(DictionaryValue(harness, @"helpDescription"), @"");
   NSString* docsUrl = NativeString(DictionaryValue(harness, @"docsUrl"), @"");
   if (helpDescription.length == 0 && docsUrl.length == 0) return;
+  EmitNuxAnalyticsInteraction(@"harness_help_opened", @{
+    @"harnessId" : harnessId,
+  });
 
   const CGFloat popoverWidth = 360.0;
   const CGFloat popoverHeight = docsUrl.length > 0 ? 154.0 : 112.0;
@@ -6219,6 +6308,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* harnessId = self.pendingHarnessId ?: @"";
   NSString* setupLaneId = self.selectedAccountSetupLaneId ?: @"";
   if (harnessId.length == 0 || setupLaneId.length == 0) return;
+  EmitNuxAnalyticsInteraction(@"harness_connect_submit_selected", @{
+    @"harnessId" : harnessId,
+    @"setupLaneId" : setupLaneId,
+  });
   [self setAgentAccountLoginBusy:YES];
   EmitNuxActionPayload(@{
     @"type" : @"connect-harness",
@@ -6326,6 +6419,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
                                       placeholder:NativeString(DictionaryValue(apiKeyLane, @"apiKeyPlaceholder"), @"API key")
                                            secure:YES
                                            parent:modal];
+  if ([self.apiKeyField.superview isKindOfClass:RadiusNuxAuthFieldHost.class]) {
+    __weak RadiusNuxAuthFieldHost* weakApiKeyHost = (RadiusNuxAuthFieldHost*)self.apiKeyField.superview;
+    NSString* analyticsHarnessId = [harnessId copy];
+    weakApiKeyHost.onRevealToggled = ^(BOOL reveals) {
+      EmitNuxAnalyticsInteraction(@"harness_api_key_visibility_toggled", @{
+        @"harnessId" : analyticsHarnessId ?: @"",
+        @"enabled" : @(reveals),
+      });
+      [weakApiKeyHost applyRevealsSecureText:reveals];
+    };
+  }
 
   NSString* apiDescription = NativeString(DictionaryValue(apiKeyLane, @"description"), @"Paste an API key below.");
   NSString* apiCopy = [NSString stringWithFormat:@"%@ Radius stores the key securely on this Mac.", apiDescription];
@@ -6443,6 +6547,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
                                       placeholder:NativeString(DictionaryValue(apiKeyLane, @"apiKeyPlaceholder"), @"API key")
                                            secure:YES
                                            parent:modal];
+  if ([self.apiKeyField.superview isKindOfClass:RadiusNuxAuthFieldHost.class]) {
+    __weak RadiusNuxAuthFieldHost* weakApiKeyHost = (RadiusNuxAuthFieldHost*)self.apiKeyField.superview;
+    NSString* analyticsHarnessId = [harnessId copy];
+    weakApiKeyHost.onRevealToggled = ^(BOOL reveals) {
+      EmitNuxAnalyticsInteraction(@"harness_api_key_visibility_toggled", @{
+        @"harnessId" : analyticsHarnessId ?: @"",
+        @"enabled" : @(reveals),
+      });
+      [weakApiKeyHost applyRevealsSecureText:reveals];
+    };
+  }
 
   NSString* apiDescription = NativeString(DictionaryValue(apiKeyLane, @"description"), @"Paste your API key below.");
   NSString* bodyCopy = [NSString stringWithFormat:@"%@ Radius stores the key securely on this Mac.", apiDescription];
@@ -6542,6 +6657,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)cancelApiKeyModal:(id)sender {
   (void)sender;
   if (self.harnessConnectionBusy && !self.agentAccountLoginBusy) return;
+  EmitNuxAnalyticsInteraction(@"harness_connect_modal_cancelled", @{
+    @"harnessId" : self.pendingHarnessId ?: @"",
+  });
   if (self.agentAccountLoginBusy) {
     [self setAgentAccountLoginBusy:NO];
     if (self.pendingHarnessId.length > 0 && self.selectedAccountSetupLaneId.length > 0) {
@@ -6562,6 +6680,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* setupLaneId = self.selectedApiKeySetupLaneId ?: @"";
   NSString* apiKey = [self.apiKeyField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
   if (harnessId.length == 0 || setupLaneId.length == 0 || self.harnessConnectionBusy) return;
+  EmitNuxAnalyticsInteraction(@"harness_connect_submit_selected", @{
+    @"harnessId" : harnessId,
+    @"setupLaneId" : setupLaneId,
+  });
   if (apiKey.length == 0) {
     [self updateHarnessConnectionBusy:NO error:@"Paste an API key to continue."];
     return;

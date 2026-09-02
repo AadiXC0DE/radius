@@ -6,6 +6,7 @@ import {
   WORKTREE_CREATE_CHANNEL,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
+  WORKTREE_DELETION_ACCEPTED_EVENT,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
@@ -24,6 +25,7 @@ import {
   type BrowserShellRenameWorktreeResponse,
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
+  type BrowserShellWorktreeDeletionAcceptedPayload,
 } from '@shared/worktrees/contracts'
 import {
   confirmNativeWorktreeDelete,
@@ -38,6 +40,8 @@ import {
   deleteRadiusWorktree,
   listRadiusWorktrees,
   renameRadiusWorktree,
+  setWorktreeDeletionAcceptedListener,
+  startDeletingRadiusWorktree,
 } from './worktree-service'
 import { browserShellWorktreeSetupService } from './worktree-setup-service'
 import {
@@ -133,7 +137,26 @@ async function createWorktreeWithRemoteSyncRecovery(
   return response
 }
 
+async function showBackgroundWorktreeDeleteError(
+  parent: BrowserWindow | undefined,
+  response: Extract<BrowserShellDeleteWorktreeResponse, { success: false }>,
+): Promise<void> {
+  try {
+    const liveParent = parent && !parent.isDestroyed() ? parent : undefined
+    await showNativeWorktreeDeleteError(liveParent, response)
+  } catch (error) {
+    console.warn('[worktrees] failed to show background deletion error:', error)
+  }
+}
+
 export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): void {
+  setWorktreeDeletionAcceptedListener((payload: BrowserShellWorktreeDeletionAcceptedPayload) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed()) {
+        window.webContents.send(WORKTREE_DELETION_ACCEPTED_EVENT, payload)
+      }
+    }
+  })
   ipcMain.handle(
     WORKTREE_CREATE_CHANNEL,
     // A created worktree already surfaces in the recent-workspaces response via
@@ -219,18 +242,8 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
   )
   ipcMain.handle(
     WORKTREE_DELETE_CHANNEL,
-    async (_event, request: BrowserShellDeleteWorktreeRequest): Promise<BrowserShellDeleteWorktreeResponse> => {
-      try {
-        await browserShellWorktreeSetupService.stop(request, 'The worktree was deleted before setup finished.')
-      } catch (error) {
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-          errorType: 'git-command-failed',
-        }
-      }
-      return deleteRadiusWorktree(request)
-    },
+    async (_event, request: BrowserShellDeleteWorktreeRequest): Promise<BrowserShellDeleteWorktreeResponse> =>
+      deleteRadiusWorktree(request),
   )
   ipcMain.handle(
     WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
@@ -243,22 +256,30 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
         return { success: false, error: 'Delete cancelled.', errorType: 'cancelled' }
       }
 
-      try {
-        await browserShellWorktreeSetupService.stop(request, 'The worktree was deleted before setup finished.')
-      } catch (error) {
-        const response: BrowserShellDeleteWorktreeResponse = {
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-          errorType: 'git-command-failed',
-        }
-        await showNativeWorktreeDeleteError(parent, response)
-        return response
+      // Release the renderer as soon as deletion is accepted so it can close
+      // the worktree's tabs while archive hooks and Git cleanup continue.
+      const deletion = startDeletingRadiusWorktree(request)
+      if (!deletion.response.success) {
+        await showNativeWorktreeDeleteError(parent, deletion.response)
+        return deletion.response
       }
-      const response = await deleteRadiusWorktree(request)
-      if (!response.success) {
-        await showNativeWorktreeDeleteError(parent, response)
+      if (deletion.completion) {
+        void deletion.completion.then(
+          async (response) => {
+            if (!response.success) {
+              await showBackgroundWorktreeDeleteError(parent, response)
+            }
+          },
+          async (error: unknown) => {
+            await showBackgroundWorktreeDeleteError(parent, {
+              success: false,
+              error: error instanceof Error ? error.message : String(error),
+              errorType: 'git-command-failed',
+            })
+          },
+        )
       }
-      return response
+      return deletion.response
     },
   )
 }

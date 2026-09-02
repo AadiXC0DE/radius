@@ -4,14 +4,19 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
+  areVisibleRangesEqual,
   computeRowOffsets,
+  createVirtualListLayout,
   dropStaleMeasurements,
   findRowIndexAt,
   findVisibleRange,
+  resolveAnchoredScrollTop,
+  shouldRecordMeasuredHeight,
   type VirtualListMeasurementSnapshot,
 } from '../../src/renderer/features/project-git/diff/components/project-git-virtual-list'
 import {
   DIFF_ROW_BODY_CHROME_HEIGHT,
+  DIFF_ROW_COMPACT_MESSAGE_BODY_HEIGHT,
   DIFF_ROW_ESTIMATED_CONTEXT_LINES,
   DIFF_ROW_HEADER_HEIGHT,
   DIFF_ROW_HUNK_BLOCK_GAP_HEIGHT,
@@ -66,6 +71,75 @@ test('visible range stays small for a huge diff', () => {
   const range = findVisibleRange(offsets, 750_000, 900, 600)
   const renderedRows = range.endIndex - range.startIndex + 1
   assert.ok(renderedRows <= 9, `expected <= 9 rendered rows, got ${renderedRows}`)
+})
+
+test('scroll-only range queries reuse one warmed large-list layout', () => {
+  const rows = Array.from({ length: 5_000 }, (_, index) => ({
+    key: `file-${index}`,
+    estimatedHeight: 300 + (index % 3),
+  }))
+  let measurementReads = 0
+  const measuredHeights = new Map<string, number>([['file-10', 420]])
+  const measuredHeightReader: ReadonlyMap<string, number> = {
+    get size() {
+      return measuredHeights.size
+    },
+    get(key: string) {
+      measurementReads += 1
+      return measuredHeights.get(key)
+    },
+    has: (key: string) => measuredHeights.has(key),
+    entries: () => measuredHeights.entries(),
+    keys: () => measuredHeights.keys(),
+    values: () => measuredHeights.values(),
+    forEach: (callback, thisArg) => measuredHeights.forEach(callback, thisArg),
+    [Symbol.iterator]: () => measuredHeights[Symbol.iterator](),
+  }
+
+  const layout = createVirtualListLayout(rows, measuredHeightReader)
+  assert.equal(measurementReads, rows.length)
+  assert.equal(layout.offsets[11] - layout.offsets[10], 420)
+
+  for (let scrollTop = 0; scrollTop < layout.totalHeight; scrollTop += 137) {
+    findVisibleRange(layout.offsets, scrollTop, 900, 600)
+  }
+  assert.equal(
+    measurementReads,
+    rows.length,
+    'scroll queries must binary-search cached offsets without rebuilding row heights',
+  )
+})
+
+test('visible range updates are published only when rendered indices change', () => {
+  const offsets = computeRowOffsets(Array.from({ length: 100 }, () => 100))
+  const initial = findVisibleRange(offsets, 1_000, 500, 600)
+  const sameRows = findVisibleRange(offsets, 1_001, 500, 600)
+  const nextRows = findVisibleRange(offsets, 1_101, 500, 600)
+
+  assert.equal(areVisibleRangesEqual(initial, sameRows), true)
+  assert.equal(areVisibleRangesEqual(initial, nextRows), false)
+})
+
+test('anchor correction preserves the top row only across changed layouts', () => {
+  const rows = [
+    { key: 'a', estimatedHeight: 100 },
+    { key: 'b', estimatedHeight: 100 },
+    { key: 'c', estimatedHeight: 100 },
+  ]
+  const previousLayout = createVirtualListLayout(rows, new Map())
+  const nextLayout = createVirtualListLayout(rows, new Map([['a', 120]]))
+
+  assert.equal(resolveAnchoredScrollTop(previousLayout, nextLayout, 150), 170)
+
+  const withoutAnchor = createVirtualListLayout(rows.slice(2), new Map())
+  assert.equal(resolveAnchoredScrollTop(previousLayout, withoutAnchor, 150), null)
+})
+
+test('first-seen rows do not invalidate layout when warmed heights are exact', () => {
+  assert.equal(shouldRecordMeasuredHeight(undefined, 145, 145), false)
+  assert.equal(shouldRecordMeasuredHeight(undefined, 145, 145.5), false)
+  assert.equal(shouldRecordMeasuredHeight(undefined, 145, 146), true)
+  assert.equal(shouldRecordMeasuredHeight(146, 145, 146), false)
 })
 
 test('an estimate change drops the stale measurement so space opens immediately', () => {
@@ -344,7 +418,16 @@ test('rows whose placeholder is the steady state keep the placeholder height', (
   assert.equal(estimateDiffRowHeight(deferred), placeholderHeight)
 
   const binary = makeFileEntry({ isBinary: true, load: { kind: 'binary' } })
-  assert.equal(estimateDiffRowHeight(binary), placeholderHeight)
+  assert.equal(
+    estimateDiffRowHeight(binary),
+    DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_COMPACT_MESSAGE_BODY_HEIGHT,
+  )
+
+  const error = makeFileEntry({ load: { kind: 'error', message: 'Failed to load.' } })
+  assert.equal(
+    estimateDiffRowHeight(error),
+    DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_COMPACT_MESSAGE_BODY_HEIGHT,
+  )
 
   const statless = makeFileEntry({ hasLineStats: false })
   assert.equal(estimateDiffRowHeight(statless), placeholderHeight)

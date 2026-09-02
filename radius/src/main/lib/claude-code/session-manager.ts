@@ -67,6 +67,10 @@ import {
   redactHarnessLogText,
   warnHarnessRuntime,
 } from '@main/lib/agent-runtime/harness-debug-log.ts'
+import {
+  blockedWorkspaceActivity,
+  isPathWithinWorkspace,
+} from '@main/features/worktrees/workspace-activity-guard'
 
 interface StartTurnOptions {
   requestId: string
@@ -111,6 +115,8 @@ interface TaskRegistryEntry {
   description: string
   startedAt: number
   lastActivity?: string
+  /** SDK-owned housekeeping task: track only to suppress later terminal frames. */
+  ambient: boolean
   /** Launch-time SDK visibility. Terminal frames may set skip_transcript independently. */
   skipTranscript: boolean
   /** SDK task kind (`task_type`/`subagent_type`), for kind-aware hold policy. */
@@ -127,6 +133,7 @@ interface TaskRegistryEntry {
 
 interface ClaudeCodeSession {
   conversationId: string
+  cwd: string
   /** Options that cannot change on a live SDK process; mismatch ⇒ restart. */
   fingerprint: string
   client: ClaudeCodeSdkClientLike
@@ -459,6 +466,7 @@ function taskFieldsFromMessage(message: SDKMessage): {
   subagentType?: string
   taskType?: string
   skipTranscript?: boolean
+  ambient?: boolean
 } | null {
   const evt = message as {
     type?: string
@@ -470,6 +478,7 @@ function taskFieldsFromMessage(message: SDKMessage): {
     task_type?: unknown
     subagent_type?: unknown
     skip_transcript?: unknown
+    ambient?: unknown
     patch?: { status?: unknown; description?: unknown }
   }
   if (evt.type !== 'system' || typeof evt.subtype !== 'string' || !evt.subtype.startsWith('task_')) return null
@@ -488,7 +497,8 @@ function taskFieldsFromMessage(message: SDKMessage): {
     kind: subagentType ?? taskType,
     subagentType,
     taskType,
-    skipTranscript: evt.skip_transcript === true,
+    ambient: evt.ambient === true,
+    skipTranscript: evt.skip_transcript === true || evt.ambient === true,
   }
 }
 
@@ -548,7 +558,7 @@ export class ClaudeCodeSessionManager {
     const session = this.sessions.get(conversationId)
     if (!session || session.closed) return []
     return [...session.backgroundTasks.values()]
-      .filter((entry) => entry.status === 'running')
+      .filter((entry) => entry.status === 'running' && !entry.ambient)
       .map((entry) => ({
         taskId: entry.taskId,
         provider: 'claude-code' as const,
@@ -590,6 +600,15 @@ export class ClaudeCodeSessionManager {
   async startTurn(opts: StartTurnOptions): Promise<void> {
     const { requestId, cwd, request, sink } = opts
     const runId = opts.runId ?? `claude-run-${randomUUID()}`
+
+    if (blockedWorkspaceActivity(cwd)) {
+      sink.end({
+        ok: false,
+        reason: 'error',
+        message: 'This workspace is being deleted and cannot start new activity.',
+      })
+      return
+    }
 
     const resolveNativeConfig = this.hooks.resolveNativeConfig ?? resolveClaudeCodeNativeConfigForRequest
     let nativeConfig: Awaited<ReturnType<typeof resolveClaudeCodeNativeConfigForRequest>>
@@ -897,6 +916,24 @@ export class ClaudeCodeSessionManager {
     await session.pump.catch(() => {})
   }
 
+  hasActiveProject(projectPath: string): boolean {
+    return [...this.sessions.values()].some(
+      (session) => !session.closed && isPathWithinWorkspace(session.cwd, projectPath),
+    )
+  }
+
+  async stopProject(
+    projectPath: string,
+    reason: string,
+  ): Promise<{ stoppedCount: number; remainingCount: number }> {
+    const targets = [...this.sessions.values()].filter(
+      (session) => !session.closed && isPathWithinWorkspace(session.cwd, projectPath),
+    )
+    await Promise.all(targets.map((session) => this.stopSession(session.conversationId, reason)))
+    const remainingCount = targets.filter((session) => this.sessions.get(session.conversationId) === session).length
+    return { stoppedCount: targets.length - remainingCount, remainingCount }
+  }
+
   async closeAll(): Promise<void> {
     await Promise.allSettled(
       [...this.sessions.keys()].map((conversationId) => this.stopSession(conversationId, 'app-quit')),
@@ -928,7 +965,7 @@ export class ClaudeCodeSessionManager {
 
   private sessionFingerprint(
     cwd: string,
-    options: Pick<Options, 'additionalDirectories' | 'allowDangerouslySkipPermissions' | 'plugins' | 'skills'>,
+    options: Pick<Options, 'additionalDirectories' | 'allowDangerouslySkipPermissions' | 'fallbackModel' | 'plugins' | 'skills'>,
     env: NodeJS.ProcessEnv | undefined,
   ): string {
     const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
@@ -945,24 +982,27 @@ export class ClaudeCodeSessionManager {
         : options.skills ?? null,
     })
     const bypassCapability = options.allowDangerouslySkipPermissions === true ? 'enabled' : 'disabled'
-    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${this.sessionEnvFingerprint(env)}`
+    const fallbackModel = options.fallbackModel ?? ''
+    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${fallbackModel}\0${this.sessionEnvFingerprint(env)}`
   }
 
   /**
    * Name WHICH spawn-time property forced the restart. Fingerprints are
-   * NUL-joined `cwd\0roots\0skills\0bypassCapability\0envJson` (see sessionFingerprint).
+   * NUL-joined `cwd\0roots\0skills\0bypassCapability\0fallbackModel\0envJson`
+   * (see sessionFingerprint).
    */
   private describeFingerprintChange(
     oldFingerprint: string,
     newFingerprint: string,
-  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'env' {
-    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldEnv] = oldFingerprint.split('\0')
-    const [newCwd, newRoots, newSkills, newBypassCapability, newEnv] = newFingerprint.split('\0')
+  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' {
+    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldFallbackModel, oldEnv] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newSkills, newBypassCapability, newFallbackModel, newEnv] = newFingerprint.split('\0')
     debugHarnessRuntime('claude-code:session-fingerprint-changed', {
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
       skillsChanged: oldSkills !== newSkills,
       permissionsChanged: oldBypassCapability !== newBypassCapability,
+      fallbackChanged: oldFallbackModel !== newFallbackModel,
       envChanged: oldEnv !== newEnv,
       oldCwd,
       newCwd,
@@ -971,6 +1011,7 @@ export class ClaudeCodeSessionManager {
     if (oldRoots !== newRoots) return 'roots'
     if (oldSkills !== newSkills) return 'skills'
     if (oldBypassCapability !== newBypassCapability) return 'permissions'
+    if (oldFallbackModel !== newFallbackModel) return 'fallback'
     return 'env'
   }
 
@@ -984,7 +1025,7 @@ export class ClaudeCodeSessionManager {
    * casualty the user can observe, so it is named.
    */
   private restartNotice(
-    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'env',
+    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env',
     stoppedTaskDescriptions: string[],
   ): string | undefined {
     const base = cause === 'cwd'
@@ -995,6 +1036,10 @@ export class ClaudeCodeSessionManager {
           ? 'Restarted the Claude Code session for updated skills'
           : cause === 'permissions'
             ? 'Restarted the Claude Code session for updated permission settings'
+            : cause === 'fallback'
+              ? stoppedTaskDescriptions.length > 0
+                ? 'Restarted the Claude Code session to apply the selected model fallback'
+                : undefined
             : stoppedTaskDescriptions.length > 0
               ? 'Restarted the Claude Code session to apply updated environment settings'
               : undefined
@@ -1183,6 +1228,7 @@ export class ClaudeCodeSessionManager {
     const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
     const created: ClaudeCodeSession = {
       conversationId: args.conversationId,
+      cwd: args.cwd,
       fingerprint,
       client,
       normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true, args.cwd),
@@ -1506,11 +1552,12 @@ export class ClaudeCodeSessionManager {
         status: 'running',
         description: task.description ?? 'background task',
         startedAt: Date.now(),
+        ambient: task.ambient === true,
         skipTranscript: task.skipTranscript === true,
         ...(task.kind ? { kind: task.kind } : {}),
-        holdsTurn: taskHoldsTurn(task),
+        holdsTurn: task.ambient !== true && taskHoldsTurn(task),
       })
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (task.ambient !== true) this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     const entry = session.backgroundTasks.get(task.taskId)
@@ -1521,12 +1568,12 @@ export class ClaudeCodeSessionManager {
     if (entry.status !== 'running') return
     if (task.subtype === 'task_notification') {
       entry.status = task.status === 'failed' ? 'failed' : task.status === 'stopped' ? 'stopped' : 'completed'
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (!entry.ambient) this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     if (task.subtype === 'task_progress') {
       entry.lastActivity = task.summary ?? task.description ?? entry.lastActivity
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (!entry.ambient) this.emitBackgroundTasksChanged(session.conversationId)
       return
     }
     if (task.subtype === 'task_updated') {
@@ -1537,14 +1584,14 @@ export class ClaudeCodeSessionManager {
       // and orphan the completion + follow-up (observed live: updated at
       // T+0ms, result at T+896ms, notification at T+898ms).
       if (task.description) entry.description = task.description
-      this.emitBackgroundTasksChanged(session.conversationId)
+      if (!entry.ambient) this.emitBackgroundTasksChanged(session.conversationId)
     }
   }
 
   private runningTaskCount(session: ClaudeCodeSession): number {
     let count = 0
     for (const entry of session.backgroundTasks.values()) {
-      if (entry.status === 'running') count += 1
+      if (entry.status === 'running' && !entry.ambient) count += 1
     }
     return count
   }

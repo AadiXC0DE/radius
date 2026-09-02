@@ -509,7 +509,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
   return (
     <div
       ref={cardRef}
-      className={`my-1.5 focus:outline-none ${actionCardSurfaceClassName}`}
+      className={`pointer-events-auto my-1.5 focus:outline-none ${actionCardSurfaceClassName}`}
       data-question-prompt-card=""
       data-provider={request.provider}
       role="group"

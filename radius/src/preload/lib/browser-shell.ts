@@ -534,6 +534,7 @@ import {
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+  WORKTREE_DELETION_ACCEPTED_EVENT,
   WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
@@ -551,6 +552,7 @@ import {
   type BrowserShellRenameWorktreeResponse,
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
+  type BrowserShellWorktreeDeletionAcceptedPayload,
 } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -583,6 +585,7 @@ import {
   type BrowserShellTerminalApi,
   type BrowserShellTerminalActionResponse,
   type BrowserShellTerminalDataEvent,
+  type BrowserShellTerminalEventSubscriptionRequest,
   type BrowserShellTerminalListRequest,
   type BrowserShellTerminalResizeRequest,
   type BrowserShellTerminalRunProjectScriptRequest,
@@ -939,12 +942,16 @@ function summarizeFileDialogRequest(
 }
 
 const terminalEventSubscriptionCounts = new Map<string, number>()
+const terminalReplayCursors = new Map<string, number>()
 
-function retainTerminalEventSubscription(channel: string): () => void {
+function retainTerminalEventSubscription(channel: string, replayCursor?: number): () => void {
   const count = terminalEventSubscriptionCounts.get(channel) ?? 0
   terminalEventSubscriptionCounts.set(channel, count + 1)
   if (count === 0) {
-    ipcRenderer.send(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, { channel })
+    ipcRenderer.send(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, {
+      channel,
+      ...(replayCursor === undefined ? {} : { replayCursor }),
+    } satisfies BrowserShellTerminalEventSubscriptionRequest)
   }
 
   return () => {
@@ -3057,6 +3064,15 @@ export const browserShell = {
         request,
       ) as Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
     },
+    onDeletionAccepted: (callback: (payload: BrowserShellWorktreeDeletionAcceptedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeDeletionAcceptedPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WORKTREE_DELETION_ACCEPTED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKTREE_DELETION_ACCEPTED_EVENT, handler)
+      }
+    },
   },
   recentWorkspaces: {
     list: () => {
@@ -3106,8 +3122,15 @@ export const browserShell = {
     },
   },
   terminal: ({
-    start: (request: BrowserShellTerminalStartRequest) => {
-      return ipcRenderer.invoke(TERMINAL_START_CHANNEL, request) as Promise<BrowserShellTerminalStartResponse>
+    start: async (request: BrowserShellTerminalStartRequest) => {
+      const response = await ipcRenderer.invoke(
+        TERMINAL_START_CHANNEL,
+        request,
+      ) as BrowserShellTerminalStartResponse
+      if (response.success) {
+        terminalReplayCursors.set(response.snapshot.id, response.replayCursor)
+      }
+      return response
     },
     write: (request: BrowserShellTerminalWriteRequest) => {
       return ipcRenderer.invoke(TERMINAL_WRITE_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
@@ -3141,8 +3164,10 @@ export const browserShell = {
       ) => {
         callback(payload)
       }
-      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
+      const replayCursor = terminalReplayCursors.get(terminalId)
+      const releaseSubscription = retainTerminalEventSubscription(channel, replayCursor)
+      terminalReplayCursors.delete(terminalId)
       return () => {
         ipcRenderer.removeListener(channel, handler)
         releaseSubscription()
@@ -3156,8 +3181,8 @@ export const browserShell = {
       const handler = (_event: IpcRendererEvent, snapshot: BrowserShellTerminalSnapshot) => {
         callback(snapshot)
       }
-      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
+      const releaseSubscription = retainTerminalEventSubscription(channel)
       return () => {
         ipcRenderer.removeListener(channel, handler)
         releaseSubscription()

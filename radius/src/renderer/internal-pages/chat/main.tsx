@@ -1795,7 +1795,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const canRenderTerminalDock = Boolean(terminalConversationId)
   const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
-  const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
+  const composerBranchName = surfaceGit?.status === 'ready'
+    ? surfaceGit.currentBranch
+    : currentBranch
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
   const showBranchControl = hasAttachedProject
   const canOpenReviewDiff = Boolean(conversationId && projectPath)
@@ -3394,18 +3396,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
-    activityContent: (
-      <PlanProgressActivity plan={planProgressState.activePlan}>
-        {backgroundTaskEntries.length > 0 ? (
-          <div className="px-2 pb-1">
-            <BackgroundTasksStrip
-              tasks={backgroundTaskEntries}
-              onStopTask={handleStopBackgroundTask}
-            />
-          </div>
-        ) : null}
-      </PlanProgressActivity>
-    ),
+    activityContent: planProgressState.activePlan || backgroundTaskEntries.length > 0
+      ? (
+          <PlanProgressActivity plan={planProgressState.activePlan}>
+            {backgroundTaskEntries.length > 0 ? (
+              <div className="px-2 pb-1">
+                <BackgroundTasksStrip
+                  tasks={backgroundTaskEntries}
+                  onStopTask={handleStopBackgroundTask}
+                />
+              </div>
+            ) : null}
+          </PlanProgressActivity>
+        )
+      : null,
     input: draft,
     setInput: updateDraft,
     isStreaming,

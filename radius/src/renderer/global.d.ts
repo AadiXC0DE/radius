@@ -351,6 +351,7 @@ import type {
   BrowserShellRenameWorktreeResponse,
   BrowserShellWorktreeSetupRequest,
   BrowserShellWorktreeSetupResponse,
+  BrowserShellWorktreeDeletionAcceptedPayload,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -842,6 +843,19 @@ declare global {
 
   interface BrowserShellBenchmarkBridge {
     snapshot: () => BrowserShellBenchmarkTabSnapshot[]
+    openWorkspaceTab: (request: {
+      projectPath: string
+      projectLabel: string
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+      groupIds?: readonly string[]
+      activate?: boolean
+    }) => Promise<{
+      groupId: string | null
+      tabId: number
+      snapshot: BrowserShellBenchmarkTabSnapshot[]
+    } | null>
     attachProjectToNewtab: (request: {
       browserTabId: number
       projectPath: string
@@ -1001,6 +1015,8 @@ declare global {
   interface BrowserShellElectronWebContentsCreateActiveTabResult {
     tab: ElectronWebContents
     tabId: number
+    groupId?: number
+    activeTabId?: number | null
     acceptedRevision: number
     acceptedLayoutRevision: number
     snapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot
@@ -1012,11 +1028,34 @@ declare global {
       startedAtMs: number
       queueWaitMs: number
       nativeCreateMs: number
+      serviceTotalMs?: number
+      nativeMutationMs?: number
+      ackStateMs?: number
       commitMs?: number
       snapshotMs?: number
       scheduleDeferredSnapshotMs?: number
       totalMs: number
     }
+  }
+
+  interface BrowserShellElectronWebContentsCreateGroupedTabOptions
+    extends BrowserShellElectronWebContentsCreateTabOptions {
+    group: BrowserShellElectronWebContentsTabGroupOptions
+    expectedRevision?: number
+  }
+
+  interface BrowserShellElectronWebContentsCreateGroupedTabResult
+    extends BrowserShellElectronWebContentsCreateActiveTabResult {
+    groupId: number
+    activeTabId: number | null
+    index: number
+    snapshotDeferred: true
+    state: Partial<ElectronWebContentsObservedState> & { id: number }
+  }
+
+  interface BrowserShellElectronWebContentsUpdateTabGroupMetadataResult {
+    acceptedRevision: number
+    acceptedLayoutRevision: number
   }
 
   interface BrowserShellElectronWebContentsCloseTabsResult {
@@ -1230,6 +1269,11 @@ declare global {
     | { after: BrowserShellElectronWebContentsRef }
     | { group: BrowserShellElectronWebContentsPlacementGroupTarget }
 
+  type BrowserShellElectronWebContentsTabGroupBlockPlacement =
+    | BrowserShellElectronWebContentsPlacement
+    | { beforeGroup: number }
+    | { afterGroup: number }
+
   /**
    * How a plain (numeric/'start'/'end'/{index}/{before}/{after}) placement
    * interacts with contiguous group blocks in the strip:
@@ -1244,7 +1288,7 @@ declare global {
     groupId?: number
     index?: number
     placement?: BrowserShellElectronWebContentsPlacement
-    groupPlacement?: BrowserShellElectronWebContentsPlacement
+    groupPlacement?: BrowserShellElectronWebContentsTabGroupBlockPlacement
     title?: string
     color?: string
     collapsed?: boolean
@@ -1343,12 +1387,14 @@ declare global {
          */
         groupIntent?: BrowserShellElectronWebContentsPlacementGroupIntent
       }
-    | {
+    | ({
         type: 'setPinned'
-        tab: BrowserShellElectronWebContentsTabTransactionRef
         pinned: boolean
         options?: BrowserShellElectronWebContentsSetTabPinnedOptions
-      }
+      } & (
+        | { tab: BrowserShellElectronWebContentsTabTransactionRef; tabs?: never }
+        | { tabs: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionRef>; tab?: never }
+      ))
     | {
         type: 'activateTab'
         tab: BrowserShellElectronWebContentsTabTransactionRef
@@ -1477,6 +1523,8 @@ declare global {
     placement?: BrowserShellElectronWebContentsPlacement
     group?: BrowserShellElectronWebContentsCreateTabGroup
     pinned?: boolean
+    reusePrewarmed?: boolean
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
     initialObservedState?: Partial<ElectronWebContentsObservedState>
     initialHydration?: 'full' | 'identity' | 'none'
     metadata?: unknown
@@ -1578,6 +1626,9 @@ declare global {
     createActiveTab(
       options?: BrowserShellElectronWebContentsCreateActiveTabOptions,
     ): Promise<BrowserShellElectronWebContentsCreateActiveTabResult>
+    createGroupedTab(
+      options: BrowserShellElectronWebContentsCreateGroupedTabOptions,
+    ): BrowserShellElectronWebContentsCreateGroupedTabResult
     moveTabs(
       tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
       options: {
@@ -1801,6 +1852,15 @@ declare global {
       shared: boolean
       metadata?: unknown
     }
+    updateTabGroupMetadata(
+      groupId: number,
+      metadata: unknown,
+      options?: {
+        anchor?: BrowserShellElectronWebContentsRef
+        cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+        expectedRevision?: number
+      },
+    ): BrowserShellElectronWebContentsUpdateTabGroupMetadataResult
     moveTabGroup(
       groupId: number,
       index: number,
@@ -2510,6 +2570,9 @@ declare global {
         deleteWithConfirmation: (
           request: BrowserShellDeleteWorktreeWithConfirmationRequest,
         ) => Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
+        onDeletionAccepted: (
+          callback: (payload: BrowserShellWorktreeDeletionAcceptedPayload) => void,
+        ) => () => void
       }
       recentWorkspaces: {
         list: () => Promise<BrowserShellRecentWorkspacesResponse>

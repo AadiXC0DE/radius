@@ -15,6 +15,11 @@ import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDis
 import { useToolHostContext } from '../tools/ToolHostContext';
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
 function isToolVisible(tool) {
+    // Claude's ToolSearch only materializes deferred tool definitions. It is
+    // provider bookkeeping, not user-visible work, and has no shell command or
+    // meaningful output to display. Keep this guard for persisted older events.
+    if (tool.toolName?.toLowerCase() === 'toolsearch')
+        return false;
     if (tool.status === 'started' || tool.status === 'streaming') {
         const toolName = tool.toolName?.toLowerCase() ?? '';
         if (tool.tool?.protocol === 'mcp' || isMcpTool(tool.toolName))

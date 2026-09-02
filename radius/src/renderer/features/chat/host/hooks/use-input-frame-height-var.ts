@@ -1,5 +1,9 @@
 import * as React from 'react'
 
+import {
+  measureChatInputBackingBottomExtensionPx,
+} from '@renderer/features/chat/components/chat-input-backing-geometry'
+
 interface UseInputFrameHeightVarArgs {
   surfaceRef: React.RefObject<HTMLDivElement | null>
   inputFrameRef: React.RefObject<HTMLDivElement | null>
@@ -66,6 +70,7 @@ export function useInputFrameHeightVar({
 
       const inputFrameHeight = inputFrame.getBoundingClientRect().height
       const nextHeight = Math.ceil(inputFrameHeight)
+      const inputBackingBottomExtension = measureChatInputBackingBottomExtensionPx(inputFrame)
       const surfaceHeight = surface.getBoundingClientRect().height || window.innerHeight
       const surfaceWidth = surface.getBoundingClientRect().width || window.innerWidth
       const logoHeight = getStartLogoHeightPx(surfaceWidth)
@@ -104,6 +109,10 @@ export function useInputFrameHeightVar({
 
       surface.style.setProperty('--chat-input-frame-height', `${nextHeight}px`)
       surface.style.setProperty('--chat-input-frame-half-height', `${nextHeight / 2}px`)
+      surface.style.setProperty(
+        '--chat-input-backing-bottom-extension',
+        `${inputBackingBottomExtension}px`,
+      )
       surface.style.setProperty('--internal-chat-start-logo-height', `${startGeometry.logoHeight}px`)
       surface.style.setProperty(
         '--internal-chat-start-input-top',

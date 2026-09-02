@@ -186,12 +186,12 @@ function DiffsPage() {
       setTurnFiles(files)
     })
   }, [payload])
-  const handleSelectionChange = React.useCallback((selection: { mode: 'branch' | 'staged' | 'unstaged'; baseBranch: string | null }) => {
+  const handleSelectionChange = React.useCallback((selection: { mode: 'branch' | 'staged' | 'unstaged' | 'last-turn'; baseBranch: string | null }) => {
     if (!payload || payload.turnId) return
     const nextUrl = buildRadiusCoreProjectGitDiffPageUrl({
       ...payload,
-      mode: selection.mode,
-      baseBranch: selection.baseBranch,
+      mode: selection.mode === 'last-turn' ? null : selection.mode,
+      baseBranch: selection.mode === 'last-turn' ? null : selection.baseBranch,
     })
     if (nextUrl && nextUrl !== window.location.href) {
       window.history.replaceState(null, '', nextUrl)

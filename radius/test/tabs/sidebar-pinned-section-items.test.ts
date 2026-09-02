@@ -6,7 +6,7 @@ import {
   type SidebarPinnedEntryLike,
 } from '../../src/renderer/features/tabs/lib/sidebar-pinned-section-items.ts'
 import {
-  filterStandalonePinnedTabSlotEntries,
+  filterPinnedTabSlotEntries,
   type PinnedTabSlotEntryLike,
 } from '../../src/renderer/features/tabs/lib/pinned-tab-slot-entries.ts'
 
@@ -85,12 +85,12 @@ test('collapsed single pinned drag-out does not keep an empty placeholder behind
   assert.deepEqual(result.pinnedItems, [])
 })
 
-test('standalone pinned entries exclude tabs that belong to pinned groups', () => {
+test('pinned entries exclude tabs that belong to pinned groups', () => {
   const standalone = pinnedEntry('standalone', 1)
   const groupedButNativePinned = pinnedEntry('grouped', 2)
   const unpinned = pinnedEntry('unpinned', 3, false)
 
-  const result = filterStandalonePinnedTabSlotEntries(
+  const result = filterPinnedTabSlotEntries(
     [standalone, groupedButNativePinned, unpinned],
     new Set([2]),
   )
@@ -98,14 +98,14 @@ test('standalone pinned entries exclude tabs that belong to pinned groups', () =
   assert.deepEqual(result, [standalone])
 })
 
-test('standalone pinned entries exclude split slots', () => {
+test('pinned entries include split slots', () => {
   const standalone = pinnedEntry('standalone', 1)
   const split = splitPinnedEntry('split', [2, 3])
 
-  const result = filterStandalonePinnedTabSlotEntries(
+  const result = filterPinnedTabSlotEntries(
     [standalone, split],
     new Set(),
   )
 
-  assert.deepEqual(result, [standalone])
+  assert.deepEqual(result, [standalone, split])
 })

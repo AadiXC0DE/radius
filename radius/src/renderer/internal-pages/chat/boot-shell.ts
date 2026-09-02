@@ -35,6 +35,9 @@ import {
   setPrelaunchComposerComposing,
 } from './prelaunch-composer'
 import radiusLogoMarkUrl from '@inspector/brand/assets/logos/logomark-outline.svg'
+import {
+  measureChatInputBackingBottomExtensionPx,
+} from '@renderer/features/chat/components/chat-input-backing-geometry'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 
 const BOOT_SHELL_ELEMENT_ID = 'radius-chat-boot-shell'
@@ -203,6 +206,8 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): s
   return (
     `<div class="pointer-events-auto relative mx-auto w-full max-w-3xl">`
     + `<div data-chat-input-drop-zone="" class="rounded-2xl transition-colors">`
+    + `<div data-chat-input-shell-anchor="" class="relative w-full">`
+    + `<div aria-hidden="true" data-chat-input-backing="" class="pointer-events-none absolute"></div>`
     + `<div data-chat-input-shell="" class="${COMPOSER_CARD_CLASS}">`
     + `<div class="flex flex-col">`
     + `<div class="flex flex-col gap-1">`
@@ -228,7 +233,7 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): s
     + `<div class="flex shrink-0 items-center justify-end gap-1">`
     + `<button type="button" disabled data-radius-boot-composer-send="" aria-label="Send message" `
     + `class="inline-flex items-center justify-center size-8 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] disabled:pointer-events-none disabled:opacity-50 transition-none">${ARROW_UP_ICON}</button>`
-    + `</div></div></div>`
+    + `</div></div></div></div>`
     + `</div></div></div>`
   )
 }
@@ -369,6 +374,7 @@ function syncBootShellInputFrameGeometry(container: HTMLElement): void {
   const inputFrameHeight = inputFrame.getBoundingClientRect().height
   if (!(inputFrameHeight > 0)) return
   const nextHeight = Math.ceil(inputFrameHeight)
+  const inputBackingBottomExtension = measureChatInputBackingBottomExtensionPx(inputFrame)
   const surfaceRect = surface.getBoundingClientRect()
   const surfaceHeight = surfaceRect.height || window.innerHeight
   const surfaceWidth = surfaceRect.width || window.innerWidth
@@ -390,6 +396,10 @@ function syncBootShellInputFrameGeometry(container: HTMLElement): void {
 
   surface.style.setProperty('--chat-input-frame-height', `${nextHeight}px`)
   surface.style.setProperty('--chat-input-frame-half-height', `${nextHeight / 2}px`)
+  surface.style.setProperty(
+    '--chat-input-backing-bottom-extension',
+    `${inputBackingBottomExtension}px`,
+  )
   surface.style.setProperty('--internal-chat-start-logo-height', `${logoHeight}px`)
   surface.style.setProperty('--internal-chat-start-input-top', `${inputTop + inputFrameHeight / 2}px`)
   surface.style.setProperty('--internal-chat-start-input-translate-y', `${startTranslateY}px`)

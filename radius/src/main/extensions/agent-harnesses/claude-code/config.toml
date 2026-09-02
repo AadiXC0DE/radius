@@ -15,7 +15,7 @@ advancedSetupDocsUrl = "https://code.claude.com/docs/en/settings"
 advancedSetupFile = "settings.json"
 advancedSetupActionId = "claude.openActiveSettings"
 advancedSetupActionLabel = "Open settings.json"
-models = ["Opus 4.8", "Fable 5", "Sonnet 5", "Haiku 4.5"]
+models = ["Opus 4.8", "Fable 5.1", "Fable 5", "Sonnet 5", "Haiku 4.5"]
 settings = ["Existing Claude CLI setup", "Radius-managed API key", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Claude input"]
 

@@ -5,6 +5,7 @@ import {
   type BrowserTabSelectionOptions,
   type MoveTabToSidebarSlotOptions,
   type MoveTabToSidebarSlotResult,
+  type SplitCellFocusOptions,
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -157,6 +158,12 @@ import {
   workspaceLabelForTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import { logShortcutDebug } from '@renderer/lib/shortcuts/shortcut-debug'
+import {
+  createProjectGroupOrderTraceId,
+  logProjectGroupOrderDebug,
+  summarizeProjectGroupOrder,
+  summarizeProjectGroupPlacement,
+} from '@renderer/features/tabs/lib/project-group-order-debug-log'
 
 export const DEFAULT_TAB_URL = NEWTAB_URL
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
@@ -421,6 +428,10 @@ async function waitForBenchmarkTabLoad(
 
 function useBrowserShellBenchmarkBridge(
   runtime: ContentViewRuntime,
+  openWorkspaceTab: (
+    workspace: WorkspaceTabDescriptor,
+    options?: OpenWorkspaceTabOptions,
+  ) => Promise<OpenWorkspaceTabResult | null>,
   attachProjectToBrowserTabAndGroup: (
     browserTabId: number,
     projectPath: string,
@@ -444,12 +455,14 @@ function useBrowserShellBenchmarkBridge(
   ) => void,
 ): void {
   const runtimeRef = React.useRef(runtime)
+  const openWorkspaceTabRef = React.useRef(openWorkspaceTab)
   const attachProjectToBrowserTabAndGroupRef = React.useRef(attachProjectToBrowserTabAndGroup)
   const detachProjectFromBrowserTabAndGroupRef = React.useRef(detachProjectFromBrowserTabAndGroup)
   const addTabToGroupRightFromUiRef = React.useRef(addTabToGroupRightFromUi)
   const seedChatConversationRef = React.useRef(seedChatConversation)
   const setConversationFaviconStatusRef = React.useRef(setConversationFaviconStatus)
   runtimeRef.current = runtime
+  openWorkspaceTabRef.current = openWorkspaceTab
   attachProjectToBrowserTabAndGroupRef.current = attachProjectToBrowserTabAndGroup
   detachProjectFromBrowserTabAndGroupRef.current = detachProjectFromBrowserTabAndGroup
   addTabToGroupRightFromUiRef.current = addTabToGroupRightFromUi
@@ -707,6 +720,27 @@ function useBrowserShellBenchmarkBridge(
         )
         await benchmarkSleep(40)
         return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
+      openWorkspaceTab: async (request) => {
+        const result = await openWorkspaceTabRef.current({
+          rootPath: request.projectPath,
+          label: request.projectLabel,
+          ...(request.workspaceKind ? { kind: request.workspaceKind } : {}),
+          ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
+          ...(request.sourceProjectPath ? { sourceProjectPath: request.sourceProjectPath } : {}),
+        }, {
+          activate: request.activate,
+          projectGroupPlacement: { groupIds: request.groupIds ?? [] },
+        })
+        await benchmarkSleep(80)
+        return result
+          ? {
+              groupId: result.groupId,
+              tabId: result.tabId,
+              snapshot: benchmarkTabSnapshots(runtimeRef.current),
+            }
+          : null
       },
 
       detachProjectFromNewtab: async (browserTabId) => {
@@ -1054,7 +1088,7 @@ interface TabsContextProps {
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
   openOrFocusChatTab: (options: OpenOrFocusChatTabOptions) => Promise<number | null>
   openChatPanelForActiveTab: (options?: OpenChatPanelForActiveTabOptions) => Promise<number | null>
-  focusSplitCell: (cellId: string) => Promise<void>
+  focusSplitCell: (cellId: string, options?: SplitCellFocusOptions) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<void>
   /** Persist drag-resize results onto the matching `TabSlotSplit.sizes`
    *  so they survive re-renders, HMR, and tear-out/recombine. */
@@ -1111,7 +1145,16 @@ interface TabsContextProps {
     options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
   ) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
-  deleteTabGroup: (groupId: string) => void
+  deleteTabGroup: (
+    groupId: string,
+    options?: {
+      deferredSnapshotDelayMs?: number
+      presentImmediately?: boolean
+      recordRecentlyClosed?: boolean
+      snapshotMode?: 'full' | 'deferred'
+      waitForBeforeUnload?: boolean
+    },
+  ) => void
   setEditingTabGroupId: (groupId: string | null) => void
   beginTabTearOutPreview: (
     tabId: number,
@@ -1510,6 +1553,30 @@ export function TabsContextProvider({
     updateConversationLabel,
     updateBrowserTabExtras,
   } = chatHost
+  const attachWorkspaceStateToBrowserTab = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => {
+    const label = workspaceLabelForTabDescriptor(workspace)
+    const workspaceId = workspaceIdForTabDescriptor(workspace)
+    attachProjectToBrowserTab(browserTabId, workspace.rootPath, label, {
+      workspaceKind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+    recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
+      kind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+  }, [attachProjectToBrowserTab])
+  const handleAutomationProjectChatCreated = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => {
+    removeBrowserTab(browserTabId)
+    attachWorkspaceStateToBrowserTab(browserTabId, workspace)
+  }, [attachWorkspaceStateToBrowserTab, removeBrowserTab])
   const handleImportedTabsConsumed = React.useCallback(() => {
     if (!currentProfile?.id) return
     void consumePendingImportedTabs(currentProfile.id)
@@ -1550,6 +1617,7 @@ export function TabsContextProvider({
     onRestoreSnapshotConsumed: handleImportedTabsConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries: handleRestoredTabSnapshotEntries,
+    onAutomationProjectChatCreated: handleAutomationProjectChatCreated,
     newtabPresentationSeed,
   })
   const runtimeTabs = runtime.browser.tabs
@@ -1858,7 +1926,9 @@ export function TabsContextProvider({
   const organizeTabIntoProjectGroup = React.useCallback((
     tabId: number,
     project: ProjectRecord,
-    options: Pick<ProjectGroupPlacementResolution, 'pinned' | 'pinnedGroupIndex'> = { pinned: true },
+    options: Pick<ProjectGroupPlacementResolution, 'pinned' | 'pinnedGroupIndex'> & {
+      operationId?: string
+    } = { pinned: true },
   ): string | null => {
     const existingGroup = runtime.tabGroups.find((group) =>
       group.kind === 'project-chat' &&
@@ -1892,6 +1962,7 @@ export function TabsContextProvider({
         : {}),
       projectId: project.id,
       workspaceKind: project.kind,
+      ...(options.operationId ? { operationId: options.operationId } : {}),
     })
   }, [runtime])
 
@@ -1901,16 +1972,7 @@ export function TabsContextProvider({
   ): ProjectRecord => {
     const label = workspaceLabelForTabDescriptor(workspace)
     const workspaceId = workspaceIdForTabDescriptor(workspace)
-    attachProjectToBrowserTab(browserTabId, workspace.rootPath, label, {
-      workspaceKind: workspace.kind,
-      workspaceId,
-      sourceProjectPath: workspace.sourceProjectPath,
-    })
-    recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
-      kind: workspace.kind,
-      workspaceId,
-      sourceProjectPath: workspace.sourceProjectPath,
-    })
+    attachWorkspaceStateToBrowserTab(browserTabId, workspace)
     return createProjectRecord(
       workspace.rootPath,
       label,
@@ -1922,12 +1984,14 @@ export function TabsContextProvider({
         sourceProjectPath: workspace.sourceProjectPath,
       },
     )
-  }, [attachProjectToBrowserTab, projectsById])
+  }, [attachWorkspaceStateToBrowserTab, projectsById])
 
   const attachWorkspaceToBrowserTabAndGroup = React.useCallback((
     browserTabId: number,
     workspace: WorkspaceTabDescriptor,
-    options?: Pick<ProjectGroupPlacementResolution, 'pinned' | 'pinnedGroupIndex'>,
+    options?: Pick<ProjectGroupPlacementResolution, 'pinned' | 'pinnedGroupIndex'> & {
+      operationId?: string
+    },
   ): Pick<OpenWorkspaceTabResult, 'groupId' | 'project'> => {
     const project = attachWorkspaceToBrowserTab(browserTabId, workspace)
     const groupId = organizeTabIntoProjectGroup(browserTabId, project, options)
@@ -1965,22 +2029,124 @@ export function TabsContextProvider({
     workspace: WorkspaceTabDescriptor,
     options: OpenWorkspaceTabOptions = {},
   ): Promise<OpenWorkspaceTabResult | null> => {
+    const traceId = createProjectGroupOrderTraceId(`open-${workspace.kind ?? 'project'}`)
+    logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:start', {
+      requestedPeerGroupIds: options.projectGroupPlacement?.groupIds ?? [],
+      runtimeGroups: summarizeProjectGroupOrder(
+        runtime.tabGroups,
+        runtime.browser.tabs.map((tab) => tab.tabId),
+      ),
+      runtimeTabIds: runtime.browser.tabs.map((tab) => tab.tabId),
+      workspaceKind: workspace.kind ?? null,
+    })
     const placement = resolveProjectGroupPlacement(options.projectGroupPlacement)
-    const tabId = await runtime.createTab(buildAttachedWorkspaceNewtabUrl(workspace), false, {
-      placement: placement.createTabPlacement,
-    })
-    if (tabId === null) return null
-    removeBrowserTab(tabId)
-    const { groupId, project } = attachWorkspaceToBrowserTabAndGroup(tabId, workspace, {
+    logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:placement-resolved', {
+      createTabPlacement: summarizeProjectGroupPlacement(placement.createTabPlacement),
       pinned: placement.pinned,
-      pinnedGroupIndex: placement.pinnedGroupIndex,
+      pinnedGroupIndex: placement.pinnedGroupIndex ?? null,
     })
-    if (options.activate !== false) {
-      await runtime.switchTab(tabId)
+    const workspaceProjectId = projectIdForRootPath(workspace.rootPath)
+    const existingGroup = runtime.tabGroups.find((group) =>
+      group.kind === 'project-chat' && group.projectId === workspaceProjectId
+    )
+    if (!existingGroup) {
+      const project = createProjectRecord(
+        workspace.rootPath,
+        workspaceLabelForTabDescriptor(workspace),
+        Date.now(),
+        projectsById[workspaceProjectId],
+        {
+          kind: workspace.kind,
+          workspaceId: workspaceIdForTabDescriptor(workspace),
+          sourceProjectPath: workspace.sourceProjectPath,
+        },
+      )
+      const created = await runtime.createTabInNewGroup(
+        buildAttachedWorkspaceNewtabUrl(workspace),
+        options.activate !== false,
+        {
+          name: project.label,
+          kind: 'project-chat',
+          managed: false,
+          pinned: placement.pinned,
+          pinnedGroupIndex: placement.pinnedGroupIndex,
+          projectId: project.id,
+          workspaceKind: project.kind,
+          ...(traceId ? { operationId: traceId } : {}),
+          tabExtras: {
+            ...(currentProfile?.id ? { profileId: currentProfile.id } : {}),
+            projectPath: project.rootPath,
+            projectLabel: project.label,
+            persistenceRootPath: project.rootPath,
+            ...(project.kind ? { workspaceKind: project.kind } : {}),
+            ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}),
+            ...(project.sourceProjectPath
+              ? { sourceProjectPath: project.sourceProjectPath }
+              : {}),
+          },
+        },
+      )
+      if (!created) return null
+      // Cleanup clears tab extras, so it must precede the final workspace attachment.
+      removeBrowserTab(created.tabId)
+      attachWorkspaceToBrowserTab(created.tabId, workspace)
+      logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:complete', {
+        activated: options.activate !== false,
+        groupId: created.groupId,
+        tabId: created.tabId,
+      })
+      return { groupId: created.groupId, project, tabId: created.tabId }
     }
-    return { groupId, project, tabId }
+    const existingProject = createProjectRecord(
+      workspace.rootPath,
+      workspaceLabelForTabDescriptor(workspace),
+      Date.now(),
+      projectsById[workspaceProjectId],
+      {
+        kind: workspace.kind,
+        workspaceId: workspaceIdForTabDescriptor(workspace),
+        sourceProjectPath: workspace.sourceProjectPath,
+      },
+    )
+    const created = await runtime.createTabInExistingGroup(
+      buildAttachedWorkspaceNewtabUrl(workspace),
+      options.activate !== false,
+      existingGroup.id,
+      traceId ?? undefined,
+      {
+        ...(currentProfile?.id ? { profileId: currentProfile.id } : {}),
+        projectPath: existingProject.rootPath,
+        projectLabel: existingProject.label,
+        persistenceRootPath: existingProject.rootPath,
+        ...(existingProject.kind ? { workspaceKind: existingProject.kind } : {}),
+        ...(existingProject.workspaceId ? { workspaceId: existingProject.workspaceId } : {}),
+        ...(existingProject.sourceProjectPath
+          ? { sourceProjectPath: existingProject.sourceProjectPath }
+          : {}),
+      },
+    )
+    if (!created) return null
+    const tabId = created.tabId
+    logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:tab-created', {
+      tabId,
+    })
+    // Cleanup clears tab extras, so it must precede the final workspace attachment.
+    removeBrowserTab(tabId)
+    const project = attachWorkspaceToBrowserTab(tabId, workspace)
+    logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:group-attached', {
+      groupId: created.groupId,
+      tabId,
+    })
+    logProjectGroupOrderDebug(traceId, 'product-flow', 'open-workspace:complete', {
+      activated: options.activate !== false,
+      groupId: created.groupId,
+      tabId,
+    })
+    return { groupId: created.groupId, project, tabId }
   }, [
-    attachWorkspaceToBrowserTabAndGroup,
+    attachWorkspaceToBrowserTab,
+    currentProfile?.id,
+    projectsById,
     removeBrowserTab,
     resolveProjectGroupPlacement,
     runtime,
@@ -1995,12 +2161,41 @@ export function TabsContextProvider({
     [openWorkspaceTabWithProjectGroup, shouldPreserveActiveStreamingChat],
   )
 
-  const handleWorktreeDeleted = React.useCallback((groupId: string, rootPath: string) => {
-    // The folder is gone — close the projected group (and its tabs) and drop
-    // the workspace from the recent list so it can't be reopened.
-    runtime.deleteTabGroup(groupId)
-    recentProjectsStore.forget(rootPath)
+  const closingWorktreeGroupIdsRef = React.useRef(new Set<string>())
+  const closeAcceptedWorktreeGroup = React.useCallback((groupId: string) => {
+    if (closingWorktreeGroupIdsRef.current.has(groupId)) return
+    closingWorktreeGroupIdsRef.current.add(groupId)
+    void runtime.deleteTabGroup(groupId, {
+      deferredSnapshotDelayMs: 80,
+      presentImmediately: true,
+      recordRecentlyClosed: false,
+      snapshotMode: 'deferred',
+      waitForBeforeUnload: false,
+    }).finally(() => {
+      closingWorktreeGroupIdsRef.current.delete(groupId)
+    })
   }, [runtime])
+
+  const handleWorktreeDeleted = React.useCallback((groupId: string, _rootPath: string) => {
+    // Main has accepted deletion and blocked new workspace activity. Close the
+    // projection immediately while quiescence, hooks, and Git continue. The
+    // main-process broadcast can arrive before the invoke response, so dedupe
+    // both paths through the same in-flight group close.
+    closeAcceptedWorktreeGroup(groupId)
+  }, [closeAcceptedWorktreeGroup])
+
+  React.useEffect(() => window.browserShell.worktrees.onDeletionAccepted((payload) => {
+    const matchingGroupIds = runtime.tabGroups.flatMap((group) => {
+      const project = group.projectId ? projectsById[group.projectId] : null
+      return project && (
+        project.workspaceId === payload.workspaceId ||
+        project.rootPath === payload.rootPath
+      ) ? [group.id] : []
+    })
+    for (const groupId of matchingGroupIds) {
+      closeAcceptedWorktreeGroup(groupId)
+    }
+  }), [closeAcceptedWorktreeGroup, projectsById, runtime.tabGroups])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
@@ -2269,6 +2464,7 @@ export function TabsContextProvider({
   useAgentTabsBridge(runtime)
   useBrowserShellBenchmarkBridge(
     runtime,
+    openWorkspaceTabWithProjectGroup,
     attachProjectToBrowserTabAndGroup,
     detachProjectFromBrowserTabAndGroup,
     addTabToGroupRight,

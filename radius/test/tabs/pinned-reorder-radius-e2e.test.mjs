@@ -422,6 +422,7 @@ async function installProbe(hostClient) {
           pinned: pinned.map((element) => {
             const style = getComputedStyle(element);
             return {
+              animationCount: element.getAnimations().length,
               id: Number(element.dataset.tabId),
               opacity: style.opacity,
               transitionProperty: style.transitionProperty,
@@ -761,6 +762,15 @@ function assertVisualHandoff(result, expectedOrder, initialOrder, { expectOrderC
     JSON.stringify(frame.pinnedOrder) !== JSON.stringify(expectedOrder)
   ))
   assert.equal(snapBack, undefined, `renderer must not return to an older DOM order: ${JSON.stringify(snapBack)}`)
+
+  const postCommitLayoutAnimation = result.frames.slice(firstCommittedFrame).flatMap(
+    (frame) => frame.pinned.map((tab) => ({ at: frame.at, ...tab })),
+  ).find((tab) => tab.animationCount > 0)
+  assert.equal(
+    postCommitLayoutAnimation,
+    undefined,
+    `the committed pinned order must not start a second tile animation: ${JSON.stringify(postCommitLayoutAnimation)}`,
+  )
 }
 
 async function runPinnedDrag(hostClient, { sourceId, targetIndex, noOp = false }) {

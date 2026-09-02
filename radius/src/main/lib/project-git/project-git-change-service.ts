@@ -9,6 +9,10 @@ import type {
   ProjectGitWatchChangesResponse,
   ProjectGitUnwatchChangesResponse,
 } from '@shared/project-git/contracts'
+import {
+  blockedWorkspaceActivity,
+  isPathWithinWorkspace,
+} from '../../features/worktrees/workspace-activity-guard.ts'
 import { findGitRoot, listGitIgnoredPaths } from './iso-git.ts'
 
 const WATCH_DEBOUNCE_MS = 250
@@ -76,6 +80,17 @@ export async function watchProjectGitChanges(
 ): Promise<ProjectGitWatchChangesResponse> {
   const projectPath = normalizeProjectPath(rawProjectPath)
   const changeVersion = getProjectGitChangeVersion(projectPath)
+
+  if (blockedWorkspaceActivity(projectPath)) {
+    return {
+      success: false,
+      watchId: null,
+      projectPath,
+      changeVersion,
+      error: 'This workspace is being deleted and cannot start new activity.',
+      errorType: 'git-command-failed',
+    }
+  }
 
   if (!projectPath || !isDirectory(projectPath)) {
     return {
@@ -232,6 +247,20 @@ export async function closeAllProjectGitChangeWatches(): Promise<void> {
   await Promise.allSettled(records.map((record) => closeRecord(record)))
 }
 
+export async function closeProjectGitChangeWatches(rawProjectPath: string): Promise<number> {
+  const projectPath = normalizeProjectPath(rawProjectPath)
+  if (!projectPath) return 0
+  const records = [...recordsByProject.values()].filter(
+    (record) => isPathWithinWorkspace(record.projectPath, projectPath),
+  )
+  for (const record of records) {
+    recordsByProject.delete(record.projectPath)
+    for (const watchId of record.watchIds) projectForWatchId.delete(watchId)
+  }
+  await Promise.all(records.map((record) => closeRecord(record)))
+  return records.length
+}
+
 export function onProjectGitChanged(listener: ChangeListener): () => void {
   changeListeners.add(listener)
   return () => {
@@ -330,6 +359,12 @@ function flushPendingInvalidation(record: ProjectWatchRecord): void {
 
   const changeVersion = incrementProjectVersion(record.projectPath)
   const paths = [...pending.paths].sort()
+  const currentBranch = pending.reason.split(',').some((reason) => {
+    const separatorIndex = reason.indexOf(':')
+    return (separatorIndex >= 0 ? reason.slice(separatorIndex + 1) : reason) === 'HEAD'
+  })
+    ? readCurrentBranchFromGitHead(record.gitDir)
+    : undefined
 
   for (const watchId of record.watchIds) {
     emitChanged({
@@ -339,8 +374,19 @@ function flushPendingInvalidation(record: ProjectWatchRecord): void {
       changeVersion,
       source: pending.source,
       reason: pending.reason,
+      ...(currentBranch !== undefined ? { currentBranch } : {}),
       ...(paths.length > 0 ? { paths } : {}),
     })
+  }
+}
+
+function readCurrentBranchFromGitHead(gitDir: string): string | null | undefined {
+  try {
+    const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim()
+    const symbolicRef = /^ref:\s+refs\/heads\/(.+)$/.exec(head)
+    return symbolicRef?.[1]?.trim() || null
+  } catch {
+    return undefined
   }
 }
 

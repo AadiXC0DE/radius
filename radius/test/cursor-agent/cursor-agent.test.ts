@@ -100,6 +100,7 @@ test('cursor agent harness manifest and settings parse from source and generated
   assert.equal(sourceManifest.id, 'cursor')
   assert.equal(sourceManifest.runtime.provider, CURSOR_AGENT_PROVIDER_ID)
   assert.equal(sourceManifest.runtime.rawAdapter, 'cursor')
+  assert.deepEqual(sourceManifest.runtime.transcript, { interleavedTools: 'all' })
   assert.deepEqual(sourceManifest.binaries, undefined)
   assert.ok(sourceManifest.capabilities?.includes('chat.turn.start'))
   assert.ok(sourceManifest.capabilities?.includes('chat.turn.abort'))

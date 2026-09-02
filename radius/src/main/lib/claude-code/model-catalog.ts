@@ -137,7 +137,7 @@ export async function fetchClaudeCodeModelCatalog(
   const settingsContents = await readFile(getUserClaudeCodeSettingsPath(env), 'utf8').catch(() => '')
   const cacheFingerprint = createAgentHarnessModelCatalogFingerprint({
     schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
-    runtime: '@anthropic-ai/claude-agent-sdk@0.3.219',
+    runtime: '@anthropic-ai/claude-agent-sdk@0.3.257',
     credentialSource,
     setupLaneId,
     settingsContents,

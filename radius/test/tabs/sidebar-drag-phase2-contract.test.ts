@@ -235,16 +235,11 @@ test('current-window changed events fence stale echoes but leave acceptance to c
   assert.doesNotMatch(runtimeSource, /nativeWindowChanged\.sameModelSkipped/)
 })
 
-test('multi-leaf split-row drags never commit onto the pinned drop surface', () => {
+test('multi-leaf split-row drags can commit onto the pinned drop surface as one block', () => {
   const flowSource = readSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
-  assert.match(flowSource, /const multiLeafDrag = current\.draggedTabIds\.length > 1/)
-  assert.match(flowSource, /const pinnedDropSurfaceEntered =\s*!multiLeafDrag &&/)
-  assert.match(flowSource, /const pinnedDropSurfaceRetained =\s*!multiLeafDrag &&/)
-  assert.match(flowSource, /const multiLeafReleaseDrag = current\.draggedTabIds\.length > 1/)
-  assert.match(
-    flowSource,
-    /const effectiveReleasedInPinnedDropZone =\s*!multiLeafReleaseDrag &&/,
-  )
+  assert.doesNotMatch(flowSource, /multiLeafDrag|multiLeafReleaseDrag/)
+  assert.match(flowSource, /buildPinnedDropOrder\([\s\S]*?current\.draggedTabIds/)
+  assert.match(flowSource, /\.\.\.draggedTabIds/)
 })
 
 test('normal sidebar release starts ghost landing before native commit and hands off atomically', () => {
@@ -414,6 +409,7 @@ test('debug Cmd+A produces a durable sidebar observation marker from native and 
   assert.match(preloadSource, /onSidebarDragDebugMarker:/)
   assert.match(sidebarComponentSource, /event\.metaKey[\s\S]*?event\.code === 'KeyA'/)
   assert.match(sidebarComponentSource, /logSidebarDragDebugAlways\('user-marker:command-a'/)
+  assert.match(sidebarComponentSource, /pinnedLayout: captureSidebarPinnedLayoutDebugState\(\)/)
   assert.match(sidebarComponentSource, /captureSidebarVisualDebugSnapshot\(\)/)
   assert.match(sidebarComponentSource, /captureSidebarPointerHitDebugState/)
 })
@@ -514,8 +510,13 @@ test('pinned release uses the existing atomic handoff without a second landing p
   assert.match(pinnedReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setRendererDragGhost\(null\)/)
   assert.match(
     pinnedReleaseSource,
-    /flushSync\(\(\) => \{[\s\S]*?\}\)\s*settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
+    /flushSync\(\(\) => \{[\s\S]*?settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
   )
+  const afterFlushSync = pinnedReleaseSource.slice(
+    pinnedReleaseSource.indexOf('    })', pinnedReleaseSource.indexOf('flushSync(() => {')) + 6,
+    pinnedReleaseSource.indexOf('settleSidebarRuntimeReorderPreviewAfterCommit()'),
+  )
+  assert.doesNotMatch(afterFlushSync, /await |requestAnimationFrame|setTimeout|settleSidebarDragGhost/)
   assert.doesNotMatch(pinnedReleaseSource, /beginPinnedTabLanding|animation\.finished/)
 
   const pinnedBaseStyle = sliceBetween(
@@ -545,7 +546,7 @@ test('pinned-to-normal release delegates unpin and final placement to one native
   assert.match(setPinnedSource, /const targetNormalPlacement = !pinned && anchorHandle && options\.anchorPosition/)
   assert.match(
     setPinnedSource,
-    /type: 'setPinned',[\s\S]*?pinned,[\s\S]*?placement: !options\.preserveOrder && !nativePinnedOrder[\s\S]*?: targetNormalPlacement/,
+    /type: 'setPinned',[\s\S]*?tabs: targetHandles,[\s\S]*?pinned,[\s\S]*?placement: !options\.preserveOrder && !nativePinnedOrder[\s\S]*?: targetNormalPlacement/,
   )
   assert.doesNotMatch(setPinnedSource, /moveTabs/)
 })

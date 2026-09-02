@@ -271,6 +271,71 @@ describe('ChatInput runtime controls', () => {
     }
   })
 
+  it('renders activity and queued messages in one above-composer stack', async () => {
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value=""
+          onChange={() => {}}
+          activityContent={<div data-testid="plan-progress">Step 2 / 3</div>}
+          queue={{
+            messages: [{ id: 'queued-1', text: 'Run the verification suite' }],
+          }}
+        />,
+      )
+    })
+
+    const aboveComposerStack = container.querySelector<HTMLElement>('[data-chat-above-composer-stack]')
+    const inputDropZone = container.querySelector<HTMLElement>('[data-chat-input-drop-zone]')
+    const activity = container.querySelector<HTMLElement>('[data-chat-composer-activity]')
+    const queuedMessage = container.querySelector<HTMLElement>('[data-chat-queued-message]')
+    const inputShellAnchor = container.querySelector<HTMLElement>('[data-chat-input-shell-anchor]')
+    const inputBacking = container.querySelector<HTMLElement>('[data-chat-input-backing]')
+    const inputShell = container.querySelector<HTMLElement>('[data-chat-input-shell]')
+
+    expect(aboveComposerStack).not.toBeNull()
+    expect(inputDropZone?.className).toContain('pointer-events-none')
+    expect(activity).not.toBeNull()
+    expect(queuedMessage).not.toBeNull()
+    expect(aboveComposerStack?.className).toContain('relative')
+    expect(aboveComposerStack?.className).toContain('pointer-events-none')
+    expect(aboveComposerStack?.className).not.toContain('pointer-events-auto')
+    expect(queuedMessage?.parentElement?.className).toContain('pointer-events-auto')
+    expect(aboveComposerStack?.className).not.toContain('absolute')
+    expect(aboveComposerStack?.className).not.toContain('bottom-full')
+    expect(aboveComposerStack?.contains(activity)).toBe(true)
+    expect(aboveComposerStack?.contains(queuedMessage)).toBe(true)
+    expect(activity?.compareDocumentPosition(queuedMessage as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy()
+    expect(inputShellAnchor?.contains(inputBacking)).toBe(true)
+    expect(inputShellAnchor?.contains(inputShell)).toBe(true)
+    expect(inputShell?.className).toContain('pointer-events-auto')
+    expect(inputShellAnchor?.contains(aboveComposerStack)).toBe(false)
+  })
+
+  it('shows the plan suggestion when there is no above-composer activity', async () => {
+    await act(async () => {
+      root.render(
+        <ChatInput
+          value="make a plan for this change"
+          onChange={() => {}}
+          activityContent={null}
+          providers={{
+            value: 'agent',
+            presentation: 'plan-toggle',
+            options: [
+              { id: 'agent', label: 'Agent' },
+              { id: 'plan', label: 'Plan' },
+            ],
+          }}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('to use Plan Mode')
+    expect(container.querySelector('[data-chat-above-composer-stack]')).toBeNull()
+  })
+
   it('cycles from Extra High to Max only when the selected model advertises Max', async () => {
     const onIntelligenceChange = vi.fn()
 

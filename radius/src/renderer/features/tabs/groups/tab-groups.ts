@@ -112,7 +112,7 @@ export function nativeIdFromTabGroupId(groupId: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null
 }
 
-function projectChatGroupId(projectId: string): string {
+export function projectChatGroupId(projectId: string): string {
   return `project-chat:${projectId}`
 }
 
@@ -853,7 +853,7 @@ export function addTabToGroup(
 
 export function nativeTabGroupTitleProperties(
   group: TabGroup,
-  groups: readonly TabGroup[] = [group],
+  groups: readonly TabGroup[],
 ): { metadata: unknown; title: string } {
   return {
     metadata: nativeMetadataForGroup(group, groups),
@@ -2356,7 +2356,7 @@ export function serializeTabGroupsSnapshot(
         const persistedGroup = group.tabIds.length > 0
           ? group
           : normalizeEmptyProjectFolderTabGroup(group)
-        const metadata = cloneJsonValue(nativeMetadataForGroup(persistedGroup))
+        const metadata = cloneJsonValue(nativeMetadataForGroup(persistedGroup, groupsForSnapshot))
         return {
           id: persistedGroup.id,
           ...(persistedGroup.savedGroupId ? { savedGroupId: persistedGroup.savedGroupId } : {}),
