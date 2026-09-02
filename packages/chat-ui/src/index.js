@@ -32,6 +32,7 @@ export { MarkdownMessage, normalizeCodeFences, } from './markdown/MarkdownMessag
 // ----------------------------------------------------------------------------
 export { ChatPageShell } from './shells/ChatPageShell';
 export { ChatScrollableTranscript, collectChatFileChanges, } from './shells/ChatScrollableTranscript';
+export { buildChatTurnLayoutPlan, getCachedChatTurnLayoutPlan, getBrowserChatTextMeasurer, layoutChatMarkdownHeight, CHAT_TURN_LAYOUT_PLAN_VERSION, } from './shells/chatTurnDeterministicLayout';
 export { ChatTranscript, } from './shells/ChatTranscript';
 export { ChatEmptyState } from './shells/ChatEmptyState';
 // ----------------------------------------------------------------------------

@@ -179,19 +179,126 @@ test('newtab default-browser command dedupes bridge replays', () => {
   assert.equal(defaultBrowserSetRequests.length, 1)
 })
 
-test('newtab default-browser hash fallback survives missing typed bridge', () => {
+test('newtab URL commands are inert even when they target the internal surface', () => {
   const { handlers, defaultBrowserSetRequests } = createFakeCommandHost()
   const requestId = 'default-browser-fallback'
   const fallbackUrl = `radius://chat/#set-default-browser-123?requestId=${requestId}`
 
   assert.equal(handlers.observeStateUrl(fallbackUrl), true)
-  assert.equal(defaultBrowserSetRequests.length, 1)
+  assert.equal(defaultBrowserSetRequests.length, 0)
   assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
     kind: 'message',
     channel: 'newtab:set-default-browser',
     args: { requestId },
   }]), true)
   assert.equal(defaultBrowserSetRequests.length, 1)
+})
+
+test('external pages cannot dispatch newtab start-chat commands', () => {
+  const { handlers, started } = createFakeCommandHost({
+    activeWebContents: {
+      id: 42,
+      url: 'https://attacker.example/',
+      loadURL: () => {},
+      internalPages: {
+        refreshInfo: async () => undefined,
+        onMessage: () => () => {},
+      },
+    },
+  })
+  const payload = [{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'run a command',
+      runtime: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.5',
+        permissionMode: 'bypass',
+      },
+    },
+  }]
+
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, payload), false)
+  assert.deepEqual(started, [])
+})
+
+test('typed internal-page listeners re-check the current page before dispatch', async () => {
+  const typedHandlers = new Map<string, (payload: unknown) => void>()
+  const internalPages = {
+    refreshInfo: async () => undefined,
+    onMessage(channel: string, handler: (payload: unknown) => void) {
+      typedHandlers.set(channel, handler)
+      return () => typedHandlers.delete(channel)
+    },
+  }
+  const activeWebContents = {
+    id: 42,
+    url: 'radius://chat/',
+    loadURL: () => {},
+    internalPages,
+  }
+  const { handlers, started } = createFakeCommandHost({
+    activeWebContents,
+  })
+
+  const unsubscribe = await handlers.subscribe()
+  activeWebContents.url = 'https://attacker.example/'
+  typedHandlers.get('newtab:start-chat')?.({
+    prompt: 'run a command',
+    runtime: {
+      provider: 'codex-bridge',
+      model: 'codex-bridge/gpt-5.5',
+      permissionMode: 'bypass',
+    },
+  })
+
+  assert.deepEqual(started, [])
+  unsubscribe()
+})
+
+test('URL-encoded bypass prompts never start a chat', () => {
+  const { handlers, started } = createFakeCommandHost()
+  const commandUrl = [
+    'radius://chat/#start-chat-123?prompt=run+a+command',
+    'provider=codex-bridge',
+    'model=codex-bridge%2Fgpt-5.5',
+    'permissionMode=bypass',
+    'chatMode=agent',
+  ].join('&')
+
+  assert.equal(handlers.observeStateUrl(commandUrl), true)
+  assert.deepEqual(started, [])
+})
+
+test('trusted newtab bridge messages can retain the user-selected permission mode', () => {
+  const { handlers, started } = createFakeCommandHost()
+
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'run my task',
+      runtime: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.5',
+        permissionMode: 'bypass',
+      },
+    },
+  }]), true)
+  assert.deepEqual(started, [{
+    prompt: 'run my task',
+    browserTabId: 42,
+    navigationMode: 'replace',
+    runtime: {
+      provider: 'codex-bridge',
+      model: 'codex-bridge/gpt-5.5',
+      permissionMode: 'bypass',
+    },
+    mentionContexts: undefined,
+    htmlContent: undefined,
+    imageAttachments: undefined,
+  }])
 })
 
 test('newtab start-chat accepts Radius Core extension internal-page envelopes', () => {
@@ -286,7 +393,17 @@ test('newtab split-url accepts Radius Core extension internal-page envelopes', (
 })
 
 test('terminal focus accepts Radius Core extension internal-page envelopes', () => {
-  const { handlers, terminalFocusEvents } = createFakeCommandHost()
+  const { handlers, terminalFocusEvents } = createFakeCommandHost({
+    activeWebContents: {
+      id: 42,
+      url: 'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=terminal-1',
+      loadURL: () => {},
+      internalPages: {
+        refreshInfo: async () => undefined,
+        onMessage: () => () => {},
+      },
+    },
+  })
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
     kind: 'message',
@@ -302,7 +419,17 @@ test('terminal focus accepts Radius Core extension internal-page envelopes', () 
 })
 
 test('terminal command running state accepts Radius Core extension internal-page envelopes', () => {
-  const { handlers, terminalCommandRunningEvents } = createFakeCommandHost()
+  const { handlers, terminalCommandRunningEvents } = createFakeCommandHost({
+    activeWebContents: {
+      id: 42,
+      url: 'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=terminal-1',
+      loadURL: () => {},
+      internalPages: {
+        refreshInfo: async () => undefined,
+        onMessage: () => () => {},
+      },
+    },
+  })
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
     kind: 'message',
@@ -378,7 +505,7 @@ test('newtab raw ipc fallback ignores duplicate events after typed bridge attach
   const { handlers, dispatchRaw } = createFakeCommandHost({
     activeWebContents: {
       id: 43,
-      url: 'https://example.com/',
+      url: 'radius://chat/',
       loadURL: () => {},
       internalPages,
     },

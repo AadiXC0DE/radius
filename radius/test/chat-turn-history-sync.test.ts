@@ -125,6 +125,35 @@ test('turn history sync appends assistant text and drops reasoning payloads', as
   })
 })
 
+test('turn history sync persists only the final visible assistant segment', async () => {
+  await withStore(async (store) => {
+    const started = request([
+      { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Please investigate.' }] },
+    ])
+
+    await persistChatTurnCompletedHistory(started, [
+      event(1, 'message.completed', { itemId: 'preamble', text: 'I will inspect that now.' }),
+      event(2, 'tool.completed', { toolId: 'tool-1', toolName: 'read', label: 'Read files' }),
+      event(3, 'message.completed', { itemId: 'final', text: 'The final answer.' }),
+    ], { ok: true, reason: 'completed' }, store)
+
+    const loaded = await store.load({
+      scopeId: started.context.identity.scopeId,
+      sessionId: started.context.identity.sessionId,
+      persistenceRootPath: started.context.identity.persistenceRootPath,
+    })
+    const assistant = loaded.messages[1] as {
+      parts: Array<{ text?: string }>
+      metadata?: { radiusTranscriptProjection?: { version?: number; assistantTextMode?: string } }
+    }
+    assert.equal(assistant.parts[0]?.text, 'The final answer.')
+    assert.deepEqual(assistant.metadata?.radiusTranscriptProjection, {
+      version: 1,
+      assistantTextMode: 'final-visible-segment',
+    })
+  })
+})
+
 test('turn history sync persists local visible transcript for overwritten turns', async () => {
   await withStore(async (store) => {
     const visibleMessages: BrowserShellChatTurnStartRequest['request']['messages'] = [

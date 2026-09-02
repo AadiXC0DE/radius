@@ -48,6 +48,7 @@ import {
 import {
   signInToWorkOSAuth,
   signOutOfWorkOSAuth,
+  handOffWorkOSAuthPendingEmailVerification,
 } from '@main/lib/workos-auth'
 import {
   ensurePiAuthFile,
@@ -721,6 +722,12 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         )
         if (controller.signal.aborted) return
         if (!result.success) {
+          if (result.pendingEmailVerification) {
+            // Settings has no code-entry UI; the AuthGate in the main window
+            // picks this up and shows the verify-email step with the token.
+            handOffWorkOSAuthPendingEmailVerification(result.pendingEmailVerification)
+            return
+          }
           throw new Error(result.error ?? 'Unable to start WorkOS sign-in')
         }
         scheduleMacPresenterRefresh()

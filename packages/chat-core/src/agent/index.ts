@@ -216,6 +216,20 @@ export type {
   ProcessingOptions,
 } from './output-types'
 
+export {
+  buildChatTextRenderManifest,
+  buildChatTurnRenderSource,
+  buildChatTurnRenderManifest,
+  type ChatTextRenderManifest,
+  type ChatTurnRenderBlockManifest,
+  type ChatTurnRenderManifest,
+  type ChatTurnRenderSource,
+  type ChatWorkBlockRenderSource,
+  type ChatWorkBlockSegmentRenderSource,
+  type ChatWorkBlockSegmentRenderManifest,
+  type ChatWorkBlockRenderManifest,
+} from './chat-turn-render-manifest'
+
 // Adapter interface
 export type {
   AgentAdapter,

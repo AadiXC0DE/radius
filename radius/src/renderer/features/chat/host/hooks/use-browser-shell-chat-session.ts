@@ -12,7 +12,10 @@ import type {
   SendMessageWithPreflightOptions,
   RadiusReducedPlanProgress,
 } from '@inspector/chat-core'
-import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
+import {
+  CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+  type BrowserShellChatEndPayload,
+} from '@shared/chat/contracts'
 import type { BrowserShellChatPersistenceState } from '@shared/chat/history-contracts'
 
 import { browserShellChatPersistence } from '../../transport/browser-shell-chat-persistence'
@@ -38,12 +41,6 @@ import {
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellRadiusTurnSnapshot } from './use-browser-shell-radius-turn-snapshot'
-
-// Hydrate only the most-recent N turns up front, comfortably above the
-// foreground render window (30) so the initial view is full and a couple
-// "show earlier" reveals work before a full re-hydrate is needed. Long
-// conversations no longer load every historical turn's events into memory.
-const INITIAL_HYDRATE_RECENT_TURNS = 60
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
@@ -225,7 +222,7 @@ function useBoundChatSession(
       shouldHydrate: () => !cancelled,
       scopeId,
       sessionId,
-      recentTurnLimit: INITIAL_HYDRATE_RECENT_TURNS,
+      recentTurnLimit: CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
     }).catch(() => {
       // Hydration is an optimization path; persisted chat messages still render.
     })

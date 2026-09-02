@@ -10,6 +10,7 @@ import {
   type BrowserShellWorkOSAuthSession,
   type BrowserShellWorkOSAuthSignInRequest,
   type BrowserShellWorkOSAuthVerifyEmailRequest,
+  type BrowserShellWorkOSAuthPendingEmailVerification,
 } from '@shared/workos-auth/contracts'
 
 import {
@@ -246,6 +247,33 @@ async function emitWorkOSAuthChanged(): Promise<void> {
   })
 }
 
+/**
+ * Surfaces (e.g. Settings) that start OAuth but have no code-entry UI hand the
+ * pending verification to the renderer AuthGate, which owns the verify-email
+ * step. Broadcast on the auth-changed channel as an unauthenticated session so
+ * existing subscribers need no new IPC.
+ */
+export function handOffWorkOSAuthPendingEmailVerification(
+  pendingEmailVerification: BrowserShellWorkOSAuthPendingEmailVerification,
+): void {
+  const session: BrowserShellWorkOSAuthSession = {
+    authenticated: false,
+    user: null,
+    expiresAt: null,
+    sessionId: null,
+    pendingEmailVerification,
+  }
+  authDebug('auth-changed:pending-email-verification', {
+    provider: pendingEmailVerification.provider,
+    windows: authWindowSnapshot(),
+  })
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    window.webContents.send(WORKOS_AUTH_CHANGED_EVENT, session)
+  }
+  focusFirstWindow()
+}
+
 export function registerWorkOSAuthProtocol(): void {
   if (isDefaultAppProcess() && process.argv.length >= 2) {
     authDebug('protocol:register-default-app', {
@@ -367,6 +395,19 @@ export async function signInToWorkOSAuth(
     }
     if (callbackResult.retryExternalUrl && !runtime.openAuthWindow) {
       return { success: true, pendingExternalBrowser: true }
+    }
+    if (callbackResult.pendingEmailVerification) {
+      authDebug('sign-in:complete', {
+        success: false,
+        elapsedMs: Date.now() - startedAt,
+        pendingEmailVerification: true,
+        windows: authWindowSnapshot(),
+      })
+      return {
+        success: false,
+        error: callbackResult.error,
+        pendingEmailVerification: callbackResult.pendingEmailVerification,
+      }
     }
     authDebug('sign-in:complete', {
       success: false,

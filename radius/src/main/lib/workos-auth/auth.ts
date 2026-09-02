@@ -7,6 +7,7 @@ import { createWorkOS } from '@workos-inc/node'
 import type {
   BrowserShellWorkOSAuthOAuthProvider,
   BrowserShellWorkOSAuthPasswordRequest,
+  BrowserShellWorkOSAuthPendingEmailVerification,
   BrowserShellWorkOSAuthPasswordResult,
   BrowserShellWorkOSAuthSession,
   BrowserShellWorkOSAuthSignInRequest,
@@ -387,6 +388,16 @@ async function persistTokenResponse(
   return toPublicSession(session)
 }
 
+class WorkOSAuthEmailVerificationRequiredError extends Error {
+  readonly pendingEmailVerification: BrowserShellWorkOSAuthPendingEmailVerification
+
+  constructor(pendingEmailVerification: BrowserShellWorkOSAuthPendingEmailVerification) {
+    super(`Enter the verification code WorkOS emailed to ${pendingEmailVerification.email} to finish signing in.`)
+    this.name = 'WorkOSAuthEmailVerificationRequiredError'
+    this.pendingEmailVerification = pendingEmailVerification
+  }
+}
+
 class WorkOSAuthProviderMismatchRetryError extends Error {
   readonly retryExternalUrl: string
 
@@ -674,7 +685,20 @@ export async function handleCallback(code: string, state: string | null): Promis
     )
   }
   if (auth.needsEmailVerification) {
-    throw new Error('Email verification is only supported for email/password sign-in.')
+    // WorkOS issues a pending authentication token when a new OAuth identity
+    // (e.g. GitHub) must be linked to an existing user; the sign-in completes
+    // once the emailed code is submitted through `verifyEmail`.
+    authDebug('callback:email-verification-required', {
+      provider: pkce.provider,
+      expectedAuthenticationMethod,
+      emailDomain: auth.email.split('@')[1] || null,
+    })
+    await updateWorkOSAuthStore((current) => ({ ...current, pkce: null }))
+    throw new WorkOSAuthEmailVerificationRequiredError({
+      pendingAuthenticationToken: auth.pendingAuthenticationToken,
+      email: auth.email,
+      provider: pkce.provider as BrowserShellWorkOSAuthOAuthProvider | undefined,
+    })
   }
   if (
     'accessToken' in auth &&
@@ -755,6 +779,13 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
         success: false,
         error: error.message,
         retryExternalUrl: error.retryExternalUrl,
+      }
+    }
+    if (error instanceof WorkOSAuthEmailVerificationRequiredError) {
+      return {
+        success: false,
+        error: error.message,
+        pendingEmailVerification: error.pendingEmailVerification,
       }
     }
     return { success: false, error: workOSAuthUserFacingErrorMessage(error) }

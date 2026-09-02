@@ -6,15 +6,17 @@ import type {
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { StreamingSessionState } from '@inspector/chat-core'
-import type {
-  ChatPageCommand,
-  ChatPageCommandResult,
-  ChatPageConversationSnapshot,
-  ChatPageGitSnapshot,
-  ChatPageProjectSnapshot,
+import {
+  CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION,
+  type ChatPageReadyCapabilities,
+  type ChatPageCommand,
+  type ChatPageCommandResult,
+  type ChatPageConversationSnapshot,
+  type ChatPageGitSnapshot,
+  type ChatPageProjectSnapshot,
   type ChatPageReviewDiffFile,
-  ChatPageSeedSnapshot,
-  ChatPageSnapshot,
+  type ChatPageSeedSnapshot,
+  type ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { computeChatSnapshotSignature } from '@shared/internal-pages/chat-snapshot-signature'
 import { capAgentRunsForSnapshot } from '@shared/internal-pages/chat-snapshot-agentruns-cap'
@@ -363,9 +365,18 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
   const message = toMessagePayload(payload)
   const type = typeof message.type === 'string' ? message.type : ''
   if (type === 'ready') {
+    const rawCapabilities = message.capabilities && typeof message.capabilities === 'object'
+      ? message.capabilities as Record<string, unknown>
+      : null
+    const surfaceOwnedTurnHydration = rawCapabilities?.surfaceOwnedTurnHydration
+    const capabilities: ChatPageReadyCapabilities | undefined =
+      typeof surfaceOwnedTurnHydration === 'number' && Number.isFinite(surfaceOwnedTurnHydration)
+        ? { surfaceOwnedTurnHydration: Math.max(0, Math.floor(surfaceOwnedTurnHydration)) }
+        : undefined
     return {
       type,
       chatId: typeof message.chatId === 'string' ? message.chatId : null,
+      ...(capabilities ? { capabilities } : {}),
     }
   }
   if (type === 'open-side-panel' && typeof message.chatId === 'string') {
@@ -820,6 +831,11 @@ export function installChatCommandBridge(
   // send whose rendered content is byte-identical to the last one delivered.
   // handleReady clears the entry so a (re)mounted page is always re-delivered.
   const lastSnapshotSignatureByConversationId = new Map<string, string>()
+  // Unknown is intentionally lightweight: native readiness can race ahead of
+  // the page's ready command, and assuming "legacy" in that gap would put the
+  // dangerous fallback on the very first snapshot. An explicit ready without
+  // the capability opts an older bundle into the bounded compatibility path.
+  let turnHydrationMode: 'unknown' | 'surface-owned' | 'legacy' = 'unknown'
 
   const bindProjectGitLiveStatus = (projectPath: string | null) => {
     const normalizedProjectPath = projectPath?.trim() || null
@@ -894,7 +910,9 @@ export function installChatCommandBridge(
       setConversationHoverPreviewText(chatId, git.currentBranch)
     }
     const pendingActiveTurnIndex = resolvePendingReplacementIndex(sessionState?.lifecycle)
-    const payload: ChatPageSnapshot = {
+    const rawAgentRuns = radiusTurnSnapshot?.agentRuns ?? []
+    const includeLegacyAgentRuns = turnHydrationMode === 'legacy'
+    const basePayload: ChatPageSnapshot = {
       route: {
         chatId,
         exists,
@@ -911,16 +929,9 @@ export function installChatCommandBridge(
         messageCount: messages.length,
         messages,
         // The active turn id lets the surface attach its local reducer to the
-        // raw event stream. agentRuns is retained only as a back-compat
-        // fallback for older surface bundles — the surface reduces live runs
-        // itself now.
+        // raw event stream. Modern pages never receive agentRuns here.
         activeTurnId: radiusTurnSnapshot?.activeTurnId ?? null,
         activeTurnIndex: radiusTurnSnapshot?.activeTurnIndex ?? pendingActiveTurnIndex,
-        // Cap heavy tool/terminal payloads in this back-compat fallback so a
-        // single serialized snapshot cannot grow unbounded and OOM the host V8
-        // cage. The live surface uses its own hydrated journal; top-level
-        // assistant/thinking prose is never truncated. See chat-snapshot-agentruns-cap.
-        agentRuns: capAgentRunsForSnapshot(radiusTurnSnapshot?.agentRuns ?? []),
       },
       ...(selected || seed?.prompt
         ? {
@@ -954,13 +965,25 @@ export function installChatCommandBridge(
         git,
       },
     }
+    const baseSession = basePayload.session
+    if (!baseSession) return
     // Drop a send whose rendered content is identical to the last one already
     // delivered for this conversation. Posting serializes the whole transcript
     // into a JS source string in the host renderer; the page-load ready/hydrate
     // cascade fires sendChatSnapshot ~8x with byte-identical payloads, and that
     // burst is what exhausted the renderer V8 heap and crash-looped the window.
     // handleReady clears the entry first so a (re)mounted page is never starved.
-    const snapshotSignature = computeChatSnapshotSignature(payload)
+    // Compute identity against the existing store graph before constructing
+    // the capped fallback. For modern pages this signature is lightweight; for
+    // old pages the shallow wrapper lets the existing agent-run fold detect a
+    // changed journal without cloning it first.
+    const signaturePayload = includeLegacyAgentRuns
+      ? {
+          ...basePayload,
+          session: { ...baseSession, agentRuns: rawAgentRuns },
+        }
+      : basePayload
+    const snapshotSignature = computeChatSnapshotSignature(signaturePayload)
     if (chatId && lastSnapshotSignatureByConversationId.get(chatId) === snapshotSignature) {
       logChatSendDebug('chat-bridge:snapshot-skip-unchanged', {
         browserTabId: activeTab?.tabId ?? -1,
@@ -971,6 +994,15 @@ export function installChatCommandBridge(
       return
     }
     if (chatId) lastSnapshotSignatureByConversationId.set(chatId, snapshotSignature)
+    const payload: ChatPageSnapshot = includeLegacyAgentRuns
+      ? {
+          ...basePayload,
+          session: {
+            ...baseSession,
+            agentRuns: capAgentRunsForSnapshot(rawAgentRuns),
+          },
+        }
+      : basePayload
     logChatSendDebug('chat-bridge:send-snapshot', {
       browserTabId: activeTab?.tabId ?? -1,
       webContentsId: wc.id,
@@ -1180,6 +1212,9 @@ export function installChatCommandBridge(
     context: ResolvedChatContext,
     seed?: ChatPageSeedSnapshot,
   ) => {
+    // The current internal page owns bounded event hydration and reduction.
+    // Only an explicitly detected old bundle needs the host-side fallback.
+    if (turnHydrationMode !== 'legacy') return
     const existingTurnSnapshot = browserShellRadiusTurnStore.getSnapshot(
       context.identity.scopeId,
       context.identity.sessionId,
@@ -1241,7 +1276,10 @@ export function installChatCommandBridge(
     // Re-binding the SAME conversation must not tear down + recreate the live
     // subscriptions: that re-pushes/flickers the surface and can drop an
     // in-flight send. selectedSession/context were already refreshed above.
-    if (sameSessionLive) return
+    if (sameSessionLive) {
+      if (turnHydrationMode === 'legacy') void hydrateTurnJournal(selected, context, seed)
+      return
+    }
 
     // Switching to a different conversation: tear down the previous session
     // (incl. its pending persistence timer) before subscribing to the new one.
@@ -1315,7 +1353,7 @@ export function installChatCommandBridge(
         )
       },
     )
-    void hydrateTurnJournal(selected, context, seed)
+    if (turnHydrationMode === 'legacy') void hydrateTurnJournal(selected, context, seed)
 
     const existingMessages = BrowserShellStreamingSessionService.getMessages(
       context.identity.scopeId,
@@ -2128,6 +2166,11 @@ export function installChatCommandBridge(
     [K in ChatPageCommand['type']]: (command: Extract<ChatPageCommand, { type: K }>) => CommandOutcome
   } = {
     ready: (command) => {
+      turnHydrationMode =
+        (command.capabilities?.surfaceOwnedTurnHydration ?? 0) >=
+          CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION
+          ? 'surface-owned'
+          : 'legacy'
       handleReady(command.chatId)
       return { handled: true }
     },
@@ -2436,7 +2479,7 @@ export function installChatCommandBridge(
     const context = selectedSession?.context
     if (!selected || !context) return
     const activeTab = getTab()
-    const extras = getBrowserTabExtras(selected.browserTabId ?? activeTab?.tabId ?? -1)
+    const extras = getDeps().getBrowserTabExtras(selected.browserTabId ?? activeTab?.tabId ?? -1)
     if (buildProjectSnapshot(context, extras).projectPath !== projectPath) return
     sendChatSnapshot(
       selected.conversation.id,
@@ -2559,7 +2602,10 @@ export function installChatCommandBridge(
     const ready = state.ready === true
     // A reload drops ready to false before going true again; clear the dedupe
     // flag so the next becameReady transition recovers the restored chat.
-    if (!ready) readyHandledForCurrentLoad = false
+    if (!ready) {
+      readyHandledForCurrentLoad = false
+      turnHydrationMode = 'unknown'
+    }
     const becameReady = ready && !lastObservedReady
     lastObservedReady = ready
     if (becameReady) handleBecameReady(state.url)
