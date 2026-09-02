@@ -202,3 +202,77 @@ test('a streaming commit does not re-run deterministic layout for untouched turn
     })
   }
 })
+
+test('a fresh synchronous row measurement survives the identity change that produced it', async () => {
+  const { ChatScrollableTranscript } = await import('../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx')
+  // Drive the row measurement box through offsetHeight, the way a browser
+  // reports the replacement subtree's real height in the row's layout effect.
+  const measuredHeightByRowKey = new Map<string, number>()
+  const originalOffsetHeight = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, 'offsetHeight')
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (this.dataset.chatVirtualRowMeasurement !== 'true') return 0
+      const rowKey = this.parentElement?.dataset.chatVirtualRowKey ?? ''
+      return measuredHeightByRowKey.get(rowKey) ?? 0
+    },
+  })
+
+  const container = dom.window.document.createElement('div')
+  dom.window.document.body.appendChild(container)
+  const root = createRoot(container)
+  const userEntries = Array.from({ length: 4 }, (_, turnIndex) => userEntry(turnIndex))
+  const render = async (runs: AgentRunEntry[]) => {
+    await act(async () => {
+      root.render(React.createElement(ChatScrollableTranscript, {
+        userMessageEntries: userEntries,
+        agentRunEntries: runs,
+        renderUserMessage: (entry: { text: string }) => React.createElement('div', null, entry.text),
+        renderAgentItem: (item: AgentEventItem) => (
+          item.kind === 'assistant' ? React.createElement('p', null, item.text) : null
+        ),
+        visualStyle: 'inline-start',
+        suppressEmptyState: true,
+        virtualizeTurnGroups: {},
+      }))
+    })
+    await act(async () => {})
+  }
+  const rowHeight = () => container.querySelector<HTMLElement>('[data-chat-virtual-row-key="user-0"]')?.style.height
+
+  try {
+    for (const entry of userEntries) measuredHeightByRowKey.set(entry.key, 1234)
+    await render(Array.from({ length: 4 }, (_, turnIndex) => historicalRun(turnIndex)))
+    assert.equal(rowHeight(), '1234px', 'the initial synchronous measurement is committed to the row reservation')
+
+    // The row's content is replaced (a flat historical row becomes rich):
+    // its measurement identity changes and the replacement measures taller.
+    measuredHeightByRowKey.set('user-0', 2345)
+    const replaced = historicalRun(0)
+    replaced.items = [
+      ...replaced.items,
+      { kind: 'assistant', key: 'run-0-extra', runId: 'run-0', segmentId: 'run-0-extra', text: reply(99), isFinal: true } as AgentEventItem,
+    ]
+    await render([replaced, ...Array.from({ length: 3 }, (_, index) => historicalRun(index + 1))])
+
+    // The row's layout effect measured the new subtree synchronously in the
+    // same commit. Dropping the "stale" measurement afterwards discards that
+    // fresh value and reserves the deterministic estimate until ResizeObserver
+    // reports again, which is exactly the one-frame mismatch H11 removed.
+    assert.equal(
+      rowHeight(),
+      '2345px',
+      `the replacement row reserved ${rowHeight()} instead of its fresh 2345px measurement; the stale-measurement drop must not discard a measurement taken for the new identity`,
+    )
+  } finally {
+    await act(async () => {
+      root.unmount()
+    })
+    container.remove()
+    if (originalOffsetHeight) {
+      Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
+    } else {
+      Reflect.deleteProperty(dom.window.HTMLElement.prototype, 'offsetHeight')
+    }
+  }
+})

@@ -68,6 +68,14 @@ export function useSurfaceChatTurns(
     runtime.setVolatileInputs(activeTurnIdHint ?? null, sessionId ?? null, activeTurnIndexHint ?? null)
   }, [runtime, activeTurnIdHint, sessionId, activeTurnIndexHint])
 
+  React.useEffect(() => {
+    const fonts = typeof document === 'undefined' ? undefined : document.fonts
+    if (!fonts) return undefined
+    const refreshLayoutPlans = () => runtime.refreshLayoutPlansForFontMetrics()
+    fonts.addEventListener('loadingdone', refreshLayoutPlans)
+    return () => fonts.removeEventListener('loadingdone', refreshLayoutPlans)
+  }, [runtime])
+
   const snapshot = React.useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   return React.useMemo(() => ({
     ...snapshot,

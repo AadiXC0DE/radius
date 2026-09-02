@@ -78,6 +78,7 @@ import {
   findChatVirtualVisibleRange,
   resolveChatVirtualAnchorScrollTop,
   type ChatVirtualLayoutSnapshot,
+  type ChatVirtualMeasuredHeightSnapshot,
   type ChatVirtualMeasurementSnapshot,
   type ChatVirtualRow,
 } from './chatTurnVirtualization'
@@ -348,6 +349,7 @@ const CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS = 2
 const CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS = 650
 
 type ChatVirtualRowMeasureOptions = {
+  measurementIdentity: string
   urgent?: boolean
 }
 
@@ -363,7 +365,7 @@ function ChatVirtualMeasuredRow({
   reservedHeight: number
   projectionPlaceholderHeight?: number
   measurementIdentity: string
-  onMeasure: (key: string, height: number, options?: ChatVirtualRowMeasureOptions) => void
+  onMeasure: (key: string, height: number, options: ChatVirtualRowMeasureOptions) => void
   children: React.ReactNode
 }) {
   const rowRef = React.useRef<HTMLDivElement | null>(null)
@@ -415,7 +417,7 @@ function ChatVirtualMeasuredRow({
         // leave its previously measured expanded height visible as blank space.
         row.style.height = `${Math.ceil(height)}px`
       }
-      onMeasure(rowKey, height, { urgent })
+      onMeasure(rowKey, height, { measurementIdentity, urgent })
     }
     const isDisclosureLayoutUrgent = () => (
       Date.now() <= disclosureLayoutUrgentUntilRef.current
@@ -3319,14 +3321,18 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const firstUserMessageEntranceKeyRef = React.useRef<string | null>(null)
   const prevCountsForUndoBaselineRef = React.useRef<{ user: number; agent: number }>({ user: 0, agent: 0 })
   const turnGroupMeasuredHeightByUserKeyRef = React.useRef<Map<string, number>>(new Map())
-  const virtualRowMeasuredHeightByUserKeyRef = React.useRef<Map<string, number>>(new Map())
+  const virtualRowMeasuredHeightByUserKeyRef = React.useRef<
+    Map<string, ChatVirtualMeasuredHeightSnapshot>
+  >(new Map())
   // ResizeObserver can report several height changes while the compositor is
   // consuming a wheel gesture. Mutating the prefix-sum model for every report
   // makes React re-render and the anchor effect write scrollTop mid-gesture,
   // which presents as a dropped frame or a jump back down the transcript.
   // Keep the active model immutable while scrolling and reconcile all observed
   // sizes in one commit after scrollend's debounce fires.
-  const pendingVirtualRowMeasuredHeightByUserKeyRef = React.useRef<Map<string, number>>(new Map())
+  const pendingVirtualRowMeasuredHeightByUserKeyRef = React.useRef<
+    Map<string, ChatVirtualMeasuredHeightSnapshot>
+  >(new Map())
   const virtualRowMeasurementSnapshotByUserKeyRef = React.useRef<
     Map<string, ChatVirtualMeasurementSnapshot>
   >(new Map())
@@ -3447,10 +3453,15 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     if (pendingMeasurements.size === 0) return
 
     let changed = false
-    for (const [key, nextHeight] of pendingMeasurements) {
-      const previousHeight = virtualRowMeasuredHeightByUserKeyRef.current.get(key)
-      if (previousHeight !== undefined && Math.abs(previousHeight - nextHeight) <= 1) continue
-      virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextHeight)
+    for (const [key, nextMeasurement] of pendingMeasurements) {
+      const currentIdentity = virtualRowMeasurementSnapshotByUserKeyRef.current.get(key)?.measurementIdentity
+      if (currentIdentity !== nextMeasurement.measurementIdentity) continue
+      const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key)
+      if (
+        previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
+        && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1
+      ) continue
+      virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement)
       changed = true
     }
     pendingMeasurements.clear()
@@ -3905,8 +3916,10 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   }, [virtualRows])
   const virtualRowHeights = virtualRows.map((row) => {
     const measurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(row.key)
+    const measuredHeight = virtualRowMeasuredHeightByUserKeyRef.current.get(row.key)
     return measurement?.measurementIdentity === row.measurementIdentity
-      ? virtualRowMeasuredHeightByUserKeyRef.current.get(row.key) ?? row.estimatedHeight
+      && measuredHeight?.measurementIdentity === row.measurementIdentity
+      ? measuredHeight.height
       : row.estimatedHeight
   })
   const virtualRowOffsets = computeChatVirtualOffsets(virtualRowHeights)
@@ -4027,17 +4040,24 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const handleVirtualRowMeasured = React.useCallback((
     key: string,
     height: number,
-    options?: ChatVirtualRowMeasureOptions,
+    options: ChatVirtualRowMeasureOptions,
   ) => {
     if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX) return
     const nextHeight = Math.ceil(height)
-    if (virtualScrollActivityRef.current.isScrolling && options?.urgent !== true) {
-      pendingVirtualRowMeasuredHeightByUserKeyRef.current.set(key, nextHeight)
+    const nextMeasurement: ChatVirtualMeasuredHeightSnapshot = {
+      height: nextHeight,
+      measurementIdentity: options.measurementIdentity,
+    }
+    if (virtualScrollActivityRef.current.isScrolling && options.urgent !== true) {
+      pendingVirtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement)
       return
     }
-    const previousHeight = virtualRowMeasuredHeightByUserKeyRef.current.get(key)
-    if (previousHeight !== undefined && Math.abs(previousHeight - nextHeight) <= 1) return
-    virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextHeight)
+    const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key)
+    if (
+      previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
+      && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1
+    ) return
+    virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement)
     bumpVirtualRowMeasurementVersion((version) => version + 1)
   }, [])
 

@@ -38,7 +38,10 @@ function resolveModuleNamespace<T extends object>(module: T): T {
 }
 
 const { RadiusAgentEventReducer } = resolveModuleNamespace(radiusEventReducerModule)
-const { buildChatTurnLayoutPlanFromSource } = resolveModuleNamespace(chatTurnLayoutModule)
+const {
+  buildChatTurnLayoutPlanFromSource,
+  invalidateChatTurnLayoutCaches,
+} = resolveModuleNamespace(chatTurnLayoutModule)
 const { buildChatTurnRenderSource } = resolveModuleNamespace(chatTurnRenderManifestModule)
 
 /**
@@ -778,10 +781,11 @@ export class SurfaceChatTurnRuntime {
     const normalized = [...new Set(turnIndexes
       .map(normalizeTurnIndex)
       .filter((turnIndex): turnIndex is number => turnIndex !== null))]
-    const previouslyDesiredTurnIndexes = new Set([
-      ...this.desiredViewportTurnIndexes,
-      ...this.desiredLayoutPlanTurnIndexes,
-    ])
+    // A transient projection failure becomes retryable when the turn leaves
+    // and re-enters the rich-render runway. The full-history geometry lane can
+    // name every transcript turn indefinitely, so including it here would
+    // make a failed turn appear continuously desired and suppress the retry.
+    const previouslyDesiredTurnIndexes = new Set(this.desiredViewportTurnIndexes)
     this.desiredViewportTurnIndexes = normalized
     this.desiredViewportTurnIndexSet.clear()
     for (const turnIndex of normalized) this.desiredViewportTurnIndexSet.add(turnIndex)
@@ -869,12 +873,7 @@ export class SurfaceChatTurnRuntime {
     const normalized = [...new Set(turnIndexes
       .map(normalizeTurnIndex)
       .filter((turnIndex): turnIndex is number => turnIndex !== null))]
-    const previouslyDesiredTurnIndexes = new Set([
-      ...this.desiredViewportTurnIndexes,
-      ...this.desiredLayoutPlanTurnIndexes,
-    ])
     this.desiredLayoutPlanTurnIndexes = normalized
-    this.resetTransientProjectionFailuresForEnteredTurns(normalized, previouslyDesiredTurnIndexes)
     const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth)
       ? Math.max(1, Math.round(options.layoutWidth))
       : this.viewportLayoutWidth
@@ -911,6 +910,43 @@ export class SurfaceChatTurnRuntime {
         }
       })
     return this.layoutPlanPreloadPump
+  }
+
+  /**
+   * Rebuild deterministic geometry after webfont metrics change. The compact
+   * per-turn plans live outside chat-ui's module-level caches, so invalidating
+   * only those shared caches would leave already-preloaded rows stale for the
+   * rest of the conversation.
+   */
+  readonly refreshLayoutPlansForFontMetrics = (): void => {
+    invalidateChatTurnLayoutCaches()
+    this.viewportLayoutPlanCache.clear()
+    // Rebuild only the bounded rich runway synchronously so mounted rows keep
+    // exact geometry through the font swap. Retain older published plans until
+    // the idle preload replaces them; clearing the whole public map here would
+    // make a long transcript fall back to estimates all at once.
+    for (const turnIndex of this.desiredViewportTurnIndexes) {
+      if (!this.viewportRenderSourceCache.has(turnIndex)) {
+        const runs = this.viewportAgentRunsByTurnIndex.get(turnIndex)
+        if (runs) {
+          this.rememberViewportRenderSource(
+            turnIndex,
+            buildChatTurnRenderSource(runs),
+            this.viewportProjectionWeightByTurnIndex.get(turnIndex),
+          )
+        }
+      }
+      this.buildViewportLayoutPlan(turnIndex)
+    }
+    this.publishPreloadedViewportGeometry()
+    this.commit()
+
+    if (this.desiredLayoutPlanTurnIndexes.length > 0) {
+      void this.preloadLayoutPlans(this.desiredLayoutPlanTurnIndexes, {
+        layoutWidth: this.viewportLayoutWidth,
+        includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
+      })
+    }
   }
 
   private async pumpLayoutPlanPreload(

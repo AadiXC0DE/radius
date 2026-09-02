@@ -94,7 +94,11 @@ describe('chat turn virtualization', () => {
       row.key,
       { estimatedHeight: row.estimatedHeight, measurementIdentity: row.measurementIdentity },
     ]))
-    const measurements = new Map([['a', 110], ['b', 210], ['c', 310]])
+    const measurements = new Map([
+      ['a', { height: 110, measurementIdentity: 'a:old' }],
+      ['b', { height: 210, measurementIdentity: 'b:stable' }],
+      ['c', { height: 310, measurementIdentity: 'c:removed' }],
+    ])
 
     dropStaleChatVirtualMeasurements(
       [
@@ -106,7 +110,7 @@ describe('chat turn virtualization', () => {
     )
 
     expect(measurements.has('a')).toBe(false)
-    expect(measurements.get('b')).toBe(210)
+    expect(measurements.get('b')?.height).toBe(210)
     expect(measurements.has('c')).toBe(false)
     expect(snapshots.has('c')).toBe(false)
   })
@@ -116,7 +120,10 @@ describe('chat turn virtualization', () => {
       ['a', { estimatedHeight: 140, measurementIdentity: 'a:flat' }],
       ['b', { estimatedHeight: 200, measurementIdentity: 'b:stable' }],
     ])
-    const measurements = new Map([['a', 1200], ['b', 200]])
+    const measurements = new Map([
+      ['a', { height: 1200, measurementIdentity: 'a:flat' }],
+      ['b', { height: 200, measurementIdentity: 'b:stable' }],
+    ])
 
     dropStaleChatVirtualMeasurements(
       [
@@ -128,8 +135,8 @@ describe('chat turn virtualization', () => {
     )
 
     const richOffsets = computeChatVirtualOffsets([
-      measurements.get('a') ?? 180,
-      measurements.get('b') ?? 200,
+      measurements.get('a')?.height ?? 180,
+      measurements.get('b')?.height ?? 200,
     ])
     expect(resolveChatVirtualAnchorScrollTop(
       {

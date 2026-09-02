@@ -350,3 +350,64 @@ test('changing the layout width does not re-fetch projections over IPC', async (
     'a width change re-fetched historical projections over IPC instead of rebuilding plans locally',
   )
 })
+
+test('a transient projection failure is retried while the full-transcript plan preload lane is active', async (t) => {
+  const api = new FakeChatTurnApi()
+  const allTurnIndexes = [0, 1, 2, 3, 4]
+  for (const turnIndex of allTurnIndexes) {
+    api.projectionResponses.set(turnIndex, projectionResponse(turnIndex))
+  }
+  api.failOnceTurnIndexes.add(3)
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  // The chat page issues both lanes on every viewport intent: the rich runway
+  // and a geometry preload that always names every transcript turn.
+  const intent = async (runway: number[]) => {
+    await runtime.ensureRichTurns(runway, { visibleTurnIndexes: runway.slice(0, 1), layoutWidth: 760 })
+    await runtime.preloadLayoutPlans(allTurnIndexes, { layoutWidth: 760 })
+    await flush()
+  }
+  await intent([4, 3])
+  assert.deepEqual(runtime.getSnapshot().viewportProjectionUnavailableTurnIndexes, [3])
+  const failedFetches = api.projectionCalls().filter((call) => call.turnIndex === 3).length
+
+  // Turn 3 scrolls out of the runway and back in.
+  await intent([4])
+  await intent([4, 3])
+
+  assert.ok(
+    api.projectionCalls().filter((call) => call.turnIndex === 3).length > failedFetches,
+    'a turn that left and re-entered the runway must be re-fetched after a transient failure even though the geometry preload lane never stopped naming it',
+  )
+  assert.ok(
+    runtime.getSnapshot().agentRuns.some((run) => run.turnIndex === 3),
+    'the retried projection is published',
+  )
+})
+
+test('font metric refresh rebuilds runtime-owned layout plans', async (t) => {
+  const api = new FakeChatTurnApi()
+  api.projectionResponses.set(0, projectionResponse(0))
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  await runtime.ensureRichTurns([0], { visibleTurnIndexes: [0], layoutWidth: 760 })
+  await flush()
+  const initialPlan = runtime.getSnapshot().viewportLayoutPlansByTurnIndex.get(0)
+  assert.ok(initialPlan, 'the projected turn publishes deterministic geometry')
+
+  runtime.refreshLayoutPlansForFontMetrics()
+  await flush()
+  const refreshedPlan = runtime.getSnapshot().viewportLayoutPlansByTurnIndex.get(0)
+  assert.ok(refreshedPlan, 'font refresh keeps geometry available')
+  assert.notStrictEqual(
+    refreshedPlan,
+    initialPlan,
+    'the runtime must replace its retained plan instead of keeping geometry built with stale font metrics',
+  )
+})

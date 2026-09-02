@@ -130,7 +130,7 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
                 // leave its previously measured expanded height visible as blank space.
                 row.style.height = `${Math.ceil(height)}px`;
             }
-            onMeasure(rowKey, height, { urgent });
+            onMeasure(rowKey, height, { measurementIdentity, urgent });
         };
         const isDisclosureLayoutUrgent = () => (Date.now() <= disclosureLayoutUrgentUntilRef.current);
         measure();
@@ -2155,11 +2155,15 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         if (pendingMeasurements.size === 0)
             return;
         let changed = false;
-        for (const [key, nextHeight] of pendingMeasurements) {
-            const previousHeight = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
-            if (previousHeight !== undefined && Math.abs(previousHeight - nextHeight) <= 1)
+        for (const [key, nextMeasurement] of pendingMeasurements) {
+            const currentIdentity = virtualRowMeasurementSnapshotByUserKeyRef.current.get(key)?.measurementIdentity;
+            if (currentIdentity !== nextMeasurement.measurementIdentity)
                 continue;
-            virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextHeight);
+            const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
+            if (previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
+                && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1)
+                continue;
+            virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
             changed = true;
         }
         pendingMeasurements.clear();
@@ -2542,8 +2546,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     }, [virtualRows]);
     const virtualRowHeights = virtualRows.map((row) => {
         const measurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(row.key);
+        const measuredHeight = virtualRowMeasuredHeightByUserKeyRef.current.get(row.key);
         return measurement?.measurementIdentity === row.measurementIdentity
-            ? virtualRowMeasuredHeightByUserKeyRef.current.get(row.key) ?? row.estimatedHeight
+            && measuredHeight?.measurementIdentity === row.measurementIdentity
+            ? measuredHeight.height
             : row.estimatedHeight;
     });
     const virtualRowOffsets = computeChatVirtualOffsets(virtualRowHeights);
@@ -2643,14 +2649,19 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX)
             return;
         const nextHeight = Math.ceil(height);
-        if (virtualScrollActivityRef.current.isScrolling && options?.urgent !== true) {
-            pendingVirtualRowMeasuredHeightByUserKeyRef.current.set(key, nextHeight);
+        const nextMeasurement = {
+            height: nextHeight,
+            measurementIdentity: options.measurementIdentity,
+        };
+        if (virtualScrollActivityRef.current.isScrolling && options.urgent !== true) {
+            pendingVirtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
             return;
         }
-        const previousHeight = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
-        if (previousHeight !== undefined && Math.abs(previousHeight - nextHeight) <= 1)
+        const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
+        if (previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
+            && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1)
             return;
-        virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextHeight);
+        virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
         bumpVirtualRowMeasurementVersion((version) => version + 1);
     }, []);
     React.useLayoutEffect(() => {

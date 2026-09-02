@@ -65,7 +65,10 @@ export function dropStaleChatVirtualMeasurements(rows, previousMeasurements, mea
     for (const row of rows) {
         liveKeys.add(row.key);
         const previous = previousMeasurements.get(row.key);
-        if (previous && previous.measurementIdentity !== row.measurementIdentity) {
+        const measured = measuredHeights.get(row.key);
+        if (previous
+            && previous.measurementIdentity !== row.measurementIdentity
+            && measured?.measurementIdentity !== row.measurementIdentity) {
             dropped = measuredHeights.delete(row.key) || dropped;
         }
         previousMeasurements.set(row.key, {

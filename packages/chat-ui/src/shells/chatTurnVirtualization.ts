@@ -19,6 +19,11 @@ export type ChatVirtualMeasurementSnapshot = {
   measurementIdentity: string
 }
 
+export type ChatVirtualMeasuredHeightSnapshot = {
+  height: number
+  measurementIdentity: string
+}
+
 export type ChatVirtualLayoutSnapshot = {
   offsets: number[]
   rowKeys: string[]
@@ -118,14 +123,19 @@ export function findChatVirtualPrefetchRange(
 export function dropStaleChatVirtualMeasurements(
   rows: readonly ChatVirtualRow[],
   previousMeasurements: Map<string, ChatVirtualMeasurementSnapshot>,
-  measuredHeights: Map<string, number>,
+  measuredHeights: Map<string, ChatVirtualMeasuredHeightSnapshot>,
 ): boolean {
   let dropped = false
   const liveKeys = new Set<string>()
   for (const row of rows) {
     liveKeys.add(row.key)
     const previous = previousMeasurements.get(row.key)
-    if (previous && previous.measurementIdentity !== row.measurementIdentity) {
+    const measured = measuredHeights.get(row.key)
+    if (
+      previous
+      && previous.measurementIdentity !== row.measurementIdentity
+      && measured?.measurementIdentity !== row.measurementIdentity
+    ) {
       dropped = measuredHeights.delete(row.key) || dropped
     }
     previousMeasurements.set(row.key, {
