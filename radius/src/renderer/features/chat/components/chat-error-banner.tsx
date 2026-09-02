@@ -55,7 +55,7 @@ function getProviderErrorTitle(providerLabel: string | null): string {
 function getCopy(
   classified: ClassifiedChatError,
   propagatedProviderMessage: string | null,
-): { title: string; description: string } {
+): { title: string; description: React.ReactNode } {
   const providerLabel = getProviderLabel(classified.provider)
   switch (classified.category) {
     case 'credits_exhausted':
@@ -92,7 +92,20 @@ function getCopy(
       }
       return {
         title: 'Internal Error',
-        description: 'Radius encountered an internal error. Please try again, or contact support if the issue persists.',
+        description: (
+          <>
+            Make sure you&apos;ve properly connected to your agent, or{' '}
+            <a
+              href="https://discord.gg/example"
+              target="_blank"
+              rel="noreferrer noopener"
+              className="font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-neutral-100"
+            >
+              contact support
+            </a>{' '}
+            if this issue persists.
+          </>
+        ),
       }
   }
 }
@@ -254,7 +267,13 @@ export function BrowserShellChatErrorBanner({
         </p>
       </div>
 
-      <div className="flex items-center justify-end px-4 pb-3 pt-1">
+      <div className="flex items-center justify-end gap-2 px-4 pb-3 pt-1">
+        <ChatStatusBannerAction
+          variant="secondary"
+          onClick={() => void window.browserShell.openSettings({ section: 'chat' })}
+        >
+          Open settings
+        </ChatStatusBannerAction>
         <ChatStatusBannerAction
           onClick={() => void handlePrimaryAction()}
           disabled={isTurningOffBetaHeaders}
