@@ -15,6 +15,7 @@ import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-r
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { RollingDiffStats } from '../components/RollingDiffStats';
+import { ProjectionTextSkeleton } from '../components/ProjectionTextSkeleton';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
@@ -67,6 +68,7 @@ const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39;
 const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10;
 const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2;
 const EMPTY_MODEL_CHANGE_EVENTS = [];
+const EMPTY_INTRA_TURN_USER_ENTRIES = [];
 const MIN_RENDER_WINDOW_TURN_GROUPS = 1;
 const OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE = 'auto 28rem';
 const OFFSCREEN_TURN_GROUP_FALLBACK_HEIGHT_PX = 448;
@@ -82,7 +84,7 @@ const CHAT_VIRTUAL_MAX_RUNWAY_VIEWPORTS = 8;
 const CHAT_VIRTUAL_TRAILING_RUNWAY_VIEWPORTS = 1;
 const CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS = 2;
 const CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS = 650;
-function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderHeight, measurementIdentity, onMeasure, children, }) {
+function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderHeight, measurementIdentity, allowOverflow = false, onMeasure, children, }) {
     const rowRef = React.useRef(null);
     const measurementRef = React.useRef(null);
     const disclosureLayoutUrgentUntilRef = React.useRef(0);
@@ -150,9 +152,9 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
     // A replacement subtree can be taller than its reservation for the one
     // frame before ResizeObserver commits the new measured height. Clip that
     // transient mismatch so it can never paint over the next logical row.
-    return (<div ref={rowRef} data-chat-virtual-row="true" data-chat-virtual-row-key={rowKey} data-chat-virtual-row-culling-suspended={cullingSuspended ? 'true' : undefined} style={{
+    return (<div ref={rowRef} data-chat-virtual-row="true" data-chat-virtual-row-key={rowKey} data-chat-virtual-row-overflow={allowOverflow ? 'visible' : 'clip'} data-chat-virtual-row-culling-suspended={cullingSuspended ? 'true' : undefined} style={{
             height: reservedHeight,
-            overflow: 'clip',
+            overflow: allowOverflow ? 'visible' : 'clip',
             ...(projectionPlaceholderHeight === undefined
                 ? {}
                 : {
@@ -1216,10 +1218,8 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
     </div>);
 };
 function ProjectionPendingSkeletonBlock({ minHeight, compact = false, }) {
-    return (<div data-chat-projection-pending-block="true" aria-hidden="true" className="relative animate-pulse overflow-hidden py-1 text-neutral-200/80 dark:text-neutral-800/80" style={{ minHeight: Math.max(compact ? 24 : 56, Math.ceil(minHeight)) }}>
-      <span className="absolute inset-y-1 left-0 w-[72%] rounded" style={{
-            backgroundImage: 'repeating-linear-gradient(to bottom, currentColor 0 0.75rem, transparent 0.75rem 3rem)',
-        }}/>
+    return (<div data-chat-projection-pending-block="true" aria-hidden="true" className="relative animate-pulse overflow-hidden" style={{ minHeight: Math.max(compact ? 24 : 56, Math.ceil(minHeight)) }}>
+      <ProjectionTextSkeleton minHeight={minHeight} compact={compact}/>
     </div>);
 }
 function projectionPendingManifest(item) {
@@ -1904,15 +1904,28 @@ function TurnGroupContent({ group, agentFileChangeSummaryRevision, index, editin
       {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} fileChangeSummaryRevision={agentFileChangeSummaryRevision} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
     </div>);
 }
+function areTranscriptEntriesShallowEqual(left, right) {
+    if (left === right)
+        return true;
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return leftKeys.length === rightKeys.length
+        && leftKeys.every((key) => Object.is(left[key], right[key]));
+}
+function areTranscriptEntryListsEqual(left, right) {
+    return left === right
+        || (left.length === right.length
+            && left.every((entry, index) => areTranscriptEntriesShallowEqual(entry, right[index])));
+}
 function areTurnGroupContentPropsEqual(prev, next) {
     const agentEntryEqual = prev.group.agentItem?.entry === next.group.agentItem?.entry ||
         (prev.agentContentPlaceholderKind === 'suspended' &&
             next.agentContentPlaceholderKind === 'suspended' &&
             Boolean(prev.group.agentItem) === Boolean(next.group.agentItem));
-    return (prev.group.userEntry === next.group.userEntry &&
+    return (areTranscriptEntriesShallowEqual(prev.group.userEntry, next.group.userEntry) &&
         agentEntryEqual &&
         prev.agentFileChangeSummaryRevision === next.agentFileChangeSummaryRevision &&
-        prev.group.intraTurnUserEntries === next.group.intraTurnUserEntries &&
+        areTranscriptEntryListsEqual(prev.group.intraTurnUserEntries, next.group.intraTurnUserEntries) &&
         prev.index === next.index &&
         prev.editingIndex === next.editingIndex &&
         prev.undoBaseline === next.undoBaseline &&
@@ -2463,7 +2476,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (item.kind === 'user') {
                 groups.push({
                     userEntry: item.entry,
-                    intraTurnUserEntries: intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? [],
+                    intraTurnUserEntries: intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? EMPTY_INTRA_TURN_USER_ENTRIES,
                 });
             }
             else if (item.kind === 'agent') {
@@ -2511,7 +2524,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             const hasModelChangeDivider = modelChangeEventsByUserKey.has(group.userEntry.key);
             const measurementIdentity = turnGroupMeasurementIdentity(group, hasModelChangeDivider);
             const previousMeasurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(group.userEntry.key);
-            const measuredTurnHeight = previousMeasurement?.measurementIdentity === measurementIdentity
+            const isStreamingTail = isStreaming && group === renderedTurnGroups[renderedTurnGroups.length - 1];
+            const measuredTurnHeight = (previousMeasurement?.measurementIdentity === measurementIdentity || isStreamingTail)
                 ? turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
                 : undefined;
             const pendingProjection = group.agentItem?.entry.items.some((item) => (item.kind === 'system' && item.details?.projectionPending === true)) === true;
@@ -2519,7 +2533,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 || suspendAgentContent !== undefined
                 || deferHistoricalAgentContent !== undefined;
             const deterministicHeight = measuredTurnHeight === undefined
-                ? estimateTurnGroupHeight(group, virtualViewport.width, hasModelChangeDivider, !suppressAgentRunCopyButton)
+                ? isStreamingTail && previousMeasurement
+                    ? previousMeasurement.estimatedHeight
+                    : estimateTurnGroupHeight(group, virtualViewport.width, hasModelChangeDivider, !suppressAgentRunCopyButton)
                 : measuredTurnHeight + (hasModelChangeDivider ? 52 : 0);
             return {
                 key: group.userEntry.key,
@@ -2535,6 +2551,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         renderedTurnGroups,
         turnGroupMeasuredHeightVersion,
         fontMetricsVersion,
+        isStreaming,
         virtualViewport.width,
         suppressAgentRunCopyButton,
         suspendAgentContent,
@@ -3297,7 +3314,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return virtualizeTurnGroupsEnabled ? (<ChatVirtualMeasuredRow key={`turn-${group.userEntry.key}`} rowKey={group.userEntry.key} reservedHeight={virtualRowHeights[renderedIndex]
                         ?? virtualRows[renderedIndex]?.estimatedHeight
                         ?? 0} projectionPlaceholderHeight={virtualRows[renderedIndex]?.projectionPlaceholderHeight} measurementIdentity={virtualRows[renderedIndex]?.measurementIdentity
-                        ?? group.userEntry.key} onMeasure={handleVirtualRowMeasured}>
+                        ?? group.userEntry.key} allowOverflow={isStreaming && renderedIndex === renderedTurnGroups.length - 1} onMeasure={handleVirtualRowMeasured}>
                             {content}
                           </ChatVirtualMeasuredRow>) : (<React.Fragment key={`turn-${group.userEntry.key}`}>
                             {content}

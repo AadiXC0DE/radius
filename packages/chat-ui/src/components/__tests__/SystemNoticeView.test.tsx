@@ -49,7 +49,8 @@ describe('SystemNoticeView', () => {
     expect(status?.getAttribute('aria-label')).toBe('Loading earlier response…')
     expect(status?.dataset.chatProjectionHeightAware).toBe('true')
     expect(status?.dataset.chatProjectionStructural).toBe('true')
-    expect(status?.querySelectorAll('[aria-hidden="true"]')).toHaveLength(2)
+    expect(status?.querySelector('[data-chat-projection-text-skeleton="true"]')).not.toBeNull()
+    expect(status?.querySelectorAll('[data-chat-projection-text-line="true"]').length).toBeGreaterThan(1)
   })
 
   it('renders reconnect progress with the streaming tool-row treatment', async () => {

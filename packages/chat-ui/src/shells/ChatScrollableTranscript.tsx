@@ -28,6 +28,7 @@ import type {
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
 import { RollingDiffStats } from '../components/RollingDiffStats'
+import { ProjectionTextSkeleton } from '../components/ProjectionTextSkeleton'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { isCompactionTool } from '../tools/helpers'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -287,7 +288,7 @@ type TranscriptItem<TUser extends ChatTranscriptUserEntry> =
 interface TurnGroup<TUser extends ChatTranscriptUserEntry> {
   userEntry: TUser
   agentItem?: { kind: 'agent'; entry: AgentRunEntry }
-  intraTurnUserEntries: TUser[]
+  intraTurnUserEntries: readonly TUser[]
 }
 
 interface StickyTranscriptMask {
@@ -318,6 +319,7 @@ const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39
 const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10
 const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2
 const EMPTY_MODEL_CHANGE_EVENTS: readonly ChatTranscriptModelChangeEvent[] = []
+const EMPTY_INTRA_TURN_USER_ENTRIES: readonly never[] = []
 const MIN_RENDER_WINDOW_TURN_GROUPS = 1
 const OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE = 'auto 28rem'
 const OFFSCREEN_TURN_GROUP_FALLBACK_HEIGHT_PX = 448
@@ -358,6 +360,7 @@ function ChatVirtualMeasuredRow({
   reservedHeight,
   projectionPlaceholderHeight,
   measurementIdentity,
+  allowOverflow = false,
   onMeasure,
   children,
 }: {
@@ -365,6 +368,7 @@ function ChatVirtualMeasuredRow({
   reservedHeight: number
   projectionPlaceholderHeight?: number
   measurementIdentity: string
+  allowOverflow?: boolean
   onMeasure: (key: string, height: number, options: ChatVirtualRowMeasureOptions) => void
   children: React.ReactNode
 }) {
@@ -447,10 +451,11 @@ function ChatVirtualMeasuredRow({
       ref={rowRef}
       data-chat-virtual-row="true"
       data-chat-virtual-row-key={rowKey}
+      data-chat-virtual-row-overflow={allowOverflow ? 'visible' : 'clip'}
       data-chat-virtual-row-culling-suspended={cullingSuspended ? 'true' : undefined}
       style={{
         height: reservedHeight,
-        overflow: 'clip',
+        overflow: allowOverflow ? 'visible' : 'clip',
         ...(projectionPlaceholderHeight === undefined
           ? {}
           : {
@@ -1983,15 +1988,10 @@ function ProjectionPendingSkeletonBlock({
     <div
       data-chat-projection-pending-block="true"
       aria-hidden="true"
-      className="relative animate-pulse overflow-hidden py-1 text-neutral-200/80 dark:text-neutral-800/80"
+      className="relative animate-pulse overflow-hidden"
       style={{ minHeight: Math.max(compact ? 24 : 56, Math.ceil(minHeight)) }}
     >
-      <span
-        className="absolute inset-y-1 left-0 w-[72%] rounded"
-        style={{
-          backgroundImage: 'repeating-linear-gradient(to bottom, currentColor 0 0.75rem, transparent 0.75rem 3rem)',
-        }}
-      />
+      <ProjectionTextSkeleton minHeight={minHeight} compact={compact} />
     </div>
   )
 }
@@ -2230,7 +2230,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
   stickyMask: StickyTranscriptMask | null
   renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
-  intraTurnUserEntries: TUser[]
+  intraTurnUserEntries: readonly TUser[]
   renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
   userMessageIndex: number
   userMessageDimmed: boolean
@@ -3126,6 +3126,28 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   )
 }
 
+function areTranscriptEntriesShallowEqual<TUser extends ChatTranscriptUserEntry>(
+  left: TUser,
+  right: TUser,
+): boolean {
+  if (left === right) return true
+  const leftKeys = Object.keys(left) as Array<keyof TUser>
+  const rightKeys = Object.keys(right) as Array<keyof TUser>
+  return leftKeys.length === rightKeys.length
+    && leftKeys.every((key) => Object.is(left[key], right[key]))
+}
+
+function areTranscriptEntryListsEqual<TUser extends ChatTranscriptUserEntry>(
+  left: readonly TUser[],
+  right: readonly TUser[],
+): boolean {
+  return left === right
+    || (
+      left.length === right.length
+      && left.every((entry, index) => areTranscriptEntriesShallowEqual(entry, right[index]!))
+    )
+}
+
 function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
   prev: TurnGroupContentProps<TUser>,
   next: TurnGroupContentProps<TUser>,
@@ -3139,10 +3161,13 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     )
 
   return (
-    prev.group.userEntry === next.group.userEntry &&
+    areTranscriptEntriesShallowEqual(prev.group.userEntry, next.group.userEntry) &&
     agentEntryEqual &&
     prev.agentFileChangeSummaryRevision === next.agentFileChangeSummaryRevision &&
-    prev.group.intraTurnUserEntries === next.group.intraTurnUserEntries &&
+    areTranscriptEntryListsEqual(
+      prev.group.intraTurnUserEntries,
+      next.group.intraTurnUserEntries,
+    ) &&
     prev.index === next.index &&
     prev.editingIndex === next.editingIndex &&
     prev.undoBaseline === next.undoBaseline &&
@@ -3816,7 +3841,8 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       if (item.kind === 'user') {
         groups.push({
           userEntry: item.entry,
-          intraTurnUserEntries: intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? [],
+          intraTurnUserEntries:
+            intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? EMPTY_INTRA_TURN_USER_ENTRIES,
         })
       } else if (item.kind === 'agent') {
         const targetTurnIndex = item.entry.origin === 'agent'
@@ -3866,7 +3892,10 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       const hasModelChangeDivider = modelChangeEventsByUserKey.has(group.userEntry.key)
       const measurementIdentity = turnGroupMeasurementIdentity(group, hasModelChangeDivider)
       const previousMeasurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(group.userEntry.key)
-      const measuredTurnHeight = previousMeasurement?.measurementIdentity === measurementIdentity
+      const isStreamingTail = isStreaming && group === renderedTurnGroups[renderedTurnGroups.length - 1]
+      const measuredTurnHeight = (
+        previousMeasurement?.measurementIdentity === measurementIdentity || isStreamingTail
+      )
         ? turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
         : undefined
       const pendingProjection = group.agentItem?.entry.items.some((item) => (
@@ -3876,7 +3905,9 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
         || suspendAgentContent !== undefined
         || deferHistoricalAgentContent !== undefined
       const deterministicHeight = measuredTurnHeight === undefined
-        ? estimateTurnGroupHeight(
+        ? isStreamingTail && previousMeasurement
+          ? previousMeasurement.estimatedHeight
+          : estimateTurnGroupHeight(
             group,
             virtualViewport.width,
             hasModelChangeDivider,
@@ -3901,6 +3932,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     renderedTurnGroups,
     turnGroupMeasuredHeightVersion,
     fontMetricsVersion,
+    isStreaming,
     virtualViewport.width,
     suppressAgentRunCopyButton,
     suspendAgentContent,
@@ -4909,6 +4941,9 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                             measurementIdentity={
                               virtualRows[renderedIndex]?.measurementIdentity
                               ?? group.userEntry.key
+                            }
+                            allowOverflow={
+                              isStreaming && renderedIndex === renderedTurnGroups.length - 1
                             }
                             onMeasure={handleVirtualRowMeasured}
                           >

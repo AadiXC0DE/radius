@@ -146,6 +146,7 @@ import {
   filterReplacedAgentRuns,
   findErrorRetryUserMessageEntry,
   type UserMessageEntry,
+  type UserMessageEntryRecord,
 } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useConversationSources } from '@renderer/features/chat/components/use-conversation-sources'
 import type { UserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
@@ -1584,7 +1585,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildHistoricalMessageAgentRuns(confirmedMessages, isStreaming),
     [confirmedMessages, isStreaming],
   )
-  const pendingViewportProjectionTurnIndexes = React.useMemo(() => {
+  const pendingViewportProjectionTurnIndexesSignature = React.useMemo(() => {
     const projectedRootTurnIndexes = new Set<number>()
     for (const run of liveAgentRuns) {
       if (run.origin !== 'agent') projectedRootTurnIndexes.add(run.turnIndex)
@@ -1601,21 +1602,29 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     // React's update-depth limit and teleport the reader. Recent/raw-hydrated
     // rows already have a root run and unavailable projections deliberately
     // fall back to their durable final text.
-    const pendingTurnIndexes = new Set<number>()
+    const pendingTurnIndexes: number[] = []
     for (const run of historicalMessageAgentRuns) {
       if (
         !projectedRootTurnIndexes.has(run.turnIndex)
         && !unavailableTurnIndexes.has(run.turnIndex)
       ) {
-        pendingTurnIndexes.add(run.turnIndex)
+        pendingTurnIndexes.push(run.turnIndex)
       }
     }
-    return pendingTurnIndexes
+    return pendingTurnIndexes.join(',')
   }, [
     historicalMessageAgentRuns,
     liveAgentRuns,
     surfaceTurns.viewportProjectionUnavailableTurnIndexes,
   ])
+  const pendingViewportProjectionTurnIndexes = React.useMemo(
+    () => new Set(
+      pendingViewportProjectionTurnIndexesSignature
+        ? pendingViewportProjectionTurnIndexesSignature.split(',').map(Number)
+        : [],
+    ),
+    [pendingViewportProjectionTurnIndexesSignature],
+  )
   const visibleHistoricalMessageAgentRuns = React.useMemo(
     () => maskPendingHistoricalAgentRuns(
       historicalMessageAgentRuns,
@@ -1647,9 +1656,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // User-message entries align to the authoritative run turns: each entry's
   // turnIndex/turnId comes from the runs (which carry the host turnId), not from
   // a non-steer message counter that desynced under steering.
+  const userMessageEntryRecordsRef = React.useRef<readonly UserMessageEntryRecord[]>([])
+  const userMessageEntryRecords = React.useMemo(
+    () => buildUserMessageEntryRecords(
+      confirmedMessages,
+      userMessageEntryRecordsRef.current,
+      surfaceAgentRuns,
+    ),
+    [confirmedMessages, surfaceAgentRuns],
+  )
+  React.useLayoutEffect(() => {
+    userMessageEntryRecordsRef.current = userMessageEntryRecords
+  }, [userMessageEntryRecords])
   const userMessageEntries = React.useMemo(() => {
-    const records = buildUserMessageEntryRecords(confirmedMessages, [], surfaceAgentRuns)
-    const entries = records.map((record) => record.entry)
+    const entries = userMessageEntryRecords.map((record) => record.entry)
     const pendingEntries = pendingUserMessages
       .filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds))
       .map((message, index) => pendingMessageToEntry(
@@ -1659,16 +1679,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         entries.length,
       ))
     return [...entries, ...pendingEntries]
-  }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
+  }, [confirmedClientMessageIds, confirmedMessages.length, pendingUserMessages, userMessageEntryRecords])
   const promptHistoryEntries = React.useMemo(
     () => buildChatInputPromptHistoryEntries(userMessageEntries),
     [userMessageEntries],
   )
-  const transcriptTurnIndexesSignature = [...new Set(
-    userMessageEntries
-      .map((entry) => entry.turnIndex)
-      .filter((turnIndex) => Number.isFinite(turnIndex)),
-  )].join(',')
+  const transcriptTurnIndexesSignature = React.useMemo(() => {
+    const turnIndexes = new Set<number>()
+    for (const entry of userMessageEntries) {
+      if (Number.isFinite(entry.turnIndex)) turnIndexes.add(entry.turnIndex)
+    }
+    return [...turnIndexes].join(',')
+  }, [userMessageEntries])
   const transcriptTurnIndexes = React.useMemo(
     () => transcriptTurnIndexesSignature
       ? transcriptTurnIndexesSignature.split(',').map(Number)

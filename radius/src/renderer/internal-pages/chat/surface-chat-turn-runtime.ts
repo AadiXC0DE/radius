@@ -1419,17 +1419,37 @@ export class SurfaceChatTurnRuntime {
       turnId,
     )
     let backfillInFlight: Promise<void> | null = null
+    let pendingLiveEvents: CanonicalRadiusAgentEvent[] = []
+    let eventFlushSchedule: CoalescedSchedule | null = null
     // Re-subscribing re-initializes the end state for this attachment.
     this.end = null
     this.cancelScheduledCommit()
     this.commit()
 
+    const flushPendingEvents = (publish = true): void => {
+      eventFlushSchedule?.cancel()
+      eventFlushSchedule = null
+      if (!live() || pendingLiveEvents.length === 0) {
+        pendingLiveEvents = []
+        return
+      }
+      const events = pendingLiveEvents
+      pendingLiveEvents = []
+      const state = reducer.applyRetained(events, { isStreaming: true })
+      this.updateAgentRunsFromReducer(state)
+      if (publish) {
+        this.cancelScheduledCommit()
+        this.commit()
+      }
+    }
+
     const applyEvents = (events: CanonicalRadiusAgentEvent[]): void => {
       if (!live() || events.length === 0) return
       const hasSequenceGap = sequenceCursor.observe(events)
-      reducer.apply(events, { isStreaming: true })
-      this.updateAgentRunsFromReducer()
-      this.scheduleCommit()
+      pendingLiveEvents.push(...events)
+      if (!eventFlushSchedule) {
+        eventFlushSchedule = scheduleCoalesced(flushPendingEvents)
+      }
       if (hasSequenceGap) void backfill()
     }
 
@@ -1445,7 +1465,10 @@ export class SurfaceChatTurnRuntime {
           if (!live() || !response?.ok) return
           applyEvents(response.events)
           progressed = sequenceCursor.afterSeq() > afterSeq
-          if (response.end) this.markEnded(turnId, response.end)
+          if (response.end) {
+            flushPendingEvents(false)
+            this.markEnded(turnId, response.end)
+          }
         } catch {
           // Live subscription remains the primary path.
         } finally {
@@ -1480,13 +1503,20 @@ export class SurfaceChatTurnRuntime {
         // Fall through to the live end payload below.
       }
       if (!live()) return
+      flushPendingEvents(false)
       this.markEnded(turnId, endPayload)
     }
 
-    this.offEvents = api.onTurnEvents(turnId, (payload) => {
+    const offEvents = api.onTurnEvents(turnId, (payload) => {
       const parsed = asEventsPayload(payload)
       if (parsed && parsed.events.length > 0) applyEvents(parsed.events)
     })
+    this.offEvents = () => {
+      offEvents()
+      eventFlushSchedule?.cancel()
+      eventFlushSchedule = null
+      pendingLiveEvents = []
+    }
     this.offEnd = api.onTurnEnd(turnId, (payload) => {
       const parsed = asEndPayload(payload)
       if (parsed) void finalizeEnd(parsed)
@@ -1593,8 +1623,7 @@ export class SurfaceChatTurnRuntime {
     return true
   }
 
-  private updateAgentRunsFromReducer(): void {
-    const state = this.reducer.getState()
+  private updateAgentRunsFromReducer(state = this.reducer.getState()): void {
     const projected = projectAgentRunsWithTurnMetadata(
       state.agentRuns,
       state.events,

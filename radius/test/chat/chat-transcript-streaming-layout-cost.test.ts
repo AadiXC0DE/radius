@@ -276,3 +276,82 @@ test('a fresh synchronous row measurement survives the identity change that prod
     }
   }
 })
+
+test('a streaming commit re-renders only the live turn group, not every mounted row', async () => {
+  const { ChatScrollableTranscript } = await import('../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx')
+  const historicalTurnCount = 20
+  const liveTurnIndex = historicalTurnCount
+  const historicalRuns = Array.from({ length: historicalTurnCount }, (_, turnIndex) => historicalRun(turnIndex))
+  const container = dom.window.document.createElement('div')
+  dom.window.document.body.appendChild(container)
+  const root = createRoot(container)
+
+  let userRenders = 0
+  let agentRenders = 0
+  // Stable callbacks, as the chat page provides via useCallback.
+  const renderUserMessage = (entry: { text: string }) => {
+    userRenders += 1
+    return React.createElement('div', null, entry.text)
+  }
+  const renderAgentItem = (item: AgentEventItem) => {
+    agentRenders += 1
+    return item.kind === 'assistant' ? React.createElement('p', null, item.text) : null
+  }
+  const render = async (entries: ReturnType<typeof userEntry>[], runs: AgentRunEntry[]) => {
+    await act(async () => {
+      root.render(React.createElement(ChatScrollableTranscript, {
+        userMessageEntries: entries,
+        agentRunEntries: runs,
+        renderUserMessage,
+        renderAgentItem,
+        visualStyle: 'inline-start',
+        suppressEmptyState: true,
+        isStreaming: true,
+        scrollToBottomOnMount: true,
+        virtualizeTurnGroups: {},
+      }))
+    })
+    await act(async () => {})
+  }
+
+  try {
+    let streamed = 'Working on it'
+    // The chat page rebuilds every user entry object on each commit
+    // (buildUserMessageEntryRecords with no previous records) and the runtime
+    // republishes runs; mirror both so the memo boundaries face real inputs.
+    const freshEntries = () => Array.from({ length: historicalTurnCount + 1 }, (_, turnIndex) => userEntry(turnIndex))
+    await render(freshEntries(), [...historicalRuns, liveRun(liveTurnIndex, streamed)])
+    const mountedRows = container.querySelectorAll('[data-chat-virtual-row="true"]').length
+    assert.ok(mountedRows >= 2, `expected several mounted rows, saw ${mountedRows}`)
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-chat-virtual-row="true"]'))
+    assert.ok(
+      rows.slice(0, -1).every((row) => row.dataset.chatVirtualRowOverflow === 'clip'),
+      'historical rows keep clipping replacement-layout mismatches',
+    )
+    assert.equal(
+      rows.at(-1)?.dataset.chatVirtualRowOverflow,
+      'visible',
+      'the actively streaming tail must not clip a newly appended line before ResizeObserver delivers',
+    )
+
+    userRenders = 0
+    agentRenders = 0
+    streamed += ' and more tokens'
+    // The runtime now preserves run identity for untouched turns, so only the
+    // live run is a new object; user entries are still rebuilt per commit.
+    await render(freshEntries(), [...historicalRuns, liveRun(liveTurnIndex, streamed)])
+
+    // Only the live turn changed. Historical rows must be memo-stable across
+    // identity-only churn, or every mounted user bubble (a read-only TipTap
+    // editor) and agent body re-renders on every streaming frame.
+    assert.ok(
+      userRenders <= 1 && agentRenders <= 2,
+      `a streaming commit re-rendered ${userRenders} user bubbles and ${agentRenders} agent items across ${mountedRows} mounted rows (only the live turn may re-render)`,
+    )
+  } finally {
+    await act(async () => {
+      root.unmount()
+    })
+    container.remove()
+  }
+})

@@ -16,6 +16,7 @@ import {
   type RadiusCoreChatTurnApi,
 } from '../../src/renderer/internal-pages/chat/surface-chat-turn-runtime.ts'
 import * as canonicalRadiusEventsModule from '../../../packages/chat-core/src/agent/canonical-radius-events.ts'
+import * as radiusEventReducerModule from '../../../packages/chat-core/src/agent/radius-event-reducer.ts'
 
 const canonicalRadiusEvents = (
   canonicalRadiusEventsModule as typeof canonicalRadiusEventsModule & {
@@ -23,6 +24,12 @@ const canonicalRadiusEvents = (
   }
 ).default ?? canonicalRadiusEventsModule
 const { createCanonicalRadiusAgentEvent } = canonicalRadiusEvents
+const radiusEventReducer = (
+  radiusEventReducerModule as typeof radiusEventReducerModule & {
+    default?: typeof radiusEventReducerModule
+  }
+).default ?? radiusEventReducerModule
+const { RadiusAgentEventReducer } = radiusEventReducer
 
 // Regression contracts for the memory-bound history migration. Each test pins a
 // behavior the measured-height virtualizer and the transcript's per-identity
@@ -409,5 +416,45 @@ test('font metric refresh rebuilds runtime-owned layout plans', async (t) => {
     refreshedPlan,
     initialPlan,
     'the runtime must replace its retained plan instead of keeping geometry built with stale font metrics',
+  )
+})
+
+test('live IPC callbacks are reduced once per presentation frame', async (t) => {
+  const prototype = RadiusAgentEventReducer.prototype
+  const originalApplyRetained = prototype.applyRetained
+  let applyCount = 0
+  prototype.applyRetained = function (...args) {
+    applyCount += 1
+    return originalApplyRetained.apply(this, args)
+  }
+  t.after(() => {
+    prototype.applyRetained = originalApplyRetained
+  })
+
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-live' }
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs('turn-live', 'session-1', 0)
+  await flush()
+  const initialApplyCount = applyCount
+
+  api.emitEvents('turn-live', [event('turn-live', 1, 'turn.started')])
+  api.emitEvents('turn-live', [
+    event('turn-live', 2, 'message.delta', { itemId: 'assistant-live', text: 'one' }),
+  ])
+  api.emitEvents('turn-live', [
+    event('turn-live', 3, 'message.delta', { itemId: 'assistant-live', text: ' two' }),
+  ])
+  await flushCoalescedCommit()
+
+  assert.equal(
+    applyCount - initialApplyCount,
+    1,
+    'multiple harness callbacks in one frame should share one reducer pass',
+  )
+  assert.equal(
+    runtime.getSnapshot().agentRuns.at(-1)?.items.find((item) => item.kind === 'assistant')?.text,
+    'one two',
   )
 })
