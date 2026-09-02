@@ -20,7 +20,7 @@ import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
 import { CopyAgentResponseButton } from './CopyAgentResponseButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
-import { CHAT_FILE_SUMMARY_VISIBLE_LIMIT, getCachedChatTurnLayoutPlan, CHAT_TURN_LAYOUT_PLAN_VERSION, layoutChatFileSummaryHeight, layoutChatUserMessageHeight, } from './chatTurnDeterministicLayout';
+import { CHAT_FILE_SUMMARY_VISIBLE_LIMIT, getCachedChatUserMessageHeight, getCachedChatTurnLayoutPlan, CHAT_TURN_LAYOUT_PLAN_VERSION, invalidateChatTurnLayoutCaches, layoutChatFileSummaryHeight, } from './chatTurnDeterministicLayout';
 import { AgentStreamingContext, } from '../contexts/AgentStreamingContext';
 import { ChatMessageEditingContext, } from '../contexts/ChatMessageEditingContext';
 import { ChatVirtualRowGeometryContext, } from '../contexts/ChatVirtualRowGeometryContext';
@@ -202,7 +202,7 @@ function estimateAgentItemHeight(item, charactersPerLine, includeAgentRunActions
     }
 }
 function estimateProjectionPlaceholderHeight(group, viewportWidth, includeAgentRunActions) {
-    const steeringHeight = group.intraTurnUserEntries.reduce((height, entry) => height + layoutChatUserMessageHeight(entry, viewportWidth, { intraTurn: true }), 0);
+    const steeringHeight = group.intraTurnUserEntries.reduce((height, entry) => height + getCachedChatUserMessageHeight(entry, viewportWidth, { intraTurn: true }), 0);
     const pendingItem = group.agentItem?.entry.items.find((item) => (item.kind === 'system' && item.details?.projectionPending === true));
     if (!pendingItem) {
         if (!group.agentItem)
@@ -221,7 +221,7 @@ function estimateProjectionPlaceholderHeight(group, viewportWidth, includeAgentR
 }
 function estimateTurnGroupHeight(group, viewportWidth, hasModelChangeDivider, includeAgentRunActions) {
     const safeWidth = Math.max(320, viewportWidth || 760);
-    let height = layoutChatUserMessageHeight(group.userEntry, safeWidth);
+    let height = getCachedChatUserMessageHeight(group.userEntry, safeWidth);
     if (group.agentItem) {
         height += estimateProjectionPlaceholderHeight(group, safeWidth, includeAgentRunActions) ?? 0;
     }
@@ -2097,6 +2097,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     });
     const [turnGroupMeasuredHeightVersion, bumpTurnGroupMeasuredHeightVersion] = React.useState(0);
     const [virtualRowMeasurementVersion, bumpVirtualRowMeasurementVersion] = React.useState(0);
+    const [fontMetricsVersion, bumpFontMetricsVersion] = React.useState(0);
     const [virtualViewport, setVirtualViewport] = React.useState({
         scrollTop: 0,
         height: 0,
@@ -2115,6 +2116,17 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const virtualizeTurnGroupsEnabled = virtualizeTurnGroups !== undefined;
     const virtualizeTurnGroupsEnabledRef = React.useRef(virtualizeTurnGroupsEnabled);
     virtualizeTurnGroupsEnabledRef.current = virtualizeTurnGroupsEnabled;
+    React.useEffect(() => {
+        const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+        if (!fonts)
+            return undefined;
+        const refreshFontMetrics = () => {
+            invalidateChatTurnLayoutCaches();
+            bumpFontMetricsVersion((version) => version + 1);
+        };
+        fonts.addEventListener('loadingdone', refreshFontMetrics);
+        return () => fonts.removeEventListener('loadingdone', refreshFontMetrics);
+    }, []);
     const [undoBaseline, setUndoBaseline] = React.useState(null);
     const syncVirtualViewport = React.useCallback((container) => {
         if (!virtualizeTurnGroupsEnabledRef.current)
@@ -2490,29 +2502,50 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const renderedTurnGroups = turnGroups;
     const virtualRows = React.useMemo(() => {
         void turnGroupMeasuredHeightVersion;
+        void fontMetricsVersion;
         return renderedTurnGroups.map((group) => {
             const hasModelChangeDivider = modelChangeEventsByUserKey.has(group.userEntry.key);
-            const measuredTurnHeight = turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key);
-            const deterministicHeight = estimateTurnGroupHeight(group, virtualViewport.width, hasModelChangeDivider, !suppressAgentRunCopyButton);
+            const measurementIdentity = turnGroupMeasurementIdentity(group, hasModelChangeDivider);
+            const previousMeasurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(group.userEntry.key);
+            const measuredTurnHeight = previousMeasurement?.measurementIdentity === measurementIdentity
+                ? turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
+                : undefined;
+            const pendingProjection = group.agentItem?.entry.items.some((item) => (item.kind === 'system' && item.details?.projectionPending === true)) === true;
+            const needsAgentPlaceholderGeometry = pendingProjection
+                || suspendAgentContent !== undefined
+                || deferHistoricalAgentContent !== undefined;
+            const deterministicHeight = measuredTurnHeight === undefined
+                ? estimateTurnGroupHeight(group, virtualViewport.width, hasModelChangeDivider, !suppressAgentRunCopyButton)
+                : measuredTurnHeight + (hasModelChangeDivider ? 52 : 0);
             return {
                 key: group.userEntry.key,
-                estimatedHeight: measuredTurnHeight === undefined
-                    ? deterministicHeight
-                    : measuredTurnHeight + (hasModelChangeDivider ? 52 : 0),
-                measurementIdentity: turnGroupMeasurementIdentity(group, hasModelChangeDivider),
-                projectionPlaceholderHeight: estimateProjectionPlaceholderHeight(group, virtualViewport.width, !suppressAgentRunCopyButton),
+                estimatedHeight: deterministicHeight,
+                measurementIdentity,
+                projectionPlaceholderHeight: needsAgentPlaceholderGeometry
+                    ? estimateProjectionPlaceholderHeight(group, virtualViewport.width, !suppressAgentRunCopyButton)
+                    : undefined,
             };
         });
     }, [
         modelChangeEventsByUserKey,
         renderedTurnGroups,
         turnGroupMeasuredHeightVersion,
+        fontMetricsVersion,
         virtualViewport.width,
         suppressAgentRunCopyButton,
+        suspendAgentContent,
+        deferHistoricalAgentContent,
     ]);
     void virtualRowMeasurementVersion;
-    dropStaleChatVirtualMeasurements(virtualRows, virtualRowMeasurementSnapshotByUserKeyRef.current, virtualRowMeasuredHeightByUserKeyRef.current);
-    const virtualRowHeights = virtualRows.map((row) => (virtualRowMeasuredHeightByUserKeyRef.current.get(row.key) ?? row.estimatedHeight));
+    React.useLayoutEffect(() => {
+        dropStaleChatVirtualMeasurements(virtualRows, virtualRowMeasurementSnapshotByUserKeyRef.current, virtualRowMeasuredHeightByUserKeyRef.current);
+    }, [virtualRows]);
+    const virtualRowHeights = virtualRows.map((row) => {
+        const measurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(row.key);
+        return measurement?.measurementIdentity === row.measurementIdentity
+            ? virtualRowMeasuredHeightByUserKeyRef.current.get(row.key) ?? row.estimatedHeight
+            : row.estimatedHeight;
+    });
     const virtualRowOffsets = computeChatVirtualOffsets(virtualRowHeights);
     const virtualRowKeys = virtualRows.map((row) => row.key);
     const virtualTotalHeight = virtualRowOffsets[virtualRows.length] ?? 0;

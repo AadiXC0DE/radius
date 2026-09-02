@@ -133,6 +133,29 @@ const fallbackMeasurer: ChatTextMeasurer = {
 }
 
 let browserMeasurer: ChatTextMeasurer | null | undefined
+let cachedWordSegmenter: Intl.Segmenter | null | undefined
+let cachedGraphemeSegmenter: Intl.Segmenter | null | undefined
+const cachedFontFamilies = new Map<string, string>()
+
+let turnLayoutPlanCache = new WeakMap<object, Map<string, ChatTurnLayoutPlan>>()
+const structuralTurnLayoutPlanCache = new Map<string, ChatTurnLayoutPlan>()
+const STRUCTURAL_TURN_LAYOUT_PLAN_CACHE_MAX_ENTRIES = 256
+const structuralUserMessageHeightCache = new Map<string, number>()
+const STRUCTURAL_USER_MESSAGE_HEIGHT_CACHE_MAX_ENTRIES = 2_048
+let textMeasurerIds = new WeakMap<ChatTextMeasurer, number>()
+let nextTextMeasurerId = 1
+
+export function invalidateChatTurnLayoutCaches(): void {
+  browserMeasurer = undefined
+  cachedWordSegmenter = undefined
+  cachedGraphemeSegmenter = undefined
+  cachedFontFamilies.clear()
+  turnLayoutPlanCache = new WeakMap()
+  structuralTurnLayoutPlanCache.clear()
+  structuralUserMessageHeightCache.clear()
+  textMeasurerIds = new WeakMap()
+  nextTextMeasurerId = 1
+}
 
 export function getBrowserChatTextMeasurer(): ChatTextMeasurer {
   if (browserMeasurer !== undefined) return browserMeasurer ?? fallbackMeasurer
@@ -163,11 +186,18 @@ export function getBrowserChatTextMeasurer(): ChatTextMeasurer {
 }
 
 function cssFontFamily(variable: string, fallback: string): string {
+  const cached = cachedFontFamilies.get(variable)
+  if (cached) return cached
   if (typeof document === 'undefined' || typeof getComputedStyle === 'undefined') return fallback
   const value = getComputedStyle(document.documentElement).getPropertyValue(variable).trim()
-  if (value) return value
+  if (value) {
+    cachedFontFamilies.set(variable, value)
+    return value
+  }
   const bodyFont = document.body ? getComputedStyle(document.body).fontFamily.trim() : ''
-  return bodyFont || fallback
+  const resolved = bodyFont || fallback
+  cachedFontFamilies.set(variable, resolved)
+  return resolved
 }
 
 function visibleInlineText(text: string): string {
@@ -274,6 +304,40 @@ export function layoutChatUserMessageHeight(
     + showMoreHeight
     + CHAT_INLINE_USER_ACTIONS_HEIGHT_PX,
   )
+}
+
+export function getCachedChatUserMessageHeight(
+  input: ChatUserMessageLayoutInput,
+  viewportWidth: number,
+  options: BuildChatUserMessageLayoutOptions = {},
+): number {
+  const measurer = options.measurer ?? getBrowserChatTextMeasurer()
+  const fontFamily = options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif')
+  const key = [
+    Math.max(1, Math.round(viewportWidth)),
+    options.intraTurn === true ? 1 : 0,
+    textMeasurerId(measurer),
+    fontFamily,
+    visibleUserText(input),
+    userAttachmentCount(input),
+  ].join('\u0000')
+  const cached = structuralUserMessageHeightCache.get(key)
+  if (cached !== undefined) {
+    structuralUserMessageHeightCache.delete(key)
+    structuralUserMessageHeightCache.set(key, cached)
+    return cached
+  }
+  const height = layoutChatUserMessageHeight(input, viewportWidth, {
+    ...options,
+    measurer,
+    fontFamily,
+  })
+  structuralUserMessageHeightCache.set(key, height)
+  if (structuralUserMessageHeightCache.size > STRUCTURAL_USER_MESSAGE_HEIGHT_CACHE_MAX_ENTRIES) {
+    const oldest = structuralUserMessageHeightCache.keys().next().value
+    if (oldest !== undefined) structuralUserMessageHeightCache.delete(oldest)
+  }
+  return height
 }
 
 function splitMarkdownBlocks(markdown: string): MarkdownBlock[] {
@@ -389,16 +453,16 @@ function splitMarkdownBlocks(markdown: string): MarkdownBlock[] {
 function splitWrapUnits(text: string): string[] {
   if (!text) return []
   if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
-    return Array.from(segmenter.segment(text), (part) => part.segment)
+    cachedWordSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'word' })
+    return Array.from(cachedWordSegmenter.segment(text), (part) => part.segment)
   }
   return text.split(/(\s+)/u).filter(Boolean)
 }
 
 function splitGraphemes(text: string): string[] {
   if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    return Array.from(segmenter.segment(text), (part) => part.segment)
+    cachedGraphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    return Array.from(cachedGraphemeSegmenter.segment(text), (part) => part.segment)
   }
   return Array.from(text)
 }
@@ -671,15 +735,78 @@ function layoutTurnSource(
   }
 }
 
+export function buildChatTurnLayoutPlanFromSource(
+  source: ChatTurnRenderSource,
+  width: number,
+  options: BuildChatTurnLayoutPlanOptions = {},
+): ChatTurnLayoutPlan {
+  return layoutTurnSource(source, width, options)
+}
+
 export function buildChatTurnLayoutPlan(
   runs: readonly AgentRunEntry[],
   width: number,
   options: BuildChatTurnLayoutPlanOptions = {},
 ): ChatTurnLayoutPlan {
-  return layoutTurnSource(buildChatTurnRenderSource(runs), width, options)
+  return buildChatTurnLayoutPlanFromSource(buildChatTurnRenderSource(runs), width, options)
 }
 
-const turnLayoutPlanCache = new WeakMap<object, Map<string, ChatTurnLayoutPlan>>()
+function hashChatTurnRenderSource(source: ChatTurnRenderSource): string {
+  let first = 0x811c9dc5
+  let second = 0x9e3779b9
+  let length = 0
+  const append = (value: string | number | boolean | undefined) => {
+    const text = `${value ?? ''}\u0000`
+    length += text.length
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index)
+      first = Math.imul(first ^ code, 0x01000193)
+      second = Math.imul(second + code, 0x5bd1e995) ^ (second >>> 13)
+    }
+  }
+  for (const block of source.orderedBlocks) {
+    append(block.kind)
+    append('blockIndex' in block ? block.blockIndex : undefined)
+  }
+  for (const text of source.finalAssistantBlocks) append(text)
+  for (const text of source.topLevelStatusBlocks) append(text)
+  for (const text of source.planDocumentBlocks) append(text)
+  for (const block of source.workBlocks) {
+    append(block.itemCount)
+    append(block.toolRowCount)
+    append(block.hasError)
+    append(block.durationMs)
+    for (const text of block.expandedTextBlocks) append(text)
+    for (const text of block.pinnedStatusBlocks) append(text)
+    for (const segment of block.segments) {
+      append(segment.kind)
+      if (segment.kind !== 'work') append(segment.status)
+      if (segment.kind === 'steering') append(segment.steerOrdinal)
+    }
+  }
+  for (const count of source.fileSummaryCounts) append(count)
+  append(source.contextCompactionCount)
+  append(source.compactionToolCount)
+  return `${length}:${first >>> 0}:${second >>> 0}`
+}
+
+function textMeasurerId(measurer: ChatTextMeasurer): number {
+  const existing = textMeasurerIds.get(measurer)
+  if (existing !== undefined) return existing
+  const next = nextTextMeasurerId
+  nextTextMeasurerId += 1
+  textMeasurerIds.set(measurer, next)
+  return next
+}
+
+function rememberStructuralLayoutPlan(key: string, plan: ChatTurnLayoutPlan): void {
+  if (structuralTurnLayoutPlanCache.has(key)) structuralTurnLayoutPlanCache.delete(key)
+  structuralTurnLayoutPlanCache.set(key, plan)
+  if (structuralTurnLayoutPlanCache.size > STRUCTURAL_TURN_LAYOUT_PLAN_CACHE_MAX_ENTRIES) {
+    const oldest = structuralTurnLayoutPlanCache.keys().next().value
+    if (oldest !== undefined) structuralTurnLayoutPlanCache.delete(oldest)
+  }
+}
 
 export function getCachedChatTurnLayoutPlan(
   runs: readonly AgentRunEntry[],
@@ -687,16 +814,36 @@ export function getCachedChatTurnLayoutPlan(
   options: BuildChatTurnLayoutPlanOptions = {},
 ): ChatTurnLayoutPlan {
   const roundedWidth = Math.max(1, Math.round(width))
-  const key = `${roundedWidth}:${options.includeAgentRunActions === false ? 0 : 1}`
+  const measurer = options.measurer ?? getBrowserChatTextMeasurer()
+  const fontFamily = options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif')
+  const monoFontFamily = options.monoFontFamily ?? cssFontFamily('--radius-font-mono', 'Menlo, monospace')
+  const identityKey = `${roundedWidth}:${options.includeAgentRunActions === false ? 0 : 1}:${textMeasurerId(measurer)}:${fontFamily}:${monoFontFamily}`
   const cacheOwner = runs.length === 1 ? runs[0] : runs
   let plans = turnLayoutPlanCache.get(cacheOwner)
   if (!plans) {
     plans = new Map()
     turnLayoutPlanCache.set(cacheOwner, plans)
   }
-  const cached = plans.get(key)
+  const cached = plans.get(identityKey)
   if (cached) return cached
-  const plan = buildChatTurnLayoutPlan(runs, roundedWidth, options)
-  plans.set(key, plan)
+
+  const source = buildChatTurnRenderSource(runs)
+  const structuralKey = `${identityKey}:${hashChatTurnRenderSource(source)}`
+  const structurallyCached = structuralTurnLayoutPlanCache.get(structuralKey)
+  if (structurallyCached) {
+    structuralTurnLayoutPlanCache.delete(structuralKey)
+    structuralTurnLayoutPlanCache.set(structuralKey, structurallyCached)
+    plans.set(identityKey, structurallyCached)
+    return structurallyCached
+  }
+
+  const plan = layoutTurnSource(source, roundedWidth, {
+    ...options,
+    measurer,
+    fontFamily,
+    monoFontFamily,
+  })
+  plans.set(identityKey, plan)
+  rememberStructuralLayoutPlan(structuralKey, plan)
   return plan
 }

@@ -142,8 +142,15 @@ test('turn history sync persists only the final visible assistant segment', asyn
       sessionId: started.context.identity.sessionId,
       persistenceRootPath: started.context.identity.persistenceRootPath,
     })
-    const assistant = loaded.messages[1] as { parts: Array<{ text?: string }> }
+    const assistant = loaded.messages[1] as {
+      parts: Array<{ text?: string }>
+      metadata?: { radiusTranscriptProjection?: { version?: number; assistantTextMode?: string } }
+    }
     assert.equal(assistant.parts[0]?.text, 'The final answer.')
+    assert.deepEqual(assistant.metadata?.radiusTranscriptProjection, {
+      version: 1,
+      assistantTextMode: 'final-visible-segment',
+    })
   })
 })
 

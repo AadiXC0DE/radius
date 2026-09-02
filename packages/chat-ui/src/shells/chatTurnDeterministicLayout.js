@@ -72,6 +72,27 @@ const fallbackMeasurer = {
     },
 };
 let browserMeasurer;
+let cachedWordSegmenter;
+let cachedGraphemeSegmenter;
+const cachedFontFamilies = new Map();
+let turnLayoutPlanCache = new WeakMap();
+const structuralTurnLayoutPlanCache = new Map();
+const STRUCTURAL_TURN_LAYOUT_PLAN_CACHE_MAX_ENTRIES = 256;
+const structuralUserMessageHeightCache = new Map();
+const STRUCTURAL_USER_MESSAGE_HEIGHT_CACHE_MAX_ENTRIES = 2_048;
+let textMeasurerIds = new WeakMap();
+let nextTextMeasurerId = 1;
+export function invalidateChatTurnLayoutCaches() {
+    browserMeasurer = undefined;
+    cachedWordSegmenter = undefined;
+    cachedGraphemeSegmenter = undefined;
+    cachedFontFamilies.clear();
+    turnLayoutPlanCache = new WeakMap();
+    structuralTurnLayoutPlanCache.clear();
+    structuralUserMessageHeightCache.clear();
+    textMeasurerIds = new WeakMap();
+    nextTextMeasurerId = 1;
+}
 export function getBrowserChatTextMeasurer() {
     if (browserMeasurer !== undefined)
         return browserMeasurer ?? fallbackMeasurer;
@@ -103,13 +124,20 @@ export function getBrowserChatTextMeasurer() {
     return browserMeasurer;
 }
 function cssFontFamily(variable, fallback) {
+    const cached = cachedFontFamilies.get(variable);
+    if (cached)
+        return cached;
     if (typeof document === 'undefined' || typeof getComputedStyle === 'undefined')
         return fallback;
     const value = getComputedStyle(document.documentElement).getPropertyValue(variable).trim();
-    if (value)
+    if (value) {
+        cachedFontFamilies.set(variable, value);
         return value;
+    }
     const bodyFont = document.body ? getComputedStyle(document.body).fontFamily.trim() : '';
-    return bodyFont || fallback;
+    const resolved = bodyFont || fallback;
+    cachedFontFamilies.set(variable, resolved);
+    return resolved;
 }
 function visibleInlineText(text) {
     return text
@@ -205,6 +233,36 @@ export function layoutChatUserMessageHeight(input, viewportWidth, options = {}) 
         + editorHeight
         + showMoreHeight
         + CHAT_INLINE_USER_ACTIONS_HEIGHT_PX);
+}
+export function getCachedChatUserMessageHeight(input, viewportWidth, options = {}) {
+    const measurer = options.measurer ?? getBrowserChatTextMeasurer();
+    const fontFamily = options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif');
+    const key = [
+        Math.max(1, Math.round(viewportWidth)),
+        options.intraTurn === true ? 1 : 0,
+        textMeasurerId(measurer),
+        fontFamily,
+        visibleUserText(input),
+        userAttachmentCount(input),
+    ].join('\u0000');
+    const cached = structuralUserMessageHeightCache.get(key);
+    if (cached !== undefined) {
+        structuralUserMessageHeightCache.delete(key);
+        structuralUserMessageHeightCache.set(key, cached);
+        return cached;
+    }
+    const height = layoutChatUserMessageHeight(input, viewportWidth, {
+        ...options,
+        measurer,
+        fontFamily,
+    });
+    structuralUserMessageHeightCache.set(key, height);
+    if (structuralUserMessageHeightCache.size > STRUCTURAL_USER_MESSAGE_HEIGHT_CACHE_MAX_ENTRIES) {
+        const oldest = structuralUserMessageHeightCache.keys().next().value;
+        if (oldest !== undefined)
+            structuralUserMessageHeightCache.delete(oldest);
+    }
+    return height;
 }
 function splitMarkdownBlocks(markdown) {
     const lines = normalizeCodeFences(markdown).split('\n');
@@ -315,15 +373,15 @@ function splitWrapUnits(text) {
     if (!text)
         return [];
     if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-        const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
-        return Array.from(segmenter.segment(text), (part) => part.segment);
+        cachedWordSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+        return Array.from(cachedWordSegmenter.segment(text), (part) => part.segment);
     }
     return text.split(/(\s+)/u).filter(Boolean);
 }
 function splitGraphemes(text) {
     if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-        const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-        return Array.from(segmenter.segment(text), (part) => part.segment);
+        cachedGraphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+        return Array.from(cachedGraphemeSegmenter.segment(text), (part) => part.segment);
     }
     return Array.from(text);
 }
@@ -551,23 +609,108 @@ function layoutTurnSource(source, width, options) {
         blocks,
     };
 }
-export function buildChatTurnLayoutPlan(runs, width, options = {}) {
-    return layoutTurnSource(buildChatTurnRenderSource(runs), width, options);
+export function buildChatTurnLayoutPlanFromSource(source, width, options = {}) {
+    return layoutTurnSource(source, width, options);
 }
-const turnLayoutPlanCache = new WeakMap();
+export function buildChatTurnLayoutPlan(runs, width, options = {}) {
+    return buildChatTurnLayoutPlanFromSource(buildChatTurnRenderSource(runs), width, options);
+}
+function hashChatTurnRenderSource(source) {
+    let first = 0x811c9dc5;
+    let second = 0x9e3779b9;
+    let length = 0;
+    const append = (value) => {
+        const text = `${value ?? ''}\u0000`;
+        length += text.length;
+        for (let index = 0; index < text.length; index += 1) {
+            const code = text.charCodeAt(index);
+            first = Math.imul(first ^ code, 0x01000193);
+            second = Math.imul(second + code, 0x5bd1e995) ^ (second >>> 13);
+        }
+    };
+    for (const block of source.orderedBlocks) {
+        append(block.kind);
+        append('blockIndex' in block ? block.blockIndex : undefined);
+    }
+    for (const text of source.finalAssistantBlocks)
+        append(text);
+    for (const text of source.topLevelStatusBlocks)
+        append(text);
+    for (const text of source.planDocumentBlocks)
+        append(text);
+    for (const block of source.workBlocks) {
+        append(block.itemCount);
+        append(block.toolRowCount);
+        append(block.hasError);
+        append(block.durationMs);
+        for (const text of block.expandedTextBlocks)
+            append(text);
+        for (const text of block.pinnedStatusBlocks)
+            append(text);
+        for (const segment of block.segments) {
+            append(segment.kind);
+            if (segment.kind !== 'work')
+                append(segment.status);
+            if (segment.kind === 'steering')
+                append(segment.steerOrdinal);
+        }
+    }
+    for (const count of source.fileSummaryCounts)
+        append(count);
+    append(source.contextCompactionCount);
+    append(source.compactionToolCount);
+    return `${length}:${first >>> 0}:${second >>> 0}`;
+}
+function textMeasurerId(measurer) {
+    const existing = textMeasurerIds.get(measurer);
+    if (existing !== undefined)
+        return existing;
+    const next = nextTextMeasurerId;
+    nextTextMeasurerId += 1;
+    textMeasurerIds.set(measurer, next);
+    return next;
+}
+function rememberStructuralLayoutPlan(key, plan) {
+    if (structuralTurnLayoutPlanCache.has(key))
+        structuralTurnLayoutPlanCache.delete(key);
+    structuralTurnLayoutPlanCache.set(key, plan);
+    if (structuralTurnLayoutPlanCache.size > STRUCTURAL_TURN_LAYOUT_PLAN_CACHE_MAX_ENTRIES) {
+        const oldest = structuralTurnLayoutPlanCache.keys().next().value;
+        if (oldest !== undefined)
+            structuralTurnLayoutPlanCache.delete(oldest);
+    }
+}
 export function getCachedChatTurnLayoutPlan(runs, width, options = {}) {
     const roundedWidth = Math.max(1, Math.round(width));
-    const key = `${roundedWidth}:${options.includeAgentRunActions === false ? 0 : 1}`;
+    const measurer = options.measurer ?? getBrowserChatTextMeasurer();
+    const fontFamily = options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif');
+    const monoFontFamily = options.monoFontFamily ?? cssFontFamily('--radius-font-mono', 'Menlo, monospace');
+    const identityKey = `${roundedWidth}:${options.includeAgentRunActions === false ? 0 : 1}:${textMeasurerId(measurer)}:${fontFamily}:${monoFontFamily}`;
     const cacheOwner = runs.length === 1 ? runs[0] : runs;
     let plans = turnLayoutPlanCache.get(cacheOwner);
     if (!plans) {
         plans = new Map();
         turnLayoutPlanCache.set(cacheOwner, plans);
     }
-    const cached = plans.get(key);
+    const cached = plans.get(identityKey);
     if (cached)
         return cached;
-    const plan = buildChatTurnLayoutPlan(runs, roundedWidth, options);
-    plans.set(key, plan);
+    const source = buildChatTurnRenderSource(runs);
+    const structuralKey = `${identityKey}:${hashChatTurnRenderSource(source)}`;
+    const structurallyCached = structuralTurnLayoutPlanCache.get(structuralKey);
+    if (structurallyCached) {
+        structuralTurnLayoutPlanCache.delete(structuralKey);
+        structuralTurnLayoutPlanCache.set(structuralKey, structurallyCached);
+        plans.set(identityKey, structurallyCached);
+        return structurallyCached;
+    }
+    const plan = layoutTurnSource(source, roundedWidth, {
+        ...options,
+        measurer,
+        fontFamily,
+        monoFontFamily,
+    });
+    plans.set(identityKey, plan);
+    rememberStructuralLayoutPlan(structuralKey, plan);
     return plan;
 }

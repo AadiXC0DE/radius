@@ -12,6 +12,9 @@ import {
 
 let defaultStore: SqliteChatHistoryStore | null = null
 
+const CHAT_HISTORY_TRANSCRIPT_PROJECTION_VERSION = 1
+const CHAT_HISTORY_ASSISTANT_TEXT_MODE = 'final-visible-segment'
+
 function getDefaultStore(): SqliteChatHistoryStore {
   defaultStore ??= new SqliteChatHistoryStore()
   return defaultStore
@@ -237,6 +240,10 @@ function completedAssistantMessage(
       createdAt: Date.now(),
       provider: 'pi',
       model: request.context.runtime.model,
+      radiusTranscriptProjection: {
+        version: CHAT_HISTORY_TRANSCRIPT_PROJECTION_VERSION,
+        assistantTextMode: CHAT_HISTORY_ASSISTANT_TEXT_MODE,
+      },
     },
   }
 }

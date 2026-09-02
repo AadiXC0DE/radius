@@ -2,10 +2,12 @@ import type {
   AgentRunEntry,
   CanonicalRadiusAgentEvent,
   ChatTurnRenderManifest,
+  ChatTurnRenderSource,
   RadiusReducedPlanProgress,
 } from '@inspector/chat-core'
 import type { ChatTurnLayoutPlan } from '../../../../../packages/chat-ui/src/shells/chatTurnDeterministicLayout.ts'
 import * as chatTurnLayoutModule from '../../../../../packages/chat-ui/src/shells/chatTurnDeterministicLayout.ts'
+import * as chatTurnRenderManifestModule from '../../../../../packages/chat-core/src/agent/chat-turn-render-manifest.ts'
 import * as radiusEventReducerModule from '../../../../../packages/chat-core/src/agent/radius-event-reducer.ts'
 import {
   CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
@@ -36,7 +38,8 @@ function resolveModuleNamespace<T extends object>(module: T): T {
 }
 
 const { RadiusAgentEventReducer } = resolveModuleNamespace(radiusEventReducerModule)
-const { buildChatTurnLayoutPlan } = resolveModuleNamespace(chatTurnLayoutModule)
+const { buildChatTurnLayoutPlanFromSource } = resolveModuleNamespace(chatTurnLayoutModule)
+const { buildChatTurnRenderSource } = resolveModuleNamespace(chatTurnRenderManifestModule)
 
 /**
  * Surface-owned chat turn runtime.
@@ -68,7 +71,10 @@ const RESUME_POLL_INTERVAL_MS = 2_000
 const VIEWPORT_PROJECTION_CACHE_MAX_RETAINED_BYTES = 64 * 1024 * 1024
 const VIEWPORT_PROJECTION_CACHE_MAX_TURNS = 24
 const VIEWPORT_PROJECTION_MIN_WEIGHT_BYTES = 64 * 1024
+const VIEWPORT_RENDER_SOURCE_CACHE_MAX_RETAINED_BYTES = 64 * 1024 * 1024
+const VIEWPORT_RENDER_SOURCE_CACHE_MAX_TURNS = 512
 const VIEWPORT_PROJECTION_PUBLICATION_INTERVAL_MS = 16
+const READONLY_MAP_OVERLAY_MAX_DEPTH = 8
 
 type HydratedViewportTurn = BrowserShellChatTurnHydrateResponse['turns'][number]
 
@@ -81,11 +87,13 @@ type HydratedViewportTurn = BrowserShellChatTurnHydrateResponse['turns'][number]
  */
 class ReadonlyMapOverlay<K, V> implements ReadonlyMap<K, V> {
   readonly size: number
+  readonly depth: number
 
   constructor(
     private readonly base: ReadonlyMap<K, V>,
     private readonly delta: ReadonlyMap<K, V>,
   ) {
+    this.depth = base instanceof ReadonlyMapOverlay ? base.depth + 1 : 1
     let addedKeyCount = 0
     for (const key of delta.keys()) {
       if (!base.has(key)) addedKeyCount += 1
@@ -141,9 +149,13 @@ function publishReadonlyMapDelta<K, V>(
   for (const [key, value] of entries) {
     if (!current.has(key) || current.get(key) !== value) changedEntries.set(key, value)
   }
-  return changedEntries.size > 0
-    ? new ReadonlyMapOverlay(current, changedEntries)
-    : current
+  if (changedEntries.size === 0) return current
+  if (current instanceof ReadonlyMapOverlay && current.depth >= READONLY_MAP_OVERLAY_MAX_DEPTH - 1) {
+    const flattened = new Map(current)
+    for (const [key, value] of changedEntries) flattened.set(key, value)
+    return flattened
+  }
+  return new ReadonlyMapOverlay(current, changedEntries)
 }
 
 function waitForLayoutPlanBudget(): Promise<void> {
@@ -278,11 +290,14 @@ function projectAgentRunsWithTurnMetadata(
   agentRuns: readonly AgentRunEntry[],
   events: readonly CanonicalRadiusAgentEvent[],
   turnIndexByTurnId: ReadonlyMap<string, number>,
-): AgentRunEntry[] {
-  if (agentRuns.length === 0) return EMPTY_AGENT_RUNS
+  previousRunsById: ReadonlyMap<string, ProjectedRunCacheEntry>,
+): { runs: AgentRunEntry[]; cache: Map<string, ProjectedRunCacheEntry> } {
+  if (agentRuns.length === 0) return { runs: EMPTY_AGENT_RUNS, cache: new Map() }
 
   const runTurnIndex = new Map<string, number>()
   const runTurnId = new Map<string, string>()
+  const lastSeqByRunId = new Map<string, number>()
+  const eventCountByRunId = new Map<string, number>()
   const agentRunParentTurnIndex = new Map<string, number>()
   for (const event of events) {
     const turnIndex = turnIndexByTurnId.get(event.turnId)
@@ -292,26 +307,67 @@ function projectAgentRunsWithTurnMetadata(
     if (!runTurnId.has(event.runId)) {
       runTurnId.set(event.runId, event.turnId)
     }
+    lastSeqByRunId.set(event.runId, Math.max(lastSeqByRunId.get(event.runId) ?? 0, event.seq))
+    eventCountByRunId.set(event.runId, (eventCountByRunId.get(event.runId) ?? 0) + 1)
     if (event.kind === 'turn.started' && event.payload.origin === 'agent') {
       const parentTurnIndex = normalizeTurnIndex(event.payload.parentTurnIndex)
       if (parentTurnIndex !== null) agentRunParentTurnIndex.set(event.runId, parentTurnIndex)
     }
   }
 
-  return agentRuns.map((run) => ({
-    ...run,
-    turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
-    turnId: runTurnId.get(run.runId) ?? run.turnId,
-    ...(agentRunParentTurnIndex.has(run.runId)
-      ? {
-          origin: 'agent' as const,
-          parentTurnIndex: agentRunParentTurnIndex.get(run.runId),
-        }
-      : {}),
-    items: run.items.slice(),
-  })).sort((left, right) => (
+  const nextCache = new Map<string, ProjectedRunCacheEntry>()
+  const runs = agentRuns.map((run) => {
+    const turnIndex = runTurnIndex.get(run.runId) ?? run.turnIndex
+    const turnId = runTurnId.get(run.runId) ?? run.turnId
+    const parentTurnIndex = agentRunParentTurnIndex.get(run.runId)
+    const revision = lastSeqByRunId.get(run.runId) ?? 0
+    const eventCount = eventCountByRunId.get(run.runId) ?? 0
+    const previous = previousRunsById.get(run.runId)
+    if (
+      previous
+      && previous.revision === revision
+      && previous.eventCount === eventCount
+      && previous.key === run.key
+      && previous.turnIndex === turnIndex
+      && previous.turnId === turnId
+      && previous.parentTurnIndex === parentTurnIndex
+    ) {
+      nextCache.set(run.runId, previous)
+      return previous.run
+    }
+    const projectedRun: AgentRunEntry = {
+      ...run,
+      turnIndex,
+      turnId,
+      ...(parentTurnIndex !== undefined
+        ? { origin: 'agent' as const, parentTurnIndex }
+        : {}),
+      items: run.items.slice(),
+    }
+    nextCache.set(run.runId, {
+      revision,
+      eventCount,
+      key: run.key,
+      turnIndex,
+      turnId,
+      parentTurnIndex,
+      run: projectedRun,
+    })
+    return projectedRun
+  }).sort((left, right) => (
     (left.turnIndex ?? Number.MAX_SAFE_INTEGER) - (right.turnIndex ?? Number.MAX_SAFE_INTEGER)
   ))
+  return { runs, cache: nextCache }
+}
+
+interface ProjectedRunCacheEntry {
+  revision: number
+  eventCount: number
+  key: string
+  turnIndex: number
+  turnId?: string
+  parentTurnIndex?: number
+  run: AgentRunEntry
 }
 
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
@@ -368,6 +424,8 @@ export class SurfaceChatTurnRuntime {
   // Local reduction of the current conversation.
   private reducer = new RadiusAgentEventReducer()
   private reducedAgentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
+  private reducedRunsById = new Map<string, ProjectedRunCacheEntry>()
+  private readonly reducedRootTurnIndexes = new Set<number>()
   private reducedPlanProgress: RadiusReducedPlanProgress[] = EMPTY_PLAN_PROGRESS
   private agentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
   private planProgress: RadiusReducedPlanProgress[] = EMPTY_PLAN_PROGRESS
@@ -376,6 +434,9 @@ export class SurfaceChatTurnRuntime {
   private readonly viewportAgentRunsByTurnIndex = new Map<number, AgentRunEntry[]>()
   private readonly viewportPlanProgressByTurnIndex = new Map<number, RadiusReducedPlanProgress[]>()
   private readonly viewportRenderManifestCache = new Map<number, ChatTurnRenderManifest>()
+  private readonly viewportRenderSourceCache = new Map<number, ChatTurnRenderSource>()
+  private readonly viewportRenderSourceWeightByTurnIndex = new Map<number, number>()
+  private viewportRenderSourceRetainedBytes = 0
   private viewportRenderManifestsByTurnIndex: ReadonlyMap<number, ChatTurnRenderManifest> = EMPTY_RENDER_MANIFESTS
   private readonly viewportLayoutPlanCache = new Map<number, ChatTurnLayoutPlan>()
   private viewportLayoutPlansByTurnIndex: ReadonlyMap<number, ChatTurnLayoutPlan> = EMPTY_LAYOUT_PLANS
@@ -384,6 +445,7 @@ export class SurfaceChatTurnRuntime {
   private readonly viewportProjectionWeightByTurnIndex = new Map<number, number>()
   private readonly publishedViewportTurnIndexes = new Set<number>()
   private readonly viewportProjectionUnavailableTurnIndexes = new Set<number>()
+  private readonly transientViewportProjectionFailureTurnIndexes = new Set<number>()
   private desiredViewportTurnIndexes: number[] = []
   private readonly desiredViewportTurnIndexSet = new Set<number>()
   private desiredVisibleViewportTurnIndexes: number[] = []
@@ -444,6 +506,9 @@ export class SurfaceChatTurnRuntime {
     this.viewportAgentRunsByTurnIndex.clear()
     this.viewportPlanProgressByTurnIndex.clear()
     this.viewportRenderManifestCache.clear()
+    this.viewportRenderSourceCache.clear()
+    this.viewportRenderSourceWeightByTurnIndex.clear()
+    this.viewportRenderSourceRetainedBytes = 0
     this.viewportRenderManifestsByTurnIndex = EMPTY_RENDER_MANIFESTS
     this.viewportLayoutPlanCache.clear()
     this.viewportLayoutPlansByTurnIndex = EMPTY_LAYOUT_PLANS
@@ -451,6 +516,7 @@ export class SurfaceChatTurnRuntime {
     this.viewportProjectionWeightByTurnIndex.clear()
     this.publishedViewportTurnIndexes.clear()
     this.viewportProjectionUnavailableTurnIndexes.clear()
+    this.transientViewportProjectionFailureTurnIndexes.clear()
     this.desiredViewportTurnIndexes = []
     this.desiredViewportTurnIndexSet.clear()
     this.desiredVisibleViewportTurnIndexes = []
@@ -472,6 +538,8 @@ export class SurfaceChatTurnRuntime {
     this.agentRuns = EMPTY_AGENT_RUNS
     this.planProgress = EMPTY_PLAN_PROGRESS
     this.reducedAgentRuns = EMPTY_AGENT_RUNS
+    this.reducedRunsById.clear()
+    this.reducedRootTurnIndexes.clear()
     this.reducedPlanProgress = EMPTY_PLAN_PROGRESS
     // Drop the previous conversation's hint. The hook forwards the new hint via
     // setVolatileInputs in a later effect of the same commit, so reconciling
@@ -710,6 +778,10 @@ export class SurfaceChatTurnRuntime {
     const normalized = [...new Set(turnIndexes
       .map(normalizeTurnIndex)
       .filter((turnIndex): turnIndex is number => turnIndex !== null))]
+    const previouslyDesiredTurnIndexes = new Set([
+      ...this.desiredViewportTurnIndexes,
+      ...this.desiredLayoutPlanTurnIndexes,
+    ])
     this.desiredViewportTurnIndexes = normalized
     this.desiredViewportTurnIndexSet.clear()
     for (const turnIndex of normalized) this.desiredViewportTurnIndexSet.add(turnIndex)
@@ -725,6 +797,7 @@ export class SurfaceChatTurnRuntime {
     for (const turnIndex of normalizedVisible) {
       this.desiredVisibleViewportTurnIndexSet.add(turnIndex)
     }
+    this.resetTransientProjectionFailuresForEnteredTurns(normalized, previouslyDesiredTurnIndexes)
     this.viewportProjectionPublicationDeferred = options.deferPublication === true
     this.viewportProjectionIncrementalPublication = options.incrementalPublication === true
     const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth)
@@ -740,7 +813,7 @@ export class SurfaceChatTurnRuntime {
     ) {
       this.viewportLayoutWidth = nextLayoutWidth
       this.viewportLayoutIncludesAgentRunActions = nextIncludesActions
-      this.rebuildViewportLayoutPlans()
+      this.rebuildViewportLayoutPlans(normalized)
     }
     const evictedPublishedProjection = this.touchViewportProjectionCache(normalized)
     if (evictedPublishedProjection) this.rebuildCombinedProjection()
@@ -796,7 +869,12 @@ export class SurfaceChatTurnRuntime {
     const normalized = [...new Set(turnIndexes
       .map(normalizeTurnIndex)
       .filter((turnIndex): turnIndex is number => turnIndex !== null))]
+    const previouslyDesiredTurnIndexes = new Set([
+      ...this.desiredViewportTurnIndexes,
+      ...this.desiredLayoutPlanTurnIndexes,
+    ])
     this.desiredLayoutPlanTurnIndexes = normalized
+    this.resetTransientProjectionFailuresForEnteredTurns(normalized, previouslyDesiredTurnIndexes)
     const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth)
       ? Math.max(1, Math.round(options.layoutWidth))
       : this.viewportLayoutWidth
@@ -843,15 +921,25 @@ export class SurfaceChatTurnRuntime {
     let hydratedCount = 0
     while (!this.isStale(token)) {
       const turnIndex = this.desiredLayoutPlanTurnIndexes.find((candidate) => (
-        !this.rawHydratedTurnIndexes.has(candidate)
+        !this.isLocallyHydratedTurn(candidate)
         && !this.viewportLayoutPlanCache.has(candidate)
         && !this.viewportProjectionUnavailableTurnIndexes.has(candidate)
       ))
       if (turnIndex === undefined) break
 
       try {
+        if (this.viewportRenderSourceCache.has(turnIndex)) {
+          await waitForLayoutPlanBudget()
+          if (this.isStale(token)) break
+          if (this.isLocallyHydratedTurn(turnIndex)) continue
+          if (!this.viewportLayoutPlanCache.has(turnIndex)) this.buildViewportLayoutPlan(turnIndex)
+          this.publishPreparedViewportProjection(turnIndex)
+          hydratedCount += 1
+          continue
+        }
         const projectedTurn = await this.hydrateViewportTurn(chatId, token, api, turnIndex)
         if (this.isStale(token)) break
+        if (this.isLocallyHydratedTurn(turnIndex)) continue
         if (!projectedTurn) {
           this.viewportProjectionUnavailableTurnIndexes.add(turnIndex)
           this.commit()
@@ -863,18 +951,15 @@ export class SurfaceChatTurnRuntime {
           await waitForLayoutPlanBudget()
           if (this.isStale(token)) break
           if (!this.viewportLayoutPlanCache.has(turnIndex)) {
-            this.viewportLayoutPlanCache.set(
-              turnIndex,
-              buildChatTurnLayoutPlan(projectedTurn.agentRuns, this.viewportLayoutWidth, {
-                includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
-              }),
-            )
+            this.buildViewportLayoutPlan(turnIndex)
           }
         }
         this.publishPreparedViewportProjection(turnIndex)
         hydratedCount += 1
       } catch {
+        this.transientViewportProjectionFailureTurnIndexes.add(turnIndex)
         this.viewportProjectionUnavailableTurnIndexes.add(turnIndex)
+        this.commit()
       }
     }
     // Publish the complete deterministic model in one external-store update.
@@ -897,7 +982,7 @@ export class SurfaceChatTurnRuntime {
     let hydratedCount = 0
     while (!this.isStale(token)) {
       const turnIndex = this.desiredViewportTurnIndexes.find((candidate) => (
-        !this.rawHydratedTurnIndexes.has(candidate)
+        !this.isLocallyHydratedTurn(candidate)
         && !this.viewportAgentRunsByTurnIndex.has(candidate)
         && !this.viewportProjectionUnavailableTurnIndexes.has(candidate)
       ))
@@ -906,6 +991,7 @@ export class SurfaceChatTurnRuntime {
       try {
         const projectedTurn = await this.hydrateViewportTurn(chatId, token, api, turnIndex)
         if (this.isStale(token)) break
+        if (this.isLocallyHydratedTurn(turnIndex)) continue
         // The user can fling past a turn while main is reducing it. Keep the
         // completed projection in the byte-bounded LRU so reversing direction
         // does not repeat that main/renderer work, but publish it only if the
@@ -922,12 +1008,7 @@ export class SurfaceChatTurnRuntime {
           await waitForLayoutPlanBudget()
           if (this.isStale(token)) break
           if (!this.viewportLayoutPlanCache.has(turnIndex)) {
-            this.viewportLayoutPlanCache.set(
-              turnIndex,
-              buildChatTurnLayoutPlan(projectedTurn.agentRuns, this.viewportLayoutWidth, {
-                includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
-              }),
-            )
+            this.buildViewportLayoutPlan(turnIndex)
           }
         }
         if (evictedPublishedProjection) this.rebuildCombinedProjection()
@@ -935,6 +1016,7 @@ export class SurfaceChatTurnRuntime {
         this.commit()
         hydratedCount += 1
       } catch {
+        this.transientViewportProjectionFailureTurnIndexes.add(turnIndex)
         this.viewportProjectionUnavailableTurnIndexes.add(turnIndex)
         this.commit()
       }
@@ -977,6 +1059,11 @@ export class SurfaceChatTurnRuntime {
     turnIndex: number,
     projectedTurn: HydratedViewportTurn,
   ): boolean {
+    this.rememberViewportRenderSource(
+      turnIndex,
+      buildChatTurnRenderSource(projectedTurn.agentRuns ?? []),
+      projectedTurn.projectionRetainedBytesEstimate,
+    )
     if (projectedTurn.renderManifest) {
       this.viewportRenderManifestCache.set(turnIndex, projectedTurn.renderManifest)
     }
@@ -1048,6 +1135,69 @@ export class SurfaceChatTurnRuntime {
     return evictedPublishedProjection
   }
 
+  private rememberViewportRenderSource(
+    turnIndex: number,
+    source: ChatTurnRenderSource,
+    retainedBytesEstimate: number | undefined,
+  ): void {
+    this.viewportRenderSourceRetainedBytes -= this.viewportRenderSourceWeightByTurnIndex.get(turnIndex) ?? 0
+    this.viewportRenderSourceCache.delete(turnIndex)
+    this.viewportRenderSourceWeightByTurnIndex.delete(turnIndex)
+    this.viewportRenderSourceCache.set(turnIndex, source)
+    const retainedBytes = Math.max(
+      VIEWPORT_PROJECTION_MIN_WEIGHT_BYTES,
+      retainedBytesEstimate ?? VIEWPORT_PROJECTION_MIN_WEIGHT_BYTES,
+    )
+    this.viewportRenderSourceWeightByTurnIndex.set(turnIndex, retainedBytes)
+    this.viewportRenderSourceRetainedBytes += retainedBytes
+    while (
+      this.viewportRenderSourceCache.size > VIEWPORT_RENDER_SOURCE_CACHE_MAX_TURNS
+      || this.viewportRenderSourceRetainedBytes > VIEWPORT_RENDER_SOURCE_CACHE_MAX_RETAINED_BYTES
+    ) {
+      const oldest = this.viewportRenderSourceCache.keys().next().value
+      if (oldest === undefined) break
+      this.viewportRenderSourceRetainedBytes -= this.viewportRenderSourceWeightByTurnIndex.get(oldest) ?? 0
+      this.viewportRenderSourceCache.delete(oldest)
+      this.viewportRenderSourceWeightByTurnIndex.delete(oldest)
+    }
+  }
+
+  private buildViewportLayoutPlan(turnIndex: number): boolean {
+    const source = this.viewportRenderSourceCache.get(turnIndex)
+    if (!source || this.viewportLayoutWidth <= 0) return false
+    this.viewportRenderSourceCache.delete(turnIndex)
+    this.viewportRenderSourceCache.set(turnIndex, source)
+    const weight = this.viewportRenderSourceWeightByTurnIndex.get(turnIndex)
+    if (weight !== undefined) {
+      this.viewportRenderSourceWeightByTurnIndex.delete(turnIndex)
+      this.viewportRenderSourceWeightByTurnIndex.set(turnIndex, weight)
+    }
+    this.viewportLayoutPlanCache.set(
+      turnIndex,
+      buildChatTurnLayoutPlanFromSource(source, this.viewportLayoutWidth, {
+        includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
+      }),
+    )
+    return true
+  }
+
+  private isLocallyHydratedTurn(turnIndex: number): boolean {
+    return this.rawHydratedTurnIndexes.has(turnIndex) || this.reducedRootTurnIndexes.has(turnIndex)
+  }
+
+  private resetTransientProjectionFailuresForEnteredTurns(
+    turnIndexes: readonly number[],
+    previouslyDesiredTurnIndexes: ReadonlySet<number>,
+  ): void {
+    for (const turnIndex of turnIndexes) {
+      if (
+        previouslyDesiredTurnIndexes.has(turnIndex)
+        || !this.transientViewportProjectionFailureTurnIndexes.delete(turnIndex)
+      ) continue
+      this.viewportProjectionUnavailableTurnIndexes.delete(turnIndex)
+    }
+  }
+
   /**
    * Expose geometry that was prepared before its row entered the rich runway,
    * while keeping newly prepared geometry for pending runway rows private.
@@ -1085,20 +1235,13 @@ export class SurfaceChatTurnRuntime {
     )
   }
 
-  private rebuildViewportLayoutPlans(): void {
+  private rebuildViewportLayoutPlans(turnIndexes: readonly number[] = []): void {
     this.viewportLayoutPlanCache.clear()
     if (this.viewportLayoutWidth <= 0) {
       this.viewportLayoutPlansByTurnIndex = EMPTY_LAYOUT_PLANS
       return
     }
-    for (const [turnIndex, runs] of this.viewportAgentRunsByTurnIndex) {
-      this.viewportLayoutPlanCache.set(
-        turnIndex,
-        buildChatTurnLayoutPlan(runs, this.viewportLayoutWidth, {
-          includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
-        }),
-      )
-    }
+    for (const turnIndex of turnIndexes) this.buildViewportLayoutPlan(turnIndex)
     const publishedPlans = [...this.viewportLayoutPlanCache]
       .filter(([turnIndex]) => this.publishedViewportTurnIndexes.has(turnIndex))
     this.viewportLayoutPlansByTurnIndex = publishedPlans.length > 0
@@ -1179,7 +1322,7 @@ export class SurfaceChatTurnRuntime {
 
   private hasMissingDesiredViewportProjection(): boolean {
     return this.desiredViewportTurnIndexes.some((turnIndex) => (
-      !this.rawHydratedTurnIndexes.has(turnIndex)
+      !this.isLocallyHydratedTurn(turnIndex)
       && !this.viewportAgentRunsByTurnIndex.has(turnIndex)
       && !this.viewportProjectionUnavailableTurnIndexes.has(turnIndex)
     ))
@@ -1187,7 +1330,7 @@ export class SurfaceChatTurnRuntime {
 
   private hasMissingDesiredLayoutPlan(): boolean {
     return this.viewportLayoutWidth > 0 && this.desiredLayoutPlanTurnIndexes.some((turnIndex) => (
-      !this.rawHydratedTurnIndexes.has(turnIndex)
+      !this.isLocallyHydratedTurn(turnIndex)
       && !this.viewportLayoutPlanCache.has(turnIndex)
       && !this.viewportProjectionUnavailableTurnIndexes.has(turnIndex)
     ))
@@ -1380,6 +1523,13 @@ export class SurfaceChatTurnRuntime {
       this.viewportRenderManifestCache.delete(turnIndex)
       changed = true
     }
+    for (const turnIndex of [...this.viewportRenderSourceCache.keys()]) {
+      if (turnIndex < replaceFromTurnIndex) continue
+      this.viewportRenderSourceRetainedBytes -= this.viewportRenderSourceWeightByTurnIndex.get(turnIndex) ?? 0
+      this.viewportRenderSourceCache.delete(turnIndex)
+      this.viewportRenderSourceWeightByTurnIndex.delete(turnIndex)
+      changed = true
+    }
     for (const turnIndex of [...this.viewportLayoutPlanCache.keys()]) {
       if (turnIndex < replaceFromTurnIndex) continue
       this.viewportLayoutPlanCache.delete(turnIndex)
@@ -1409,25 +1559,28 @@ export class SurfaceChatTurnRuntime {
 
   private updateAgentRunsFromReducer(): void {
     const state = this.reducer.getState()
-    this.reducedAgentRuns = projectAgentRunsWithTurnMetadata(
+    const projected = projectAgentRunsWithTurnMetadata(
       state.agentRuns,
       state.events,
       this.turnIndexByTurnId,
+      this.reducedRunsById,
     )
+    this.reducedAgentRuns = projected.runs
+    this.reducedRunsById = projected.cache
     this.reducedPlanProgress = state.planProgress
     this.rebuildCombinedProjection()
   }
 
   private rebuildCombinedProjection(): void {
-    const reducedRootTurnIndexes = new Set<number>()
+    this.reducedRootTurnIndexes.clear()
     for (const run of this.reducedAgentRuns) {
-      if (run.origin !== 'agent') reducedRootTurnIndexes.add(run.turnIndex)
+      if (run.origin !== 'agent') this.reducedRootTurnIndexes.add(run.turnIndex)
     }
     const viewportRuns: AgentRunEntry[] = []
     for (const [turnIndex, runs] of this.viewportAgentRunsByTurnIndex) {
       if (!this.publishedViewportTurnIndexes.has(turnIndex)) continue
       for (const run of runs) {
-        if (!reducedRootTurnIndexes.has(run.turnIndex)) viewportRuns.push(run)
+        if (!this.reducedRootTurnIndexes.has(run.turnIndex)) viewportRuns.push(run)
       }
     }
     this.agentRuns = [...viewportRuns, ...this.reducedAgentRuns]

@@ -1046,6 +1046,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     hostVisibilityState,
     documentVisible,
   )
+  // Before the host has supplied authoritative native-tab visibility, allow
+  // the document-visible page to hydrate only its current runway. Kicking off
+  // a full-history layout preload in every restored ContentView would make
+  // background tabs compete for main/renderer time during startup.
+  const canPreloadFullTranscript = hostVisibilityState !== null && isInternalChatPageVisible
 
   const requestBranchDropdownProjectGit = React.useCallback((
     projectPath: string,
@@ -1758,6 +1763,69 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const visibleTranscriptAgentRuns = planProgressState.transcriptAgentRuns
   const ensureRichSurfaceTurns = surfaceTurns.ensureRichTurns
   const preloadSurfaceTurnLayoutPlans = surfaceTurns.preloadLayoutPlans
+  const lastPreloadedLayoutWidthRef = React.useRef<number | null>(null)
+  const lastLayoutPlanPreloadRef = React.useRef<{
+    turnIndexes: readonly number[]
+    layoutWidth: number
+    includeAgentRunActions: boolean
+  } | null>(null)
+  const pendingLayoutPlanPreloadRef = React.useRef<ChatVirtualTurnRangeIntent | null>(null)
+  const layoutPlanPreloadTimerRef = React.useRef<number | null>(null)
+  React.useEffect(() => () => {
+    if (layoutPlanPreloadTimerRef.current !== null) {
+      window.clearTimeout(layoutPlanPreloadTimerRef.current)
+    }
+  }, [])
+  const preloadTranscriptLayoutPlans = React.useCallback((intent: ChatVirtualTurnRangeIntent) => {
+    const run = (nextIntent: ChatVirtualTurnRangeIntent) => {
+      const previous = lastLayoutPlanPreloadRef.current
+      if (
+        previous?.turnIndexes === transcriptTurnIndexes
+        && previous.layoutWidth === nextIntent.layoutWidth
+        && previous.includeAgentRunActions === nextIntent.includeAgentRunActions
+      ) return
+      lastPreloadedLayoutWidthRef.current = nextIntent.layoutWidth
+      lastLayoutPlanPreloadRef.current = {
+        turnIndexes: transcriptTurnIndexes,
+        layoutWidth: nextIntent.layoutWidth,
+        includeAgentRunActions: nextIntent.includeAgentRunActions,
+      }
+      void preloadSurfaceTurnLayoutPlans(prioritizeLayoutPlanTurnIndexes(
+        transcriptTurnIndexes,
+        nextIntent.prefetchTurnIndexes,
+        nextIntent.direction,
+      ), {
+        layoutWidth: nextIntent.layoutWidth,
+        includeAgentRunActions: nextIntent.includeAgentRunActions,
+      })
+    }
+    const previousWidth = lastPreloadedLayoutWidthRef.current
+    if (previousWidth === null || previousWidth === intent.layoutWidth) {
+      pendingLayoutPlanPreloadRef.current = null
+      if (layoutPlanPreloadTimerRef.current !== null) {
+        window.clearTimeout(layoutPlanPreloadTimerRef.current)
+        layoutPlanPreloadTimerRef.current = null
+      }
+      run(intent)
+      return
+    }
+    pendingLayoutPlanPreloadRef.current = intent
+    if (layoutPlanPreloadTimerRef.current !== null) {
+      window.clearTimeout(layoutPlanPreloadTimerRef.current)
+    }
+    layoutPlanPreloadTimerRef.current = window.setTimeout(() => {
+      layoutPlanPreloadTimerRef.current = null
+      const pending = pendingLayoutPlanPreloadRef.current
+      pendingLayoutPlanPreloadRef.current = null
+      if (pending) run(pending)
+    }, 120)
+  }, [preloadSurfaceTurnLayoutPlans, transcriptTurnIndexes])
+  React.useEffect(() => {
+    if (canPreloadFullTranscript || layoutPlanPreloadTimerRef.current === null) return
+    window.clearTimeout(layoutPlanPreloadTimerRef.current)
+    layoutPlanPreloadTimerRef.current = null
+    pendingLayoutPlanPreloadRef.current = null
+  }, [canPreloadFullTranscript])
   const handleVirtualizedTurnIndexesChange = React.useCallback((intent: ChatVirtualTurnRangeIntent) => {
     void ensureRichSurfaceTurns(intent.prefetchTurnIndexes, {
       visibleTurnIndexes: intent.visibleTurnIndexes,
@@ -1769,15 +1837,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       layoutWidth: intent.layoutWidth,
       includeAgentRunActions: intent.includeAgentRunActions,
     })
-    void preloadSurfaceTurnLayoutPlans(prioritizeLayoutPlanTurnIndexes(
-      transcriptTurnIndexes,
-      intent.prefetchTurnIndexes,
-      intent.direction,
-    ), {
-      layoutWidth: intent.layoutWidth,
-      includeAgentRunActions: intent.includeAgentRunActions,
-    })
-  }, [ensureRichSurfaceTurns, preloadSurfaceTurnLayoutPlans, transcriptTurnIndexes])
+    if (canPreloadFullTranscript) {
+      preloadTranscriptLayoutPlans(intent)
+    }
+  }, [canPreloadFullTranscript, ensureRichSurfaceTurns, preloadTranscriptLayoutPlans])
   // Keep the same bounded virtual DOM mounted while the native tab is hidden.
   // Replacing every visible agent body with a placeholder saved little beyond
   // row virtualization, but guaranteed a blank/skeleton frame on tab return.

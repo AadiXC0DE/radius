@@ -130,7 +130,7 @@ import {
   CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
   ChatTurnViewportProjector,
   parseChatTurnViewportProjection,
-  projectChatTurnForViewport,
+  type ChatTurnViewportProjection,
 } from './chat-turn-viewport-projection'
 import {
   captureTurnWorktreeSnapshot,
@@ -626,6 +626,7 @@ export class ChatTurnService {
       turnId,
       now,
     })
+    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
     const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId: request.requestId,
@@ -660,7 +661,6 @@ export class ChatTurnService {
     }
     active.heartbeat.unref()
 
-    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
     this.journal.createTurn({
       id: turnId,
       conversationId: request.conversationId,
@@ -1100,17 +1100,7 @@ export class ChatTurnService {
         ? turn.error ?? staleError
         : turn.error
       const projection = projector.finish()
-      try {
-        this.journal.storeViewportProjection(
-          turn.id,
-          CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
-          JSON.stringify(projection),
-        )
-      } catch (error) {
-        console.warn('[chat-turn-service] failed to persist viewport projection:', error instanceof Error
-          ? error.message
-          : String(error), { turnId: turn.id, turnIndex })
-      }
+      this.deferViewportProjectionPersistence(turn.id, turnIndex, projection)
       return {
         ok: true,
         totalTurns,
@@ -1743,6 +1733,11 @@ export class ChatTurnService {
       reason: 'aborted',
     }, 'cancelled')
     this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
+    void this.precomputeViewportProjection(
+      active.conversationId,
+      active.turnId,
+      activeTurnIndexForRequest(active.request) ?? 0,
+    )
     this.finishTurnTccTelemetry(active, 'cancelled', undefined, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
@@ -2120,20 +2115,11 @@ export class ChatTurnService {
       console.warn('[chat-turn-service] failed to persist completed chat history:', error instanceof Error ? error.message : String(error))
     })
     const completedTurnIndex = activeTurnIndexForRequest(active.request) ?? 0
-    setImmediate(() => {
-      try {
-        const projection = projectChatTurnForViewport(completedTurnIndex, events)
-        this.journal.storeViewportProjection(
-          active.turnId,
-          CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
-          JSON.stringify(projection),
-        )
-      } catch (error) {
-        console.warn('[chat-turn-service] failed to precompute viewport projection:', error instanceof Error
-          ? error.message
-          : String(error), { turnId: active.turnId, turnIndex: completedTurnIndex })
-      }
-    })
+    void this.precomputeViewportProjection(
+      active.conversationId,
+      active.turnId,
+      completedTurnIndex,
+    )
     this.finishTurnTccTelemetry(active, status, endPayload.message, completedAt)
     const traceMeta = browserTraceMetaForTurn(active)
     if (traceMeta) {
@@ -2338,6 +2324,73 @@ export class ChatTurnService {
       subscriberCount: active.subscribers.size,
       delivered,
     })
+  }
+
+  private deferViewportProjectionPersistence(
+    turnId: string,
+    turnIndex: number,
+    projection: ChatTurnViewportProjection,
+  ): void {
+    setImmediate(() => {
+      try {
+        this.journal.storeViewportProjection(
+          turnId,
+          CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+          JSON.stringify(projection),
+        )
+      } catch (error) {
+        console.warn('[chat-turn-service] failed to persist viewport projection:', error instanceof Error
+          ? error.message
+          : String(error), { turnId, turnIndex })
+      }
+    })
+  }
+
+  private async precomputeViewportProjection(
+    conversationId: string,
+    turnId: string,
+    turnIndex: number,
+  ): Promise<void> {
+    try {
+      const projector = new ChatTurnViewportProjector(turnIndex)
+      let projectionBatch: CanonicalRadiusAgentEvent[] = []
+      let projectionBatchBytes = 0
+      const flushProjectionBatch = () => {
+        if (projectionBatch.length === 0) return
+        projector.applyBatch(projectionBatch)
+        projectionBatch = []
+        projectionBatchBytes = 0
+      }
+      const visit = await this.journal.visitConversationTurnEventsAsync(
+        conversationId,
+        turnIndex,
+        {
+          maxEventCount: CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT,
+          maxPayloadBytes: CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES,
+        },
+        (event, payloadBytes) => {
+          if (
+            projectionBatch.length >= VIEWPORT_PROJECTION_BATCH_MAX_EVENTS
+            || (
+              projectionBatch.length > 0
+              && projectionBatchBytes + payloadBytes > VIEWPORT_PROJECTION_BATCH_MAX_BYTES
+            )
+          ) {
+            flushProjectionBatch()
+          }
+          projectionBatch.push(event)
+          projectionBatchBytes += payloadBytes
+          if (projectionBatchBytes >= VIEWPORT_PROJECTION_BATCH_MAX_BYTES) flushProjectionBatch()
+        },
+      )
+      flushProjectionBatch()
+      if (!visit?.admitted || visit.parseFailed || visit.turn.id !== turnId) return
+      this.deferViewportProjectionPersistence(turnId, turnIndex, projector.finish())
+    } catch (error) {
+      console.warn('[chat-turn-service] failed to precompute viewport projection:', error instanceof Error
+        ? error.message
+        : String(error), { turnId, turnIndex })
+    }
   }
 
   private sendEnd(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {

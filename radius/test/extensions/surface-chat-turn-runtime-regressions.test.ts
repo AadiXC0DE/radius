@@ -163,6 +163,12 @@ class FakeChatTurnApi implements RadiusCoreChatTurnApi {
   }
 }
 
+/** End the conversation after the test, even if an assertion failed midway. */
+function endAfter(t: { after: (fn: () => void) => void }, runtime: SurfaceChatTurnRuntime): SurfaceChatTurnRuntime {
+  t.after(() => runtime.endConversation())
+  return runtime
+}
+
 /** Hydrate turns 0 and 1 as raw history, then attach a live turn 2. */
 async function runtimeWithLiveTurn(api: FakeChatTurnApi): Promise<SurfaceChatTurnRuntime> {
   api.hydrateResponse = {
@@ -184,9 +190,9 @@ async function runtimeWithLiveTurn(api: FakeChatTurnApi): Promise<SurfaceChatTur
   return runtime
 }
 
-test('a streaming commit preserves the object identity of untouched historical runs', async () => {
+test('a streaming commit preserves the object identity of untouched historical runs', async (t) => {
   const api = new FakeChatTurnApi()
-  const runtime = await runtimeWithLiveTurn(api)
+  const runtime = endAfter(t, await runtimeWithLiveTurn(api))
 
   const before = runtime.getSnapshot()
   const historicalBefore = before.agentRuns.find((run) => run.turnIndex === 0)
@@ -210,12 +216,11 @@ test('a streaming commit preserves the object identity of untouched historical r
     historicalBefore,
     'historical run objects must be identity-stable across live-turn commits; a fresh object per commit defeats every identity-keyed layout cache in the transcript',
   )
-  runtime.endConversation()
 })
 
-test('the live turn is never requested as a viewport projection', async () => {
+test('the live turn is never requested as a viewport projection', async (t) => {
   const api = new FakeChatTurnApi()
-  const runtime = await runtimeWithLiveTurn(api)
+  const runtime = endAfter(t, await runtimeWithLiveTurn(api))
 
   await runtime.ensureRichTurns([2, 1, 0], {
     visibleTurnIndexes: [2],
@@ -237,14 +242,13 @@ test('the live turn is never requested as a viewport projection', async () => {
     [],
     'raw-hydrated turns are never re-projected either',
   )
-  runtime.endConversation()
 })
 
-test('a transient projection failure is retried on the next viewport intent', async () => {
+test('a transient projection failure is retried on the next viewport intent', async (t) => {
   const api = new FakeChatTurnApi()
   api.projectionResponses.set(3, projectionResponse(3))
   api.failOnceTurnIndexes.add(3)
-  const runtime = new SurfaceChatTurnRuntime(() => api)
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
   runtime.beginConversation('conversation-1')
   runtime.setVolatileInputs(null, 'session-1')
   await flush()
@@ -268,7 +272,6 @@ test('a transient projection failure is retried on the next viewport intent', as
     [3],
     'the retried projection is published',
   )
-  runtime.endConversation()
 })
 
 function overlayDepth(map: ReadonlyMap<number, unknown>): number {
@@ -281,13 +284,13 @@ function overlayDepth(map: ReadonlyMap<number, unknown>): number {
   return depth
 }
 
-test('publishing many rich turns keeps geometry lookups shallow', async () => {
+test('publishing many rich turns keeps geometry lookups shallow', async (t) => {
   const api = new FakeChatTurnApi()
   const turnCount = 40
   for (let turnIndex = 0; turnIndex < turnCount; turnIndex += 1) {
     api.projectionResponses.set(turnIndex, projectionResponse(turnIndex))
   }
-  const runtime = new SurfaceChatTurnRuntime(() => api)
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
   runtime.beginConversation('conversation-1')
   runtime.setVolatileInputs(null, 'session-1')
   await flush()
@@ -310,17 +313,16 @@ test('publishing many rich turns keeps geometry lookups shallow', async () => {
     depth <= 8,
     `layout-plan map lookups must stay O(1)-ish; found an overlay chain ${depth} deep after ${turnCount} publications`,
   )
-  runtime.endConversation()
 })
 
-test('changing the layout width does not re-fetch projections over IPC', async () => {
+test('changing the layout width does not re-fetch projections over IPC', async (t) => {
   const api = new FakeChatTurnApi()
   const turnCount = 8
   const allTurnIndexes = Array.from({ length: turnCount }, (_, turnIndex) => turnIndex)
   for (const turnIndex of allTurnIndexes) {
     api.projectionResponses.set(turnIndex, projectionResponse(turnIndex))
   }
-  const runtime = new SurfaceChatTurnRuntime(() => api)
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
   runtime.beginConversation('conversation-1')
   runtime.setVolatileInputs(null, 'session-1')
   await flush()
@@ -347,5 +349,4 @@ test('changing the layout width does not re-fetch projections over IPC', async (
     0,
     'a width change re-fetched historical projections over IPC instead of rebuilding plans locally',
   )
-  runtime.endConversation()
 })
