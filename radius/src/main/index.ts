@@ -5957,12 +5957,6 @@ function scheduleMacOSDockPin(): void {
   void ensureMacOSDockPin({
     isPackaged: app.isPackaged,
     executablePath: app.getPath('exe'),
-  }).then((result) => {
-    startupDebug('main:macos-dock-pin', result)
-  }).catch((error) => {
-    startupDebug('main:macos-dock-pin-failed', {
-      error: error instanceof Error ? error.message : String(error),
-    })
   })
 }
 

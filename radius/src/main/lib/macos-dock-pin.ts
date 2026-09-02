@@ -20,6 +20,7 @@ export type MacOSDockPinResult =
   | { status: 'skipped'; reason: 'not-macos' | 'not-packaged' | 'invalid-app-bundle' }
   | { status: 'already-pinned'; appBundlePath: string }
   | { status: 'pinned'; appBundlePath: string }
+  | { status: 'failed'; appBundlePath: string }
 
 async function runDockCommand(executable: string, args: readonly string[]): Promise<CommandResult> {
   const result = await execFileAsync(executable, [...args], {
@@ -75,6 +76,21 @@ export function createDockPersistentAppValue(
   ].join('')
 }
 
+function commandErrorText(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const commandError = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer }
+  return [commandError.stderr, commandError.stdout, error.message]
+    .filter(Boolean)
+    .map(String)
+    .join('\n')
+}
+
+export function isMissingDockPersistentAppsError(error: unknown): boolean {
+  return commandErrorText(error).includes(
+    'The domain/default pair of (com.apple.dock, persistent-apps) does not exist',
+  )
+}
+
 export async function ensureMacOSDockPin(options: {
   isPackaged: boolean
   executablePath: string
@@ -93,22 +109,32 @@ export async function ensureMacOSDockPin(options: {
   const bundleIdentifier = options.bundleIdentifier ?? RADIUS_MACOS_BUNDLE_IDENTIFIER
   const appName = options.appName ?? 'Radius'
   const runCommand = options.runCommand ?? runDockCommand
-  const { stdout: persistentApps } = await runCommand('/usr/bin/defaults', [
-    'read',
-    'com.apple.dock',
-    'persistent-apps',
-  ])
+  let persistentApps = ''
+  try {
+    const result = await runCommand('/usr/bin/defaults', [
+      'read',
+      'com.apple.dock',
+      'persistent-apps',
+    ])
+    persistentApps = result.stdout
+  } catch (error) {
+    if (!isMissingDockPersistentAppsError(error)) return { status: 'failed', appBundlePath }
+  }
   if (dockPersistentAppsContainsApp(persistentApps, bundleIdentifier, appBundlePath)) {
     return { status: 'already-pinned', appBundlePath }
   }
 
-  await runCommand('/usr/bin/defaults', [
-    'write',
-    'com.apple.dock',
-    'persistent-apps',
-    '-array-add',
-    createDockPersistentAppValue(appBundlePath, bundleIdentifier, appName),
-  ])
-  await runCommand('/usr/bin/killall', ['Dock'])
-  return { status: 'pinned', appBundlePath }
+  try {
+    await runCommand('/usr/bin/defaults', [
+      'write',
+      'com.apple.dock',
+      'persistent-apps',
+      '-array-add',
+      createDockPersistentAppValue(appBundlePath, bundleIdentifier, appName),
+    ])
+    await runCommand('/usr/bin/killall', ['Dock'])
+    return { status: 'pinned', appBundlePath }
+  } catch {
+    return { status: 'failed', appBundlePath }
+  }
 }

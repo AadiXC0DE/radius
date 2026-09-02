@@ -5,6 +5,7 @@ import {
   createDockPersistentAppValue,
   dockPersistentAppsContainsApp,
   ensureMacOSDockPin,
+  isMissingDockPersistentAppsError,
   resolveMacOSAppBundlePath,
   type MacOSDockCommandRunner,
 } from '../../src/main/lib/macos-dock-pin.ts'
@@ -93,6 +94,52 @@ test('adds Radius to persistent apps and restarts the Dock when absent', async (
   ])
   assert.match(calls[1]?.args[4] ?? '', /com\.inspector\.radiusbrowser/u)
   assert.deepEqual(calls[2], { executable: '/usr/bin/killall', args: ['Dock'] })
+})
+
+test('creates the Dock preference when persistent apps is missing', async () => {
+  const calls: Array<{ executable: string; args: readonly string[] }> = []
+  const runCommand: MacOSDockCommandRunner = async (executable, args) => {
+    calls.push({ executable, args })
+    if (args[0] === 'read') {
+      throw Object.assign(new Error('defaults read failed'), {
+        stderr: 'The domain/default pair of (com.apple.dock, persistent-apps) does not exist',
+      })
+    }
+    return { stdout: '' }
+  }
+
+  assert.deepEqual(await ensureMacOSDockPin({
+    isPackaged: true,
+    executablePath,
+    platform: 'darwin',
+    runCommand,
+  }), {
+    status: 'pinned',
+    appBundlePath: '/Applications/Radius.app',
+  })
+  assert.equal(calls.length, 3)
+  assert.equal(isMissingDockPersistentAppsError(Object.assign(new Error(), {
+    stderr: 'The domain/default pair of (com.apple.dock, persistent-apps) does not exist',
+  })), true)
+})
+
+test('silently stops when Dock commands fail unexpectedly', async () => {
+  const calls: Array<{ executable: string; args: readonly string[] }> = []
+  const runCommand: MacOSDockCommandRunner = async (executable, args) => {
+    calls.push({ executable, args })
+    throw new Error('preferences unavailable')
+  }
+
+  assert.deepEqual(await ensureMacOSDockPin({
+    isPackaged: true,
+    executablePath,
+    platform: 'darwin',
+    runCommand,
+  }), {
+    status: 'failed',
+    appBundlePath: '/Applications/Radius.app',
+  })
+  assert.equal(calls.length, 1)
 })
 
 test('skips development builds and non-macOS platforms', async () => {
