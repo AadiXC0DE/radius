@@ -71,8 +71,25 @@ function forwardShutdownSignal(signal) {
   }, 5_000)
 }
 
-process.once('SIGINT', () => forwardShutdownSignal('SIGINT'))
-process.once('SIGTERM', () => forwardShutdownSignal('SIGTERM'))
+function handleSigint() {
+  forwardShutdownSignal('SIGINT')
+}
+
+function handleSigterm() {
+  forwardShutdownSignal('SIGTERM')
+}
+
+function exitWithChildSignal(signal) {
+  // Restore the default disposition before propagating a signal that originated
+  // in electron-vite. Otherwise our shutdown listener intercepts the self-signal
+  // and the runner eventually falls off the event loop with a successful exit.
+  process.off('SIGINT', handleSigint)
+  process.off('SIGTERM', handleSigterm)
+  process.kill(process.pid, signal)
+}
+
+process.once('SIGINT', handleSigint)
+process.once('SIGTERM', handleSigterm)
 
 child.on('exit', (code, signal) => {
   if (shutdownSignal) {
@@ -81,7 +98,7 @@ child.on('exit', (code, signal) => {
   }
   if (forceExitTimer) clearTimeout(forceExitTimer)
   if (signal) {
-    process.kill(process.pid, signal)
+    exitWithChildSignal(signal)
     return
   }
   process.exit(code ?? 1)

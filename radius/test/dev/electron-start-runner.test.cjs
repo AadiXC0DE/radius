@@ -141,6 +141,46 @@ setInterval(() => {}, 1_000)
   assert.equal(readFileSync(grandchildSignalPath, 'utf8'), 'SIGTERM')
 })
 
+test('the electron-vite dev runner preserves a child-initiated termination signal', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX signal propagation test')
+    return
+  }
+
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-electron-vite-child-signal-'))
+  const binDir = path.join(fixtureRoot, 'node_modules', '.bin')
+  const childReadyPath = path.join(fixtureRoot, 'child.ready')
+  mkdirSync(binDir, { recursive: true })
+  const fakeElectronVite = path.join(binDir, 'electron-vite')
+  writeFileSync(fakeElectronVite, `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.writeFileSync(process.env.CHILD_READY_PATH, String(process.pid))
+setTimeout(() => process.kill(process.pid, 'SIGTERM'), 50)
+setInterval(() => {}, 1_000)
+`)
+  chmodSync(fakeElectronVite, 0o755)
+
+  const runner = spawn(process.execPath, [devRunner], {
+    cwd: fixtureRoot,
+    env: {
+      ...process.env,
+      CHILD_READY_PATH: childReadyPath,
+      ELECTRON_CLI_ARGS: '[]',
+    },
+    stdio: 'ignore',
+  })
+  t.after(() => {
+    if (!runner.killed) runner.kill('SIGKILL')
+    rmSync(fixtureRoot, { recursive: true, force: true })
+  })
+
+  assert.equal(await waitFor(() => existsSync(childReadyPath)), true, 'the fake electron-vite child started')
+  const [code, signal] = await once(runner, 'exit')
+
+  assert.equal(code, null)
+  assert.equal(signal, 'SIGTERM')
+})
+
 test('the main-process stdio guard treats a closed PTY as a normal shutdown condition', () => {
   const source = readFileSync(stdioGuard, 'utf8')
   assert.match(source, /error\.code === 'EPIPE' \|\| error\.code === 'EIO'/)
