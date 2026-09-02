@@ -231,13 +231,13 @@ export function createAssistantMarkdownComponents(options) {
             if (fenceKind === 'shell' && codeContent) {
                 return <ShellMarkdownBlock code={codeContent}/>;
             }
-        if (languageValue && codeContent) {
-            return <SharedCodeBlock code={codeContent} language={languageValue} displayName={languageValue}/>;
-        }
-        if (fenceKind === 'plain' && codeContent) {
-            return <SharedCodeBlock code={codeContent} language="text" displayName="text"/>;
-        }
-        return <pre className="my-2 overflow-x-auto" {...props}/>;
+            if (languageValue && codeContent) {
+                return <SharedCodeBlock code={codeContent} language={languageValue} displayName={languageValue}/>;
+            }
+            if (fenceKind === 'plain' && codeContent) {
+                return <SharedCodeBlock code={codeContent} language="text" displayName="text"/>;
+            }
+            return <pre className="my-2 overflow-x-auto" {...props}/>;
         },
         strong(props) {
             return <strong className="font-semibold" {...props}/>;
