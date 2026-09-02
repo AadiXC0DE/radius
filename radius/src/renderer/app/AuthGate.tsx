@@ -7,6 +7,7 @@ import {
   WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY,
   type BrowserShellWorkOSAuthPasswordResult,
   type BrowserShellWorkOSAuthSession,
+  type BrowserShellWorkOSAuthPendingEmailVerification,
 } from '@shared/workos-auth/contracts'
 
 const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
@@ -219,6 +220,8 @@ type AuthFormProps = {
   error?: string | null
   initialMode?: AuthMode
   onAuthenticated?: (session: BrowserShellWorkOSAuthSession) => void
+  /** Verification started elsewhere (e.g. Settings OAuth) that this form should finish. */
+  pendingEmailVerification?: BrowserShellWorkOSAuthPendingEmailVerification | null
   requireTerms?: boolean
   showSocialAuth?: boolean
 }
@@ -262,6 +265,7 @@ export function AuthForm({
   error: externalError = null,
   initialMode = 'signup',
   onAuthenticated,
+  pendingEmailVerification: externalEmailVerification = null,
   requireTerms = false,
   showSocialAuth = true,
 }: AuthFormProps) {
@@ -283,6 +287,21 @@ export function AuthForm({
   React.useEffect(() => {
     setMode(initialMode)
   }, [initialMode])
+
+  React.useEffect(() => {
+    if (!externalEmailVerification?.pendingAuthenticationToken) return
+    setEmailVerification((current) => (
+      current?.pendingAuthenticationToken === externalEmailVerification.pendingAuthenticationToken
+        ? current
+        : {
+            pendingAuthenticationToken: externalEmailVerification.pendingAuthenticationToken,
+            email: externalEmailVerification.email,
+            mode: 'signin',
+          }
+    ))
+    setVerificationCode('')
+    setError(null)
+  }, [externalEmailVerification])
 
   const startPasswordAuth = React.useCallback(async () => {
     const trimmedEmail = email.trim()
@@ -412,7 +431,18 @@ export function AuthForm({
         pendingExternalBrowser: result.success ? result.pendingExternalBrowser === true : false,
         error: result.success ? undefined : result.error,
       })
-      if (!result.success) setError(result.error)
+      if (!result.success) {
+        if (result.pendingEmailVerification) {
+          setEmailVerification({
+            pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+            email: result.pendingEmailVerification.email || email.trim(),
+            mode,
+          })
+          setVerificationCode('')
+          return
+        }
+        setError(result.error)
+      }
     } catch (caught) {
       startupDebug('auth-gate:oauth:rejected', {
         debugRequestId,
@@ -431,7 +461,7 @@ export function AuthForm({
       })
       setPending(null)
     }
-  }, [email])
+  }, [email, mode])
 
   const startGitHubAuth = React.useCallback(async () => {
     const debugRequestId = `oauth-github-${crypto.randomUUID()}`
@@ -458,7 +488,18 @@ export function AuthForm({
         pendingExternalBrowser: result.success ? result.pendingExternalBrowser === true : false,
         error: result.success ? undefined : result.error,
       })
-      if (!result.success) setError(result.error)
+      if (!result.success) {
+        if (result.pendingEmailVerification) {
+          setEmailVerification({
+            pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+            email: result.pendingEmailVerification.email || email.trim(),
+            mode,
+          })
+          setVerificationCode('')
+          return
+        }
+        setError(result.error)
+      }
     } catch (caught) {
       startupDebug('auth-gate:oauth:rejected', {
         debugRequestId,
@@ -477,7 +518,7 @@ export function AuthForm({
       })
       setPending(null)
     }
-  }, [email])
+  }, [email, mode])
 
   return (
     <form
@@ -828,6 +869,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             busy={checking}
             error={error}
             onAuthenticated={commitSession}
+            pendingEmailVerification={session.pendingEmailVerification ?? null}
           />
         </div>
       </section>

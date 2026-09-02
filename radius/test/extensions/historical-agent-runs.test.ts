@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import type { AgentRunEntry, ChatTurnRenderManifest } from '@inspector/chat-core'
+import type { ChatMessage } from '@inspector/contracts'
+import type { ChatTurnLayoutPlan } from '../../../packages/chat-ui/src/shells/chatTurnDeterministicLayout.ts'
+
+import {
+  buildHistoricalMessageAgentRuns,
+  maskPendingHistoricalAgentRuns,
+  mergeHistoricalAndLiveAgentRuns,
+  prioritizeLayoutPlanTurnIndexes,
+} from '../../src/renderer/internal-pages/chat/historical-agent-runs'
+
+function message(id: string, role: 'user' | 'assistant', text: string): ChatMessage {
+  return {
+    id,
+    role,
+    parts: [{ type: 'text', text }],
+  }
+}
+
+function liveRun(turnIndex: number, text: string, origin?: 'agent'): AgentRunEntry {
+  return {
+    key: `live-${turnIndex}`,
+    runId: `live-${turnIndex}`,
+    turnIndex,
+    ...(origin ? { origin, parentTurnIndex: turnIndex - 1 } : {}),
+    items: [{
+      kind: 'assistant',
+      key: `assistant-${turnIndex}`,
+      runId: `live-${turnIndex}`,
+      segmentId: `segment-${turnIndex}`,
+      text,
+      isFinal: true,
+    }],
+  }
+}
+
+test('prioritizes deterministic plans inside the rich viewport runway first', () => {
+  const allTurnIndexes = Array.from({ length: 10 }, (_, turnIndex) => turnIndex)
+
+  assert.deepEqual(
+    prioritizeLayoutPlanTurnIndexes(allTurnIndexes, [7, 8, 9], 'up'),
+    [7, 8, 9, 6, 5, 4, 3, 2, 1, 0],
+  )
+  assert.deepEqual(
+    prioritizeLayoutPlanTurnIndexes(allTurnIndexes, [4, 3], 'down'),
+    [4, 3, 5, 2, 6, 1, 7, 0, 8, 9],
+  )
+  assert.deepEqual(
+    prioritizeLayoutPlanTurnIndexes([3, 1, 3, -1, Number.NaN], [], 'idle'),
+    [3, 1, 0],
+  )
+})
+
+test('keeps historical assistant replies for turns outside bounded live hydration', () => {
+  const historical = buildHistoricalMessageAgentRuns([
+    message('user-0', 'user', 'question zero'),
+    message('assistant-0', 'assistant', 'historical zero'),
+    message('user-1', 'user', 'question one'),
+    message('assistant-1', 'assistant', 'historical one'),
+    message('user-2', 'user', 'question two'),
+    message('assistant-2', 'assistant', 'historical two'),
+  ], false)
+
+  const merged = mergeHistoricalAndLiveAgentRuns(historical, [liveRun(2, 'rich live two')])
+
+  assert.deepEqual(merged.map((run) => run.turnIndex), [0, 1, 2])
+  assert.deepEqual(merged.map((run) => run.items[0]?.kind === 'assistant' && run.items[0].text), [
+    'historical zero',
+    'historical one',
+    'rich live two',
+  ])
+})
+
+test('agent-initiated child runs augment rather than replace the parent historical reply', () => {
+  const historical = buildHistoricalMessageAgentRuns([
+    message('user-0', 'user', 'question'),
+    message('assistant-0', 'assistant', 'parent reply'),
+  ], false)
+  const child = liveRun(1, 'child follow-up', 'agent')
+
+  const merged = mergeHistoricalAndLiveAgentRuns(historical, [child])
+
+  assert.equal(merged.length, 2)
+  assert.equal(merged[0].items[0]?.kind === 'assistant' && merged[0].items[0].text, 'parent reply')
+  assert.equal(merged[1], child)
+})
+
+test('uses only the latest durable assistant reply as the lightweight turn fallback', () => {
+  const historical = buildHistoricalMessageAgentRuns([
+    message('user-0', 'user', 'question'),
+    message('assistant-0-preamble', 'assistant', 'I will inspect that now.'),
+    message('assistant-0-progress', 'assistant', 'The first check completed.'),
+    message('assistant-0-final', 'assistant', 'The final answer.'),
+  ], false)
+
+  assert.equal(historical.length, 1)
+  assert.equal(historical[0]?.items.length, 1)
+  assert.equal(
+    historical[0]?.items[0]?.kind === 'assistant' && historical[0].items[0].text,
+    'The final answer.',
+  )
+})
+
+test('uses only the final text part from a persisted assistant message', () => {
+  const messages: ChatMessage[] = [
+    message('user-0', 'user', 'question'),
+    {
+      id: 'assistant-0',
+      role: 'assistant',
+      parts: [
+        { type: 'text', text: 'First progress update.' },
+        { type: 'data-tool', data: { command: 'test' } },
+        { type: 'text', text: 'Second progress update.' },
+        { type: 'text', text: 'The final answer.' },
+      ],
+    },
+  ]
+
+  const historical = buildHistoricalMessageAgentRuns(messages, false)
+
+  assert.equal(historical.length, 1)
+  assert.equal(
+    historical[0]?.items[0]?.kind === 'assistant' && historical[0].items[0].text,
+    'The final answer.',
+  )
+})
+
+test('masks a pending rich projection with a bounded status row', () => {
+  const historical = buildHistoricalMessageAgentRuns([
+    message('user-0', 'user', 'question'),
+    message('assistant-0', 'assistant', 'interim '.repeat(10_000)),
+  ], false)
+
+  const renderManifest = {
+    version: 1 as const,
+    finalAssistantBlocks: [],
+    topLevelStatusBlocks: [],
+    planDocumentBlocks: [],
+    workBlocks: [],
+    contextCompactionCount: 1,
+    compactionToolCount: 0,
+    fileSummaryCounts: [],
+  }
+  const masked = maskPendingHistoricalAgentRuns(
+    historical,
+    new Set([0]),
+    new Map([[0, renderManifest]]),
+  )
+
+  assert.equal(masked[0]?.items.length, 1)
+  assert.equal(masked[0]?.items[0]?.kind, 'system')
+  assert.equal(
+    masked[0]?.items[0]?.kind === 'system' && masked[0].items[0].message,
+    'Loading earlier response…',
+  )
+  assert.deepEqual(
+    masked[0]?.items[0]?.kind === 'system' && masked[0].items[0].details,
+    {
+      projectionPending: true,
+      projectionPendingCharacterCount: 79_999,
+      projectionPendingLineCount: 1,
+      projectionPendingRenderManifest: renderManifest,
+    },
+  )
+})
+
+test('attaches deterministic layout geometry to a pending projection', () => {
+  const historical = buildHistoricalMessageAgentRuns([
+    message('user-0', 'user', 'question'),
+    message('assistant-0', 'assistant', 'answer'),
+  ], false)
+  const layoutPlan: ChatTurnLayoutPlan = {
+    version: 2,
+    width: 760,
+    includeAgentRunActions: true,
+    height: 144,
+    blocks: [{ kind: 'final-assistant', blockIndex: 0, height: 104 }],
+  }
+  const masked = maskPendingHistoricalAgentRuns(
+    historical,
+    new Set([0]),
+    new Map(),
+    [],
+    new Map([[0, layoutPlan]]),
+  )
+  const pending = masked[0]?.items[0]
+  assert.equal(pending?.kind, 'system')
+  if (pending?.kind !== 'system') throw new Error('Expected pending historical projection')
+  assert.equal(pending.details?.projectionPendingLayoutPlan, layoutPlan)
+})
+
+test('uses durable steer metadata to preserve Worked ordering before rich projection loads', () => {
+  const turnId = 'turn-0'
+  const messages: ChatMessage[] = [
+    message('user-0', 'user', 'start the work'),
+    message('assistant-0', 'assistant', 'Final response after steering.'),
+    {
+      ...message('steer-0', 'user', 'change direction'),
+      metadata: { delivery: 'steer', turnId },
+    },
+    {
+      ...message('steer-1', 'user', 'one more adjustment'),
+      metadata: { delivery: 'steer', turnId },
+    },
+  ]
+  const historical = buildHistoricalMessageAgentRuns(messages, false)
+  const masked = maskPendingHistoricalAgentRuns(
+    historical,
+    new Set([0]),
+    new Map(),
+    messages,
+  )
+
+  assert.equal(historical[0]?.turnId, turnId)
+  const pending = masked[0]?.items[0]
+  assert.equal(pending?.kind, 'system')
+  if (pending?.kind !== 'system') throw new Error('Expected pending historical projection')
+  const manifest = pending.details?.projectionPendingRenderManifest as ChatTurnRenderManifest
+  assert.deepEqual(manifest.orderedBlocks, [
+    { kind: 'work', blockIndex: 0 },
+    { kind: 'final-assistant', blockIndex: 0 },
+  ])
+  assert.deepEqual(manifest.workBlocks[0]?.segments.map((segment) => (
+    segment.kind === 'steering' ? segment.steerOrdinal : segment.kind
+  )), [0, 1])
+})
+
+test('sizes a steering fallback from the final assistant part instead of progress text', () => {
+  const turnId = 'turn-0'
+  const messages: ChatMessage[] = [
+    message('user-0', 'user', 'start the work'),
+    {
+      id: 'assistant-0',
+      role: 'assistant',
+      parts: [
+        { type: 'text', text: 'progress '.repeat(2_000) },
+        { type: 'text', text: 'Concise final answer.' },
+      ],
+    },
+    {
+      ...message('steer-0', 'user', 'change direction'),
+      metadata: { delivery: 'steer', turnId },
+    },
+  ]
+  const historical = buildHistoricalMessageAgentRuns(messages, false)
+  const masked = maskPendingHistoricalAgentRuns(
+    historical,
+    new Set([0]),
+    new Map(),
+    messages,
+  )
+  const pending = masked[0]?.items[0]
+
+  assert.equal(pending?.kind, 'system')
+  if (pending?.kind !== 'system') throw new Error('Expected pending historical projection')
+  assert.equal(pending.details?.projectionPendingCharacterCount, 'Concise final answer.'.length)
+  const manifest = pending.details?.projectionPendingRenderManifest as ChatTurnRenderManifest
+  assert.equal(manifest.finalAssistantBlocks[0]?.proseCharacterCount, 'Concise final answer.'.length)
+})

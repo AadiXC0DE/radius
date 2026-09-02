@@ -3280,12 +3280,19 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([phase isEqualToString:@"stamp"]) {
     return self.stampFinishButton;
   }
+  if ([phase isEqualToString:@"auth"]) {
+    // Credentials and verify-email steps each install their own submit button
+    // here; Return from any auth field submits it instead of falling through to
+    // NSTextField's end-editing behavior (which just re-selects the text).
+    return self.authSubmitButton;
+  }
   return nil;
 }
 
 - (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event {
   if (!RadiusNuxIsPlainReturnOrEnterKeyEvent(event)) return NO;
   if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+  if ([self advanceAuthFieldForReturnKey]) return YES;
 
   NSButton* focusedButton = RadiusNuxFocusedActionButton(self.panel);
   if (RadiusNuxButtonIsActionableNavigationArrowButton(focusedButton, self.panel)) {
@@ -3298,6 +3305,28 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (!RadiusNuxButtonIsActionablePrimaryReturnButton(actionButton, self.panel)) return NO;
 
   return [NSApp sendAction:actionButton.action to:actionButton.target from:actionButton];
+}
+
+// Return inside an auth field behaves like a form: email → password → confirm
+// advance focus, and only the last visible field submits. Returns NO when the
+// first responder is not an auth field or is already the last one, so the
+// caller falls through to the primary submit button.
+- (BOOL)advanceAuthFieldForReturnKey {
+  if (![self.phase isEqualToString:@"auth"]) return NO;
+  NSArray<NSTextField*>* fields = [self authKeyboardNavigationFields];
+  if (fields.count < 2) return NO;
+
+  id firstResponder = self.panel.firstResponder;
+  for (NSUInteger index = 0; index < fields.count; index += 1) {
+    if (![self authField:fields[index] matchesFirstResponder:firstResponder]) continue;
+    if (index + 1 >= fields.count) return NO;
+    NSTextField* nextField = fields[index + 1];
+    [self.panel makeFirstResponder:nextField];
+    [nextField selectText:self];
+    [nextField scrollRectToVisible:nextField.bounds];
+    return YES;
+  }
+  return NO;
 }
 
 - (void)appendAuthKeyboardNavigationField:(NSTextField*)field toArray:(NSMutableArray<NSTextField*>*)fields {
@@ -3745,6 +3774,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
                                                         providerIcon:providerIcon];
   button.target = self;
   button.action = action;
+  if (primary) {
+    // Marks the auth submit as the Return-key target for
+    // handlePrimaryReturnKeyEquivalent; the custom drawing ignores it.
+    button.keyEquivalent = @"\r";
+  }
   return button;
 }
 

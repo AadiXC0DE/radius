@@ -52,7 +52,16 @@ export type BrowserShellWorkOSAuthActionResult =
       session?: BrowserShellWorkOSAuthSession
       pendingExternalBrowser?: boolean
     }
-  | { success: false; error: string }
+  | {
+      success: false
+      error: string
+      /**
+       * WorkOS will not attach a new OAuth identity (for example GitHub) to an
+       * existing user until the user proves inbox access. When set, the caller
+       * must collect the emailed code and finish through `verifyEmail`.
+       */
+      pendingEmailVerification?: BrowserShellWorkOSAuthPendingEmailVerification
+    }
 
 export type BrowserShellWorkOSAuthPasswordResult =
   | { success: true; session: BrowserShellWorkOSAuthSession }

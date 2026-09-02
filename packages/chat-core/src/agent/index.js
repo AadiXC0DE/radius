@@ -11,6 +11,7 @@ export { agentEventToCanonicalRadiusEvents, createCanonicalRadiusAgentEvent, cre
 export { RadiusAgentEventReducer, createRadiusAgentEventReducerState, } from './radius-event-reducer';
 export { RadiusAgentEventObserverRegistry, radiusAgentEventObserverRegistry, } from './radius-event-observer';
 export { RADIUS_PERMISSION_IMPLICATIONS, RADIUS_EXTENSION_API_VERSION, RADIUS_EXTENSION_PROTOCOL, assertRadiusExtensionPermission, assertRadiusExtensionManifest, defineRadiusExtensionManifest, getRadiusExtensionDeclaredPermissions, getRadiusExtensionEffectivePermissions, hasRadiusExtensionPermission, hasRadiusPiExtension, } from './radius-extension';
+export { buildChatTextRenderManifest, buildChatTurnRenderSource, buildChatTurnRenderManifest, } from './chat-turn-render-manifest';
 export { BaseAgentAdapter } from './adapter';
 // Registry
 export { AgentAdapterRegistry } from './registry';

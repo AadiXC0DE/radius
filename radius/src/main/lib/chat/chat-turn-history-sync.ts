@@ -12,6 +12,9 @@ import {
 
 let defaultStore: SqliteChatHistoryStore | null = null
 
+const CHAT_HISTORY_TRANSCRIPT_PROJECTION_VERSION = 1
+const CHAT_HISTORY_ASSISTANT_TEXT_MODE = 'final-visible-segment'
+
 function getDefaultStore(): SqliteChatHistoryStore {
   defaultStore ??= new SqliteChatHistoryStore()
   return defaultStore
@@ -51,10 +54,16 @@ function assistantTextFromEvents(events: CanonicalRadiusAgentEvent[]): string {
     deltaText.set(key, chunks)
   }
 
-  return order
-    .map((key) => finalText.get(key) ?? (deltaText.get(key) ?? []).join(''))
-    .join('')
-    .trim()
+  // Persist the final visible assistant segment, not every interim preamble.
+  // Rich history puts earlier assistant text beside its tool activity inside
+  // Worked; concatenating those segments into the durable lightweight message
+  // creates a wall of text that later collapses when rich projection arrives.
+  for (let index = order.length - 1; index >= 0; index -= 1) {
+    const key = order[index]
+    const text = (finalText.get(key) ?? (deltaText.get(key) ?? []).join('')).trim()
+    if (text) return text
+  }
+  return ''
 }
 
 function sanitizeAgentEventForHistory(event: AgentEvent): AgentEvent | null {
@@ -231,6 +240,10 @@ function completedAssistantMessage(
       createdAt: Date.now(),
       provider: 'pi',
       model: request.context.runtime.model,
+      radiusTranscriptProjection: {
+        version: CHAT_HISTORY_TRANSCRIPT_PROJECTION_VERSION,
+        assistantTextMode: CHAT_HISTORY_ASSISTANT_TEXT_MODE,
+      },
     },
   }
 }

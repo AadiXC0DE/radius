@@ -2,11 +2,17 @@ import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { CanonicalRadiusAgentEvent } from '@inspector/chat-core'
-import type {
-  BrowserShellChatEndPayload,
-  BrowserShellChatTurnActiveForConversationResponse,
-  BrowserShellChatTurnHydrateResponse,
-  BrowserShellChatTurnResumeResponse,
+import {
+  CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+  CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+  CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+  CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT,
+  CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES,
+  type BrowserShellChatEndPayload,
+  type BrowserShellChatTurnActiveForConversationResponse,
+  type BrowserShellChatTurnHydrateRequest,
+  type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatTurnResumeResponse,
 } from '../../src/shared/chat/contracts.ts'
 
 import {
@@ -69,9 +75,11 @@ async function flushCoalescedCommit(): Promise<void> {
 
 class FakeChatTurnApi implements RadiusCoreChatTurnApi {
   hydrateResponse: BrowserShellChatTurnHydrateResponse = { ok: true, turns: [] }
+  readonly projectionResponses = new Map<number, BrowserShellChatTurnHydrateResponse>()
   activeResponse: BrowserShellChatTurnActiveForConversationResponse = { ok: true, turnId: null }
   readonly resumeByTurn = new Map<string, BrowserShellChatTurnResumeResponse>()
   readonly resumeCalls: Array<{ turnId: string; afterSeq: number }> = []
+  readonly hydrateCalls: BrowserShellChatTurnHydrateRequest[] = []
 
   private readonly eventListeners = new Map<string, (payload: unknown) => void>()
   private readonly endListeners = new Map<string, (payload: unknown) => void>()
@@ -99,7 +107,11 @@ class FakeChatTurnApi implements RadiusCoreChatTurnApi {
     return this.activeResponse
   }
 
-  async hydrateConversation(): Promise<unknown> {
+  async hydrateConversation(request: BrowserShellChatTurnHydrateRequest): Promise<unknown> {
+    this.hydrateCalls.push(request)
+    if (request.projectionOnly && request.turnIndex !== undefined) {
+      return this.projectionResponses.get(request.turnIndex) ?? { ok: true, turns: [] }
+    }
     return this.hydrateResponse
   }
 
@@ -144,6 +156,442 @@ test('discovers the live turn from the session, streams it, then ends cleanly', 
   assert.deepEqual(snapshot.end, COMPLETED_END)
   // Ending tears the live subscription (and its poll) down.
   assert.equal(api.isSubscribed('turn-1'), false)
+})
+
+test('hydrates bounded recent history and lazily merges an older page', async () => {
+  const api = new FakeChatTurnApi()
+  const hydratedTurn = (turnIndex: number) => ({
+    turnId: `turn-${turnIndex}`,
+    requestId: `request-${turnIndex}`,
+    status: 'completed' as const,
+    model: 'pi',
+    activeTurnIndex: turnIndex,
+    createdAt: turnIndex,
+    events: [
+      event(`turn-${turnIndex}`, 1, 'turn.started'),
+      event(`turn-${turnIndex}`, 2, 'message.completed', {
+        itemId: `assistant-${turnIndex}`,
+        text: `answer-${turnIndex}`,
+      }),
+    ],
+  })
+  api.hydrateResponse = {
+    ok: true,
+    turns: [hydratedTurn(2), hydratedTurn(3)],
+    hasEarlierTurns: true,
+    oldestHydratedTurnIndex: 2,
+  }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  assert.deepEqual(api.hydrateCalls[0], {
+    conversationId: 'conversation-1',
+    recentTurnLimit: CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+    maxEventCount: CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+    maxPayloadBytes: CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+  })
+  assert.equal(runtime.getSnapshot().hasEarlierTurns, true)
+  assert.equal(runtime.getSnapshot().hydratedTurnCount, 2)
+
+  api.hydrateResponse = {
+    ok: true,
+    turns: [hydratedTurn(1)],
+    hasEarlierTurns: false,
+    oldestHydratedTurnIndex: 1,
+  }
+  assert.equal(await runtime.loadEarlier(), 1)
+  assert.equal(api.hydrateCalls[1].beforeTurnIndex, 2)
+  assert.deepEqual(runtime.getSnapshot().agentRuns.map((run) => run.turnIndex), [1, 2, 3])
+  assert.equal(runtime.getSnapshot().hasEarlierTurns, false)
+  assert.equal(runtime.getSnapshot().hydratedTurnCount, 3)
+  runtime.endConversation()
+})
+
+test('hydrates viewport history as rich runs with tools, steering, and plan progress', async () => {
+  const api = new FakeChatTurnApi()
+  api.projectionResponses.set(4, {
+    ok: true,
+    turns: [{
+      turnId: 'turn-4',
+      requestId: 'request-4',
+      status: 'completed',
+      model: 'pi',
+      activeTurnIndex: 4,
+      createdAt: 4,
+      events: [],
+      agentRuns: [{
+        key: 'run-4',
+        runId: 'run-turn-4',
+        turnId: 'turn-4',
+        turnIndex: 4,
+        items: [
+          {
+            kind: 'tool',
+            key: 'tool-4',
+            runId: 'run-turn-4',
+            callId: 'tool-4',
+            toolName: 'bash',
+            label: 'Running command',
+            status: 'completed',
+          },
+          {
+            kind: 'system',
+            key: 'steer-4',
+            runId: 'run-turn-4',
+            level: 'info',
+            message: 'Steered conversation',
+            display: 'status',
+            presentation: 'steering',
+          },
+          {
+            kind: 'assistant',
+            key: 'assistant-4',
+            runId: 'run-turn-4',
+            segmentId: 'assistant-4',
+            text: 'The rich historical answer.',
+            isFinal: true,
+          },
+        ],
+      }],
+      planProgress: [{
+        turnId: 'turn-4',
+        key: 'plan:turn-4',
+        contributingToolIds: ['tool-4'],
+        steps: [{ id: '1', content: 'Inspect the logs', status: 'completed' }],
+        totalCount: 1,
+        completedCount: 1,
+        currentStepIndex: -1,
+        lastSeq: 5,
+      }],
+    }],
+  })
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+  const projection = runtime.ensureRichTurns([4])
+  assert.equal(await projection, 1)
+
+  assert.deepEqual(api.hydrateCalls.at(-1), {
+    conversationId: 'conversation-1',
+    turnIndex: 4,
+    projectionOnly: true,
+    recentTurnLimit: 1,
+    maxEventCount: CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT,
+    maxPayloadBytes: CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES,
+  })
+  const snapshot = runtime.getSnapshot()
+  assert.deepEqual(snapshot.agentRuns[0]?.items.map((item) => item.kind), [
+    'tool',
+    'system',
+    'assistant',
+  ])
+  assert.match(JSON.stringify(snapshot.agentRuns), /Steered conversation/)
+  assert.deepEqual(snapshot.planProgress[0]?.steps, [
+    { id: '1', content: 'Inspect the logs', status: 'completed' },
+  ])
+  runtime.endConversation()
+})
+
+test('treats projection responses without rich agent runs as unavailable', async () => {
+  const api = new FakeChatTurnApi()
+  api.projectionResponses.set(4, {
+    ok: true,
+    turns: [{
+      turnId: 'turn-4',
+      requestId: 'request-4',
+      status: 'completed',
+      model: 'pi',
+      activeTurnIndex: 4,
+      createdAt: 4,
+      events: [],
+    }],
+  })
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  assert.equal(await runtime.ensureRichTurns([4], { layoutWidth: 760 }), 0)
+  assert.deepEqual(runtime.getSnapshot().agentRuns, [])
+  assert.deepEqual(runtime.getSnapshot().viewportProjectionUnavailableTurnIndexes, [4])
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.size, 0)
+  runtime.endConversation()
+})
+
+test('hydrates every visible rich turn, then evicts projections after they leave the viewport', async () => {
+  const api = new FakeChatTurnApi()
+  for (let turnIndex = 0; turnIndex < 6; turnIndex += 1) {
+    api.projectionResponses.set(turnIndex, {
+      ok: true,
+      turns: [{
+        turnId: `turn-${turnIndex}`,
+        requestId: `request-${turnIndex}`,
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: turnIndex,
+        createdAt: turnIndex,
+        events: [],
+        projectionRetainedBytesEstimate: 16 * 1024 * 1024,
+        agentRuns: [{
+          key: `run-${turnIndex}`,
+          runId: `run-${turnIndex}`,
+          turnId: `turn-${turnIndex}`,
+          turnIndex,
+          items: [{
+            kind: 'assistant',
+            key: `assistant-${turnIndex}`,
+            runId: `run-${turnIndex}`,
+            segmentId: `assistant-${turnIndex}`,
+            text: `answer-${turnIndex}`,
+            isFinal: true,
+          }],
+        }],
+      }],
+    })
+  }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  assert.equal(await runtime.ensureRichTurns([0, 1, 2, 3, 4, 5], { layoutWidth: 760 }), 6)
+  assert.deepEqual(runtime.getSnapshot().agentRuns.map((run) => run.turnIndex), [0, 1, 2, 3, 4, 5])
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.size, 6)
+
+  await runtime.ensureRichTurns([5], { layoutWidth: 760 })
+  assert.equal(runtime.getSnapshot().agentRuns.length, 4)
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.size, 6)
+
+  assert.equal(await runtime.ensureRichTurns([0], { layoutWidth: 760 }), 1)
+  assert.equal(api.hydrateCalls.filter((call) => call.turnIndex === 0).length, 2)
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.size, 6)
+  runtime.endConversation()
+})
+
+test('preloads deterministic geometry for all historical turns without retaining rich rows', async () => {
+  const api = new FakeChatTurnApi()
+  for (let turnIndex = 0; turnIndex < 30; turnIndex += 1) {
+    api.projectionResponses.set(turnIndex, {
+      ok: true,
+      turns: [{
+        turnId: `turn-${turnIndex}`,
+        requestId: `request-${turnIndex}`,
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: turnIndex,
+        createdAt: turnIndex,
+        events: [],
+        projectionRetainedBytesEstimate: 4 * 1024 * 1024,
+        agentRuns: [{
+          key: `run-${turnIndex}`,
+          runId: `run-${turnIndex}`,
+          turnId: `turn-${turnIndex}`,
+          turnIndex,
+          items: [{
+            kind: 'assistant',
+            key: `assistant-${turnIndex}`,
+            runId: `run-${turnIndex}`,
+            segmentId: `assistant-${turnIndex}`,
+            text: `deterministic answer ${turnIndex}`,
+            isFinal: true,
+          }],
+        }],
+      }],
+    })
+  }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  const allTurnIndexes = Array.from({ length: 30 }, (_, turnIndex) => turnIndex)
+  assert.equal(await runtime.preloadLayoutPlans(allTurnIndexes, { layoutWidth: 760 }), 30)
+  assert.equal(runtime.getSnapshot().agentRuns.length, 0)
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.size, 30)
+
+  assert.equal(await runtime.ensureRichTurns([29], { layoutWidth: 760 }), 1)
+  assert.deepEqual(runtime.getSnapshot().agentRuns.map((run) => run.turnIndex), [29])
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.size, 30)
+  runtime.endConversation()
+})
+
+test('deduplicates overlapping rich and layout projection requests', async () => {
+  const api = new FakeChatTurnApi()
+  api.projectionResponses.set(12, {
+    ok: true,
+    turns: [{
+      turnId: 'turn-12',
+      requestId: 'request-12',
+      status: 'completed',
+      model: 'pi',
+      activeTurnIndex: 12,
+      createdAt: 12,
+      events: [],
+      projectionRetainedBytesEstimate: 128 * 1024,
+      agentRuns: [{
+        key: 'run-12',
+        runId: 'run-12',
+        turnId: 'turn-12',
+        turnIndex: 12,
+        items: [{
+          kind: 'assistant',
+          key: 'assistant-12',
+          runId: 'run-12',
+          segmentId: 'assistant-12',
+          text: 'shared projection',
+          isFinal: true,
+        }],
+      }],
+    }],
+  })
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  const richProjection = runtime.ensureRichTurns([12], {
+    deferPublication: true,
+    layoutWidth: 760,
+  })
+  const layoutProjection = runtime.preloadLayoutPlans([12], { layoutWidth: 760 })
+  await Promise.all([richProjection, layoutProjection])
+
+  assert.equal(api.hydrateCalls.filter((call) => call.turnIndex === 12).length, 1)
+  assert.deepEqual(runtime.getSnapshot().agentRuns, [])
+
+  const snapshotBeforeRepeat = runtime.getSnapshot()
+  await runtime.preloadLayoutPlans([12], { layoutWidth: 760 })
+  assert.equal(runtime.getSnapshot(), snapshotBeforeRepeat)
+  runtime.endConversation()
+})
+
+test('publishes each prepared rich turn atomically with its exact geometry after scroll settles', async () => {
+  const api = new FakeChatTurnApi()
+  for (const turnIndex of [7, 8, 9]) {
+    api.projectionResponses.set(turnIndex, {
+      ok: true,
+      turns: [{
+        turnId: `turn-${turnIndex}`,
+        requestId: `request-${turnIndex}`,
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: turnIndex,
+        createdAt: turnIndex,
+        events: [],
+        projectionRetainedBytesEstimate: 128 * 1024,
+        renderManifest: {
+          version: 2,
+          finalAssistantBlocks: [{
+            proseCharacterCount: 8,
+            proseExplicitLineCount: 1,
+            codeBlockLineCounts: [],
+            imageCount: 0,
+            blockBreakCount: 0,
+            headingCount: 0,
+            listItemCount: 0,
+            tableRowCount: 0,
+          }],
+          topLevelStatusBlocks: [],
+          planDocumentBlocks: [],
+          workBlocks: [],
+          contextCompactionCount: 0,
+          compactionToolCount: 0,
+          fileSummaryCounts: [],
+          orderedBlocks: [{ kind: 'final-assistant', blockIndex: 0 }],
+        },
+        agentRuns: [{
+          key: `run-${turnIndex}`,
+          runId: `run-${turnIndex}`,
+          turnId: `turn-${turnIndex}`,
+          turnIndex,
+          items: [{
+            kind: 'assistant',
+            key: `assistant-${turnIndex}`,
+            runId: `run-${turnIndex}`,
+            segmentId: `assistant-${turnIndex}`,
+            text: `answer-${turnIndex}`,
+            isFinal: true,
+          }],
+        }],
+      }],
+    })
+  }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  assert.equal(await runtime.ensureRichTurns([7, 8], {
+    visibleTurnIndexes: [7],
+    deferPublication: true,
+    incrementalPublication: true,
+    layoutWidth: 760,
+  }), 2)
+  assert.deepEqual(runtime.getSnapshot().agentRuns, [])
+  assert.deepEqual([...runtime.getSnapshot().viewportRenderManifestsByTurnIndex.keys()], [])
+  assert.deepEqual([...runtime.getSnapshot().viewportLayoutPlansByTurnIndex.keys()], [])
+
+  assert.equal(await runtime.preloadLayoutPlans([7, 8, 9], { layoutWidth: 760 }), 1)
+  assert.deepEqual([...runtime.getSnapshot().viewportRenderManifestsByTurnIndex.keys()], [])
+  assert.deepEqual([...runtime.getSnapshot().viewportLayoutPlansByTurnIndex.keys()], [])
+
+  const publishedSnapshots: ReturnType<typeof runtime.getSnapshot>[] = []
+  const unsubscribe = runtime.subscribe(() => publishedSnapshots.push(runtime.getSnapshot()))
+
+  void runtime.ensureRichTurns([7, 8], {
+    visibleTurnIndexes: [7],
+    deferPublication: false,
+    incrementalPublication: true,
+    layoutWidth: 760,
+  })
+  await runtime.preloadLayoutPlans([7, 8, 9], { layoutWidth: 760 })
+  assert.deepEqual(runtime.getSnapshot().agentRuns, [])
+  assert.deepEqual(
+    [...runtime.getSnapshot().viewportRenderManifestsByTurnIndex.keys()],
+    [8, 9],
+  )
+  assert.deepEqual(
+    [...runtime.getSnapshot().viewportLayoutPlansByTurnIndex.keys()],
+    [8, 9],
+  )
+
+  await new Promise<void>((resolve) => setTimeout(resolve, 20))
+  assert.equal(runtime.getSnapshot().agentRuns.length, 1)
+  assert.deepEqual(
+    [...runtime.getSnapshot().viewportRenderManifestsByTurnIndex.keys()].sort((a, b) => a - b),
+    [7, 8, 9],
+  )
+  assert.deepEqual(
+    [...runtime.getSnapshot().viewportLayoutPlansByTurnIndex.keys()].sort((a, b) => a - b),
+    [7, 8, 9],
+  )
+  await new Promise<void>((resolve) => setTimeout(resolve, 20))
+  assert.equal(runtime.getSnapshot().agentRuns.length, 2)
+  assert.deepEqual(
+    [...runtime.getSnapshot().viewportRenderManifestsByTurnIndex.keys()].sort((a, b) => a - b),
+    [7, 8, 9],
+  )
+  assert.deepEqual(
+    [...runtime.getSnapshot().viewportLayoutPlansByTurnIndex.keys()].sort((a, b) => a - b),
+    [7, 8, 9],
+  )
+  for (const snapshot of publishedSnapshots) {
+    for (const run of snapshot.agentRuns) {
+      if (run.turnIndex !== 7 && run.turnIndex !== 8) continue
+      assert.equal(snapshot.viewportRenderManifestsByTurnIndex.has(run.turnIndex), true)
+      assert.equal(snapshot.viewportLayoutPlansByTurnIndex.has(run.turnIndex), true)
+    }
+  }
+  unsubscribe()
+  runtime.endConversation()
 })
 
 test('publishes reduced plan progress and clears it when the surface changes conversations', async () => {

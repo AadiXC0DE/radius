@@ -25,11 +25,80 @@ if (process.env.RADIUS_ELECTRON_VITE_DEV_DRY_RUN === '1') {
 const child = spawn(electronViteBin, args, {
   stdio: 'inherit',
   env: process.env,
+  detached: process.platform !== 'win32',
 })
 
+let shutdownSignal = null
+let forceExitTimer = null
+
+function signalChildTree(signal) {
+  if (process.platform === 'win32') {
+    if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+    return
+  }
+  try {
+    process.kill(-child.pid, signal)
+  } catch (error) {
+    if (error?.code !== 'ESRCH') throw error
+  }
+}
+
+function childProcessGroupIsAlive() {
+  if (process.platform === 'win32') return child.exitCode === null && child.signalCode === null
+  try {
+    process.kill(-child.pid, 0)
+    return true
+  } catch (error) {
+    if (error?.code === 'ESRCH') return false
+    throw error
+  }
+}
+
+function exitAfterChildTreeCloses() {
+  if (!childProcessGroupIsAlive()) {
+    process.exit(shutdownSignal === 'SIGINT' ? 130 : 143)
+    return
+  }
+  setTimeout(exitAfterChildTreeCloses, 25)
+}
+
+function forwardShutdownSignal(signal) {
+  if (shutdownSignal) return
+  shutdownSignal = signal
+  signalChildTree(signal)
+  forceExitTimer = setTimeout(() => {
+    signalChildTree('SIGKILL')
+  }, 5_000)
+}
+
+function handleSigint() {
+  forwardShutdownSignal('SIGINT')
+}
+
+function handleSigterm() {
+  forwardShutdownSignal('SIGTERM')
+}
+
+function exitWithChildSignal(signal) {
+  // Restore the default disposition before propagating a signal that originated
+  // in electron-vite. Otherwise our shutdown listener intercepts the self-signal
+  // and the runner eventually falls off the event loop with a successful exit.
+  process.off('SIGINT', handleSigint)
+  process.off('SIGTERM', handleSigterm)
+  process.kill(process.pid, signal)
+}
+
+process.once('SIGINT', handleSigint)
+process.once('SIGTERM', handleSigterm)
+
 child.on('exit', (code, signal) => {
+  if (shutdownSignal) {
+    exitAfterChildTreeCloses()
+    return
+  }
+  if (forceExitTimer) clearTimeout(forceExitTimer)
   if (signal) {
-    process.kill(process.pid, signal)
+    exitWithChildSignal(signal)
     return
   }
   process.exit(code ?? 1)

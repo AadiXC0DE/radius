@@ -754,6 +754,7 @@ import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
+import { ensureMacOSDockPin } from '@main/lib/macos-dock-pin'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
@@ -3078,6 +3079,29 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
         provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
       })
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      return
+    }
+
+    if (!result.success && result.pendingEmailVerification) {
+      nativeNuxAnalytics.interaction('auth_verification_required', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
+      const verificationEmail = result.pendingEmailVerification.email || action.email?.trim() || ''
+      nativeNuxPendingEmailVerification = {
+        pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+        email: verificationEmail,
+        mode: action.mode,
+      }
+      bridge.updateNuxWindow({
+        phase: 'auth',
+        authMode: action.mode,
+        authStep: 'verify-email',
+        email: verificationEmail,
+        busy: false,
+        error: '',
+      })
       return
     }
 
@@ -5952,6 +5976,13 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
   }
 }
 
+function scheduleMacOSDockPin(): void {
+  void ensureMacOSDockPin({
+    isPackaged: app.isPackaged,
+    executablePath: app.getPath('exe'),
+  })
+}
+
 // Agent-harness seed hook: when INSPECTOR_HARNESS_IMPORT_CHROME_PROFILE points at
 // a Chrome profile dir, import its cookies into the default profile (the one the
 // harness agent operates in), record a sentinel, and exit — so the harness can
@@ -6026,6 +6057,7 @@ app.whenReady().then(async () => {
     revision: initialAppearance.revision,
   })
   setDevelopmentDockIcon()
+  scheduleMacOSDockPin()
   scheduleStartupRadiusCommandRepair()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
@@ -6487,9 +6519,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_TURN_HYDRATE_CHANNEL,
-    (_event, request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse => {
+    async (_event, request: BrowserShellChatTurnHydrateRequest): Promise<BrowserShellChatTurnHydrateResponse> => {
       try {
-        return chatTurnService.hydrateConversation(request)
+        return await chatTurnService.hydrateConversation(request)
       } catch (err) {
         return {
           ok: false,

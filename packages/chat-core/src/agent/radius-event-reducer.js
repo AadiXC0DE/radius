@@ -32,6 +32,8 @@ export class RadiusAgentEventReducer {
     assistantSeenSegments = new Set();
     assistantDeltaTextBySegment = new Map();
     assistantFinalTextBySegment = new Map();
+    assistantTextBySegment = new Map();
+    assistantText = '';
     toolsById = new Map();
     planProgressByTurnId = new Map();
     permissionsById = new Map();
@@ -79,6 +81,19 @@ export class RadiusAgentEventReducer {
         this.state = createRadiusAgentEventReducerState();
     }
     apply(events, options = {}) {
+        this.applyInternal(events, options);
+        return this.getState();
+    }
+    /**
+     * Apply events and expose the reducer-owned snapshot without cloning its
+     * potentially large event arrays. Callers must treat the result as immutable
+     * and consume it before the next apply/reset.
+     */
+    applyRetained(events, options = {}) {
+        this.applyInternal(events, options);
+        return this.state;
+    }
+    applyInternal(events, options) {
         const uniqueNewEvents = [];
         for (const event of events) {
             if (this.eventsById.has(event.eventId))
@@ -87,7 +102,7 @@ export class RadiusAgentEventReducer {
             uniqueNewEvents.push(event);
         }
         if (uniqueNewEvents.length === 0)
-            return this.getState();
+            return;
         const orderedNewEvents = uniqueNewEvents.slice().sort(compareCanonicalEvents);
         const lastOrderedEvent = this.orderedEvents[this.orderedEvents.length - 1];
         const canAppend = !lastOrderedEvent ||
@@ -120,7 +135,6 @@ export class RadiusAgentEventReducer {
                 ? { interleavedToolGroupingByRunId: Object.fromEntries(this.interleavedToolGroupingByRunId) }
                 : {}),
         });
-        const assistantText = this.reduceAssistantText();
         const tools = Array.from(this.toolsById.values()).sort((a, b) => a.lastSeq - b.lastSeq);
         const planProgress = Array.from(this.planProgressByTurnId.values()).sort((a, b) => a.lastSeq - b.lastSeq);
         const permissions = Array.from(this.permissionsById.values()).sort((a, b) => a.lastSeq - b.lastSeq);
@@ -138,7 +152,7 @@ export class RadiusAgentEventReducer {
             agentEvents: this.agentEvents,
             agentItems: processed.items,
             agentRuns: processed.runs,
-            assistantText,
+            assistantText: this.assistantText,
             tools,
             planProgress,
             permissions,
@@ -148,13 +162,14 @@ export class RadiusAgentEventReducer {
             pendingPermissionIds,
             terminalStatus: ordered.length > 0 ? this.terminalStatus : 'idle',
         };
-        return this.getState();
     }
     resetReducedState() {
         this.assistantSegmentOrder.length = 0;
         this.assistantSeenSegments.clear();
         this.assistantDeltaTextBySegment.clear();
         this.assistantFinalTextBySegment.clear();
+        this.assistantTextBySegment.clear();
+        this.assistantText = '';
         this.toolsById.clear();
         this.planProgressByTurnId.clear();
         this.permissionsById.clear();
@@ -190,11 +205,15 @@ export class RadiusAgentEventReducer {
                 if (text) {
                     if (event.kind === 'message.completed') {
                         this.assistantFinalTextBySegment.set(segmentId, text);
+                        this.updateAssistantTextSegment(segmentId, text);
                     }
                     else {
                         const deltas = this.assistantDeltaTextBySegment.get(segmentId) ?? [];
                         deltas.push(text);
                         this.assistantDeltaTextBySegment.set(segmentId, deltas);
+                        if (!this.assistantFinalTextBySegment.has(segmentId)) {
+                            this.updateAssistantTextSegment(segmentId, `${this.assistantTextBySegment.get(segmentId) ?? ''}${text}`, text);
+                        }
                     }
                 }
                 return;
@@ -399,10 +418,21 @@ export class RadiusAgentEventReducer {
             lastSeq: event.seq,
         }));
     }
-    reduceAssistantText() {
-        return this.assistantSegmentOrder
-            .map((segmentId) => this.assistantFinalTextBySegment.get(segmentId)
-            ?? (this.assistantDeltaTextBySegment.get(segmentId) ?? []).join(''))
+    updateAssistantTextSegment(segmentId, nextText, appendedText) {
+        const previousText = this.assistantTextBySegment.get(segmentId) ?? '';
+        this.assistantTextBySegment.set(segmentId, nextText);
+        const isLastSegment = this.assistantSegmentOrder[this.assistantSegmentOrder.length - 1] === segmentId;
+        if (isLastSegment && appendedText !== undefined && nextText === `${previousText}${appendedText}`) {
+            this.assistantText += appendedText;
+            return;
+        }
+        if (isLastSegment && this.assistantText.endsWith(previousText)) {
+            const prefixLength = this.assistantText.length - previousText.length;
+            this.assistantText = `${this.assistantText.slice(0, prefixLength)}${nextText}`;
+            return;
+        }
+        this.assistantText = this.assistantSegmentOrder
+            .map((id) => this.assistantTextBySegment.get(id) ?? '')
             .join('');
     }
 }

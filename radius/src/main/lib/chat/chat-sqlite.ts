@@ -58,6 +58,16 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
     );
     CREATE INDEX IF NOT EXISTS idx_agent_chat_events_turn_seq ON events(turn_id, seq);
 
+    CREATE TABLE IF NOT EXISTS turn_viewport_projections (
+      turn_id TEXT PRIMARY KEY,
+      schema_version INTEGER NOT NULL,
+      event_count INTEGER NOT NULL DEFAULT 0,
+      last_event_seq INTEGER NOT NULL DEFAULT 0,
+      projection_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (turn_id) REFERENCES turns(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS turn_file_changes (
       turn_id TEXT NOT NULL,
       seq INTEGER NOT NULL,
@@ -169,6 +179,12 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
   }
   if (!hasColumn(db, 'turns', 'active_turn_index')) {
     db.exec('ALTER TABLE turns ADD COLUMN active_turn_index INTEGER')
+  }
+  if (!hasColumn(db, 'turn_viewport_projections', 'event_count')) {
+    db.exec('ALTER TABLE turn_viewport_projections ADD COLUMN event_count INTEGER NOT NULL DEFAULT 0')
+  }
+  if (!hasColumn(db, 'turn_viewport_projections', 'last_event_seq')) {
+    db.exec('ALTER TABLE turn_viewport_projections ADD COLUMN last_event_seq INTEGER NOT NULL DEFAULT 0')
   }
   // Databases created before memory_mode joined the base DDL got the column
   // from the (since-removed) memory pipeline's migration.
