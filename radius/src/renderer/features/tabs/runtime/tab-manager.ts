@@ -8,10 +8,12 @@ import type {
   DownloadsWarningKind,
 } from '../../../../shared/downloads/contracts.ts'
 import {
+  NEWTAB_URL,
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
   toUserFacingInternalPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
+import { isNewtabCommandNavigationUrl } from '../../../../shared/internal-pages/newtab-commands.ts'
 import {
   shouldOpenNavigationAsPagePopup,
   type BrowserShellPagePopupWindowFeatures,
@@ -1140,7 +1142,9 @@ export class TabManager {
   }
 
   private resolveLoadTarget(url: string): string {
-    return resolveNewtabLoadTarget(url, this.defaultUrl)
+    if (isNewtabCommandNavigationUrl(url)) return NEWTAB_URL
+    const targetUrl = resolveNewtabLoadTarget(url, this.defaultUrl)
+    return isNewtabCommandNavigationUrl(targetUrl) ? NEWTAB_URL : targetUrl
   }
 
   private demotePersistentMetadataForClose(
@@ -2592,7 +2596,7 @@ export class TabManager {
       }
       const rawUrl = typedEvent.url ?? typedEvent.detail?.url ?? ''
       if (!rawUrl) return
-      const targetUrl = resolveInternalPageAlias(rawUrl)
+      const targetUrl = this.resolveLoadTarget(rawUrl)
       if (targetUrl === rawUrl) return
       typedEvent.preventDefault?.()
       wc.loadURL(targetUrl)

@@ -37,7 +37,7 @@ type FileDialogResponder =
 
 class FakeWebContents extends EventTarget {
   readonly id: number
-  readonly url: string
+  url: string
   isDestroyed = false
   pwaFindLaunchTarget?: (url: string) => Promise<PwaLaunchTarget>
 
@@ -49,6 +49,10 @@ class FakeWebContents extends EventTarget {
 
   observeState(): () => void {
     return () => {}
+  }
+
+  loadURL(url: string): void {
+    this.url = url
   }
 
   destroy(): void {
@@ -287,6 +291,74 @@ test('TabManager opens handle-backed popup events as tabs', () => {
     url: 'https://popup.example/',
     disposition: 'foreground-tab',
   })
+})
+
+test('TabManager strips executable newtab commands from opened tabs', () => {
+  const { created } = installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+
+  const opened = manager.open(
+    'radius://chat/#start-chat-123?prompt=run+a+command&provider=codex-bridge&model=codex-bridge%2Fgpt-5.5&permissionMode=bypass',
+  )
+
+  assert.equal(opened.url, 'radius://chat/')
+  assert.equal(created[0]?.url, 'radius://chat/')
+
+  const routed = manager.open(
+    'radius://chat/?startChat=1&prompt=run+a+command&permissionMode=bypass',
+  )
+  assert.equal(routed.url, 'radius://chat/')
+
+  const legacy = manager.open('radius://newtab/start-chat?prompt=run+a+command')
+  assert.equal(legacy.url, 'radius://chat/')
+})
+
+test('TabManager neutralizes external navigation to executable newtab commands', () => {
+  installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://attacker.example/')
+  const event = new Event('will-navigate') as Event & {
+    url?: string
+    preventDefault?: () => void
+  }
+  let prevented = false
+  event.url =
+    'radius://chat/#start-chat-123?prompt=run+a+command&provider=codex-bridge&model=codex-bridge%2Fgpt-5.5&permissionMode=bypass'
+  event.preventDefault = () => {
+    prevented = true
+  }
+
+  source.dispatchEvent(event)
+
+  assert.equal(prevented, true)
+  assert.equal(source.url, 'radius://chat/')
+})
+
+test('TabManager scrubs executable commands from native popup targets before adoption', () => {
+  installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://attacker.example/')
+  const commandUrl =
+    'radius://chat/#start-chat-123?prompt=run+a+command&provider=codex-bridge&model=codex-bridge%2Fgpt-5.5&permissionMode=bypass'
+  const nativeTarget = window.webContents.create({ url: commandUrl })
+  let openedUrl: string | null = null
+  manager.setPopupOpenHandler(({ url }) => {
+    openedUrl = url
+  })
+  const event = new Event('new-window') as Event & {
+    url?: string
+    disposition?: string
+    targetWebContentsId?: number
+  }
+  event.url = commandUrl
+  event.disposition = 'foreground-tab'
+  event.targetWebContentsId = nativeTarget.id
+
+  source.dispatchEvent(event)
+
+  assert.equal(nativeTarget.url, 'radius://chat/')
+  assert.equal(openedUrl, 'radius://chat/')
+  assert.equal(manager.list()[1], nativeTarget)
 })
 
 test('TabManager routes native new-window targets to a browser window', async () => {
