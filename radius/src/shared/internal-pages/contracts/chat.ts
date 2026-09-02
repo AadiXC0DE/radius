@@ -231,11 +231,27 @@ export interface ChatPageCommandResult {
   error?: string
 }
 
+/**
+ * Versioned capabilities announced by a chat page when it is ready. Keeping
+ * this on the page -> host handshake lets a current host serve an older cached
+ * internal-page bundle without putting legacy data in every modern snapshot.
+ */
+export interface ChatPageReadyCapabilities {
+  /**
+   * Version 1 means the page hydrates and reduces canonical turn events itself
+   * and must not receive the deprecated `session.agentRuns` snapshot fallback.
+   */
+  surfaceOwnedTurnHydration?: number
+}
+
+export const CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION = 1
+
 export type ChatPageCommand =
   | {
       type: 'ready'
       chatId: string | null
       presentationGeneration?: string | null
+      capabilities?: ChatPageReadyCapabilities
     }
   | { type: 'open-side-panel'; chatId: string }
   | { type: 'ask-in-side-chat'; chatId: string; text: string }

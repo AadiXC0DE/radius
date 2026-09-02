@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.80",
+  "version": "0.1.81-nightly.5",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -87,7 +87,7 @@
     "test:updates": "node --test test/updates/*.test.mjs",
     "test:project-git": "tsx --tsconfig tsconfig.test.json --test test/project-git/branch-diff.test.ts test/project-git/turn-diff.test.ts test/project-git/project-git-change-service.test.ts test/project-git/diff-data-state.test.ts test/project-git/diff-live-turn-storage.test.ts test/project-git/virtual-list.test.ts test/project-git/diff-panel-mode-contract.test.ts test/project-git/diff-prewarm.test.ts test/project-git/live-status.test.ts test/project-git/project-git-diff-dock.test.ts test/project-git/file-name-truncation.test.ts test/project-git/open-project-git-file.test.ts",
     "test:worktrees": "tsx --tsconfig tsconfig.test.json --test test/worktrees/*.test.ts",
-    "test:release-packaging": "tsx --tsconfig tsconfig.test.json --test test/packaging/command-line-tool-state.test.ts test/packaging/command-line-tool-shell.test.ts && node --test test/packaging/*.test.mjs",
+    "test:release-packaging": "tsx --tsconfig tsconfig.test.json --test test/packaging/command-line-tool-state.test.ts test/packaging/command-line-tool-shell.test.ts test/packaging/macos-dock-pin.test.ts && node --test test/packaging/*.test.mjs",
     "start": "node ./scripts/run-electron-start.cjs",
     "start:fresh": "pnpm build && pnpm start",
     "release:dry-run": "pnpm build:mac:unsigned"

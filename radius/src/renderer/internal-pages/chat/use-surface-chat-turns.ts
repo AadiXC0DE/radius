@@ -2,10 +2,23 @@ import * as React from 'react'
 
 import {
   SurfaceChatTurnRuntime,
+  type SurfaceRichTurnIntentOptions,
   type SurfaceChatTurns,
 } from './surface-chat-turn-runtime'
 
 export type { SurfaceChatTurns }
+
+export type SurfaceChatTurnsController = SurfaceChatTurns & {
+  loadEarlier: () => Promise<number>
+  preloadLayoutPlans: (
+    turnIndexes: readonly number[],
+    options?: Pick<SurfaceRichTurnIntentOptions, 'layoutWidth' | 'includeAgentRunActions'>,
+  ) => Promise<number>
+  ensureRichTurns: (
+    turnIndexes: readonly number[],
+    options?: SurfaceRichTurnIntentOptions,
+  ) => Promise<number>
+}
 
 /**
  * React binding for the surface chat turn runtime.
@@ -34,7 +47,7 @@ export function useSurfaceChatTurns(
   activeTurnIdHint: string | null | undefined,
   sessionId: string | null | undefined,
   activeTurnIndexHint?: number | null | undefined,
-): SurfaceChatTurns {
+): SurfaceChatTurnsController {
   const runtimeRef = React.useRef<SurfaceChatTurnRuntime | null>(null)
   if (runtimeRef.current === null) runtimeRef.current = new SurfaceChatTurnRuntime()
   const runtime = runtimeRef.current
@@ -55,5 +68,19 @@ export function useSurfaceChatTurns(
     runtime.setVolatileInputs(activeTurnIdHint ?? null, sessionId ?? null, activeTurnIndexHint ?? null)
   }, [runtime, activeTurnIdHint, sessionId, activeTurnIndexHint])
 
-  return React.useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
+  React.useEffect(() => {
+    const fonts = typeof document === 'undefined' ? undefined : document.fonts
+    if (!fonts) return undefined
+    const refreshLayoutPlans = () => runtime.refreshLayoutPlansForFontMetrics()
+    fonts.addEventListener('loadingdone', refreshLayoutPlans)
+    return () => fonts.removeEventListener('loadingdone', refreshLayoutPlans)
+  }, [runtime])
+
+  const snapshot = React.useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
+  return React.useMemo(() => ({
+    ...snapshot,
+    loadEarlier: runtime.loadEarlier,
+    preloadLayoutPlans: runtime.preloadLayoutPlans,
+    ensureRichTurns: runtime.ensureRichTurns,
+  }), [runtime, snapshot])
 }

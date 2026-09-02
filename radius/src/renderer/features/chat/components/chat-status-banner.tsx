@@ -56,19 +56,25 @@ export function ChatStatusBanner({
   )
 }
 
-type ChatStatusBannerActionProps = React.ButtonHTMLAttributes<HTMLButtonElement>
+type ChatStatusBannerActionProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'primary' | 'secondary'
+}
 
 export function ChatStatusBannerAction({
   children,
   className,
   type = 'button',
+  variant = 'primary',
   ...buttonProps
 }: ChatStatusBannerActionProps) {
   return (
     <button
       type={type}
       className={cx(
-        'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--chat-input-send-bg)] px-3 py-1.5 text-xs font-medium text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)]',
+        'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+        variant === 'primary'
+          ? 'border border-transparent bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] hover:bg-[var(--chat-input-send-bg-hover)]'
+          : 'border border-neutral-200 bg-transparent text-neutral-700 hover:border-neutral-300 hover:text-neutral-900 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-neutral-600 dark:hover:text-neutral-100',
         className,
       )}
       {...buttonProps}

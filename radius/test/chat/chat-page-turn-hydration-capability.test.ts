@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+
+const bridgePath = new URL('../../src/renderer/features/tabs/hooks/chat-command-bridge.ts', import.meta.url)
+const pagePath = new URL('../../src/renderer/internal-pages/chat/main.tsx', import.meta.url)
+
+test('modern chat page declares surface-owned hydration and does not read snapshot agentRuns', async () => {
+  const pageSource = await readFile(pagePath, 'utf8')
+  assert.match(pageSource, /surfaceOwnedTurnHydration:\s*CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION/)
+  assert.doesNotMatch(pageSource, /snapshot\?\.session\?\.agentRuns/)
+})
+
+test('visible chat pages start viewport hydration before host visibility replay', async () => {
+  const pageSource = await readFile(pagePath, 'utf8')
+  assert.match(pageSource, /const documentVisible = useDocumentVisible\(\)/)
+  assert.match(pageSource, /if \(!visibilityState\) return documentVisible/)
+  assert.match(
+    pageSource,
+    /isChatPageForegroundForTranscript\(\s*hostVisibilityState,\s*documentVisible,?\s*\)/,
+  )
+})
+
+test('host bridge keeps historical reduction and agentRuns behind the legacy ready path', async () => {
+  const bridgeSource = await readFile(bridgePath, 'utf8')
+  assert.match(bridgeSource, /turnHydrationMode:\s*'unknown'\s*\|\s*'surface-owned'\s*\|\s*'legacy'/)
+  assert.match(bridgeSource, /if \(turnHydrationMode !== 'legacy'\) return/)
+  assert.match(bridgeSource, /const includeLegacyAgentRuns = turnHydrationMode === 'legacy'/)
+
+  const signatureIndex = bridgeSource.indexOf('computeChatSnapshotSignature(signaturePayload)')
+  const capIndex = bridgeSource.indexOf('capAgentRunsForSnapshot(rawAgentRuns)')
+  assert.ok(signatureIndex >= 0 && capIndex > signatureIndex, 'dedup identity is computed before fallback cloning')
+})
