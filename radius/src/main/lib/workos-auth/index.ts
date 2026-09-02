@@ -368,6 +368,19 @@ export async function signInToWorkOSAuth(
     if (callbackResult.retryExternalUrl && !runtime.openAuthWindow) {
       return { success: true, pendingExternalBrowser: true }
     }
+    if (callbackResult.pendingEmailVerification) {
+      authDebug('sign-in:complete', {
+        success: false,
+        elapsedMs: Date.now() - startedAt,
+        pendingEmailVerification: true,
+        windows: authWindowSnapshot(),
+      })
+      return {
+        success: false,
+        error: callbackResult.error,
+        pendingEmailVerification: callbackResult.pendingEmailVerification,
+      }
+    }
     authDebug('sign-in:complete', {
       success: false,
       elapsedMs: Date.now() - startedAt,

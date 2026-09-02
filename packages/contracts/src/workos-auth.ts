@@ -37,6 +37,7 @@ export type WorkOSAuthCredentialResponse =
 
 export type WorkOSAuthExchangeResponse =
   | WorkOSAuthSessionTokenResponse
+  | WorkOSAuthEmailVerificationRequiredResponse
   | WorkOSAuthOAuthEmailVerificationBypassedResponse
 
 export type WorkOSAuthExchangeRequest = {

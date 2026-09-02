@@ -1,4 +1,5 @@
 import type {
+  BrowserShellWorkOSAuthPendingEmailVerification,
   WorkOSAuthEmailVerificationRequiredResponse,
   WorkOSAuthOAuthEmailVerificationBypassedResponse,
   WorkOSAuthSessionTokenResponse,
@@ -16,6 +17,7 @@ export type WorkOSAuthCallbackResult =
       success: false
       error: string
       retryExternalUrl?: string
+      pendingEmailVerification?: BrowserShellWorkOSAuthPendingEmailVerification
     }
 
 export type AccessTokenPayload = {

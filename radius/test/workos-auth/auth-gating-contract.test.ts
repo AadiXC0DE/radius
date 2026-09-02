@@ -325,6 +325,13 @@ test('WorkOS password auth handles required email verification as a code step', 
   assert.match(nativeNuxSource, /@"type" : @"auth-verify-email"/)
   assert.match(nativeNuxSource, /@"type" : @"auth-verification-back"/)
   assert.match(nativeNuxSource, /handleAuthTabKeyEquivalent/)
+  // Return inside any auth field must submit the step's primary button rather
+  // than falling through to NSTextField end-editing (which only re-selects text).
+  assert.match(nativeNuxSource, /if \(\[phase isEqualToString:@"auth"\]\) \{[\s\S]*?return self\.authSubmitButton;/)
+  assert.match(nativeNuxSource, /if \(primary\) \{[\s\S]*?button\.keyEquivalent = @"\\r";/)
+  // Return in email/password advances to the next field; only the last field submits.
+  assert.match(nativeNuxSource, /if \(\[self advanceAuthFieldForReturnKey\]\) return YES;/)
+  assert.match(nativeNuxSource, /- \(BOOL\)advanceAuthFieldForReturnKey \{[\s\S]*?if \(index \+ 1 >= fields\.count\) return NO;[\s\S]*?\[self\.panel makeFirstResponder:nextField\];/)
   assert.match(nativeNuxSource, /authKeyboardNavigationFields/)
   assert.match(nativeNuxSource, /appendAuthKeyboardNavigationField:self\.authEmailField/)
   assert.match(nativeNuxSource, /appendAuthKeyboardNavigationField:self\.authPasswordField/)
@@ -342,6 +349,24 @@ test('WorkOS password auth handles required email verification as a code step', 
     nativeNuxAuthControlsSource,
     /field\.font = secure\s+\? RadiusNuxSecureTextFont\(17\.0\)\s+: RadiusNuxSansFont\(17\.0, NSFontWeightRegular\);/,
   )
+})
+
+test('WorkOS OAuth identity linking routes email verification into the code step', () => {
+  // WorkOS refuses to attach a new OAuth identity (e.g. GitHub after a Google
+  // signup) until the user proves inbox access. The backend must hand the
+  // pending token back instead of forcing a doomed OAuth restart, and both
+  // sign-in surfaces must reuse the existing verify-email code step.
+  assert.match(workOSExchangeRouteSource, /needsEmailVerification: true,\s+pendingAuthenticationToken,\s+email,\s+\} satisfies WorkOSAuthEmailVerificationRequiredResponse/)
+  assert.match(workOSExchangeRouteSource, /if \(repair\?\.changed\) \{/)
+  assert.doesNotMatch(workOSExchangeRouteSource, /Email verification is only supported for email\/password sign-in/)
+  assert.doesNotMatch(workOSAuthSource, /Email verification is only supported for email\/password sign-in/)
+  assert.match(workOSAuthSource, /class WorkOSAuthEmailVerificationRequiredError extends Error/)
+  assert.match(workOSAuthSource, /if \(auth\.needsEmailVerification\) \{[\s\S]*?throw new WorkOSAuthEmailVerificationRequiredError\(\{[\s\S]*?pendingAuthenticationToken: auth\.pendingAuthenticationToken,[\s\S]*?email: auth\.email,/)
+  assert.match(workOSAuthSource, /if \(error instanceof WorkOSAuthEmailVerificationRequiredError\) \{[\s\S]*?pendingEmailVerification: error\.pendingEmailVerification,/)
+  assert.match(workOSMainSource, /if \(callbackResult\.pendingEmailVerification\) \{[\s\S]*?success: false,[\s\S]*?pendingEmailVerification: callbackResult\.pendingEmailVerification,/)
+  assert.match(workOSContractsSource, /success: false\s+error: string[\s\S]*?pendingEmailVerification\?: BrowserShellWorkOSAuthPendingEmailVerification/)
+  assert.match(mainProcessSource, /if \(!result\.success && result\.pendingEmailVerification\) \{[\s\S]*?nativeNuxPendingEmailVerification = \{[\s\S]*?pendingAuthenticationToken: result\.pendingEmailVerification\.pendingAuthenticationToken,[\s\S]*?mode: action\.mode,[\s\S]*?authStep: 'verify-email'/)
+  assert.equal((authGateSource.match(/if \(result\.pendingEmailVerification\) \{\s+setEmailVerification\(\{/g) ?? []).length, 2)
 })
 
 test('WorkOS sign-out clears local state without opening an external logout error page', () => {
@@ -427,7 +452,7 @@ test('WorkOS OAuth opens Google, GitHub, and hosted sign-in in a compact Radius 
   assert.match(workOSAuthSource, /pendingEmailVerification/)
   assert.match(workOSAuthSource, /retryAuthentication/)
   assert.match(workOSAuthSource, /callback:oauth-email-verification-bypassed:retry/)
-  assert.match(workOSAuthSource, /Email verification is only supported for email\/password sign-in/)
+  assert.match(workOSAuthSource, /callback:email-verification-required/)
   assert.match(workOSAuthSource, /MAX_PROVIDER_MISMATCH_RETRIES/)
   assert.match(workOSAuthSource, /shouldRetryProviderAfterAuthenticationMethodMismatch/)
   assert.match(workOSAuthSource, /getLogoutUrl\(brokerSessionId, retryAuthorizationUrl\)/)
@@ -438,8 +463,7 @@ test('WorkOS OAuth opens Google, GitHub, and hosted sign-in in a compact Radius 
   assert.match(workOSExchangeRouteSource, /isTrustedOAuthAuthenticationMethod/)
   assert.match(workOSExchangeRouteSource, /markWorkOSUserEmailVerifiedByEmail/)
   assert.match(workOSExchangeRouteSource, /oauth-email-verification-bypassed/)
-  assert.match(workOSExchangeRouteSource, /Email verification is only supported for email\/password sign-in/)
-  assert.doesNotMatch(workOSExchangeRouteSource, /needsEmailVerification: true/)
+  assert.match(workOSExchangeRouteSource, /needsEmailVerification: true/)
   assert.doesNotMatch(workOSMainSource, /native-auth-session/)
 })
 

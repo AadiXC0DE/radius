@@ -3082,6 +3082,29 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
       return
     }
 
+    if (!result.success && result.pendingEmailVerification) {
+      nativeNuxAnalytics.interaction('auth_verification_required', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
+      const verificationEmail = result.pendingEmailVerification.email || action.email?.trim() || ''
+      nativeNuxPendingEmailVerification = {
+        pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+        email: verificationEmail,
+        mode: action.mode,
+      }
+      bridge.updateNuxWindow({
+        phase: 'auth',
+        authMode: action.mode,
+        authStep: 'verify-email',
+        email: verificationEmail,
+        busy: false,
+        error: '',
+      })
+      return
+    }
+
     if (result.success) {
       nativeNuxAnalytics.interaction('auth_pending_external', {
         auth_mode: action.mode,

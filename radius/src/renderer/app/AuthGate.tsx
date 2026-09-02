@@ -412,7 +412,18 @@ export function AuthForm({
         pendingExternalBrowser: result.success ? result.pendingExternalBrowser === true : false,
         error: result.success ? undefined : result.error,
       })
-      if (!result.success) setError(result.error)
+      if (!result.success) {
+        if (result.pendingEmailVerification) {
+          setEmailVerification({
+            pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+            email: result.pendingEmailVerification.email || email.trim(),
+            mode,
+          })
+          setVerificationCode('')
+          return
+        }
+        setError(result.error)
+      }
     } catch (caught) {
       startupDebug('auth-gate:oauth:rejected', {
         debugRequestId,
@@ -431,7 +442,7 @@ export function AuthForm({
       })
       setPending(null)
     }
-  }, [email])
+  }, [email, mode])
 
   const startGitHubAuth = React.useCallback(async () => {
     const debugRequestId = `oauth-github-${crypto.randomUUID()}`
@@ -458,7 +469,18 @@ export function AuthForm({
         pendingExternalBrowser: result.success ? result.pendingExternalBrowser === true : false,
         error: result.success ? undefined : result.error,
       })
-      if (!result.success) setError(result.error)
+      if (!result.success) {
+        if (result.pendingEmailVerification) {
+          setEmailVerification({
+            pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+            email: result.pendingEmailVerification.email || email.trim(),
+            mode,
+          })
+          setVerificationCode('')
+          return
+        }
+        setError(result.error)
+      }
     } catch (caught) {
       startupDebug('auth-gate:oauth:rejected', {
         debugRequestId,
@@ -477,7 +499,7 @@ export function AuthForm({
       })
       setPending(null)
     }
-  }, [email])
+  }, [email, mode])
 
   return (
     <form
