@@ -6,6 +6,7 @@ import {
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
 import {
+  ensureFaviconDataUri,
   getCachedFaviconDataUri,
   getFaviconCacheSnapshot,
   subscribeFaviconCache,
@@ -26,7 +27,10 @@ export function browserHostTabFromBrowserTab(tab: BrowserTab): BrowserShellHostB
     rendererWebContentsId: tab.rendererWebContentsId,
     title: getBrowserTabChromeTitle(tab),
     url: tab.url,
-    favicon: rawFavicon ? getCachedFaviconDataUri(rawFavicon) ?? rawFavicon : undefined,
+    // Chat pages run in their own renderer and cannot resolve a remote favicon
+    // through this tab's WebContents source. Publish only the same render-ready
+    // data URI that the tab chrome consumes.
+    favicon: getCachedFaviconDataUri(rawFavicon),
     active: tab.active,
   }
 }
@@ -63,6 +67,11 @@ export function useActiveTabHostSync(
     () => getBrowserShellWindowTitle(activeTab),
     [activeTab],
   )
+  React.useEffect(() => {
+    for (const tab of tabs) {
+      void ensureFaviconDataUri(tab.favicons[0])
+    }
+  }, [tabs])
   const hostTabs = React.useMemo(
     () => {
       // Re-read cached favicon data whenever asynchronous Chromium favicon

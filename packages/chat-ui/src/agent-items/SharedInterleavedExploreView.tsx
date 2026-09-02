@@ -31,6 +31,7 @@ import {
   getBrowserHarnessTranscriptTitle,
   isBrowserHarnessToolName,
   stringifyBrowserHarnessJson,
+  type BrowserToolTargetInfo,
 } from '@inspector/chat-core/agent/browser-harness'
 
 import { getSearchDetailLabel } from './exploreEventModel'
@@ -364,6 +365,40 @@ function classifyTool(item: ToolItem): WorkDetail {
 
 function isBrowserHarnessDetail(detail: WorkDetail): boolean {
   return Boolean(detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase()))
+}
+
+function browserTargetIdentity(target: BrowserToolTargetInfo): string | undefined {
+  const tabId = target.tabId?.trim()
+  if (tabId) return `tab:${tabId}`
+  if (target.browserTabId != null) return `browser-tab:${target.browserTabId}`
+  if (target.targetId) return `target:${target.targetId}`
+  if (target.webContentsId != null) return `web-contents:${target.webContentsId}`
+  if (target.id != null) return `id:${target.id}`
+  if (target.url) return `url:${target.url}`
+  return undefined
+}
+
+function uniqueBrowserActivityTarget(model: WorkModel): BrowserToolTargetInfo | undefined {
+  const targets = model.details.flatMap((detail) => {
+    if (!isBrowserHarnessDetail(detail) || !detail.tool) return []
+    const target = getBrowserHarnessTargetFromPayload(detail.tool.toolName, detail.tool.payload)
+    return target ? [target] : []
+  })
+  if (targets.length === 0) return undefined
+  if (targets.length === 1) return targets[0]
+
+  const targetsByIdentity = new Map<string, BrowserToolTargetInfo>()
+  for (const target of targets) {
+    const identity = browserTargetIdentity(target)
+    if (!identity) return undefined
+    targetsByIdentity.set(identity, {
+      ...targetsByIdentity.get(identity),
+      ...target,
+    })
+  }
+
+  if (targetsByIdentity.size !== 1) return undefined
+  return targetsByIdentity.values().next().value
 }
 
 function buildWorkModel(items: InterleavedItem[]): WorkModel {
@@ -1297,8 +1332,8 @@ export function SharedInterleavedExploreView({
   const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
   const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
   const isBrowserActivity = Boolean(latestDetail && isBrowserHarnessDetail(latestDetail))
-  const browserActivityTarget = isBrowserActivity && latestDetail?.tool
-    ? getBrowserHarnessTargetFromPayload(latestDetail.tool.toolName, latestDetail.tool.payload)
+  const browserActivityTarget = isBrowserActivity
+    ? uniqueBrowserActivityTarget(workModel)
     : undefined
   const hasDetailRows = workModel.details.length > 0
   const directCommandShellDetail = getDirectCommandShellDetail(workModel)

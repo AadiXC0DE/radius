@@ -12,7 +12,27 @@ const tabs = [
   { tabId: 12, browserTabId: 42, rendererWebContentsId: 112, url: 'https://x.com/home', favicon: 'https://abs.twimg.com/favicons/twitter.3.ico' },
   { tabId: 20, browserTabId: 50, rendererWebContentsId: 120, url: 'https://example.com/', favicon: 'data:image/png;base64,example' },
 ]
+const eventXDataUri = 'data:image/png;base64,event-x-favicon'
 const repoRoot = join(import.meta.dirname, '../../..')
+
+test('browser activity favicon keeps the renderable event snapshot until the exact live tab has a render-ready favicon', () => {
+  assert.equal(faviconSourceForBrowserActivityTarget({
+    tabId: '12',
+    browserTabId: '42',
+    url: 'https://x.com/home',
+    favicon: eventXDataUri,
+  }, tabs), eventXDataUri)
+})
+
+test('browser activity favicon does not cross-match other identity namespaces when renderer tab identity is present', () => {
+  assert.equal(faviconSourceForBrowserActivityTarget({
+    tabId: '999',
+    browserTabId: '42',
+    webContentsId: 112,
+    url: 'https://x.com/home',
+    favicon: eventXDataUri,
+  }, tabs), eventXDataUri)
+})
 
 test('browser activity favicon resolves from live tab identity before URL fallbacks', () => {
   assert.equal(faviconForBrowserActivityTarget({
@@ -124,7 +144,9 @@ test('shell and standalone chat surfaces provide live tab favicon candidates', (
   assert.match(shellSurface, /browserTabs=\{controller\.toolHost\.browserTabs\}/)
   assert.match(shellSurface, /browserTabs: host\.browserTabs/)
   assert.match(standaloneSurface, /browserTabs: context\?\.openBrowserTabs/)
-  assert.match(hostSync, /getCachedFaviconDataUri\(rawFavicon\) \?\? rawFavicon/)
+  assert.match(hostSync, /favicon:\s*getCachedFaviconDataUri\(rawFavicon\)/)
+  assert.doesNotMatch(hostSync, /getCachedFaviconDataUri\(rawFavicon\) \?\? rawFavicon/)
+  assert.match(hostSync, /ensureFaviconDataUri\(tab\.favicons\[0\]\)/)
   assert.match(hostSync, /React\.useSyncExternalStore\([\s\S]*?subscribeFaviconCache/)
   assert.match(
     tabsContext,

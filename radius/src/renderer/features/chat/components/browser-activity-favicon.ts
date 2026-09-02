@@ -47,10 +47,22 @@ function isRadiusInternalFavicon(rawFavicon: string | undefined): boolean {
   }
 }
 
+function isRenderReadyFavicon(rawFavicon: string | undefined): boolean {
+  return rawFavicon?.startsWith('data:') === true
+}
+
 export function faviconForBrowserActivityTarget(
   target: BrowserToolTargetInfo,
   tabs: readonly BrowserActivityFaviconTab[],
 ): string | undefined {
+  const rendererTabId = target.tabId == null ? '' : String(target.tabId)
+  if (rendererTabId) {
+    return tabs.find((tab) => String(tab.tabId) === rendererTabId)?.favicon
+  }
+
+  // Compatibility for historical events that predate renderer tab identity.
+  // Current events must resolve through target.tabId and never cross-match
+  // another identity namespace or URL.
   const nativeBrowserTabId = target.browserTabId == null ? '' : String(target.browserTabId)
   const targetWebContentsIds = new Set(
     [target.id, target.webContentsId]
@@ -100,7 +112,10 @@ export function faviconSourceForBrowserActivityTarget(
   const eventFavicon = isExternalWebUrl(target.url) && isRadiusInternalFavicon(target.favicon)
     ? undefined
     : target.favicon
-  return faviconForBrowserActivityTarget(target, tabs)
+  const liveFavicon = faviconForBrowserActivityTarget(target, tabs)
+  return (isRenderReadyFavicon(liveFavicon) ? liveFavicon : undefined)
+    ?? (isRenderReadyFavicon(eventFavicon) ? eventFavicon : undefined)
+    ?? liveFavicon
     ?? eventFavicon
     ?? target.url
 }

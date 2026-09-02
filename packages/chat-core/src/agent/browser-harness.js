@@ -244,7 +244,16 @@ export function getBrowserHarnessToolInfo(toolName, args, result) {
     };
 }
 export function getBrowserHarnessTarget(toolName, args, result) {
-    return targetFromResult(result) ?? targetFromArgs(toolName, args);
+    const argsTarget = targetFromArgs(toolName, args);
+    const resultTarget = targetFromResult(result);
+    if (!argsTarget)
+        return resultTarget;
+    if (!resultTarget)
+        return argsTarget;
+    return targetFromRecords([
+        argsTarget,
+        resultTarget,
+    ]);
 }
 export function getBrowserHarnessTargetFromPayload(toolName, payload) {
     const record = pickRecord(payload);

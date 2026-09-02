@@ -288,7 +288,14 @@ export function getBrowserHarnessTarget(
   args?: Record<string, unknown>,
   result?: unknown,
 ): BrowserToolTargetInfo | undefined {
-  return targetFromResult(result) ?? targetFromArgs(toolName, args)
+  const argsTarget = targetFromArgs(toolName, args)
+  const resultTarget = targetFromResult(result)
+  if (!argsTarget) return resultTarget
+  if (!resultTarget) return argsTarget
+  return targetFromRecords([
+    argsTarget as Record<string, unknown>,
+    resultTarget as Record<string, unknown>,
+  ])
 }
 
 export function getBrowserHarnessTargetFromPayload(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { getBrowserHarnessToolInfo } from '../agent/browser-harness'
+import { getBrowserHarnessTarget, getBrowserHarnessToolInfo } from '../agent/browser-harness'
 
 describe('browser harness tool metadata', () => {
   it('omits absent browser tab ids while preserving explicit nulls', () => {
@@ -86,6 +86,39 @@ describe('browser harness tool metadata', () => {
       favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
       host: 'x.com',
       label: 'x.com',
+    })
+  })
+
+  it('retains the stable renderer tab id when browser_run completion details omit it', () => {
+    const target = getBrowserHarnessTarget('browser_run', {
+      browserTarget: {
+        tabId: '4',
+        browserTabId: '6',
+        webContentsId: 6,
+        url: 'https://x.com/',
+        favicon: 'data:image/png;base64,x-event',
+      },
+    }, {
+      success: {
+        details: {
+          tab: {
+            id: 6,
+            browserTabId: '6',
+            webContentsId: 6,
+            url: 'https://x.com/',
+            title: 'X. It’s what’s happening / X',
+            favicon: 'data:image/png;base64,x-event',
+          },
+        },
+      },
+    })
+
+    expect(target).toMatchObject({
+      tabId: '4',
+      id: 6,
+      browserTabId: '6',
+      webContentsId: 6,
+      favicon: 'data:image/png;base64,x-event',
     })
   })
 
