@@ -3963,8 +3963,11 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     0,
     virtualViewport.scrollTop - virtualHistorySentinelHeight,
   )
-  const virtualRangeScrollTop = virtualViewport.height <= 0 && scrollToBottomOnMount
-    ? Math.max(0, virtualTotalHeight - 1)
+  const shouldRenderVirtualTail = scrollToBottomOnMount
+    && shouldAutoScrollRef.current
+    && pinnedScrollTopRef.current === null
+  const virtualRangeScrollTop = shouldRenderVirtualTail
+    ? Math.max(0, virtualTotalHeight - Math.max(1, virtualViewport.height))
     : virtualRelativeScrollTop
   const virtualVisibleRange = virtualizeTurnGroupsEnabled
     ? findChatVirtualVisibleRange(
@@ -4101,7 +4104,17 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     const container = scrollContainerRef.current
     if (!container) return
     const previous = previousVirtualLayoutRef.current
-    if (previous && !shouldAutoScrollRef.current && !isAutoScrollingRef.current) {
+    if (shouldRenderVirtualTail) {
+      isAutoScrollingRef.current = true
+      scrollTranscriptToBottom(container)
+      prevScrollTopRef.current = container.scrollTop
+      lastProgrammaticScrollTopRef.current = container.scrollTop
+      transcriptScrollAnchorRef.current = { kind: 'bottom' }
+      syncVirtualViewport(container)
+      requestAnimationFrame(() => {
+        isAutoScrollingRef.current = false
+      })
+    } else if (previous && !shouldAutoScrollRef.current && !isAutoScrollingRef.current) {
       // Read the live position at commit time instead of relying only on the
       // passive scroll listener. A history page can resolve in the same frame
       // as an in-progress wheel gesture, before that listener has copied the
@@ -4134,6 +4147,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     }
   }, [
     syncVirtualViewport,
+    shouldRenderVirtualTail,
     virtualHistorySentinelHeight,
     virtualizeTurnGroupsEnabled,
     virtualRowKeys,
@@ -4429,13 +4443,17 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       scrollInitializedRef.current = false
     }
 
-    if (scrollInitializedRef.current) return
-    scrollInitializedRef.current = true
+    if (!scrollInitializedRef.current) {
+      scrollInitializedRef.current = true
+      scrollTranscriptToBottom(container)
+      shouldAutoScrollRef.current = true
+      transcriptScrollAnchorRef.current = { kind: 'bottom' }
+    }
 
-    scrollTranscriptToBottom(container)
-    shouldAutoScrollRef.current = true
-    transcriptScrollAnchorRef.current = { kind: 'bottom' }
-
+    // Install this on every effect setup. React StrictMode intentionally
+    // tears down and replays layout effects while preserving refs, so gating
+    // observer installation behind `scrollInitializedRef` leaves the replayed
+    // tree without an observer just as surface-owned history begins to arrive.
     const observer = new MutationObserver((mutations) => {
       if (!shouldAutoScrollRef.current) return
       if (pinnedScrollTopRef.current !== null) return
