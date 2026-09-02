@@ -195,7 +195,7 @@ describe('assistant markdown shell blocks', () => {
     expect(frame?.querySelector('button[aria-label="Zoom in"]')).not.toBeNull()
     expect(frame?.querySelector('button[aria-label="Reset diagram view"]')).not.toBeNull()
     expect(frame?.querySelector('button[aria-label="Download diagram"]')).not.toBeNull()
-    expect(frame?.querySelector('button[aria-label="View fullscreen"]')).not.toBeNull()
+    expect(frame?.querySelector('button[aria-label="View fullscreen"]')).toBeNull()
     const zoomActions = frame?.querySelector('[data-chat-mermaid-zoom-actions]')
     const fileActions = frame?.querySelector('[data-chat-mermaid-file-actions]')
     expect(zoomActions?.className).toContain('left-2')
@@ -217,7 +217,6 @@ describe('assistant markdown shell blocks', () => {
     expect([...fileActions?.querySelectorAll('button') ?? []].map((button) => button.getAttribute('aria-label'))).toEqual([
       'Copy code',
       'Download diagram',
-      'View fullscreen',
     ])
     expect(frame?.querySelector('[data-streamdown="mermaid-block"]')).toBeNull()
     expect(frame?.querySelector('[data-chat-mermaid-transform]')?.className).not.toContain('transition-transform')
@@ -270,15 +269,6 @@ describe('assistant markdown shell blocks', () => {
       frame?.querySelector<HTMLButtonElement>('button[aria-label="Reset diagram view"]')?.click()
     })
 
-    await act(async () => {
-      frame?.querySelector<HTMLButtonElement>('button[aria-label="View fullscreen"]')?.click()
-    })
-    expect(document.body.querySelector('[data-chat-mermaid-fullscreen]')).not.toBeNull()
-    expect(document.body.querySelector('button[aria-label="Exit fullscreen"]')).not.toBeNull()
-
-    await act(async () => {
-      document.body.querySelector<HTMLButtonElement>('button[aria-label="Exit fullscreen"]')?.click()
-    })
     expect(document.body.querySelector('[data-chat-mermaid-fullscreen]')).toBeNull()
 
     await act(async () => root.unmount())

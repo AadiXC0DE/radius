@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { mermaid, type MermaidConfig } from '@streamdown/mermaid'
-import { Download, Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
-import { createPortal } from 'react-dom'
+import { Download, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useIsCodeFenceIncomplete } from 'streamdown'
 
 import { CodeBlock } from './CodeBlock'
@@ -195,15 +194,11 @@ function MermaidZoomControls({
 
 function MermaidHeaderActions({
   code,
-  fullscreen,
   onDownload,
-  onFullscreen,
   svg,
 }: {
   code: string
-  fullscreen: boolean
   onDownload: () => void
-  onFullscreen: () => void
   svg: string
 }) {
   const iconClassName = 'size-3.5'
@@ -226,26 +221,12 @@ function MermaidHeaderActions({
       >
         <Download className={iconClassName} strokeWidth={1.8} />
       </MarkdownBlockActionButton>
-      <MarkdownBlockActionButton
-        ariaLabel={fullscreen ? 'Exit fullscreen' : 'View fullscreen'}
-        disabled={!hasDiagram}
-        onClick={(event) => {
-          event.stopPropagation()
-          onFullscreen()
-        }}
-        showOnBlockHover={false}
-      >
-        {fullscreen
-          ? <Minimize2 className={iconClassName} strokeWidth={1.8} />
-          : <Maximize2 className={iconClassName} strokeWidth={1.8} />}
-      </MarkdownBlockActionButton>
     </div>
   )
 }
 
 function MermaidCanvas({
   controls,
-  fullscreen = false,
   minimumHeight,
   onViewChange,
   position,
@@ -253,7 +234,6 @@ function MermaidCanvas({
   zoom,
 }: {
   controls: React.ReactNode
-  fullscreen?: boolean
   minimumHeight: string
   onViewChange: (view: DiagramView) => void
   position: DiagramPosition
@@ -381,10 +361,10 @@ function MermaidCanvas({
 
   return (
     <div
-      className={`chat-mermaid-diagram relative flex w-full select-none items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-950 ${fullscreen ? 'min-h-0 flex-1' : 'min-h-25 py-3'}`}
+      className="chat-mermaid-diagram relative flex min-h-25 w-full select-none items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-white py-3 dark:border-neutral-700 dark:bg-neutral-950"
       data-chat-mermaid-canvas=""
       ref={canvasRef}
-      style={fullscreen ? undefined : { minHeight: minimumHeight }}
+      style={{ minHeight: minimumHeight }}
     >
       {controls}
       <div
@@ -464,7 +444,6 @@ export function MermaidBlock({ code }: { code: string }) {
   const reactId = React.useId()
   const [svg, setSvg] = React.useState('')
   const [error, setError] = React.useState<string | null>(null)
-  const [fullscreen, setFullscreen] = React.useState(false)
   const [zoom, setZoom] = React.useState(1)
   const [position, setPosition] = React.useState<DiagramPosition>({ x: 0, y: 0 })
   const stageHeight = React.useMemo(() => mermaidStageHeight(code), [code])
@@ -478,15 +457,6 @@ export function MermaidBlock({ code }: { code: string }) {
     setPosition(view.position)
     setZoom(view.zoom)
   }, [])
-
-  React.useEffect(() => {
-    if (!fullscreen) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setFullscreen(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [fullscreen])
 
   React.useEffect(() => {
     if (isCodeFenceIncomplete) return
@@ -531,9 +501,7 @@ export function MermaidBlock({ code }: { code: string }) {
   const headerActions = (
     <MermaidHeaderActions
       code={code}
-      fullscreen={fullscreen}
       onDownload={() => downloadMermaidSvg(svg)}
-      onFullscreen={() => setFullscreen((current) => !current)}
       svg={svg}
     />
   )
@@ -581,7 +549,7 @@ export function MermaidBlock({ code }: { code: string }) {
             }}
           />
         </div>
-      ) : svg && !fullscreen ? (
+      ) : svg ? (
         <MermaidCanvas
           controls={zoomControls}
           minimumHeight={stageHeight}
@@ -596,32 +564,9 @@ export function MermaidBlock({ code }: { code: string }) {
           data-chat-mermaid-loading=""
           style={{ height: stageHeight }}
         >
-          {fullscreen ? 'Diagram open in fullscreen' : 'Rendering diagram…'}
+          Rendering diagram…
         </div>
       )}
-      {fullscreen && typeof document !== 'undefined'
-        ? createPortal(
-          <div
-            className="group/markdown-block fixed inset-0 z-[100] flex flex-col bg-white p-4 text-neutral-600 dark:bg-neutral-950 dark:text-neutral-300"
-            data-chat-mermaid-fullscreen=""
-          >
-            <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
-              <span>mermaid</span>
-              {headerActions}
-            </div>
-            <MermaidCanvas
-              controls={zoomControls}
-              fullscreen
-              minimumHeight={stageHeight}
-              onViewChange={updateView}
-              position={position}
-              svg={svg}
-              zoom={zoom}
-            />
-          </div>,
-          document.body,
-        )
-        : null}
     </MermaidFrame>
   )
 }
