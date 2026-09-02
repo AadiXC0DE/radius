@@ -7,6 +7,10 @@ const FILE_VIEWER_PANEL_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/file-viewer/components/file-viewer-panel.tsx'),
   'utf8',
 )
+const FILE_TREE_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-tree.tsx'),
+  'utf8',
+)
 const MAIN_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 const FILE_PREVIEW_STREAM_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/files/file-preview-stream.ts'),
@@ -42,6 +46,12 @@ test('file viewer opens and scrolls the file tree for workspace file links', () 
   assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoView=\{selectedFileTreeScrollRequestKey !== null\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoViewRequestKey=\{selectedFileTreeScrollRequestKey\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /selectedFileKey=\{selectedFileKey\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /commitFileViewerNavigation\(\{/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /setPayload: setActivePayload/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /data-file-viewer-navigation-warning=""/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /history\.pushState\(null, '', buildRadiusCoreFileViewerPageUrl/)
+  assert.match(FILE_TREE_SOURCE, /data-project-git-diff-file-tree-row=""/)
+  assert.match(FILE_TREE_SOURCE, /onClick=\{\(\) => onSelectFile\(node\.fileKey\)\}/)
 })
 
 test('file viewer header renders a breadcrumb path without size or file count detail', () => {
