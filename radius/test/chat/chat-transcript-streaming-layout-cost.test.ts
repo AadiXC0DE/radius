@@ -355,3 +355,112 @@ test('a streaming commit re-renders only the live turn group, not every mounted 
     container.remove()
   }
 })
+
+test('an asynchronously hydrated virtual transcript initializes at the bottom under StrictMode', async () => {
+  const { ChatScrollableTranscript } = await import('../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx')
+  const container = dom.window.document.createElement('div')
+  dom.window.document.body.appendChild(container)
+  const root = createRoot(container)
+  const scrollTopByElement = new WeakMap<HTMLElement, number>()
+  const elementPrototype = dom.window.HTMLElement.prototype
+  const originalClientHeight = Object.getOwnPropertyDescriptor(elementPrototype, 'clientHeight')
+  const originalClientWidth = Object.getOwnPropertyDescriptor(elementPrototype, 'clientWidth')
+  const originalScrollHeight = Object.getOwnPropertyDescriptor(elementPrototype, 'scrollHeight')
+  const originalScrollTop = Object.getOwnPropertyDescriptor(elementPrototype, 'scrollTop')
+  const isTranscript = (element: HTMLElement) => (
+    element.dataset.streamingStylePart === 'chat-scroll-container'
+  )
+  const transcriptScrollHeight = (element: HTMLElement) => {
+    const content = element.firstElementChild
+    if (!(content instanceof dom.window.HTMLElement)) return 0
+    return Array.from(content.children).reduce((height, child) => {
+      if (!(child instanceof dom.window.HTMLElement)) return height
+      return height + (Number.parseFloat(child.style.height) || 0)
+    }, 0)
+  }
+
+  Object.defineProperty(elementPrototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isTranscript(this) ? 600 : (originalClientHeight?.get?.call(this) ?? 0)
+    },
+  })
+  Object.defineProperty(elementPrototype, 'clientWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isTranscript(this) ? 800 : (originalClientWidth?.get?.call(this) ?? 0)
+    },
+  })
+  Object.defineProperty(elementPrototype, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isTranscript(this) ? transcriptScrollHeight(this) : (originalScrollHeight?.get?.call(this) ?? 0)
+    },
+  })
+  Object.defineProperty(elementPrototype, 'scrollTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return scrollTopByElement.get(this) ?? 0
+    },
+    set(this: HTMLElement, value: number) {
+      const maximum = isTranscript(this) ? Math.max(0, transcriptScrollHeight(this) - 600) : Math.max(0, value)
+      scrollTopByElement.set(this, Math.min(Math.max(0, Number(value) || 0), maximum))
+    },
+  })
+
+  const render = async (entries: ReturnType<typeof userEntry>[], runs: AgentRunEntry[]) => {
+    await act(async () => {
+      root.render(React.createElement(React.StrictMode, null,
+        React.createElement(ChatScrollableTranscript, {
+          userMessageEntries: entries,
+          agentRunEntries: runs,
+          renderUserMessage: (entry: { text: string }) => React.createElement('div', null, entry.text),
+          renderAgentItem: (item: AgentEventItem) => (
+            item.kind === 'assistant' ? React.createElement('p', null, item.text) : null
+          ),
+          visualStyle: 'inline-start',
+          suppressEmptyState: true,
+          scrollToBottomOnMount: true,
+          virtualizeTurnGroups: {},
+        }),
+      ))
+    })
+    await act(async () => {})
+  }
+
+  try {
+    // The real internal page mounts before its surface-owned history arrives.
+    // StrictMode also tears down and replays the first layout effect in dev.
+    await render([], [])
+    const entries = Array.from({ length: 24 }, (_, turnIndex) => userEntry(turnIndex))
+    const runs = Array.from({ length: 24 }, (_, turnIndex) => historicalRun(turnIndex))
+    await render(entries, runs)
+
+    const transcript = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+    assert.ok(transcript, 'the scroll container mounted')
+    assert.ok(transcript.scrollHeight > transcript.clientHeight, 'the hydrated transcript overflows')
+    assert.equal(
+      transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight,
+      0,
+      'surface-owned hydration should preserve initial bottom-follow instead of leaving the viewport at the first rows',
+    )
+    assert.ok(
+      container.querySelector('[data-chat-virtual-row-key="user-23"]'),
+      'the virtualizer should mount the tail while initial bottom-follow is active',
+    )
+  } finally {
+    await act(async () => {
+      root.unmount()
+    })
+    container.remove()
+    for (const [key, descriptor] of [
+      ['clientHeight', originalClientHeight],
+      ['clientWidth', originalClientWidth],
+      ['scrollHeight', originalScrollHeight],
+      ['scrollTop', originalScrollTop],
+    ] as const) {
+      if (descriptor) Object.defineProperty(elementPrototype, key, descriptor)
+      else Reflect.deleteProperty(elementPrototype, key)
+    }
+  }
+})
