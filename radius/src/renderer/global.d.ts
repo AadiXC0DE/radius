@@ -2102,10 +2102,6 @@ declare global {
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>
-      updateChooserDialog: (
-        promptId: string,
-        request: BrowserShellChooserDialogRequest,
-      ) => Promise<boolean>
       hideChooserDialog: (promptId: string) => Promise<boolean>
       showFileDialog: (
         request: BrowserShellFileDialogRequest,
