@@ -754,6 +754,7 @@ import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
+import { ensureMacOSDockPin } from '@main/lib/macos-dock-pin'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
@@ -5952,6 +5953,19 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
   }
 }
 
+function scheduleMacOSDockPin(): void {
+  void ensureMacOSDockPin({
+    isPackaged: app.isPackaged,
+    executablePath: app.getPath('exe'),
+  }).then((result) => {
+    startupDebug('main:macos-dock-pin', result)
+  }).catch((error) => {
+    startupDebug('main:macos-dock-pin-failed', {
+      error: error instanceof Error ? error.message : String(error),
+    })
+  })
+}
+
 // Agent-harness seed hook: when INSPECTOR_HARNESS_IMPORT_CHROME_PROFILE points at
 // a Chrome profile dir, import its cookies into the default profile (the one the
 // harness agent operates in), record a sentinel, and exit — so the harness can
@@ -6026,6 +6040,7 @@ app.whenReady().then(async () => {
     revision: initialAppearance.revision,
   })
   setDevelopmentDockIcon()
+  scheduleMacOSDockPin()
   scheduleStartupRadiusCommandRepair()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
