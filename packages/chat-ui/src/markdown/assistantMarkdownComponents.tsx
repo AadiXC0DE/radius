@@ -1,13 +1,20 @@
 import * as React from 'react'
 import type { Components } from 'react-markdown'
-import { Check, Copy } from 'lucide-react'
 
 import { CodeBlock } from './CodeBlock'
-import { FileTreeView, isFileTreeContent } from '../agent-items/FileTreeView'
+import {
+  MARKDOWN_BLOCK_FRAME_CLASS,
+  MarkdownBlockCopyButton,
+} from './MarkdownBlockChrome'
+import { FileTreeView } from '../agent-items/FileTreeView'
 import { getSetiIconData } from '../agent-items/setiFileIcon'
-import { copyTextToClipboard } from '../helpers/copyTextToClipboard'
 import { parseCodeReferenceLanguage } from '../helpers/markdownHelpers'
 import { capOutputForDisplay } from '../tools/output-cap'
+
+const MermaidBlock = React.lazy(async () => {
+  const module = await import('./MermaidBlock')
+  return { default: module.MermaidBlock }
+})
 
 // Large fenced code blocks in assistant messages (whole-file dumps, generated
 // configs) mount their full text into the transcript DOM and are a primary
@@ -30,8 +37,7 @@ function formatCodeBytes(bytes: number): string {
 }
 
 const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console'])
-const BLOCK_COPY_BUTTON_CLASS =
-  'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100'
+const FILE_TREE_LANGUAGES = new Set(['tree', 'directory', 'structure'])
 
 function positiveImageDimension(value: unknown): number | null {
   const numeric = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
@@ -45,6 +51,17 @@ export interface AssistantMarkdownFileLink {
 
 export function isShellCodeLanguage(language?: string): boolean {
   return SHELL_CODE_LANGUAGES.has((language ?? '').trim().toLowerCase())
+}
+
+export type AssistantFenceKind = 'code' | 'file-tree' | 'mermaid' | 'plain' | 'shell'
+
+export function classifyAssistantFence(language?: string): AssistantFenceKind {
+  const normalizedLanguage = (language ?? '').trim().toLowerCase()
+  if (!normalizedLanguage) return 'plain'
+  if (normalizedLanguage === 'mermaid') return 'mermaid'
+  if (FILE_TREE_LANGUAGES.has(normalizedLanguage)) return 'file-tree'
+  if (isShellCodeLanguage(normalizedLanguage)) return 'shell'
+  return 'code'
 }
 
 export function formatShellCommandSnippet(code: string): string {
@@ -93,29 +110,6 @@ function languageFromPath(path?: string): string | undefined {
   return undefined
 }
 
-function useBlockCopy(text: string) {
-  const [copied, setCopied] = React.useState(false)
-  const copyTimeoutRef = React.useRef<number | null>(null)
-
-  const copy = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation()
-
-    void copyTextToClipboard(text).then((didCopy) => {
-      if (!didCopy) return
-      setCopied(true)
-      if (copyTimeoutRef.current) {
-        clearTimeout(copyTimeoutRef.current)
-      }
-      copyTimeoutRef.current = window.setTimeout(() => {
-        setCopied(false)
-        copyTimeoutRef.current = null
-      }, 1200)
-    }).catch(() => {})
-  }, [copyTimeoutRef, text])
-
-  return { copied, copy }
-}
-
 function SharedCodeBlock({
   code,
   language,
@@ -127,7 +121,6 @@ function SharedCodeBlock({
   displayName?: string
   badge?: string
 }) {
-  const codeCopy = useBlockCopy(code)
   const [expanded, setExpanded] = React.useState(false)
 
   // Cap the mounted text for large code blocks; Copy still copies full `code`.
@@ -138,7 +131,7 @@ function SharedCodeBlock({
   const displayCode = expanded ? code : capped.text
 
   return (
-    <div className="group/code relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+    <div className={MARKDOWN_BLOCK_FRAME_CLASS}>
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">{displayName || language || 'Code'}</span>
@@ -161,14 +154,7 @@ function SharedCodeBlock({
               {expanded ? 'Show less' : `Show full code (${formatCodeBytes(capped.originalLength)})`}
             </button>
           ) : null}
-          <button
-            type="button"
-            aria-label="Copy code"
-            className={`${BLOCK_COPY_BUTTON_CLASS} group-hover/code:opacity-100`}
-            onClick={codeCopy.copy}
-          >
-            {codeCopy.copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
-          </button>
+          <MarkdownBlockCopyButton text={code} />
         </div>
       </div>
       <div className="overflow-x-auto">
@@ -196,20 +182,12 @@ function SharedCodeBlock({
 function ShellMarkdownBlock({ code }: { code: string }) {
   const shellText = React.useMemo(() => formatShellCommandSnippet(code), [code])
   const copyText = React.useMemo(() => formatShellCommandCopyText(code), [code])
-  const shellCopy = useBlockCopy(copyText)
 
   return (
-    <div className="group/shell relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+    <div className={MARKDOWN_BLOCK_FRAME_CLASS}>
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
         <span>Shell</span>
-        <button
-          type="button"
-          aria-label="Copy shell commands"
-          className={`${BLOCK_COPY_BUTTON_CLASS} group-hover/shell:opacity-100`}
-          onClick={shellCopy.copy}
-        >
-          {shellCopy.copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
-        </button>
+        <MarkdownBlockCopyButton text={copyText} ariaLabel="Copy shell commands" />
       </div>
       <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
     </div>
@@ -304,6 +282,7 @@ export function createAssistantMarkdownComponents(options?: {
       const languageValue = className ? className.replace(/^language-/, '') : ''
       const codeContent: string = String(child?.props?.children ?? '')
       const meta = languageValue ? parseCodeReferenceLanguage(languageValue) : null
+      const fenceKind = classifyAssistantFence(languageValue)
 
       if (meta) {
         const lang = languageFromPath(meta.filepath) ?? 'text'
@@ -317,17 +296,28 @@ export function createAssistantMarkdownComponents(options?: {
         )
       }
 
-      const treeLike = !languageValue || ['', 'text', 'plaintext', 'tree', 'directory', 'structure'].includes(languageValue.toLowerCase())
-      if (treeLike && codeContent && isFileTreeContent(codeContent)) {
+      if (fenceKind === 'mermaid' && codeContent) {
+        return (
+          <React.Suspense fallback={<SharedCodeBlock code={codeContent} language="mermaid" displayName="mermaid" />}>
+            <MermaidBlock code={codeContent} />
+          </React.Suspense>
+        )
+      }
+
+      if (fenceKind === 'file-tree' && codeContent) {
         return <FileTreeView content={codeContent} />
       }
 
-      if (languageValue && codeContent && isShellCodeLanguage(languageValue)) {
+      if (fenceKind === 'shell' && codeContent) {
         return <ShellMarkdownBlock code={codeContent} />
       }
 
       if (languageValue && codeContent) {
         return <SharedCodeBlock code={codeContent} language={languageValue} displayName={languageValue} />
+      }
+
+      if (fenceKind === 'plain' && codeContent) {
+        return <SharedCodeBlock code={codeContent} language="text" displayName="text" />
       }
 
       return <pre className="my-2 overflow-x-auto" {...props} />
