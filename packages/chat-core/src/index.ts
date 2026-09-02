@@ -238,6 +238,19 @@ export {
   isPlanItem,
   isQuestionItem,
 } from './agent/tool-semantics'
+export {
+  buildChatTextRenderManifest,
+  buildChatTurnRenderSource,
+  buildChatTurnRenderManifest,
+  type ChatTextRenderManifest,
+  type ChatTurnRenderBlockManifest,
+  type ChatTurnRenderManifest,
+  type ChatTurnRenderSource,
+  type ChatWorkBlockRenderSource,
+  type ChatWorkBlockSegmentRenderSource,
+  type ChatWorkBlockSegmentRenderManifest,
+  type ChatWorkBlockRenderManifest,
+} from './agent/chat-turn-render-manifest'
 export type { ToolProtocol, ToolMetadata, McpToolInfo } from './agent/types'
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry'
 export { groupInterleavedBatches, type GroupInterleavedOptions } from './agent/group-interleaved'

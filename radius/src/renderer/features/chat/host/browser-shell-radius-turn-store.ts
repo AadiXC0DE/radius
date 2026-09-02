@@ -213,7 +213,9 @@ function createSnapshot(
         }
       : {}),
     items: run.items.slice(),
-  }))
+  })).sort((left, right) => (
+    (left.turnIndex ?? Number.MAX_SAFE_INTEGER) - (right.turnIndex ?? Number.MAX_SAFE_INTEGER)
+  ))
   const activeTurnIndex = session.activeTurnId
     ? session.turnIndexByTurnId.get(session.activeTurnId) ?? null
     : null
@@ -444,6 +446,28 @@ class BrowserShellRadiusTurnStore {
       session.metrics.eventsReceived = events.length
       session.metrics.lastEventReceivedAt = nowMs()
     }
+    this.publish(session, { immediate: true })
+  }
+
+  /** Merge one older bounded page without resetting the recent page. */
+  mergeHydratedSession(input: HydrateBrowserShellRadiusTurnInput): void {
+    const session = this.getOrCreateSession(input.scopeId, input.sessionId)
+    if (session.isStreaming) return
+
+    const events: CanonicalRadiusAgentEvent[] = []
+    for (const turn of input.turns) {
+      const activeTurnIndex = Math.max(0, Math.floor(turn.activeTurnIndex))
+      session.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
+      session.turnContextByTurnId.set(turn.turnId, {
+        conversationId: input.conversationId,
+        projectPath: input.projectPath,
+      })
+      events.push(...turn.events)
+    }
+    if (events.length === 0) return
+    session.reducer.apply(events, { isStreaming: false })
+    session.metrics.eventsReceived += events.length
+    session.metrics.lastEventReceivedAt = nowMs()
     this.publish(session, { immediate: true })
   }
 

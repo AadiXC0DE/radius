@@ -18,4 +18,14 @@ export interface ChatTranscriptUserEntry {
   text: string
   contentAsHTML?: boolean
   delivery?: 'steer'
+  /**
+   * Optional presentation metadata used by the deterministic virtual-row
+   * layout contract. Concrete hosts already carry these arrays; keeping the
+   * shared shape structural avoids coupling the transcript to attachment
+   * payload implementations.
+   */
+  attachments?: readonly unknown[]
+  imageAttachments?: readonly unknown[]
+  quoteAttachments?: readonly unknown[]
+  pageReferences?: readonly unknown[]
 }

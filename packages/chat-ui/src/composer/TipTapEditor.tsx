@@ -269,6 +269,9 @@ export function TipTapEditor({
     if (!editorEl) return
 
     let frame = 0
+    let resizeObserver: ResizeObserver | null = null
+    let mutationObserver: MutationObserver | null = null
+    let measurementActive = false
     const measureOverflow = () => {
       const overflowing =
         editorEl.scrollHeight - readOnlyCollapsedMaxHeight > READ_ONLY_OVERFLOW_TOLERANCE_PX
@@ -283,18 +286,56 @@ export function TipTapEditor({
       frame = window.requestAnimationFrame(measureOverflow)
     }
 
-    scheduleMeasure()
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null
-    const mutationObserver =
-      typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleMeasure) : null
-    resizeObserver?.observe(editorEl)
-    mutationObserver?.observe(editorEl, { childList: true, subtree: true })
+    const startMeasurement = () => {
+      if (measurementActive) return
+      measurementActive = true
+      resizeObserver =
+        typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null
+      mutationObserver =
+        typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleMeasure) : null
+      resizeObserver?.observe(editorEl)
+      mutationObserver?.observe(editorEl, { childList: true, subtree: true })
+      scheduleMeasure()
+    }
 
-    return () => {
-      if (frame) window.cancelAnimationFrame(frame)
+    const stopMeasurement = () => {
+      if (!measurementActive) return
+      measurementActive = false
+      if (frame) {
+        window.cancelAnimationFrame(frame)
+        frame = 0
+      }
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
+      resizeObserver = null
+      mutationObserver = null
+    }
+
+    const containedTurn = editorEl.closest<HTMLElement>(
+      '[data-chat-turn-offscreen-contained="true"]',
+    )
+    let intersectionObserver: IntersectionObserver | null = null
+
+    if (containedTurn && typeof IntersectionObserver !== 'undefined') {
+      // Historical turns use content-visibility:auto. Reading layout from a
+      // skipped descendant can force Blink through a dirty display-locked
+      // subtree (and DCHECK in debug Electron builds). IntersectionObserver
+      // delivers after the turn becomes relevant and its layout is available.
+      intersectionObserver = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          startMeasurement()
+        } else {
+          stopMeasurement()
+        }
+      })
+      intersectionObserver.observe(containedTurn)
+    } else if (!containedTurn) {
+      startMeasurement()
+    }
+
+    return () => {
+      intersectionObserver?.disconnect()
+      stopMeasurement()
     }
   }, [disabled, editor, value, htmlValue, readOnlyCollapsedMaxHeight, onReadOnlyOverflowChange])
 

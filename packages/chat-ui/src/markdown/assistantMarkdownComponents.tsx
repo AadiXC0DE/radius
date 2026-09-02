@@ -33,6 +33,11 @@ const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 
 const BLOCK_COPY_BUTTON_CLASS =
   'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100'
 
+function positiveImageDimension(value: unknown): number | null {
+  const numeric = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null
+}
+
 export interface AssistantMarkdownFileLink {
   filePath: string
   line?: number | null
@@ -380,18 +385,37 @@ export function createAssistantMarkdownComponents(options?: {
       return <hr className="my-4 border-neutral-300 dark:border-neutral-700" {...props} />
     },
     img(props: any) {
-      const { src, alt, ...rest } = props
-      // Defer decoding off-screen images so large data-URI images in assistant
-      // markdown don't all decode into resident bitmaps at once.
+      const { src, alt, width, height, ...rest } = props
+      const intrinsicWidth = positiveImageDimension(width)
+      const intrinsicHeight = positiveImageDimension(height)
+      const hasIntrinsicSize = intrinsicWidth !== null && intrinsicHeight !== null
+      const aspectRatio = hasIntrinsicSize ? intrinsicWidth / intrinsicHeight : 16 / 9
+      const maxRenderedWidth = hasIntrinsicSize
+        ? Math.min(intrinsicWidth, 360 * aspectRatio)
+        : undefined
+      // Reserve deterministic geometry before decode. The intrinsic bitmap is
+      // used when the markdown source supplies dimensions; unknown images use
+      // the shared 16:9 fallback so off-screen mounting/decoding cannot shift
+      // the transcript.
       return (
-        <img
-          src={src}
-          alt={alt}
-          className="my-2 h-auto max-w-full rounded"
-          loading="lazy"
-          decoding="async"
-          {...rest}
-        />
+        <span
+          className="my-2 block max-h-[360px] max-w-full overflow-hidden rounded"
+          style={{
+            aspectRatio,
+            width: maxRenderedWidth === undefined ? '100%' : `min(100%, ${maxRenderedWidth}px)`,
+          }}
+        >
+          <img
+            src={src}
+            alt={alt}
+            width={intrinsicWidth ?? undefined}
+            height={intrinsicHeight ?? undefined}
+            className="h-full w-full object-contain"
+            loading="lazy"
+            decoding="async"
+            {...rest}
+          />
+        </span>
       )
     },
     table(props: any) {

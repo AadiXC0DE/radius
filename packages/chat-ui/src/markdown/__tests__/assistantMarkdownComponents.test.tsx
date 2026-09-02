@@ -22,6 +22,26 @@ vi.mock('../../agent-items/FileTreeView', () => ({
   .IS_REACT_ACT_ENVIRONMENT = true
 
 describe('assistant markdown shell blocks', () => {
+  it('preserves known image dimensions and uses 16:9 only as the unknown fallback', () => {
+    const components = createAssistantMarkdownComponents()
+    const Image = components.img
+    expect(Image).toBeTypeOf('function')
+
+    const known = renderToStaticMarkup(
+      <>{Image?.({ src: 'known.png', alt: 'Known', width: 120, height: 240 })}</>,
+    )
+    expect(known).toContain('aspect-ratio:0.5')
+    expect(known).toContain('width:min(100%, 120px)')
+    expect(known).toContain('width="120"')
+    expect(known).toContain('height="240"')
+
+    const unknown = renderToStaticMarkup(
+      <>{Image?.({ src: 'unknown.png', alt: 'Unknown' })}</>,
+    )
+    expect(unknown).toContain('aspect-ratio:1.7777777777777777')
+    expect(unknown).toContain('width:100%')
+  })
+
   it('recognizes shell language aliases', () => {
     expect(isShellCodeLanguage('bash')).toBe(true)
     expect(isShellCodeLanguage('shell')).toBe(true)

@@ -40,6 +40,7 @@ import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUt
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 import { useToolHostContext } from '../tools/ToolHostContext'
+import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext'
 
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline'
 
@@ -822,11 +823,18 @@ function FileChangeDisclosure({
   renderTool: InterleavedToolRenderer
 }) {
   const [open, setOpen] = React.useState(false)
+  const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
   const { openInEditor, workspacePath: hostWorkspacePath } = useToolHostContext()
   const workspacePath = detail.workspacePath ?? hostWorkspacePath
   const expandedTitle = expandedFileChangeTitle(detail, active)
-  const openDisclosure = React.useCallback(() => setOpen(true), [])
-  const toggleDisclosure = React.useCallback(() => setOpen((prev) => !prev), [])
+  const openDisclosure = React.useCallback(() => {
+    virtualRowGeometry?.beginDisclosureTransition()
+    setOpen(true)
+  }, [virtualRowGeometry])
+  const toggleDisclosure = React.useCallback(() => {
+    virtualRowGeometry?.beginDisclosureTransition()
+    setOpen((prev) => !prev)
+  }, [virtualRowGeometry])
   const handleCollapsedClick = React.useCallback((event: React.MouseEvent) => {
     const filePath = filePathFromEventTarget(event.target)
     if (filePath && openInEditor) {
@@ -895,6 +903,7 @@ function FileChangeDisclosure({
 function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; active: boolean }) {
   const [open, setOpen] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
+  const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
   const tool = detail.tool
   const payload = React.useMemo(
     () => tool ? browserHarnessPayloadView(tool) : {
@@ -931,7 +940,10 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
         data-streaming-style-part="interleaved-browser-harness-title"
         aria-expanded={open}
         className="group/browser-harness-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          virtualRowGeometry?.beginDisclosureTransition()
+          setOpen((prev) => !prev)
+        }}
       >
         <span
           className="min-w-0 truncate"
@@ -999,6 +1011,7 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
 
 function MemoryReadDisclosure({ detail, active }: { detail: WorkDetail; active: boolean }) {
   const [open, setOpen] = React.useState(false)
+  const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
   const content = React.useMemo(
     () => detail.tool ? memoryReadContentFromTool(detail.tool) : '',
     [detail.tool],
@@ -1011,7 +1024,10 @@ function MemoryReadDisclosure({ detail, active }: { detail: WorkDetail; active: 
         data-streaming-style-part="interleaved-memory-title"
         aria-expanded={open}
         className="group/memory-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          virtualRowGeometry?.beginDisclosureTransition()
+          setOpen((prev) => !prev)
+        }}
       >
         <span
           className="min-w-0 truncate"
@@ -1114,6 +1130,7 @@ function commandOutputFromTool(item: ToolItem): {
 
 function CommandShellDisclosure({ detail, active }: { detail: WorkDetail; active: boolean }) {
   const [open, setOpen] = React.useState(false)
+  const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
   const tool = detail.tool
   const commandInfo = React.useMemo(
     () => tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false },
@@ -1131,7 +1148,10 @@ function CommandShellDisclosure({ detail, active }: { detail: WorkDetail; active
         data-streaming-style-part="interleaved-command-title"
         aria-expanded={open}
         className="group/command-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          virtualRowGeometry?.beginDisclosureTransition()
+          setOpen((prev) => !prev)
+        }}
       >
         <span
           className="min-w-0 truncate"
@@ -1232,6 +1252,7 @@ export function SharedInterleavedExploreView({
   const isActive = itemIsActive && isStreaming
   const [userOpenOverride, setUserOpenOverride] = React.useState<boolean | null>(null)
   const { openInEditor, workspacePath: hostWorkspacePath } = useToolHostContext()
+  const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
 
   const prevActiveRef = React.useRef(false)
   React.useEffect(() => {
@@ -1299,8 +1320,9 @@ export function SharedInterleavedExploreView({
   const showContent = isExpandable && (userOpenOverride ?? defaultShowContent)
   const toggleSummary = React.useCallback(() => {
     if (!isExpandable) return
+    virtualRowGeometry?.beginDisclosureTransition()
     setUserOpenOverride((currentOverride) => !(currentOverride ?? defaultShowContent))
-  }, [defaultShowContent, isExpandable])
+  }, [defaultShowContent, isExpandable, virtualRowGeometry])
   const handleSummaryClick = React.useCallback((event: React.MouseEvent) => {
     const filePath = filePathFromEventTarget(event.target) || (!isExpandable ? fallbackSummaryFilePath : null)
     if (filePath && openInEditor) {
