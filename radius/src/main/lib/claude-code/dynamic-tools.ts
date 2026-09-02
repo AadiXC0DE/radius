@@ -6,6 +6,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import { browserHarnessToolResult, toolText } from '@main/lib/browser-use/redaction.ts'
+import { browserPresentationDetails } from '@main/lib/browser-use/presentation-details.ts'
 import {
   createBrowserHarnessToolDefinitions,
   createFigmaBrowserToolDefinitions,
@@ -27,6 +28,7 @@ type McpToolContent =
 type McpCallToolResult = {
   content: McpToolContent[]
   isError?: boolean
+  structuredContent?: Record<string, unknown>
 }
 
 function executeBrowserHarnessToolWithContext(
@@ -138,6 +140,15 @@ function mcpContentFromToolResult(result: ToolResult): McpToolContent[] {
   return items
 }
 
+export function claudeMcpCallToolResultFromToolResult(result: ToolResult): McpCallToolResult {
+  const structuredContent = browserPresentationDetails(result.details)
+  return {
+    isError: result.isError === true,
+    content: mcpContentFromToolResult(result),
+    ...(structuredContent ? { structuredContent } : {}),
+  }
+}
+
 function toSdkTool(
   definition: ToolDefinition,
   getPlanMode: () => boolean,
@@ -160,10 +171,7 @@ function toSdkTool(
     try {
       const preparedArgs = definition.prepareArguments(args ?? {})
       const result = await definition.execute(`claude-tool-${Date.now()}`, preparedArgs)
-      return {
-        isError: result.isError === true,
-        content: mcpContentFromToolResult(result),
-      }
+      return claudeMcpCallToolResultFromToolResult(result)
     } catch (error) {
       return {
         isError: true,

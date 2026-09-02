@@ -168,7 +168,8 @@ test('shell and standalone chat surfaces provide live tab favicon candidates', (
   assert.ok(toolHostProvider.includes('rounded-[2px]'))
   assert.ok(toolHostProvider.includes('style={{ opacity: 1 }}'))
   assert.ok(toolHostProvider.includes('data-browser-activity-icon="loading"'))
-  assert.match(toolHostProvider, /if \(faviconFailed\) \{[\s\S]*?<Globe/)
+  assert.match(toolHostProvider, /if \(!rawFavicon \|\| faviconFailed\) \{[\s\S]*?<Globe/)
+  assert.match(toolHostProvider, /<Globe[\s\S]*?data-browser-activity-icon="fallback"/)
   assert.match(
     renderableFaviconHook,
     /ensureFaviconDataUri\(rawFavicon, preferredPixelSize\)\.then\(\(resolved\) => \{[\s\S]*?setFailedRawFavicon\(rawFavicon\)/,

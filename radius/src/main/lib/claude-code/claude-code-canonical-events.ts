@@ -9,6 +9,7 @@ import {
 // under the node:test tsx loader.
 import * as canonicalRadiusEventsModule from '@inspector/chat-core/agent/canonical-radius-events'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
+import { browserPresentationDetails } from '@main/lib/browser-use/presentation-details.ts'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 
 type CanonicalRadiusEventsModule = typeof import('@inspector/chat-core/agent/canonical-radius-events')
@@ -29,7 +30,7 @@ type ClaudeContentBlock =
   | { type: 'text'; text?: string }
   | { type: 'thinking'; thinking?: string }
   | { type: 'tool_use'; id?: string; name?: string; input?: Record<string, unknown> }
-  | { type: 'tool_result'; tool_use_id?: string; content?: unknown; is_error?: boolean }
+  | { type: 'tool_result'; tool_use_id?: string; content?: unknown; structuredContent?: unknown; is_error?: boolean }
   | { type: string; [key: string]: unknown }
 
 interface ClaudeAssistantLikeMessage {
@@ -583,6 +584,18 @@ function parseToolResultPayload(content: unknown, isError: boolean): { success?:
     return { error: { message: text, raw: parsed } }
   }
   return { success: typeof parsed === 'string' ? { text: parsed } : parsed }
+}
+
+function browserPresentationFromClaudeToolResult(
+  blockStructuredContent: unknown,
+  toolUseResult: unknown,
+): Record<string, unknown> | undefined {
+  const toolUseRecord = toolUseResult && typeof toolUseResult === 'object' && !Array.isArray(toolUseResult)
+    ? toolUseResult as Record<string, unknown>
+    : undefined
+  return browserPresentationDetails(blockStructuredContent)
+    ?? browserPresentationDetails(toolUseRecord?.structuredContent)
+    ?? browserPresentationDetails(toolUseRecord)
 }
 
 interface ClaudePlanMutation {
@@ -1191,6 +1204,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
       this.toolInfoByCallId.delete(toolUseId)
       const fileMeta = isError ? undefined : fileResultMetadata(toolName, info?.args ?? {}, evt.tool_use_result, this.cwd)
+      const browserDetails = !isError && kind === 'browser'
+        ? browserPresentationFromClaudeToolResult(block.structuredContent, evt.tool_use_result)
+        : undefined
       const result = fileMeta
         ? {
             ...resultPayload,
@@ -1201,6 +1217,16 @@ export class ClaudeCodeCanonicalEventNormalizer {
               ...fileMeta,
             },
           }
+        : browserDetails
+          ? {
+              ...resultPayload,
+              success: {
+                ...(resultPayload.success && typeof resultPayload.success === 'object'
+                  ? (resultPayload.success as Record<string, unknown>)
+                  : {}),
+                details: browserDetails,
+              },
+            }
         : resultPayload
       const completedToolName = displayToolName(toolName)
       const completedLabel = withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args)

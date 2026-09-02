@@ -66,6 +66,59 @@ test('Claude internal ToolSearch lifecycle stays out of the transcript', () => {
   assert.deepEqual(completed, [])
 })
 
+test('browser claim completion keeps structured target metadata when display text is externalized', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'claim-reddit',
+    toolName: 'mcp__radius_browser__browser_claim_tab',
+    input: { tabId: 'tab_6' },
+  }))
+
+  const [completed] = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'claim-reddit',
+        content: 'Error: result exceeds maximum allowed tokens. Output has been saved to disk.',
+        structuredContent: {
+          claimed: {
+            tabId: '6',
+            browserTabId: '8',
+            targetId: 'wc:8',
+            webContentsId: 6,
+            url: 'https://www.reddit.com/',
+            title: 'Reddit - The heart of the internet',
+            favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+          },
+          target: {
+            id: 8,
+            webContentsId: 8,
+            browserTabId: '8',
+            targetId: 'wc:8',
+            url: 'https://www.reddit.com/',
+            title: 'Reddit - The heart of the internet',
+            favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+          },
+        },
+      }],
+    },
+  } as unknown as SDKMessage)
+
+  const result = completed.payload.result as {
+    success?: { details?: { claimed?: Record<string, unknown> } }
+  }
+  const claimed = result.success?.details?.claimed
+  assert.equal(claimed?.tabId, '6')
+  assert.equal(claimed?.browserTabId, '8')
+  assert.equal(claimed?.targetId, 'wc:8')
+  assert.equal(claimed?.url, 'https://www.reddit.com/')
+  assert.equal(
+    claimed?.favicon,
+    'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+  )
+})
+
 test('successful TaskCreate and TaskUpdate completions emit provider-neutral plan mutations', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   normalizer.normalize(assistantToolUse({

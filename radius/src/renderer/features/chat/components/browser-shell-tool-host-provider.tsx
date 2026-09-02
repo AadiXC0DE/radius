@@ -63,8 +63,14 @@ function BrowserActivityFavicon({
     rawFavicon,
   )
   if (!faviconSrc) {
-    if (faviconFailed) {
-      return <Globe className={className} strokeWidth={1.8} />
+    if (!rawFavicon || faviconFailed) {
+      return (
+        <Globe
+          data-browser-activity-icon="fallback"
+          className={className}
+          strokeWidth={1.8}
+        />
+      )
     }
     return (
       <span
