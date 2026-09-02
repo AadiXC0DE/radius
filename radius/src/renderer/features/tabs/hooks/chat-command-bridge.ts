@@ -2479,7 +2479,7 @@ export function installChatCommandBridge(
     const context = selectedSession?.context
     if (!selected || !context) return
     const activeTab = getTab()
-    const extras = getBrowserTabExtras(selected.browserTabId ?? activeTab?.tabId ?? -1)
+    const extras = getDeps().getBrowserTabExtras(selected.browserTabId ?? activeTab?.tabId ?? -1)
     if (buildProjectSnapshot(context, extras).projectPath !== projectPath) return
     sendChatSnapshot(
       selected.conversation.id,
