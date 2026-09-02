@@ -43,6 +43,10 @@ const secureJsonStoreSource = readFileSync(
   'utf8',
 )
 const mainProcessSource = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+const settingsRouterSource = readFileSync(
+  join(process.cwd(), 'src/main/features/settings/settings-router.ts'),
+  'utf8',
+)
 const nativeSettingsBridgeSource = readFileSync(
   join(process.cwd(), 'src/main/features/settings/native-settings-bridge.ts'),
   'utf8',
@@ -367,6 +371,12 @@ test('WorkOS OAuth identity linking routes email verification into the code step
   assert.match(workOSContractsSource, /success: false\s+error: string[\s\S]*?pendingEmailVerification\?: BrowserShellWorkOSAuthPendingEmailVerification/)
   assert.match(mainProcessSource, /if \(!result\.success && result\.pendingEmailVerification\) \{[\s\S]*?nativeNuxPendingEmailVerification = \{[\s\S]*?pendingAuthenticationToken: result\.pendingEmailVerification\.pendingAuthenticationToken,[\s\S]*?mode: action\.mode,[\s\S]*?authStep: 'verify-email'/)
   assert.equal((authGateSource.match(/if \(result\.pendingEmailVerification\) \{\s+setEmailVerification\(\{/g) ?? []).length, 2)
+  // Settings has no code-entry UI: it hands the pending token to the AuthGate
+  // over the auth-changed channel instead of dropping it.
+  assert.match(workOSMainSource, /export function handOffWorkOSAuthPendingEmailVerification\(/)
+  assert.match(settingsRouterSource, /handOffWorkOSAuthPendingEmailVerification\(result\.pendingEmailVerification\)/)
+  assert.match(authGateSource, /pendingEmailVerification=\{session\.pendingEmailVerification \?\? null\}/)
+  assert.match(authGateSource, /externalEmailVerification\?\.pendingAuthenticationToken/)
 })
 
 test('WorkOS sign-out clears local state without opening an external logout error page', () => {

@@ -10,6 +10,7 @@ import {
   type BrowserShellWorkOSAuthSession,
   type BrowserShellWorkOSAuthSignInRequest,
   type BrowserShellWorkOSAuthVerifyEmailRequest,
+  type BrowserShellWorkOSAuthPendingEmailVerification,
 } from '@shared/workos-auth/contracts'
 
 import {
@@ -244,6 +245,33 @@ async function emitWorkOSAuthChanged(): Promise<void> {
     elapsedMs: Date.now() - startedAt,
     windows: authWindowSnapshot(),
   })
+}
+
+/**
+ * Surfaces (e.g. Settings) that start OAuth but have no code-entry UI hand the
+ * pending verification to the renderer AuthGate, which owns the verify-email
+ * step. Broadcast on the auth-changed channel as an unauthenticated session so
+ * existing subscribers need no new IPC.
+ */
+export function handOffWorkOSAuthPendingEmailVerification(
+  pendingEmailVerification: BrowserShellWorkOSAuthPendingEmailVerification,
+): void {
+  const session: BrowserShellWorkOSAuthSession = {
+    authenticated: false,
+    user: null,
+    expiresAt: null,
+    sessionId: null,
+    pendingEmailVerification,
+  }
+  authDebug('auth-changed:pending-email-verification', {
+    provider: pendingEmailVerification.provider,
+    windows: authWindowSnapshot(),
+  })
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    window.webContents.send(WORKOS_AUTH_CHANGED_EVENT, session)
+  }
+  focusFirstWindow()
 }
 
 export function registerWorkOSAuthProtocol(): void {
