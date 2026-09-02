@@ -270,6 +270,79 @@ test('second turn reuses the live client and applies knob changes', async () => 
   await manager.closeAll()
 })
 
+test('switching into or out of a fallback-backed model restarts with the correct spawn options', async () => {
+  const { manager, clients, clientOptions } = managerWithFakes()
+
+  const first = recordingSink()
+  const firstTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-fallback-switch' }), first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  const fable = recordingSink()
+  const fableTurn = manager.startTurn(turnOpts(startRequest({
+    conversationId: 'conv-fallback-switch',
+    text: 'use fable',
+    model: 'claude-code/fable-5-1',
+  }), fable.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+
+  assert.equal(clients[0].closed, true)
+  assert.deepEqual(clients[0].modelChanges, [])
+  const fableOptions = clientOptions[1].sdkOptions as Record<string, unknown>
+  assert.equal(fableOptions.model, 'claude-fable-5-1')
+  assert.equal(fableOptions.fallbackModel, 'claude-opus-5')
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await fableTurn
+
+  const sonnet = recordingSink()
+  const sonnetTurn = manager.startTurn(turnOpts(startRequest({
+    conversationId: 'conv-fallback-switch',
+    text: 'use sonnet',
+    model: 'claude-code/sonnet-5',
+  }), sonnet.sink))
+  await waitUntil(() => clients.length === 3 && clients[2].sent.length === 1)
+
+  assert.equal(clients[1].closed, true)
+  assert.deepEqual(clients[1].modelChanges, [])
+  const sonnetOptions = clientOptions[2].sdkOptions as Record<string, unknown>
+  assert.equal(sonnetOptions.model, 'claude-sonnet-5')
+  assert.equal('fallbackModel' in sonnetOptions, false)
+
+  clients[2].push({ type: 'result', subtype: 'success', is_error: false })
+  await sonnetTurn
+  await manager.closeAll()
+})
+
+test('switching between Fable models reuses the session when the fallback is unchanged', async () => {
+  const { manager, clients } = managerWithFakes()
+
+  const first = recordingSink()
+  const firstTurn = manager.startTurn(turnOpts(startRequest({
+    conversationId: 'conv-shared-fallback',
+    model: 'claude-code/fable-5',
+  }), first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  const second = recordingSink()
+  const secondTurn = manager.startTurn(turnOpts(startRequest({
+    conversationId: 'conv-shared-fallback',
+    text: 'use fable 5.1',
+    model: 'claude-code/fable-5-1',
+  }), second.sink))
+  await waitUntil(() => clients[0].sent.length === 2)
+
+  assert.equal(clients.length, 1)
+  assert.deepEqual(clients[0].modelChanges, ['claude-fable-5-1'])
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
 test('switching to the Claude CLI model restarts without Radius model or tuning overrides', async () => {
   const { manager, clients, clientOptions } = managerWithFakes()
 
@@ -371,6 +444,50 @@ function pushSubagentLaunch(client: FakeSdkClient, conversationTag: string): voi
   })
   client.push({ type: 'system', subtype: 'task_started', task_id: `task-${conversationTag}`, tool_use_id: `agent-${conversationTag}`, description: 'audit then report', subagent_type: 'Explore' })
 }
+
+test('ambient SDK housekeeping tasks stay out of the task tray and never mint follow-up turns', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return { requestId: 'agent-req-ambient', runId: 'agent-run-ambient', sink: recorder.sink }
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-ambient' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  clients[0].push({
+    type: 'system',
+    subtype: 'task_started',
+    task_id: 'task-ambient',
+    description: 'SDK housekeeping',
+    task_type: 'remote_agent',
+    ambient: true,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(manager.getBackgroundTasks('conv-ambient'), [])
+  assert.equal(human.events.length, 0)
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+
+  // Retain launch-time ambient classification even if a terminal frame omits it.
+  clients[0].push({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: 'task-ambient',
+    status: 'completed',
+    summary: 'done',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(agentTurns.length, 0)
+  assert.deepEqual(manager.getBackgroundTasks('conv-ambient'), [])
+  await manager.closeAll()
+})
 
 test('turn holds open while background tasks run and completes when they drain', async () => {
   const { manager, clients } = managerWithFakes({

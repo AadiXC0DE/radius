@@ -45,7 +45,19 @@ export {
   type ChatScrollableTranscriptProps,
   type ChatScrollableTranscriptUserMessageRenderArgs,
   type ChatTranscriptModelChangeEvent,
+  type ChatVirtualTurnRangeIntent,
 } from './shells/ChatScrollableTranscript'
+export {
+  buildChatTurnLayoutPlan,
+  getCachedChatTurnLayoutPlan,
+  getBrowserChatTextMeasurer,
+  layoutChatMarkdownHeight,
+  CHAT_TURN_LAYOUT_PLAN_VERSION,
+  type BuildChatTurnLayoutPlanOptions,
+  type ChatTextMeasurer,
+  type ChatTurnLayoutBlockPlan,
+  type ChatTurnLayoutPlan,
+} from './shells/chatTurnDeterministicLayout'
 export {
   ChatTranscript,
   type ChatTranscriptProps,

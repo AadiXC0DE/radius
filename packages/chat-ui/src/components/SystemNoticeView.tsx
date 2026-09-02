@@ -2,6 +2,7 @@ import * as React from 'react'
 import { WifiOff } from 'lucide-react'
 
 import { shimmerTextStyles } from '../styles/shimmerStyles'
+import { ProjectionTextSkeleton } from './ProjectionTextSkeleton'
 
 export type SharedSystemNoticeLevel = 'info' | 'warning' | 'error'
 
@@ -24,6 +25,34 @@ export function SystemNoticeView({
   isStreaming?: boolean
 }) {
   if (item.display === 'status') {
+    if (item.details?.projectionPending === true) {
+      const pendingLayoutHeight = Number(
+        (item.details.projectionPendingLayoutPlan as { height?: unknown } | undefined)?.height,
+      )
+      return (
+        <div
+          role="status"
+          data-chat-projection-pending="true"
+          data-chat-projection-height-aware="true"
+          data-chat-projection-structural={
+            [1, 2].includes(Number(
+              (item.details?.projectionPendingRenderManifest as { version?: unknown } | undefined)?.version,
+            ))
+              ? 'true'
+              : 'false'
+          }
+          aria-label={item.message}
+          className="relative min-h-14 animate-pulse overflow-hidden"
+          style={{ minHeight: 'var(--chat-projection-placeholder-height, 3.5rem)' }}
+        >
+          <ProjectionTextSkeleton
+            minHeight={Number.isFinite(pendingLayoutHeight) ? Math.max(56, pendingLayoutHeight) : 56}
+          />
+          <span className="sr-only">{item.message}</span>
+        </div>
+      )
+    }
+
     if (item.presentation === 'stopped') {
       return (
         <output className="block border-b border-neutral-200/80 pb-2 text-right text-[15px] font-normal leading-6 text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">

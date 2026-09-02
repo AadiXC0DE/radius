@@ -130,6 +130,7 @@ export { TOOL_TYPE_PATTERNS, BASH_EXPLORE_PATTERNS, INTERLEAVED_ADAPTER_IDS, isI
 export { buildMcpToolMetadata, parseMcpToolIdentity, resolveMcpToolIdentity, } from './agent/mcp';
 export { LEGACY_TOOL_NAME_TO_KIND, legacyToolKindForName, upgradeLegacyToolMetadata, legacyInterleavedModeForSource, legacySubagentBrandForToolName, resolveHarnessBrand, } from './agent/legacy-harness-compat';
 export { isSubagentItem, isCompactionItem, isSkillItem, isPlanItem, isQuestionItem, } from './agent/tool-semantics';
+export { buildChatTextRenderManifest, buildChatTurnRenderSource, buildChatTurnRenderManifest, } from './agent/chat-turn-render-manifest';
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry';
 export { groupInterleavedBatches } from './agent/group-interleaved';
 // ============================================================================

@@ -61,6 +61,11 @@ test('chat bridge resends the surface snapshot when the active tab switches work
     /const scheduleActiveTabSnapshotRefresh = \(\) => \{[\s\S]*runChatReadyForUrl\(getTab\(\)\?\.url\)/,
     'the deferred refresh should re-run ready handling for this bridge’s chat tab',
   )
+  assert.match(
+    bridgeSource,
+    /subscribeProjectGitSurfaceStatus\(\(projectPath\) => \{[\s\S]*getDeps\(\)\.getBrowserTabExtras\(/,
+    'project-git updates should resolve tab extras through the bridge dependency accessor',
+  )
 })
 
 test('chat bridge terminal fallback sends one toggle message', () => {

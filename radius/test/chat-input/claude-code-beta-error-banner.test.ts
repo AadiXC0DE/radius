@@ -31,6 +31,7 @@ test('Claude Code beta-header error action persists compatibility mode before re
 
   const events: string[] = []
   const settingsUpdates: Array<Record<string, unknown>> = []
+  const settingsOpens: Array<Record<string, unknown>> = []
   let resolveSettingsWrite!: (value: Record<string, unknown>) => void
   const settingsWrite = new Promise<Record<string, unknown>>((resolve) => {
     resolveSettingsWrite = resolve
@@ -38,6 +39,9 @@ test('Claude Code beta-header error action persists compatibility mode before re
   Object.defineProperty(dom.window, 'browserShell', {
     configurable: true,
     value: {
+      openSettings: async (options: Record<string, unknown>) => {
+        settingsOpens.push(options)
+      },
       updateSettingsPreferences: async (updates: Record<string, unknown>) => {
         events.push('settings:start')
         settingsUpdates.push(updates)
@@ -64,11 +68,25 @@ test('Claude Code beta-header error action persists compatibility mode before re
     assert.match(dom.window.document.body.textContent ?? '', /Something went wrong/)
     assert.match(dom.window.document.body.textContent ?? '', /We couldn’t send your message\. Try again to continue\./)
     assert.doesNotMatch(dom.window.document.body.textContent ?? '', /beta headers|Anthropic|HIPAA/i)
+    const bannerActions = Array.from(dom.window.document.querySelectorAll('button')).filter(
+      (button) => button.textContent?.trim(),
+    )
+    assert.equal(bannerActions[0]?.textContent?.trim(), 'Open settings')
+    assert.match(bannerActions[1]?.textContent?.trim() ?? '', /^Try again/)
+    const openSettingsAction = bannerActions[0]
+    assert.ok(openSettingsAction)
     const action = Array.from(dom.window.document.querySelectorAll('button')).find(
       (button) => button.textContent?.trim().startsWith('Try again'),
     )
     assert.ok(action)
     assert.equal(action.querySelectorAll('svg').length, 2, 'uses the standard retry shortcut and arrow icons')
+
+    await act(async () => {
+      openSettingsAction.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    assert.deepEqual(settingsOpens, [{ section: 'chat' }])
 
     await act(async () => {
       action.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
@@ -125,8 +143,17 @@ test('Claude Code beta-header error action persists compatibility mode before re
 
     const genericBannerText = dom.window.document.body.textContent ?? ''
     assert.match(genericBannerText, /Internal Error/)
-    assert.match(genericBannerText, /Radius encountered an internal error/)
+    assert.match(
+      genericBannerText,
+      /Make sure you've properly connected to your agent, or contact support if this issue persists\./,
+    )
     assert.doesNotMatch(genericBannerText, /We couldn’t send your message/)
+    const supportLink = dom.window.document.querySelector<HTMLAnchorElement>(
+      'a[href="https://discord.gg/example"]',
+    )
+    assert.ok(supportLink)
+    assert.equal(supportLink.textContent?.trim(), 'contact support')
+    assert.equal(supportLink.target, '_blank')
 
     const genericAction = Array.from(dom.window.document.querySelectorAll('button')).find(
       (button) => button.textContent?.trim().startsWith('Try again'),

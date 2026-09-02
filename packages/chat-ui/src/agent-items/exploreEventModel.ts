@@ -24,6 +24,7 @@ export type ExploreToolCategory =
   | 'generic'
 
 export function isToolVisible(tool: ToolItem): boolean {
+  if (tool.toolName?.toLowerCase() === 'toolsearch') return false
   if (tool.status === 'started') {
     if (isMcpToolItem(tool)) return true
     const payload = tool.payload as Record<string, unknown> | undefined

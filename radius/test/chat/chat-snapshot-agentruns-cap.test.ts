@@ -24,7 +24,7 @@ const bigTool = () => ({
   contentHistory: [{ type: 'text', content: BIG }],
 })
 
-test('assistant top-level text is NEVER truncated', () => {
+test('assistant top-level text is not subject to the tool per-field cap', () => {
   const out = cap([run([{ kind: 'assistant', key: 'a', runId: 'r0', segmentId: 's', text: BIG, isFinal: true }])])
   assert.equal((out[0].items[0] as { text: string }).text, BIG)
 })
@@ -34,7 +34,7 @@ test('thinking text is preserved; nested tool children are capped', () => {
     run([{ kind: 'thinking', key: 't', runId: 'r0', text: BIG, isComplete: true, children: [bigTool()] }]),
   ])
   const item = out[0].items[0] as { text: string; children: any[] }
-  assert.equal(item.text, BIG, 'thinking prose untouched')
+  assert.equal(item.text, BIG, 'thinking prose stays untouched while the aggregate budget remains')
   assert.ok(isTruncated(item.children[0].payload.result.success), 'child tool result capped')
 })
 
@@ -88,4 +88,52 @@ test('content under the cap is passed through unchanged', () => {
 
 test('empty runs pass through', () => {
   assert.deepEqual(cap([]), [])
+})
+
+test('aggregate run, item, and character budgets prioritize the newest fallback data', () => {
+  const runs = Array.from({ length: 4 }, (_, runIndex) => run([
+    { kind: 'assistant', key: `a-${runIndex}-0`, runId: `r-${runIndex}`, segmentId: 's0', text: `old-${runIndex}-${'x'.repeat(30)}`, isFinal: true },
+    { kind: 'assistant', key: `a-${runIndex}-1`, runId: `r-${runIndex}`, segmentId: 's1', text: `new-${runIndex}-${'y'.repeat(30)}`, isFinal: true },
+  ]))
+  runs.forEach((entry, index) => {
+    entry.runId = `r-${index}`
+    entry.key = `k-${index}`
+  })
+
+  const out = capAgentRunsForSnapshot(runs, 50_000, {
+    maxRuns: 2,
+    maxItems: 3,
+    maxTotalStringChars: 80,
+  })
+  const stringChars = (value: unknown): number => {
+    if (typeof value === 'string') return value.length
+    if (Array.isArray(value)) return value.reduce((total, entry) => total + stringChars(entry), 0)
+    if (value && typeof value === 'object') {
+      return Object.values(value as Record<string, unknown>)
+        .reduce((total, entry) => total + stringChars(entry), 0)
+    }
+    return 0
+  }
+
+  assert.deepEqual(out.map((entry) => entry.runId), ['r-2', 'r-3'])
+  assert.equal(out.reduce((total, entry) => total + entry.items.length, 0), 3)
+  assert.ok(stringChars(out) <= 80)
+})
+
+test('aggregate item budget includes nested explore entries', () => {
+  const nestedTools = Array.from({ length: 8 }, (_, index) => ({
+    ...bigTool(),
+    key: `tool-${index}`,
+    callId: `call-${index}`,
+  }))
+  const out = capAgentRunsForSnapshot([
+    run([{ kind: 'explore', key: 'explore', runId: 'r0', optimisticActive: false, items: nestedTools }]),
+  ], 50_000, {
+    maxRuns: 1,
+    maxItems: 3,
+    maxTotalStringChars: 1_000_000,
+  })
+  const explore = out[0].items[0] as { items: unknown[] }
+  assert.equal(explore.items.length, 2, 'one explore row plus two nested tools consume the three-item budget')
+  assert.deepEqual(explore.items.map((item: any) => item.key), ['tool-6', 'tool-7'])
 })

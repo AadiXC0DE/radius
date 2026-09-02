@@ -5,9 +5,20 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
+vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 
-import { ChatScrollableTranscript, collectChatFileChanges } from '../ChatScrollableTranscript'
+import {
+  buildChatTurnRenderManifest,
+  type AgentEventItem,
+  type AgentRunEntry,
+} from '@inspector/chat-core'
+
+import { SharedInterleavedExploreView } from '../../agent-items/SharedInterleavedExploreView'
+import {
+  agentItemMeasurementIdentity,
+  ChatScrollableTranscript,
+  collectChatFileChanges,
+} from '../ChatScrollableTranscript'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
@@ -528,6 +539,16 @@ function testRect(top: number, height: number, width = 100): DOMRect {
   } as DOMRect
 }
 
+function testResizeObserverEntry(target: Element, blockSize: number): ResizeObserverEntry {
+  return {
+    target,
+    borderBoxSize: [{ blockSize, inlineSize: 0 }],
+    contentBoxSize: [],
+    devicePixelContentBoxSize: [],
+    contentRect: testRect(0, blockSize),
+  }
+}
+
 function mockTurnGroupLayout({
   heightsByMessageKey,
   offsetsByMessageKey,
@@ -588,6 +609,40 @@ function mockTurnGroupLayout({
     rectSpy.mockRestore()
   }
 }
+
+describe('ChatScrollableTranscript virtual measurement identity', () => {
+  it('invalidates a pending row measurement when its deterministic layout arrives', () => {
+    const pending = (height?: number): AgentEventItem => ({
+      kind: 'system',
+      key: 'pending',
+      runId: 'run',
+      level: 'info',
+      message: 'Loading earlier response',
+      display: 'status',
+      details: {
+        projectionPending: true,
+        ...(height === undefined
+          ? {}
+          : {
+              projectionPendingLayoutPlan: {
+                version: 2,
+                width: 768,
+                includeAgentRunActions: true,
+                height,
+                blocks: [],
+              },
+            }),
+      },
+    })
+
+    expect(agentItemMeasurementIdentity(pending())).not.toBe(
+      agentItemMeasurementIdentity(pending(1_118)),
+    )
+    expect(agentItemMeasurementIdentity(pending(1_118))).not.toBe(
+      agentItemMeasurementIdentity(pending(1_936)),
+    )
+  })
+})
 
 describe('ChatScrollableTranscript assistant actions', () => {
   let container: HTMLDivElement
@@ -678,6 +733,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(rows[0].className).toContain('group-hover:opacity-100')
 
     expect(rows[1].dataset.chatAgentRunActionsCurrent).toBe('true')
+    expect(rows[1].style.minHeight).toBe('40px')
     expect(rows[1].className).toContain('opacity-100')
 
     const latestTime = rows[1].querySelector<HTMLElement>('[data-chat-agent-run-time="true"]')
@@ -884,6 +940,94 @@ describe('ChatScrollableTranscript assistant actions', () => {
     ])
   })
 
+  it('keeps pending steering bubbles in their final Worked position', async () => {
+    const richRun: AgentRunEntry = {
+      key: 'rich-run',
+      turnIndex: 0,
+      runId: 'rich-run',
+      items: [
+        {
+          kind: 'thinking',
+          key: 'thinking',
+          runId: 'rich-run',
+          text: 'Working',
+          isComplete: true,
+          startedAtMs: 1_000,
+          completedAtMs: 5_000,
+        },
+        {
+          kind: 'system',
+          key: 'steering',
+          runId: 'rich-run',
+          level: 'info',
+          message: 'Steered conversation',
+          display: 'status',
+          presentation: 'steering',
+        },
+        {
+          kind: 'assistant',
+          key: 'answer',
+          runId: 'rich-run',
+          segmentId: 'answer',
+          text: 'Final answer',
+          isFinal: true,
+        },
+      ],
+    }
+    const manifest = buildChatTurnRenderManifest([richRun])
+    const pendingRun: AgentRunEntry = {
+      key: 'pending-run',
+      turnIndex: 0,
+      runId: 'pending-run',
+      items: [{
+        kind: 'system',
+        key: 'pending',
+        runId: 'pending-run',
+        level: 'info',
+        message: 'Loading earlier response…',
+        display: 'status',
+        details: {
+          projectionPending: true,
+          projectionPendingRenderManifest: manifest,
+        },
+      }],
+    }
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, 1_000),
+            {
+              ...userEntry('steer-1', 0, 2_000),
+              messageIndex: 1,
+              text: 'Please steer this turn',
+              delivery: 'steer',
+            },
+          ]}
+          agentRunEntries={[pendingRun]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={(item) => item.kind === 'system' ? <span>{item.message}</span> : null}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const disclosure = container.querySelector<HTMLElement>(
+      '[data-chat-projection-pending-worked="true"]',
+    )
+    expect(disclosure, container.innerHTML).not.toBeNull()
+    expect(disclosure?.textContent).toContain('Worked for 4s')
+    expect(Array.from(disclosure?.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-pinned"]',
+    ) ?? []).map((segment) => segment.textContent)).toEqual([
+      'Please steer this turn',
+      'Steered conversation',
+    ])
+    expect(container.querySelector('[data-chat-projection-pending="true"]')).toBeNull()
+  })
+
   it('keeps reconnecting inside one shared Working disclosure', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.UTC(2026, 6, 28, 5, 28, 7))
@@ -1054,7 +1198,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(renderAgentItemSpy).not.toHaveBeenCalled()
     const placeholders = container.querySelectorAll<HTMLElement>('[data-chat-suspended-agent-content="true"]')
     expect(placeholders).toHaveLength(2)
-    expect(placeholders[0]?.style.minHeight).toBe('9rem')
+    expect(placeholders[0]?.style.minHeight).toBe('67px')
   })
 
   it('contains measured historical non-sticky turn groups for offscreen layout and paint skipping', async () => {
@@ -1264,6 +1408,569 @@ describe('ChatScrollableTranscript assistant actions', () => {
     // The live last turn is never contained.
     expect(lastTurn?.dataset.chatTurnOffscreenContained).toBeUndefined()
     expect(lastTurn?.style.contentVisibility).toBe('')
+  })
+
+  it('mounts only the measured-height viewport window when turn virtualization is enabled', async () => {
+    const onVisibleTurnIndexesChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={Array.from({ length: 50 }, (_, index) =>
+            userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+          )}
+          agentRunEntries={Array.from({ length: 50 }, (_, index) =>
+            assistantRun(`run-${index + 1}`, index),
+          )}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          virtualizeTurnGroups={{ overscanPx: 200, onVisibleTurnIndexesChange }}
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const mountedRows = container.querySelectorAll<HTMLElement>('[data-chat-virtual-row="true"]')
+    expect(mountedRows.length).toBeGreaterThan(0)
+    expect(mountedRows.length).toBeLessThan(10)
+    expect(onVisibleTurnIndexesChange).toHaveBeenCalled()
+    const intent = onVisibleTurnIndexesChange.mock.calls.at(-1)?.[0] as {
+      visibleTurnIndexes: number[]
+      prefetchTurnIndexes: number[]
+      direction: string
+      isScrolling: boolean
+    }
+    const reportedTurnIndexes = intent.prefetchTurnIndexes
+    const mountedTurnIndexes = Array.from(
+      mountedRows,
+      (row) => Number(row.textContent?.match(/Prompt (\d+)/)?.[1]),
+    )
+    expect(mountedTurnIndexes.every((turnIndex) => reportedTurnIndexes.includes(turnIndex))).toBe(true)
+    expect(reportedTurnIndexes.length).toBeGreaterThanOrEqual(mountedTurnIndexes.length)
+    expect(intent.visibleTurnIndexes.every((turnIndex) => reportedTurnIndexes.includes(turnIndex))).toBe(true)
+    expect(intent.direction).toBe('idle')
+    expect(intent.isScrolling).toBe(false)
+    expect(container.querySelector('[data-chat-virtual-bottom-spacer="true"]')).not.toBeNull()
+    for (const row of mountedRows) {
+      const turn = row.querySelector<HTMLElement>('[data-chat-turn-group="true"]')
+      expect(turn).not.toBeNull()
+      expect(turn?.style.contentVisibility).toBe('')
+      expect(row.textContent).toContain('Prompt')
+      expect(row.textContent).toContain('Reply')
+    }
+  })
+
+  it('reports active scroll intent separately from the settled projection window', async () => {
+    const onVisibleTurnIndexesChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={Array.from({ length: 20 }, (_, index) =>
+            userEntry(`user-${index}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+          )}
+          agentRunEntries={Array.from({ length: 20 }, (_, index) =>
+            assistantRun(`run-${index}`, index),
+          )}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          virtualizeTurnGroups={{ onVisibleTurnIndexesChange }}
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const scrollContainer = container.querySelector<HTMLElement>(
+      '[data-streaming-style-part="chat-scroll-container"]',
+    )
+    expect(scrollContainer).not.toBeNull()
+    if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+
+    await act(async () => {
+      scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }))
+    })
+    expect(onVisibleTurnIndexesChange.mock.calls.at(-1)?.[0]).toMatchObject({
+      direction: 'up',
+      isScrolling: true,
+    })
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 140))
+    })
+    expect(onVisibleTurnIndexesChange.mock.calls.at(-1)?.[0]).toMatchObject({
+      direction: 'idle',
+      isScrolling: false,
+    })
+  })
+
+  it('freezes measured row heights until an active wheel gesture settles', async () => {
+    const resizeObservations: Array<{
+      callback: ResizeObserverCallback
+      element: Element
+    }> = []
+    const originalResizeObserver = globalThis.ResizeObserver
+    class ControlledResizeObserver implements ResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        resizeObservations.push({ callback: this.callback, element })
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = ControlledResizeObserver
+
+    try {
+      await act(async () => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: 20 }, (_, index) =>
+              userEntry(`user-${index}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: 20 }, (_, index) =>
+              assistantRun(`run-${index}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            virtualizeTurnGroups={{}}
+            suppressEmptyState
+          />,
+        )
+      })
+
+      const scrollContainer = container.querySelector<HTMLElement>(
+        '[data-streaming-style-part="chat-scroll-container"]',
+      )
+      const row = container.querySelector<HTMLElement>('[data-chat-virtual-row="true"]')
+      expect(scrollContainer).not.toBeNull()
+      expect(row).not.toBeNull()
+      const rowObservation = resizeObservations.find(({ element }) => (
+        element.matches('[data-chat-virtual-row-measurement="true"]')
+      ))
+      expect(rowObservation).toBeDefined()
+      if (!scrollContainer || !row) throw new Error('Expected virtual transcript elements')
+      const reservedHeightBeforeGesture = row.style.height
+
+      await act(async () => {
+        scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }))
+        rowObservation?.callback(
+          [testResizeObserverEntry(rowObservation.element, 900)],
+          {} as ResizeObserver,
+        )
+      })
+      expect(row.style.height).toBe(reservedHeightBeforeGesture)
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 140))
+      })
+      expect(row.style.height).toBe('900px')
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('tracks the actual disclosure collapse height instead of clipping to the final height immediately', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const resizeCallbacks = new Map<Element, ResizeObserverCallback>()
+    class ControlledResizeObserver implements ResizeObserver {
+      private observedElements = new Set<Element>()
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        this.observedElements.add(element)
+        resizeCallbacks.set(element, this.callback)
+      }
+      unobserve(element: Element) {
+        this.observedElements.delete(element)
+        resizeCallbacks.delete(element)
+      }
+      disconnect() {
+        for (const element of this.observedElements) resizeCallbacks.delete(element)
+        this.observedElements.clear()
+      }
+    }
+    globalThis.ResizeObserver = ControlledResizeObserver
+
+    try {
+      await act(async () => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={[
+              userEntry('user-0', 0, Date.UTC(2026, 5, 11, 18, 20)),
+              {
+                ...userEntry('steer-0', 0, Date.UTC(2026, 5, 11, 18, 21)),
+                messageIndex: 1,
+                text: 'Steer this work',
+                delivery: 'steer',
+              },
+            ]}
+            agentRunEntries={[steeringBoundaryRun('run-0', 0)]}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            virtualizeTurnGroups={{}}
+            suppressEmptyState
+          />,
+        )
+      })
+
+      const scrollContainer = container.querySelector<HTMLElement>(
+        '[data-streaming-style-part="chat-scroll-container"]',
+      )
+      const row = container.querySelector<HTMLElement>('[data-chat-virtual-row="true"]')
+      const measurement = row?.querySelector<HTMLElement>('[data-chat-virtual-row-measurement="true"]')
+      const disclosureButton = row?.querySelector<HTMLButtonElement>(
+        '[data-streaming-style-part="worked-disclosure-button"]',
+      )
+      expect(scrollContainer).not.toBeNull()
+      expect(row).not.toBeNull()
+      expect(measurement).not.toBeNull()
+      expect(disclosureButton).not.toBeNull()
+      if (!scrollContainer || !row || !measurement || !disclosureButton) {
+        throw new Error('Expected virtual transcript disclosure elements')
+      }
+
+      await act(async () => {
+        disclosureButton.click()
+      })
+      const disclosureBody = row.querySelector<HTMLElement>(
+        '[data-streaming-style-part="worked-disclosure-body"]',
+      )
+      expect(disclosureBody).not.toBeNull()
+      if (!disclosureBody) throw new Error('Expected expanded disclosure body')
+      Object.defineProperty(measurement, 'offsetHeight', { configurable: true, value: 500 })
+      Object.defineProperty(disclosureBody, 'offsetHeight', { configurable: true, value: 300 })
+
+      await act(async () => {
+        resizeCallbacks.get(measurement)?.(
+          [{ target: measurement, borderBoxSize: [{ blockSize: 500 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      const expandedRowHeight = row.style.height
+      expect(expandedRowHeight).toBe('500px')
+
+      await act(async () => {
+        scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }))
+        disclosureButton.click()
+      })
+
+      expect(row.style.height).toBe(expandedRowHeight)
+
+      await act(async () => {
+        resizeCallbacks.get(measurement)?.(
+          [{ target: measurement, borderBoxSize: [{ blockSize: 350 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(row.style.height).toBe('350px')
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('remounts culled sibling work items for the full nested disclosure transition', async () => {
+    vi.useFakeTimers()
+    const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get: () => 100,
+    })
+
+    const intersectionObservers: SelectiveIntersectionObserver[] = []
+    class SelectiveIntersectionObserver implements IntersectionObserver {
+      readonly root = null
+      readonly rootMargin = '1200px 0px 1200px 0px'
+      readonly thresholds = [0]
+      private disconnected = false
+      private element: Element | null = null
+      constructor(private readonly callback: IntersectionObserverCallback) {
+        intersectionObservers.push(this)
+      }
+      observe(element: Element) {
+        this.element = element
+      }
+      flush() {
+        if (this.disconnected || !this.element) return
+        this.callback(
+          [{
+            target: this.element,
+            isIntersecting: this.element.getAttribute('data-chat-agent-item-key') !== 'second-work',
+          } as IntersectionObserverEntry],
+          this,
+        )
+      }
+      get itemKey() {
+        return this.element?.getAttribute('data-chat-agent-item-key') ?? null
+      }
+      get isActive() {
+        return !this.disconnected && this.element !== null
+      }
+      unobserve(element: Element) {
+        if (this.element === element) this.element = null
+      }
+      disconnect() {
+        this.disconnected = true
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return []
+      }
+    }
+    ;(globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver =
+      SelectiveIntersectionObserver
+
+    const commandWorkItem = (key: string, commands: string[]): AgentEventItem => ({
+      kind: 'interleaved-explore',
+      key,
+      runId: 'run-disclosures',
+      isActive: false,
+      items: commands.map((command, index) => ({
+        kind: 'tool',
+        key: `${key}-tool-${index}`,
+        runId: 'run-disclosures',
+        callId: `${key}-call-${index}`,
+        label: `Ran ${command}`,
+        status: 'completed',
+        toolName: 'CodexCommandExec',
+        tool: {
+          kind: 'terminal',
+          protocol: 'bash',
+          isExploreLike: true,
+          command,
+        },
+        payload: {
+          args: { command },
+          result: { success: { stdout: `${command} output` } },
+        },
+      })),
+    })
+    const run: AgentRunEntry = {
+      key: 'run-disclosures',
+      turnIndex: 0,
+      runId: 'run-disclosures',
+      items: [
+        commandWorkItem('first-work', ['printf first', 'printf nested']),
+        commandWorkItem('second-work', ['printf sibling']),
+        {
+          kind: 'error',
+          key: 'run-disclosures-error',
+          runId: 'run-disclosures',
+          message: 'Command failed',
+        },
+        {
+          kind: 'assistant',
+          key: 'run-disclosures-assistant',
+          runId: 'run-disclosures',
+          segmentId: 'run-disclosures-segment',
+          text: 'Done',
+          isFinal: true,
+        },
+      ],
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={[userEntry('user-disclosures', 0, Date.UTC(2026, 5, 11, 18, 20))]}
+            agentRunEntries={[run]}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={(item) => item.kind === 'interleaved-explore' ? (
+              <SharedInterleavedExploreView item={item} isStreaming={false} renderTool={() => null} />
+            ) : item.kind === 'assistant' ? <p>{item.text}</p> : null}
+            visualStyle="inline-start"
+            virtualizeTurnGroups={{}}
+            suppressEmptyState
+          />,
+        )
+      })
+
+      await act(async () => {
+        vi.advanceTimersByTime(651)
+      })
+      await act(async () => {})
+      expect(
+        container.querySelector('[data-chat-virtual-row="true"]')?.getAttribute('data-chat-virtual-row-culling-suspended'),
+      ).toBeNull()
+      expect(
+        Array.from(container.querySelectorAll('[data-chat-agent-item-key]')).map((element) => (
+          element.getAttribute('data-chat-agent-item-key')
+        )),
+      ).toEqual(expect.arrayContaining(['first-work', 'second-work']))
+      await act(async () => {
+        intersectionObservers.forEach((observer) => observer.flush())
+      })
+
+      expect(
+        intersectionObservers.filter((observer) => observer.isActive).map((observer) => observer.itemKey),
+      ).toContain('second-work')
+      expect(container.querySelectorAll('[data-chat-agent-item-culled="true"]')).toHaveLength(1)
+      expect(
+        container.querySelector('[data-chat-agent-item-key="second-work"] [data-streaming-style-part="interleaved-button"]'),
+      ).toBeNull()
+
+      const firstSummary = container.querySelector<HTMLButtonElement>(
+        '[data-streaming-style-part="interleaved-button"]',
+      )
+      await act(async () => {
+        firstSummary?.click()
+      })
+
+      expect(container.querySelector('[data-chat-agent-item-culled="true"]')).toBeNull()
+      expect(
+        container.querySelector('[data-chat-agent-item-key="second-work"] [data-streaming-style-part="interleaved-button"]'),
+      ).not.toBeNull()
+
+      await act(async () => {
+        vi.advanceTimersByTime(651)
+      })
+      await act(async () => {
+        intersectionObservers.forEach((observer) => observer.flush())
+      })
+      expect(container.querySelectorAll('[data-chat-agent-item-culled="true"]')).toHaveLength(1)
+
+      const nestedCommand = container.querySelector<HTMLButtonElement>(
+        '[data-streaming-style-part="interleaved-command-title"]',
+      )
+      expect(nestedCommand).not.toBeNull()
+      await act(async () => {
+        nestedCommand?.click()
+      })
+
+      expect(container.querySelector('[data-chat-agent-item-culled="true"]')).toBeNull()
+      expect(
+        container.querySelector('[data-chat-agent-item-key="second-work"] [data-streaming-style-part="interleaved-button"]'),
+      ).not.toBeNull()
+
+      await act(async () => {
+        vi.advanceTimersByTime(651)
+      })
+      await act(async () => {
+        intersectionObservers.forEach((observer) => observer.flush())
+      })
+      expect(container.querySelectorAll('[data-chat-agent-item-culled="true"]')).toHaveLength(1)
+    } finally {
+      restorePropertyDescriptor(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a final response mounted on the first frame of a virtual row', async () => {
+    class OffscreenIntersectionObserver {
+      private disconnected = false
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        queueMicrotask(() => {
+          if (this.disconnected) return
+          this.callback(
+            [{ target: element, isIntersecting: false } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          )
+        })
+      }
+      unobserve() {}
+      disconnect() {
+        this.disconnected = true
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return []
+      }
+    }
+    ;(globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver =
+      OffscreenIntersectionObserver
+    const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get: () => 100,
+    })
+
+    try {
+      await act(async () => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={[userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20))]}
+            agentRunEntries={[assistantRun('run-1', 0)]}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            virtualizeTurnGroups={{ overscanPx: 200 }}
+            suppressEmptyState
+          />,
+        )
+      })
+      await act(async () => {})
+
+      expect(container.textContent).toContain('Reply 0')
+      expect(container.querySelector('[data-chat-agent-item-culled="true"]')).toBeNull()
+    } finally {
+      restorePropertyDescriptor(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
+    }
+  })
+
+  it('preserves the live in-row offset when history resolves before the passive scroll listener', async () => {
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {},
+      scrollHeight: 10_000,
+      clientHeight: 400,
+    })
+    const onShowEarlier = vi.fn()
+
+    try {
+      const renderTranscript = (maxTurnGroups: number) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: 6 }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: 6 }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            renderWindow={{ maxTurnGroups, onShowEarlier }}
+            virtualizeTurnGroups={{ overscanPx: 0 }}
+            suppressEmptyState
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(3)
+      })
+
+      const scrollContainer = container.querySelector<HTMLElement>(
+        '[data-streaming-style-part="chat-scroll-container"]',
+      )
+      expect(scrollContainer).not.toBeNull()
+      if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+
+      // Establish a non-following viewport, then prepend one equal-height turn.
+      scrollContainer.scrollTop = 100
+      await act(async () => {
+        scrollContainer.dispatchEvent(new Event('scroll'))
+      })
+      await act(async () => {
+        renderTranscript(4)
+      })
+      const firstPrependScrollTop = scrollContainer.scrollTop
+      const prependedTurnHeight = firstPrependScrollTop - 100
+      expect(prependedTurnHeight).toBeGreaterThan(0)
+
+      // Model the browser applying another wheel delta immediately before the
+      // next history page commits. No scroll event has reached React yet.
+      const liveScrollTop = firstPrependScrollTop + 25
+      scrollContainer.scrollTop = liveScrollTop
+      await act(async () => {
+        renderTranscript(5)
+      })
+
+      expect(scrollContainer.scrollTop).toBeCloseTo(
+        liveScrollTop + prependedTurnHeight,
+        5,
+      )
+    } finally {
+      restoreLayout()
+    }
   })
 
   it('keeps the saved anchor turn mounted when a background render window opens', async () => {
