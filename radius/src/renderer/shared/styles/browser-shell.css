@@ -27,6 +27,28 @@
 @source '../../../../../packages/brand-icons/src/**/*.{ts,tsx}';
 @source '../../../../../packages/design-panel-ui/src/**/*.{ts,tsx}';
 
+.chat-mermaid-diagram [data-chat-mermaid-vector] > svg {
+  display: block;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: auto;
+}
+
+.chat-mermaid-controls-surface {
+  border: 1px solid color-mix(in srgb, var(--chat-surface-border) 72%, rgba(0, 0, 0, 0.12));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--chat-surface-elevated) 88%, white);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+:root.dark .chat-mermaid-controls-surface,
+:root[data-theme='dark'] .chat-mermaid-controls-surface,
+.dark .chat-mermaid-controls-surface {
+  background: color-mix(in srgb, var(--chat-surface-elevated) 92%, rgba(255, 255, 255, 0.06));
+}
+
 [data-interleaved-file-link]:hover,
 [data-interleaved-file-link]:focus-visible {
   text-decoration-line: underline;
