@@ -116,6 +116,40 @@ describe('explore event model', () => {
     expect(getLastExploreToolIcon([tool({ label: 'Checked status' })])).toBe(LayoutGrid)
   })
 
+  it('shows the exact WebFetch page with a globe icon without repeating the fetch verb', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'workos-identity-linking',
+        toolName: 'WebFetch',
+        label: 'Fetching page',
+        status: 'started',
+        payload: {
+          args: {
+            url: 'https://workos.com/docs/user-management/identity-linking?source=radius#automatic-linking',
+          },
+          streamingOutput: 'Fetching',
+        },
+        tool: { kind: 'browser', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toHaveLength(1)
+    expect(model.details[0]).toMatchObject({
+      verb: 'fetched',
+      label: 'workos.com/docs/user-management/identity-linking',
+      isRunning: true,
+    })
+    expect(__sharedInterleavedExploreViewTest.detailTitle(model.details[0], true)).toBe(
+      'Fetching workos.com/docs/user-management/identity-linking',
+    )
+    expect(__sharedInterleavedExploreViewTest.detailTitle(model.details[0], false)).toBe(
+      'Fetched workos.com/docs/user-management/identity-linking',
+    )
+    expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(Globe)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], true)).toBe(Globe)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], false)).toBe(Globe)
+  })
+
   it('detects MCP-only headings without needing repeated subevent icons', () => {
     const mcpTool = tool({
       toolName: 'CodexMcpTool',

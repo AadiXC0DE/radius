@@ -248,6 +248,25 @@ function pathFromTool(item: ToolItem): string {
   return shellArgPath(success) || shellArgPath(args) || ''
 }
 
+function webFetchTargetLabel(item: ToolItem, fallbackLabel: string): string {
+  const { args, success } = extractPayload(item)
+  const rawUrl = [success.final_url, success.finalUrl, success.url, args.url]
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    ?.trim()
+
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl)
+      const pathname = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/$/, '')
+      return `${parsed.hostname}${pathname}`
+    } catch {
+      return rawUrl
+    }
+  }
+
+  return stripToolLabelPrefix(fallbackLabel, /^(?:fetching|fetched)\s+/i) || 'page'
+}
+
 function fileChangeDetail(item: ToolItem): WorkDetail {
   const { args, projectPath, success, streamingOutput } = extractPayload(item)
   const change = describeFileChange({ args, projectPath, success, streamingOutput })
@@ -303,7 +322,7 @@ function classifyTool(item: ToolItem): WorkDetail {
     return {
       key: item.key,
       verb: isFetch ? 'fetched' : 'searched',
-      label: isFetch ? label : getSearchDetailLabel(item, label, 'web'),
+      label: isFetch ? webFetchTargetLabel(item, label) : getSearchDetailLabel(item, label, 'web'),
       tool: item,
     }
   }
@@ -1086,6 +1105,9 @@ function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | u
   const hasRunningFileChanges = model.counts.runningCreated + model.counts.runningEdited + model.counts.runningDeleted > 0
   if (hasFileChanges || hasRunningFileChanges) return PencilLine
 
+  const hasFetches = model.counts.fetched + model.counts.runningFetched > 0
+  if (hasFetches) return Globe
+
   const hasSearches = model.counts.searches + model.counts.runningSearches > 0
   if (hasSearches) {
     const hasWebSearches = model.details.some((detail) => detail.verb === 'searched' && detail.tool?.tool?.protocol === 'web')
@@ -1489,6 +1511,7 @@ export const __sharedInterleavedExploreViewTest = {
   activityIconForDetail,
   activityIconForWorkModel,
   generateWorkSummary,
+  detailTitle,
   expandedFileChangeTitle,
   getDirectCommandShellDetail,
   getDirectFileChangeDetail,
