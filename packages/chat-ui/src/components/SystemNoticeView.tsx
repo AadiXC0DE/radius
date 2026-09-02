@@ -24,6 +24,42 @@ export function SystemNoticeView({
   isStreaming?: boolean
 }) {
   if (item.display === 'status') {
+    if (item.details?.projectionPending === true) {
+      return (
+        <div
+          role="status"
+          data-chat-projection-pending="true"
+          data-chat-projection-height-aware="true"
+          data-chat-projection-structural={
+            [1, 2].includes(Number(
+              (item.details?.projectionPendingRenderManifest as { version?: unknown } | undefined)?.version,
+            ))
+              ? 'true'
+              : 'false'
+          }
+          aria-label={item.message}
+          className="relative min-h-14 animate-pulse overflow-hidden py-1 text-neutral-200/80 dark:text-neutral-800/80"
+          style={{ minHeight: 'var(--chat-projection-placeholder-height, 3.5rem)' }}
+        >
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-1 left-0 w-[72%] rounded"
+            style={{
+              backgroundImage: 'repeating-linear-gradient(to bottom, currentColor 0 0.75rem, transparent 0.75rem 3rem)',
+            }}
+          />
+          <span
+            aria-hidden="true"
+            className="absolute bottom-1 left-0 top-7 w-[54%] rounded opacity-80"
+            style={{
+              backgroundImage: 'repeating-linear-gradient(to bottom, currentColor 0 0.75rem, transparent 0.75rem 3rem)',
+            }}
+          />
+          <span className="sr-only">{item.message}</span>
+        </div>
+      )
+    }
+
     if (item.presentation === 'stopped') {
       return (
         <output className="block border-b border-neutral-200/80 pb-2 text-right text-[15px] font-normal leading-6 text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">

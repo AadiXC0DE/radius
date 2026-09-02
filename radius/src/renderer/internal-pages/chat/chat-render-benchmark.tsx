@@ -559,6 +559,8 @@ function BenchmarkTranscriptPane({
             suppressEmptyState
             scrollToBottomOnMount={!hidden}
             renderWindow={renderWindow}
+            containOffscreenTurnGroups={hidden}
+            virtualizeTurnGroups={hidden ? undefined : {}}
             deferHistoricalAgentContent={deferHistoricalAgentContent}
             suspendAgentContent={suspendAgentContent}
           />

@@ -25,6 +25,33 @@ describe('SystemNoticeView', () => {
     container.remove()
   })
 
+  it('renders pending historical projections as an accessible skeleton', async () => {
+    await act(async () => {
+      root.render(
+        <SystemNoticeView
+          item={{
+            kind: 'system',
+            key: 'pending-history',
+            level: 'info',
+            message: 'Loading earlier response…',
+            display: 'status',
+            details: {
+              projectionPending: true,
+              projectionPendingRenderManifest: { version: 1 },
+            },
+          }}
+        />,
+      )
+    })
+
+    const status = container.querySelector<HTMLElement>('[data-chat-projection-pending="true"]')
+    expect(status?.getAttribute('role')).toBe('status')
+    expect(status?.getAttribute('aria-label')).toBe('Loading earlier response…')
+    expect(status?.dataset.chatProjectionHeightAware).toBe('true')
+    expect(status?.dataset.chatProjectionStructural).toBe('true')
+    expect(status?.querySelectorAll('[aria-hidden="true"]')).toHaveLength(2)
+  })
+
   it('renders reconnect progress with the streaming tool-row treatment', async () => {
     await act(async () => {
       root.render(

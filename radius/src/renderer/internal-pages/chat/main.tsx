@@ -11,6 +11,7 @@ import {
   type ChatFileChangeSummaryActionContext,
   type ChatInputEditorContent,
   type ChatInputModelSelection,
+  type ChatVirtualTurnRangeIntent,
 } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
 import {
@@ -23,6 +24,7 @@ import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
 
 import {
   CHAT_PAGE,
+  CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION,
   NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
   type ChatPageCommand,
   type ChatPageSnapshot,
@@ -56,17 +58,17 @@ import {
   sendChatSurfaceSelectRecentProject,
   sendChatSurfaceTerminalFocusChanged,
 } from '@shared/internal-pages/chat-surface-commands'
-import type {
-  BrowserShellChatResumeAdviceRequest,
-  BrowserShellChatResumeAdviceResponse,
-  BrowserShellChatBackgroundTasksGetRequest,
-  BrowserShellChatBackgroundTasksGetResponse,
-  BrowserShellChatBackgroundTasksSnapshot,
-  BrowserShellChatResumeWarningDismissRequest,
-  BrowserShellChatBackgroundTaskStopRequest,
-  BrowserShellChatBackgroundTaskStopResponse,
-  BrowserShellChatResumeWarningDismissResponse,
-  BrowserShellRuntimeSelection,
+import {
+  type BrowserShellChatResumeAdviceRequest,
+  type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatBackgroundTasksGetRequest,
+  type BrowserShellChatBackgroundTasksGetResponse,
+  type BrowserShellChatBackgroundTasksSnapshot,
+  type BrowserShellChatResumeWarningDismissRequest,
+  type BrowserShellChatBackgroundTaskStopRequest,
+  type BrowserShellChatBackgroundTaskStopResponse,
+  type BrowserShellChatResumeWarningDismissResponse,
+  type BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type {
   ProjectGitCheckoutBranchRequest,
@@ -221,6 +223,12 @@ import {
   isPendingUserMessageConfirmed,
   type PendingUserMessage,
 } from './pending-user-message-reconciliation'
+import {
+  buildHistoricalMessageAgentRuns,
+  maskPendingHistoricalAgentRuns,
+  mergeHistoricalAndLiveAgentRuns,
+  prioritizeLayoutPlanTurnIndexes,
+} from './historical-agent-runs'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
 import {
   dismissPrelaunchBootShell,
@@ -301,18 +309,15 @@ const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 // wedge only resolves this way when a drained send truly went nowhere.
 const QUEUED_DRAIN_WATCHDOG_MS = 30_000
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
-const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
+const CHAT_PAGE_READY_CAPABILITIES = {
+  surfaceOwnedTurnHydration: CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION,
+} as const
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const COMPOSER_FOCUS_HINT_DISPLAY = formatShortcutById('chat.focus-composer')
 const COMPOSER_FOCUS_HINT = COMPOSER_FOCUS_HINT_DISPLAY
   ? `${COMPOSER_FOCUS_HINT_DISPLAY} to focus`
   : undefined
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
-const INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS = 8
-const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
-const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
-const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
-const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
 const INTERNAL_CHAT_BRANCH_BRIDGE_REQUEST_ID_BASE = 1_000_000
 const INTERNAL_CHAT_BRANCH_BRIDGE_TIMEOUT_MS = 30_000
 
@@ -625,46 +630,6 @@ function createClientMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: boolean): AgentRunEntry[] {
-  let nextTurnIndex = 0
-  let currentTurnIndex = -1
-  const runs: AgentRunEntry[] = []
-  messages.forEach((message, messageIndex) => {
-    if (message.role === 'user') {
-      if (message.metadata?.delivery === 'steer') return
-      currentTurnIndex = nextTurnIndex
-      nextTurnIndex += 1
-      return
-    }
-    if (message.role !== 'assistant') return
-    const text = getChatMessageText(message).trim()
-    if (!text) return
-
-    const runId = typeof message.metadata?.runId === 'string'
-      ? message.metadata.runId
-      : `message-run-${message.id}`
-    const segmentId = typeof message.metadata?.callId === 'string'
-      ? message.metadata.callId
-      : `message-segment-${message.id}`
-    runs.push({
-      key: `message-run-${message.id}`,
-      runId,
-      turnIndex: Math.max(0, currentTurnIndex),
-      items: [
-        {
-          kind: 'assistant',
-          key: `message-assistant-${message.id}`,
-          runId,
-          segmentId,
-          text,
-          isFinal: !isStreaming || messageIndex < messages.length - 1,
-        },
-      ],
-    })
-  })
-  return runs
-}
-
 function pendingMessageToEntry(
   message: PendingUserMessage,
   index: number,
@@ -723,11 +688,34 @@ function getDocumentVisible(): boolean {
   return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
 }
 
+function subscribeDocumentVisible(onStoreChange: () => void): () => void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
+
+  document.addEventListener('visibilitychange', onStoreChange)
+  window.addEventListener('pageshow', onStoreChange)
+  window.addEventListener('focus', onStoreChange)
+  window.addEventListener('blur', onStoreChange)
+  return () => {
+    document.removeEventListener('visibilitychange', onStoreChange)
+    window.removeEventListener('pageshow', onStoreChange)
+    window.removeEventListener('focus', onStoreChange)
+    window.removeEventListener('blur', onStoreChange)
+  }
+}
+
+function useDocumentVisible(): boolean {
+  return React.useSyncExternalStore(subscribeDocumentVisible, getDocumentVisible, () => true)
+}
+
 function isChatPageForegroundForTranscript(
   visibilityState: ChatPageVisibilityStatePayload | null,
-  hasHostBridge: boolean,
+  documentVisible: boolean,
 ): boolean {
-  if (!visibilityState) return !hasHostBridge && getDocumentVisible()
+  // A restored or freshly reloaded ContentView can become paint-visible before
+  // the host replays its visibility payload. Treat the document's own lifecycle
+  // signal as the temporary authority so viewport hydration starts on the first
+  // frame instead of leaving a visible chat permanently on coarse skeletons.
+  if (!visibilityState) return documentVisible
 
   // `pageVisible` is native/compositor state and can lag a tab activation while
   // the ContentView rebinds. Treat the active chat tab as foreground for
@@ -981,7 +969,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [closeMenu, focusChatInput, requestTerminalFocus])
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
-  const { info, post, bridge } = useContentViewPage(CHAT_PAGE, {
+  const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
     },
@@ -1053,9 +1041,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       projectBranchesUpdatedRef.current?.(payload)
     },
   })
+  const documentVisible = useDocumentVisible()
   const isInternalChatPageVisible = isChatPageForegroundForTranscript(
     hostVisibilityState,
-    Boolean(bridge),
+    documentVisible,
   )
 
   const requestBranchDropdownProjectGit = React.useCallback((
@@ -1264,6 +1253,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         type: 'ready',
         chatId,
         presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+        capabilities: CHAT_PAGE_READY_CAPABILITIES,
       })
       focusChatInput()
       // Bounded re-announce in case the bridge install races the commit; a
@@ -1275,6 +1265,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             type: 'ready',
             chatId,
             presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+            capabilities: CHAT_PAGE_READY_CAPABILITIES,
           })
         }, delayMs)
         warmAdoptReadyRetryTimersRef.current.push(timer)
@@ -1340,6 +1331,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       type: 'ready',
       chatId,
       presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+      capabilities: CHAT_PAGE_READY_CAPABILITIES,
     })
   }, [chatId, postChatCommand])
 
@@ -1572,29 +1564,74 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [confirmedClientMessageIds])
 
   // The surface owns its own reducer and subscribes directly to the raw turn
-  // event stream (relayed by the host, fanned out by main). This decouples live
-  // rendering from the host pushing a reduced snapshot — the dependency that
-  // froze streaming whenever the host stopped painting. The host snapshot's
-  // agentRuns is only a back-compat fallback for older host bundles.
+  // event stream (relayed by the host, fanned out by main). Current pages
+  // advertise that capability in every ready command, so the host never sends
+  // the deprecated agentRuns fallback to this bundle.
   const surfaceTurns = useSurfaceChatTurns(
     resolvedChatId,
     snapshot?.session?.activeTurnId ?? null,
     snapshot?.context?.identity.sessionId ?? null,
     snapshot?.session?.activeTurnIndex ?? null,
   )
-  const liveAgentRuns = surfaceTurns.agentRuns.length > 0
-    ? surfaceTurns.agentRuns
-    : (snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS)
+  const liveAgentRuns = surfaceTurns.agentRuns
   const isStreaming = surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
-  const fallbackAgentRuns = React.useMemo(
-    () => buildFallbackAgentRuns(confirmedMessages, isStreaming),
+  const historicalMessageAgentRuns = React.useMemo(
+    () => buildHistoricalMessageAgentRuns(confirmedMessages, isStreaming),
     [confirmedMessages, isStreaming],
+  )
+  const pendingViewportProjectionTurnIndexes = React.useMemo(() => {
+    const projectedRootTurnIndexes = new Set<number>()
+    for (const run of liveAgentRuns) {
+      if (run.origin !== 'agent') projectedRootTurnIndexes.add(run.turnIndex)
+    }
+    const unavailableTurnIndexes = new Set(
+      surfaceTurns.viewportProjectionUnavailableTurnIndexes ?? [],
+    )
+
+    // Keep every historical-only row in the same bounded loading
+    // presentation until its rich projection is ready. Restricting the mask
+    // to the *current* viewport made rows oscillate between a short loading
+    // state and an obsolete multi-thousand-pixel durable fallback as measured
+    // heights moved the virtual range. That feedback loop could both exceed
+    // React's update-depth limit and teleport the reader. Recent/raw-hydrated
+    // rows already have a root run and unavailable projections deliberately
+    // fall back to their durable final text.
+    const pendingTurnIndexes = new Set<number>()
+    for (const run of historicalMessageAgentRuns) {
+      if (
+        !projectedRootTurnIndexes.has(run.turnIndex)
+        && !unavailableTurnIndexes.has(run.turnIndex)
+      ) {
+        pendingTurnIndexes.add(run.turnIndex)
+      }
+    }
+    return pendingTurnIndexes
+  }, [
+    historicalMessageAgentRuns,
+    liveAgentRuns,
+    surfaceTurns.viewportProjectionUnavailableTurnIndexes,
+  ])
+  const visibleHistoricalMessageAgentRuns = React.useMemo(
+    () => maskPendingHistoricalAgentRuns(
+      historicalMessageAgentRuns,
+      pendingViewportProjectionTurnIndexes,
+      surfaceTurns.viewportRenderManifestsByTurnIndex,
+      confirmedMessages,
+      surfaceTurns.viewportLayoutPlansByTurnIndex,
+    ),
+    [
+      confirmedMessages,
+      historicalMessageAgentRuns,
+      pendingViewportProjectionTurnIndexes,
+      surfaceTurns.viewportRenderManifestsByTurnIndex,
+      surfaceTurns.viewportLayoutPlansByTurnIndex,
+    ],
   )
   // Drop runs a streaming resubmit has already superseded before the surface
   // reducer prunes them, so the failed run never flashes as "Working for 1s"
   // for the one frame between isStreaming flipping true and the prune effect.
   const surfaceAgentRuns = filterReplacedAgentRuns(
-    liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns,
+    mergeHistoricalAndLiveAgentRuns(visibleHistoricalMessageAgentRuns, liveAgentRuns),
     {
       isStreaming,
       activeTurnIndex: snapshot?.session?.activeTurnIndex,
@@ -1621,6 +1658,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const promptHistoryEntries = React.useMemo(
     () => buildChatInputPromptHistoryEntries(userMessageEntries),
     [userMessageEntries],
+  )
+  const transcriptTurnIndexesSignature = [...new Set(
+    userMessageEntries
+      .map((entry) => entry.turnIndex)
+      .filter((turnIndex) => Number.isFinite(turnIndex)),
+  )].join(',')
+  const transcriptTurnIndexes = React.useMemo(
+    () => transcriptTurnIndexesSignature
+      ? transcriptTurnIndexesSignature.split(',').map(Number)
+      : [],
+    [transcriptTurnIndexesSignature],
   )
 
   // These memos read the module-level catalog registry, which the async
@@ -1708,24 +1756,38 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [activePlanTurn?.turnId, activePlanTurn?.turnIndex, surfaceTurns.planProgress, transcriptAgentRuns],
   )
   const visibleTranscriptAgentRuns = planProgressState.transcriptAgentRuns
-  const transcriptRenderWindow = !isInternalChatPageVisible &&
-    userMessageEntries.length > INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS
-    ? {
-        maxTurnGroups: INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS,
-        label: `${userMessageEntries.length - INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
-      }
-    : undefined
-  const deferHistoricalAgentContent = isInternalChatPageVisible &&
-    userMessageEntries.length > INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS
-    ? {
-        initialTailTurnGroups: INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS,
-        batchSize: INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE,
-        batchDelayMs: INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS,
-      }
-    : undefined
-  const suspendAgentContent = isInternalChatPageVisible
-    ? undefined
-    : { placeholderMinHeight: INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT }
+  const ensureRichSurfaceTurns = surfaceTurns.ensureRichTurns
+  const preloadSurfaceTurnLayoutPlans = surfaceTurns.preloadLayoutPlans
+  const handleVirtualizedTurnIndexesChange = React.useCallback((intent: ChatVirtualTurnRangeIntent) => {
+    void ensureRichSurfaceTurns(intent.prefetchTurnIndexes, {
+      visibleTurnIndexes: intent.visibleTurnIndexes,
+      // Projection can proceed in main while the compositor scrolls, but
+      // mounting markdown/tool/editor subtrees is delayed until the gesture
+      // settles. The runtime then publishes one prepared turn per frame.
+      deferPublication: intent.isScrolling,
+      incrementalPublication: true,
+      layoutWidth: intent.layoutWidth,
+      includeAgentRunActions: intent.includeAgentRunActions,
+    })
+    void preloadSurfaceTurnLayoutPlans(prioritizeLayoutPlanTurnIndexes(
+      transcriptTurnIndexes,
+      intent.prefetchTurnIndexes,
+      intent.direction,
+    ), {
+      layoutWidth: intent.layoutWidth,
+      includeAgentRunActions: intent.includeAgentRunActions,
+    })
+  }, [ensureRichSurfaceTurns, preloadSurfaceTurnLayoutPlans, transcriptTurnIndexes])
+  // Keep the same bounded virtual DOM mounted while the native tab is hidden.
+  // Replacing every visible agent body with a placeholder saved little beyond
+  // row virtualization, but guaranteed a blank/skeleton frame on tab return.
+  // Hidden tabs stop requesting new rich projections; their existing viewport
+  // rows remain intact and all offscreen rows remain unmounted.
+  const transcriptVirtualization = React.useMemo(() => ({
+    ...(isInternalChatPageVisible
+      ? { onVisibleTurnIndexesChange: handleVirtualizedTurnIndexesChange }
+      : {}),
+  }), [handleVirtualizedTurnIndexesChange, isInternalChatPageVisible])
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
   const messageAttachmentPreviewUrls = useBrowserShellMessageAttachmentPreviews(confirmedMessages)
   const providerConnectionStatus = React.useMemo(
@@ -3798,9 +3860,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount={isInternalChatPageVisible}
-        renderWindow={transcriptRenderWindow}
-        deferHistoricalAgentContent={deferHistoricalAgentContent}
-        suspendAgentContent={suspendAgentContent}
+        containOffscreenTurnGroups={false}
+        virtualizeTurnGroups={transcriptVirtualization}
       />
     </CitationSourceProvider>
   )

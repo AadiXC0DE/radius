@@ -51,10 +51,16 @@ function assistantTextFromEvents(events: CanonicalRadiusAgentEvent[]): string {
     deltaText.set(key, chunks)
   }
 
-  return order
-    .map((key) => finalText.get(key) ?? (deltaText.get(key) ?? []).join(''))
-    .join('')
-    .trim()
+  // Persist the final visible assistant segment, not every interim preamble.
+  // Rich history puts earlier assistant text beside its tool activity inside
+  // Worked; concatenating those segments into the durable lightweight message
+  // creates a wall of text that later collapses when rich projection arrives.
+  for (let index = order.length - 1; index >= 0; index -= 1) {
+    const key = order[index]
+    const text = (finalText.get(key) ?? (deltaText.get(key) ?? []).join('')).trim()
+    if (text) return text
+  }
+  return ''
 }
 
 function sanitizeAgentEventForHistory(event: AgentEvent): AgentEvent | null {

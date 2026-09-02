@@ -272,9 +272,12 @@ export function createAssistantMarkdownComponents(options) {
         },
         img(props) {
             const { src, alt, ...rest } = props;
-            // Defer decoding off-screen images so large data-URI images in assistant
-            // markdown don't all decode into resident bitmaps at once.
-            return (<img src={src} alt={alt} className="my-2 h-auto max-w-full rounded" loading="lazy" decoding="async" {...rest}/>);
+            // Reserve deterministic geometry before decode. The intrinsic bitmap is
+            // contained inside the shared 16:9 layout contract, so historical layout
+            // does not shift when an off-screen image is mounted or decoded.
+            return (<span className="my-2 block aspect-video max-h-[360px] w-full overflow-hidden rounded">
+          <img src={src} alt={alt} className="h-full w-full object-contain" loading="lazy" decoding="async" {...rest}/>
+        </span>);
         },
         table(props) {
             return (<div className="my-4 overflow-hidden rounded-md border-[0.5px] border-neutral-300 dark:border-neutral-700">

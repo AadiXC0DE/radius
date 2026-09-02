@@ -1,15 +1,23 @@
 import type {
   AgentRunEntry,
   CanonicalRadiusAgentEvent,
+  ChatTurnRenderManifest,
   RadiusReducedPlanProgress,
 } from '@inspector/chat-core'
+import type { ChatTurnLayoutPlan } from '../../../../../packages/chat-ui/src/shells/chatTurnDeterministicLayout.ts'
+import * as chatTurnLayoutModule from '../../../../../packages/chat-ui/src/shells/chatTurnDeterministicLayout.ts'
 import * as radiusEventReducerModule from '../../../../../packages/chat-core/src/agent/radius-event-reducer.ts'
-import type {
-  BrowserShellChatEndPayload,
-  BrowserShellChatTurnActiveForConversationResponse,
-  BrowserShellChatTurnEventsPayload,
-  BrowserShellChatTurnHydrateResponse,
-  BrowserShellChatTurnResumeResponse,
+import {
+  CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+  CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+  CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+  CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT,
+  CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES,
+  type BrowserShellChatEndPayload,
+  type BrowserShellChatTurnActiveForConversationResponse,
+  type BrowserShellChatTurnEventsPayload,
+  type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatTurnResumeResponse,
 } from '@shared/chat/contracts'
 import { scheduleCoalesced, type CoalescedSchedule } from '@renderer/features/chat/lib/coalesced-schedule'
 import { createExternalStore, type ExternalStore } from '@renderer/shared/state/create-external-store'
@@ -28,6 +36,7 @@ function resolveModuleNamespace<T extends object>(module: T): T {
 }
 
 const { RadiusAgentEventReducer } = resolveModuleNamespace(radiusEventReducerModule)
+const { buildChatTurnLayoutPlan } = resolveModuleNamespace(chatTurnLayoutModule)
 
 /**
  * Surface-owned chat turn runtime.
@@ -56,12 +65,121 @@ const { RadiusAgentEventReducer } = resolveModuleNamespace(radiusEventReducerMod
  */
 
 const RESUME_POLL_INTERVAL_MS = 2_000
+const VIEWPORT_PROJECTION_CACHE_MAX_RETAINED_BYTES = 64 * 1024 * 1024
+const VIEWPORT_PROJECTION_CACHE_MAX_TURNS = 24
+const VIEWPORT_PROJECTION_MIN_WEIGHT_BYTES = 64 * 1024
+const VIEWPORT_PROJECTION_PUBLICATION_INTERVAL_MS = 16
+
+type HydratedViewportTurn = BrowserShellChatTurnHydrateResponse['turns'][number]
+
+/**
+ * Immutable Map view that publishes only changed entries. Creating a new
+ * external-store snapshot must change the map identity, but copying every
+ * historical layout plan for a one-turn update makes scroll hydration scale
+ * with the whole conversation. This overlay keeps publication O(delta) while
+ * preserving normal ReadonlyMap lookup and iteration semantics.
+ */
+class ReadonlyMapOverlay<K, V> implements ReadonlyMap<K, V> {
+  readonly size: number
+
+  constructor(
+    private readonly base: ReadonlyMap<K, V>,
+    private readonly delta: ReadonlyMap<K, V>,
+  ) {
+    let addedKeyCount = 0
+    for (const key of delta.keys()) {
+      if (!base.has(key)) addedKeyCount += 1
+    }
+    this.size = base.size + addedKeyCount
+  }
+
+  get(key: K): V | undefined {
+    return this.delta.has(key) ? this.delta.get(key) : this.base.get(key)
+  }
+
+  has(key: K): boolean {
+    return this.delta.has(key) || this.base.has(key)
+  }
+
+  *entries(): MapIterator<[K, V]> {
+    const replacedKeys = new Set<K>()
+    for (const [key, value] of this.base) {
+      if (this.delta.has(key)) {
+        replacedKeys.add(key)
+        yield [key, this.delta.get(key) as V]
+      } else {
+        yield [key, value]
+      }
+    }
+    for (const [key, value] of this.delta) {
+      if (!replacedKeys.has(key) && !this.base.has(key)) yield [key, value]
+    }
+  }
+
+  *keys(): MapIterator<K> {
+    for (const [key] of this.entries()) yield key
+  }
+
+  *values(): MapIterator<V> {
+    for (const [, value] of this.entries()) yield value
+  }
+
+  [Symbol.iterator](): MapIterator<[K, V]> {
+    return this.entries()
+  }
+
+  forEach(callbackfn: (value: V, key: K, map: ReadonlyMap<K, V>) => void, thisArg?: unknown): void {
+    for (const [key, value] of this.entries()) callbackfn.call(thisArg, value, key, this)
+  }
+}
+
+function publishReadonlyMapDelta<K, V>(
+  current: ReadonlyMap<K, V>,
+  entries: ReadonlyMap<K, V>,
+): ReadonlyMap<K, V> {
+  const changedEntries = new Map<K, V>()
+  for (const [key, value] of entries) {
+    if (!current.has(key) || current.get(key) !== value) changedEntries.set(key, value)
+  }
+  return changedEntries.size > 0
+    ? new ReadonlyMapOverlay(current, changedEntries)
+    : current
+}
+
+function waitForLayoutPlanBudget(): Promise<void> {
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    return new Promise((resolve) => {
+      window.requestIdleCallback(() => resolve(), { timeout: 100 })
+    })
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+export interface SurfaceRichTurnIntentOptions {
+  /** Rows intersecting the viewport; the remaining requested rows are prefetch. */
+  visibleTurnIndexes?: readonly number[]
+  /** Prepare/cache projections, but do not publish new rich React rows yet. */
+  deferPublication?: boolean
+  /** Publish at most one newly prepared turn per browser task/frame. */
+  incrementalPublication?: boolean
+  /** Current transcript width used by the deterministic layout compiler. */
+  layoutWidth?: number
+  includeAgentRunActions?: boolean
+}
 
 export interface SurfaceChatTurns {
   agentRuns: AgentRunEntry[]
   planProgress: RadiusReducedPlanProgress[]
+  /** Cached geometry is available before deferred rich-run publication. */
+  viewportRenderManifestsByTurnIndex: ReadonlyMap<number, ChatTurnRenderManifest>
+  /** Width-keyed deterministic geometry prepared from the exact rich runs. */
+  viewportLayoutPlansByTurnIndex: ReadonlyMap<number, ChatTurnLayoutPlan>
+  viewportProjectionUnavailableTurnIndexes: number[]
   isStreaming: boolean
   end: BrowserShellChatEndPayload | null
+  hasEarlierTurns: boolean
+  isLoadingEarlier: boolean
+  hydratedTurnCount: number
 }
 
 export interface RadiusCoreChatTurnApi {
@@ -79,7 +197,15 @@ export interface RadiusCoreChatTurnApi {
     conversationId: string
     sessionId?: string
   }): Promise<unknown>
-  hydrateConversation(request: { conversationId: string }): Promise<unknown>
+  hydrateConversation(request: {
+    conversationId: string
+    recentTurnLimit?: number
+    beforeTurnIndex?: number
+    turnIndex?: number
+    projectionOnly?: boolean
+    maxEventCount?: number
+    maxPayloadBytes?: number
+  }): Promise<unknown>
 }
 
 export function getRadiusCoreChatTurnApi(): RadiusCoreChatTurnApi | null {
@@ -183,16 +309,26 @@ function projectAgentRunsWithTurnMetadata(
         }
       : {}),
     items: run.items.slice(),
-  }))
+  })).sort((left, right) => (
+    (left.turnIndex ?? Number.MAX_SAFE_INTEGER) - (right.turnIndex ?? Number.MAX_SAFE_INTEGER)
+  ))
 }
 
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const EMPTY_PLAN_PROGRESS: RadiusReducedPlanProgress[] = []
+const EMPTY_RENDER_MANIFESTS: ReadonlyMap<number, ChatTurnRenderManifest> = new Map()
+const EMPTY_LAYOUT_PLANS: ReadonlyMap<number, ChatTurnLayoutPlan> = new Map()
 const EMPTY_SNAPSHOT: SurfaceChatTurns = {
   agentRuns: EMPTY_AGENT_RUNS,
   planProgress: EMPTY_PLAN_PROGRESS,
+  viewportRenderManifestsByTurnIndex: EMPTY_RENDER_MANIFESTS,
+  viewportLayoutPlansByTurnIndex: EMPTY_LAYOUT_PLANS,
+  viewportProjectionUnavailableTurnIndexes: [],
   isStreaming: false,
   end: null,
+  hasEarlierTurns: false,
+  isLoadingEarlier: false,
+  hydratedTurnCount: 0,
 }
 
 /**
@@ -231,9 +367,34 @@ export class SurfaceChatTurnRuntime {
 
   // Local reduction of the current conversation.
   private reducer = new RadiusAgentEventReducer()
+  private reducedAgentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
+  private reducedPlanProgress: RadiusReducedPlanProgress[] = EMPTY_PLAN_PROGRESS
   private agentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
   private planProgress: RadiusReducedPlanProgress[] = EMPTY_PLAN_PROGRESS
   private readonly turnIndexByTurnId = new Map<string, number>()
+  private readonly rawHydratedTurnIndexes = new Set<number>()
+  private readonly viewportAgentRunsByTurnIndex = new Map<number, AgentRunEntry[]>()
+  private readonly viewportPlanProgressByTurnIndex = new Map<number, RadiusReducedPlanProgress[]>()
+  private readonly viewportRenderManifestCache = new Map<number, ChatTurnRenderManifest>()
+  private viewportRenderManifestsByTurnIndex: ReadonlyMap<number, ChatTurnRenderManifest> = EMPTY_RENDER_MANIFESTS
+  private readonly viewportLayoutPlanCache = new Map<number, ChatTurnLayoutPlan>()
+  private viewportLayoutPlansByTurnIndex: ReadonlyMap<number, ChatTurnLayoutPlan> = EMPTY_LAYOUT_PLANS
+  private viewportLayoutWidth = 0
+  private viewportLayoutIncludesAgentRunActions = true
+  private readonly viewportProjectionWeightByTurnIndex = new Map<number, number>()
+  private readonly publishedViewportTurnIndexes = new Set<number>()
+  private readonly viewportProjectionUnavailableTurnIndexes = new Set<number>()
+  private desiredViewportTurnIndexes: number[] = []
+  private readonly desiredViewportTurnIndexSet = new Set<number>()
+  private desiredVisibleViewportTurnIndexes: number[] = []
+  private readonly desiredVisibleViewportTurnIndexSet = new Set<number>()
+  private readonly viewportProjectionHydrations = new Map<number, Promise<HydratedViewportTurn | null>>()
+  private viewportProjectionPump: Promise<number> | null = null
+  private desiredLayoutPlanTurnIndexes: number[] = []
+  private layoutPlanPreloadPump: Promise<number> | null = null
+  private viewportProjectionPublicationDeferred = false
+  private viewportProjectionIncrementalPublication = false
+  private viewportProjectionPublicationTimer: ReturnType<typeof setTimeout> | null = null
   private discoveredTurnId: string | null = null
   // The last turn we observed end for. Used to (a) stop the resume poll once a
   // turn ends and (b) avoid resurrecting an ended turn: after a stop the host
@@ -241,6 +402,10 @@ export class SurfaceChatTurnRuntime {
   // guarding on endedTurnId keeps the turn from re-attaching/re-streaming.
   private endedTurnId: string | null = null
   private end: BrowserShellChatEndPayload | null = null
+  private hasEarlierTurns = false
+  private isLoadingEarlier = false
+  private hydratedTurnCount = 0
+  private oldestHydratedTurnIndex: number | null = null
 
   // The turn we are currently resolved to (host hint ?? discovered, minus the
   // ended guard), or null. Drives both the live subscription and isStreaming.
@@ -275,11 +440,39 @@ export class SurfaceChatTurnRuntime {
     this.hydrateToken++
     this.reducer = new RadiusAgentEventReducer()
     this.turnIndexByTurnId.clear()
+    this.rawHydratedTurnIndexes.clear()
+    this.viewportAgentRunsByTurnIndex.clear()
+    this.viewportPlanProgressByTurnIndex.clear()
+    this.viewportRenderManifestCache.clear()
+    this.viewportRenderManifestsByTurnIndex = EMPTY_RENDER_MANIFESTS
+    this.viewportLayoutPlanCache.clear()
+    this.viewportLayoutPlansByTurnIndex = EMPTY_LAYOUT_PLANS
+    this.viewportLayoutWidth = 0
+    this.viewportProjectionWeightByTurnIndex.clear()
+    this.publishedViewportTurnIndexes.clear()
+    this.viewportProjectionUnavailableTurnIndexes.clear()
+    this.desiredViewportTurnIndexes = []
+    this.desiredViewportTurnIndexSet.clear()
+    this.desiredVisibleViewportTurnIndexes = []
+    this.desiredVisibleViewportTurnIndexSet.clear()
+    this.viewportProjectionHydrations.clear()
+    this.viewportProjectionPump = null
+    this.desiredLayoutPlanTurnIndexes = []
+    this.layoutPlanPreloadPump = null
+    this.viewportProjectionPublicationDeferred = false
+    this.viewportProjectionIncrementalPublication = false
+    this.cancelViewportProjectionPublication()
     this.discoveredTurnId = null
     this.endedTurnId = null
     this.end = null
+    this.hasEarlierTurns = false
+    this.isLoadingEarlier = false
+    this.hydratedTurnCount = 0
+    this.oldestHydratedTurnIndex = null
     this.agentRuns = EMPTY_AGENT_RUNS
     this.planProgress = EMPTY_PLAN_PROGRESS
+    this.reducedAgentRuns = EMPTY_AGENT_RUNS
+    this.reducedPlanProgress = EMPTY_PLAN_PROGRESS
     // Drop the previous conversation's hint. The hook forwards the new hint via
     // setVolatileInputs in a later effect of the same commit, so reconciling
     // here against the stale value would briefly attach to the old
@@ -310,6 +503,15 @@ export class SurfaceChatTurnRuntime {
     this.teardownSubscription()
     this.offTurnStarted?.()
     this.offTurnStarted = null
+    this.desiredViewportTurnIndexes = []
+    this.desiredViewportTurnIndexSet.clear()
+    this.desiredVisibleViewportTurnIndexes = []
+    this.desiredVisibleViewportTurnIndexSet.clear()
+    this.viewportProjectionHydrations.clear()
+    this.viewportProjectionPump = null
+    this.desiredLayoutPlanTurnIndexes = []
+    this.layoutPlanPreloadPump = null
+    this.cancelViewportProjectionPublication()
   }
 
   /**
@@ -372,10 +574,18 @@ export class SurfaceChatTurnRuntime {
     const api = this.resolveApi()
     if (!api) return
     try {
-      const response = (await api.hydrateConversation({ conversationId: chatId })) as
+      const response = (await api.hydrateConversation({
+        conversationId: chatId,
+        recentTurnLimit: CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+        maxEventCount: CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+        maxPayloadBytes: CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+      })) as
         | BrowserShellChatTurnHydrateResponse
         | undefined
       if (this.isStale(token) || !response?.ok) return
+      this.hasEarlierTurns = response.hasEarlierTurns === true
+      this.hydratedTurnCount = response.turns.length
+      this.oldestHydratedTurnIndex = normalizeTurnIndex(response.oldestHydratedTurnIndex)
       // Hydration backfills history (events) and the last end state. It is
       // scoped only by conversationId — the journal rows carry no sessionId —
       // so we must NOT adopt its `running` turn as the live one: a turn that
@@ -386,7 +596,10 @@ export class SurfaceChatTurnRuntime {
       let latestEnd: BrowserShellChatEndPayload | null = null
       for (const turn of response.turns) {
         const activeTurnIndex = normalizeTurnIndex(turn.activeTurnIndex)
-        if (activeTurnIndex !== null) this.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
+        if (activeTurnIndex !== null) {
+          this.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
+          this.rawHydratedTurnIndexes.add(activeTurnIndex)
+        }
         // A resubmit hint can be recorded (via setVolatileInputs) before this
         // async hydrate resolves — the hook forwards it synchronously right
         // after beginConversation. In that window the hint's prune ran against
@@ -438,6 +651,546 @@ export class SurfaceChatTurnRuntime {
     } catch {
       // Hydration is best-effort; live subscription still recovers state.
     }
+  }
+
+  /** Load one older bounded page without resetting the live/recent reducer. */
+  readonly loadEarlier = async (): Promise<number> => {
+    const chatId = this.chatId
+    const beforeTurnIndex = this.oldestHydratedTurnIndex
+    const api = this.resolveApi()
+    if (!chatId || !api || !this.hasEarlierTurns || this.isLoadingEarlier || beforeTurnIndex === null) return 0
+
+    const token = this.hydrateToken
+    this.isLoadingEarlier = true
+    this.commit()
+    try {
+      const response = (await api.hydrateConversation({
+        conversationId: chatId,
+        beforeTurnIndex,
+        recentTurnLimit: CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+        maxEventCount: CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+        maxPayloadBytes: CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+      })) as BrowserShellChatTurnHydrateResponse | undefined
+      if (this.isStale(token) || !response?.ok) return 0
+
+      for (const turn of response.turns) {
+        const activeTurnIndex = normalizeTurnIndex(turn.activeTurnIndex)
+        if (activeTurnIndex !== null) {
+          this.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
+          this.rawHydratedTurnIndexes.add(activeTurnIndex)
+        }
+        if (turn.events.length > 0) this.reducer.apply(turn.events, { isStreaming: false })
+      }
+      this.hasEarlierTurns = response.hasEarlierTurns === true
+      this.hydratedTurnCount += response.turns.length
+      const nextOldest = normalizeTurnIndex(response.oldestHydratedTurnIndex)
+      if (nextOldest !== null) this.oldestHydratedTurnIndex = nextOldest
+      this.updateAgentRunsFromReducer()
+      return response.turns.length
+    } catch {
+      return 0
+    } finally {
+      if (!this.isStale(token)) {
+        this.isLoadingEarlier = false
+        this.commit()
+      }
+    }
+  }
+
+  /**
+   * Keep a bounded rich projection for the measured virtualizer's current
+   * overscan rows. Requests are random-access by transcript turn, so jumping to
+   * turn 2 does not hydrate turns 3..50 first. Only one projection request is
+   * in flight; newer viewport intent supersedes queued work.
+   */
+  readonly ensureRichTurns = (
+    turnIndexes: readonly number[],
+    options: SurfaceRichTurnIntentOptions = {},
+  ): Promise<number> => {
+    const normalized = [...new Set(turnIndexes
+      .map(normalizeTurnIndex)
+      .filter((turnIndex): turnIndex is number => turnIndex !== null))]
+    this.desiredViewportTurnIndexes = normalized
+    this.desiredViewportTurnIndexSet.clear()
+    for (const turnIndex of normalized) this.desiredViewportTurnIndexSet.add(turnIndex)
+    const normalizedVisible = options.visibleTurnIndexes === undefined
+      ? normalized
+      : [...new Set(options.visibleTurnIndexes
+          .map(normalizeTurnIndex)
+          .filter((turnIndex): turnIndex is number => (
+            turnIndex !== null && this.desiredViewportTurnIndexSet.has(turnIndex)
+          )))]
+    this.desiredVisibleViewportTurnIndexes = normalizedVisible
+    this.desiredVisibleViewportTurnIndexSet.clear()
+    for (const turnIndex of normalizedVisible) {
+      this.desiredVisibleViewportTurnIndexSet.add(turnIndex)
+    }
+    this.viewportProjectionPublicationDeferred = options.deferPublication === true
+    this.viewportProjectionIncrementalPublication = options.incrementalPublication === true
+    const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth)
+      ? Math.max(1, Math.round(options.layoutWidth))
+      : this.viewportLayoutWidth
+    const nextIncludesActions = options.includeAgentRunActions !== false
+    if (
+      nextLayoutWidth > 0
+      && (
+        nextLayoutWidth !== this.viewportLayoutWidth
+        || nextIncludesActions !== this.viewportLayoutIncludesAgentRunActions
+      )
+    ) {
+      this.viewportLayoutWidth = nextLayoutWidth
+      this.viewportLayoutIncludesAgentRunActions = nextIncludesActions
+      this.rebuildViewportLayoutPlans()
+    }
+    const evictedPublishedProjection = this.touchViewportProjectionCache(normalized)
+    if (evictedPublishedProjection) this.rebuildCombinedProjection()
+    if (this.viewportProjectionPublicationDeferred) {
+      this.cancelViewportProjectionPublication()
+    } else {
+      if (this.viewportProjectionIncrementalPublication) {
+        this.scheduleViewportProjectionPublication()
+      } else if (this.publishAllDesiredViewportProjectionsWithGeometry()) {
+        this.rebuildCombinedProjection()
+      }
+    }
+    this.commit()
+
+    const chatId = this.chatId
+    const api = this.resolveApi()
+    if (!chatId || !api || normalized.length === 0) return Promise.resolve(0)
+    if (this.viewportProjectionPump) return this.viewportProjectionPump
+
+    const token = this.hydrateToken
+    this.viewportProjectionPump = this.pumpViewportProjections(chatId, token, api)
+      .finally(() => {
+        if (this.isStale(token)) return
+        this.viewportProjectionPump = null
+        if (this.hasMissingDesiredViewportProjection()) {
+          void this.ensureRichTurns(this.desiredViewportTurnIndexes, {
+            visibleTurnIndexes: this.desiredVisibleViewportTurnIndexes,
+            deferPublication: this.viewportProjectionPublicationDeferred,
+            incrementalPublication: this.viewportProjectionIncrementalPublication,
+            layoutWidth: this.viewportLayoutWidth,
+            includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
+          })
+        }
+      })
+    return this.viewportProjectionPump
+  }
+
+  /**
+   * Compile deterministic geometry for every historical transcript turn before
+   * it enters the viewport runway. This deliberately retains only compact
+   * manifests/layout plans: the large rich projection remains governed by the
+   * existing 24-turn / 64 MiB viewport LRU.
+   *
+   * The preload is serial so a pathological legacy conversation never creates
+   * an unbounded burst of projection objects. A later viewport request may run
+   * alongside it for responsiveness; each iteration rechecks the plan cache,
+   * so the two lanes converge without retaining duplicate rich rows.
+   */
+  readonly preloadLayoutPlans = (
+    turnIndexes: readonly number[],
+    options: Pick<SurfaceRichTurnIntentOptions, 'layoutWidth' | 'includeAgentRunActions'> = {},
+  ): Promise<number> => {
+    const normalized = [...new Set(turnIndexes
+      .map(normalizeTurnIndex)
+      .filter((turnIndex): turnIndex is number => turnIndex !== null))]
+    this.desiredLayoutPlanTurnIndexes = normalized
+    const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth)
+      ? Math.max(1, Math.round(options.layoutWidth))
+      : this.viewportLayoutWidth
+    const nextIncludesActions = options.includeAgentRunActions !== false
+    if (
+      nextLayoutWidth > 0
+      && (
+        nextLayoutWidth !== this.viewportLayoutWidth
+        || nextIncludesActions !== this.viewportLayoutIncludesAgentRunActions
+      )
+    ) {
+      this.viewportLayoutWidth = nextLayoutWidth
+      this.viewportLayoutIncludesAgentRunActions = nextIncludesActions
+      this.rebuildViewportLayoutPlans()
+    }
+
+    const chatId = this.chatId
+    const api = this.resolveApi()
+    if (!chatId || !api || normalized.length === 0 || this.viewportLayoutWidth <= 0) {
+      return Promise.resolve(0)
+    }
+    if (this.layoutPlanPreloadPump) return this.layoutPlanPreloadPump
+
+    const token = this.hydrateToken
+    this.layoutPlanPreloadPump = this.pumpLayoutPlanPreload(chatId, token, api)
+      .finally(() => {
+        if (this.isStale(token)) return
+        this.layoutPlanPreloadPump = null
+        if (this.hasMissingDesiredLayoutPlan()) {
+          void this.preloadLayoutPlans(this.desiredLayoutPlanTurnIndexes, {
+            layoutWidth: this.viewportLayoutWidth,
+            includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
+          })
+        }
+      })
+    return this.layoutPlanPreloadPump
+  }
+
+  private async pumpLayoutPlanPreload(
+    chatId: string,
+    token: number,
+    api: RadiusCoreChatTurnApi,
+  ): Promise<number> {
+    let hydratedCount = 0
+    while (!this.isStale(token)) {
+      const turnIndex = this.desiredLayoutPlanTurnIndexes.find((candidate) => (
+        !this.rawHydratedTurnIndexes.has(candidate)
+        && !this.viewportLayoutPlanCache.has(candidate)
+        && !this.viewportProjectionUnavailableTurnIndexes.has(candidate)
+      ))
+      if (turnIndex === undefined) break
+
+      try {
+        const projectedTurn = await this.hydrateViewportTurn(chatId, token, api, turnIndex)
+        if (this.isStale(token)) break
+        if (!projectedTurn) {
+          this.viewportProjectionUnavailableTurnIndexes.add(turnIndex)
+          this.commit()
+          continue
+        }
+        const evictedPublishedProjection = this.stageViewportProjection(turnIndex, projectedTurn)
+        if (evictedPublishedProjection) this.rebuildCombinedProjection()
+        if (!this.viewportLayoutPlanCache.has(turnIndex)) {
+          await waitForLayoutPlanBudget()
+          if (this.isStale(token)) break
+          if (!this.viewportLayoutPlanCache.has(turnIndex)) {
+            this.viewportLayoutPlanCache.set(
+              turnIndex,
+              buildChatTurnLayoutPlan(projectedTurn.agentRuns, this.viewportLayoutWidth, {
+                includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
+              }),
+            )
+          }
+        }
+        this.publishPreparedViewportProjection(turnIndex)
+        hydratedCount += 1
+      } catch {
+        this.viewportProjectionUnavailableTurnIndexes.add(turnIndex)
+      }
+    }
+    // Publish the complete deterministic model in one external-store update.
+    // Geometry for a currently desired rich row stays staged until that row's
+    // projection is published, so settling a scroll cannot produce an exact
+    // skeleton frame followed by a separate rich-content frame. Plans that
+    // completed while still offscreen remain eligible for early publication.
+    if (!this.isStale(token) && !this.viewportProjectionPublicationDeferred) {
+      this.publishPreloadedViewportGeometry()
+      this.commit()
+    }
+    return hydratedCount
+  }
+
+  private async pumpViewportProjections(
+    chatId: string,
+    token: number,
+    api: RadiusCoreChatTurnApi,
+  ): Promise<number> {
+    let hydratedCount = 0
+    while (!this.isStale(token)) {
+      const turnIndex = this.desiredViewportTurnIndexes.find((candidate) => (
+        !this.rawHydratedTurnIndexes.has(candidate)
+        && !this.viewportAgentRunsByTurnIndex.has(candidate)
+        && !this.viewportProjectionUnavailableTurnIndexes.has(candidate)
+      ))
+      if (turnIndex === undefined) break
+
+      try {
+        const projectedTurn = await this.hydrateViewportTurn(chatId, token, api, turnIndex)
+        if (this.isStale(token)) break
+        // The user can fling past a turn while main is reducing it. Keep the
+        // completed projection in the byte-bounded LRU so reversing direction
+        // does not repeat that main/renderer work, but publish it only if the
+        // turn is still in the current runway. Cache eviction below keeps this
+        // speculative result from making retained memory unbounded.
+        const isStillDesired = this.desiredViewportTurnIndexSet.has(turnIndex)
+        if (!projectedTurn) {
+          this.viewportProjectionUnavailableTurnIndexes.add(turnIndex)
+          this.commit()
+          continue
+        }
+        const evictedPublishedProjection = this.stageViewportProjection(turnIndex, projectedTurn)
+        if (!this.viewportLayoutPlanCache.has(turnIndex) && this.viewportLayoutWidth > 0) {
+          await waitForLayoutPlanBudget()
+          if (this.isStale(token)) break
+          if (!this.viewportLayoutPlanCache.has(turnIndex)) {
+            this.viewportLayoutPlanCache.set(
+              turnIndex,
+              buildChatTurnLayoutPlan(projectedTurn.agentRuns, this.viewportLayoutWidth, {
+                includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
+              }),
+            )
+          }
+        }
+        if (evictedPublishedProjection) this.rebuildCombinedProjection()
+        if (isStillDesired) this.publishPreparedViewportProjection(turnIndex)
+        this.commit()
+        hydratedCount += 1
+      } catch {
+        this.viewportProjectionUnavailableTurnIndexes.add(turnIndex)
+        this.commit()
+      }
+    }
+    return hydratedCount
+  }
+
+  private hydrateViewportTurn(
+    chatId: string,
+    token: number,
+    api: RadiusCoreChatTurnApi,
+    turnIndex: number,
+  ): Promise<HydratedViewportTurn | null> {
+    const existing = this.viewportProjectionHydrations.get(turnIndex)
+    if (existing) return existing
+
+    let request: Promise<HydratedViewportTurn | null>
+    request = (async () => {
+      const response = (await api.hydrateConversation({
+        conversationId: chatId,
+        turnIndex,
+        projectionOnly: true,
+        recentTurnLimit: 1,
+        maxEventCount: CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT,
+        maxPayloadBytes: CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES,
+      })) as BrowserShellChatTurnHydrateResponse | undefined
+      if (this.isStale(token) || !response?.ok) return null
+      const projectedTurn = response.turns.find((turn) => turn.activeTurnIndex === turnIndex)
+      return projectedTurn?.agentRuns ? projectedTurn : null
+    })().finally(() => {
+      if (this.viewportProjectionHydrations.get(turnIndex) === request) {
+        this.viewportProjectionHydrations.delete(turnIndex)
+      }
+    })
+    this.viewportProjectionHydrations.set(turnIndex, request)
+    return request
+  }
+
+  private stageViewportProjection(
+    turnIndex: number,
+    projectedTurn: HydratedViewportTurn,
+  ): boolean {
+    if (projectedTurn.renderManifest) {
+      this.viewportRenderManifestCache.set(turnIndex, projectedTurn.renderManifest)
+    }
+    if (this.desiredViewportTurnIndexSet.has(turnIndex)) {
+      this.viewportAgentRunsByTurnIndex.set(turnIndex, projectedTurn.agentRuns ?? [])
+      this.viewportPlanProgressByTurnIndex.set(turnIndex, projectedTurn.planProgress ?? [])
+      this.viewportProjectionWeightByTurnIndex.set(
+        turnIndex,
+        Math.max(
+          VIEWPORT_PROJECTION_MIN_WEIGHT_BYTES,
+          projectedTurn.projectionRetainedBytesEstimate ?? VIEWPORT_PROJECTION_MIN_WEIGHT_BYTES,
+        ),
+      )
+    }
+    return this.touchViewportProjectionCache(this.desiredViewportTurnIndexes)
+  }
+
+  private publishPreparedViewportProjection(turnIndex: number): void {
+    if (
+      !this.desiredViewportTurnIndexSet.has(turnIndex)
+      || this.viewportProjectionPublicationDeferred
+      || !this.isViewportProjectionReadyToPublish(turnIndex)
+    ) {
+      return
+    }
+    if (this.viewportProjectionIncrementalPublication) {
+      this.scheduleViewportProjectionPublication()
+    } else if (this.publishViewportProjectionWithGeometry(turnIndex)) {
+      this.rebuildCombinedProjection()
+    }
+  }
+
+  private touchViewportProjectionCache(turnIndexes: readonly number[]): boolean {
+    let evictedPublishedProjection = false
+    for (const turnIndex of turnIndexes) {
+      const runs = this.viewportAgentRunsByTurnIndex.get(turnIndex)
+      if (!runs) continue
+      const plans = this.viewportPlanProgressByTurnIndex.get(turnIndex) ?? []
+      this.viewportAgentRunsByTurnIndex.delete(turnIndex)
+      this.viewportPlanProgressByTurnIndex.delete(turnIndex)
+      this.viewportAgentRunsByTurnIndex.set(turnIndex, runs)
+      this.viewportPlanProgressByTurnIndex.set(turnIndex, plans)
+      const weight = this.viewportProjectionWeightByTurnIndex.get(turnIndex)
+      if (weight !== undefined) {
+        this.viewportProjectionWeightByTurnIndex.delete(turnIndex)
+        this.viewportProjectionWeightByTurnIndex.set(turnIndex, weight)
+      }
+    }
+    const cacheWeight = (): number => [...this.viewportProjectionWeightByTurnIndex.values()]
+      .reduce((total, weight) => total + weight, 0)
+    while (
+      this.viewportAgentRunsByTurnIndex.size > VIEWPORT_PROJECTION_CACHE_MAX_TURNS
+      || cacheWeight() > VIEWPORT_PROJECTION_CACHE_MAX_RETAINED_BYTES
+    ) {
+      const oldest = [...this.viewportAgentRunsByTurnIndex.keys()]
+        .find((turnIndex) => !this.desiredViewportTurnIndexSet.has(turnIndex))
+      if (oldest === undefined) break
+      this.viewportAgentRunsByTurnIndex.delete(oldest)
+      this.viewportPlanProgressByTurnIndex.delete(oldest)
+      // Render manifests and deterministic layout plans are compact geometry,
+      // not the large rich projection. Keep them for the lifetime of the
+      // conversation so revisiting an evicted turn does not fall back to a
+      // coarse estimate and shift the prefix-sum scroll model again.
+      this.viewportProjectionWeightByTurnIndex.delete(oldest)
+      if (this.publishedViewportTurnIndexes.delete(oldest)) {
+        evictedPublishedProjection = true
+      }
+    }
+    return evictedPublishedProjection
+  }
+
+  /**
+   * Expose geometry that was prepared before its row entered the rich runway,
+   * while keeping newly prepared geometry for pending runway rows private.
+   * Those rows publish their exact plan and rich projection together below.
+   */
+  private publishPreloadedViewportGeometry(): void {
+    const renderManifestDelta = new Map<number, ChatTurnRenderManifest>()
+    for (const [turnIndex, renderManifest] of this.viewportRenderManifestCache) {
+      const publishable = (
+        !this.desiredVisibleViewportTurnIndexSet.has(turnIndex)
+        || this.publishedViewportTurnIndexes.has(turnIndex)
+        || this.viewportRenderManifestsByTurnIndex.has(turnIndex)
+      )
+      if (!publishable || this.viewportRenderManifestsByTurnIndex.get(turnIndex) === renderManifest) continue
+      renderManifestDelta.set(turnIndex, renderManifest)
+    }
+    this.viewportRenderManifestsByTurnIndex = publishReadonlyMapDelta(
+      this.viewportRenderManifestsByTurnIndex,
+      renderManifestDelta,
+    )
+
+    const layoutPlanDelta = new Map<number, ChatTurnLayoutPlan>()
+    for (const [turnIndex, layoutPlan] of this.viewportLayoutPlanCache) {
+      const publishable = (
+        !this.desiredVisibleViewportTurnIndexSet.has(turnIndex)
+        || this.publishedViewportTurnIndexes.has(turnIndex)
+        || this.viewportLayoutPlansByTurnIndex.has(turnIndex)
+      )
+      if (!publishable || this.viewportLayoutPlansByTurnIndex.get(turnIndex) === layoutPlan) continue
+      layoutPlanDelta.set(turnIndex, layoutPlan)
+    }
+    this.viewportLayoutPlansByTurnIndex = publishReadonlyMapDelta(
+      this.viewportLayoutPlansByTurnIndex,
+      layoutPlanDelta,
+    )
+  }
+
+  private rebuildViewportLayoutPlans(): void {
+    this.viewportLayoutPlanCache.clear()
+    if (this.viewportLayoutWidth <= 0) {
+      this.viewportLayoutPlansByTurnIndex = EMPTY_LAYOUT_PLANS
+      return
+    }
+    for (const [turnIndex, runs] of this.viewportAgentRunsByTurnIndex) {
+      this.viewportLayoutPlanCache.set(
+        turnIndex,
+        buildChatTurnLayoutPlan(runs, this.viewportLayoutWidth, {
+          includeAgentRunActions: this.viewportLayoutIncludesAgentRunActions,
+        }),
+      )
+    }
+    const publishedPlans = [...this.viewportLayoutPlanCache]
+      .filter(([turnIndex]) => this.publishedViewportTurnIndexes.has(turnIndex))
+    this.viewportLayoutPlansByTurnIndex = publishedPlans.length > 0
+      ? new Map(publishedPlans)
+      : EMPTY_LAYOUT_PLANS
+  }
+
+  private publishViewportProjectionWithGeometry(turnIndex: number): boolean {
+    if (!this.isViewportProjectionReadyToPublish(turnIndex)) return false
+    if (this.publishedViewportTurnIndexes.has(turnIndex)) return false
+
+    const renderManifest = this.viewportRenderManifestCache.get(turnIndex)
+    if (renderManifest) {
+      this.viewportRenderManifestsByTurnIndex = publishReadonlyMapDelta(
+        this.viewportRenderManifestsByTurnIndex,
+        new Map([[turnIndex, renderManifest]]),
+      )
+    }
+    const layoutPlan = this.viewportLayoutPlanCache.get(turnIndex)
+    if (layoutPlan) {
+      this.viewportLayoutPlansByTurnIndex = publishReadonlyMapDelta(
+        this.viewportLayoutPlansByTurnIndex,
+        new Map([[turnIndex, layoutPlan]]),
+      )
+    }
+    this.publishedViewportTurnIndexes.add(turnIndex)
+    return true
+  }
+
+  private publishAllDesiredViewportProjectionsWithGeometry(): boolean {
+    let changed = false
+    for (const turnIndex of this.desiredViewportTurnIndexes) {
+      changed = this.publishViewportProjectionWithGeometry(turnIndex) || changed
+    }
+    return changed
+  }
+
+  private isViewportProjectionReadyToPublish(turnIndex: number): boolean {
+    return this.viewportAgentRunsByTurnIndex.has(turnIndex)
+      && (this.viewportLayoutWidth <= 0 || this.viewportLayoutPlanCache.has(turnIndex))
+  }
+
+  private scheduleViewportProjectionPublication(): void {
+    if (
+      this.viewportProjectionPublicationDeferred
+      || this.viewportProjectionPublicationTimer !== null
+    ) {
+      return
+    }
+    const hasPreparedTurn = this.desiredViewportTurnIndexes.some((turnIndex) => (
+      this.isViewportProjectionReadyToPublish(turnIndex)
+      && !this.publishedViewportTurnIndexes.has(turnIndex)
+    ))
+    if (!hasPreparedTurn) return
+    this.viewportProjectionPublicationTimer = setTimeout(() => {
+      this.viewportProjectionPublicationTimer = null
+      if (this.viewportProjectionPublicationDeferred) return
+      const nextTurnIndex = this.desiredViewportTurnIndexes.find((turnIndex) => (
+        this.isViewportProjectionReadyToPublish(turnIndex)
+        && !this.publishedViewportTurnIndexes.has(turnIndex)
+      ))
+      if (
+        nextTurnIndex !== undefined
+        && this.publishViewportProjectionWithGeometry(nextTurnIndex)
+      ) {
+        this.rebuildCombinedProjection()
+        this.commit()
+      }
+      this.scheduleViewportProjectionPublication()
+    }, VIEWPORT_PROJECTION_PUBLICATION_INTERVAL_MS)
+  }
+
+  private cancelViewportProjectionPublication(): void {
+    if (this.viewportProjectionPublicationTimer === null) return
+    clearTimeout(this.viewportProjectionPublicationTimer)
+    this.viewportProjectionPublicationTimer = null
+  }
+
+  private hasMissingDesiredViewportProjection(): boolean {
+    return this.desiredViewportTurnIndexes.some((turnIndex) => (
+      !this.rawHydratedTurnIndexes.has(turnIndex)
+      && !this.viewportAgentRunsByTurnIndex.has(turnIndex)
+      && !this.viewportProjectionUnavailableTurnIndexes.has(turnIndex)
+    ))
+  }
+
+  private hasMissingDesiredLayoutPlan(): boolean {
+    return this.viewportLayoutWidth > 0 && this.desiredLayoutPlanTurnIndexes.some((turnIndex) => (
+      !this.rawHydratedTurnIndexes.has(turnIndex)
+      && !this.viewportLayoutPlanCache.has(turnIndex)
+      && !this.viewportProjectionUnavailableTurnIndexes.has(turnIndex)
+    ))
   }
 
   /**
@@ -611,6 +1364,37 @@ export class SurfaceChatTurnRuntime {
         changed = true
       }
     }
+    for (const turnIndex of [...this.rawHydratedTurnIndexes]) {
+      if (turnIndex >= replaceFromTurnIndex) this.rawHydratedTurnIndexes.delete(turnIndex)
+    }
+    for (const turnIndex of [...this.viewportAgentRunsByTurnIndex.keys()]) {
+      if (turnIndex < replaceFromTurnIndex) continue
+      this.viewportAgentRunsByTurnIndex.delete(turnIndex)
+      this.viewportPlanProgressByTurnIndex.delete(turnIndex)
+      this.viewportProjectionWeightByTurnIndex.delete(turnIndex)
+      this.publishedViewportTurnIndexes.delete(turnIndex)
+      changed = true
+    }
+    for (const turnIndex of [...this.viewportRenderManifestCache.keys()]) {
+      if (turnIndex < replaceFromTurnIndex) continue
+      this.viewportRenderManifestCache.delete(turnIndex)
+      changed = true
+    }
+    for (const turnIndex of [...this.viewportLayoutPlanCache.keys()]) {
+      if (turnIndex < replaceFromTurnIndex) continue
+      this.viewportLayoutPlanCache.delete(turnIndex)
+      changed = true
+    }
+    const retainedPublishedRenderManifests = [...this.viewportRenderManifestsByTurnIndex]
+      .filter(([turnIndex]) => turnIndex < replaceFromTurnIndex)
+    this.viewportRenderManifestsByTurnIndex = retainedPublishedRenderManifests.length > 0
+      ? new Map(retainedPublishedRenderManifests)
+      : EMPTY_RENDER_MANIFESTS
+    const retainedPublishedLayoutPlans = [...this.viewportLayoutPlansByTurnIndex]
+      .filter(([turnIndex]) => turnIndex < replaceFromTurnIndex)
+    this.viewportLayoutPlansByTurnIndex = retainedPublishedLayoutPlans.length > 0
+      ? new Map(retainedPublishedLayoutPlans)
+      : EMPTY_LAYOUT_PLANS
     this.turnIndexByTurnId.set(replacementTurnId, replaceFromTurnIndex)
 
     if (!changed) return false
@@ -625,12 +1409,51 @@ export class SurfaceChatTurnRuntime {
 
   private updateAgentRunsFromReducer(): void {
     const state = this.reducer.getState()
-    this.agentRuns = projectAgentRunsWithTurnMetadata(
+    this.reducedAgentRuns = projectAgentRunsWithTurnMetadata(
       state.agentRuns,
       state.events,
       this.turnIndexByTurnId,
     )
-    this.planProgress = state.planProgress
+    this.reducedPlanProgress = state.planProgress
+    this.rebuildCombinedProjection()
+  }
+
+  private rebuildCombinedProjection(): void {
+    const reducedRootTurnIndexes = new Set<number>()
+    for (const run of this.reducedAgentRuns) {
+      if (run.origin !== 'agent') reducedRootTurnIndexes.add(run.turnIndex)
+    }
+    const viewportRuns: AgentRunEntry[] = []
+    for (const [turnIndex, runs] of this.viewportAgentRunsByTurnIndex) {
+      if (!this.publishedViewportTurnIndexes.has(turnIndex)) continue
+      for (const run of runs) {
+        if (!reducedRootTurnIndexes.has(run.turnIndex)) viewportRuns.push(run)
+      }
+    }
+    this.agentRuns = [...viewportRuns, ...this.reducedAgentRuns]
+      .map((run, order) => ({ run, order }))
+      .sort((left, right) => {
+        const leftTurnIndex = left.run.origin === 'agent'
+          ? left.run.parentTurnIndex ?? left.run.turnIndex
+          : left.run.turnIndex
+        const rightTurnIndex = right.run.origin === 'agent'
+          ? right.run.parentTurnIndex ?? right.run.turnIndex
+          : right.run.turnIndex
+        return leftTurnIndex - rightTurnIndex || left.order - right.order
+      })
+      .map(({ run }) => run)
+
+    const planProgressByKey = new Map<string, RadiusReducedPlanProgress>()
+    for (const [turnIndex, progressEntries] of this.viewportPlanProgressByTurnIndex) {
+      if (!this.publishedViewportTurnIndexes.has(turnIndex)) continue
+      for (const progress of progressEntries) {
+        planProgressByKey.set(`${progress.turnId}:${progress.key}`, progress)
+      }
+    }
+    for (const progress of this.reducedPlanProgress) {
+      planProgressByKey.set(`${progress.turnId}:${progress.key}`, progress)
+    }
+    this.planProgress = [...planProgressByKey.values()]
   }
 
   private scheduleCommit(): void {
@@ -655,19 +1478,43 @@ export class SurfaceChatTurnRuntime {
   private commit(): void {
     const isStreaming = isSurfaceStreaming(this.activeTurnId, this.end)
     const prev = this.store.getSnapshot()
+    const sameTurnIndexes = (left: readonly number[], right: readonly number[]): boolean =>
+      left.length === right.length && left.every((turnIndex, index) => turnIndex === right[index])
+    const nextUnavailableTurnIndexes = [...new Set([
+      ...this.desiredViewportTurnIndexes,
+      ...this.desiredLayoutPlanTurnIndexes,
+    ])].filter((turnIndex) => this.viewportProjectionUnavailableTurnIndexes.has(turnIndex))
+    const viewportProjectionUnavailableTurnIndexes = sameTurnIndexes(
+      prev.viewportProjectionUnavailableTurnIndexes,
+      nextUnavailableTurnIndexes,
+    )
+      ? prev.viewportProjectionUnavailableTurnIndexes
+      : nextUnavailableTurnIndexes
     if (
       prev.agentRuns === this.agentRuns &&
       prev.planProgress === this.planProgress &&
+      prev.viewportRenderManifestsByTurnIndex === this.viewportRenderManifestsByTurnIndex &&
+      prev.viewportLayoutPlansByTurnIndex === this.viewportLayoutPlansByTurnIndex &&
+      prev.viewportProjectionUnavailableTurnIndexes === viewportProjectionUnavailableTurnIndexes &&
       prev.isStreaming === isStreaming &&
-      prev.end === this.end
+      prev.end === this.end &&
+      prev.hasEarlierTurns === this.hasEarlierTurns &&
+      prev.isLoadingEarlier === this.isLoadingEarlier &&
+      prev.hydratedTurnCount === this.hydratedTurnCount
     ) {
       return
     }
     this.store.setState({
       agentRuns: this.agentRuns,
       planProgress: this.planProgress,
+      viewportRenderManifestsByTurnIndex: this.viewportRenderManifestsByTurnIndex,
+      viewportLayoutPlansByTurnIndex: this.viewportLayoutPlansByTurnIndex,
+      viewportProjectionUnavailableTurnIndexes,
       isStreaming,
       end: this.end,
+      hasEarlierTurns: this.hasEarlierTurns,
+      isLoadingEarlier: this.isLoadingEarlier,
+      hydratedTurnCount: this.hydratedTurnCount,
     })
   }
 }

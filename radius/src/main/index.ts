@@ -6487,9 +6487,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_TURN_HYDRATE_CHANNEL,
-    (_event, request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse => {
+    async (_event, request: BrowserShellChatTurnHydrateRequest): Promise<BrowserShellChatTurnHydrateResponse> => {
       try {
-        return chatTurnService.hydrateConversation(request)
+        return await chatTurnService.hydrateConversation(request)
       } catch (err) {
         return {
           ok: false,
