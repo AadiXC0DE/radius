@@ -4,10 +4,12 @@ import { ChevronRight, Search, X } from 'lucide-react'
 
 import type { FileEntry } from '../lib/project-git-diff-panel-types'
 import {
+  applyProjectGitDiffRetainedExpandedDirectoryPaths,
   buildProjectGitDiffFileTree,
+  collectProjectGitDiffFileTreeDirectoryState,
+  createDefaultProjectGitDiffCollapsedDirectoryPaths,
   filterProjectGitDiffFileTree,
   flattenProjectGitDiffFileTree,
-  type ProjectGitDiffFileTreeNode,
   type ProjectGitDiffFileTreeVisibleNode,
 } from '../lib/project-git-diff-file-tree'
 import { splitFileNameForExtensionTruncation } from '../lib/project-git-file-name'
@@ -43,31 +45,67 @@ export function ProjectGitDiffFileTree({
   const lastSelectedFileScrollRequestKeyRef = React.useRef<string | null>(null)
   const [filterText, setFilterText] = React.useState('')
   const tree = React.useMemo(() => buildProjectGitDiffFileTree(files), [files])
+  const directoryState = React.useMemo(
+    () => collectProjectGitDiffFileTreeDirectoryState(tree, selectedFileKey),
+    [selectedFileKey, tree],
+  )
   const defaultCollapsedDirectoryPaths = React.useMemo(
-    () => collapseDirectoriesByDefault
-      ? collectDefaultCollapsedDirectoryPaths(tree, selectedFileKey)
-      : EMPTY_COLLAPSED_DIRECTORY_PATHS,
-    [collapseDirectoriesByDefault, selectedFileKey, tree],
+    () => normalizeCollapsedDirectoryPaths(createDefaultProjectGitDiffCollapsedDirectoryPaths(
+      directoryState,
+      collapseDirectoriesByDefault,
+    )),
+    [collapseDirectoriesByDefault, directoryState],
   )
   const defaultCollapsedDirectoryPathsIdentity = React.useMemo(
     () => collapsedDirectoryPathsIdentity(defaultCollapsedDirectoryPaths),
     [defaultCollapsedDirectoryPaths],
   )
+  const directoryPathsIdentity = React.useMemo(
+    () => collapsedDirectoryPathsIdentity(directoryState.directoryPaths),
+    [directoryState.directoryPaths],
+  )
+  const selectedAncestorPathsIdentity = React.useMemo(
+    () => collapsedDirectoryPathsIdentity(directoryState.selectedAncestorPaths),
+    [directoryState.selectedAncestorPaths],
+  )
+  const retainedExpandedDirectoryPathsRef = React.useRef(new Set<string>())
+  const retainedDirectoryPathsIdentityRef = React.useRef<string | null>(null)
+  const retainedSelectedAncestorPathsIdentityRef = React.useRef<string | null>(null)
   const [collapsedDirectoryState, setCollapsedDirectoryState] = React.useState<CollapsedDirectoryState | null>(null)
   const collapsedDirectoryPaths = React.useMemo(() => {
-    if (
+    const basePaths = (
       collapsedDirectoryState?.defaultIdentity === defaultCollapsedDirectoryPathsIdentity &&
       collapsedDirectoryState.filterText === filterText
-    ) {
-      return collapsedDirectoryState.paths
-    }
-    return filterText ? EMPTY_COLLAPSED_DIRECTORY_PATHS : defaultCollapsedDirectoryPaths
+    )
+      ? collapsedDirectoryState.paths
+      : filterText
+        ? EMPTY_COLLAPSED_DIRECTORY_PATHS
+        : defaultCollapsedDirectoryPaths
+    return normalizeCollapsedDirectoryPaths(applyProjectGitDiffRetainedExpandedDirectoryPaths(
+      basePaths,
+      retainedExpandedDirectoryPathsRef.current,
+    ))
   }, [
     collapsedDirectoryState,
     defaultCollapsedDirectoryPaths,
     defaultCollapsedDirectoryPathsIdentity,
     filterText,
   ])
+  React.useLayoutEffect(() => {
+    const retainedExpandedDirectoryPaths = retainedExpandedDirectoryPathsRef.current
+    if (retainedDirectoryPathsIdentityRef.current !== directoryPathsIdentity) {
+      for (const path of retainedExpandedDirectoryPaths) {
+        if (!directoryState.directoryPaths.has(path)) retainedExpandedDirectoryPaths.delete(path)
+      }
+      retainedDirectoryPathsIdentityRef.current = directoryPathsIdentity
+    }
+    if (retainedSelectedAncestorPathsIdentityRef.current !== selectedAncestorPathsIdentity) {
+      for (const path of directoryState.selectedAncestorPaths) {
+        retainedExpandedDirectoryPaths.add(path)
+      }
+      retainedSelectedAncestorPathsIdentityRef.current = selectedAncestorPathsIdentity
+    }
+  })
   const filteredTree = React.useMemo(
     () => filterProjectGitDiffFileTree(tree, filterText),
     [filterText, tree],
@@ -110,8 +148,10 @@ export function ProjectGitDiffFileTree({
     const next = new Set(collapsedDirectoryPaths)
     if (next.has(path)) {
       next.delete(path)
+      retainedExpandedDirectoryPathsRef.current.add(path)
     } else {
       next.add(path)
+      retainedExpandedDirectoryPathsRef.current.delete(path)
     }
     setCollapsedDirectoryState({
       defaultIdentity: defaultCollapsedDirectoryPathsIdentity,
@@ -221,44 +261,8 @@ function collapsedDirectoryPathsIdentity(paths: ReadonlySet<string>): string {
   return Array.from(paths).sort().join('\n')
 }
 
-function collectDefaultCollapsedDirectoryPaths(
-  root: ProjectGitDiffFileTreeNode,
-  selectedFileKey: string | null,
-): ReadonlySet<string> {
-  const directoryPaths = new Set<string>()
-  const selectedAncestorPaths = new Set<string>()
-
-  const visit = (
-    nodes: readonly ProjectGitDiffFileTreeNode[],
-    ancestorDirectoryPaths: readonly string[],
-  ) => {
-    for (const node of nodes) {
-      if (node.kind === 'file') {
-        if (node.fileKey === selectedFileKey) {
-          for (const ancestorPath of ancestorDirectoryPaths) {
-            selectedAncestorPaths.add(ancestorPath)
-          }
-        }
-        continue
-      }
-
-      if (node.path) directoryPaths.add(node.path)
-      visit(
-        node.children,
-        node.path ? [...ancestorDirectoryPaths, node.path] : ancestorDirectoryPaths,
-      )
-    }
-  }
-
-  if (root.kind === 'directory') {
-    visit(root.children, [])
-  }
-
-  for (const ancestorPath of selectedAncestorPaths) {
-    directoryPaths.delete(ancestorPath)
-  }
-
-  return directoryPaths.size > 0 ? directoryPaths : EMPTY_COLLAPSED_DIRECTORY_PATHS
+function normalizeCollapsedDirectoryPaths(paths: ReadonlySet<string>): ReadonlySet<string> {
+  return paths.size === 0 ? EMPTY_COLLAPSED_DIRECTORY_PATHS : paths
 }
 
 function ProjectGitDiffFileTreeRow({

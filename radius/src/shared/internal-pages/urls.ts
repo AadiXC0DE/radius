@@ -20,6 +20,7 @@ export const LEGACY_NEWTAB_URL = 'radius://newtab/'
 export const TERMINAL_URL = 'radius://terminal/'
 export const DIFFS_URL = 'radius://diffs/'
 export const FILES_URL = 'radius://files/'
+export const FILE_VIEWER_LAB_URL = 'radius://file-viewer-lab/'
 export const PROJECT_SETTINGS_URL = 'radius://project-settings/'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
@@ -32,6 +33,7 @@ export const CHROME_PRINT_URL = 'chrome://print'
 const RADIUS_CORE_ALIAS_HOSTS = new Set([
   'chat',
   'diffs',
+  'file-viewer-lab',
   'files',
   'newtab',
   'project-settings',
@@ -414,6 +416,12 @@ export function buildRadiusCoreProjectGitDiffPageUrl(payload: ProjectGitDiffPage
 
 export function buildFileViewerPageUrl(payload: FileViewerPageUrlPayload): string {
   const url = new URL(FILES_URL)
+  applyFileViewerPayloadToUrl(url, payload)
+  return url.toString()
+}
+
+function applyFileViewerPayloadToUrl(url: URL, payload: FileViewerPageUrlPayload): void {
+  url.search = ''
   url.searchParams.set('path', payload.filePath)
   const line = positiveIntegerValue(payload.line)
   if (line !== null) url.searchParams.set('line', String(line))
@@ -421,7 +429,6 @@ export function buildFileViewerPageUrl(payload: FileViewerPageUrlPayload): strin
   if (column !== null) url.searchParams.set('column', String(column))
   const workspacePath = payload.workspacePath?.trim()
   if (workspacePath) url.searchParams.set('workspacePath', workspacePath)
-  return url.toString()
 }
 
 export function buildRadiusCoreFileViewerPageUrl(payload: FileViewerPageUrlPayload): string {
@@ -432,6 +439,32 @@ export function buildRadiusCoreFileViewerPageUrl(payload: FileViewerPageUrlPaylo
     workspacePath: payload.workspacePath?.trim() || null,
   }
   return buildRadiusCoreExtensionSurfaceUrl('files', { query }) ?? buildFileViewerPageUrl(payload)
+}
+
+/**
+ * Build a same-document file-viewer URL for History API navigation.
+ *
+ * The file viewer can be hosted either by the user-facing `radius://files/`
+ * WebUI route or by the Radius Core extension page. `history.pushState` rejects
+ * cross-origin URLs, so rebuilding every selection with the extension URL can
+ * make sidebar clicks fail on a WebUI-hosted viewer. Preserve the live page's
+ * origin/path whenever it is already a recognized files surface.
+ */
+export function buildFileViewerHistoryUrl(
+  currentUrl: string | undefined | null,
+  payload: FileViewerPageUrlPayload,
+): string {
+  if (currentUrl && parseFileViewerPageUrl(currentUrl)) {
+    try {
+      const url = new URL(currentUrl)
+      applyFileViewerPayloadToUrl(url, payload)
+      url.hash = ''
+      return url.toString()
+    } catch {
+      // Fall through to the canonical extension-owned URL.
+    }
+  }
+  return buildRadiusCoreFileViewerPageUrl(payload)
 }
 
 function normalizeProjectSettingsSection(value: unknown): ProjectSettingsSectionId | null {
@@ -620,6 +653,7 @@ function radiusUrlForRadiusCoreSurface(surfaceName: string, url: URL): string | 
   if (surfaceName === 'newtab') return `${LEGACY_NEWTAB_URL}${url.search}${url.hash}`
   if (surfaceName === 'terminal') return `${TERMINAL_URL}${url.search}${url.hash}`
   if (surfaceName === 'diffs') return `${DIFFS_URL}${url.search}${url.hash}`
+  if (surfaceName === 'file-viewer-lab') return `${FILE_VIEWER_LAB_URL}${url.search}${url.hash}`
   if (surfaceName === 'files') return `${FILES_URL}${url.search}${url.hash}`
   if (surfaceName === 'project-settings') return `${PROJECT_SETTINGS_URL}${url.search}${url.hash}`
   return null
@@ -647,6 +681,12 @@ function buildRadiusCoreSurfaceUrlForRadius(url: URL): string | null {
   }
   if (url.hostname === 'diffs') {
     return buildRadiusCoreSurfaceUrl('diffs', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'file-viewer-lab') {
+    return buildRadiusCoreExtensionSurfaceUrl('file-viewer-lab', {
       query: url.searchParams,
       hash: url.hash,
     })

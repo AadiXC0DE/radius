@@ -89,6 +89,11 @@
     "openUrlInTabPage": [
       "newtab:open-url-in-tab"
     ],
+    "fileViewerLabPage": [
+      "newtab:open-url",
+      "newtab:open-url-in-tab",
+      "newtab:open-url-in-split"
+    ],
     "terminalHost": [
       "terminal:focus",
       "terminal:new-tab",
@@ -492,6 +497,16 @@
         "tabs",
         "windows"
       ]
+    },
+    "file-viewer-lab": {
+      "pageChannelGroups": [
+        "fileViewerLabPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost"
+      ],
+      "requestGroups": [],
+      "subscriptionGroups": []
     },
     "project-settings": {
       "pageChannelGroups": [

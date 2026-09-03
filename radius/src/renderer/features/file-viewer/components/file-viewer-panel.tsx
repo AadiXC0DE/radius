@@ -28,7 +28,6 @@ import {
   type BrowserShellReadTextFileResponse,
 } from '@shared/files/contracts'
 import {
-  buildRadiusCoreFileViewerPageUrl,
   parseFileViewerPageUrl,
   type FileViewerPageUrlPayload,
 } from '@shared/internal-pages/urls'
@@ -39,6 +38,7 @@ import {
 import { ProjectGitDiffFileTree } from '@renderer/features/project-git/diff/components/project-git-diff-file-tree'
 import { DIFF_STYLE, DIFF_THEME } from '@renderer/features/project-git/diff/lib/project-git-diff-rendering'
 import type { FileEntry } from '@renderer/features/project-git/diff/lib/project-git-diff-panel-types'
+import { commitFileViewerNavigation } from '../lib/file-viewer-navigation'
 
 type FileViewerWindow = Window & {
   chrome?: {
@@ -731,6 +731,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [, setFileListLoading] = React.useState(true)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
+  const [navigationWarning, setNavigationWarning] = React.useState<string | null>(null)
   const requestIdRef = React.useRef(0)
   const loadedFilePathRef = React.useRef<string | null>(null)
   const scrolledPayloadKeyRef = React.useRef<string | null>(null)
@@ -759,6 +760,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     const handlePopState = () => {
       const nextPayload = parseFileViewerPageUrl(window.location.href)
       if (nextPayload) {
+        setNavigationWarning(null)
         setActivePayload(nextPayload)
         const shouldOpenFileTree = shouldOpenFileTreeForPayload(nextPayload)
         setSelectedFileTreeScrollRequestKey(fileTreeScrollRequestKeyForPayload(nextPayload))
@@ -998,8 +1000,20 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       filePath: selectedFile.absolutePath,
       workspacePath: workspaceRootPath,
     }
-    window.history.pushState(null, '', buildRadiusCoreFileViewerPageUrl(nextPayload))
-    setActivePayload(nextPayload)
+    const navigation = commitFileViewerNavigation({
+      currentUrl: window.location.href,
+      history: window.history,
+      payload: nextPayload,
+      setPayload: setActivePayload,
+    })
+    setNavigationWarning(navigation.error)
+    if (navigation.error) {
+      console.warn('[file-viewer] selected file but failed to update browser history', {
+        error: navigation.error,
+        filePath: nextPayload.filePath,
+        url: navigation.url,
+      })
+    }
   }, [filePath, fileTreeFiles, scrollToTargetLine, workspaceRootPath])
 
   const openFileWithApp = React.useCallback((app?: ProjectGitOpenFileExternalApp) => {
@@ -1181,6 +1195,15 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       </header>
 
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-neutral-950">
+        {navigationWarning ? (
+          <div
+            data-file-viewer-navigation-warning=""
+            className="absolute left-3 right-3 top-3 z-40 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow-sm dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+            role="status"
+          >
+            The file opened, but Radius could not add it to this tab&apos;s Back/Forward history.
+          </div>
+        ) : null}
         <div
           ref={contentGridRef}
           className={[
