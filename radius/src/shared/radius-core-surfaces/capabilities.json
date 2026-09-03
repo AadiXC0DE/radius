@@ -250,6 +250,9 @@
       "settings": [
         "settings.getPreferences"
       ],
+      "settingsMutate": [
+        "settings.updatePreferences"
+      ],
       "skills": [
         "skills.load",
         "skills.get"
@@ -489,13 +492,16 @@
         "windowsMutate",
         "windowsRead",
         "fs",
-        "projectGit"
+        "projectGit",
+        "settings",
+        "settingsMutate"
       ],
       "subscriptionGroups": [
         "runtime",
         "permissions",
         "tabs",
-        "windows"
+        "windows",
+        "settings"
       ]
     },
     "file-viewer-lab": {
