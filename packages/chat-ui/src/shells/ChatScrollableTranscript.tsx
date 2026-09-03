@@ -20,8 +20,6 @@ import type {
   ChatTextRenderManifest,
   ChatTurnRenderManifest,
   InterleavedItem,
-  InterleavedExploreItem,
-  ThinkingSegment,
   ToolItem,
 } from '@inspector/chat-core'
 
@@ -67,6 +65,7 @@ import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString
 import type { SessionLifecycleLike } from '../UserMessage/UserMessage.types'
 import { buildChatHistoryString } from './copyChatHistory'
 import { setUserMessageEditingState } from './chatEditingStateCache'
+import { expandInterleavedWorkInArrivalOrder } from './interleavedWorkOrder'
 import {
   CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX,
   computeChatVirtualOffsets,
@@ -1185,108 +1184,6 @@ function mergeAgentRunIntoTurn(
       items: [...existing.entry.items, ...next.entry.items],
     },
   }
-}
-
-function getLastRenderableInterleavedIndex(item: InterleavedExploreItem): number {
-  for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
-    const interleavedItem = item.items[idx]
-    if (interleavedItem.kind === 'tool') return idx
-    if (interleavedItem.text.trim()) return idx
-  }
-
-  return -1
-}
-
-function createInterleavedThinkingItem(
-  parent: InterleavedExploreItem,
-  segment: ThinkingSegment,
-  isActive: boolean,
-): AgentEventItem {
-  return {
-    kind: 'thinking',
-    key: `${parent.key}-${segment.key}-thinking`,
-    runId: parent.runId,
-    text: segment.text.trim(),
-    isComplete: !isActive,
-    startedAtMs: parent.startedAtMs,
-    completedAtMs: isActive ? undefined : parent.completedAtMs,
-  }
-}
-
-function createInterleavedToolGroupItem(
-  parent: InterleavedExploreItem,
-  tools: ToolItem[],
-  groupStartIndex: number,
-  groupEndIndex: number,
-  lastRenderableIndex: number,
-): AgentEventItem {
-  const isActive = parent.isActive && groupEndIndex === lastRenderableIndex
-
-  return {
-    kind: 'interleaved-explore',
-    key: `${parent.key}-tools-${groupStartIndex}`,
-    runId: parent.runId,
-    items: tools,
-    isActive,
-    startedAtMs: parent.startedAtMs,
-    completedAtMs: isActive ? undefined : parent.completedAtMs,
-  }
-}
-
-function expandInterleavedWorkInArrivalOrder(item: AgentEventItem): AgentEventItem[] {
-  if (item.kind !== 'interleaved-explore') return [item]
-  let hasTool = false
-  let hasThinking = false
-
-  for (const interleavedItem of item.items) {
-    if (interleavedItem.kind === 'tool') {
-      hasTool = true
-      continue
-    }
-    if (interleavedItem.text.trim()) hasThinking = true
-  }
-
-  if (!hasTool || !hasThinking) return [item]
-
-  const expanded: AgentEventItem[] = []
-  const lastRenderableIndex = getLastRenderableInterleavedIndex(item)
-  let toolGroup: ToolItem[] = []
-  let toolGroupStartIndex = -1
-
-  const flushToolGroup = (groupEndIndex: number) => {
-    if (toolGroup.length === 0) return
-    expanded.push(createInterleavedToolGroupItem(
-      item,
-      toolGroup,
-      toolGroupStartIndex,
-      groupEndIndex,
-      lastRenderableIndex,
-    ))
-    toolGroup = []
-    toolGroupStartIndex = -1
-  }
-
-  for (let idx = 0; idx < item.items.length; idx += 1) {
-    const interleavedItem = item.items[idx]
-    if (interleavedItem.kind === 'tool') {
-      if (toolGroup.length === 0) toolGroupStartIndex = idx
-      toolGroup.push(interleavedItem)
-      continue
-    }
-
-    flushToolGroup(idx - 1)
-
-    if (interleavedItem.text.trim()) {
-      expanded.push(createInterleavedThinkingItem(
-        item,
-        interleavedItem,
-        item.isActive && idx === lastRenderableIndex,
-      ))
-    }
-  }
-
-  flushToolGroup(item.items.length - 1)
-  return expanded.length > 0 ? expanded : [item]
 }
 
 function hasRenderableWorkSurface(item: AgentEventItem): boolean {

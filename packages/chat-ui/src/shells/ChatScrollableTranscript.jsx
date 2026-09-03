@@ -32,6 +32,7 @@ import { formatDurationShort } from '../helpers/streamingTextUtils';
 import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { buildChatHistoryString } from './copyChatHistory';
 import { setUserMessageEditingState } from './chatEditingStateCache';
+import { expandInterleavedWorkInArrivalOrder } from './interleavedWorkOrder';
 import { CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX, computeChatVirtualOffsets, DEFAULT_CHAT_TURN_OVERSCAN_PX, dropStaleChatVirtualMeasurements, estimateChatTextRenderManifestHeight, estimateChatTurnRenderManifestHeight, estimateWrappedTextLineCount, findChatVirtualPrefetchRange, findChatVirtualVisibleRange, resolveChatVirtualAnchorScrollTop, } from './chatTurnVirtualization';
 const CHAT_REVIEW_DIFF_DEBUG_RUN_ID = 'chat-review-diff-v1';
 const CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID = 'review-last-turn-diff';
@@ -662,81 +663,6 @@ function mergeAgentRunIntoTurn(existing, next) {
             items: [...existing.entry.items, ...next.entry.items],
         },
     };
-}
-function getLastRenderableInterleavedIndex(item) {
-    for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
-        const interleavedItem = item.items[idx];
-        if (interleavedItem.kind === 'tool')
-            return idx;
-        if (interleavedItem.text.trim())
-            return idx;
-    }
-    return -1;
-}
-function createInterleavedThinkingItem(parent, segment, isActive) {
-    return {
-        kind: 'thinking',
-        key: `${parent.key}-${segment.key}-thinking`,
-        runId: parent.runId,
-        text: segment.text.trim(),
-        isComplete: !isActive,
-        startedAtMs: parent.startedAtMs,
-        completedAtMs: isActive ? undefined : parent.completedAtMs,
-    };
-}
-function createInterleavedToolGroupItem(parent, tools, groupStartIndex, groupEndIndex, lastRenderableIndex) {
-    const isActive = parent.isActive && groupEndIndex === lastRenderableIndex;
-    return {
-        kind: 'interleaved-explore',
-        key: `${parent.key}-tools-${groupStartIndex}`,
-        runId: parent.runId,
-        items: tools,
-        isActive,
-        startedAtMs: parent.startedAtMs,
-        completedAtMs: isActive ? undefined : parent.completedAtMs,
-    };
-}
-function expandInterleavedWorkInArrivalOrder(item) {
-    if (item.kind !== 'interleaved-explore')
-        return [item];
-    let hasTool = false;
-    let hasThinking = false;
-    for (const interleavedItem of item.items) {
-        if (interleavedItem.kind === 'tool') {
-            hasTool = true;
-            continue;
-        }
-        if (interleavedItem.text.trim())
-            hasThinking = true;
-    }
-    if (!hasTool || !hasThinking)
-        return [item];
-    const expanded = [];
-    const lastRenderableIndex = getLastRenderableInterleavedIndex(item);
-    let toolGroup = [];
-    let toolGroupStartIndex = -1;
-    const flushToolGroup = (groupEndIndex) => {
-        if (toolGroup.length === 0)
-            return;
-        expanded.push(createInterleavedToolGroupItem(item, toolGroup, toolGroupStartIndex, groupEndIndex, lastRenderableIndex));
-        toolGroup = [];
-        toolGroupStartIndex = -1;
-    };
-    for (let idx = 0; idx < item.items.length; idx += 1) {
-        const interleavedItem = item.items[idx];
-        if (interleavedItem.kind === 'tool') {
-            if (toolGroup.length === 0)
-                toolGroupStartIndex = idx;
-            toolGroup.push(interleavedItem);
-            continue;
-        }
-        flushToolGroup(idx - 1);
-        if (interleavedItem.text.trim()) {
-            expanded.push(createInterleavedThinkingItem(item, interleavedItem, item.isActive && idx === lastRenderableIndex));
-        }
-    }
-    flushToolGroup(item.items.length - 1);
-    return expanded.length > 0 ? expanded : [item];
 }
 function hasRenderableWorkSurface(item) {
     // Transition notices stay in the collapsible work region alongside tool calls.
