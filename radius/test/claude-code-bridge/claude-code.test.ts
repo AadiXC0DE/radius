@@ -338,7 +338,7 @@ test('model catalog exposes concrete fallback models for the CLI lane', () => {
   assert.equal(catalog.models.some((model) => model.label === 'Use Claude CLI model'), false)
 })
 
-test('API-key model catalog exposes the Radius Claude model list', () => {
+test('API-key fallback catalog retains runtime metadata without claiming provider availability', () => {
   const catalog = createClaudeCodeModelCatalog({
     agentHarnessActiveSetupLanes: { 'claude-code': 'claude-api-key' },
   })
@@ -346,6 +346,7 @@ test('API-key model catalog exposes the Radius Claude model list', () => {
   assert.equal(catalog.credentialSource, CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE)
   assert.ok(catalog.models.every((model) => model.credentialSource === CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE))
   assert.equal(catalog.defaultModel, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(catalog.models.every((model) => model.available === false), true)
   const labels = catalog.models.map((model) => model.label)
   assert.deepEqual(labels, ['Opus 5', 'Opus 4.8', 'Fable 5.1', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
   assert.equal(catalog.models.every((model) => model.thinking === true), true)
@@ -388,6 +389,7 @@ test('Claude model identity stays stable across CLI and API-key aliases', () => 
 test('live Claude model discovery uses the active CLI configuration and concrete model names', async () => {
   let closed = false
   let clientEnv: NodeJS.ProcessEnv | undefined
+  let clientExecutablePath: string | undefined
   const catalog = await fetchClaudeCodeModelCatalog({
     setupLaneId: 'claude-cli',
   }, {
@@ -396,8 +398,10 @@ test('live Claude model discovery uses the active CLI configuration and concrete
       CLAUDE_CODE_USE_BEDROCK: '1',
       AWS_PROFILE: 'native-profile',
     },
+    ensureExecutable: async () => '/tmp/pinned-claude-2.1.257',
     createClient: (options) => {
       clientEnv = options.env
+      clientExecutablePath = options.executablePath
       return {
         supportedModels: async () => [
           {
@@ -468,6 +472,7 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   assert.equal(clientEnv?.CLAUDE_CONFIG_DIR, '/tmp/native-claude-home')
   assert.equal(clientEnv?.CLAUDE_CODE_USE_BEDROCK, '1')
   assert.equal(clientEnv?.AWS_PROFILE, 'native-profile')
+  assert.equal(clientExecutablePath, '/tmp/pinned-claude-2.1.257')
   assert.equal(catalog.credentialSource, CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE)
   assert.equal(catalog.schemaVersion, 3)
   assert.match(catalog.cacheFingerprint ?? '', /^[a-f0-9]{24}$/)
@@ -494,6 +499,94 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   ])
   assert.equal(catalog.models[0]?.runtimeModelId, 'opus[1m]')
   assert.equal(catalog.models[0]?.resolvedModelId, 'claude-opus-5[1m]')
+})
+
+test('API-key discovery intersects Anthropic account models with pinned runtime capabilities', async () => {
+  let clientOptions: { apiKey: string; baseURL?: string } | undefined
+  const catalog = await fetchClaudeCodeModelCatalog({
+    setupLaneId: 'claude-api-key',
+    secretValues: { apiKey: 'sk-ant-test-key' },
+  }, {
+    env: {
+      BROWSER_SHELL_RADIUS_CLAUDE_HOME: '/tmp/radius-claude-model-catalog',
+    },
+    ensureExecutable: async () => {
+      throw new Error('API-key discovery must not launch Claude Code')
+    },
+    createClient: () => {
+      throw new Error('API-key discovery must not create a Claude Code client')
+    },
+    createAnthropicClient: (options) => {
+      clientOptions = options
+      return {
+        models: {
+          list: async function* () {
+            yield { id: 'claude-fable-5-1', display_name: 'Claude Fable 5.1' }
+            yield { id: 'claude-opus-5-20260815', display_name: 'Claude Opus 5' }
+            yield { id: 'claude-haiku-4-5-20251001', display_name: 'Claude Haiku 4.5' }
+            yield { id: 'claude-unknown-6', display_name: 'Claude Unknown 6' }
+          },
+        },
+      }
+    },
+  })
+
+  assert.deepEqual(clientOptions, { apiKey: 'sk-ant-test-key' })
+  assert.equal(catalog.credentialSource, CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE)
+  assert.equal(catalog.defaultModel, 'claude-code/opus-5')
+  assert.equal(catalog.models.filter((model) => model.providerDefault).length, 1)
+  assert.deepEqual(catalog.models.map((model) => model.label), [
+    'Opus 5',
+    'Fable 5.1',
+    'Haiku 4.5',
+  ])
+  const fable = catalog.models.find((model) => model.canonicalModelId === 'claude-fable-5-1')
+  assert.equal(fable?.id, 'claude-code/fable-5-1')
+  assert.equal(fable?.runtimeModelId, 'claude-fable-5-1')
+  assert.equal(fable?.providerModelId, 'claude-fable-5-1')
+  assert.equal(catalog.models.find((model) => model.label === 'Opus 5')?.alias, true)
+  assert.equal(catalog.models.some((model) => model.providerModelId === 'claude-unknown-6'), false)
+})
+
+test('API-key discovery excludes Fable 5.1 when the Anthropic account does not expose it', async () => {
+  const catalog = await fetchClaudeCodeModelCatalog({
+    setupLaneId: 'claude-api-key',
+    secretValues: { apiKey: 'sk-ant-test-key' },
+  }, {
+    env: { BROWSER_SHELL_RADIUS_CLAUDE_HOME: '/tmp/radius-claude-model-catalog-no-fable' },
+    createAnthropicClient: () => ({
+      models: {
+        list: async function* () {
+          yield { id: 'claude-opus-5', display_name: 'Claude Opus 5' }
+          yield { id: 'claude-sonnet-5', display_name: 'Claude Sonnet 5' }
+        },
+      },
+    }),
+  })
+
+  assert.deepEqual(catalog.models.map((model) => model.label), ['Opus 5', 'Sonnet 5'])
+  assert.equal(catalog.models.some((model) => model.canonicalModelId === 'claude-fable-5-1'), false)
+})
+
+test('API-key model catalog fingerprints differ across credentials without exposing the key', async () => {
+  const fetchForKey = async (apiKey: string) => await fetchClaudeCodeModelCatalog({
+    setupLaneId: 'claude-api-key',
+    secretValues: { apiKey },
+  }, {
+    env: { BROWSER_SHELL_RADIUS_CLAUDE_HOME: '/tmp/radius-claude-model-catalog-fingerprint' },
+    createAnthropicClient: () => ({
+      models: {
+        list: async function* () {
+          yield { id: 'claude-opus-5', display_name: 'Claude Opus 5' }
+        },
+      },
+    }),
+  })
+
+  const first = await fetchForKey('sk-ant-first-test-key')
+  const second = await fetchForKey('sk-ant-second-test-key')
+  assert.notEqual(first.cacheFingerprint, second.cacheFingerprint)
+  assert.equal(first.cacheFingerprint?.includes('sk-ant-first-test-key'), false)
 })
 
 test('current Opus and Fable model identifiers declare the one-million-token context window', async () => {
