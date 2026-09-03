@@ -4,7 +4,7 @@ agents:
   codex:
     source: npm
     package: "@openai/codex"
-    version: "0.144.0"
+    version: "0.152.1"
     outputResource: codex
     platforms:
       darwin-arm64:
@@ -12,15 +12,15 @@ agents:
         vendorTriple: aarch64-apple-darwin
         binaryPath: bin/codex
         download:
-          url: https://registry.npmjs.org/@openai/codex/-/codex-0.144.0-darwin-arm64.tgz
-          integrity: sha512-rqFAJdOa2I0VRgepVsSZeLxs96+Y+LXTjccOOvH6894FyaFAYPZ/o+6hgpB1iGHxxdoY/DsGa8jrJC8Leqn9Kg==
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.152.1-darwin-arm64.tgz
+          integrity: sha512-H8i0uZHILM0Z2Ep+MryCF5rGXmXjmXTzXf5ZK6bobKtZc2yfomi42ZrQWuYQ5P02H0oLG7B5jLaSWZQ+VFgjbA==
           executablePath: package/vendor/aarch64-apple-darwin/bin/codex
           teamIdentifier: 2DC432GLL2
           fileIntegrities:
-            package/vendor/aarch64-apple-darwin/bin/codex: sha512-EOmu7lBvcnHGCV5JS3syf6XLSYoNRZ+lF0N2ktGFi5v+WpFY7jM8JpE+N7JjhNjHNNLCTiLOxVZBCciZ4Tj2lw==
-            package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host: sha512-QbUC6kypL4tFIAeWIolmeMPdng+c8UnDyg/5djQXwhySbByOipRfKodAtHufBKrCMS+869jgQEuZg8mn9tsEmQ==
-            package/vendor/aarch64-apple-darwin/codex-path/rg: sha512-p0sWTBRKol0wgc+iLw5gCfUjZktatPc+1oCVW8NGea5d1xIiw6ZSMyqTgTODxJ1VdpEWBXcLVsFStuuH7Vpw+g==
-            package/vendor/aarch64-apple-darwin/codex-resources/zsh/bin/zsh: sha512-UHeAkjg0tpsFUmF8IdBLsombQ1EMoP+Dcxnz5qX1IV7b/xbRGdca9KwnWT5x/mRmIOTPlKlMVm/B2ZEml/qS6Q==
+            package/vendor/aarch64-apple-darwin/bin/codex: sha512-B9Qt8uzKETLN+ebBDu8p1QVoPBFSpi7iBExcKX+TZnd7/6wCNrCKwbQDmM7R+MbgJ1RRjaHGvOqL6QtoZ97bdQ==
+            package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host: sha512-35/Ol8Zg5ZuifD7D2E1ywgk2PAMSOVklsLH/5s0uKydoTDzQKGjgsdk9ehCKoy7HeE7WvSQk4XsmBUsW+uxYQA==
+            package/vendor/aarch64-apple-darwin/codex-path/rg: sha512-UqpKfc+sk/5cLIV4cqcMgURRduUFBx+txdgRiwFoxZMV+H689pOFiSSn2TuBX77yPLOQPoOGEmrIOf05MjoUUA==
+            package/vendor/aarch64-apple-darwin/codex-resources/zsh/bin/zsh: sha512-nKHhMqI+uvrn8+8r3K2hffym4PEqAQzSHoHTHIYzZKQrETC9fFulN0z3a/XPOmVYouzeOmCKpco089VAu/F+ow==
         chmod:
           - bin/codex
           - codex-path/rg
@@ -30,15 +30,15 @@ agents:
         vendorTriple: x86_64-apple-darwin
         binaryPath: bin/codex
         download:
-          url: https://registry.npmjs.org/@openai/codex/-/codex-0.144.0-darwin-x64.tgz
-          integrity: sha512-4p2jxRbN+Khg5UQzpkzT9upFj+qkEF/abmdvrtflkkWmVKP6Nt+yi8ospdqv9PDqvQ9SotPvX7iXaFaeUTrtmA==
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.152.1-darwin-x64.tgz
+          integrity: sha512-M2qW7YkRx+JeSFoZQsrjgA5yNglowuNAFOwRJoIjlgeP8bsyOqPtbSolu3w4Us7IyCH8f/yuKtlt/v/MdDqbfA==
           executablePath: package/vendor/x86_64-apple-darwin/bin/codex
           teamIdentifier: 2DC432GLL2
           fileIntegrities:
-            package/vendor/x86_64-apple-darwin/bin/codex: sha512-51bttjasqIXHp9hnIX0JjiMGomqO8rj8JNpsGnnQzbmFtf+mYUJobSkGT2X9L+AqsDQBe3TpWiIUeAuNDrS3oA==
-            package/vendor/x86_64-apple-darwin/bin/codex-code-mode-host: sha512-5GAAjr2DLMdFULSzLTWo9VHNagfFlEnD4xOTs9bQefk1fHg1gvSdueAtil7xVhxYTKH8zqhaYsnis+rjyO6Ueg==
-            package/vendor/x86_64-apple-darwin/codex-path/rg: sha512-Y5gAuONRBnE2AzniU5ESe0Y0i4lqCKDP2+YqWdmvcfNtUbwYUYVTzzwihlpB23RNUVgy9TfUkWeVkj4E5Yx4uw==
-            package/vendor/x86_64-apple-darwin/codex-resources/zsh/bin/zsh: sha512-iXgkUlVhmaTUWV/Sz0D08aQxMUqEQny1tHMBrC9IpIKbzfqcgAwEH3iN1fkoW2rPp5GYXRHiXClbowcpypnP7Q==
+            package/vendor/x86_64-apple-darwin/bin/codex: sha512-3hovBMUrX7ahs4+lv8p0i6m+2ck30xCgZMEVTD2DknclfpI88GbtiDqcGuGxhtxJnEpnHEp42RKwEZaPB7PgcA==
+            package/vendor/x86_64-apple-darwin/bin/codex-code-mode-host: sha512-V9dwt/hSS/TX1rDhpHnUMjEHv5asTN2v/QvK3WkvoyYCx26Tbz+na/zXlND7bzMV4L6mwJuWdK6AdNk1jJ8LPg==
+            package/vendor/x86_64-apple-darwin/codex-path/rg: sha512-WVAY6wpgB05Qvc0io1Y+/JeBf9Kz3S7natAmaYiXcLNWABLsA8aUxyWOv9IRUiP1eRlN1m0IDBmU9XbtHw+3ww==
+            package/vendor/x86_64-apple-darwin/codex-resources/zsh/bin/zsh: sha512-Z8Upt5JdbO1CSi9z9oPjsgNk1z29K01xHwybMFf65jNdCaTKD8JCBqfkYarGMorNGaOmIJmdzKqiQijbfSGQGQ==
         chmod:
           - bin/codex
           - codex-path/rg
