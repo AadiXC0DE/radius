@@ -12,6 +12,15 @@ export function normalizeBrowserRunErrorMessage(error: unknown): string {
   if (typeof error === 'string') {
     return error.trim() || 'browser_run cell threw an empty string'
   }
+  // Cells run in a separate vm realm, so their Errors (ReferenceError for an
+  // unknown global, a rejected facade call, ...) fail `instanceof Error` here
+  // yet still carry the message the model needs.
+  if (error && typeof error === 'object') {
+    const record = error as { message?: unknown; name?: unknown }
+    const message = typeof record.message === 'string' ? record.message.trim() : ''
+    if (message) return message
+    if (typeof record.name === 'string' && record.name.trim()) return `${record.name.trim()} thrown with no message`
+  }
   try {
     const serialized = JSON.stringify(error)
     if (serialized && serialized !== '{}' && serialized !== 'null') {
