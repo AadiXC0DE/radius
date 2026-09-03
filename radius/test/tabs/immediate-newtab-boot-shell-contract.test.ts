@@ -183,7 +183,7 @@ test('Electron fork honors backgroundColor from the holder webPreferences featur
 // 4. Boot-shell pixel fidelity + no entrance animation on hydration.
 // ---------------------------------------------------------------------------
 
-test('boot shell renders the settled composer replica: model pill, effort indicator, focus hint', () => {
+test('boot shell renders the settled composer replica: model, speed, effort, permissions, focus hint', () => {
   const bootShell = readRepoFile('src/renderer/internal-pages/chat/boot-shell.ts')
   const boot = readRepoFile('src/renderer/internal-pages/chat/boot.ts')
 
@@ -192,6 +192,23 @@ test('boot shell renders the settled composer replica: model pill, effort indica
   assert.match(bootShell, /const MODEL_SELECTOR_LABEL = 'Opus'/)
   assert.match(bootShell, /aria-label="Select model"/)
   assert.match(bootShell, /chat-input-thinking-level-label-slot/)
+  assert.match(bootShell, /class="chat-input-thinking-level-label-current"/)
+  assert.doesNotMatch(bootShell, /class="chat-input-thinking-level-label-enter"/)
+  assert.match(bootShell, /function speedToggleMarkup/)
+  assert.match(bootShell, /presentationSeed\?\.runtime\.showSpeed/)
+  assert.match(bootShell, /presentationSeed\?\.runtime\.selection\.speed/)
+  assert.match(bootShell, /chat-input-speed-toggle-label/)
+  assert.match(bootShell, /data-animate="false" class="chat-input-speed-toggle-icon/)
+  assert.match(bootShell, /function permissionSelectorMarkup/)
+  assert.match(bootShell, /presentationSeed\?\.runtime\.selection\.permissionMode/)
+  assert.match(bootShell, /chat-input-permission-toggle/)
+  assert.match(bootShell, /chat-input-permission-reveal-label/)
+  assert.match(bootShell, /Bypass permissions/)
+  assert.match(bootShell, /pointer-events-none relative overflow-visible px-2 pb-0\.5/)
+  assert.match(
+    bootShell,
+    /modelSelectorMarkup\(modelLabel\)[\s\S]*showSpeed \? speedToggleMarkup\(speed\)[\s\S]*effortIndicatorMarkup[\s\S]*permissionSelectorMarkup\(permissionMode\)/,
+  )
   assert.match(bootShell, /function effortIndicatorIconMarkup/)
   assert.match(bootShell, /presentationSeed\?\.runtime\.intelligenceTotalBars/)
   assert.match(bootShell, /index < normalizedFilledBars/)

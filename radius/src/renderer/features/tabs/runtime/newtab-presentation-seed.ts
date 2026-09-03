@@ -16,6 +16,7 @@ import {
   intelligenceOptionsForRuntimeModel,
   modelsForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 
 const { thinkingLevelIndicatorState } = thinkingLevelIndicator
@@ -39,6 +40,8 @@ function presentationRuntimeForSelection(
     intelligenceBars: intelligenceIndicator.filledBars,
     intelligenceTotalBars: intelligenceIndicator.totalBars,
     showIntelligence: shouldShowIntelligenceControlForRuntimeModel(selection.model),
+    showSpeed: speedOptionsForRuntimeModel(selection.model)
+      .some((option) => option.id === 'fast'),
   }
 }
 

@@ -147,6 +147,7 @@ function RuntimeCycleLabel({ value, label, }) {
         setCurrent({ value, label });
     }
     const exitingLabel = exiting?.label ?? null;
+    const isTransitioning = exiting !== null;
     React.useEffect(() => {
         if (!exiting)
             return undefined;
@@ -160,7 +161,9 @@ function RuntimeCycleLabel({ value, label, }) {
       {exitingLabel ? (<span key={`exit-${exitingLabel}`} aria-hidden="true" className="chat-input-thinking-level-label-exit">
           {exitingLabel}
         </span>) : null}
-      <span key={`enter-${value}`} className="chat-input-thinking-level-label-enter">
+      <span key={`enter-${value}`} className={isTransitioning
+            ? 'chat-input-thinking-level-label-enter'
+            : 'chat-input-thinking-level-label-current'}>
         {label}
       </span>
     </span>);
@@ -259,16 +262,22 @@ function RuntimeSpeedToggle({ value, options, disabled, onToggle, }) {
     const enabledOptions = options.filter((option) => !option.disabled);
     const fastOption = enabledOptions.find((option) => option.id === 'fast');
     const standardOption = enabledOptions.find((option) => option.id !== fastOption?.id);
+    const fastEnabled = Boolean(fastOption && value === fastOption.id);
+    const previousFastEnabledRef = React.useRef(null);
+    const animateIcon = previousFastEnabledRef.current !== null
+        && previousFastEnabledRef.current !== fastEnabled;
+    React.useLayoutEffect(() => {
+        previousFastEnabledRef.current = fastEnabled;
+    }, [fastEnabled]);
     if (!fastOption || !standardOption)
         return null;
-    const fastEnabled = value === fastOption.id;
     return (<div className="group relative shrink-0">
       <button type="button" disabled={disabled} onClick={() => {
             if (disabled)
                 return;
             onToggle?.();
         }} style={{ backgroundColor: 'transparent' }} className={cn('relative inline-flex h-8 items-center justify-start overflow-hidden rounded-none bg-transparent p-0 text-[var(--chat-toolbar-icon)] transition-[color,width,min-width] duration-150 ease-out hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent focus-visible:outline-none dark:hover:bg-transparent dark:active:bg-transparent', fastEnabled ? 'min-w-8' : 'min-w-5 w-5', disabled && 'cursor-not-allowed opacity-50')} aria-label="Fast" aria-pressed={fastEnabled} aria-describedby={tooltipId} title={undefined}>
-        <span key={fastEnabled ? 'fast-on' : 'fast-off'} className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center">
+        <span key={fastEnabled ? 'fast-on' : 'fast-off'} data-animate={animateIcon ? 'true' : 'false'} className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center">
           <Zap className={cn('size-3.5 transition-[color,fill,stroke] duration-150 ease-out', fastEnabled
             ? 'fill-[var(--chat-input-send-bg)] text-[var(--chat-input-send-bg)]'
             : 'fill-transparent text-[var(--chat-toolbar-icon)] group-hover:text-[var(--chat-toolbar-icon-hover)]')} strokeWidth={2}/>
