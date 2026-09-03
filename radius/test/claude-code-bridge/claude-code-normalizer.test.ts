@@ -1136,3 +1136,49 @@ test('a bare compact_boundary synthesizes its own start row', () => {
     title: 'Context compacted',
   })
 })
+
+test('browser tool rows fall back to the executor ledger when the stream carries only text', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const tab = {
+    id: 7,
+    webContentsId: 7,
+    targetId: 'wc:7',
+    browserTabId: '10',
+    url: 'https://www.reddit.com/',
+    title: 'Reddit - The heart of the internet',
+    favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+  }
+  const claimArgs = { tabId: 'tab_8' }
+  normalizer.normalize(assistantToolUse({ toolId: 'claim-1', toolName: 'mcp__radius_browser__browser_claim_tab', input: claimArgs }))
+  normalizer.recordBrowserToolResult({ toolName: 'browser_claim_tab', args: claimArgs, details: { claimed: tab, target: tab } })
+  const [claimed] = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'claim-1',
+        // What the SDK forwards when Claude Code persists a large result.
+        content: 'Error: result (91,555 characters across 2,401 lines) exceeds maximum allowed tokens. Output has been saved to /tmp/tool-results/x.txt.',
+      }],
+    },
+  } as unknown as SDKMessage)
+  assert.equal(claimed.kind, 'tool.completed')
+  const claimedResult = claimed.payload.result as { success?: { text?: string; details?: { claimed?: { browserTabId?: string } } } }
+  assert.match(claimedResult.success?.text ?? '', /exceeds maximum allowed tokens/)
+  assert.equal(claimedResult.success?.details?.claimed?.browserTabId, '10')
+
+  // A subsequent implicit-target tool inherits the last reported target while running.
+  const runArgs = { title: 'Scan Reddit front page posts', code: 'return 1' }
+  const [started] = normalizer.normalize(assistantToolUse({ toolId: 'run-1', toolName: 'mcp__radius_browser__browser_run', input: runArgs }))
+  assert.equal(started.kind, 'tool.started')
+  assert.equal((started.payload.args as { browserTarget?: { url?: string } }).browserTarget?.url, 'https://www.reddit.com/')
+
+  // Results are matched to calls by name + args, oldest first.
+  normalizer.recordBrowserToolResult({ toolName: 'browser_run', args: runArgs, details: { tab: { ...tab, url: 'https://www.reddit.com/r/memes/' } } })
+  const [completed] = normalizer.normalize({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'run-1', content: 'browser_run cell threw a non-error value of type object' }] },
+  } as unknown as SDKMessage)
+  const completedResult = completed.payload.result as { success?: { details?: { tab?: { url?: string } } } }
+  assert.equal(completedResult.success?.details?.tab?.url, 'https://www.reddit.com/r/memes/')
+})

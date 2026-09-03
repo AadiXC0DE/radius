@@ -1166,6 +1166,9 @@ export class ClaudeCodeSessionManager {
     const browserMcpServer = await createClaudeCodeBrowserMcpServer({
       definitions: toolDefinitions,
       getPlanMode: () => harnessContext.planMode,
+      // Structured tab identity for transcript rows, independent of what the
+      // SDK forwards on the stream (see recordBrowserToolResult).
+      onResult: (metadata) => session?.normalizer.recordBrowserToolResult(metadata),
     })
     const browserToolNames = new Set(
       toolDefinitions.map((definition) => `mcp__${CLAUDE_CODE_BROWSER_MCP_SERVER}__${definition.name}`),

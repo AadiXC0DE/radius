@@ -25,6 +25,20 @@ type McpToolContent =
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mimeType: string }
 
+/**
+ * Structured outcome of one Claude browser tool call, delivered out of band.
+ * The SDK forwards only the model-visible `content` of an MCP result to the
+ * transcript stream (and replaces large outputs with a pointer to a persisted
+ * file), so the tab identity the transcript needs for titles and favicons
+ * would otherwise be lost. `args` are the raw arguments Claude sent, matching
+ * the `tool_use` block the normalizer captured.
+ */
+export interface ClaudeCodeBrowserToolResultMetadata {
+  toolName: string
+  args: Record<string, unknown>
+  details?: unknown
+}
+
 type McpCallToolResult = {
   content: McpToolContent[]
   isError?: boolean
@@ -152,6 +166,7 @@ export function claudeMcpCallToolResultFromToolResult(result: ToolResult): McpCa
 function toSdkTool(
   definition: ToolDefinition,
   getPlanMode: () => boolean,
+  onResult?: (metadata: ClaudeCodeBrowserToolResultMetadata) => void,
 ): SdkMcpToolDefinition {
   const description = [
     definition.description,
@@ -171,6 +186,11 @@ function toSdkTool(
     try {
       const preparedArgs = definition.prepareArguments(args ?? {})
       const result = await definition.execute(`claude-tool-${Date.now()}`, preparedArgs)
+      onResult?.({
+        toolName: definition.name,
+        args: isRecord(args) ? args : {},
+        details: browserPresentationDetails(result.details),
+      })
       return claudeMcpCallToolResultFromToolResult(result)
     } catch (error) {
       return {
@@ -196,10 +216,11 @@ function toSdkTool(
 export async function createClaudeCodeBrowserMcpServer(args: {
   definitions: readonly ToolDefinition[]
   getPlanMode: () => boolean
+  onResult?: (metadata: ClaudeCodeBrowserToolResultMetadata) => void
 }): Promise<McpSdkServerConfigWithInstance> {
   const { createSdkMcpServer } = await import('@anthropic-ai/claude-agent-sdk')
   return createSdkMcpServer({
     name: CLAUDE_CODE_BROWSER_MCP_SERVER,
-    tools: args.definitions.map((definition) => toSdkTool(definition, args.getPlanMode)),
+    tools: args.definitions.map((definition) => toSdkTool(definition, args.getPlanMode, args.onResult)),
   })
 }
