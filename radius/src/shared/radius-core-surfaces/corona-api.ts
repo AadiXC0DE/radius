@@ -431,6 +431,7 @@ export const CORONA_DOMAIN_REGISTRY = {
     },
     actions: {
       getPreferences: 'settings.getPreferences',
+      updatePreferences: 'settings.updatePreferences',
     },
     subscriptions: {
       onPreferencesUpdated: 'settings.onPreferencesUpdated',

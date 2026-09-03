@@ -37,6 +37,10 @@ const projectGitMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('pro
 const projectSettingsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('projectSettings'))
 const debugLogMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('debugLog'))
 const terminalMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('terminal'))
+const settingsMethodPaths = new Set([
+  ...getRadiusCoreHostApiRequestGroupPaths('settings'),
+  ...getRadiusCoreHostApiRequestGroupPaths('settingsMutate'),
+])
 const skillsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('skills'))
 const chatMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('chat'))
 
@@ -794,8 +798,11 @@ export async function invokeRadiusCoreBrowserShellPath(
     if (typeof handler !== 'function') throw new Error(`terminal method unavailable: ${method}`)
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
   }
-  if (path === 'settings.getPreferences') {
-    return await browserShell.getSettingsPreferences()
+  if (settingsMethodPaths.has(path)) {
+    if (path === 'settings.getPreferences') return await browserShell.getSettingsPreferences()
+    if (path === 'settings.updatePreferences') {
+      return await browserShell.updateSettingsPreferences(firstArg(args))
+    }
   }
   if (skillsMethodPaths.has(path)) {
     const method = path.slice('skills.'.length) as keyof typeof browserShell.skills

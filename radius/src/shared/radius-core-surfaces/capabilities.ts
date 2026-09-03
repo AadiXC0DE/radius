@@ -200,6 +200,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'terminal.stopSession',
   'terminal.list',
   'settings.getPreferences',
+  'settings.updatePreferences',
   'skills.load',
   'skills.get',
   'chat.resumeTurn',

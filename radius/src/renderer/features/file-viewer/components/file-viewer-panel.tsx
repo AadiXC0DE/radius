@@ -19,7 +19,7 @@ import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { getFilePageFaviconDataUri } from '@renderer/features/tabs/lib/chat-page-favicon'
-import { useProjectGitPreferredEditor } from '@renderer/features/project-git/diff/hooks/use-project-git-preferred-editor'
+import { useProjectGitPreferredEditorPreference } from '@renderer/features/project-git/diff/hooks/use-project-git-preferred-editor'
 import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
@@ -288,6 +288,10 @@ function getFileViewerOpenAppOptions(): Array<{ id: ProjectGitOpenFileExternalAp
       label: option.label,
     }]
   })
+}
+
+function getFileViewerOpenAppLabel(app: ProjectGitOpenFileExternalApp): string {
+  return PROJECT_GIT_OPEN_FILE_APP_OPTIONS.find((option) => option.id === app)?.label ?? 'app'
 }
 
 function normalizeReadResponse(value: unknown, path: string): BrowserShellReadTextFileResponse {
@@ -729,7 +733,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [response, setResponse] = React.useState<BrowserShellReadTextFileResponse | null>(null)
   const [fileListResponse, setFileListResponse] = React.useState<BrowserShellListWorkspaceFilesResponse | null>(null)
   const [, setFileListLoading] = React.useState(true)
-  const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [navigationWarning, setNavigationWarning] = React.useState<string | null>(null)
   const requestIdRef = React.useRef(0)
@@ -754,7 +757,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [openMenuOpen, setOpenMenuOpen] = React.useState(false)
   const moreMenuRootRef = React.useRef<HTMLDivElement | null>(null)
   const openMenuRootRef = React.useRef<HTMLDivElement | null>(null)
-  const preferredEditor = useProjectGitPreferredEditor()
+  const { preferredEditor, setPreferredEditor } = useProjectGitPreferredEditorPreference()
 
   React.useEffect(() => {
     const handlePopState = () => {
@@ -778,7 +781,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const loadFile = React.useCallback(async () => {
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    setLoading(true)
     setError(null)
 
     try {
@@ -792,8 +794,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       loadedFilePathRef.current = filePath
       setResponse(null)
       setError(loadError instanceof Error ? loadError.message : String(loadError))
-    } finally {
-      if (requestIdRef.current === requestId) setLoading(false)
     }
   }, [filePath])
 
@@ -1041,6 +1041,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   }, [filePath, response])
 
   const openAppOptions = React.useMemo(() => getFileViewerOpenAppOptions(), [])
+  const preferredEditorLabel = getFileViewerOpenAppLabel(preferredEditor)
 
   const breadcrumbSegments = React.useMemo(
     () => getFileViewerBreadcrumbSegments(filePath, workspaceRootPath),
@@ -1125,11 +1126,11 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                   setOpenMenuOpen(false)
                   openFileWithApp(preferredEditor)
                 }}
-                aria-label="Open file"
-                title="Open file"
+                aria-label={`Open in ${preferredEditorLabel}`}
+                title={`Open in ${preferredEditorLabel}`}
               >
                 <FileViewerExternalAppIcon app={preferredEditor} />
-                <span>Open</span>
+                <span>Open in {preferredEditorLabel}</span>
               </button>
               <button
                 type="button"
@@ -1159,8 +1160,10 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                       key={option.id}
                       icon={<FileViewerExternalAppIcon app={option.id} />}
                       onSelect={() => {
-                        openFileWithApp(option.id)
                         setOpenMenuOpen(false)
+                        void setPreferredEditor(option.id).catch((error) => {
+                          console.warn('[file-viewer] failed to update preferred editor', error)
+                        })
                       }}
                     >
                       {option.label}
@@ -1215,9 +1218,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
           style={fileViewerContentGridStyle}
         >
           <div className="relative h-full min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950">
-            {loading && !responseBelongsToActiveFile ? (
-              <FileViewerStatusMessage title="Loading file" subtitle={filePath} />
-            ) : error ? (
+            {error ? (
               <FileViewerStatusMessage title="Unable to open file" subtitle={error} />
             ) : mediaResponse ? (
               <FileViewerMedia
@@ -1249,9 +1250,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                   </VirtualizerContext.Provider>
                 </WorkerPoolContextProvider>
               </div>
-            ) : (
-              <FileViewerStatusMessage title="No file selected" />
-            )}
+            ) : null}
           </div>
           {fileTreeOpen && canOpenFileTree ? (
             <ProjectGitDiffFileTree
