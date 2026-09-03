@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { workspaceTabDescriptorForProjectPath } from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
+import {
+  buildAttachedWorkspaceNewtabUrl,
+  workspaceTabDescriptorForProjectPath,
+} from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
 
 test('workspace descriptor preserves managed worktree identity', () => {
   const descriptor = workspaceTabDescriptorForProjectPath('/repo/.worktrees/feature/', {
@@ -31,7 +34,9 @@ test('workspace descriptor preserves managed worktree identity', () => {
     kind: 'worktree',
     workspaceId: 'workspace-42',
     sourceProjectPath: '/repo',
+    worktreeStatus: 'ready',
   })
+  assert.equal(new URL(buildAttachedWorkspaceNewtabUrl(descriptor)).searchParams.get('worktreeStatus'), 'ready')
 })
 
 test('workspace descriptor uses recent project metadata when available', () => {

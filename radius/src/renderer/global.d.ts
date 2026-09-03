@@ -355,6 +355,7 @@ import type {
   BrowserShellWorktreeSetupRequest,
   BrowserShellWorktreeSetupResponse,
   BrowserShellWorktreeDeletionAcceptedPayload,
+  BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -2576,6 +2577,9 @@ declare global {
         createWithDialog: (
           request: BrowserShellCreateWorktreeWithDialogRequest,
         ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
+        onCreationPrepared: (
+          callback: (payload: BrowserShellWorktreeCreationPreparedPayload) => void,
+        ) => () => void
         list: () => Promise<BrowserShellListWorktreesResponse>
         getSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
         runSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>

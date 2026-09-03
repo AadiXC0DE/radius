@@ -6,10 +6,12 @@ import {
   FileText,
   GitBranch,
   Hand,
+  LoaderCircle,
   Plus,
   ShieldCheck,
   ShieldOff,
   ShieldQuestion,
+  TriangleAlert,
   X,
   Zap,
 } from 'lucide-react'
@@ -564,6 +566,14 @@ export default function NewTab() {
   const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
     ? null
     : projectAttachment.projectPath
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
+  )
+  const worktreeStatus = projectAttachment.worktreeStatus ?? attachedRecentProject?.worktreeStatus
+  const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
+  const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
+  const isWorktreeUnavailable = isWorktreeCreating || isWorktreeFailed
   const handleOpenComposerLink = React.useCallback((href: string): boolean => {
     const target = resolveChatLinkNavigationTarget(href, {
       workspacePath: projectAttachmentPath ?? undefined,
@@ -577,8 +587,9 @@ export default function NewTab() {
     }
     return true
   }, [post, projectAttachmentPath])
-  const branchWorkflowProjectPath = projectAttachmentPath
-    ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
+  const branchWorkflowProjectPath = isWorktreeUnavailable
+    ? null
+    : projectAttachmentPath ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const logProjectTriggerEvent = React.useCallback((
     event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
   ) => {
@@ -638,10 +649,10 @@ export default function NewTab() {
   const hasTyped = trimmedQuery.length > 0
   const mentionWorkspaceRootsRef = React.useRef<Array<{ path: string; label?: string }>>([])
   React.useEffect(() => {
-    mentionWorkspaceRootsRef.current = projectAttachmentPath
-      ? [{ path: projectAttachmentPath, label: projectAttachment.projectLabel }]
+    mentionWorkspaceRootsRef.current = !isWorktreeUnavailable && projectAttachmentPath
+      ? [{ path: projectAttachmentPath, label: projectAttachment.projectLabel ?? undefined }]
       : []
-  }, [projectAttachment.projectLabel, projectAttachmentPath])
+  }, [isWorktreeUnavailable, projectAttachment.projectLabel, projectAttachmentPath])
   const editorExtensions = React.useMemo(() => createBrowserShellChatInputExtensions({
     placeholder: NEWTAB_INPUT_PLACEHOLDER,
     slashCommandSuggestion: createSkillSlashCommandSuggestion(suggestionLoader),
@@ -650,16 +661,12 @@ export default function NewTab() {
     enableSlashCommands: true,
   }), [suggestionLoader])
   const hasAttachedFiles = attachedFiles.length > 0
-  const attachedRecentProject = React.useMemo(
-    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
-    [projectAttachmentPath, recentProjects],
-  )
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
   )
   const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
-  const terminalProjectPath = projectAttachment.projectPath ?? null
+  const terminalProjectPath = isWorktreeUnavailable ? null : projectAttachment.projectPath ?? null
   const terminalProjectLabel = projectAttachment.projectLabel
     ?? (projectAttachment.projectPath ? getProjectLabel(projectAttachment.projectPath) : 'Home')
   const autoSetupWorkspaceRef = React.useRef<string | null>(null)
@@ -684,6 +691,7 @@ export default function NewTab() {
     if (
       projectAttachment.workspaceKind !== 'worktree' ||
       !workspaceId ||
+      isWorktreeUnavailable ||
       attachedRecentProject?.setupStatus !== 'pending' ||
       autoSetupWorkspaceRef.current === workspaceId
     ) return
@@ -702,6 +710,7 @@ export default function NewTab() {
     }
   }, [
     attachedRecentProject?.setupStatus,
+    isWorktreeUnavailable,
     projectAttachment.workspaceId,
     projectAttachment.workspaceKind,
     startPendingWorktreeSetup,
@@ -749,6 +758,7 @@ export default function NewTab() {
   const handleSubmit = React.useCallback(
     (event?: React.FormEvent) => {
       event?.preventDefault()
+      if (isWorktreeUnavailable) return
       const editor = inputRef.current
       exitBrowserShellComposerSuggestions(editor)
       const prompt = (editor?.getText() ?? query).trim()
@@ -789,6 +799,7 @@ export default function NewTab() {
       effectiveModeLabel,
       effectivePermissionLabel,
       effectiveSpeed,
+      isWorktreeUnavailable,
       post,
       prepareLogoExitAnimation,
       query,
@@ -831,6 +842,7 @@ export default function NewTab() {
       workspaceKind: null,
       workspaceId: null,
       sourceProjectPath: null,
+      worktreeStatus: null,
     })
     resetProjectBranches({ closeCreateBranch: true })
     sendNewtabRemoveProject(post)
@@ -846,6 +858,7 @@ export default function NewTab() {
         workspaceKind: workspaceOptions.kind ?? null,
         workspaceId: workspaceOptions.workspaceId ?? null,
         sourceProjectPath: workspaceOptions.sourceProjectPath ?? null,
+        worktreeStatus: project.worktreeStatus ?? null,
       })
       sendNewtabSelectRecentProject(post, {
         path: project.path,
@@ -914,6 +927,7 @@ export default function NewTab() {
   }, [focusInput])
 
   const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
+    if (isWorktreeUnavailable) return
     closeMenu()
     if (isTerminalOpenRef.current) {
       if (options.focusIfOpen === true && !terminalFocusedRef.current) {
@@ -930,7 +944,7 @@ export default function NewTab() {
     isTerminalOpenRef.current = true
     setIsTerminalOpen(true)
     requestTerminalFocus()
-  }, [closeMenu, focusInput, requestTerminalFocus])
+  }, [closeMenu, focusInput, isWorktreeUnavailable, requestTerminalFocus])
 
   React.useEffect(() => {
     const handleToggleTerminalEvent = () => {
@@ -1115,12 +1129,37 @@ export default function NewTab() {
             <div
               className="newtab-composer-shell"
               data-newtab-file-drop-active={isFileDragOver ? 'true' : undefined}
+              data-worktree-status={isWorktreeUnavailable ? worktreeStatus : undefined}
               onDragEnter={handleFileDragEnter}
               onDragOver={handleFileDragOver}
               onDragLeave={handleFileDragLeave}
               onDrop={handleFileDrop}
             >
-              {hasAttachedFiles ? (
+              {isWorktreeUnavailable ? (
+                <div className="newtab-worktree-lifecycle" role="status" aria-live="polite">
+                  <span className="newtab-worktree-lifecycle-icon" aria-hidden="true">
+                    {isWorktreeCreating ? (
+                      <LoaderCircle size={20} strokeWidth={1.8} />
+                    ) : (
+                      <TriangleAlert size={20} strokeWidth={1.8} />
+                    )}
+                  </span>
+                  <span className="newtab-worktree-lifecycle-copy">
+                    <strong>
+                      {isWorktreeCreating
+                        ? `Preparing ${projectTriggerLabel}`
+                        : `Couldn’t create ${projectTriggerLabel}`}
+                    </strong>
+                    <span>
+                      {isWorktreeCreating
+                        ? 'Setting up your isolated workspace. You can start as soon as it’s ready.'
+                        : 'This worktree isn’t ready to use. Try creating it again.'}
+                    </span>
+                  </span>
+                </div>
+              ) : (
+                <>
+                  {hasAttachedFiles ? (
                 <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
                   {attachedFiles.map((attachment) => (
                     attachment.previewUrl ? (
@@ -1143,7 +1182,7 @@ export default function NewTab() {
                     )
                   ))}
                 </div>
-              ) : null}
+                  ) : null}
 
                   <div className="newtab-input-row">
                     <div className="newtab-tiptap-wrap">
@@ -1262,6 +1301,8 @@ export default function NewTab() {
                       </button>
                     </div>
                   </div>
+                </>
+              )}
             </div>
             <div className="newtab-controls">
               <div className="newtab-menu-anchor">
@@ -1269,6 +1310,7 @@ export default function NewTab() {
                   ref={projectTriggerRef}
                   type="button"
                   className="newtab-bottom-control newtab-project-control"
+                  disabled={isWorktreeCreating}
                   onPointerDown={logProjectTriggerEvent}
                   onMouseDown={logProjectTriggerEvent}
                   onClick={(event) => {
@@ -1307,13 +1349,15 @@ export default function NewTab() {
                 />
               </div>
 
-              <WorktreeSetupStatus
-                project={attachedRecentProject}
-                automationContext={{
-                  ...(tab.automationGroupId ? { groupId: tab.automationGroupId } : {}),
-                  ...(tab.browserTabId !== null ? { tabId: `tab_${tab.browserTabId}` } : {}),
-                }}
-              />
+              {!isWorktreeUnavailable ? (
+                <WorktreeSetupStatus
+                  project={attachedRecentProject}
+                  automationContext={{
+                    ...(tab.automationGroupId ? { groupId: tab.automationGroupId } : {}),
+                    ...(tab.browserTabId !== null ? { tabId: `tab_${tab.browserTabId}` } : {}),
+                  }}
+                />
+              ) : null}
 
               {showBranchControl && currentBranch ? (
                 <div className="newtab-menu-anchor">

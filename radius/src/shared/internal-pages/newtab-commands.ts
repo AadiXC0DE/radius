@@ -11,6 +11,7 @@ import { parseRadiusCoreSurfaceUrl } from '../radius-core-surfaces'
 import type {
   BrowserShellWorktreeOrigin,
   BrowserShellWorktreeSetupStatus,
+  BrowserShellWorktreeStatus,
   BrowserShellWorkspaceKind,
 } from '../worktrees/contracts'
 
@@ -54,6 +55,7 @@ export type NewtabRecentProject = {
   workspaceId?: string
   sourceProjectPath?: string
   setupStatus?: BrowserShellWorktreeSetupStatus
+  worktreeStatus?: BrowserShellWorktreeStatus
   worktreeOrigin?: BrowserShellWorktreeOrigin
 }
 

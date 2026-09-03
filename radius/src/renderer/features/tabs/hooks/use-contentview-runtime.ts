@@ -176,6 +176,7 @@ import {
   buildAttachedWorkspaceNewtabUrl,
   workspaceLabelForTabDescriptor,
   workspaceTabDescriptorForProjectPath,
+  worktreeStatusForTabDescriptor,
   type WorkspaceTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import {
@@ -2527,6 +2528,7 @@ function workspaceTabExtras(workspace: WorkspaceTabDescriptor): BrowserShellTabE
     workspaceKind: workspace.kind,
     workspaceId: workspace.workspaceId ?? workspace.id,
     sourceProjectPath: workspace.sourceProjectPath,
+    worktreeStatus: worktreeStatusForTabDescriptor(workspace),
   }
 }
 

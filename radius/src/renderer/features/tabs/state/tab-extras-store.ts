@@ -1,5 +1,8 @@
 import { createExternalStore } from '../../../shared/state/create-external-store.ts'
-import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import type {
+  BrowserShellWorkspaceKind,
+  BrowserShellWorktreeStatus,
+} from '@shared/worktrees/contracts'
 
 export type BrowserShellTabExtras = {
   activeConversationId?: string
@@ -9,6 +12,7 @@ export type BrowserShellTabExtras = {
   workspaceKind?: BrowserShellWorkspaceKind
   workspaceId?: string
   sourceProjectPath?: string
+  worktreeStatus?: BrowserShellWorktreeStatus
   browsingSessionId?: string
   persistenceRootPath?: string
   git?: {
@@ -45,6 +49,12 @@ function workspaceKindValue(value: unknown): BrowserShellWorkspaceKind | undefin
   return value === 'project' || value === 'worktree' ? value : undefined
 }
 
+function worktreeStatusValue(value: unknown): BrowserShellWorktreeStatus | undefined {
+  return value === 'ready' || value === 'creating' || value === 'failed' || value === 'deleting'
+    ? value
+    : undefined
+}
+
 function persistedExtras(extras: BrowserShellTabExtras | undefined): BrowserShellTabExtras {
   if (!extras) return {}
   const { activeConversationId: _sessionOnlyActiveConversationId, ...persisted } = extras
@@ -62,6 +72,7 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
   const workspaceKind = workspaceKindValue(value['workspaceKind'])
   const workspaceId = stringValue(value['workspaceId'])
   const sourceProjectPath = stringValue(value['sourceProjectPath'])
+  const worktreeStatus = worktreeStatusValue(value['worktreeStatus'])
   const browsingSessionId = stringValue(value['browsingSessionId'])
   const persistenceRootPath = stringValue(value['persistenceRootPath'])
   const worktreePath = stringValue(git?.['worktreePath'])
@@ -73,6 +84,7 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
     ...(workspaceKind ? { workspaceKind } : {}),
     ...(workspaceId ? { workspaceId } : {}),
     ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    ...(worktreeStatus ? { worktreeStatus } : {}),
     ...(browsingSessionId ? { browsingSessionId } : {}),
     ...(persistenceRootPath ? { persistenceRootPath } : {}),
     ...(worktreePath || branch

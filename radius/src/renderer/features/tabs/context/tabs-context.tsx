@@ -153,6 +153,7 @@ import {
   type WorkspaceTabDescriptor,
   workspaceIdForTabDescriptor,
   workspaceLabelForTabDescriptor,
+  worktreeStatusForTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import { logShortcutDebug } from '@renderer/lib/shortcuts/shortcut-debug'
 import {
@@ -1538,14 +1539,11 @@ export function TabsContextProvider({
   )
   const chatHost = useBrowserShellChatHost()
   const {
-    activeConversation,
     attachProjectToBrowserTab,
-    conversationFaviconStatusById,
     createConversationWithId,
     detachProjectFromBrowserTab,
     findConversationForTab,
     getSelectedConversationForTab,
-    mode: chatPanelMode,
     projectsById,
     removeBrowserTab,
     setConversationFaviconStatus,
@@ -1564,12 +1562,20 @@ export function TabsContextProvider({
       workspaceId,
       sourceProjectPath: workspace.sourceProjectPath,
     })
-    recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
-      kind: workspace.kind,
-      workspaceId,
-      sourceProjectPath: workspace.sourceProjectPath,
-    })
-  }, [attachProjectToBrowserTab])
+    const worktreeStatus = worktreeStatusForTabDescriptor(workspace)
+    updateBrowserTabExtras(browserTabId, { worktreeStatus })
+    // Creating worktrees are already exposed by the durable worktree metadata.
+    // Do not persist an explicit recent entry until creation succeeds, or a
+    // cancelled/failed optimistic tab could survive as a ghost recent project.
+    if (worktreeStatus !== 'creating') {
+      recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
+        kind: workspace.kind,
+        workspaceId,
+        sourceProjectPath: workspace.sourceProjectPath,
+        ...(worktreeStatus ? { worktreeStatus } : {}),
+      })
+    }
+  }, [attachProjectToBrowserTab, updateBrowserTabExtras])
   const handleAutomationProjectChatCreated = React.useCallback((
     browserTabId: number,
     workspace: WorkspaceTabDescriptor,
@@ -2029,18 +2035,6 @@ export function TabsContextProvider({
     })
   }, [attachWorkspaceToBrowserTabAndGroup])
 
-  const shouldPreserveActiveStreamingChat = useMemo(() => {
-    const conversationId = activeConversation?.conversation.id
-    if (!conversationId) return false
-    if (conversationFaviconStatusById[conversationId] !== 'streaming') return false
-    return chatPanelMode === 'fullscreen' || parseChatPageUrl(activeTabUrl) === conversationId
-  }, [
-    activeConversation?.conversation.id,
-    activeTabUrl,
-    chatPanelMode,
-    conversationFaviconStatusById,
-  ])
-
   const openWorkspaceTabWithProjectGroup = React.useCallback(async (
     workspace: WorkspaceTabDescriptor,
     options: OpenWorkspaceTabOptions = {},
@@ -2062,6 +2056,7 @@ export function TabsContextProvider({
       pinnedGroupIndex: placement.pinnedGroupIndex ?? null,
     })
     const workspaceProjectId = projectIdForRootPath(workspace.rootPath)
+    const worktreeStatus = worktreeStatusForTabDescriptor(workspace)
     const existingGroup = runtime.tabGroups.find((group) =>
       group.kind === 'project-chat' && group.projectId === workspaceProjectId
     )
@@ -2099,6 +2094,7 @@ export function TabsContextProvider({
             ...(project.sourceProjectPath
               ? { sourceProjectPath: project.sourceProjectPath }
               : {}),
+            ...(worktreeStatus ? { worktreeStatus } : {}),
           },
         },
       )
@@ -2139,6 +2135,7 @@ export function TabsContextProvider({
         ...(existingProject.sourceProjectPath
           ? { sourceProjectPath: existingProject.sourceProjectPath }
           : {}),
+        ...(worktreeStatus ? { worktreeStatus } : {}),
       },
     )
     if (!created) return null
@@ -2172,9 +2169,9 @@ export function TabsContextProvider({
     (workspace: WorkspaceTabDescriptor, options?: WorktreeWorkspaceOpenOptions) =>
       openWorkspaceTabWithProjectGroup(workspace, {
         ...options,
-        activate: !shouldPreserveActiveStreamingChat,
+        activate: true,
       }),
-    [openWorkspaceTabWithProjectGroup, shouldPreserveActiveStreamingChat],
+    [openWorkspaceTabWithProjectGroup],
   )
 
   const closingWorktreeGroupIdsRef = React.useRef(new Set<string>())
@@ -2266,6 +2263,14 @@ export function TabsContextProvider({
     worktreeDialogs,
   } = useWorktreeDialogs({
     openWorkspaceTab: openCreatedWorktreeTab,
+    onWorktreeCreationFailed: (result) => {
+      if (result.groupId) closeAcceptedWorktreeGroup(result.groupId)
+      else void runtime.closeTab(result.tabId)
+    },
+    onWorktreeReady: (result, workspace) => {
+      if (!runtime.browser.tabs.some((tab) => tab.tabId === result.tabId)) return
+      attachWorkspaceStateToBrowserTab(result.tabId, workspace)
+    },
     onWorktreeDeleted: handleWorktreeDeleted,
     projectsById,
     tabExtrasById,

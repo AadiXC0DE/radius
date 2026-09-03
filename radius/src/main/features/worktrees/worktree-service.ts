@@ -828,12 +828,14 @@ async function applyWorktreeArchiveState(
     .join('\n') || null)
 }
 
-function allocateWorktreePath(gitRoot: string): string {
+function allocateWorktreePath(gitRoot: string, allocationKey?: string): string {
   const root = worktreesRoot()
   const repoBasename = sanitizePathSegment(path.basename(gitRoot))
+  const stableShortId = allocationKey?.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()
+  const candidateIds = stableShortId?.length === 8 ? [stableShortId] : []
 
   for (let index = 0; index < 1000; index += 1) {
-    const shortId = randomUUID().replace(/-/g, '').slice(0, 8)
+    const shortId = candidateIds[index] ?? randomUUID().replace(/-/g, '').slice(0, 8)
     const candidate = path.join(root, shortId, repoBasename)
     if (!existsSync(candidate) && !existsSync(path.dirname(candidate))) return candidate
   }
@@ -1178,7 +1180,10 @@ export function updateRadiusWorktreeSetupStatus(options: {
 
 export async function createRadiusWorktree(
   request: BrowserShellCreateWorktreeRequest,
-  options: { allowStaleRemote?: boolean } = {},
+  options: {
+    allowStaleRemote?: boolean
+    onPrepared?: (workspace: BrowserShellWorkspaceRecord) => void
+  } = {},
 ): Promise<BrowserShellCreateWorktreeResponse> {
   const label = normalizeLabel(request.label)
   if (!label) {
@@ -1212,9 +1217,47 @@ export async function createRadiusWorktree(
 
   let worktreePath = ''
   try {
-    worktreePath = allocateWorktreePath(gitRoot)
+    worktreePath = allocateWorktreePath(gitRoot, request.requestId)
   } catch (error) {
     return { success: false, error: getErrorMessage(error), errorType: 'path-conflict' }
+  }
+
+  const startingState: BrowserShellWorktreeStartingState =
+    request.startingState === 'working-tree' ? 'working-tree' : 'head'
+  // Default to user-saved: an unspecified origin must never expose the worktree
+  // to auto-cleanup. Only explicit session-scoped scratch opts into pruning.
+  const origin: BrowserShellWorktreeOrigin = request.origin === 'session' ? 'session' : 'user'
+  const requestedStartingRef = request.startingRef?.trim()
+    ? normalizeStartingRef(request.startingRef)
+    : normalizeStartingRef(projectSettings.git.baseRef)
+  let workspace = createWorkspaceRecord({
+    gitRoot,
+    label,
+    origin,
+    ownerId: request.ownerId,
+    projectRelativePath,
+    sourceProjectPath,
+    startingRef: requestedStartingRef,
+    startingState,
+    status: 'creating',
+    settingsRevision: settingsSnapshot.revision,
+    setupConfigured: Boolean(projectSettings.scripts.setup.trim()),
+    worktreePath,
+  })
+  const discardPreparedWorkspace = (): void => {
+    removeWorktreeRecord(workspace.id)
+    forgetNewbornWorktree(worktreePath)
+    cleanupAllocatedPath(worktreePath)
+    notifyWorktreeMetadataChanged()
+  }
+  upsertWorktreeRecord(workspace)
+  notifyWorktreeMetadataChanged()
+  try {
+    options.onPrepared?.(workspace)
+  } catch (error) {
+    // The renderer notification is an optimization. A closed renderer must
+    // never turn an otherwise valid Git operation into a failed worktree.
+    console.warn('[worktrees] failed to report prepared worktree:', error)
   }
 
   let startingRef: string
@@ -1255,6 +1298,7 @@ export async function createRadiusWorktree(
     } catch {
       // A missing or invalid remote is already described by the sync failure.
     }
+    discardPreparedWorkspace()
     return {
       success: false,
       error: getErrorMessage(error),
@@ -1265,12 +1309,8 @@ export async function createRadiusWorktree(
       localFallbackRef,
     }
   }
-  const startingState: BrowserShellWorktreeStartingState =
-    request.startingState === 'working-tree' ? 'working-tree' : 'head'
-  // Default to user-saved: an unspecified origin must never expose the worktree
-  // to auto-cleanup. Only explicit session-scoped scratch opts into pruning.
-  const origin: BrowserShellWorktreeOrigin = request.origin === 'session' ? 'session' : 'user'
   if (!await hasCommitRef(gitRoot, startingRef)) {
+    discardPreparedWorkspace()
     return {
       success: false,
       error: startingRef === 'HEAD'
@@ -1286,6 +1326,7 @@ export async function createRadiusWorktree(
       projectSettings.git.pushAutoSetupRemote,
     )
   } catch (error) {
+    discardPreparedWorkspace()
     return {
       success: false,
       error: getErrorMessage(error),
@@ -1295,20 +1336,13 @@ export async function createRadiusWorktree(
   // Allocate the on-disk parent only after the ref is validated, so a failed
   // ref check never leaves an orphaned empty directory under the worktrees root.
   mkdirSync(path.dirname(worktreePath), { recursive: true })
-  const workspace = createWorkspaceRecord({
-    gitRoot,
-    label,
-    origin,
-    ownerId: request.ownerId,
-    projectRelativePath,
-    sourceProjectPath,
-    startingRef,
-    startingState,
-    status: 'creating',
-    settingsRevision: settingsSnapshot.revision,
-    setupConfigured: Boolean(projectSettings.scripts.setup.trim()),
-    worktreePath,
-  })
+  workspace = {
+    ...workspace,
+    updatedAt: Date.now(),
+    worktree: workspace.worktree
+      ? { ...workspace.worktree, startingRef }
+      : undefined,
+  }
   upsertWorktreeRecord(workspace)
   markNewbornWorktree(worktreePath)
 
@@ -1337,6 +1371,7 @@ export async function createRadiusWorktree(
         : undefined,
     }
     upsertWorktreeRecord(readyWorkspace)
+    notifyWorktreeMetadataChanged()
     void cleanupRadiusWorktrees({
       protectedRootPaths: [
         workspace.rootPath,
@@ -1356,6 +1391,7 @@ export async function createRadiusWorktree(
       forgetNewbornWorktree(worktreePath)
       cleanupAllocatedPath(worktreePath)
     }
+    notifyWorktreeMetadataChanged()
     return {
       success: false,
       error: errorMessage,

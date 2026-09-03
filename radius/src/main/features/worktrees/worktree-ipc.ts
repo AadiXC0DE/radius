@@ -4,6 +4,7 @@ import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import {
   WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATION_PREPARED_EVENT,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETION_ACCEPTED_EVENT,
@@ -26,6 +27,7 @@ import {
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
   type BrowserShellWorktreeDeletionAcceptedPayload,
+  type BrowserShellWorkspaceRecord,
 } from '@shared/worktrees/contracts'
 import {
   confirmNativeWorktreeDelete,
@@ -71,8 +73,9 @@ async function createWorktreeWithRemoteSyncRecovery(
   parent: BrowserWindow | undefined,
   request: BrowserShellCreateWorktreeRequest,
   options: WorktreeHandlerOptions,
+  onPrepared?: (workspace: BrowserShellWorkspaceRecord) => void,
 ): Promise<BrowserShellCreateWorktreeResponse> {
-  let response = await createRadiusWorktree(request)
+  let response = await createRadiusWorktree(request, { onPrepared })
   let githubLoginFailureDetail: string | undefined
   while (!response.success && response.errorType === 'remote-sync-failed') {
     const githubCli = await resolveGitHubCliRuntime()
@@ -126,11 +129,12 @@ async function createWorktreeWithRemoteSyncRecovery(
           : 'GitHub CLI couldn’t finish connecting. Try again, or use local state.'
         continue
       }
-      response = await createRadiusWorktree(request)
+      response = await createRadiusWorktree(request, { onPrepared })
       continue
     }
     response = await createRadiusWorktree(request, {
       allowStaleRemote: recovery.action === 'continue',
+      onPrepared,
     })
     if (recovery.action === 'continue') return response
   }
@@ -160,14 +164,24 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
   ipcMain.handle(
     WORKTREE_CREATE_CHANNEL,
     // A created worktree already surfaces in the recent-workspaces response via
-    // the worktree-metadata merge, and the renderer records the explicit open
-    // when it attaches the new tab — so no record/broadcast is needed here.
+    // the worktree-metadata merge. The prepared event lets the renderer create
+    // and activate the native group while the slower Git work continues.
     async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
+      const onPrepared = request.requestId
+        ? (workspace: BrowserShellWorkspaceRecord) => {
+            if (!event.sender.isDestroyed()) {
+              event.sender.send(WORKTREE_CREATION_PREPARED_EVENT, {
+                requestId: request.requestId,
+                workspace,
+              })
+            }
+          }
+        : undefined
       const remoteSyncDialogEnabled = request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
       const response = remoteSyncDialogEnabled
-        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), request, options)
-        : await createRadiusWorktree(request)
+        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), request, options, onPrepared)
+        : await createRadiusWorktree(request, { onPrepared })
       if (
         !response.success &&
         response.errorType !== 'cancelled' &&
@@ -192,6 +206,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       }
 
       const createRequest: BrowserShellCreateWorktreeRequest = {
+        ...(request.requestId ? { requestId: request.requestId } : {}),
         sourceProjectPath: request.sourceProjectPath,
         label,
         ...(request.startingRef !== undefined ? { startingRef: request.startingRef } : {}),
@@ -201,9 +216,19 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
         ...(request.protectedRootPaths !== undefined ? { protectedRootPaths: request.protectedRootPaths } : {}),
       }
       const remoteSyncDialogEnabled = !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
+      const onPrepared = createRequest.requestId
+        ? (workspace: BrowserShellWorkspaceRecord) => {
+            if (!event.sender.isDestroyed()) {
+              event.sender.send(WORKTREE_CREATION_PREPARED_EVENT, {
+                requestId: createRequest.requestId,
+                workspace,
+              })
+            }
+          }
+        : undefined
       const response = remoteSyncDialogEnabled
-        ? await createWorktreeWithRemoteSyncRecovery(parent, createRequest, options)
-        : await createRadiusWorktree(createRequest)
+        ? await createWorktreeWithRemoteSyncRecovery(parent, createRequest, options, onPrepared)
+        : await createRadiusWorktree(createRequest, { onPrepared })
       if (!response.success && response.errorType !== 'cancelled' &&
         !request.suppressErrorDialogTypes?.includes(response.errorType)) {
         await showNativeWorktreeCreateError(parent, response)

@@ -4,6 +4,7 @@ export const WORKTREE_LIST_CHANNEL = 'browser-shell:worktrees:list'
 export const WORKTREE_RENAME_CHANNEL = 'browser-shell:worktrees:rename'
 export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
 export const WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL = 'browser-shell:worktrees:delete-with-confirmation'
+export const WORKTREE_CREATION_PREPARED_EVENT = 'browser-shell:worktrees:creation-prepared'
 export const WORKTREE_DELETION_ACCEPTED_EVENT = 'browser-shell:worktrees:deletion-accepted'
 export const WORKTREE_GET_SETUP_CHANNEL = 'browser-shell:worktrees:get-setup'
 export const WORKTREE_RUN_SETUP_CHANNEL = 'browser-shell:worktrees:run-setup'
@@ -86,6 +87,7 @@ export interface BrowserShellWorkspaceRecord {
 }
 
 export interface BrowserShellCreateWorktreeRequest {
+  requestId?: string
   sourceProjectPath: string
   label: string
   startingRef?: string | null
@@ -95,6 +97,11 @@ export interface BrowserShellCreateWorktreeRequest {
   protectedRootPaths?: string[]
   showErrorDialog?: boolean
   suppressErrorDialogTypes?: BrowserShellCreateWorktreeErrorType[]
+}
+
+export interface BrowserShellWorktreeCreationPreparedPayload {
+  requestId: string
+  workspace: BrowserShellWorkspaceRecord
 }
 
 export interface BrowserShellCreateWorktreeWithDialogRequest

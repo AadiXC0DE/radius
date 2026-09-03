@@ -175,6 +175,7 @@ function useGlobalSnapshot(
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
             ...(entry.setupStatus ? { setupStatus: entry.setupStatus } : {}),
+            ...(entry.worktreeStatus ? { worktreeStatus: entry.worktreeStatus } : {}),
             ...(entry.worktreeOrigin ? { worktreeOrigin: entry.worktreeOrigin } : {}),
           })),
           archivedProjects: archivedProjects.map((entry) => ({
@@ -187,6 +188,7 @@ function useGlobalSnapshot(
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
             ...(entry.setupStatus ? { setupStatus: entry.setupStatus } : {}),
+            ...(entry.worktreeStatus ? { worktreeStatus: entry.worktreeStatus } : {}),
             ...(entry.worktreeOrigin ? { worktreeOrigin: entry.worktreeOrigin } : {}),
           })),
           // Resolved here (not on the page) so every internal page seeds from
@@ -231,6 +233,7 @@ function useTabSnapshot(
   const workspaceKind = activeTabExtras?.workspaceKind ?? null
   const workspaceId = activeTabExtras?.workspaceId ?? null
   const sourceProjectPath = activeTabExtras?.sourceProjectPath ?? null
+  const worktreeStatus = activeTabExtras?.worktreeStatus ?? null
   const automationGroupId = workspaceGroupId ? encodeGroupId(workspaceGroupId) : null
 
   return React.useMemo<NewtabTabSnapshot | null>(
@@ -244,10 +247,11 @@ function useTabSnapshot(
             workspaceKind,
             workspaceId,
             sourceProjectPath,
+            worktreeStatus,
           },
         }
       : null,
-    [active, automationGroupId, browserTabId, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind],
+    [active, automationGroupId, browserTabId, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind, worktreeStatus],
   )
 }
 

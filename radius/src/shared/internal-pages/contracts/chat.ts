@@ -33,7 +33,10 @@ import {
   type NewtabRecentProject,
   type NewtabStartChatPayload,
 } from '../newtab-commands'
-import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import type {
+  BrowserShellWorkspaceKind,
+  BrowserShellWorktreeStatus,
+} from '@shared/worktrees/contracts'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 
@@ -75,6 +78,7 @@ export interface NewtabTabSnapshot {
     workspaceKind?: BrowserShellWorkspaceKind | null
     workspaceId?: string | null
     sourceProjectPath?: string | null
+    worktreeStatus?: BrowserShellWorktreeStatus | null
   }
 }
 

@@ -2,7 +2,10 @@ import type { ProjectRecord } from '@renderer/features/chat/context/chat-convers
 import { normalizeProjectRootPath } from '@renderer/features/chat/lib/chat-project-domain'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import type { BrowserShellRecentWorkspaceRecord } from '@shared/workspaces/recent-workspaces'
-import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
+import type {
+  BrowserShellWorkspaceRecord,
+  BrowserShellWorktreeStatus,
+} from '@shared/worktrees/contracts'
 
 export type WorkspaceTabDescriptor = {
   id?: string
@@ -11,6 +14,16 @@ export type WorkspaceTabDescriptor = {
   kind?: ProjectRecord['kind']
   workspaceId?: string
   sourceProjectPath?: string
+  worktree?: {
+    status: BrowserShellWorktreeStatus
+  }
+  worktreeStatus?: BrowserShellWorktreeStatus
+}
+
+export function worktreeStatusForTabDescriptor(
+  workspace: WorkspaceTabDescriptor,
+): BrowserShellWorktreeStatus | undefined {
+  return workspace.worktreeStatus ?? workspace.worktree?.status
 }
 
 export function workspaceIdForTabDescriptor(workspace: WorkspaceTabDescriptor): string | undefined {
@@ -28,6 +41,8 @@ export function buildAttachedWorkspaceNewtabUrl(workspace: WorkspaceTabDescripto
   const url = new URL(NEWTAB_URL)
   url.searchParams.set('projectAttached', '1')
   url.searchParams.set('projectLabel', workspaceLabelForTabDescriptor(workspace))
+  const worktreeStatus = worktreeStatusForTabDescriptor(workspace)
+  if (worktreeStatus) url.searchParams.set('worktreeStatus', worktreeStatus)
   return url.toString()
 }
 
@@ -62,6 +77,7 @@ export function workspaceTabDescriptorForProjectPath(
       kind: 'worktree',
       workspaceId: worktree.id,
       sourceProjectPath: worktree.sourceProjectPath,
+      ...(worktree.worktree?.status ? { worktreeStatus: worktree.worktree.status } : {}),
     }
   }
 
@@ -73,6 +89,7 @@ export function workspaceTabDescriptorForProjectPath(
       kind: recent.kind ?? 'project',
       workspaceId: recent.workspaceId,
       sourceProjectPath: recent.sourceProjectPath,
+      ...(recent.worktreeStatus ? { worktreeStatus: recent.worktreeStatus } : {}),
     }
   }
 

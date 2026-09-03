@@ -15,6 +15,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { setWorkspaceActivityOwners } from '../../src/main/features/worktrees/workspace-activity-owners.ts'
+import type { BrowserShellWorkspaceRecord } from '../../src/shared/worktrees/contracts.ts'
 
 import {
   _clearNewbornWorktreeProtectionsForTests,
@@ -120,6 +121,42 @@ test('worktree paths use generated ids instead of labels', async () => {
       assert.doesNotMatch(firstPath, /friendly-feature-label/i)
       assert.doesNotMatch(secondPath, /another-feature-label/i)
       assert.equal(listRadiusWorktrees().worktrees.length, 2)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('worktree creation publishes its stable workspace before Git finishes', async () => {
+  await withRadiusHome('prepared-workspace', async () => {
+    const repoPath = createRepo('prepared-workspace')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+      let preparedWorkspace: BrowserShellWorkspaceRecord | null = null
+
+      const response = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Prepared Workspace',
+        startingState: 'head',
+      }, {
+        onPrepared: (workspace) => {
+          preparedWorkspace = workspace
+          assert.equal(workspace.worktree?.status, 'creating')
+          assert.equal(existsSync(workspace.rootPath), false)
+          assert.equal(
+            listRadiusWorktrees().worktrees.find((record) => record.id === workspace.id)?.worktree?.status,
+            'creating',
+          )
+        },
+      })
+
+      assert.equal(response.success, true)
+      assert.ok(preparedWorkspace)
+      if (!response.success || !preparedWorkspace) return
+      assert.equal(response.workspace.id, preparedWorkspace.id)
+      assert.equal(response.workspace.rootPath, preparedWorkspace.rootPath)
+      assert.equal(response.workspace.worktree?.status, 'ready')
     } finally {
       rmSync(repoPath, { recursive: true, force: true })
     }
@@ -503,9 +540,14 @@ test('remote sync failures expose a cached ref that can be used only through exp
       ].join('\n'))
       rmSync(remotePath, { recursive: true, force: true })
 
-      const failed = await createRadiusWorktree({
+      const request = {
+        requestId: '6b85a4d5-26a2-4f2b-9ea5-82b006ed6929',
         sourceProjectPath: repoPath,
         label: 'Needs Remote Access',
+      }
+      const preparedWorkspaces: BrowserShellWorkspaceRecord[] = []
+      const failed = await createRadiusWorktree(request, {
+        onPrepared: (workspace) => preparedWorkspaces.push(workspace),
       })
       assert.equal(failed.success, false)
       if (failed.success) return
@@ -516,12 +558,19 @@ test('remote sync failures expose a cached ref that can be used only through exp
       assert.equal(failed.localFallbackRef, 'origin/main')
       assert.equal(listRadiusWorktrees().worktrees.length, 0)
 
-      const continued = await createRadiusWorktree({
-        sourceProjectPath: repoPath,
-        label: 'Needs Remote Access',
-      }, { allowStaleRemote: true })
+      const continued = await createRadiusWorktree(request, {
+        allowStaleRemote: true,
+        onPrepared: (workspace) => preparedWorkspaces.push(workspace),
+      })
       assert.equal(continued.success, true)
       if (!continued.success) return
+      assert.equal(preparedWorkspaces.length, 2)
+      assert.equal(preparedWorkspaces[0]?.worktree?.status, 'creating')
+      assert.equal(preparedWorkspaces[1]?.worktree?.status, 'creating')
+      assert.equal(preparedWorkspaces[0]?.id, preparedWorkspaces[1]?.id)
+      assert.equal(preparedWorkspaces[0]?.rootPath, preparedWorkspaces[1]?.rootPath)
+      assert.equal(continued.workspace.id, preparedWorkspaces[0]?.id)
+      assert.equal(continued.workspace.rootPath, preparedWorkspaces[0]?.rootPath)
       assert.equal(continued.workspace.worktree?.startingRef, 'origin/main')
       assert.equal(git(continued.workspace.rootPath, ['rev-parse', 'HEAD']).trim(), cachedRemoteHead)
     } finally {

@@ -76,7 +76,7 @@ test('worktree creation opens through the workspace-tab orchestration path', () 
   const workspaceDescriptorSource = readRadiusSource('src/renderer/features/tabs/lib/workspace-tab-descriptor.ts')
   const openWorkspaceTabSource = sourceBetween(
     tabsContextSource,
-    'const openWorkspaceTab = React.useCallback',
+    'const openWorkspaceTabWithProjectGroup = React.useCallback',
     'const openCreatedWorktreeTab = React.useCallback',
   )
   const openCreatedWorktreeTabSource = sourceBetween(
@@ -90,16 +90,18 @@ test('worktree creation opens through the workspace-tab orchestration path', () 
     'const toggleBranchMenu = React.useCallback',
   )
 
-  assert.match(openWorkspaceTabSource, /runtime\.createTab\(buildAttachedWorkspaceNewtabUrl\(workspace\), false\)/)
-  assert.match(openWorkspaceTabSource, /attachWorkspaceToBrowserTabAndGroup\(tabId, workspace\)/)
-  assert.match(openWorkspaceTabSource, /runtime\.switchTab\(tabId\)/)
-  assert.match(openCreatedWorktreeTabSource, /activate:\s*!shouldPreserveActiveStreamingChat/)
+  assert.match(openWorkspaceTabSource, /runtime\.createTabInNewGroup/)
+  assert.match(openWorkspaceTabSource, /runtime\.createTabInNewGroup\([\s\S]*options\.activate !== false/)
+  assert.match(openCreatedWorktreeTabSource, /activate:\s*true/)
+  assert.doesNotMatch(openCreatedWorktreeTabSource, /shouldPreserveActiveStreamingChat/)
   assert.match(tabsContextSource, /@renderer\/features\/tabs\/lib\/workspace-tab-descriptor/)
   assert.doesNotMatch(tabsContextSource, /function workspaceLabelForTabDescriptor/)
   assert.match(workspaceDescriptorSource, /projectAttached/)
   assert.match(workspaceDescriptorSource, /projectToWorkspaceTabDescriptor/)
 
-  assert.match(worktreeDialogsSource, /openWorkspaceTab\(response\.workspace\)/)
+  assert.match(worktreeDialogsSource, /onCreationPrepared/)
+  assert.match(worktreeDialogsSource, /openWorkspaceOnce\(payload\.workspace\)/)
+  assert.match(worktreeDialogsSource, /openWorkspaceOnce\(response\.workspace\)/)
   assert.doesNotMatch(worktreeDialogsSource, /runtime\.createTab/)
   assert.doesNotMatch(worktreeDialogsSource, /recentProjectsStore/)
   assert.doesNotMatch(newtabAttachProjectSource, /recentProjectsStore/)
