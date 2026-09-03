@@ -82,6 +82,7 @@ export function snapshotTab(
     targetWebContentsId: null,
     title: tab.displayTitle || tab.title || '',
     url: tab.url || '',
+    ...(tab.favicons?.[0] ? { favicon: tab.favicons[0] } : {}),
     active: tab.active,
     agentSelected: false,
     ownership,

@@ -21,6 +21,10 @@ export function prepareBrowserRunArguments(input: unknown): Record<string, unkno
         ? candidate.script
         : ''
   const prepared: Record<string, unknown> = { code }
+  if (typeof candidate.title === 'string') {
+    const title = candidate.title.trim().replace(/\s+/g, ' ').slice(0, 80)
+    if (title) prepared.title = title
+  }
   if (isFiniteNumber(candidate.timeoutMs)) prepared.timeoutMs = candidate.timeoutMs
   if (typeof candidate.groupTitle === 'string' && candidate.groupTitle.trim()) {
     prepared.groupTitle = candidate.groupTitle.trim()

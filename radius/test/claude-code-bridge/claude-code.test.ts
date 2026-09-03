@@ -35,7 +35,10 @@ import {
   scopeClaudeCodeEnvToHome,
   validateUserClaudeCodeApiKey,
 } from '../../src/main/lib/claude-code/user-config.ts'
-import { zodRawShapeFromJsonSchema } from '../../src/main/lib/claude-code/dynamic-tools.ts'
+import {
+  claudeMcpCallToolResultFromToolResult,
+  zodRawShapeFromJsonSchema,
+} from '../../src/main/lib/claude-code/dynamic-tools.ts'
 import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
 import { agentHarnessSettingsConfigToml } from '../../src/main/extensions/agent-harnesses/claude-code/config.generated.ts'
 
@@ -43,6 +46,51 @@ const CLAUDE_HARNESS_INDEX_PATH = join(
   process.cwd(),
   'src/main/extensions/agent-harnesses/claude-code/index.ts',
 )
+
+test('Claude browser MCP results preserve compact presentation metadata beside large content', () => {
+  const result = claudeMcpCallToolResultFromToolResult({
+    content: [{ type: 'text', text: 'x'.repeat(100_000) }],
+    details: {
+      claimed: {
+        tabId: '6',
+        browserTabId: '8',
+        targetId: 'wc:8',
+        url: 'https://www.reddit.com/',
+        favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+        current: false,
+      },
+      observation: {
+        tab: {
+          tabId: '6',
+          browserTabId: '8',
+          url: 'https://www.reddit.com/',
+          favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+        },
+        dom: { nodes: Array.from({ length: 2_000 }, (_, index) => ({ index })) },
+      },
+    },
+  })
+
+  assert.equal(result.content[0]?.type, 'text')
+  assert.equal(result.content[0]?.text?.length, 100_000)
+  assert.deepEqual(result.structuredContent, {
+    claimed: {
+      tabId: '6',
+      browserTabId: '8',
+      targetId: 'wc:8',
+      url: 'https://www.reddit.com/',
+      favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+    },
+    observation: {
+      tab: {
+        tabId: '6',
+        browserTabId: '8',
+        url: 'https://www.reddit.com/',
+        favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+      },
+    },
+  })
+})
 
 test('runtime model id normalizes to the claude-code namespace', () => {
   assert.equal(claudeCodeRuntimeModelId('opus-5'), 'claude-code/opus-5')

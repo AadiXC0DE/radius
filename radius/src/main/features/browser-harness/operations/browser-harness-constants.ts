@@ -9,6 +9,7 @@ export const BROWSER_STATE_TEXT_LIMIT = 4_000
 export const BROWSER_VISIBLE_DOM_TEXT_LIMIT = 6_000
 
 export const READ_ONLY_BROWSER_HARNESS_METHODS = new Set([
+  'browser_active_target',
   'browser_observe',
   'browser_state',
   'browser_screenshot',

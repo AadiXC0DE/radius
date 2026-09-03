@@ -3,8 +3,33 @@ import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { browserSessions } from '../session/index.ts'
 
-import { annotateTabRowsWithSession } from './session-tabs.ts'
+import { annotateTabRowsWithSession, tabRowForSessionPage } from './session-tabs.ts'
 import { agentTabsUnavailable, normalizeAgentTabSnapshot } from './shared.ts'
+
+/** Lightweight presentation lookup for chat activity rows. Unlike browser_state,
+ * this never observes the page, captures a screenshot, or creates a session. */
+export function activeTarget(
+  context: RadiusAgentHostBrowserHarnessContext | undefined,
+): Record<string, unknown> {
+  const session = browserSessions.peek(context)
+  const activePage = session?.activePage?.isLive() ? session.activePage : null
+  if (activePage) {
+    return { ok: true, target: tabRowForSessionPage(activePage, true) }
+  }
+
+  const current = context?.currentBrowserTab
+  return {
+    ok: true,
+    target: current
+      ? {
+          browserTabId: current.tabId,
+          url: current.url,
+          title: current.title,
+          ...(current.favicon ? { favicon: current.favicon } : {}),
+        }
+      : null,
+  }
+}
 
 /**
  * Backing implementation for the `browser_tabs` tool. The renderer lists the
@@ -44,8 +69,11 @@ export async function tabs(
     .filter((tab) => tab && typeof tab === 'object')
     .map((tab) => ({
       tabId: String(tab.tabId ?? ''),
+      ...(tab.browserTabId !== undefined ? { browserTabId: String(tab.browserTabId) } : {}),
+      ...(tab.rendererWebContentsId !== undefined ? { rendererWebContentsId: tab.rendererWebContentsId } : {}),
       title: typeof tab.title === 'string' ? tab.title : '',
       url: typeof tab.url === 'string' ? tab.url : '',
+      ...(typeof tab.favicon === 'string' && tab.favicon ? { favicon: tab.favicon } : {}),
       current: currentTabId !== undefined && String(tab.tabId) === String(currentTabId),
       visible: visibleTabIds.has(String(tab.tabId)),
     }))

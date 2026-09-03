@@ -4,7 +4,7 @@ import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, Penci
 import { Claude } from '@lobehub/icons';
 import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
-import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
+import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetFromPayload, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { describeFileChange } from './fileChangeModel';
 import { RollingDiffStats } from '../components/RollingDiffStats';
@@ -13,6 +13,7 @@ import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUt
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
 import { useToolHostContext } from '../tools/ToolHostContext';
+import { BrowserActivityIcon } from './BrowserActivityIcon';
 import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext';
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
 function isToolVisible(tool) {
@@ -270,6 +271,47 @@ function classifyTool(item) {
 function isBrowserHarnessDetail(detail) {
     return Boolean(detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase()));
 }
+function browserTargetIdentity(target) {
+    const tabId = target.tabId?.trim();
+    if (tabId)
+        return `tab:${tabId}`;
+    if (target.browserTabId != null)
+        return `browser-tab:${target.browserTabId}`;
+    if (target.targetId)
+        return `target:${target.targetId}`;
+    if (target.webContentsId != null)
+        return `web-contents:${target.webContentsId}`;
+    if (target.id != null)
+        return `id:${target.id}`;
+    if (target.url)
+        return `url:${target.url}`;
+    return undefined;
+}
+function uniqueBrowserActivityTarget(model) {
+    const targets = model.details.flatMap((detail) => {
+        if (!isBrowserHarnessDetail(detail) || !detail.tool)
+            return [];
+        const target = getBrowserHarnessTargetFromPayload(detail.tool.toolName, detail.tool.payload);
+        return target ? [target] : [];
+    });
+    if (targets.length === 0)
+        return undefined;
+    if (targets.length === 1)
+        return targets[0];
+    const targetsByIdentity = new Map();
+    for (const target of targets) {
+        const identity = browserTargetIdentity(target);
+        if (!identity)
+            return undefined;
+        targetsByIdentity.set(identity, {
+            ...targetsByIdentity.get(identity),
+            ...target,
+        });
+    }
+    if (targetsByIdentity.size !== 1)
+        return undefined;
+    return targetsByIdentity.values().next().value;
+}
 function buildWorkModel(items) {
     const tools = items.filter((item) => item.kind === 'tool' && isToolVisible(item));
     const details = [];
@@ -322,6 +364,11 @@ function pushBrowserSummaryPart(parts, details, active = false) {
     const count = details.length;
     if (count <= 0)
         return;
+    if (count === 1 && details[0]?.tool) {
+        const tool = details[0].tool;
+        parts.push(getBrowserHarnessTranscriptTitle(tool.toolName, active ? 'started' : tool.status, tool.payload));
+        return;
+    }
     const targets = uniqueNonEmpty(details.map((detail) => (detail.tool ? getBrowserHarnessTargetLabel(detail.tool.toolName, detail.tool.payload) : '')));
     if (targets.length === 1) {
         const prefix = parts.length === 0
@@ -660,6 +707,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
         summary: [],
     }, [detail.label, tool]);
     const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status, tool.payload) : detailTitle(detail, active);
+    const target = tool ? getBrowserHarnessTargetFromPayload(tool.toolName, tool.payload) : undefined;
     const statusText = active
         ? 'Running'
         : payload.hasError
@@ -679,6 +727,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
             virtualRowGeometry?.beginDisclosureTransition();
             setOpen((prev) => !prev);
         }}>
+        <BrowserActivityIcon target={target} className="size-3.5 shrink-0 text-current opacity-75"/>
         <span className="min-w-0 truncate" style={active ? shimmerTextStyles : undefined} title={title}>
           {title}
         </span>
@@ -916,6 +965,10 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary]);
     const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail);
     const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive);
+    const isBrowserActivity = Boolean(latestDetail && isBrowserHarnessDetail(latestDetail));
+    const browserActivityTarget = isBrowserActivity
+        ? uniqueBrowserActivityTarget(workModel)
+        : undefined;
     const hasDetailRows = workModel.details.length > 0;
     const directCommandShellDetail = getDirectCommandShellDetail(workModel);
     const directFileChangeDetail = getDirectFileChangeDetail(workModel);
@@ -993,7 +1046,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
       {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
-      <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
+      {isBrowserActivity ? (<BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75"/>) : (<ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>)}
       <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}

@@ -146,6 +146,16 @@ export function useChatInternalPageBridge({
     browserTabs,
   }
   const depsRef = useLatestRef(deps)
+  const browserTabsSnapshotSignature = browserTabs
+    .map((tab) => [
+      tab.tabId,
+      tab.browserTabId ?? '',
+      tab.rendererWebContentsId ?? '',
+      tab.title,
+      tab.url,
+      tab.favicon ?? '',
+    ].join('\u0000'))
+    .join('\u0001')
 
   const tabsRef = useLatestRef(tabs)
 
@@ -186,11 +196,12 @@ export function useChatInternalPageBridge({
     debugHarnessSelection('chat-bridge:runtime-revision-refresh', {
       webContentsIds: [...installedBridgesRef.current.keys()],
       runtimeSelectionRevision: host.runtimeSelectionRevision,
+      browserTabsSnapshotSignature,
     })
     for (const webContentsId of installedBridgesRef.current.keys()) {
       refreshInstalledChatBridgeSnapshot(webContentsId)
     }
-  }, [desiredSignature, host.runtimeSelectionRevision])
+  }, [browserTabsSnapshotSignature, desiredSignature, host.runtimeSelectionRevision])
 
   React.useEffect(() => {
     const installed = installedBridgesRef.current

@@ -210,4 +210,12 @@ test('rendererTabIdentity prefers the identity block', () => {
   const flat = snapshot()
   delete (flat as { identity?: unknown }).identity
   assert.deepEqual(rendererTabIdentity(flat), { tabId: '3', browserTabId: '42' })
+
+  assert.deepEqual(rendererTabIdentity(snapshot({
+    favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+  })), {
+    tabId: '3',
+    browserTabId: '42',
+    favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+  })
 })

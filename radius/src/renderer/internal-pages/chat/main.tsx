@@ -4136,6 +4136,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         inputContent: composerInputContent,
         toolHost: {
           isStreaming,
+          browserTabs: context?.openBrowserTabs,
           workspacePath: projectPath ?? context?.identity.cwdPath,
           onPlanReply: handlePlanReply,
           onOpenLink: handleOpenLink,

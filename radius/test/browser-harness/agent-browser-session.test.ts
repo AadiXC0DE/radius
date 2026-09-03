@@ -15,6 +15,7 @@ const CHAT_SURFACE_URL = 'radius://chat/?id=chat%3Aabc'
 type Harness = {
   session: AgentBrowserSession
   tracked: Map<number, FakeWebContents>
+  borrowedCdps: Map<number, FakeCdp>
   createdPages: AgentPage[]
   createdPageOptions: CreateOwnedPageOptions[]
   releases: Array<{ wcId: number; closeOwned: boolean }>
@@ -26,6 +27,7 @@ type Harness = {
 
 function makeHarness(): Harness {
   const tracked = new Map<number, FakeWebContents>()
+  const borrowedCdps = new Map<number, FakeCdp>()
   const browserTabs = new Map<number, FakeWebContents>()
   const createdPages: AgentPage[] = []
   const createdPageOptions: CreateOwnedPageOptions[] = []
@@ -55,11 +57,14 @@ function makeHarness(): Harness {
       return page
     },
     wrapBorrowedPage: (wc: WebContents) => {
+      const cdp = new FakeCdp()
+      cdp.evaluatePageFunctionImpl = async () => wc.getURL()
+      borrowedCdps.set(wc.id, cdp)
       const page = new AgentPage({
         wc,
         kind: 'borrowed',
         presentation: 'projected',
-        cdp: new FakeCdp(),
+        cdp,
       })
       page.markReady()
       return page
@@ -80,6 +85,7 @@ function makeHarness(): Harness {
   return {
     session: new AgentBrowserSession('scope-1::conv-1', deps),
     tracked,
+    borrowedCdps,
     createdPages,
     createdPageOptions,
     releases,
@@ -274,6 +280,85 @@ test('bindWebContents reuses an existing live page for the same WebContents', as
   assert.equal(second, first)
   assert.equal(first.rendererManaged, true)
   assert.equal(harness.session.activePage, first)
+})
+
+test('claim binding prepares a restored background tab before adopting it', async () => {
+  const harness = makeHarness()
+  const userTab = new FakeWebContents(24, 'https://x.com/home')
+  harness.addTracked(userTab)
+
+  const page = await harness.session.bindWebContentsForControl(userTab.asWebContents(), {
+    rendererManaged: true,
+    expectedUrl: 'https://x.com/',
+    emulateBackground: true,
+  })
+
+  assert.equal(harness.session.activePage, page)
+  assert.equal(harness.session.pages.get(24), page)
+  assert.equal(page.rendererManaged, true)
+  assert.equal(page.hasBackgroundEmulation(), true)
+  assert.equal(userTab.backgroundThrottling, false)
+  assert.deepEqual(harness.borrowedCdps.get(24)?.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.setFocusEmulationEnabled',
+  ])
+})
+
+test('failed preparation of an existing page preserves its prior renderer ownership', async () => {
+  const harness = makeHarness()
+  const claimTarget = new FakeWebContents(24, 'https://x.com/home')
+  const currentTarget = new FakeWebContents(25, 'https://example.com/current')
+  harness.addTracked(claimTarget)
+  harness.addTracked(currentTarget)
+
+  const existing = harness.session.bindWebContents(claimTarget.asWebContents())
+  const current = harness.session.bindWebContents(currentTarget.asWebContents())
+  existing.prepareForControl = async () => {
+    throw new Error('restored document did not become ready')
+  }
+
+  await assert.rejects(
+    harness.session.bindWebContentsForControl(claimTarget.asWebContents(), {
+      rendererManaged: true,
+      expectedUrl: 'https://x.com/home',
+    }),
+    /restored document did not become ready/,
+  )
+
+  assert.equal(existing.rendererManaged, false)
+  assert.equal(harness.session.activePage, current)
+  assert.equal(await harness.session.releaseAgentControlledTabsAtTurnEnd(), 0)
+  assert.deepEqual(harness.releases, [])
+})
+
+test('disposal during existing-page preparation cannot rebind the released page', async () => {
+  const harness = makeHarness()
+  const claimTarget = new FakeWebContents(24, 'https://x.com/home')
+  harness.addTracked(claimTarget)
+
+  const existing = harness.session.bindWebContents(claimTarget.asWebContents(), {
+    rendererManaged: true,
+  })
+  let finishPreparation: (() => void) | null = null
+  existing.prepareForControl = () => new Promise<void>((resolve) => {
+    finishPreparation = resolve
+  })
+
+  const binding = harness.session.bindWebContentsForControl(claimTarget.asWebContents(), {
+    rendererManaged: true,
+    expectedUrl: 'https://x.com/home',
+  })
+  await Promise.resolve()
+  assert.ok(finishPreparation)
+
+  await harness.session.dispose('conversation-closed')
+  finishPreparation()
+
+  await assert.rejects(binding, /disposed while preparing/)
+  assert.equal(harness.session.activePage, null)
+  assert.equal(harness.session.pages.size, 0)
+  assert.deepEqual(harness.releases, [{ wcId: 24, closeOwned: false }])
+  assert.equal(harness.borrowedCdps.get(24)?.detached, 1)
 })
 
 test('releasePage unbinds and releases renderer-managed tab UI without closing borrowed tabs', async () => {

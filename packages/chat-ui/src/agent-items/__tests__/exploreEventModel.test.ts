@@ -350,6 +350,28 @@ describe('explore event model', () => {
     })).toBe('Navigating to x.com')
   })
 
+  it('prefers and normalizes the model-authored browser_run title', () => {
+    const payload = {
+      args: {
+        title: '  Read   assignment\nrequirements  ',
+        code: 'return document.title',
+      },
+      result: {
+        success: {
+          details: {
+            tab: { url: 'https://canvas.example.edu/courses/1', title: 'Assignment' },
+          },
+        },
+      },
+    }
+    expect(getBrowserHarnessTranscriptTitle('browser_run', 'completed', payload)).toBe('Read assignment requirements')
+
+    const longTitle = 'x'.repeat(100)
+    expect(getBrowserHarnessTranscriptTitle('browser_run', 'completed', {
+      args: { title: longTitle },
+    })).toBe(`${'x'.repeat(79)}…`)
+  })
+
   it('labels Radius core chat extension targets by title instead of extension id', () => {
     const item = tool({
       callId: 'browser-run-chat',
