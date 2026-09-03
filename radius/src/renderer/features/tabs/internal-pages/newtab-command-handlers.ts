@@ -109,6 +109,11 @@ type RawIpcWebContents = WebContentsHandle & {
 }
 
 const NEWTAB_INTERNAL_PAGE_BRIDGE_WAIT_TIMEOUT_MS = 2_000
+const FILE_VIEWER_LAB_PLACEMENT_CHANNELS = new Set([
+  'newtab:open-url',
+  'newtab:open-url-in-tab',
+  'newtab:open-url-in-split',
+])
 
 interface NewtabCommandSubscribeOptions {
   signal?: AbortSignal
@@ -136,8 +141,15 @@ function isNewtabMessageSourceUrl(rawUrl: string | undefined): boolean {
   return isChatPageUrl(rawUrl) && parseChatPageUrl(rawUrl) === null
 }
 
+function isFileViewerLabPlacementMessage(channel: string, rawUrl: string | undefined): boolean {
+  if (!FILE_VIEWER_LAB_PLACEMENT_CHANNELS.has(channel)) return false
+  return parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName === 'file-viewer-lab'
+}
+
 function isInternalPageMessageAllowed(channel: string, rawUrl: string | undefined): boolean {
-  if (channel.startsWith('newtab:')) return isNewtabMessageSourceUrl(rawUrl)
+  if (channel.startsWith('newtab:')) {
+    return isNewtabMessageSourceUrl(rawUrl) || isFileViewerLabPlacementMessage(channel, rawUrl)
+  }
   if (channel.startsWith('chat:')) return isChatPageUrl(rawUrl)
   if (channel.startsWith('terminal:')) {
     return parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName === 'terminal'
