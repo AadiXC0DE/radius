@@ -53,6 +53,28 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     sourceLenRef.current = sourceLen;
     isFinalRef.current = isFinal;
     optsRef.current = opts;
+    // A hidden document runs no animation frames, so text that arrives while
+    // the tab is in the background piles up undrained. Replaying that backlog
+    // as a typewriter when the tab returns makes paragraphs the model finished
+    // long ago look like they are streaming again. Settle to the source the
+    // moment the document is visible and only animate text that lands while
+    // the user is actually looking.
+    React.useEffect(() => {
+        if (typeof document === 'undefined')
+            return undefined;
+        const settleAfterHidden = () => {
+            if (document.visibilityState !== "visible")
+                return;
+            lastTickAtRef.current = null;
+            const sourceLen = sourceLenRef.current;
+            if (sourceLen <= displayLenRef.current)
+                return;
+            displayLenRef.current = sourceLen;
+            setDisplayLen(sourceLen);
+        };
+        document.addEventListener('visibilitychange', settleAfterHidden);
+        return () => document.removeEventListener('visibilitychange', settleAfterHidden);
+    }, []);
     React.useEffect(() => {
         if (isFinalRef.current && sourceLenRef.current <= displayLenRef.current) {
             rafIdRef.current = null;

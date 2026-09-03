@@ -74,4 +74,34 @@ describe('useStreamingDrain', () => {
     expect(container.textContent).toBe('Live stream text')
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('settles text that arrived while the document was hidden instead of replaying it', async () => {
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    await act(async () => {
+      root.render(<StreamingDrainProbe text="Calls one and two" isFinal={false} />)
+    })
+    expect(container.textContent).toBe('Calls one and two')
+
+    // Tab hidden: no animation frames run, but the source keeps growing.
+    await act(async () => setVisibility('hidden'))
+    await act(async () => {
+      root.render(
+        <StreamingDrainProbe
+          text="Calls one and two are complete, each as its own foreground Bash invocation."
+          isFinal={false}
+        />,
+      )
+    })
+    expect(container.textContent).toBe('Calls one and two')
+
+    // Tab shown again: the backlog is already-settled content, show it at once.
+    await act(async () => setVisibility('visible'))
+    expect(container.textContent).toBe(
+      'Calls one and two are complete, each as its own foreground Bash invocation.',
+    )
+  })
 })
