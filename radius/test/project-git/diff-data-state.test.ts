@@ -26,7 +26,10 @@ import {
   updateFileLoad,
 } from '../../src/renderer/features/project-git/diff/lib/project-git-diff-data-state.ts'
 import {
+  applyProjectGitDiffRetainedExpandedDirectoryPaths,
   buildProjectGitDiffFileTree,
+  collectProjectGitDiffFileTreeDirectoryState,
+  createDefaultProjectGitDiffCollapsedDirectoryPaths,
   filterProjectGitDiffFileTree,
   flattenProjectGitDiffFileTree,
   normalizeDiffFileTreePath,
@@ -323,6 +326,71 @@ test('diff file tree builds and filters changed files relative to the diff root'
       .map((row) => row.node.path),
     ['packages/chat-core/src/index.ts', 'packages/chat-core/test/index.test.ts'],
   )
+})
+
+test('diff file tree preserves open folders when selection moves to a shallower file', () => {
+  const files = [
+    makeFile({ path: 'src/main/deep.ts' }),
+    makeFile({ path: 'docs/guide.md' }),
+    makeFile({ path: 'README.md' }),
+  ].map((file) => ({
+    ...file,
+    key: `key:${file.path}`,
+  }))
+  const tree = buildProjectGitDiffFileTree(files)
+  const nestedSelection = collectProjectGitDiffFileTreeDirectoryState(tree, 'key:src/main/deep.ts')
+  const initiallyCollapsed = createDefaultProjectGitDiffCollapsedDirectoryPaths(nestedSelection, true)
+
+  assert.equal(initiallyCollapsed.has('src'), false)
+  assert.equal(initiallyCollapsed.has('src/main'), false)
+  assert.equal(initiallyCollapsed.has('docs'), true)
+  const retainedExpandedDirectoryPaths = new Set(nestedSelection.selectedAncestorPaths)
+
+  const rootSelection = collectProjectGitDiffFileTreeDirectoryState(tree, 'key:README.md')
+  const afterSelectingRootFile = applyProjectGitDiffRetainedExpandedDirectoryPaths(
+    createDefaultProjectGitDiffCollapsedDirectoryPaths(rootSelection, true),
+    retainedExpandedDirectoryPaths,
+  )
+
+  assert.equal(afterSelectingRootFile.has('src'), false)
+  assert.equal(afterSelectingRootFile.has('src/main'), false)
+  assert.equal(afterSelectingRootFile.has('docs'), true)
+
+  const docsSelection = collectProjectGitDiffFileTreeDirectoryState(tree, 'key:docs/guide.md')
+  for (const path of docsSelection.selectedAncestorPaths) retainedExpandedDirectoryPaths.add(path)
+  const afterSelectingDocsFile = applyProjectGitDiffRetainedExpandedDirectoryPaths(
+    createDefaultProjectGitDiffCollapsedDirectoryPaths(docsSelection, true),
+    retainedExpandedDirectoryPaths,
+  )
+
+  assert.equal(afterSelectingDocsFile.has('src'), false)
+  assert.equal(afterSelectingDocsFile.has('src/main'), false)
+  assert.equal(afterSelectingDocsFile.has('docs'), false)
+})
+
+test('diff file tree keeps explicit collapse state and collapses newly discovered folders', () => {
+  const expandedTree = buildProjectGitDiffFileTree([
+    makeFile({ path: 'src/main/deep.ts' }),
+    makeFile({ path: 'new/nested/file.ts' }),
+    makeFile({ path: 'README.md' }),
+  ].map((file) => ({ ...file, key: `key:${file.path}` })))
+  const expandedDirectoryState = collectProjectGitDiffFileTreeDirectoryState(
+    expandedTree,
+    'key:src/main/deep.ts',
+  )
+  const collapsedDirectoryPaths = new Set(
+    createDefaultProjectGitDiffCollapsedDirectoryPaths(expandedDirectoryState, true),
+  )
+  collapsedDirectoryPaths.add('src')
+  const reconciled = applyProjectGitDiffRetainedExpandedDirectoryPaths(
+    collapsedDirectoryPaths,
+    new Set(['src/main']),
+  )
+
+  assert.equal(reconciled.has('src'), true)
+  assert.equal(reconciled.has('src/main'), false)
+  assert.equal(reconciled.has('new'), true)
+  assert.equal(reconciled.has('new/nested'), true)
 })
 
 function makeFileEntry(overrides: Partial<ProjectGitBranchDiffEnumerateFile> = {}): FileEntry {
