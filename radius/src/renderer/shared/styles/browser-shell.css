@@ -2203,8 +2203,12 @@ html, body, #app {
 
 .browser-split-resize-handle {
   position: relative;
-  z-index: 20;
-  flex: 0 0 8px;
+  /* Keep the divider above the focused pane's outward box-shadow so its
+   * visible grip stays legible where the two surfaces meet. */
+  z-index: 30;
+  /* Six pixels is enough for the one focus edge that can exist at a divider.
+   * A transparent pseudo-element preserves the more forgiving hit target. */
+  flex: 0 0 6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2213,33 +2217,108 @@ html, body, #app {
 
 .browser-split-resize-handle[data-axis='horizontal'] {
   cursor: col-resize;
-  width: 8px;
+  width: 6px;
 }
 
 .browser-split-resize-handle[data-axis='vertical'] {
   cursor: row-resize;
-  height: 8px;
+  height: 6px;
+}
+
+.browser-split-resize-handle::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+}
+
+.browser-split-resize-handle[data-axis='horizontal']::before {
+  inset: 0 -1.5px;
+}
+
+.browser-split-resize-handle[data-axis='vertical']::before {
+  inset: -1.5px 0;
 }
 
 .browser-split-resize-affordance {
+  position: relative;
+  z-index: 1;
   border-radius: 999px;
   background: rgba(115, 115, 115, 0.42);
   opacity: 0;
-  transition: opacity 120ms ease, transform 120ms ease;
+  translate: 0 0;
+  transform-origin: center;
+  transition:
+    opacity 120ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .browser-split-resize-handle[data-axis='horizontal'] .browser-split-resize-affordance {
-  width: 3px;
-  height: 72%;
+  width: 4px;
+  height: min(48px, 72%);
+  transform: scaleY(0.82);
 }
 
 .browser-split-resize-handle[data-axis='vertical'] .browser-split-resize-affordance {
-  width: 72%;
-  height: 3px;
+  width: min(48px, 72%);
+  height: 4px;
+  transform: scaleX(0.82);
+}
+
+/* The focused pane's shadow occupies 3px of the divider gutter. Shift the
+ * grip by half of that amount so it sits at the center of the unobscured area
+ * rather than the raw layout midpoint. The interactive handle never moves. */
+.browser-split-resize-handle[data-axis='horizontal'][data-focused-side='before']
+  .browser-split-resize-affordance {
+  translate: 1.5px 0;
+}
+
+.browser-split-resize-handle[data-axis='horizontal'][data-focused-side='after']
+  .browser-split-resize-affordance {
+  translate: -1.5px 0;
+}
+
+.browser-split-resize-handle[data-axis='vertical'][data-focused-side='before']
+  .browser-split-resize-affordance {
+  translate: 0 1.5px;
+}
+
+.browser-split-resize-handle[data-axis='vertical'][data-focused-side='after']
+  .browser-split-resize-affordance {
+  translate: 0 -1.5px;
+}
+
+.browser-split-resize-handle[data-dragging='true'] .browser-split-resize-affordance {
+  opacity: 1;
 }
 
 .browser-split-resize-handle:hover .browser-split-resize-affordance {
   opacity: 1;
+}
+
+.browser-split-resize-handle[data-axis='horizontal']:hover .browser-split-resize-affordance {
+  transform: scaleY(1);
+}
+
+.browser-split-resize-handle[data-axis='vertical']:hover .browser-split-resize-affordance {
+  transform: scaleX(1);
+}
+
+.browser-split-resize-handle[data-axis='horizontal'][data-dragging='true']
+  .browser-split-resize-affordance {
+  transform: scaleY(1.08);
+}
+
+.browser-split-resize-handle[data-axis='vertical'][data-dragging='true']
+  .browser-split-resize-affordance {
+  transform: scaleX(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-split-resize-affordance {
+    transform: none !important;
+    transition: opacity 120ms ease;
+  }
 }
 
 .browser-shell-chat-panel {
