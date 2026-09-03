@@ -50,6 +50,7 @@ import {
   connectGitHubWithCli,
   resolveGitHubCliRuntime,
 } from './github-cli-auth'
+import { getWorktreeCreationDebugScenario } from './worktree-debug-state'
 
 interface WorktreeHandlerOptions {
   openUrlInTab?: (window: BrowserWindow, request: OpenUrlInTabRequest) => void
@@ -169,7 +170,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
     async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
       const createRequest: BrowserShellCreateWorktreeRequest = {
         ...request,
-        debugScenario: app.isPackaged ? undefined : request.debugScenario,
+        debugScenario: app.isPackaged ? undefined : getWorktreeCreationDebugScenario(),
       }
       const onPrepared = createRequest.requestId
         ? (workspace: BrowserShellWorkspaceRecord) => {
@@ -211,7 +212,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
 
       const createRequest: BrowserShellCreateWorktreeRequest = {
         ...(request.requestId ? { requestId: request.requestId } : {}),
-        ...(!app.isPackaged && request.debugScenario ? { debugScenario: request.debugScenario } : {}),
+        ...(!app.isPackaged ? { debugScenario: getWorktreeCreationDebugScenario() } : {}),
         sourceProjectPath: request.sourceProjectPath,
         label,
         ...(request.startingRef !== undefined ? { startingRef: request.startingRef } : {}),
@@ -256,7 +257,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       const window = BrowserWindow.fromWebContents(event.sender)
       return browserShellWorktreeSetupService.run({
         ...request,
-        debugForceFailure: app.isPackaged ? undefined : request.debugForceFailure,
+        debugForceFailure: !app.isPackaged && getWorktreeCreationDebugScenario() === 'fail-setup',
         automationContext: {
           ...request.automationContext,
           ...(request.automationContext?.windowId

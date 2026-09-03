@@ -133,6 +133,8 @@ export type BrowserShellCreateWorktreeResponse =
       remoteHttpsHostname?: string | null
       requestedRef?: string | null
       localFallbackRef?: string | null
+      /** Development-only signal that keeps the optimistic tab available for inspection. */
+      debugPreservePreparedTab?: boolean
     }
 
 export type BrowserShellCreateWorktreeWithDialogResponse =

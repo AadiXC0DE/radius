@@ -9,72 +9,7 @@ import {
 } from '@renderer/features/chat/lib/chat-project-domain'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
-import type {
-  BrowserShellWorkspaceRecord,
-  BrowserShellWorktreeCreationDebugScenario,
-} from '@shared/worktrees/contracts'
-
-const WORKTREE_CREATION_DEBUG_STORAGE_KEY = 'radius:worktree-creation-debug-scenario'
-const WORKTREE_CREATION_DEBUG_ENABLED = import.meta.env?.DEV === true
-const WORKTREE_CREATION_DEBUG_SCENARIOS: ReadonlyArray<{
-  label: string
-  value: BrowserShellWorktreeCreationDebugScenario
-}> = [
-  { label: 'Normal', value: 'normal' },
-  { label: 'Slow success (8s)', value: 'slow-success' },
-  { label: 'Fail before tab', value: 'fail-before-prepared' },
-  { label: 'Fail while preparing', value: 'fail-after-prepared' },
-  { label: 'Preview failed state', value: 'preview-failed-state' },
-  { label: 'Fail after checkout', value: 'fail-after-checkout' },
-  { label: 'Fail setup', value: 'fail-setup' },
-]
-
-function readWorktreeCreationDebugScenario(): BrowserShellWorktreeCreationDebugScenario {
-  if (!WORKTREE_CREATION_DEBUG_ENABLED) return 'normal'
-  const stored = window.localStorage.getItem(WORKTREE_CREATION_DEBUG_STORAGE_KEY)
-  return WORKTREE_CREATION_DEBUG_SCENARIOS.some((option) => option.value === stored)
-    ? stored as BrowserShellWorktreeCreationDebugScenario
-    : 'normal'
-}
-
-function WorktreeCreationDebugControl() {
-  const [scenario, setScenario] = React.useState(readWorktreeCreationDebugScenario)
-
-  if (!WORKTREE_CREATION_DEBUG_ENABLED) return null
-  return (
-    <label style={{
-      position: 'fixed',
-      right: 12,
-      bottom: 12,
-      zIndex: 2_147_483_000,
-      display: 'flex',
-      alignItems: 'center',
-      gap: 8,
-      padding: '7px 9px',
-      border: '1px solid rgb(127 127 127 / 35%)',
-      borderRadius: 8,
-      background: 'rgb(30 30 30 / 92%)',
-      color: 'white',
-      font: '12px system-ui',
-      boxShadow: '0 4px 18px rgb(0 0 0 / 30%)',
-    }}>
-      <span>Worktree debug</span>
-      <select
-        aria-label="Worktree creation debug scenario"
-        value={scenario}
-        onChange={(event) => {
-          const nextScenario = event.currentTarget.value as BrowserShellWorktreeCreationDebugScenario
-          window.localStorage.setItem(WORKTREE_CREATION_DEBUG_STORAGE_KEY, nextScenario)
-          setScenario(nextScenario)
-        }}
-      >
-        {WORKTREE_CREATION_DEBUG_SCENARIOS.map((option) => (
-          <option key={option.value} value={option.value}>{option.label}</option>
-        ))}
-      </select>
-    </label>
-  )
-}
+import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
 
 function worktreeNameKey(label: string): string {
   return label.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -177,8 +112,6 @@ export function useWorktreeDialogs({
     const baseLabel = source.label?.trim() || projectLabelForRootPath(sourceProjectPath)
     void (async () => {
       const requestId = crypto.randomUUID()
-      const debugScenario = readWorktreeCreationDebugScenario()
-      const debugRequest = debugScenario === 'normal' ? {} : { debugScenario }
       let preparedWorkspace: BrowserShellWorkspaceRecord | null = null
       let openedWorkspacePromise: Promise<OpenedWorktreeWorkspaceTab | null> | null = null
       const openWorkspaceOnce = (workspace: BrowserShellWorkspaceRecord) => {
@@ -188,13 +121,11 @@ export function useWorktreeDialogs({
         })
         return openedWorkspacePromise
       }
-      const closePreparedWorkspace = async () => {
+      const closePreparedWorkspace = async (options?: { preserveTab?: boolean }) => {
         if (!openedWorkspacePromise || !preparedWorkspace) return
         const openedWorkspace = await openedWorkspacePromise
         if (openedWorkspace) {
-          onWorktreeCreationFailed(openedWorkspace, preparedWorkspace, {
-            preserveTab: debugScenario === 'preview-failed-state',
-          })
+          onWorktreeCreationFailed(openedWorkspace, preparedWorkspace, options)
         }
       }
       const stopListeningForPreparedWorktree = window.browserShell.worktrees.onCreationPrepared((payload) => {
@@ -225,7 +156,6 @@ export function useWorktreeDialogs({
         const response = promptForName
           ? await window.browserShell.worktrees.createWithDialog({
               requestId,
-              ...debugRequest,
               sourceProjectPath,
               defaultLabel,
               startingState: 'head',
@@ -235,7 +165,6 @@ export function useWorktreeDialogs({
               for (let attempt = 0; attempt < 5; attempt += 1) {
                 const createResponse = await window.browserShell.worktrees.create({
                   requestId,
-                  ...debugRequest,
                   sourceProjectPath,
                   label: defaultLabel,
                   startingState: 'head',
@@ -250,7 +179,6 @@ export function useWorktreeDialogs({
               }
               return window.browserShell.worktrees.create({
                 requestId,
-                ...debugRequest,
                 sourceProjectPath,
                 label: defaultLabel,
                 startingState: 'head',
@@ -259,7 +187,9 @@ export function useWorktreeDialogs({
               })
             })()
         if (!response.success) {
-          await closePreparedWorkspace()
+          await closePreparedWorkspace({
+            preserveTab: response.debugPreservePreparedTab === true,
+          })
           if (response.errorType !== 'cancelled') {
             console.warn('[worktrees] failed to create worktree:', response.error)
           }
@@ -276,7 +206,6 @@ export function useWorktreeDialogs({
           const setupResponse = await window.browserShell.worktrees.runSetup({
             workspaceId: response.workspace.id,
             rootPath: response.workspace.rootPath,
-            ...(debugScenario === 'fail-setup' ? { debugForceFailure: true } : {}),
             automationContext: {
               ...(result.groupId ? { groupId: encodeGroupId(result.groupId) } : {}),
               tabId: encodeTabId(result.tabId),
@@ -346,7 +275,7 @@ export function useWorktreeDialogs({
     })()
   }, [onWorktreeDeleted, projectsById])
 
-  const worktreeDialogs = <WorktreeCreationDebugControl />
+  const worktreeDialogs = null
 
   return {
     createWorktreeFromProjectGroup,

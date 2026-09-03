@@ -1281,6 +1281,7 @@ export async function createRadiusWorktree(
       success: false,
       error: 'Debug: forced failure after preparing the worktree.',
       errorType: 'git-command-failed',
+      debugPreservePreparedTab: request.debugScenario === 'preview-failed-state',
     }
   }
 

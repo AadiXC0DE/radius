@@ -107,15 +107,21 @@ test('confirmed worktree deletion releases the renderer before physical cleanup 
   assert.doesNotMatch(confirmedDeleteHandler, /await deleteRadiusWorktree\(request\)/)
 })
 
-test('worktree creation debug controls are dev-only and can force setup failure', () => {
+test('Dev menu owns the worktree creation scenarios and packaged IPC ignores renderer overrides', () => {
   const rendererSource = readSource('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx')
+  const menuSource = readSource('src/main/lib/application-menu.ts')
+  const mainSource = readSource('src/main/index.ts')
   const ipcSource = readSource('src/main/features/worktrees/worktree-ipc.ts')
   const setupSource = readSource('src/main/features/worktrees/worktree-setup-service.ts')
 
-  assert.match(rendererSource, /WORKTREE_CREATION_DEBUG_ENABLED = import\.meta\.env\?\.DEV === true/)
-  assert.match(ipcSource, /debugScenario: app\.isPackaged \? undefined : request\.debugScenario/)
-  assert.match(ipcSource, /debugForceFailure: app\.isPackaged \? undefined : request\.debugForceFailure/)
+  assert.match(menuSource, /label: 'Worktree Creation'[\s\S]*type: 'radio'/)
+  assert.match(menuSource, /setWorktreeCreationDebugScenario\(scenario\)/)
+  assert.match(mainSource, /worktreeCreationDebugScenario: getWorktreeCreationDebugScenario\(\)/)
+  assert.match(mainSource, /setWorktreeCreationDebugScenario\(scenario\)[\s\S]*refreshApplicationMenu\(\)/)
+  assert.match(ipcSource, /debugScenario: app\.isPackaged \? undefined : getWorktreeCreationDebugScenario\(\)/)
+  assert.match(ipcSource, /debugForceFailure: !app\.isPackaged && getWorktreeCreationDebugScenario\(\) === 'fail-setup'/)
   assert.match(setupSource, /request\.debugForceFailure === true[\s\S]*status: 'failed'/)
+  assert.doesNotMatch(rendererSource, /WorktreeCreationDebugControl/)
 })
 
 test('accepted deletion closes matching worktree groups without beforeunload or restore history', () => {

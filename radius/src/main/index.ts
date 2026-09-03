@@ -791,6 +791,10 @@ import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
 import { browserShellWorktreeSetupService } from '@main/features/worktrees/worktree-setup-service'
+import {
+  getWorktreeCreationDebugScenario,
+  setWorktreeCreationDebugScenario,
+} from '@main/features/worktrees/worktree-debug-state'
 import { setWorkspaceActivityOwners } from '@main/features/worktrees/workspace-activity-owners'
 import {
   reconcileInterruptedRadiusWorktreeDeletions,
@@ -3705,6 +3709,11 @@ function refreshApplicationMenu(): void {
         refreshApplicationMenu()
       },
       openJavaScriptDialogPlayground: openJavaScriptDialogPlaygroundFromDevMenu,
+      worktreeCreationDebugScenario: getWorktreeCreationDebugScenario(),
+      setWorktreeCreationDebugScenario: (scenario) => {
+        setWorktreeCreationDebugScenario(scenario)
+        refreshApplicationMenu()
+      },
       populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu,
       openFileViewerLab: openFileViewerLabFromDevMenu,
       unboxNux: unboxNuxFromDevMenu,
