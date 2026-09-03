@@ -20,7 +20,7 @@ import {
 } from '@inspector/chat-ui/agent-items'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
+import { ChevronDown, GitBranch, LoaderCircle, Plus, X } from 'lucide-react'
 
 import {
   CHAT_PAGE,
@@ -84,6 +84,7 @@ import {
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
+import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
   useStaleResumeGate,
@@ -1038,6 +1039,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       warmNewtabAdoptHandlersRef.current?.commit(payload)
     },
     'project-branches:updated': (payload) => {
+      debugProjectGitBranchSync('chat-page:project-branches-updated', {
+        projectPath: payload.projectPath,
+        requestId: payload.requestId ?? null,
+        requestKind: payload.requestKind ?? null,
+        success: payload.success,
+        currentBranch: payload.currentBranch,
+      })
       branchDropdownBranchesUpdatedRef.current?.(payload)
       projectBranchesUpdatedRef.current?.(payload)
     },
@@ -1313,6 +1321,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!chatApi) return undefined
     return chatApi.onSnapshot((payload) => {
       if (chatId && payload.route.chatId !== chatId) return
+      debugProjectGitBranchSync('chat-page:snapshot-received', {
+        routeChatId: payload.route.chatId,
+        expectedChatId: chatId,
+        projectPath: payload.surface?.git?.projectPath ?? null,
+        gitStatus: payload.surface?.git?.status ?? null,
+        currentBranch: payload.surface?.git?.currentBranch ?? null,
+      })
       if (payload.route.chatId) {
         startSubmitPendingRef.current = false
         setIsStartSubmitPending(false)
@@ -1385,7 +1400,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isCommitModalOpen,
     isCommitting,
     commitError,
+    hasResolvedBranchStatus,
     currentBranch,
+    isSwitchingBranch,
     isCreatingBranch,
     setNewBranchName,
     handleProjectBranchesUpdated,
@@ -1942,12 +1959,42 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const canRenderTerminalDock = Boolean(terminalConversationId)
   const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
-  const composerBranchName = surfaceGit?.status === 'ready'
-    ? surfaceGit.currentBranch
-    : currentBranch
-  const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const composerBranchName = hasResolvedBranchStatus
+    ? currentBranch
+    : surfaceGit?.status === 'ready'
+      ? surfaceGit.currentBranch
+      : null
+  const branchTriggerLabel = pendingBranchName
+    ? `Switching to ${pendingBranchName}…`
+    : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
   const showBranchControl = hasAttachedProject
   const canOpenReviewDiff = Boolean(conversationId && projectPath)
+
+  React.useEffect(() => {
+    debugProjectGitBranchSync('chat-page:branch-label-state', {
+      chatId: conversationId,
+      projectPath,
+      surfaceGitStatus: surfaceGit?.status ?? null,
+      surfaceBranch: surfaceGit?.currentBranch ?? null,
+      hasResolvedBranchStatus,
+      workflowBranch: currentBranch,
+      pendingBranchName,
+      isSwitchingBranch,
+      composerBranchName,
+      branchTriggerLabel,
+    })
+  }, [
+    branchTriggerLabel,
+    composerBranchName,
+    conversationId,
+    currentBranch,
+    hasResolvedBranchStatus,
+    isSwitchingBranch,
+    pendingBranchName,
+    projectPath,
+    surfaceGit?.currentBranch,
+    surfaceGit?.status,
+  ])
 
   React.useEffect(() => {
     const latestRun = transcriptAgentRuns[transcriptAgentRuns.length - 1]
@@ -2110,9 +2157,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [post, worktreePendingDelete])
 
   const toggleBranchMenu = React.useCallback(() => {
+    if (isSwitchingBranch) return
     refreshBranches()
     toggleMenu('branch')
-  }, [refreshBranches, toggleMenu])
+  }, [isSwitchingBranch, refreshBranches, toggleMenu])
 
   const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
     const activeTabId = context?.currentBrowserTab?.tabId
@@ -3682,10 +3730,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                 onClick={toggleBranchMenu}
                 aria-expanded={activeMenu === 'branch'}
                 aria-haspopup="menu"
+                aria-busy={isSwitchingBranch || undefined}
+                disabled={isSwitchingBranch}
               >
                 <GitBranch size={15} strokeWidth={1.8} />
                 <span>{branchTriggerLabel}</span>
-                <ChevronDown size={14} strokeWidth={1.8} />
+                {isSwitchingBranch ? (
+                  <LoaderCircle
+                    className="newtab-branch-control-spinner"
+                    size={14}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ChevronDown size={14} strokeWidth={1.8} />
+                )}
               </button>
             </Tooltip>
             <ProjectGitBranchMenuPortal

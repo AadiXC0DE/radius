@@ -10,6 +10,10 @@ import {
   refreshProjectGitLiveStatus,
   subscribeProjectGitLiveStatus,
 } from '@renderer/features/project-git/state/project-git-live-status'
+import {
+  debugProjectGitBranchSync,
+  PROJECT_GIT_BRANCH_SYNC_DEBUG_CHANNEL,
+} from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
 function emptyBranchState(projectPath: string): ProjectGitStatusResponse {
@@ -115,8 +119,24 @@ function postProjectGitBridgeResponse(
   metadata: ProjectGitRequestMetadata,
 ): void {
   const nextResponse = withRequestMetadata(response, metadata)
+  debugProjectGitBranchSync('host-bridge:operation-response', {
+    webContentsId: wc.id,
+    projectPath: response.projectPath,
+    requestId: metadata.requestId ?? null,
+    requestKind: metadata.requestKind ?? null,
+    success: response.success,
+    currentBranch: response.currentBranch,
+    error: response.success ? null : response.error,
+  })
   if (response.success) publishProjectGitLiveStatus(response)
   postProjectBranchesToNewtabPage(wc, nextResponse)
+  debugProjectGitBranchSync('host-bridge:response-posted-to-page', {
+    webContentsId: wc.id,
+    projectPath: response.projectPath,
+    requestId: metadata.requestId ?? null,
+    requestKind: metadata.requestKind ?? null,
+    currentBranch: response.currentBranch,
+  })
 }
 
 function postProjectGitBridgeFailure(
@@ -150,6 +170,14 @@ export function useNewtabProjectGitBridge(
       return undefined
     }
     return subscribeProjectGitLiveStatus(normalizedProjectPath, ({ reason, response }) => {
+      debugProjectGitBranchSync('host-bridge:live-status-received', {
+        webContentsId: wc.id,
+        projectPath: normalizedProjectPath,
+        reason,
+        success: response.success,
+        currentBranch: response.currentBranch,
+        forwardedToPage: reason !== 'command',
+      })
       if (reason === 'command') return
       postProjectBranchesToNewtabPage(wc, response)
     })
@@ -190,11 +218,28 @@ export function useNewtabProjectGitBridge(
         const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
         void refreshProjectBranches(wc, path, metadataFromPayload(rawPayload, 'refresh'))
       }
+      const handleBranchSyncDebug = (rawPayload: unknown) => {
+        const payload = toProjectGitBridgePayload(rawPayload)
+        const stage = optionalPayloadString(payload.stage) ?? 'unknown'
+        const detail = toProjectGitBridgePayload(payload.payload)
+        debugProjectGitBranchSync(`page:${stage}`, {
+          webContentsId: wc.id,
+          ...detail,
+        })
+      }
       const handleCheckout = (rawPayload: unknown) => {
         const payload = toProjectGitBridgePayload(rawPayload)
         const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
         const branchName = String(payload?.branchName ?? '').trim()
         const metadata = metadataFromPayload(rawPayload, 'checkout')
+        debugProjectGitBranchSync('host-bridge:checkout-received', {
+          webContentsId: wc.id,
+          requestedProjectPath: optionalPayloadString(payload.projectPath),
+          resolvedProjectPath: path,
+          branchName,
+          requestId: metadata.requestId ?? null,
+          requestKind: metadata.requestKind ?? null,
+        })
         if (!path) {
           postProjectGitBridgeFailure(wc, path, new Error(MISSING_PROJECT_PATH_ERROR), metadata)
           return
@@ -256,6 +301,7 @@ export function useNewtabProjectGitBridge(
       cleanup = [
         onMessage('chat:project-branches-refresh', handleRefresh),
         onMessage('newtab:project-branches-refresh', handleRefresh),
+        onMessage(PROJECT_GIT_BRANCH_SYNC_DEBUG_CHANNEL, handleBranchSyncDebug),
         onMessage('chat:project-branch-checkout', handleCheckout),
         onMessage('newtab:project-branch-checkout', handleCheckout),
         onMessage('chat:project-branch-create-checkout', handleCreateCheckout),

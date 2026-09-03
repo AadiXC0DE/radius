@@ -11,6 +11,7 @@ import {
   acquireProjectGitChangeWatch,
   type ProjectGitChangeWatchApi,
 } from './project-git-watch-registry'
+import { debugProjectGitBranchSync } from '../debug/project-git-branch-sync-debug'
 
 export type ProjectGitLiveStatusReason = 'snapshot' | 'initial' | 'head-change' | 'command'
 
@@ -89,6 +90,14 @@ function notifyEntry(
 ): void {
   if (entry.disposed) return
   entry.response = response
+  debugProjectGitBranchSync('live-status:notify', {
+    projectPath: entry.projectPath,
+    reason,
+    revision: entry.revision,
+    listenerCount: entry.listeners.size,
+    success: response.success,
+    currentBranch: response.currentBranch,
+  })
   cacheProjectGitSurfaceStatus(response)
   const update = { response, reason } as const
   for (const listener of entry.listeners) listener(update)
@@ -213,6 +222,13 @@ export function publishProjectGitLiveStatus(
   const projectPath = normalizeProjectPath(response.projectPath)
   if (!projectPath) return
   const entry = activeStatusByProject.get(projectPath)
+  debugProjectGitBranchSync('live-status:publish', {
+    projectPath,
+    reason,
+    hasActiveEntry: Boolean(entry),
+    success: response.success,
+    currentBranch: response.currentBranch,
+  })
   if (entry) {
     entry.revision += 1
     notifyEntry(entry, response, reason)

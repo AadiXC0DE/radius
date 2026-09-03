@@ -2847,6 +2847,21 @@ html, body, #app {
   color: var(--chat-toolbar-icon-hover);
 }
 
+.browser-shell-chat-branch-trigger:disabled {
+  cursor: wait;
+}
+
+.browser-shell-chat-branch-trigger-spinner,
+.newtab-branch-control-spinner {
+  animation: project-git-branch-switch-spin 780ms linear infinite;
+}
+
+@keyframes project-git-branch-switch-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .browser-shell-chat-branch-trigger > svg {
   flex: 0 0 auto;
 }
@@ -11660,6 +11675,10 @@ diffs-container {
 
 .newtab-branch-control {
   max-width: min(220px, 100%);
+}
+
+.newtab-branch-control:disabled {
+  cursor: wait;
 }
 
 .newtab-bottom-control > svg {
