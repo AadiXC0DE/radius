@@ -163,6 +163,64 @@ test('worktree creation publishes its stable workspace before Git finishes', asy
   })
 })
 
+test('worktree creation debug scenarios exercise preflight and optimistic rollback states', async () => {
+  await withRadiusHome('debug-failures', async () => {
+    const repoPath = createRepo('debug-failures')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      let preparedBeforeFailure = false
+      const preflightFailure = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Preflight Failure',
+        debugScenario: 'fail-before-prepared',
+      }, {
+        onPrepared: () => { preparedBeforeFailure = true },
+      })
+      assert.equal(preflightFailure.success, false)
+      assert.equal(preparedBeforeFailure, false)
+
+      let preparedWorkspace: BrowserShellWorkspaceRecord | null = null
+      const optimisticFailure = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Optimistic Failure',
+        debugScenario: 'fail-after-prepared',
+      }, {
+        onPrepared: (workspace) => { preparedWorkspace = workspace },
+      })
+      assert.equal(optimisticFailure.success, false)
+      assert.ok(preparedWorkspace)
+      assert.equal(listRadiusWorktrees().worktrees.length, 0)
+      assert.equal(existsSync(preparedWorkspace?.rootPath ?? ''), false)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('worktree creation debug scenarios retain recoverable checkout failures', async () => {
+  await withRadiusHome('debug-recoverable-failure', async () => {
+    const repoPath = createRepo('debug-recoverable-failure')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      const checkoutFailure = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Checkout Failure',
+        debugScenario: 'fail-after-checkout',
+      })
+      assert.equal(checkoutFailure.success, false)
+      const failedWorkspace = listRadiusWorktrees().worktrees[0]
+      assert.equal(failedWorkspace?.worktree?.status, 'failed')
+      assert.equal(existsSync(failedWorkspace?.rootPath ?? ''), true)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
 test('worktree nicknames must be unique (case-insensitive) across worktrees', async () => {
   await withRadiusHome('duplicate-label', async () => {
     const repoPath = createRepo('duplicate-label')

@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 
 import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
@@ -167,11 +167,15 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
     // the worktree-metadata merge. The prepared event lets the renderer create
     // and activate the native group while the slower Git work continues.
     async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
-      const onPrepared = request.requestId
+      const createRequest: BrowserShellCreateWorktreeRequest = {
+        ...request,
+        debugScenario: app.isPackaged ? undefined : request.debugScenario,
+      }
+      const onPrepared = createRequest.requestId
         ? (workspace: BrowserShellWorkspaceRecord) => {
             if (!event.sender.isDestroyed()) {
               event.sender.send(WORKTREE_CREATION_PREPARED_EVENT, {
-                requestId: request.requestId,
+                requestId: createRequest.requestId,
                 workspace,
               })
             }
@@ -180,8 +184,8 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       const remoteSyncDialogEnabled = request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
       const response = remoteSyncDialogEnabled
-        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), request, options, onPrepared)
-        : await createRadiusWorktree(request, { onPrepared })
+        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), createRequest, options, onPrepared)
+        : await createRadiusWorktree(createRequest, { onPrepared })
       if (
         !response.success &&
         response.errorType !== 'cancelled' &&
@@ -207,6 +211,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
 
       const createRequest: BrowserShellCreateWorktreeRequest = {
         ...(request.requestId ? { requestId: request.requestId } : {}),
+        ...(!app.isPackaged && request.debugScenario ? { debugScenario: request.debugScenario } : {}),
         sourceProjectPath: request.sourceProjectPath,
         label,
         ...(request.startingRef !== undefined ? { startingRef: request.startingRef } : {}),
@@ -251,6 +256,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       const window = BrowserWindow.fromWebContents(event.sender)
       return browserShellWorktreeSetupService.run({
         ...request,
+        debugForceFailure: app.isPackaged ? undefined : request.debugForceFailure,
         automationContext: {
           ...request.automationContext,
           ...(request.automationContext?.windowId

@@ -2263,7 +2263,11 @@ export function TabsContextProvider({
     worktreeDialogs,
   } = useWorktreeDialogs({
     openWorkspaceTab: openCreatedWorktreeTab,
-    onWorktreeCreationFailed: (result) => {
+    onWorktreeCreationFailed: (result, _workspace, options) => {
+      if (options?.preserveTab) {
+        updateBrowserTabExtras(result.tabId, { worktreeStatus: 'failed' })
+        return
+      }
       if (result.groupId) closeAcceptedWorktreeGroup(result.groupId)
       else void runtime.closeTab(result.tabId)
     },

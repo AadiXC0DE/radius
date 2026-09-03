@@ -23,6 +23,15 @@ export type BrowserShellWorktreeSetupStatus =
 
 export type BrowserShellWorktreeStartingState = 'head' | 'working-tree'
 
+export type BrowserShellWorktreeCreationDebugScenario =
+  | 'normal'
+  | 'slow-success'
+  | 'fail-before-prepared'
+  | 'fail-after-prepared'
+  | 'preview-failed-state'
+  | 'fail-after-checkout'
+  | 'fail-setup'
+
 export type BrowserShellCreateWorktreeErrorType =
   | 'cancelled'
   | 'invalid-label'
@@ -88,6 +97,8 @@ export interface BrowserShellWorkspaceRecord {
 
 export interface BrowserShellCreateWorktreeRequest {
   requestId?: string
+  /** Development-only fault injection used by the worktree creation lab. */
+  debugScenario?: BrowserShellWorktreeCreationDebugScenario
   sourceProjectPath: string
   label: string
   startingRef?: string | null
@@ -182,6 +193,8 @@ export type BrowserShellListWorktreesResponse = {
 }
 
 export interface BrowserShellWorktreeSetupRequest extends BrowserShellDeleteWorktreeRequest {
+  /** Development-only fault injection used by the worktree creation lab. */
+  debugForceFailure?: boolean
   automationContext?: {
     groupId?: string
     tabId?: string

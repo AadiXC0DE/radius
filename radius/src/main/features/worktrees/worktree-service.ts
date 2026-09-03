@@ -1215,6 +1215,14 @@ export async function createRadiusWorktree(
   const settingsSnapshot = getProjectSettingsSnapshot(sourceProjectRealPath)
   const projectSettings = settingsSnapshot.effective
 
+  if (request.debugScenario === 'fail-before-prepared') {
+    return {
+      success: false,
+      error: 'Debug: forced failure before preparing the worktree.',
+      errorType: 'git-command-failed',
+    }
+  }
+
   let worktreePath = ''
   try {
     worktreePath = allocateWorktreePath(gitRoot, request.requestId)
@@ -1258,6 +1266,22 @@ export async function createRadiusWorktree(
     // The renderer notification is an optimization. A closed renderer must
     // never turn an otherwise valid Git operation into a failed worktree.
     console.warn('[worktrees] failed to report prepared worktree:', error)
+  }
+
+  if (request.debugScenario === 'slow-success') {
+    await new Promise((resolve) => setTimeout(resolve, 8_000))
+  }
+  if (
+    request.debugScenario === 'fail-after-prepared' ||
+    request.debugScenario === 'preview-failed-state'
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    discardPreparedWorkspace()
+    return {
+      success: false,
+      error: 'Debug: forced failure after preparing the worktree.',
+      errorType: 'git-command-failed',
+    }
   }
 
   let startingRef: string
@@ -1349,6 +1373,9 @@ export async function createRadiusWorktree(
   try {
     const sourceDiff = await readSourceDiff(gitRoot, startingState)
     await git(gitRoot, ['worktree', 'add', '--detach', worktreePath, startingRef])
+    if (request.debugScenario === 'fail-after-checkout') {
+      throw new Error('Debug: forced failure after Git created the worktree.')
+    }
     await applySourceDiff(worktreePath, sourceDiff)
     const branch = await readCurrentBranch(worktreePath)
     mkdirSync(workspace.rootPath, { recursive: true })

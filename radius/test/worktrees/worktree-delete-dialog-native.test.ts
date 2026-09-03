@@ -107,6 +107,17 @@ test('confirmed worktree deletion releases the renderer before physical cleanup 
   assert.doesNotMatch(confirmedDeleteHandler, /await deleteRadiusWorktree\(request\)/)
 })
 
+test('worktree creation debug controls are dev-only and can force setup failure', () => {
+  const rendererSource = readSource('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx')
+  const ipcSource = readSource('src/main/features/worktrees/worktree-ipc.ts')
+  const setupSource = readSource('src/main/features/worktrees/worktree-setup-service.ts')
+
+  assert.match(rendererSource, /WORKTREE_CREATION_DEBUG_ENABLED = import\.meta\.env\?\.DEV === true/)
+  assert.match(ipcSource, /debugScenario: app\.isPackaged \? undefined : request\.debugScenario/)
+  assert.match(ipcSource, /debugForceFailure: app\.isPackaged \? undefined : request\.debugForceFailure/)
+  assert.match(setupSource, /request\.debugForceFailure === true[\s\S]*status: 'failed'/)
+})
+
 test('accepted deletion closes matching worktree groups without beforeunload or restore history', () => {
   const ipcSource = readSource('src/main/features/worktrees/worktree-ipc.ts')
   const tabsContextSource = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
