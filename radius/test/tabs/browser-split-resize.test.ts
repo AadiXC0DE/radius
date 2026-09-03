@@ -1,7 +1,75 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { resolveSplitResize } from '../../src/renderer/features/shell/lib/browser-split-resize'
+import {
+  resolveSplitResize,
+  resolveSplitResizeFocusedSide,
+} from '../../src/renderer/features/shell/lib/browser-split-resize'
+
+test('split resize visual center tracks the outlined adjacent pane', () => {
+  const beforeNode = { kind: 'leaf', id: 'before', tabId: 1 } as const
+  const afterNode = { kind: 'leaf', id: 'after', tabId: 2 } as const
+
+  assert.equal(
+    resolveSplitResizeFocusedSide({
+      axis: 'horizontal',
+      beforeNode,
+      afterNode,
+      focusedCellId: 'before',
+    }),
+    'before',
+  )
+  assert.equal(
+    resolveSplitResizeFocusedSide({
+      axis: 'horizontal',
+      beforeNode,
+      afterNode,
+      focusedCellId: 'after',
+    }),
+    'after',
+  )
+  assert.equal(
+    resolveSplitResizeFocusedSide({
+      axis: 'horizontal',
+      beforeNode,
+      afterNode,
+      focusedCellId: null,
+    }),
+    'none',
+  )
+})
+
+test('split resize ignores a focused pane that does not touch the divider', () => {
+  const beforeNode = {
+    kind: 'split',
+    id: 'nested-before',
+    axis: 'horizontal',
+    children: [
+      { kind: 'leaf', id: 'far-before', tabId: 1 },
+      { kind: 'leaf', id: 'adjacent-before', tabId: 2 },
+    ],
+  } as const
+  const afterNode = { kind: 'leaf', id: 'after', tabId: 3 } as const
+
+  assert.equal(
+    resolveSplitResizeFocusedSide({
+      axis: 'horizontal',
+      beforeNode,
+      afterNode,
+      focusedCellId: 'far-before',
+    }),
+    'none',
+  )
+  assert.equal(
+    resolveSplitResizeFocusedSide({
+      axis: 'horizontal',
+      beforeNode,
+      afterNode,
+      focusedCellId: 'adjacent-before',
+    }),
+    'before',
+  )
+})
 
 test('split resize converts pixels through arbitrary flex-weight totals', () => {
   const result = resolveSplitResize({
