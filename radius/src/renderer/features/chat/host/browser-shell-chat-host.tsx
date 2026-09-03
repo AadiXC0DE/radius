@@ -10,7 +10,12 @@ import {
 import {
   type BrowserShellChatCapabilities,
 } from '@shared/chat/capabilities'
-import type { BrowserTabContext, ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserPageAttachmentDescriptor,
+  BrowserTabContext,
+  ChatAttachment,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 import type {
   BrowserShellBrowserViewContext,
   BrowserShellChatConversationTitleUpdatedPayload,
@@ -119,6 +124,8 @@ export interface BrowserShellChatContext {
   visibleBrowserTabs?: BrowserTabContext[]
   browserViewContext?: BrowserShellBrowserViewContext
   openBrowserTabs: BrowserTabContext[]
+  /** User-visible page cards attached to the turn, when the surface supplies them. */
+  attachedPages?: BrowserPageAttachmentDescriptor[]
   browserUrl?: string
   capabilities: BrowserShellChatCapabilities
 }

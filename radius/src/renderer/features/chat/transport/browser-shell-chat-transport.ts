@@ -14,6 +14,7 @@ import { scheduleCoalesced } from '../lib/coalesced-schedule'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { debugHarnessSelection, warnHarnessSelection } from '../debug/harness-selection-debug-log'
 import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-providers'
+import { isPiCodexIntelligenceLevel, isPiCodexSpeed } from '@shared/pi/codex-runtime-settings'
 import {
   resolveBrowserShellRuntimeSelection,
   runtimeSelectionForProviderExecution,
@@ -235,8 +236,8 @@ function effectiveRuntimeForRequest(
       ...(request.provider ? { provider: request.provider } : {}),
       ...(request.model ? { model: request.model } : {}),
       ...(request.credentialSource ? { credentialSource: request.credentialSource } : {}),
-      ...(request.intelligenceLevel ? { intelligenceLevel: request.intelligenceLevel } : {}),
-      ...(request.speed ? { speed: request.speed } : {}),
+      ...(isPiCodexIntelligenceLevel(request.intelligenceLevel) ? { intelligenceLevel: request.intelligenceLevel } : {}),
+      ...(isPiCodexSpeed(request.speed) ? { speed: request.speed } : {}),
       ...(request.agentExecutionMode ? { agentExecutionMode: request.agentExecutionMode } : {}),
     },
   })

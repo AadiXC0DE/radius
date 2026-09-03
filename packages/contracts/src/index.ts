@@ -348,6 +348,9 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   model?: string
   provider?: string
   credentialSource?: string
+  /** Runtime selection overrides for this turn (see SendMessageOptions body). */
+  intelligenceLevel?: string
+  speed?: string
   /**
    * Local transcript turn index for the user message that started this request.
    *

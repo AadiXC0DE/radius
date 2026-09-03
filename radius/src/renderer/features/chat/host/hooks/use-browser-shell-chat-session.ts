@@ -56,10 +56,14 @@ export type BrowserShellUseChatSessionReturn =
       options?: BrowserShellSendMessageWithPreflightOptions,
     ) => Promise<void>
     resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
+    /** Widen the hydrated turn window for this conversation (older turns on demand). */
+    expandHydration: () => void
   }
 
-type OptionsWithBody = { body?: SendMessageOptions['body'] }
-export type BrowserShellPreflightBodyPatch = Partial<NonNullable<SendMessageOptions['body']>>
+// chat-core types `sendMessage` options on ChatMessageLike but the preflight
+// path on ChatMessage; the host merge keeps whichever the caller passed.
+type OptionsWithBody = { body?: SendMessageOptions<ChatMessage>['body'] | SendMessageOptions['body'] }
+export type BrowserShellPreflightBodyPatch = Partial<NonNullable<SendMessageOptions<ChatMessage>['body']>>
 
 function imageAttachmentToSteerImage(attachment: ChatAttachment):
   | { type: 'image'; data: string; mimeType: string }
@@ -90,7 +94,7 @@ export type BrowserShellSendMessageWithPreflightOptions =
 function mergeOptionsWithHostBody<T extends OptionsWithBody>(
   options: T | undefined,
   host: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>,
-): T & { body: NonNullable<SendMessageOptions['body']> } {
+): T & { body: NonNullable<T['body']> } {
   return {
     ...(options as T),
     body: {
@@ -108,7 +112,7 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       surfaceMode: host.surfaceMode ?? options?.body?.surfaceMode,
       agentExecutionMode: options?.body?.agentExecutionMode ?? host.runtime.agentExecutionMode,
     },
-  } as T & { body: NonNullable<SendMessageOptions['body']> }
+  } as T & { body: NonNullable<T['body']> }
 }
 
 function cancelActiveBrowserShellRadiusTurn(scopeId: string, sessionId: string): void {
