@@ -52,7 +52,7 @@ test('chat branch controls prefer a resolved workflow status over a stale surfac
   assert.match(workflowSource, /hasResolvedBranchStatus,[\s\S]*currentBranch,/)
   assert.match(
     chatPageSource,
-    /const composerBranchName = hasResolvedBranchStatus[\s\S]*\? currentBranch[\s\S]*: surfaceGit\?\.status === 'ready'/,
+    /const composerBranchName = hasResolvedBranchStatus[\s\S]*\? currentBranch[\s\S]*: surfaceGit\?\.projectPath === composerProjectPath && surfaceGit\.status === 'ready'/,
   )
   assert.match(
     dropdownSource,
@@ -78,7 +78,7 @@ test('chat branch controls show the requested branch while checkout is pending',
     'utf8',
   )
 
-  assert.match(workflowSource, /const isSwitchingBranch = pendingBranchName !== null/)
+  assert.match(workflowSource, /const isSwitchingBranch = activePendingBranchName !== null/)
   assert.match(
     workflowSource,
     /pendingBranchRef\.current !== null[\s\S]*activeBranchOperationRequestIdRef\.current !== 0/,
@@ -93,9 +93,50 @@ test('chat branch controls show the requested branch while checkout is pending',
   assert.match(chatPageSource, /className="newtab-branch-control-spinner"/)
   assert.match(
     dropdownSource,
-    /const triggerLabel = pendingBranchName[\s\S]*\? `Switching to \$\{pendingBranchName\}…`[\s\S]*: displayBranch \?\? BRANCH_TRIGGER_LABEL_FALLBACK/,
+    /const triggerLabel = activePendingBranchName[\s\S]*\? `Switching to \$\{activePendingBranchName\}…`[\s\S]*: displayBranch \?\? BRANCH_TRIGGER_LABEL_FALLBACK/,
   )
   assert.match(dropdownSource, /className="browser-shell-chat-branch-trigger-spinner"/)
   assert.match(dropdownSource, /'Unable to switch branches\.'/)
   assert.match(stylesSource, /@keyframes project-git-branch-switch-spin/)
+})
+
+test('chat branch state cannot cross project boundaries before effects reset', () => {
+  const workflowSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/project-git/hooks/use-project-git-branch-workflow.ts'),
+    'utf8',
+  )
+  const chatPageSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/internal-pages/chat/main.tsx'),
+    'utf8',
+  )
+  const dropdownSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/chat/components/chat-branch-dropdown.tsx'),
+    'utf8',
+  )
+
+  assert.match(
+    workflowSource,
+    /const scopedBranchState = branchState\?\.projectPath === projectPath[\s\S]*\? branchState\.response[\s\S]*: null/,
+    'cached workflow status must be synchronously scoped to the current project',
+  )
+  assert.match(
+    workflowSource,
+    /requestProjectPathByIdRef\.current\.set\(requestId, projectPath\)/,
+    'each async branch request must retain the project that originated it',
+  )
+  assert.match(
+    workflowSource,
+    /requestProjectPath !== undefined[\s\S]*\? requestProjectPath !== projectPath[\s\S]*: !responseMatchesProjectPath/,
+    'responses from a previous project must be ignored after the active project changes',
+  )
+  assert.match(
+    dropdownSource,
+    /status\?\.success && status\.projectPath === projectPath[\s\S]*\? status[\s\S]*: null/,
+    'host-rendered chat controls must not display cached status from another project',
+  )
+  assert.match(
+    chatPageSource,
+    /surfaceGit\?\.projectPath === composerProjectPath && surfaceGit\.status === 'ready'/,
+    'snapshot fallback status must belong to the currently attached project',
+  )
 })

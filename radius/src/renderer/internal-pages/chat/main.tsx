@@ -1961,7 +1961,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const composerBranchName = hasResolvedBranchStatus
     ? currentBranch
-    : surfaceGit?.status === 'ready'
+    : surfaceGit?.projectPath === composerProjectPath && surfaceGit.status === 'ready'
       ? surfaceGit.currentBranch
       : null
   const branchTriggerLabel = pendingBranchName
