@@ -18,3 +18,8 @@ test('browser_run error messages keep the existing fallbacks for plain values', 
   assert.equal(normalizeBrowserRunErrorMessage({ code: 7 }), 'browser_run cell threw a non-error value: {"code":7}')
   assert.equal(normalizeBrowserRunErrorMessage({}), 'browser_run cell threw a non-error value of type object')
 })
+
+test('browser_run error messages survive thrown objects whose accessors throw', () => {
+  const hostile = runInNewContext('({ get message() { throw new Error("nope") }, get name() { throw new Error("nope") } })')
+  assert.equal(normalizeBrowserRunErrorMessage(hostile), 'browser_run cell threw a non-error value of type object')
+})
