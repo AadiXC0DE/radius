@@ -112,6 +112,16 @@ export function registerTabSearchHandlers(): void {
           },
           onPreview,
         )
+        // The native menu can be opened while an embedded contentview owns
+        // first responder. When keyboard selection closes the menu, AppKit
+        // may restore that now-hidden guest view as the responder; subsequent
+        // mouse movement over browser chrome is then routed inconsistently.
+        // Return focus to the chrome renderer before it applies the tab switch.
+        // TabSearchButton requests `focus: 'preserve'` so the new guest does
+        // not immediately take ownership back.
+        if (intent.action === 'select' && !sender.isDestroyed()) {
+          sender.focus()
+        }
         return intent
       } catch (error) {
         console.error('[browser-shell] tab-search popover bridge error', error)
