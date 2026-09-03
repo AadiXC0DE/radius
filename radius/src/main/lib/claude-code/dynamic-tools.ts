@@ -154,12 +154,18 @@ function mcpContentFromToolResult(result: ToolResult): McpToolContent[] {
   return items
 }
 
+/**
+ * Never attach `structuredContent` here. When an MCP result carries it, Claude
+ * Code shows the model that structured payload instead of the text content, so
+ * a browser_run cell's return value, observation text, and error details all
+ * vanished from the model's view (the "workbench isn't echoing return values"
+ * symptom). The transcript gets the compact tab identity out of band through
+ * `onResult` -> `recordBrowserToolResult` instead.
+ */
 export function claudeMcpCallToolResultFromToolResult(result: ToolResult): McpCallToolResult {
-  const structuredContent = browserPresentationDetails(result.details)
   return {
     isError: result.isError === true,
     content: mcpContentFromToolResult(result),
-    ...(structuredContent ? { structuredContent } : {}),
   }
 }
 

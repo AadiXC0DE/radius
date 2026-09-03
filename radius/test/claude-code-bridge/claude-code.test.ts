@@ -73,23 +73,9 @@ test('Claude browser MCP results preserve compact presentation metadata beside l
 
   assert.equal(result.content[0]?.type, 'text')
   assert.equal(result.content[0]?.text?.length, 100_000)
-  assert.deepEqual(result.structuredContent, {
-    claimed: {
-      tabId: '6',
-      browserTabId: '8',
-      targetId: 'wc:8',
-      url: 'https://www.reddit.com/',
-      favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
-    },
-    observation: {
-      tab: {
-        tabId: '6',
-        browserTabId: '8',
-        url: 'https://www.reddit.com/',
-        favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
-      },
-    },
-  })
+  // structuredContent must stay absent: Claude Code renders it to the model in
+  // place of the text content, hiding cell return values and observations.
+  assert.equal(result.structuredContent, undefined)
 })
 
 test('runtime model id normalizes to the claude-code namespace', () => {
