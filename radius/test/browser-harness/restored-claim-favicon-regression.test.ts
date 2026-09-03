@@ -189,9 +189,10 @@ test('restored X and Reddit claims retain their favicon through the complete tra
     assert.equal(transcriptTarget?.webContentsId, site.rendererWebContentsId)
     assert.equal(transcriptTarget?.favicon, site.favicon)
 
+    // A stale New Tab favicon on the event never wins over the live site
+    // favicon for the same-origin tab the ids still resolve to.
     assert.equal(faviconSourceForBrowserActivityTarget({
       ...transcriptTarget,
-      url: 'radius://newtab/',
       favicon: 'radius://newtab/assets/favicon.svg',
     }, context.openBrowserTabs ?? []), site.favicon)
   }

@@ -7,6 +7,7 @@ import {
   faviconForBrowserActivityTarget,
   faviconSourceForBrowserActivityTarget,
 } from '../../src/renderer/features/chat/components/browser-activity-favicon.ts'
+import { CHAT_PAGE_STREAMING_FAVICON_DATA_URI } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
 const tabs = [
   { tabId: 12, browserTabId: 42, rendererWebContentsId: 112, url: 'https://x.com/home', favicon: 'https://abs.twimg.com/favicons/twitter.3.ico' },
@@ -34,27 +35,67 @@ test('browser activity favicon does not cross-match other identity namespaces wh
   }, tabs), eventXDataUri)
 })
 
-test('browser activity favicon resolves from live tab identity before URL fallbacks', () => {
+test('browser activity favicon resolves from live tab identity on the same origin', () => {
   assert.equal(faviconForBrowserActivityTarget({
     browserTabId: '42',
-    url: 'https://stale.example/path',
+    url: 'https://x.com/i/flow/login',
   }, tabs), 'https://abs.twimg.com/favicons/twitter.3.ico')
+})
+
+test('browser activity favicon never trusts an id match across origins', () => {
+  // Native fork tab ids, main-process WebContents ids, and renderer handle ids
+  // are separate sequential namespaces. Reddit's main WebContents id 7 must not
+  // resolve to the chat tab whose renderer handle id is 7 (real session data).
+  const chatTab = {
+    tabId: 7,
+    browserTabId: 7,
+    rendererWebContentsId: 7,
+    url: 'radius://chat/',
+    favicon: 'data:image/svg+xml;charset=utf-8,chat-streaming-dots',
+  }
+  const xTab = { tabId: 4, browserTabId: 4, rendererWebContentsId: 4, url: 'https://x.com/', favicon: 'x-icon' }
+  const reddit = { id: 7, webContentsId: 7, targetId: 'wc:7', browserTabId: '10', url: 'https://www.reddit.com/' }
+  assert.equal(faviconForBrowserActivityTarget(reddit, [chatTab, xTab]), undefined)
+  assert.equal(faviconForBrowserActivityTarget({ ...reddit, browserTabId: '4' }, [chatTab, xTab]), undefined)
+  assert.equal(faviconSourceForBrowserActivityTarget({
+    ...reddit,
+    favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+  }, [chatTab, xTab]), 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png')
+})
+
+test('browser activity favicon matches argument-only targets by the strip listing ids', () => {
+  // A failed/pending browser_claim_tab row only knows the id the model passed,
+  // which came from the browser_tabs listing (renderer strip namespace).
+  assert.equal(faviconForBrowserActivityTarget({ browserTabId: '20' }, tabs), 'data:image/png;base64,example')
+  assert.equal(faviconForBrowserActivityTarget({ tabId: '12' }, tabs), 'https://abs.twimg.com/favicons/twitter.3.ico')
+  // The CLI hands out `tab_<id>` handles; the strip lists the bare number.
+  assert.equal(faviconForBrowserActivityTarget({ tabId: 'tab_12' }, tabs), 'https://abs.twimg.com/favicons/twitter.3.ico')
+  // Main WebContents ids never take part in that lookup.
+  assert.equal(faviconForBrowserActivityTarget({ webContentsId: 112 }, tabs), undefined)
 })
 
 test('browser activity favicon replaces a stale New Tab event favicon with the live site favicon', () => {
   assert.equal(faviconSourceForBrowserActivityTarget({
     browserTabId: '42',
-    url: 'radius://newtab/',
+    url: 'https://x.com/home',
     favicon: 'radius://assets/favicon.png',
   }, tabs), 'https://abs.twimg.com/favicons/twitter.3.ico')
 })
 
-test('browser activity favicon never renders a Radius New Tab icon for an external site', () => {
+test('browser activity favicon never renders Radius chrome artwork for an external site', () => {
   assert.equal(faviconSourceForBrowserActivityTarget({
     browserTabId: '99',
     url: 'https://www.reddit.com/r/programming/',
     favicon: 'radius://newtab/assets/favicon.svg',
   }, []), 'https://www.reddit.com/r/programming/')
+  // A same-origin strip entry that still shows internal artwork (tab strip
+  // lagging a navigation) is skipped in favor of the event favicon.
+  assert.equal(faviconSourceForBrowserActivityTarget({
+    browserTabId: '99',
+    url: 'https://www.reddit.com/',
+    favicon: 'https://www.redditstatic.com/favicon.png',
+  }, [{ tabId: 1, browserTabId: 99, url: 'https://www.reddit.com/', favicon: CHAT_PAGE_STREAMING_FAVICON_DATA_URI }]),
+  'https://www.redditstatic.com/favicon.png')
 })
 
 test('browser activity favicon does not confuse native browser ids with renderer tab ids', () => {

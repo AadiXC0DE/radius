@@ -4,6 +4,8 @@ import {
   getFaviconCacheSnapshot,
   getPreferredFaviconPixelSize,
   getRenderableFaviconSrc,
+  hasFaviconResolverBridge,
+  isDirectlyLoadableFavicon,
   subscribeFaviconCache,
 } from '@renderer/shared/lib/favicon-cache'
 
@@ -18,7 +20,11 @@ export function useRenderableFavicon(rawFavicon: string | undefined | null): {
     getFaviconCacheSnapshot,
   )
 
+  // Internal pages (the full-screen chat) have no host resolver bridge, so an
+  // http(s) favicon can only render by loading the URL directly; the <img>
+  // onError path still degrades it to the fallback icon.
   const renderableSrc = getRenderableFaviconSrc(rawFavicon)
+    ?? (isDirectlyLoadableFavicon(rawFavicon) && !hasFaviconResolverBridge() ? rawFavicon ?? undefined : undefined)
   const preferredPixelSize = getPreferredFaviconPixelSize()
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const [failedRawFavicon, setFailedRawFavicon] = useState<string | null>(null)

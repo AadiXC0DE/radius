@@ -170,10 +170,16 @@ function contextTabMatchesWebContents(
   if (nativeBrowserTabId !== null && contextBrowserTabId !== null) {
     return nativeBrowserTabId === contextBrowserTabId
   }
+  // Renderer contentview handle ids and main-process WebContents ids are
+  // separate sequential namespaces (the same tab was renderer 8 / main 7 in a
+  // real session), so a bare numeric match here is a coincidence unless the
+  // context tab is on the same origin as the page.
   const rendererWebContentsId = parseWebContentsId(tab.rendererWebContentsId)
-  if (rendererWebContentsId !== null) return rendererWebContentsId === wc.id
+  if (rendererWebContentsId !== null) {
+    return rendererWebContentsId === wc.id && tabOriginMatches(tab.url, url)
+  }
   const legacyRendererId = parseWebContentsId(tab.tabId)
-  if (legacyRendererId !== null) return legacyRendererId === wc.id
+  if (legacyRendererId !== null) return legacyRendererId === wc.id && tabOriginMatches(tab.url, url)
   return tabUrlMatches(tab.url, url)
 }
 

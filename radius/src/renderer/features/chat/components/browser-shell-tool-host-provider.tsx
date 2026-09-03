@@ -62,6 +62,27 @@ function BrowserActivityFavicon({
   const { faviconSrc, faviconFailed, handleFaviconError } = useRenderableFavicon(
     rawFavicon,
   )
+  // Opt-in diagnostics: set `globalThis.__radiusBrowserActivityFaviconDebug = true`
+  // in the chat page console (or the host) to trace how each row's favicon
+  // resolved. Internal pages are production Vite builds, so this cannot key
+  // off import.meta.env.DEV.
+  React.useEffect(() => {
+    if (!(globalThis as { __radiusBrowserActivityFaviconDebug?: boolean }).__radiusBrowserActivityFaviconDebug) return
+    console.info('[browser-activity-favicon]', JSON.stringify({
+      target,
+      tabs: tabs.map((tab) => ({
+        tabId: tab.tabId,
+        browserTabId: tab.browserTabId,
+        rendererWebContentsId: tab.rendererWebContentsId,
+        url: tab.url,
+        favicon: tab.favicon?.slice(0, 48),
+      })),
+      rawFavicon: rawFavicon?.slice(0, 96),
+      faviconSrc: faviconSrc?.slice(0, 32),
+      faviconFailed,
+      hasBridge: typeof window.browserShell?.resolveTabSwitcherFavicon === 'function',
+    }))
+  }, [faviconFailed, faviconSrc, rawFavicon, tabs, target])
   if (!faviconSrc) {
     if (!rawFavicon || faviconFailed) {
       return (
