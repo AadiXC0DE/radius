@@ -83,3 +83,16 @@ test('the Electron fork opens Chromium\'s native chooser for ContentView device 
   assert.match(promptKinds, /'chooser-client-certificate'/)
   assert.doesNotMatch(promptKinds, /'chooser-(usb|hid|serial|bluetooth)'/)
 })
+
+test('Radius answers select-webauthn-account on every profile session', () => {
+  const module = readSource('src/main/features/profiles/session/webauthn-accounts.ts')
+  const main = readSource('src/main/index.ts')
+  const privateBrowsing = readSource('src/main/features/private-browsing/private-browsing.ts')
+  const createOrImport = readSource('src/main/features/profiles/import/create-or-import-profile.ts')
+
+  assert.match(module, /ses\.on\(\s*'select-webauthn-account'/)
+  assert.match(module, /callback\(first\?\.credentialId\)/)
+  assert.match(main, /registerWebAuthnAccountSelectionForAllProfiles\(profileRegistry\)/)
+  assert.match(privateBrowsing, /registerWebAuthnAccountSelectionForSession\(privateSession\)/)
+  assert.match(createOrImport, /registerWebAuthnAccountSelectionForSession\(browserSession\)/)
+})

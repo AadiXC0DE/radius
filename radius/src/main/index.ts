@@ -959,6 +959,7 @@ import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
+import { registerWebAuthnAccountSelectionForAllProfiles } from '@main/features/profiles/session/webauthn-accounts'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
@@ -6044,6 +6045,7 @@ app.whenReady().then(async () => {
   await registerDownloadsForAllProfiles(profileRegistry)
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
+  await registerWebAuthnAccountSelectionForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
   await registerFilePreviewProtocolForProfiles(profileRegistry.listProfiles())
   startupDebug('main:file-preview-protocol-registered')
