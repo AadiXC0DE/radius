@@ -23,10 +23,6 @@ export function extractBackgroundWaitPayload(payload) {
         : [];
     return { tasks };
 }
-export const BackgroundWaitTool = ({ item, payload, tasks, }) => {
-    const result = payload && typeof payload === 'object'
-        ? payload.result
-        : undefined;
-    const hasError = Boolean(result && typeof result === 'object' && 'error' in result);
-    return (<BackgroundWaitToolPresentation label={item.label || 'Waiting on background work'} tasks={tasks} hasError={hasError}/>);
+export const BackgroundWaitTool = ({ item, tasks, }) => {
+    return (<BackgroundWaitToolPresentation label={item.label || 'Waiting on background work'} tasks={tasks}/>);
 };
