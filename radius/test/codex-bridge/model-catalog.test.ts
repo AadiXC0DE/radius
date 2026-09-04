@@ -13,7 +13,7 @@ import {
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 
-test('Codex model discovery paginates and returns the actual API-key lane models', async () => {
+test('Codex model discovery paginates and places curated Astra first', async () => {
   const root = await mkdtemp(join(tmpdir(), 'radius-codex-model-catalog-'))
   const home = join(root, 'api-key')
   const cursors: Array<string | null> = []
@@ -110,26 +110,30 @@ test('Codex model discovery paginates and returns the actual API-key lane models
     assert.equal(catalog.nativeConfigDefaultModel, 'codex-bridge/gpt-5.6-sol')
     assert.equal(catalog.providerDefaultModel, 'codex-bridge/gpt-5.6-terra')
     assert.deepEqual(catalog.models.map((model) => model.id), [
+      'codex-bridge/gpt-6-astra',
       'codex-bridge/gpt-5.6-terra',
       'codex-bridge/hidden',
       'codex-bridge/gpt-5.6-sol',
       'codex-bridge/gpt-5.6-luna',
       'codex-bridge/gpt-5.5',
     ])
-    assert.equal(catalog.models[0]?.label, 'GPT-5.6 Terra (Azure)')
-    assert.deepEqual(catalog.models[0]?.supportedThinkingLevels, ['off', 'high'])
-    assert.equal(catalog.models[0]?.rank, undefined)
-    assert.equal(catalog.models[1]?.hidden, true)
-    assert.equal(catalog.models[2]?.supportsPrioritySpeed, true)
-    assert.equal(catalog.models[2]?.label, 'GPT-5.6 Sol (Azure)')
-    assert.deepEqual(catalog.models[2]?.supportedThinkingLevels, ['high', 'ultra'])
-    assert.equal(catalog.models[2]?.rank, 'Default')
-    assert.equal(catalog.models[3]?.label, 'GPT-5.6 Luna (Azure)')
+    assert.equal(catalog.models[0]?.label, 'GPT-6 Astra')
+    assert.deepEqual(catalog.models[0]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max'])
+    assert.equal(catalog.models[0]?.supportsPrioritySpeed, false)
+    assert.equal(catalog.models[1]?.label, 'GPT-5.6 Terra (Azure)')
+    assert.deepEqual(catalog.models[1]?.supportedThinkingLevels, ['off', 'high'])
+    assert.equal(catalog.models[1]?.rank, undefined)
+    assert.equal(catalog.models[2]?.hidden, true)
+    assert.equal(catalog.models[3]?.supportsPrioritySpeed, true)
+    assert.equal(catalog.models[3]?.label, 'GPT-5.6 Sol (Azure)')
+    assert.deepEqual(catalog.models[3]?.supportedThinkingLevels, ['high', 'ultra'])
+    assert.equal(catalog.models[3]?.rank, 'Default')
+    assert.equal(catalog.models[4]?.label, 'GPT-5.6 Luna (Azure)')
     assert.deepEqual(
       catalog.models
         .filter((model) => model.hidden !== true)
         .map((model) => model.canonicalModelId),
-      ['gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.6-luna', 'gpt-5.5'],
+      ['gpt-6-astra', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.6-luna', 'gpt-5.5'],
     )
     assert.doesNotMatch(JSON.stringify(catalog), /encrypted-secret/)
   } finally {
@@ -137,12 +141,12 @@ test('Codex model discovery paginates and returns the actual API-key lane models
   }
 })
 
-test('Codex CLI catalog comes from the active app-server configuration', async () => {
+test('Codex CLI catalog preserves configured Astra when app-server discovery omits it', async () => {
   const home = await mkdtemp(join(tmpdir(), 'radius-codex-cli-model-catalog-'))
   let clientCreated = false
   let closed = false
   try {
-    await writeFile(join(home, 'config.toml'), 'model = "gpt-5.5"\n')
+    await writeFile(join(home, 'config.toml'), 'model = "gpt-6-astra"\n')
     const catalog = await fetchCodexBridgeModelCatalog({
       setupLaneId: 'codex-cli',
     }, {
@@ -177,8 +181,10 @@ test('Codex CLI catalog comes from the active app-server configuration', async (
     assert.equal(clientCreated, true)
     assert.equal(closed, true)
     assert.equal(catalog.credentialSource, CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE)
-    assert.equal(catalog.defaultModel, 'codex-bridge/gpt-5.5')
+    assert.equal(catalog.defaultModel, 'codex-bridge/gpt-6-astra')
+    assert.equal(catalog.nativeConfigDefaultModel, 'codex-bridge/gpt-6-astra')
     assert.deepEqual(catalog.models.map((model) => model.label), [
+      'GPT-6 Astra',
       'GPT-5.6 Luna (Azure)',
       'GPT-5.5',
       'GPT-5.4',
@@ -186,8 +192,8 @@ test('Codex CLI catalog comes from the active app-server configuration', async (
       'GPT-5.3 Codex',
       'GPT-5.2',
     ])
-    assert.equal(catalog.models[0]?.rank, undefined)
-    assert.equal(catalog.models[1]?.rank, 'Default')
+    assert.equal(catalog.models[0]?.rank, 'Default')
+    assert.equal(catalog.models[1]?.rank, undefined)
     assert.equal(catalog.models.some((model) => model.nativeConfigurationDefaults), false)
   } finally {
     await rm(home, { recursive: true, force: true })
@@ -217,6 +223,7 @@ test('Codex API-key discovery failures leave the source-specific static catalog 
   })
   assert.equal(fallback.defaultModel, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
   assert.deepEqual(fallback.models.map((model) => model.id), [
+    'codex-bridge/gpt-6-astra',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
     'codex-bridge/gpt-5.6-luna',
@@ -229,8 +236,8 @@ test('Codex API-key discovery failures leave the source-specific static catalog 
   assert.equal(fallback.models.some((model) => model.nativeConfigurationDefaults), false)
   assert.deepEqual(
     fallback.models
-      .filter((model) => ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'].includes(model.canonicalModelId ?? ''))
+      .filter((model) => ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra'].includes(model.canonicalModelId ?? ''))
       .map((model) => model.canonicalModelId),
-    ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+    ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra'],
   )
 })

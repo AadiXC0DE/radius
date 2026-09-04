@@ -8,8 +8,8 @@
     "dark": "#91A9C4"
   },
   "favicon": {
-    "light": "/favicon-dark.svg",
-    "dark": "/favicon-light.svg"
+    "light": "/favicon-light.svg",
+    "dark": "/favicon-dark.svg"
   },
   "fonts": {
     "heading": {

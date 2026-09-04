@@ -15,7 +15,7 @@ advancedSetupDocsUrl = "https://developers.openai.com/codex/config-reference"
 advancedSetupFile = "config.toml"
 advancedSetupActionId = "codex.openActiveConfig"
 advancedSetupActionLabel = "Open config.toml"
-models = ["GPT-5.5", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.4", "GPT-5.6 Luna", "GPT-5.4 Mini", "GPT-5.3 Codex", "GPT-5.2"]
+models = ["GPT-6 Astra", "GPT-5.5", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.4", "GPT-5.6 Luna", "GPT-5.4 Mini", "GPT-5.3 Codex", "GPT-5.2"]
 settings = ["Existing Codex CLI setup", "Radius-managed API key", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Radius approvals", "Shell commands with Radius approvals", "Runtime workspace roots", "Native Codex input items"]
 

@@ -84,7 +84,7 @@ test('each harness promotes three developer-configured models before More Models
   )
   assert.deepEqual(
     primaryNewtabModelOptions(CODEX_BRIDGE_PROVIDER_ID).map((model) => model.label),
-    ['GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna'],
+    ['GPT-6 Astra', 'GPT-5.6 Sol', 'GPT-5.6 Terra'],
   )
 })
 
