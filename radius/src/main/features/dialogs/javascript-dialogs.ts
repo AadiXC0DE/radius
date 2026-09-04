@@ -11,6 +11,7 @@ import {
   type WorktreeDeleteDialogPayload,
 } from '@main/features/worktrees/native-worktree-delete-dialog-bridge'
 import {
+  JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL,
   JAVASCRIPT_DIALOG_SHOW_CHANNEL,
   JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
   type BrowserShellJavaScriptDialogBoundsUpdate,
@@ -106,6 +107,7 @@ function nativeJavaScriptDialogPayload(
     dialogStyle: 'settings-modal',
     presentationScope: request.presentationScope,
     pageViewportBounds: request.pageViewportBounds,
+    keyboardActive: request.keyboardActive === true,
   }
 }
 
@@ -130,17 +132,31 @@ async function showNativeJavaScriptDialog(
 
   const rendererDialogId = request.dialogId?.trim() ||
     `javascript-dialog-${request.kind}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const ownerWebContentsId = parent.webContents.id
   const promptId = scopedJavaScriptDialogId(
-    parent.webContents.id,
+    ownerWebContentsId,
     rendererDialogId,
   )
-  activeJavaScriptDialogOwners.set(promptId, parent.webContents.id)
+  activeJavaScriptDialogOwners.set(promptId, ownerWebContentsId)
+  const requestFocusOwner = () => {
+    if (activeJavaScriptDialogOwners.get(promptId) !== ownerWebContentsId) {
+      return
+    }
+    const ownerTabId = request.ownerTabId
+    if (typeof ownerTabId !== 'number' || !Number.isInteger(ownerTabId)) return
+    if (parent.isDestroyed() || parent.webContents.isDestroyed()) return
+    parent.webContents.send(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, {
+      dialogId: rendererDialogId,
+      ownerTabId,
+    })
+  }
   try {
     if (request.kind === 'prompt') {
       const result = await bridge.showWorktreeCreateDialogWithShowFailure(
         promptId,
         parent.getNativeWindowHandle(),
         nativeJavaScriptPromptPayload(request),
+        requestFocusOwner,
       )
       if (result.decision === 'show-failed') return null
       if (result.decision !== 'accept') return { action: 'cancel' }
@@ -151,6 +167,7 @@ async function showNativeJavaScriptDialog(
       promptId,
       parent.getNativeWindowHandle(),
       nativeJavaScriptDialogPayload(request),
+      requestFocusOwner,
     )
     if (decision === 'show-failed') return null
     if (request.kind === 'alert') return { action: 'accept' }
@@ -222,6 +239,10 @@ export function registerJavaScriptDialogHandlers(): void {
         bridge.setWorktreeDialogBounds(dialogId, request.pageViewportBounds)
       }
       bridge.setWorktreeDialogVisible(dialogId, request.visible)
+      bridge.setWorktreeDialogKeyboardActive(
+        dialogId,
+        request.visible && request.keyboardActive === true,
+      )
     },
   )
   ipcMain.handle(

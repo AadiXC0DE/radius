@@ -162,9 +162,11 @@ import {
   type BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import {
+  JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL,
   JAVASCRIPT_DIALOG_SHOW_CHANNEL,
   JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
   type BrowserShellJavaScriptDialogBoundsUpdate,
+  type BrowserShellJavaScriptDialogFocusOwnerRequest,
   type BrowserShellJavaScriptDialogRequest,
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -1992,6 +1994,20 @@ export const browserShell = {
     request: BrowserShellJavaScriptDialogBoundsUpdate,
   ) => {
     ipcRenderer.send(JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL, request)
+  },
+  onJavaScriptDialogFocusOwner: (
+    callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+  ) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      request: BrowserShellJavaScriptDialogFocusOwnerRequest,
+    ) => {
+      callback(request)
+    }
+    ipcRenderer.on(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    }
   },
   showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
     tracePermissionSitePreload('showChooserDialog invoke', summarizeChooserRequest(request))

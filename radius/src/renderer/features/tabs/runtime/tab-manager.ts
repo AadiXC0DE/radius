@@ -99,23 +99,34 @@ function isPageViewportVisible(webContentsId: number): boolean {
     window.getComputedStyle(contentView).visibility !== 'hidden'
 }
 
+function isNativeActiveTab(webContentsId: number): boolean {
+  return window.webContents.tabStripStore.getSnapshot().activeTabId === webContentsId
+}
+
 function trackPageViewportForJavaScriptDialog(
-  webContentsId: number,
+  webContents: WebContentsHandle,
   dialogId: string,
 ): () => void {
   let animationFrameId = 0
   let previousState = ''
   const publishBounds = () => {
+    const webContentsId = webContents.id
     const pageViewportBounds = pageViewportBoundsForWebContents(webContentsId)
     const visible = Boolean(pageViewportBounds) &&
       isPageViewportVisible(webContentsId)
-    const serializedState = JSON.stringify({ pageViewportBounds, visible })
+    const keyboardActive = visible && isNativeActiveTab(webContentsId)
+    const serializedState = JSON.stringify({
+      pageViewportBounds,
+      visible,
+      keyboardActive,
+    })
     if (serializedState !== previousState) {
       previousState = serializedState
       window.browserShell?.updateJavaScriptDialogBounds?.({
         dialogId,
         ...(pageViewportBounds ? { pageViewportBounds } : {}),
         visible,
+        keyboardActive,
       })
     }
     animationFrameId = window.requestAnimationFrame(publishBounds)
@@ -2848,10 +2859,15 @@ export class TabManager {
           })
         return
       }
+      const pageViewportBounds = pageViewportBoundsForWebContents(wc.id)
+      const pageViewportVisible = Boolean(pageViewportBounds) &&
+        isPageViewportVisible(wc.id)
       if (respondToBrowserSurfacePrompt(prompt, {
-        pageViewportBounds: pageViewportBoundsForWebContents(wc.id),
+        ownerTabId: wc.id,
+        pageViewportBounds,
+        keyboardActive: pageViewportVisible && isNativeActiveTab(wc.id),
         trackJavaScriptDialogViewport: (dialogId) =>
-          trackPageViewportForJavaScriptDialog(wc.id, dialogId),
+          trackPageViewportForJavaScriptDialog(wc, dialogId),
       })) {
         return
       }

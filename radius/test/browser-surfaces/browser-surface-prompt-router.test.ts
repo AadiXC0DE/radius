@@ -66,7 +66,9 @@ test('beforeunload stay response cancels the native close request', async () => 
   })
 
   assert.equal(respondToBrowserSurfacePrompt(prompt, {
+    ownerTabId: 42,
     pageViewportBounds: { x: 226, y: 44, width: 1048, height: 790 },
+    keyboardActive: true,
     trackJavaScriptDialogViewport: (dialogId) => {
       trackedDialogIds.push(dialogId)
       return () => {
@@ -80,12 +82,14 @@ test('beforeunload stay response cancels the native close request', async () => 
     dialogId: 'javascript-dialog-beforeunload-native-prompt-42-1',
     kind: 'beforeunload',
     origin: 'https://example.test',
+    ownerTabId: 42,
     presentationScope: 'page',
     browserSurface: { type: 'tab', ownerTabId: 42 },
     message: 'Leave this site?',
     defaultValue: '',
     isReload: false,
     pageViewportBounds: { x: 226, y: 44, width: 1048, height: 790 },
+    keyboardActive: true,
   }])
   assert.deepEqual(trackedDialogIds, ['javascript-dialog-beforeunload-native-prompt-42-1'])
   assert.equal(viewportTrackerStopped, true)

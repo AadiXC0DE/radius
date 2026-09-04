@@ -33,6 +33,7 @@ export type WorktreeDeleteDialogPayload = {
   dialogStyle?: 'bookmark-address' | 'settings-modal'
   presentationScope?: NativeDialogPresentationScope
   pageViewportBounds?: NativeDialogViewportBounds
+  keyboardActive?: boolean
 }
 
 export type WorktreeCreateDialogPayload = WorktreeDeleteDialogPayload & {
@@ -68,6 +69,7 @@ type NativeWorktreeDeleteDialogModule = {
     sourceWindowHandle: Buffer,
     payloadJson: string,
     onResolve: (decision: string) => void,
+    onFocusRequested?: () => void,
   ) => boolean
   hideWorktreeDeleteDialog: (promptId: string) => boolean
   showWorktreeCreateDialog: (
@@ -75,8 +77,10 @@ type NativeWorktreeDeleteDialogModule = {
     sourceWindowHandle: Buffer,
     payloadJson: string,
     onResolve: (resultJson: string) => void,
+    onFocusRequested?: () => void,
   ) => boolean
   setWorktreeDialogVisible?: (promptId: string, visible: boolean) => boolean
+  setWorktreeDialogKeyboardActive?: (promptId: string, active: boolean) => boolean
   setWorktreeDialogBounds?: (promptId: string, payloadJson: string) => boolean
   hideWorktreeCreateDialog: (promptId: string) => boolean
   showExtensionInstallDialog?: (
@@ -84,6 +88,7 @@ type NativeWorktreeDeleteDialogModule = {
     sourceWindowHandle: Buffer,
     payloadJson: string,
     onResolve: (decision: string) => void,
+    onFocusRequested?: () => void,
   ) => boolean
   hideExtensionInstallDialog?: (promptId: string) => boolean
 }
@@ -95,14 +100,17 @@ export type NativeWorktreeDeleteDialogBridge = {
     promptId: string,
     sourceWindowHandle: Buffer,
     payload: WorktreeDeleteDialogPayload,
+    onFocusRequested?: () => void,
   ) => Promise<WorktreeDeleteDialogDecision>
   showWorktreeDeleteDialogWithShowFailure: (
     promptId: string,
     sourceWindowHandle: Buffer,
     payload: WorktreeDeleteDialogPayload,
+    onFocusRequested?: () => void,
   ) => Promise<WorktreeDeleteDialogShowResult>
   hideWorktreeDeleteDialog: (promptId: string) => boolean
   setWorktreeDialogVisible: (promptId: string, visible: boolean) => boolean
+  setWorktreeDialogKeyboardActive: (promptId: string, active: boolean) => boolean
   setWorktreeDialogBounds: (
     promptId: string,
     bounds: NativeDialogViewportBounds,
@@ -111,11 +119,13 @@ export type NativeWorktreeDeleteDialogBridge = {
     promptId: string,
     sourceWindowHandle: Buffer,
     payload: WorktreeCreateDialogPayload,
+    onFocusRequested?: () => void,
   ) => Promise<WorktreeCreateDialogResult>
   showWorktreeCreateDialogWithShowFailure: (
     promptId: string,
     sourceWindowHandle: Buffer,
     payload: WorktreeCreateDialogPayload,
+    onFocusRequested?: () => void,
   ) => Promise<WorktreeCreateDialogShowResult>
   hideWorktreeCreateDialog: (promptId: string) => boolean
   showExtensionInstallDialog: (
@@ -166,7 +176,12 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
     isAvailable: () => Boolean(module),
     isExtensionInstallAvailable: () =>
       Boolean(module?.showExtensionInstallDialog),
-    showWorktreeDeleteDialog: async (promptId, sourceWindowHandle, payload) => {
+    showWorktreeDeleteDialog: async (
+      promptId,
+      sourceWindowHandle,
+      payload,
+      onFocusRequested,
+    ) => {
       if (!module) return 'dismiss'
 
       return await new Promise<WorktreeDeleteDialogDecision>((resolve) => {
@@ -184,6 +199,7 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
           (decision: string) => {
             settle(normalizeDecision(decision))
           },
+          onFocusRequested,
         )
         if (!ok) settle('dismiss')
       })
@@ -192,6 +208,7 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
       promptId,
       sourceWindowHandle,
       payload,
+      onFocusRequested,
     ) => {
       if (!module) return 'show-failed'
 
@@ -210,6 +227,7 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
           (decision: string) => {
             settle(normalizeDecision(decision))
           },
+          onFocusRequested,
         )
         if (!ok) settle('show-failed')
       })
@@ -218,6 +236,8 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
       Boolean(module?.hideWorktreeDeleteDialog(promptId)),
     setWorktreeDialogVisible: (promptId, visible) =>
       Boolean(module?.setWorktreeDialogVisible?.(promptId, visible)),
+    setWorktreeDialogKeyboardActive: (promptId, active) =>
+      Boolean(module?.setWorktreeDialogKeyboardActive?.(promptId, active)),
     setWorktreeDialogBounds: (promptId, bounds) =>
       Boolean(module?.setWorktreeDialogBounds?.(
         promptId,
@@ -226,7 +246,12 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
           pageViewportBounds: bounds,
         }),
       )),
-    showWorktreeCreateDialog: async (promptId, sourceWindowHandle, payload) => {
+    showWorktreeCreateDialog: async (
+      promptId,
+      sourceWindowHandle,
+      payload,
+      onFocusRequested,
+    ) => {
       if (!module) return { decision: 'dismiss' }
 
       return await new Promise<WorktreeCreateDialogResult>((resolve) => {
@@ -244,6 +269,7 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
           (resultJson: string) => {
             settle(normalizeCreateResult(resultJson))
           },
+          onFocusRequested,
         )
         if (!ok) settle({ decision: 'dismiss' })
       })
@@ -252,6 +278,7 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
       promptId,
       sourceWindowHandle,
       payload,
+      onFocusRequested,
     ) => {
       if (!module) return { decision: 'show-failed' }
 
@@ -270,6 +297,7 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
           (resultJson: string) => {
             settle(normalizeCreateResult(resultJson))
           },
+          onFocusRequested,
         )
         if (!ok) settle({ decision: 'show-failed' })
       })

@@ -108,6 +108,7 @@ import type {
 } from '@shared/auth/contracts'
 import type {
   BrowserShellJavaScriptDialogBoundsUpdate,
+  BrowserShellJavaScriptDialogFocusOwnerRequest,
   BrowserShellJavaScriptDialogRequest,
   BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -2162,6 +2163,9 @@ declare global {
       updateJavaScriptDialogBounds: (
         request: BrowserShellJavaScriptDialogBoundsUpdate,
       ) => void
+      onJavaScriptDialogFocusOwner: (
+        callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+      ) => () => void
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>

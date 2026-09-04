@@ -1632,6 +1632,22 @@ export function TabsContextProvider({
       })
     })
   }, [runtimeTabs, switchRuntimeTab])
+  React.useEffect(() => {
+    return window.browserShell.onJavaScriptDialogFocusOwner((request) => {
+      const ownerTabId = request.ownerTabId
+      if (!runtimeTabs.some((tab) => tab.tabId === ownerTabId)) return
+      const ownerLeaf = runtime.tabSlots
+        .flatMap((slot) => slot.leaves)
+        .find((leaf) => leaf.tabId === ownerTabId)
+      if (!ownerLeaf) return
+      void switchRuntimeTab(ownerTabId, {
+        focusedCellId: ownerLeaf.id,
+        focus: 'preserve',
+      }).catch((error) => {
+        console.warn('[browser-shell] failed to focus JavaScript dialog owner tab', error)
+      })
+    })
+  }, [runtime.tabSlots, runtimeTabs, switchRuntimeTab])
   const [popoverPreviewTabId, setPopoverPreviewTabId] = useState<number | null>(null)
   const [tabSwitcherHighlightedTabId, setTabSwitcherHighlightedTabId] = useState<number | null>(null)
 

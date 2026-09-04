@@ -40,7 +40,9 @@ export type BrowserSurfacePromptRequest = Event & {
 type PromptPayload = Record<string, unknown>
 
 export type BrowserSurfacePromptContext = {
+  ownerTabId?: number
   pageViewportBounds?: BrowserShellPageViewportBounds
+  keyboardActive?: boolean
   trackJavaScriptDialogViewport?: (dialogId: string) => () => void
 }
 
@@ -178,6 +180,9 @@ function handleJavaScriptPrompt(
     dialogId,
     kind,
     origin: prompt.origin || '',
+    ...(typeof context.ownerTabId === 'number'
+      ? { ownerTabId: context.ownerTabId }
+      : {}),
     presentationScope: 'page',
     browserSurface: browserSurfaceFromPayload(payload) as BrowserShellJavaScriptDialogRequest['browserSurface'],
     message: stringFromPayload(payload, 'message'),
@@ -186,6 +191,7 @@ function handleJavaScriptPrompt(
     ...(context.pageViewportBounds
       ? { pageViewportBounds: context.pageViewportBounds }
       : {}),
+    keyboardActive: context.keyboardActive === true,
   }
 
   tracePrompt('JavaScript prompt handled', prompt, payload, { surfaceKind: kind })

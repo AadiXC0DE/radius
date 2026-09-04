@@ -1081,8 +1081,10 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, assign) BOOL bookmarkAddressStyle;
 @property(nonatomic, assign) BOOL settingsModalStyle;
 @property(nonatomic, assign) BOOL pageScoped;
+@property(nonatomic, assign) BOOL keyboardActive;
 @property(nonatomic, assign) NSEdgeInsets pageViewportInsets;
 @property(nonatomic, assign) napi_threadsafe_function tsfn;
+@property(nonatomic, assign) napi_threadsafe_function activationTsfn;
 @property(nonatomic, copy) NSString* validationMessage;
 @property(nonatomic, strong) id keyMonitor;
 @property(nonatomic, strong) id parentCloseObserver;
@@ -1099,6 +1101,9 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)cancelClicked:(id)sender;
 - (void)closeClicked:(id)sender;
 - (void)advanceFocusBackward:(BOOL)backward;
+- (BOOL)ownsFirstResponder;
+- (void)focusInitialControl;
+- (void)requestActivation;
 - (NSRect)overlayRect;
 - (void)parentFrameChanged;
 @end
@@ -1133,6 +1138,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 }
 
 - (void)mouseDown:(NSEvent*)event {
+  [self.session requestActivation];
   NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   if (self.cardView && NSPointInRect(point, self.cardView.frame)) {
     return;
@@ -1161,6 +1167,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 }
 
 - (void)mouseDown:(NSEvent*)event {
+  [self.session requestActivation];
   NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   NSView* hitView = [self hitTest:point];
   BOOL clickedInput =
@@ -1234,6 +1241,11 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)closeWithoutCallback {
   [self removeObservers];
+  if (self.activationTsfn) {
+    napi_threadsafe_function activationTsfn = self.activationTsfn;
+    self.activationTsfn = nullptr;
+    napi_release_threadsafe_function(activationTsfn, napi_tsfn_release);
+  }
   [self.overlayView removeFromSuperview];
   self.overlayView = nil;
   self.parentWindow = nil;
@@ -1278,6 +1290,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 }
 
 - (void)primaryClicked:(id)sender {
+  if (sender) [self requestActivation];
   if (self.requiresInput) {
     NSString* rawValue = self.inputField.stringValue ?: @"";
     NSString* value = self.allowsEmptyInput ? rawValue : TrimmedString(rawValue);
@@ -1295,11 +1308,12 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 }
 
 - (void)secondaryClicked:(id)sender {
+  if (sender) [self requestActivation];
   [self resolveWithDecision:@"secondary" value:nil];
 }
 
 - (void)technicalDetailsClicked:(id)sender {
-  (void)sender;
+  if (sender) [self requestActivation];
   if (!self.dialogCard || !self.technicalDetailsButton ||
       !self.technicalDetailsScrollView) {
     return;
@@ -1326,10 +1340,12 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 }
 
 - (void)cancelClicked:(id)sender {
+  if (sender) [self requestActivation];
   [self resolveWithDecision:self.hasCancel ? @"cancel" : @"dismiss"];
 }
 
 - (void)closeClicked:(id)sender {
+  if (sender) [self requestActivation];
   [self resolveWithDecision:self.hasCancel ? @"cancel" : @"dismiss"];
 }
 
@@ -1369,6 +1385,42 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
     nextIndex = (currentIndex + 1) % (NSInteger)eligibleControls.count;
   }
   [self.parentWindow makeFirstResponder:eligibleControls[(NSUInteger)nextIndex]];
+}
+
+- (BOOL)ownsFirstResponder {
+  if (!self.parentWindow || !self.overlayView) return NO;
+  NSResponder* responder = self.parentWindow.firstResponder;
+  if (!responder) return NO;
+  if (self.inputField && responder == self.inputField.currentEditor) return YES;
+  if (![responder isKindOfClass:[NSView class]]) return NO;
+  for (NSView* view = (NSView*)responder; view; view = view.superview) {
+    if (view == self.overlayView) return YES;
+  }
+  return NO;
+}
+
+- (void)focusInitialControl {
+  if (!self.keyboardActive || !self.parentWindow || !self.overlayView ||
+      self.overlayView.hidden || [self ownsFirstResponder]) {
+    return;
+  }
+  if (self.inputField) {
+    [self.parentWindow makeFirstResponder:self.inputField];
+    [self.inputField selectText:nil];
+  } else if (self.trapsFocus && self.primaryButton) {
+    [self.parentWindow makeFirstResponder:self.primaryButton];
+  } else {
+    [self.parentWindow makeFirstResponder:self.overlayView];
+  }
+}
+
+- (void)requestActivation {
+  if (self.keyboardActive || !self.activationTsfn || self.resolved) return;
+  napi_threadsafe_function activationTsfn = self.activationTsfn;
+  if (napi_acquire_threadsafe_function(activationTsfn) != napi_ok) return;
+  napi_call_threadsafe_function(
+    activationTsfn, nullptr, napi_tsfn_nonblocking);
+  napi_release_threadsafe_function(activationTsfn, napi_tsfn_release);
 }
 
 - (NSRect)overlayRect {
@@ -1426,6 +1478,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)controlTextDidBeginEditing:(NSNotification*)notification {
   (void)notification;
+  [self requestActivation];
   [self updateInputAppearanceFocused:YES];
 }
 
@@ -1463,6 +1516,39 @@ void TsfnInvokeJsCallback(napi_env env,
     return;
   }
   napi_call_function(env, undefined, js_callback, 1, &arg, nullptr);
+}
+
+void TsfnInvokeJsVoidCallback(napi_env env,
+  napi_value js_callback,
+  void* /*ctx*/,
+  void* /*data*/) {
+  if (!env || !js_callback) return;
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  napi_call_function(env, undefined, js_callback, 0, nullptr, nullptr);
+}
+
+bool CreateOptionalActivationTsfn(napi_env env,
+  size_t argc,
+  napi_value* args,
+  napi_threadsafe_function* result) {
+  *result = nullptr;
+  if (argc < 5) return true;
+  napi_valuetype callbackType = napi_undefined;
+  if (napi_typeof(env, args[4], &callbackType) != napi_ok) return false;
+  if (callbackType != napi_function) return true;
+
+  napi_value resourceName;
+  napi_create_string_utf8(env, "WorktreeDialogActivation",
+    NAPI_AUTO_LENGTH, &resourceName);
+  if (napi_create_threadsafe_function(env, args[4], nullptr, resourceName,
+        0, 1, nullptr, nullptr, nullptr,
+        &TsfnInvokeJsVoidCallback, result) != napi_ok) {
+    *result = nullptr;
+    return false;
+  }
+  napi_unref_threadsafe_function(env, *result);
+  return true;
 }
 
 NSString* TrimmedString(NSString* value) {
@@ -2288,7 +2374,9 @@ void InstallKeyMonitor(BSWorktreeDeleteDialogSession* session) {
                                    BSWorktreeDeleteDialogSession* strongSession = weakSession;
                                    if (!strongSession || strongSession.resolved) return event;
                                    if (strongSession.overlayView.hidden) return event;
+                                   if (!strongSession.keyboardActive) return event;
                                    if (event.window != strongSession.parentWindow) return event;
+                                   if (![strongSession ownsFirstResponder]) return event;
                                    NSString* chars = event.charactersIgnoringModifiers ?: @"";
                                    NSEventModifierFlags modifiers =
                                      event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
@@ -2363,7 +2451,8 @@ void InstallParentObservers(BSWorktreeDeleteDialogSession* session) {
 bool ShowDialogImpl(NSString* promptId,
   NSView* sourceView,
   NSDictionary* payload,
-  napi_threadsafe_function tsfn) {
+  napi_threadsafe_function tsfn,
+  napi_threadsafe_function activationTsfn) {
   if (!promptId || !sourceView || !payload) return false;
   NSWindow* parentWindow = sourceView.window;
   if (!parentWindow) return false;
@@ -2386,6 +2475,8 @@ bool ShowDialogImpl(NSString* promptId,
     ReadPageViewportInsets(payload, sourceView, &pageViewportInsets);
   session.pageViewportInsets = pageViewportInsets;
   session.tsfn = tsfn;
+  session.activationTsfn = activationTsfn;
+  session.keyboardActive = BoolFromPayload(payload, @"keyboardActive", YES);
   session.returnsJson =
     [StringFromPayload(payload, @"resultFormat", @"decision")
       isEqualToString:@"json"];
@@ -2427,14 +2518,7 @@ bool ShowDialogImpl(NSString* promptId,
                              relativeTo:nil];
     }
   });
-  if (session.inputField) {
-    [parentWindow makeFirstResponder:session.inputField];
-    [session.inputField selectText:nil];
-  } else if (session.trapsFocus && session.primaryButton) {
-    [parentWindow makeFirstResponder:session.primaryButton];
-  } else {
-    [parentWindow makeFirstResponder:root];
-  }
+  [session focusInitialControl];
   return true;
 }
 
@@ -2457,12 +2541,22 @@ bool SetDialogVisibleImpl(NSString* promptId, bool visible) {
                            positioned:NSWindowAbove
                            relativeTo:nil];
   }
-  if (session.inputField) {
-    [session.parentWindow makeFirstResponder:session.inputField];
-  } else if (session.trapsFocus && session.primaryButton) {
-    [session.parentWindow makeFirstResponder:session.primaryButton];
-  } else {
-    [session.parentWindow makeFirstResponder:session.overlayView];
+  return true;
+}
+
+bool SetDialogKeyboardActiveImpl(NSString* promptId, bool active) {
+  BSWorktreeDeleteDialogSession* session = WorktreeDialogSessions()[promptId];
+  if (!session || session.resolved || !session.overlayView) return false;
+  const BOOL wasActive = session.keyboardActive;
+  session.keyboardActive = active;
+  if (!active) {
+    if ([session ownsFirstResponder]) {
+      [session.parentWindow makeFirstResponder:nil];
+    }
+    return true;
+  }
+  if (!wasActive && !session.overlayView.hidden) {
+    [session focusInitialControl];
   }
   return true;
 }
@@ -2484,8 +2578,8 @@ bool SetDialogBoundsImpl(NSString* promptId, NSDictionary* payload) {
 }
 
 napi_value ShowWorktreeDeleteDialog(napi_env env, napi_callback_info info) {
-  size_t argc = 4;
-  napi_value args[4];
+  size_t argc = 5;
+  napi_value args[5];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
   if (argc < 4) return CreateBoolean(env, false);
 
@@ -2504,28 +2598,38 @@ napi_value ShowWorktreeDeleteDialog(napi_env env, napi_callback_info info) {
     return CreateBoolean(env, false);
   }
   napi_unref_threadsafe_function(env, tsfn);
+  napi_threadsafe_function activationTsfn = nullptr;
+  if (!CreateOptionalActivationTsfn(env, argc, args, &activationTsfn)) {
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+    return CreateBoolean(env, false);
+  }
 
   __block bool result = false;
   if ([NSThread isMainThread]) {
     @autoreleasepool {
-      result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+      result = ShowDialogImpl(
+        promptId, sourceView, payload, tsfn, activationTsfn);
     }
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
       @autoreleasepool {
-        result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+        result = ShowDialogImpl(
+          promptId, sourceView, payload, tsfn, activationTsfn);
       }
     });
   }
   if (!result) {
     napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+    if (activationTsfn) {
+      napi_release_threadsafe_function(activationTsfn, napi_tsfn_release);
+    }
   }
   return CreateBoolean(env, result);
 }
 
 napi_value ShowWorktreeCreateDialog(napi_env env, napi_callback_info info) {
-  size_t argc = 4;
-  napi_value args[4];
+  size_t argc = 5;
+  napi_value args[5];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
   if (argc < 4) return CreateBoolean(env, false);
 
@@ -2548,28 +2652,38 @@ napi_value ShowWorktreeCreateDialog(napi_env env, napi_callback_info info) {
     return CreateBoolean(env, false);
   }
   napi_unref_threadsafe_function(env, tsfn);
+  napi_threadsafe_function activationTsfn = nullptr;
+  if (!CreateOptionalActivationTsfn(env, argc, args, &activationTsfn)) {
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+    return CreateBoolean(env, false);
+  }
 
   __block bool result = false;
   if ([NSThread isMainThread]) {
     @autoreleasepool {
-      result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+      result = ShowDialogImpl(
+        promptId, sourceView, payload, tsfn, activationTsfn);
     }
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
       @autoreleasepool {
-        result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+        result = ShowDialogImpl(
+          promptId, sourceView, payload, tsfn, activationTsfn);
       }
     });
   }
   if (!result) {
     napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+    if (activationTsfn) {
+      napi_release_threadsafe_function(activationTsfn, napi_tsfn_release);
+    }
   }
   return CreateBoolean(env, result);
 }
 
 napi_value ShowExtensionInstallDialog(napi_env env, napi_callback_info info) {
-  size_t argc = 4;
-  napi_value args[4];
+  size_t argc = 5;
+  napi_value args[5];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
   if (argc < 4) return CreateBoolean(env, false);
 
@@ -2591,21 +2705,31 @@ napi_value ShowExtensionInstallDialog(napi_env env, napi_callback_info info) {
     return CreateBoolean(env, false);
   }
   napi_unref_threadsafe_function(env, tsfn);
+  napi_threadsafe_function activationTsfn = nullptr;
+  if (!CreateOptionalActivationTsfn(env, argc, args, &activationTsfn)) {
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+    return CreateBoolean(env, false);
+  }
 
   __block bool result = false;
   if ([NSThread isMainThread]) {
     @autoreleasepool {
-      result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+      result = ShowDialogImpl(
+        promptId, sourceView, payload, tsfn, activationTsfn);
     }
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
       @autoreleasepool {
-        result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+        result = ShowDialogImpl(
+          promptId, sourceView, payload, tsfn, activationTsfn);
       }
     });
   }
   if (!result) {
     napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+    if (activationTsfn) {
+      napi_release_threadsafe_function(activationTsfn, napi_tsfn_release);
+    }
   }
   return CreateBoolean(env, result);
 }
@@ -2666,6 +2790,34 @@ napi_value SetWorktreeDialogVisible(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value SetWorktreeDialogKeyboardActive(
+  napi_env env,
+  napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 2) return CreateBoolean(env, false);
+
+  NSString* promptId = GetStringArgument(env, args[0]);
+  bool active = false;
+  if (napi_get_value_bool(env, args[1], &active) != napi_ok) {
+    return CreateBoolean(env, false);
+  }
+  __block bool result = false;
+  if ([NSThread isMainThread]) {
+    @autoreleasepool {
+      result = SetDialogKeyboardActiveImpl(promptId, active);
+    }
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      @autoreleasepool {
+        result = SetDialogKeyboardActiveImpl(promptId, active);
+      }
+    });
+  }
+  return CreateBoolean(env, result);
+}
+
 napi_value SetWorktreeDialogBounds(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value args[2];
@@ -2705,6 +2857,9 @@ napi_value Init(napi_env env, napi_value exports) {
     {"hideExtensionInstallDialog", nullptr, HideExtensionInstallDialog, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"setWorktreeDialogVisible", nullptr, SetWorktreeDialogVisible, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+    {"setWorktreeDialogKeyboardActive", nullptr,
+      SetWorktreeDialogKeyboardActive, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"setWorktreeDialogBounds", nullptr, SetWorktreeDialogBounds, nullptr,
       nullptr, nullptr, napi_default, nullptr},
