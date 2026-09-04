@@ -11,6 +11,7 @@ import {
   codexCredentialSourceForPreferences,
 } from '@shared/codex/codex-bridge-model-catalog.ts'
 import {
+  CODEX_BRIDGE_ASTRA_MODEL_ID,
   codexBridgeRuntimeModelId,
   normalizeCodexBridgeModelDisplayLabel,
   type CodexBridgeCredentialSource,
@@ -166,7 +167,19 @@ export async function fetchCodexBridgeModelCatalog(
       }
     } while (cursor)
 
-    const models = [...modelsById.values()]
+    // Keep Astra selectable while the pinned app-server's model catalog catches up.
+    const astraRuntimeModelId = codexBridgeRuntimeModelId(CODEX_BRIDGE_ASTRA_MODEL_ID)
+    if (!modelsById.has(astraRuntimeModelId)) {
+      const fallbackAstraModel = fallback.models.find((model) => model.id === astraRuntimeModelId)
+      if (fallbackAstraModel) {
+        modelsById.set(astraRuntimeModelId, { ...fallbackAstraModel, isDefault: false })
+      }
+    }
+    const discoveredModels = [...modelsById.values()]
+    const astraModel = modelsById.get(astraRuntimeModelId)
+    const models = astraModel
+      ? [astraModel, ...discoveredModels.filter((model) => model.id !== astraRuntimeModelId)]
+      : discoveredModels
     const availableModels = models.filter((model) => model.hidden !== true && model.available !== false)
     if (availableModels.length === 0) throw new Error('Codex app-server returned no visible models.')
     const configuredRuntimeModel = configuredModel

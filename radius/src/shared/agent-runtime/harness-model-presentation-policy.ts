@@ -1,5 +1,6 @@
 import type { BrowserShellRuntimeProvider } from '../chat/contracts.ts'
 import {
+  CODEX_BRIDGE_ASTRA_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
   normalizeCodexBridgeModelDisplayLabel,
 } from '../codex/codex-bridge-runtime.ts'
@@ -12,9 +13,9 @@ const MODEL_PRESENTATION_POLICIES: Partial<Record<BrowserShellRuntimeProvider, A
   'codex-bridge': {
     maxPrimaryModels: 3,
     primaryCanonicalModelIds: [
+      CODEX_BRIDGE_ASTRA_MODEL_ID,
       'gpt-5.6-sol',
       'gpt-5.6-terra',
-      'gpt-5.6-luna',
     ],
   },
   'claude-code': {

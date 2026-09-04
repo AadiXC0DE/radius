@@ -6,6 +6,7 @@ import type {
 import { AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION } from '../agent-runtime/harness-model-catalog.ts'
 import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
+  CODEX_BRIDGE_ASTRA_MODEL_ID,
   CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
@@ -43,6 +44,15 @@ function codexModelIdentity(modelId: string) {
 }
 
 export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
+  {
+    ...codexModelIdentity(CODEX_BRIDGE_ASTRA_MODEL_ID),
+    label: 'GPT-6 Astra',
+    description: 'Use GPT-6 Astra through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    supportsPrioritySpeed: false,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
   {
     ...codexModelIdentity('gpt-5.6-sol'),
     label: 'GPT-5.6 Sol',
