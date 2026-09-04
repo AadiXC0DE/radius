@@ -168,12 +168,14 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
     // the worktree-metadata merge. The prepared event lets the renderer create
     // and activate the native group while the slower Git work continues.
     async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
+      let didPrepareWorkspace = false
       const createRequest: BrowserShellCreateWorktreeRequest = {
         ...request,
         debugScenario: app.isPackaged ? undefined : getWorktreeCreationDebugScenario(),
       }
       const onPrepared = createRequest.requestId
         ? (workspace: BrowserShellWorkspaceRecord) => {
+            didPrepareWorkspace = true
             if (!event.sender.isDestroyed()) {
               event.sender.send(WORKTREE_CREATION_PREPARED_EVENT, {
                 requestId: createRequest.requestId,
@@ -189,6 +191,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
         : await createRadiusWorktree(createRequest, { onPrepared })
       if (
         !response.success &&
+        !didPrepareWorkspace &&
         response.errorType !== 'cancelled' &&
         request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes(response.errorType)
@@ -222,8 +225,10 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
         ...(request.protectedRootPaths !== undefined ? { protectedRootPaths: request.protectedRootPaths } : {}),
       }
       const remoteSyncDialogEnabled = !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
+      let didPrepareWorkspace = false
       const onPrepared = createRequest.requestId
         ? (workspace: BrowserShellWorkspaceRecord) => {
+            didPrepareWorkspace = true
             if (!event.sender.isDestroyed()) {
               event.sender.send(WORKTREE_CREATION_PREPARED_EVENT, {
                 requestId: createRequest.requestId,
@@ -235,7 +240,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       const response = remoteSyncDialogEnabled
         ? await createWorktreeWithRemoteSyncRecovery(parent, createRequest, options, onPrepared)
         : await createRadiusWorktree(createRequest, { onPrepared })
-      if (!response.success && response.errorType !== 'cancelled' &&
+      if (!response.success && !didPrepareWorkspace && response.errorType !== 'cancelled' &&
         !request.suppressErrorDialogTypes?.includes(response.errorType)) {
         await showNativeWorktreeCreateError(parent, response)
       }

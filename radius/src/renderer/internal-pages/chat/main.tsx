@@ -212,6 +212,7 @@ import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
 import { RadiusLogoMark } from '../shared/RadiusLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
+import { WorktreeLifecycleState } from '../shared/worktree-lifecycle-state'
 import { useNewtabSnapshot } from '../newtab/use-newtab-snapshot'
 import { useChatTitleRequest } from './use-chat-title-request'
 import {
@@ -1387,7 +1388,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     ? null
     : projectAttachment.projectPath
   const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
-  const branchWorkflowProjectPath = composerProjectPath
+  const worktreeStatus = projectAttachment.worktreeStatus ?? null
+  const worktreeError = projectAttachment.worktreeError?.trim() || null
+  const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
+  const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
+  const isWorktreeUnavailable = isWorktreeCreating || isWorktreeFailed
+  const branchWorkflowProjectPath = isWorktreeUnavailable
+    ? null
+    : composerProjectPath
     ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
     branchOptions,
@@ -1967,7 +1975,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const branchTriggerLabel = pendingBranchName
     ? `Switching to ${pendingBranchName}…`
     : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
-  const showBranchControl = hasAttachedProject
+  const showBranchControl = hasAttachedProject && !isWorktreeUnavailable
   const canOpenReviewDiff = Boolean(conversationId && projectPath)
 
   React.useEffect(() => {
@@ -3825,7 +3833,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     </>
   ) : null
 
-  const composerInputContent = activePlanReply
+  const composerInputContent = isWorktreeUnavailable
+    ? (
+        <div ref={cardRef} className="newtab-composer-shell" data-worktree-status={worktreeStatus ?? undefined}>
+          <WorktreeLifecycleState
+            error={worktreeError}
+            label={projectTriggerLabel}
+            onClose={() => post('newtab:close-browser-tab', {})}
+            status={isWorktreeCreating ? 'creating' : 'failed'}
+          />
+        </div>
+      )
+    : activePlanReply
     ? (
         <PlanReplyCard
           key={activePlanReply.item.key}

@@ -37,6 +37,15 @@ export function workspaceLabelForTabDescriptor(workspace: WorkspaceTabDescriptor
   return normalized.split(/[\\/]/).pop() || workspace.rootPath
 }
 
+export function workspaceGroupLabelForStatus(
+  label: string,
+  status: BrowserShellWorktreeStatus | null | undefined,
+): string {
+  if (status === 'creating') return `${label} · Creating…`
+  if (status === 'failed') return `${label} · Failed`
+  return label
+}
+
 export function buildAttachedWorkspaceNewtabUrl(workspace: WorkspaceTabDescriptor): string {
   const url = new URL(NEWTAB_URL)
   url.searchParams.set('projectAttached', '1')

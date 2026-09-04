@@ -79,6 +79,7 @@ export interface NewtabTabSnapshot {
     workspaceId?: string | null
     sourceProjectPath?: string | null
     worktreeStatus?: BrowserShellWorktreeStatus | null
+    worktreeError?: string | null
   }
 }
 
@@ -180,6 +181,8 @@ export interface ChatPageProjectSnapshot {
   workspaceKind?: BrowserShellWorkspaceKind | null
   workspaceId?: string | null
   sourceProjectPath?: string | null
+  worktreeStatus?: BrowserShellWorktreeStatus | null
+  worktreeError?: string | null
 }
 
 export interface ChatPageGitSnapshot {
@@ -364,6 +367,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:open-url': channel<{ url: string; fullscreen?: boolean }>(),
     'newtab:open-url-in-tab': channel<{ url: string }>(),
     'newtab:open-url-in-split': channel<{ url: string }>(),
+    'newtab:close-browser-tab': channel<Record<string, never>>(),
     'terminal:focus-changed': channel<{ focused: boolean }>(),
     'terminal:command-running-changed': channel<{ running: boolean }>(),
     'terminal:display-changed': channel<{ title: string | null; cliAppId: string | null }>(),

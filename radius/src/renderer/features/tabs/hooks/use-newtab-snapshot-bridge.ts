@@ -234,6 +234,7 @@ function useTabSnapshot(
   const workspaceId = activeTabExtras?.workspaceId ?? null
   const sourceProjectPath = activeTabExtras?.sourceProjectPath ?? null
   const worktreeStatus = activeTabExtras?.worktreeStatus ?? null
+  const worktreeError = activeTabExtras?.worktreeError ?? null
   const automationGroupId = workspaceGroupId ? encodeGroupId(workspaceGroupId) : null
 
   return React.useMemo<NewtabTabSnapshot | null>(
@@ -248,10 +249,11 @@ function useTabSnapshot(
             workspaceId,
             sourceProjectPath,
             worktreeStatus,
+            worktreeError,
           },
         }
       : null,
-    [active, automationGroupId, browserTabId, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind, worktreeStatus],
+    [active, automationGroupId, browserTabId, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind, worktreeError, worktreeStatus],
   )
 }
 

@@ -1271,17 +1271,13 @@ export async function createRadiusWorktree(
   if (request.debugScenario === 'slow-success') {
     await new Promise((resolve) => setTimeout(resolve, 8_000))
   }
-  if (
-    request.debugScenario === 'fail-after-prepared' ||
-    request.debugScenario === 'preview-failed-state'
-  ) {
+  if (request.debugScenario === 'fail-after-prepared') {
     await new Promise((resolve) => setTimeout(resolve, 1_500))
     discardPreparedWorkspace()
     return {
       success: false,
       error: 'Debug: forced failure after preparing the worktree.',
       errorType: 'git-command-failed',
-      debugPreservePreparedTab: request.debugScenario === 'preview-failed-state',
     }
   }
 

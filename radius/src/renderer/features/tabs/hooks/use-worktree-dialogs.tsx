@@ -9,7 +9,12 @@ import {
 } from '@renderer/features/chat/lib/chat-project-domain'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
-import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
+import type {
+  BrowserShellCreateWorktreeResponse,
+  BrowserShellWorkspaceRecord,
+} from '@shared/worktrees/contracts'
+
+type WorktreeCreationFailure = Extract<BrowserShellCreateWorktreeResponse, { success: false }>
 
 function worktreeNameKey(label: string): string {
   return label.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -58,7 +63,7 @@ type UseWorktreeDialogsOptions = {
   onWorktreeCreationFailed: (
     result: OpenedWorktreeWorkspaceTab,
     workspace: BrowserShellWorkspaceRecord,
-    options?: { preserveTab?: boolean },
+    failure: WorktreeCreationFailure,
   ) => void
   onWorktreeReady: (
     result: OpenedWorktreeWorkspaceTab,
@@ -121,11 +126,11 @@ export function useWorktreeDialogs({
         })
         return openedWorkspacePromise
       }
-      const closePreparedWorkspace = async (options?: { preserveTab?: boolean }) => {
+      const settlePreparedWorkspaceFailure = async (failure: WorktreeCreationFailure) => {
         if (!openedWorkspacePromise || !preparedWorkspace) return
         const openedWorkspace = await openedWorkspacePromise
         if (openedWorkspace) {
-          onWorktreeCreationFailed(openedWorkspace, preparedWorkspace, options)
+          onWorktreeCreationFailed(openedWorkspace, preparedWorkspace, failure)
         }
       }
       const stopListeningForPreparedWorktree = window.browserShell.worktrees.onCreationPrepared((payload) => {
@@ -187,9 +192,7 @@ export function useWorktreeDialogs({
               })
             })()
         if (!response.success) {
-          await closePreparedWorkspace({
-            preserveTab: response.debugPreservePreparedTab === true,
-          })
+          await settlePreparedWorkspaceFailure(response)
           if (response.errorType !== 'cancelled') {
             console.warn('[worktrees] failed to create worktree:', response.error)
           }
@@ -219,8 +222,12 @@ export function useWorktreeDialogs({
         }
         options?.onWorkspaceOpened?.(result, response.workspace)
       } catch (error: unknown) {
-        await closePreparedWorkspace().catch((closeError: unknown) => {
-          console.warn('[worktrees] failed to close an incomplete worktree tab:', closeError)
+        await settlePreparedWorkspaceFailure({
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          errorType: 'git-command-failed',
+        }).catch((settleError: unknown) => {
+          console.warn('[worktrees] failed to settle an incomplete worktree tab:', settleError)
         })
         console.warn('[worktrees] failed to create worktree:', error)
       } finally {

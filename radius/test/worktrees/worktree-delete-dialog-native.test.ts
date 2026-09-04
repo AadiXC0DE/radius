@@ -83,6 +83,7 @@ test('worktree create/delete dialogs use an AppKit overlay above content views',
   assert.match(githubCliAuthSource, /login\/device/)
   assert.match(ipcSource, /allowStaleRemote: recovery\.action === 'continue'/)
   assert.match(ipcSource, /request\.showErrorDialog === true/)
+  assert.match(ipcSource, /!didPrepareWorkspace/)
   assert.match(ipcSource, /showNativeWorktreeCreateError\(dialogParentForSender\(event\.sender\), response\)/)
   assert.match(preloadSource, /createWithDialog/)
   assert.match(preloadSource, /deleteWithConfirmation/)

@@ -6,12 +6,10 @@ import {
   FileText,
   GitBranch,
   Hand,
-  LoaderCircle,
   Plus,
   ShieldCheck,
   ShieldOff,
   ShieldQuestion,
-  TriangleAlert,
   X,
   Zap,
 } from 'lucide-react'
@@ -125,6 +123,7 @@ import { useNewtabMenuState } from './use-newtab-menu-state'
 import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
 import { useNewtabSnapshot } from './use-newtab-snapshot'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
+import { WorktreeLifecycleState } from '../shared/worktree-lifecycle-state'
 
 const DEFAULT_BROWSER_PROMPT_DEBUG_LOGS =
   import.meta.env.VITE_DEFAULT_BROWSER_PROMPT_DEBUG_LOGS === '1'
@@ -571,6 +570,7 @@ export default function NewTab() {
     [projectAttachmentPath, recentProjects],
   )
   const worktreeStatus = projectAttachment.worktreeStatus ?? attachedRecentProject?.worktreeStatus
+  const worktreeError = projectAttachment.worktreeError?.trim() || null
   const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
   const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
   const isWorktreeUnavailable = isWorktreeCreating || isWorktreeFailed
@@ -1136,27 +1136,12 @@ export default function NewTab() {
               onDrop={handleFileDrop}
             >
               {isWorktreeUnavailable ? (
-                <div className="newtab-worktree-lifecycle" role="status" aria-live="polite">
-                  <span className="newtab-worktree-lifecycle-icon" aria-hidden="true">
-                    {isWorktreeCreating ? (
-                      <LoaderCircle size={20} strokeWidth={1.8} />
-                    ) : (
-                      <TriangleAlert size={20} strokeWidth={1.8} />
-                    )}
-                  </span>
-                  <span className="newtab-worktree-lifecycle-copy">
-                    <strong>
-                      {isWorktreeCreating
-                        ? `Preparing ${projectTriggerLabel}`
-                        : `Couldn’t create ${projectTriggerLabel}`}
-                    </strong>
-                    <span>
-                      {isWorktreeCreating
-                        ? 'Setting up your isolated workspace. You can start as soon as it’s ready.'
-                        : 'This worktree isn’t ready to use. Try creating it again.'}
-                    </span>
-                  </span>
-                </div>
+                <WorktreeLifecycleState
+                  error={worktreeError}
+                  label={projectTriggerLabel}
+                  onClose={() => post('newtab:close-browser-tab', {})}
+                  status={isWorktreeCreating ? 'creating' : 'failed'}
+                />
               ) : (
                 <>
                   {hasAttachedFiles ? (

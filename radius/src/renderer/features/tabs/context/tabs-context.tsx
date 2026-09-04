@@ -152,6 +152,7 @@ import {
   projectToWorkspaceTabDescriptor,
   type WorkspaceTabDescriptor,
   workspaceIdForTabDescriptor,
+  workspaceGroupLabelForStatus,
   workspaceLabelForTabDescriptor,
   worktreeStatusForTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
@@ -2076,7 +2077,7 @@ export function TabsContextProvider({
         buildAttachedWorkspaceNewtabUrl(workspace),
         options.activate !== false,
         {
-          name: project.label,
+          name: workspaceGroupLabelForStatus(project.label, worktreeStatus),
           kind: 'project-chat',
           managed: false,
           pinned: placement.pinned,
@@ -2263,17 +2264,31 @@ export function TabsContextProvider({
     worktreeDialogs,
   } = useWorktreeDialogs({
     openWorkspaceTab: openCreatedWorktreeTab,
-    onWorktreeCreationFailed: (result, _workspace, options) => {
-      if (options?.preserveTab) {
-        updateBrowserTabExtras(result.tabId, { worktreeStatus: 'failed' })
+    onWorktreeCreationFailed: (result, workspace, failure) => {
+      if (failure.errorType === 'cancelled') {
+        if (result.groupId) closeAcceptedWorktreeGroup(result.groupId)
+        else void runtime.closeTab(result.tabId)
         return
       }
-      if (result.groupId) closeAcceptedWorktreeGroup(result.groupId)
-      else void runtime.closeTab(result.tabId)
+      if (!runtime.browser.tabs.some((tab) => tab.tabId === result.tabId)) return
+      updateBrowserTabExtras(result.tabId, {
+        worktreeStatus: 'failed',
+        worktreeError: failure.error,
+      })
+      if (result.groupId) {
+        runtime.renameTabGroup(
+          result.groupId,
+          workspaceGroupLabelForStatus(workspace.label, 'failed'),
+        )
+      }
     },
     onWorktreeReady: (result, workspace) => {
       if (!runtime.browser.tabs.some((tab) => tab.tabId === result.tabId)) return
       attachWorkspaceStateToBrowserTab(result.tabId, workspace)
+      updateBrowserTabExtras(result.tabId, { worktreeError: undefined })
+      if (result.groupId) {
+        runtime.renameTabGroup(result.groupId, workspaceLabelForTabDescriptor(workspace))
+      }
     },
     onWorktreeDeleted: handleWorktreeDeleted,
     projectsById,

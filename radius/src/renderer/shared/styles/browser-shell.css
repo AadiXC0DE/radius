@@ -9919,6 +9919,23 @@ diffs-container {
   line-height: 1.4;
 }
 
+.newtab-worktree-lifecycle-action {
+  align-self: flex-start;
+  margin-top: 7px;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: color-mix(in srgb, var(--newtab-fg) 8%, transparent);
+  color: var(--newtab-fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.newtab-worktree-lifecycle-action:hover {
+  background: color-mix(in srgb, var(--newtab-fg) 13%, transparent);
+}
+
 @keyframes newtabWorktreeSpin {
   to {
     transform: rotate(360deg);

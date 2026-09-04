@@ -13,6 +13,7 @@ export type BrowserShellTabExtras = {
   workspaceId?: string
   sourceProjectPath?: string
   worktreeStatus?: BrowserShellWorktreeStatus
+  worktreeError?: string
   browsingSessionId?: string
   persistenceRootPath?: string
   git?: {
@@ -73,6 +74,7 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
   const workspaceId = stringValue(value['workspaceId'])
   const sourceProjectPath = stringValue(value['sourceProjectPath'])
   const worktreeStatus = worktreeStatusValue(value['worktreeStatus'])
+  const worktreeError = stringValue(value['worktreeError'])
   const browsingSessionId = stringValue(value['browsingSessionId'])
   const persistenceRootPath = stringValue(value['persistenceRootPath'])
   const worktreePath = stringValue(git?.['worktreePath'])
@@ -85,6 +87,7 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
     ...(workspaceId ? { workspaceId } : {}),
     ...(sourceProjectPath ? { sourceProjectPath } : {}),
     ...(worktreeStatus ? { worktreeStatus } : {}),
+    ...(worktreeError ? { worktreeError } : {}),
     ...(browsingSessionId ? { browsingSessionId } : {}),
     ...(persistenceRootPath ? { persistenceRootPath } : {}),
     ...(worktreePath || branch

@@ -53,3 +53,40 @@ test('created worktree tabs clear stale chat state before attaching workspace ex
     'attachWorkspaceToBrowserTab(tabId, workspace)',
   )
 })
+
+test('optimistic worktree groups expose creating, ready, and failed lifecycle states', () => {
+  const tabsContextSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+    'utf8',
+  )
+  const worktreeDialogsSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx'),
+    'utf8',
+  )
+  const chatPageSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/internal-pages/chat/main.tsx'),
+    'utf8',
+  )
+  const chatBridgeSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
+    'utf8',
+  )
+  const newtabBridgeSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts'),
+    'utf8',
+  )
+
+  assert.match(tabsContextSource, /name: workspaceGroupLabelForStatus\(project\.label, worktreeStatus\)/)
+  assert.match(tabsContextSource, /worktreeStatus: 'failed'/)
+  assert.match(tabsContextSource, /worktreeError: failure\.error/)
+  assert.match(tabsContextSource, /workspaceGroupLabelForStatus\(workspace\.label, 'failed'\)/)
+  assert.match(tabsContextSource, /runtime\.renameTabGroup\(result\.groupId, workspaceLabelForTabDescriptor\(workspace\)\)/)
+  assert.match(worktreeDialogsSource, /settlePreparedWorkspaceFailure\(response\)/)
+  assert.match(tabsContextSource, /failure\.errorType === 'cancelled'/)
+  assert.match(chatPageSource, /const isWorktreeUnavailable = isWorktreeCreating \|\| isWorktreeFailed/)
+  assert.match(chatPageSource, /const showBranchControl = hasAttachedProject && !isWorktreeUnavailable/)
+  assert.match(chatPageSource, /<WorktreeLifecycleState/)
+  assert.match(chatBridgeSource, /worktreeStatus: extras\?\.worktreeStatus \?\? null/)
+  assert.match(chatBridgeSource, /extras\?\.worktreeStatus \?\? ''/)
+  assert.match(newtabBridgeSource, /const worktreeError = activeTabExtras\?\.worktreeError \?\? null/)
+})

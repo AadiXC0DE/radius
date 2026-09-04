@@ -147,7 +147,6 @@ const DEV_WORKTREE_CREATION_SCENARIOS: Array<{
   { label: 'Slow Success (8s)', scenario: 'slow-success' },
   { label: 'Fail Before Tab', scenario: 'fail-before-prepared' },
   { label: 'Fail While Preparing', scenario: 'fail-after-prepared' },
-  { label: 'Preview Failed State', scenario: 'preview-failed-state' },
   { label: 'Fail After Checkout', scenario: 'fail-after-checkout' },
   { label: 'Fail Setup', scenario: 'fail-setup' },
 ]
