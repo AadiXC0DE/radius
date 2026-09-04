@@ -91,6 +91,11 @@ test('optimistic worktree groups expose creating, ready, and failed lifecycle st
   assert.match(tabsContextSource, /runtime\.renameTabGroup\(result\.groupId, workspaceLabelForTabDescriptor\(workspace\)\)/)
   assert.match(worktreeDialogsSource, /settlePreparedWorkspaceFailure\(response\)/)
   assert.match(tabsContextSource, /failure\.errorType === 'cancelled'/)
+  assert.equal(
+    [...tabsContextSource.matchAll(/if \(!runtime\.getWebContentsById\(result\.tabId\)\) return/g)].length,
+    2,
+  )
+  assert.doesNotMatch(tabsContextSource, /runtime\.browser\.tabs\.some\(\(tab\) => tab\.tabId === result\.tabId\)/)
   assert.match(chatPageSource, /const isWorktreeUnavailable = isWorktreeCreating \|\| isWorktreeFailed/)
   assert.match(chatPageSource, /const showBranchControl = hasAttachedProject/)
   assert.match(chatPageSource, /isBranchControlLoading/)

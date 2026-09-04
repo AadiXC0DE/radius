@@ -2270,7 +2270,11 @@ export function TabsContextProvider({
         else void runtime.closeTab(result.tabId)
         return
       }
-      if (!runtime.browser.tabs.some((tab) => tab.tabId === result.tabId)) return
+      // Creation starts before the optimistic tab exists, so this callback can
+      // retain a render whose `runtime.browser.tabs` snapshot predates that tab.
+      // Query the manager-backed lookup instead or successful/failed settlement
+      // can return early and leave the page stuck in `creating` forever.
+      if (!runtime.getWebContentsById(result.tabId)) return
       updateBrowserTabExtras(result.tabId, {
         worktreeStatus: 'failed',
         worktreeError: failure.error,
@@ -2283,7 +2287,7 @@ export function TabsContextProvider({
       }
     },
     onWorktreeReady: (result, workspace) => {
-      if (!runtime.browser.tabs.some((tab) => tab.tabId === result.tabId)) return
+      if (!runtime.getWebContentsById(result.tabId)) return
       attachWorkspaceStateToBrowserTab(result.tabId, workspace)
       updateBrowserTabExtras(result.tabId, { worktreeError: undefined })
       if (result.groupId) {
