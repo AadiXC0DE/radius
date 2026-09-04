@@ -86,20 +86,21 @@ describe('useStreamingDrain', () => {
     })
     expect(container.textContent).toBe('Calls one and two')
 
-    // Tab hidden: no animation frames run, but the source keeps growing.
+    // Tab hidden: no animation frames run, but the source keeps growing and
+    // the model finishes the paragraph.
     await act(async () => setVisibility('hidden'))
     await act(async () => {
       root.render(
         <StreamingDrainProbe
           text="Calls one and two are complete, each as its own foreground Bash invocation."
-          isFinal={false}
+          isFinal
         />,
       )
     })
     expect(container.textContent).toBe('Calls one and two')
     expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('0')
 
-    // Tab shown again: the backlog is already-settled content, show it at once
+    // Tab shown again: a finished paragraph is settled content, show it at once
     // and tell consumers so they can skip the per-token fade for it.
     await act(async () => setVisibility('visible'))
     expect(container.textContent).toBe(
@@ -110,5 +111,37 @@ describe('useStreamingDrain', () => {
     // Becoming visible with nothing pending is a no-op.
     await act(async () => setVisibility('visible'))
     expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+  })
+
+  it('keeps a short tail buffered for a segment that is still streaming on return', async () => {
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    const head = 'Sailors wanted something else entirely. '
+    const backlog = 'x'.repeat(400)
+
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head} isFinal={false} />)
+    })
+    await act(async () => setVisibility('hidden'))
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head + backlog} isFinal={false} />)
+    })
+    expect(container.textContent).toBe(head)
+
+    // On return most of the backlog appears at once, but the last 120 chars
+    // stay buffered so the typewriter hands off into the live stream without
+    // a visible stop at the next inter-burst gap. The drain keeps its frame armed.
+    await act(async () => setVisibility('visible'))
+    expect(container.textContent).toHaveLength(head.length + backlog.length - 120)
+    expect(container.textContent!.startsWith(head)).toBe(true)
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+    expect(requestAnimationFrameSpy).toHaveBeenCalled()
+
+    // A backlog shorter than the tail is left to the normal drain: no snap.
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head} isFinal={false} />)
+    })
   })
 })
