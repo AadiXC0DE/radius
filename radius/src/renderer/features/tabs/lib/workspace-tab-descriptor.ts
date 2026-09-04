@@ -41,7 +41,6 @@ export function workspaceGroupLabelForStatus(
   label: string,
   status: BrowserShellWorktreeStatus | null | undefined,
 ): string {
-  if (status === 'creating') return `${label} · Creating…`
   if (status === 'failed') return `${label} · Failed`
   return label
 }

@@ -41,7 +41,7 @@ test('workspace descriptor preserves managed worktree identity', () => {
 })
 
 test('worktree group labels mirror lifecycle without replacing identity', () => {
-  assert.equal(workspaceGroupLabelForStatus('Fast branch', 'creating'), 'Fast branch · Creating…')
+  assert.equal(workspaceGroupLabelForStatus('Fast branch', 'creating'), 'Fast branch')
   assert.equal(workspaceGroupLabelForStatus('Fast branch', 'failed'), 'Fast branch · Failed')
   assert.equal(workspaceGroupLabelForStatus('Fast branch', 'ready'), 'Fast branch')
   assert.equal(workspaceGroupLabelForStatus('Fast branch', undefined), 'Fast branch')

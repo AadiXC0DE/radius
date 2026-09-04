@@ -291,7 +291,7 @@ export function ChatBranchDropdown({
       : fallbackBranch
     : currentBranch ?? fallbackBranch
   const triggerLabel = lifecycleStatus === 'loading'
-    ? 'Preparing worktree…'
+    ? 'Loading'
     : lifecycleStatus === 'failed'
       ? 'Branch unavailable'
       : activePendingBranchName

@@ -693,7 +693,7 @@ export default function NewTab() {
   const branchTriggerLabel = pendingBranchName
     ? `Switching to ${pendingBranchName}…`
     : isWorktreeCreating
-      ? 'Preparing worktree…'
+      ? 'Loading'
       : isWorktreeFailed
         ? 'Branch unavailable'
         : branchError
@@ -1307,7 +1307,6 @@ export default function NewTab() {
                   }}
                   aria-expanded={activeMenu === 'project'}
                   aria-haspopup="menu"
-                  aria-busy={isWorktreeCreating || undefined}
                   title={projectTriggerLabel}
                 >
                   <WorkspaceIcon
@@ -1317,16 +1316,7 @@ export default function NewTab() {
                     workspace={projectAttachmentWorkspace}
                   />
                   <span className="newtab-control-label">{projectTriggerLabel}</span>
-                  {isWorktreeCreating ? (
-                    <LoaderCircle
-                      className="newtab-branch-control-spinner"
-                      size={14}
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <ChevronDown size={14} strokeWidth={1.8} />
-                  )}
+                  <ChevronDown size={14} strokeWidth={1.8} />
                 </button>
                 <ProjectDropdown
                   isOpen={activeMenu === 'project'}
