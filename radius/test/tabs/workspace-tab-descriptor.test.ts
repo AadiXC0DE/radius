@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   buildAttachedWorkspaceNewtabUrl,
+  resolveSurfaceWorktreeStatus,
   workspaceGroupLabelForStatus,
   workspaceTabDescriptorForProjectPath,
 } from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
@@ -45,6 +46,13 @@ test('worktree group labels mirror lifecycle without replacing identity', () => 
   assert.equal(workspaceGroupLabelForStatus('Fast branch', 'failed'), 'Fast branch · Failed')
   assert.equal(workspaceGroupLabelForStatus('Fast branch', 'ready'), 'Fast branch')
   assert.equal(workspaceGroupLabelForStatus('Fast branch', undefined), 'Fast branch')
+})
+
+test('durable worktree state settles stale optimistic creating state', () => {
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'ready'), 'ready')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'failed'), 'failed')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', undefined), 'creating')
+  assert.equal(resolveSurfaceWorktreeStatus('ready', 'creating'), 'ready')
 })
 
 test('workspace descriptor uses recent project metadata when available', () => {

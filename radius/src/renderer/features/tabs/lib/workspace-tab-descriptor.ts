@@ -26,6 +26,16 @@ export function worktreeStatusForTabDescriptor(
   return workspace.worktreeStatus ?? workspace.worktree?.status
 }
 
+export function resolveSurfaceWorktreeStatus(
+  attachmentStatus: BrowserShellWorktreeStatus | null | undefined,
+  durableStatus: BrowserShellWorktreeStatus | null | undefined,
+): BrowserShellWorktreeStatus | null {
+  if (attachmentStatus === 'creating' && durableStatus && durableStatus !== 'creating') {
+    return durableStatus
+  }
+  return attachmentStatus ?? durableStatus ?? null
+}
+
 export function workspaceIdForTabDescriptor(workspace: WorkspaceTabDescriptor): string | undefined {
   return workspace.workspaceId ?? workspace.id
 }

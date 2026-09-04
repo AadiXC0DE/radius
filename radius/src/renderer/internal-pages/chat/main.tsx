@@ -198,6 +198,7 @@ import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/comp
 import type { ProjectTerminalDockHandle } from '@renderer/features/terminal/project-terminal-dock'
 import { useTerminalFocusIntent } from '@renderer/features/terminal/use-terminal-focus-intent'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import { resolveSurfaceWorktreeStatus } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import {
   toRecentProjectWorkspaceOptions,
   workspaceMetadataWithFallback,
@@ -1386,8 +1387,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
     ? null
     : projectAttachment.projectPath
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
+  )
   const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
-  const worktreeStatus = projectAttachment.worktreeStatus ?? null
+  const worktreeStatus = resolveSurfaceWorktreeStatus(
+    projectAttachment.worktreeStatus,
+    attachedRecentProject?.worktreeStatus,
+  )
   const worktreeError = projectAttachment.worktreeError?.trim() || null
   const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
   const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
@@ -1936,10 +1944,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
-  const attachedRecentProject = React.useMemo(
-    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
-    [projectAttachmentPath, recentProjects],
-  )
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
@@ -1980,10 +1984,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         : branchError
           ? 'Branch unavailable'
           : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
-  const isBranchControlLoading = isWorktreeCreating || (
-    !isWorktreeFailed && !branchError && !hasResolvedBranchStatus
-  )
-  const isBranchControlDisabled = isWorktreeUnavailable || isBranchControlLoading || isSwitchingBranch
+  const isBranchControlLoading = isWorktreeCreating
+  const isBranchControlDisabled = isWorktreeUnavailable || isSwitchingBranch
   const showBranchControl = hasAttachedProject
   const canOpenReviewDiff = Boolean(conversationId && projectPath)
 

@@ -79,6 +79,7 @@ import {
 import { applyInternalPageAppearance } from '@renderer/lib/internal-pages/theme'
 import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@renderer/shared/lib/drag-event-files'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import { resolveSurfaceWorktreeStatus } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
 import {
@@ -569,7 +570,10 @@ export default function NewTab() {
     () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
     [projectAttachmentPath, recentProjects],
   )
-  const worktreeStatus = projectAttachment.worktreeStatus ?? attachedRecentProject?.worktreeStatus
+  const worktreeStatus = resolveSurfaceWorktreeStatus(
+    projectAttachment.worktreeStatus,
+    attachedRecentProject?.worktreeStatus,
+  )
   const worktreeError = projectAttachment.worktreeError?.trim() || null
   const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
   const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
@@ -617,7 +621,6 @@ export default function NewTab() {
     isCommitModalOpen,
     isCommitting,
     commitError,
-    hasResolvedBranchStatus,
     currentBranch,
     isSwitchingBranch,
     isCreatingBranch,
@@ -687,9 +690,7 @@ export default function NewTab() {
     ? `newtab-terminal-tab-${tab.browserTabId}`
     : fallbackTerminalId
   const showBranchControl = hasAttachedProject
-  const isBranchControlLoading = isWorktreeCreating || (
-    !isWorktreeFailed && !branchError && !hasResolvedBranchStatus
-  )
+  const isBranchControlLoading = isWorktreeCreating
   const branchTriggerLabel = pendingBranchName
     ? `Switching to ${pendingBranchName}…`
     : isWorktreeCreating
@@ -698,8 +699,8 @@ export default function NewTab() {
         ? 'Branch unavailable'
         : branchError
           ? 'Branch unavailable'
-          : currentBranch ?? 'Loading branch…'
-  const isBranchControlDisabled = isWorktreeUnavailable || isBranchControlLoading || isSwitchingBranch
+          : currentBranch ?? 'Choose a branch'
+  const isBranchControlDisabled = isWorktreeUnavailable || isSwitchingBranch
 
   React.useEffect(() => {
     const workspaceId = projectAttachment.workspaceId?.trim()
