@@ -70,10 +70,12 @@ describe('AgentEventPayloadWrapper', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     }
     const streamingContext = { isStreaming: true } as React.ContextType<typeof AgentStreamingContext>
-    const renderStreamingItem = () => {
+    // Each render gets a fresh identity: the wrapper never fades an item it has
+    // already shown, so tests must not share one.
+    const renderStreamingItem = (segmentId = `seg-${Math.random().toString(36).slice(2)}`) => {
       root.render(
         <AgentStreamingContext.Provider value={streamingContext}>
-          <AgentEventPayloadWrapper item={{ kind: 'assistant' }}>
+          <AgentEventPayloadWrapper item={{ kind: 'assistant', key: 'assistant-1', runId: 'run-1', segmentId }}>
             <p>Paragraph</p>
           </AgentEventPayloadWrapper>
         </AgentStreamingContext.Provider>,
@@ -106,6 +108,41 @@ describe('AgentEventPayloadWrapper', () => {
 
       await act(async () => setVisibility('hidden'))
       expect(wrapper()?.classList.contains('agent-item-fade-in')).toBe(false)
+    })
+
+    it('does not fade an item that has already been shown, even under a different run id', async () => {
+      const streaming = { isStreaming: true } as React.ContextType<typeof AgentStreamingContext>
+      const renderItem = (runId: string, key: string) => {
+        root.render(
+          <AgentStreamingContext.Provider value={streaming}>
+            <AgentEventPayloadWrapper item={{ kind: 'assistant', key, runId, segmentId: 'msg_same_segment' }}>
+              <p>Paragraph</p>
+            </AgentEventPayloadWrapper>
+          </AgentStreamingContext.Provider>,
+        )
+      }
+      await act(async () => renderItem('claude-run-a', 'assistant-3'))
+      expect(wrapper()?.classList.contains('agent-item-fade-in')).toBe(true)
+
+      // The run is split or re-keyed: same segment remounts under a new run and key.
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await act(async () => renderItem('claude-run-b', 'assistant-7'))
+      expect(wrapper()?.classList.contains('agent-item-fade-in')).toBe(false)
+    })
+
+    it('still fades a genuinely new item after others were shown', async () => {
+      const streaming = { isStreaming: true } as React.ContextType<typeof AgentStreamingContext>
+      await act(async () => {
+        root.render(
+          <AgentStreamingContext.Provider value={streaming}>
+            <AgentEventPayloadWrapper item={{ kind: 'tool', key: 'tool-9', runId: 'run-1', callId: `call-${Date.now()}` }}>
+              <p>Ran a command</p>
+            </AgentEventPayloadWrapper>
+          </AgentStreamingContext.Provider>,
+        )
+      })
+      expect(container.querySelector('[data-agent-event-kind="tool"]')?.classList.contains('agent-item-fade-in')).toBe(true)
     })
   })
 })
