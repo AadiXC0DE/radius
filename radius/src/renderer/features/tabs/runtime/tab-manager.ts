@@ -81,23 +81,42 @@ function pageViewportBoundsForWebContents(
   }
 }
 
+function isPageViewportVisible(webContentsId: number): boolean {
+  const contentViews = Array.from(
+    document.querySelectorAll('contentview'),
+  ) as ContentViewElement[]
+  const contentView = contentViews.find((view) =>
+    view.getBoundWebContentsId?.() === webContentsId ||
+    view.webContents?.id === webContentsId)
+  if (!contentView || !contentView.isConnected) return false
+  if (typeof contentView.checkVisibility === 'function') {
+    return contentView.checkVisibility({
+      checkOpacity: false,
+      checkVisibilityCSS: true,
+    })
+  }
+  return contentView.getClientRects().length > 0 &&
+    window.getComputedStyle(contentView).visibility !== 'hidden'
+}
+
 function trackPageViewportForJavaScriptDialog(
   webContentsId: number,
   dialogId: string,
 ): () => void {
   let animationFrameId = 0
-  let previousBounds = ''
+  let previousState = ''
   const publishBounds = () => {
     const pageViewportBounds = pageViewportBoundsForWebContents(webContentsId)
-    if (pageViewportBounds) {
-      const serializedBounds = JSON.stringify(pageViewportBounds)
-      if (serializedBounds !== previousBounds) {
-        previousBounds = serializedBounds
-        window.browserShell?.updateJavaScriptDialogBounds?.({
-          dialogId,
-          pageViewportBounds,
-        })
-      }
+    const visible = Boolean(pageViewportBounds) &&
+      isPageViewportVisible(webContentsId)
+    const serializedState = JSON.stringify({ pageViewportBounds, visible })
+    if (serializedState !== previousState) {
+      previousState = serializedState
+      window.browserShell?.updateJavaScriptDialogBounds?.({
+        dialogId,
+        ...(pageViewportBounds ? { pageViewportBounds } : {}),
+        visible,
+      })
     }
     animationFrameId = window.requestAnimationFrame(publishBounds)
   }

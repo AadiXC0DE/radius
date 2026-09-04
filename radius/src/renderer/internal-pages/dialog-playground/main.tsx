@@ -1,8 +1,12 @@
+import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { registerInternalPageThemeBootstrap } from '@renderer/lib/internal-pages/theme'
+import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import './styles.css'
+
+initSentryRenderer()
 
 const EVENT_LOG_STORAGE_KEY = 'radius:dialog-playground:event-log:v1'
 const BEFORE_UNLOAD_STORAGE_KEY = 'radius:dialog-playground:beforeunload:v1'
@@ -127,11 +131,8 @@ function DialogPlayground() {
   const eventLogRef = React.useRef<HTMLDivElement | null>(null)
 
   const appendEvent = React.useCallback((name: string, detail?: string) => {
-    setEntries((current) => {
-      const next = [...current, makeLogEntry(name, detail)].slice(-MAX_EVENT_LOG_ENTRIES)
-      persistLog(next)
-      return next
-    })
+    const entry = makeLogEntry(name, detail)
+    setEntries((current) => [...current, entry].slice(-MAX_EVENT_LOG_ENTRIES))
   }, [])
 
   const appendEventImmediately = React.useCallback((name: string, detail?: string) => {
@@ -143,6 +144,10 @@ function DialogPlayground() {
   React.useEffect(() => {
     appendEvent('Page loaded', `${window.location.protocol}//${window.location.host}`)
   }, [appendEvent])
+
+  React.useEffect(() => {
+    persistLog(entries)
+  }, [entries])
 
   React.useEffect(() => {
     eventLogRef.current?.scrollTo({ top: eventLogRef.current.scrollHeight })
@@ -475,4 +480,8 @@ registerInternalPageThemeBootstrap()
 
 const rootElement = document.getElementById('app')
 if (!rootElement) throw new Error('Missing dialog playground app root')
-createRoot(rootElement).render(<DialogPlayground />)
+createRoot(rootElement).render(
+  <SentryErrorBoundary boundaryName="dialog-playground-internal-page">
+    <DialogPlayground />
+  </SentryErrorBoundary>,
+)

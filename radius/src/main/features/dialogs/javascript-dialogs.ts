@@ -3,7 +3,6 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
-  type BrowserTab,
 } from 'electron'
 
 import {
@@ -20,6 +19,13 @@ import {
 } from '@shared/dialogs/contracts'
 
 const activeJavaScriptDialogOwners = new Map<string, number>()
+
+function scopedJavaScriptDialogId(
+  ownerWebContentsId: number,
+  dialogId: string,
+): string {
+  return `${ownerWebContentsId}:${dialogId}`
+}
 
 function displayOrigin(origin: string): string | null {
   try {
@@ -115,48 +121,6 @@ function nativeJavaScriptPromptPayload(
   }
 }
 
-type DialogOwnerWindow = BrowserWindow & {
-  getBrowserTabs?: () => BrowserTab[]
-}
-
-function browserTabOwnsDialog(tab: BrowserTab, ownerTabId: number): boolean {
-  return tab.id === ownerTabId || tab.webContents?.id === ownerTabId
-}
-
-function trackNativeDialogTabVisibility(
-  parent: BrowserWindow,
-  promptId: string,
-  request: BrowserShellJavaScriptDialogRequest,
-): () => void {
-  const ownerTabId = request.browserSurface?.ownerTabId
-  const bridge = getNativeWorktreeDeleteDialogBridge()
-  if (typeof ownerTabId !== 'number' || !Number.isInteger(ownerTabId)) {
-    return () => {}
-  }
-
-  const ownerWindow = parent as DialogOwnerWindow
-  const updateVisibility = () => {
-    if (parent.isDestroyed()) return
-    const tabs = ownerWindow.getBrowserTabs?.() ?? []
-    const activeTab = tabs.find((tab) => tab.focused)
-      ?? tabs.find((tab) => tab.active)
-      ?? tabs.find((tab) => tab.selected)
-      ?? tabs.find((tab) => tab.highlighted)
-    if (!activeTab) return
-    bridge.setWorktreeDialogVisible(
-      promptId,
-      browserTabOwnsDialog(activeTab, ownerTabId),
-    )
-  }
-  parent.on('browser-tab-activated', updateVisibility)
-  parent.on('browser-tabs-changed', updateVisibility)
-  updateVisibility()
-  return () => {
-    parent.off('browser-tab-activated', updateVisibility)
-    parent.off('browser-tabs-changed', updateVisibility)
-  }
-}
-
 async function showNativeJavaScriptDialog(
   parent: BrowserWindow,
   request: BrowserShellJavaScriptDialogRequest,
@@ -164,49 +128,33 @@ async function showNativeJavaScriptDialog(
   const bridge = getNativeWorktreeDeleteDialogBridge()
   if (!bridge.isAvailable()) return null
 
-  const promptId = request.dialogId?.trim() ||
+  const rendererDialogId = request.dialogId?.trim() ||
     `javascript-dialog-${request.kind}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const promptId = scopedJavaScriptDialogId(
+    parent.webContents.id,
+    rendererDialogId,
+  )
   activeJavaScriptDialogOwners.set(promptId, parent.webContents.id)
   try {
     if (request.kind === 'prompt') {
-      const resultPromise = bridge.showWorktreeCreateDialogWithShowFailure(
+      const result = await bridge.showWorktreeCreateDialogWithShowFailure(
         promptId,
         parent.getNativeWindowHandle(),
         nativeJavaScriptPromptPayload(request),
       )
-      const stopTrackingVisibility = trackNativeDialogTabVisibility(
-        parent,
-        promptId,
-        request,
-      )
-      try {
-        const result = await resultPromise
-        if (result.decision === 'show-failed') return null
-        if (result.decision !== 'accept') return { action: 'cancel' }
-        return { action: 'accept', value: result.value }
-      } finally {
-        stopTrackingVisibility()
-      }
+      if (result.decision === 'show-failed') return null
+      if (result.decision !== 'accept') return { action: 'cancel' }
+      return { action: 'accept', value: result.value }
     }
 
-    const decisionPromise = bridge.showWorktreeDeleteDialogWithShowFailure(
+    const decision = await bridge.showWorktreeDeleteDialogWithShowFailure(
       promptId,
       parent.getNativeWindowHandle(),
       nativeJavaScriptDialogPayload(request),
     )
-    const stopTrackingVisibility = trackNativeDialogTabVisibility(
-      parent,
-      promptId,
-      request,
-    )
-    try {
-      const decision = await decisionPromise
-      if (decision === 'show-failed') return null
-      if (request.kind === 'alert') return { action: 'accept' }
-      return decision === 'accept' ? { action: 'accept' } : { action: 'cancel' }
-    } finally {
-      stopTrackingVisibility()
-    }
+    if (decision === 'show-failed') return null
+    if (request.kind === 'alert') return { action: 'accept' }
+    return decision === 'accept' ? { action: 'accept' } : { action: 'cancel' }
   } catch (error) {
     console.warn('[browser-shell:dialogs] native JavaScript dialog failed', error)
     return null
@@ -263,14 +211,17 @@ export function registerJavaScriptDialogHandlers(): void {
       event,
       request: BrowserShellJavaScriptDialogBoundsUpdate,
     ) => {
-      const dialogId = request?.dialogId?.trim()
-      if (!dialogId || activeJavaScriptDialogOwners.get(dialogId) !== event.sender.id) {
+      const rendererDialogId = request?.dialogId?.trim()
+      if (!rendererDialogId) return
+      const dialogId = scopedJavaScriptDialogId(event.sender.id, rendererDialogId)
+      if (activeJavaScriptDialogOwners.get(dialogId) !== event.sender.id) {
         return
       }
-      getNativeWorktreeDeleteDialogBridge().setWorktreeDialogBounds(
-        dialogId,
-        request.pageViewportBounds,
-      )
+      const bridge = getNativeWorktreeDeleteDialogBridge()
+      if (request.pageViewportBounds) {
+        bridge.setWorktreeDialogBounds(dialogId, request.pageViewportBounds)
+      }
+      bridge.setWorktreeDialogVisible(dialogId, request.visible)
     },
   )
   ipcMain.handle(

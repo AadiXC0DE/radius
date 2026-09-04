@@ -1226,6 +1226,9 @@ interface TabsContextProps {
   tabSwitcherHighlightedTabId: number | null
 }
 
+// This mixed provider/hook module invalidates its importer graph during Vite
+// updates. The root error boundary retries after the update completes so a
+// transient old-provider/new-consumer pairing cannot strand the dev preview.
 const TabsContext = createContext<TabsContextProps | undefined>(undefined)
 
 type TabsBarContextProps = Pick<

@@ -43,7 +43,8 @@ export interface BrowserShellJavaScriptDialogRequest {
 
 export interface BrowserShellJavaScriptDialogBoundsUpdate {
   dialogId: string
-  pageViewportBounds: BrowserShellPageViewportBounds
+  pageViewportBounds?: BrowserShellPageViewportBounds
+  visible: boolean
 }
 
 export type BrowserShellJavaScriptDialogResponse =
