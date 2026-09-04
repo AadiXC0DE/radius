@@ -1210,11 +1210,18 @@ export class IncrementalAgentProcessor {
         const runs = [];
         let currentRun = null;
         let currentRunId = null;
-        let runCounter = 0;
+        // Keys are derived from the run id, not from the run's position in this
+        // pass. A positional key changes for every later run whenever a run is
+        // added or reordered earlier in the list (a background-task follow-up turn,
+        // a buffered flush on tab return), and a changed key makes React remount
+        // that run's entire subtree: drawer, rows, text drains and entrance fades.
+        const runOrdinalByRunId = new Map();
         const ensureRun = (runId) => {
             if (!currentRun || currentRun.runId !== runId) {
+                const ordinal = runOrdinalByRunId.get(runId) ?? 0;
+                runOrdinalByRunId.set(runId, ordinal + 1);
                 currentRun = {
-                    key: `agent-run-${runCounter++}`,
+                    key: ordinal === 0 ? `agent-run-${runId}` : `agent-run-${runId}-${ordinal}`,
                     runId,
                     turnIndex: runs.length,
                     items: [],

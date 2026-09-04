@@ -942,4 +942,36 @@ describe('IncrementalAgentProcessor', () => {
       expect(staleThinking).toMatchObject({ isComplete: true })
     })
   })
+
+  describe('run keys', () => {
+    it('derives run keys from the run id so earlier runs cannot re-key later ones', () => {
+      const laterRun: AgentEvent[] = [
+        { type: 'assistant', runId: 'claude-run-b', text: 'Second run text', isFinal: true } as AgentAssistantEvent,
+      ]
+      const earlierRun: AgentEvent[] = [
+        { type: 'assistant', runId: 'claude-run-a', text: 'First run text', isFinal: true } as AgentAssistantEvent,
+      ]
+
+      const alone = processWithOpencode(laterRun)
+      const withEarlierRun = processWithOpencode([...earlierRun, ...laterRun])
+
+      const laterAlone = alone.runs.find((run) => run.runId === 'claude-run-b')
+      const laterAfterInsert = withEarlierRun.runs.find((run) => run.runId === 'claude-run-b')
+      expect(laterAlone?.key).toBe('agent-run-claude-run-b')
+      expect(laterAfterInsert?.key).toBe(laterAlone?.key)
+      expect(withEarlierRun.runs.find((run) => run.runId === 'claude-run-a')?.key).toBe('agent-run-claude-run-a')
+    })
+
+    it('keeps keys unique when the same run id is interrupted by another run', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', text: 'Part one', isFinal: true } as AgentAssistantEvent,
+        { type: 'assistant', runId: 'run-2', text: 'Interruption', isFinal: true } as AgentAssistantEvent,
+        { type: 'assistant', runId: 'run-1', text: 'Part two', isFinal: true } as AgentAssistantEvent,
+      ]
+      const result = processWithOpencode(events)
+      const keys = result.runs.map((run) => run.key)
+      expect(new Set(keys).size).toBe(keys.length)
+      expect(result.runs.map((run) => run.runId)).toEqual(['run-1', 'run-2', 'run-1'])
+    })
+  })
 })
